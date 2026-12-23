@@ -977,7 +977,7 @@ function attachAuthProxyMeta(body) {
      * on success and returns a JSON refusal before opening the stream when unavailable.
      * `onEvent(name, payload)` hears each event as it comes; the answer holds them all.
      */
-    runCode: (id, input, { signal, onEvent } = {}) =>
+    runCode: (id, input, { signal, onEvent, onAlive } = {}) =>
       new Promise((resolve, reject) => {
         let stdout = "";
         let stderr = "";
@@ -990,6 +990,7 @@ function attachAuthProxyMeta(body) {
           json: input,
           resumable: false,
           signal,
+          onAlive,
           ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
           onEvent: (event) => {
             const payload =
@@ -1018,7 +1019,9 @@ function attachAuthProxyMeta(body) {
         });
         Promise.resolve(handle?.done)
           .then((doneResult) => {
-            if (doneResult && doneResult.ok === false) {
+            // Once the sandbox has said how it ended, a connection that breaks
+            // after that changes nothing.
+            if (doneResult?.ok === false && endInfo === null) {
               reject(new OmegaError(doneResult));
               return;
             }
@@ -1239,13 +1242,14 @@ function attachAuthProxyMeta(body) {
      * Run one command as an SSE stream. Never resumable: re-sending the POST
      * would run the command a second time.
      */
-    exec: (id, input, { onEvent, onState, signal } = {}) =>
+    exec: (id, input, { onEvent, onState, onAlive, signal } = {}) =>
       openOmegaStream(sandboxRoutes.exec(id), {
         method: "POST",
         json: input,
         resumable: false,
         onEvent,
         onState,
+        onAlive,
         signal,
         ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
       }),

@@ -25,7 +25,7 @@ import useCodeCells from "./useCodeCells";
 const CAPTION =
   "Run Python, JavaScript or Bash in this sandbox, cell by cell. Charts and tables show here.";
 
-const RESTART_HELPS = new Set(["busy", "broken"]);
+const RESTART_HELPS = new Set(["busy", "broken", "restart"]);
 
 /** Why the last press of Run ran nothing, with the way on. */
 function RunProblem({ problem, code, onRestart }) {
@@ -39,15 +39,17 @@ function RunProblem({ problem, code, onRestart }) {
       {problem.message}
       {problem.kind !== "refused" && (
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, pt: 1 }}>
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            onClick={() => code.run({ resume: problem.kind === "asleep" })}
-            data-testid="code-interpreter-again"
-          >
-            {problem.kind === "asleep" ? "Resume and run" : "Try again"}
-          </Button>
+          {problem.kind !== "restart" && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => code.run({ resume: problem.kind === "asleep" })}
+              data-testid="code-interpreter-again"
+            >
+              {problem.kind === "asleep" ? "Resume and run" : "Try again"}
+            </Button>
+          )}
           {canRestart && (
             <LoadingButton
               size="small"
@@ -219,7 +221,8 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
               (event.shiftKey || event.ctrlKey || event.metaKey)
             ) {
               event.preventDefault();
-              run();
+              // A key that is held down runs the cell once.
+              if (!event.repeat) run();
             }
           }}
           helperText="Shift+Enter runs the cell. It goes on while you use other tabs; closing this window stops it."

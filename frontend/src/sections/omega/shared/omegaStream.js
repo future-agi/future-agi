@@ -50,7 +50,8 @@ const streamFailure = (code) =>
  * options:
  * - onEvent({id, event, data, json}); onState(failure) for each failed or
  *   lost connection; onOpen({ attempt, mode, path }) for each connection that
- *   opened, so a consumer can reset what it shows live.
+ *   opened, so a consumer can reset what it shows live; onAlive() when
+ *   something came that was no event (a keep-alive).
  * - method, json, query, lastEventId, signal.
  * - resumable (default: GET only, because re-sending a POST such as sandbox
  *   exec would run it again), maxReconnects, retryDelayMs.
@@ -79,6 +80,7 @@ export function openOmegaStream(path, options = {}) {
     onEvent = () => {},
     onState = () => {},
     onOpen = () => {},
+    onAlive = () => {},
     method = "GET",
     json,
     query,
@@ -220,7 +222,9 @@ export function openOmegaStream(path, options = {}) {
         const { done, value } = await reader.read();
         if (done) break;
         firstByte = true;
+        const before = lastEvent;
         parser.push(decoder.decode(value, { stream: true }));
+        if (lastEvent === before) onAlive();
         lastEventId = parser.lastEventId ?? lastEventId;
       }
       parser.push(decoder.decode());
