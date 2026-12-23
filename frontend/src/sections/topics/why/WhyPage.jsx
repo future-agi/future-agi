@@ -74,7 +74,8 @@ import { replayAction } from "./whyReplay";
 import Waterfall, { waterfallCaption } from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
 import WhyDelta from "./WhyDelta";
-import { useReleaseMarkers } from "./releaseMarkers";
+import { modelSwitches, useModelSwitches, withSwitches } from "./modelSwitches";
+import { markersInWindow, useReleaseMarkers } from "./releaseMarkers";
 import {
   MONITOR_TYPE,
   alertOnOffer,
@@ -1329,10 +1330,26 @@ export default function WhyPage() {
       ownProject.toLowerCase() !== String(observeId).toLowerCase(),
   );
   const projectId = ownProject ?? observeId ?? null;
-  // The project's releases in the explanation's window, drawn on its chart.
-  const releases = useReleaseMarkers(projectId, explanation?.request?.window, {
-    enabled: completed && !preview && !elsewhere,
+  // The project's releases in the explanation's window, drawn on its chart,
+  // and the model switches in it: those the run saved, and those of the last
+  // two weeks for one saved before a switch was named.
+  const drawsMarks = completed && !preview && !elsewhere;
+  const askedDays = explanation?.request?.window;
+  const recorded = useReleaseMarkers(projectId, askedDays, {
+    enabled: drawsMarks,
   });
+  const recentSwitches = useModelSwitches(
+    drawsMarks ? projectId : null,
+    askedDays,
+  );
+  const releases = useMemo(
+    () =>
+      withSwitches(recorded, [
+        ...markersInWindow(modelSwitches(result?.events), askedDays),
+        ...recentSwitches,
+      ]),
+    [recorded, recentSwitches, result, askedDays],
+  );
   // The open popover and drawer belong to the project and explanation they
   // were opened on; moving to another one closes them.
   const shown = shownKey;

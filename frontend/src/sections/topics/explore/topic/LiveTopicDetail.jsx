@@ -40,6 +40,7 @@ import {
 } from "src/sections/projects/observeHandoff";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import TopicWhyButton from "../../why/TopicWhyButton";
+import { useModelSwitches } from "../../why/modelSwitches";
 import { FEW_ROWS, startExplanation } from "../../why/whyApi";
 import {
   filteredWhyTip,
@@ -257,16 +258,17 @@ const expectedLabel = (name) =>
 
 // The chart draws a dashed line for every group after the first. Only the
 // releases this topic is clearly worse on are drawn, each on the day it
-// shipped, and every change marked as expected, as a break named so. The
-// groups carry no counts, so the chart keeps its before and after reading
-// instead of a per-version comparison.
+// shipped, and every change marked as expected, as a break named so, as is a
+// model that took another's place (`switches`, useModelSwitches): it reached
+// every topic that day. The groups carry no counts, so the chart keeps its
+// before and after reading instead of a per-version comparison.
 // `opener(item)` gives a release's way into its explanation, or null.
-function releaseMarker(markers, series, opener = () => null) {
-  if (!Array.isArray(markers) || series.length < 2) return null;
+function releaseMarker(markers, series, opener = () => null, switches = []) {
+  if (series.length < 2) return null;
   const days = new Map(series.map((point) => [dayKey(point.day), point.day]));
   const seen = new Set();
   const releases = [];
-  markers.forEach((item) => {
+  (Array.isArray(markers) ? markers : []).forEach((item) => {
     const expected = item?.kind === EXPECTED_KIND;
     if (!item?.attributed && !expected) return;
     const day = days.get(dayKey(item.at));
@@ -283,6 +285,21 @@ function releaseMarker(markers, series, opener = () => null) {
       ...(expected ? { expected: true } : {}),
       ...(onOpen ? { onOpen } : {}),
     });
+  });
+  switches.forEach((change) => {
+    const day = days.get(dayKey(new Date(change.t).toISOString()));
+    if (!day) return;
+    // A day already marked names both.
+    const marked = releases.find((item) => item.date === day);
+    if (marked) marked.label = `${marked.label} + ${change.name}`;
+    else {
+      releases.push({
+        date: day,
+        label: change.name,
+        release: true,
+        expected: true,
+      });
+    }
   });
   if (!releases.length) return null;
   releases.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
@@ -675,6 +692,7 @@ function ScopedTopic({
   const [params, setParams] = useSearchParams();
   const range = { start, end, ...(cohort ? { cohort, filters } : {}) };
   const why = useWhyInTopics();
+  const switches = useModelSwitches(why.on ? projectId : null);
   const config = useTopicsConfig(projectId);
   const basic =
     config.data?.reading_mode === "basic" ||
@@ -1420,7 +1438,12 @@ function ScopedTopic({
           }))
       : [];
   const thinDays = dailyResolution.some((day) => day.thin);
-  const marker = releaseMarker(data.markers, dailyResolution, openRelease);
+  const marker = releaseMarker(
+    data.markers,
+    dailyResolution,
+    openRelease,
+    switches,
+  );
   // What the Track drawer watches: the page's rate with its 14 days and
   // goal; on a measure that is not a rate, the topic's resolution rate.
   const resolvedShare =

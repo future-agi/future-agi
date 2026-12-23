@@ -7,6 +7,9 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/sections/topics/why/modelSwitches", () => ({
+  useModelSwitches: () => [],
+}));
 // Row menus are covered elsewhere; a viewer sees none, unless a test lets
 // this member write.
 const access = vi.hoisted(() => ({ write: false }));

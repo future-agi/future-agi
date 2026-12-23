@@ -976,6 +976,7 @@ def _listed(found: list[dict], start: datetime, end: datetime) -> list[dict]:
         at = _utc(event.get("at"))
         if at is None or not start <= at < end:
             continue
+        diff = event.get("diff")
         listed.append(
             {
                 "id": str(event["id"]),
@@ -983,6 +984,11 @@ def _listed(found: list[dict], start: datetime, end: datetime) -> list[dict]:
                 "label": str(event.get("label") or ""),
                 "at": _iso(at),
                 "origin": str(event.get("origin") or ""),
+                # The model a new one took the place of, for the charts that
+                # mark the day (``collectors.model``).
+                "replaces": str(diff.get("replaces") or "")
+                if isinstance(diff, dict)
+                else "",
             }
         )
     return listed
@@ -1202,10 +1208,11 @@ def changes_summary(
     include_events: bool = False,
     now: datetime | None = None,
 ) -> dict:
-    """``{changes, moved, new_since_last_visit, text, tooltip, unchecked}``
-    for the change events in ``[start, end)``, plus ``events`` (newest first,
-    at most MAX_EVENTS_LISTED, each with ``moved`` and ``explanation_id``)
-    with ``include_events``. Without ``seen_at`` every change is new.
+    """``{changes, moved, new_since_last_visit, text, tooltip, unchecked,
+    events}`` for the change events in ``[start, end)``: ``events`` are the
+    changes counted (newest first, at most MAX_EVENTS_LISTED), each with
+    ``moved`` and ``explanation_id`` too with ``include_events``. Without
+    ``seen_at`` every change is new.
     ``unchecked`` names the parts of a lane the count leaves out, and the
     tooltip says so.
 
@@ -1225,7 +1232,7 @@ def changes_summary(
     if start is None or end is None:
         raise ValueError("A window needs a start and an end.")
     now = lanes.utc(now) if now is not None else datetime.now(UTC)
-    key = f"why-changes:v3:{project.pk}:{_iso(_hour_floor(start))}:{_iso(_hour_floor(end))}"
+    key = f"why-changes:v4:{project.pk}:{_iso(_hour_floor(start))}:{_iso(_hour_floor(end))}"
     week = cache.get(key)
     if not isinstance(week, dict):
         read = events.collect(project, start, end)
@@ -1264,16 +1271,19 @@ def changes_summary(
         "tooltip": tooltip,
         "unchecked": unchecked,
     }
+    # The changes counted, from the same kept read: a count is never of
+    # something the caller can't name.
+    newest = sorted(listed, key=lambda event: event["at"], reverse=True)
+    summary["events"] = newest[:MAX_EVENTS_LISTED]
     if include_events:
         moved = _listed_moved(project, start, end, listed, now, key)
-        newest = sorted(listed, key=lambda event: event["at"], reverse=True)
         summary["events"] = [
             {
                 **event,
                 "moved": event["id"] in moved,
                 "explanation_id": moved.get(event["id"]),
             }
-            for event in newest[:MAX_EVENTS_LISTED]
+            for event in summary["events"]
         ]
     return summary
 

@@ -1,6 +1,7 @@
 import React from "react";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -68,6 +69,10 @@ vi.mock("../../api/configApi", () => ({
 }));
 vi.mock("../../../why/whyList", () => ({
   useWhyInTopics: () => ({ on: h.whyOn, projectId: "p1" }),
+}));
+// The project's model switches, read for a project only with explanations on.
+vi.mock("../../../why/modelSwitches", () => ({
+  useModelSwitches: (projectId) => (projectId ? h.switches : []),
 }));
 // The page's reads are stubbed; a picked "Which groups" card reads nothing
 // here, and the error helpers stay real.
@@ -416,6 +421,7 @@ beforeEach(() => {
   h.status = "live";
   h.lenses = undefined;
   h.whyOn = true;
+  h.switches = [];
   h.canRun = true;
   h.filterMounts = 0;
   h.examples = { rows: [], total: 0 };
@@ -2184,6 +2190,31 @@ describe("live topic chart", () => {
     const { tip } = h.chart.mock.calls.at(-1)[0].period;
     expect(tip).not.toContain("after Tone v4");
     expect(tip).not.toContain("marked as expected");
+  });
+
+  // It reached every topic that day, recorded as a release or not.
+  it("marks the day a model took another's place, and credits it with nothing", () => {
+    h.switches = [
+      { id: "s", name: "gpt-4o → gpt-5.1", t: Date.parse("2026-11-24T01:00Z") },
+      { id: "o", name: "gpt-4 → gpt-4o", t: Date.parse("2026-01-01T01:00Z") },
+    ];
+    h.detail.mockReturnValue({ data: detail({ markers: [] }) });
+    mount();
+    const { marker, period } = h.chart.mock.calls.at(-1)[0];
+    expect(marker.cohorts.map((group) => group.label)).toEqual([
+      "Before",
+      "gpt-4o → gpt-5.1",
+    ]);
+    expect(marker.cohorts[1].date).toContain("2026-11-24");
+    expect(marker.cohorts[1].onOpen).toBeUndefined();
+    expect(period.tip).not.toContain("gpt-5.1");
+    cleanup();
+    // On a release's own day the line names both.
+    h.detail.mockReturnValue({ data: detail() });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].marker.cohorts[1].label).toBe(
+      "Prompt v2.4 + gpt-4o → gpt-5.1",
+    );
   });
 
   it("credits the release, under its own name, past a change marked as expected", () => {

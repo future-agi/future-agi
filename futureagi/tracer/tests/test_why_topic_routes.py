@@ -248,10 +248,14 @@ def test_changes_summary_reads_which_changes_moved_only_when_they_are_listed(
     from tracer.services.why import lookup
 
     _, reads, window = summary_reads(monkeypatch)
-    # The pill asks for the counts alone.
+    # The pill's count comes with the changes it counts, from the same read,
+    # and not with what they moved.
     counted = lookup.changes_summary(observe_project, *window)
     assert (counted["changes"], reads) == (1, ["events"])
-    assert "events" not in counted
+    [named] = counted["events"]
+    assert (named["id"], named["label"]) == ("tool:a", "a slower")
+    assert named["replaces"] == ""
+    assert "moved" not in named
     # The list takes the kept events and reads what they moved, once.
     for _ in range(2):
         listed = lookup.changes_summary(observe_project, *window, include_events=True)

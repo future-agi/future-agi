@@ -52,6 +52,7 @@ vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => true,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("../../../why/modelSwitches", () => ({ useModelSwitches: () => [] }));
 vi.mock("../../../why/whyList", () => ({
   useWhyInTopics: () => ({ on: true, projectId: "p1" }),
 }));

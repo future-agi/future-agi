@@ -6,6 +6,7 @@ import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { Delta, TopicChip } from "../TopicAttention";
 import { metric, shortDay } from "../exploreModel";
+import { useModelSwitches } from "src/sections/topics/why/modelSwitches";
 import {
   expectedFor,
   useExpectedMarks,
@@ -215,7 +216,19 @@ function dayBefore(delta) {
   return `${sign}${Math.abs(n)} ${Math.abs(n) === 1 ? "pt" : "pts"} vs the day before`;
 }
 
-function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
+// A model that took another's place reached every topic that day: its line is
+// on every card, and the header names it once ("gpt-4o → gpt-5.1 · Dec 16").
+const switchDay = (change) => dayOf(change.t);
+
+function MiniChart({
+  topic,
+  measure,
+  units,
+  tone,
+  range,
+  expected = [],
+  switches = [],
+}) {
   const theme = useTheme();
   const [hover, setHover] = useState(null);
   const unit = measure?.unit;
@@ -312,6 +325,22 @@ function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
                 fill={theme.palette.action.selected}
               />
             ))}
+            {switches
+              .map((change) => days.indexOf(switchDay(change)))
+              .filter((i) => i >= 0 && i !== release?.i)
+              .map((i) => (
+                <line
+                  key={i}
+                  x1={x(i)}
+                  x2={x(i)}
+                  y1={0}
+                  y2={H}
+                  stroke={theme.palette.text.disabled}
+                  strokeDasharray="4 2"
+                  vectorEffect="non-scaling-stroke"
+                  data-testid="time-card-switch-line"
+                />
+              ))}
             {release && (
               <line
                 x1={x(release.i)}
@@ -419,6 +448,8 @@ MiniChart.propTypes = {
     .isRequired,
   // The project's changes marked as expected (useExpectedMarks).
   expected: PropTypes.array,
+  // The project's model switches (useModelSwitches).
+  switches: PropTypes.array,
 };
 
 export default function LiveTimeGrid({
@@ -443,6 +474,7 @@ export default function LiveTimeGrid({
   const expected = useExpectedMarks(projectId, gridWindow(topics), {
     enabled: Boolean(projectId) && topics.some((topic) => topic.release),
   });
+  const switches = useModelSwitches(projectId, gridWindow(topics));
   const against = comparison
     ? comparison.charAt(0).toLowerCase() + comparison.slice(1)
     : "the period before";
@@ -467,7 +499,9 @@ export default function LiveTimeGrid({
         <Stack
           direction="row"
           alignItems="center"
-          gap={1.5}
+          flexWrap="wrap"
+          columnGap={1.5}
+          rowGap={0.5}
           data-testid="time-grid-key"
         >
           {key.map(([tone, label]) => (
@@ -483,6 +517,27 @@ export default function LiveTimeGrid({
               />
               <Typography variant="s3" color="text.secondary">
                 {label}
+              </Typography>
+            </Stack>
+          ))}
+          {switches.map((change) => (
+            <Stack
+              key={change.id}
+              direction="row"
+              alignItems="center"
+              gap={0.5}
+              data-testid="time-grid-switch"
+            >
+              <Box
+                aria-hidden="true"
+                sx={{
+                  height: 10,
+                  borderLeft: "1px dashed",
+                  borderColor: "text.disabled",
+                }}
+              />
+              <Typography variant="s3" color="text.secondary">
+                {`${change.name} · ${shortDay(switchDay(change))}`}
               </Typography>
             </Stack>
           ))}
@@ -554,6 +609,7 @@ export default function LiveTimeGrid({
               tone={tone}
               range={range}
               expected={expected}
+              switches={switches}
             />
           </Box>
         ))}

@@ -442,6 +442,8 @@ export async function fetchChangesSummary(
   return response?.data?.result ?? null;
 }
 
+const NO_EVENTS = Object.freeze([]);
+
 /**
  * `{ summary }`: the project's changes summary, or null while it is not to
  * be shown (the explainer off, no licence, no project, still reading, or a
@@ -477,6 +479,8 @@ export function useChangesSummary(projectId) {
     fresh: Number.isFinite(fresh) ? Math.min(fresh, changes) : changes,
     seen,
     tooltip: isText(data.tooltip) ? data.tooltip.trim() : "",
+    // The changes counted, for the charts that mark one (modelSwitches).
+    events: Array.isArray(data.events) ? data.events : NO_EVENTS,
   };
   return { summary };
 }

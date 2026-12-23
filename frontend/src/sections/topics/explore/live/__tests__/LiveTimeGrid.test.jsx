@@ -23,6 +23,13 @@ vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
   },
 }));
 
+// The project's model switches: none unless a test sets them.
+const switched = vi.hoisted(() => ({ list: [] }));
+vi.mock("src/sections/topics/why/modelSwitches", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useModelSwitches: () => switched.list,
+}));
+
 import LiveTimeGrid from "../LiveTimeGrid";
 import { shortDay } from "../../exploreModel";
 
@@ -74,6 +81,23 @@ const renderGrid = (topics) =>
 beforeEach(() => {
   marks.list = [];
   marks.asked = [];
+  switched.list = [];
+});
+
+describe("Over time's model switch", () => {
+  it("marks its day on every card and names it once above them", () => {
+    switched.list = [
+      { id: "s", name: "gpt-4o → gpt-5.1", t: Date.parse("2026-12-16T01:00Z") },
+    ];
+    renderGrid([
+      refund(null),
+      { ...refund(PROMPT), id: "other", name: "Other" },
+    ]);
+    expect(screen.getAllByTestId("time-card-switch-line")).toHaveLength(2);
+    expect(screen.getByTestId("time-grid-switch")).toHaveTextContent(
+      "gpt-4o → gpt-5.1 · Dec 16",
+    );
+  });
 });
 
 describe("Over time's release lines", () => {

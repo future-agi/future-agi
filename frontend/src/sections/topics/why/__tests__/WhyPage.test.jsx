@@ -109,6 +109,12 @@ vi.mock(
     useTopicsConfig: (projectId) => (projectId ? state.topicsConfig : {}),
   }),
 );
+// The changes summary the hub's badge reads, whose model switches the chart
+// marks: none here, so no request leaves the test.
+vi.mock("../whyEntry", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useChangesSummary: () => ({ summary: null }),
+}));
 vi.mock("src/sections/topics/explore/live/liveApi", () => ({
   readLiveTopics: vi.fn(),
   useLiveRead: (kind, params, enabled) => {
@@ -1128,6 +1134,27 @@ describe("The fork chart", () => {
       window: explanation().request.window,
       options: { enabled: true },
     });
+  });
+
+  it("marks the day a model took another's place, also when nothing moved", () => {
+    const base = noiseExplanation();
+    const first = Date.parse(base.result.series.points[0].t);
+    const at = new Date(first + 60 * 60 * 1000).toISOString();
+    const events = [
+      {
+        id: "model:openai/gpt-5.1:1",
+        kind: "model",
+        label: "gpt-4o → gpt-5.1",
+        at,
+        ref: "openai/gpt-5.1",
+        diff: { replaces: "openai/gpt-4o", model: "openai/gpt-5.1" },
+      },
+    ];
+    state.query = loaded({ ...base, result: { ...base.result, events } });
+    renderPage();
+    const { options } = state.apex.at(-1);
+    const labels = options.annotations.xaxis.map((a) => a.label?.text);
+    expect(labels).toEqual([expect.stringMatching(/^gpt-4o → gpt-5\.1 · /)]);
   });
 
   it("draws no release lines when the list gives none", () => {
