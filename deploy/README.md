@@ -430,8 +430,8 @@ ends. The cap is `AGENTCC_SANDBOX_KEY_MAX_SPEND_USD` (1000 US dollars unless set
 the gateway refuses the run's model calls.
 `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` decides what happens when that key cannot be
 minted. Unset or blank, it is `false` on a self-hosted install and `true` when
-`CLOUD_DEPLOYMENT` names a Future AGI Cloud region; an explicit value wins either way, so
-`false` turns it off on Cloud.
+`CLOUD_DEPLOYMENT` names a Future AGI Cloud region with per-run keys configured; an explicit
+value wins either way, so `false` turns it off on Cloud.
 
 - Off: the launch still starts. Normal builds, certify/prove validations and release runs
   fall back to the shared `AGENTCC_HARNESS_API_KEY`; launches that place no calls use a
@@ -441,15 +441,24 @@ minted. Unset or blank, it is `false` on a self-hosted install and `true` when
   `sandbox_ephemeral_key_issue_failed`), whether or not it places calls. It never falls
   back to `AGENTCC_HARNESS_API_KEY`.
 
-Turn it on for multi-tenant self-hosted installs, where sandboxes run code you do not control
-and must never hold the long-lived platform key. Set it on the backend and on every worker
-that launches sandboxes (the simulation-runner worker). Before turning it on, check that:
+A Future AGI Cloud region has per-run keys configured once `RL_METERING_PLATFORM_ORG_ID`,
+`AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` or `AGENTCC_SANDBOX_EPHEMERAL_KEYS` is set. With none
+of them set, no per-run key is minted there and builds, runs and chats use
+`AGENTCC_HARNESS_API_KEY`.
+
+Turn `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` on for multi-tenant self-hosted installs, where
+sandboxes run code you do not control and must never hold the long-lived platform key. Set it
+on the backend and on every worker that launches sandboxes (the simulation-runner worker).
+Before turning it on, or setting any of the three on Cloud, check that:
 
 - `AGENTCC_ADMIN_TOKEN` is set on those same services;
 - a platform organization resolves: `RL_METERING_PLATFORM_ORG_ID`, or an active stored
   gateway key whose hash matches `AGENTCC_HARNESS_API_KEY`;
 - `AGENTCC_SANDBOX_EPHEMERAL_KEYS` is left on (the default). With it off no per-run key is
-  minted, so calling launches are refused.
+  minted, so calling launches are refused;
+- the platform organization has a gateway provider for every model a run calls;
+- the gateway runs one replica. The replica that mints a per-run key is the only one that
+  holds it, so with more than one a sandbox's calls can be answered `401`.
 
 ## Email alerts need Temporal
 

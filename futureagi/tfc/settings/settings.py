@@ -1995,6 +1995,8 @@ RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
 # in the platform's organization and are charged what the gateway logged. The organization is
 # this one when set, else the one holding AGENTCC_HARNESS_API_KEY; with neither, episodes are
 # charged the sandbox's own usage record. The settle waits this long for the gateway's log flush.
+# On Future AGI Cloud, setting it also turns on per-run sandbox gateway keys: a launch
+# that cannot get one is then refused (simulate.services.sandbox_ephemeral_key).
 RL_METERING_PLATFORM_ORG_ID = os.getenv("RL_METERING_PLATFORM_ORG_ID", "").strip()
 RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
     "RL_METERING_SETTLE_DELAY_SECONDS", 120

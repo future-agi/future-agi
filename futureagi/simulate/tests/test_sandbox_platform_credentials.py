@@ -195,8 +195,10 @@ def deployment(request) -> str:
 @pytest.fixture(autouse=True)
 def platform(settings, monkeypatch, deployment):
     """Every platform credential is configured with a sentinel value, as a setting and
-    in the environment, on the test's deployment."""
+    in the environment, on the test's deployment. Per-run gateway keys are configured,
+    so the sweeps cover a Cloud region that uses them."""
     settings.CLOUD_DEPLOYMENT = deployment
+    settings.RL_METERING_PLATFORM_ORG_ID = str(uuid.uuid4())
     settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
     for name in (
         "ALK_HOSTED_AGENTCC_BASE_URL",

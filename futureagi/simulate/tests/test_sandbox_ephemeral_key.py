@@ -33,9 +33,9 @@ def _clean_ephemeral_state():
 
 @pytest.fixture(autouse=True)
 def _self_hosted_by_default(settings):
-    """Run as a self-hosted install unless a test sets ``CLOUD_DEPLOYMENT``: an
-    unset ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` means "required" on Cloud, so
-    the ambient deployment would otherwise change what these tests check."""
+    """Run as a self-hosted install unless a test sets ``CLOUD_DEPLOYMENT``: on Cloud
+    per-run keys are used and required only once configured, so the ambient
+    deployment would otherwise change what these tests check."""
     settings.CLOUD_DEPLOYMENT = ""
 
 
@@ -1353,8 +1353,9 @@ def test_revoke_by_ref_cache_miss_checks_other_lease_and_avoids_check_then_act_r
 @pytest.mark.parametrize(
     ("deployment", "value", "required"),
     [
-        # Unset or blank: the deployment decides. Cloud regions refuse rather than
-        # hand the shared key to a sandbox; a self-hosted install keeps the fallback.
+        # Unset or blank: the deployment decides. A Cloud region with per-run keys
+        # configured refuses rather than hand the shared key to a sandbox; a
+        # self-hosted install keeps the fallback.
         ("US", None, True),
         ("EU", None, True),
         ("DEV", None, True),
@@ -1381,6 +1382,8 @@ def test_ephemeral_keys_required_default_follows_the_deployment(
     from simulate.services.sandbox_ephemeral_key import _ephemeral_keys_required
 
     settings.CLOUD_DEPLOYMENT = deployment
+    settings.RL_METERING_PLATFORM_ORG_ID = PLATFORM_ORG
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
     if value is None:
         monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
     else:
@@ -1389,10 +1392,91 @@ def test_ephemeral_keys_required_default_follows_the_deployment(
     assert _ephemeral_keys_required() is required
 
 
-def test_cloud_default_refuses_a_launch_without_admin_token(settings, monkeypatch):
-    """On Future AGI Cloud with the setting unset, a launch that cannot mint its
-    per-run key is refused instead of receiving the shared harness key."""
+_PER_RUN_KEY_ENV = (
+    "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY",
+    "AGENTCC_SANDBOX_EPHEMERAL_KEYS",
+)
+
+
+@pytest.mark.parametrize("deployment", ["US", "EU", "DEV"])
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_cloud_without_per_run_key_settings_mints_none_and_requires_none(
+    settings, monkeypatch, deployment, value
+):
+    """A region with none of the settings keeps its harness key: nothing is minted,
+    even with gateway admin access, and no launch is refused for it."""
+    from simulate.services.sandbox_ephemeral_key import (
+        _ephemeral_keys_required,
+        issue_platform_sandbox_key,
+    )
+
+    settings.CLOUD_DEPLOYMENT = deployment
+    settings.RL_METERING_PLATFORM_ORG_ID = value or ""
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-unconfigured")
+    for name in _PER_RUN_KEY_ENV:
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-static-harness-key")
+
+    fake_client = MagicMock()
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
+    ):
+        assert _ephemeral_keys_required() is False
+        assert issue_platform_sandbox_key(run_id="run-1", models=["m"]) is None
+        # An RL session's key would otherwise be minted in the customer's own
+        # organization, which need not have the simulator's provider.
+        assert (
+            issue_ephemeral_sandbox_key(
+                run_id="rl-session-1", models=["m"], organization_id=READING_ORG
+            )
+            is None
+        )
+        env = _platform_simulator_material(
+            run_id="run-2", organization_id=READING_ORG, ttl_seconds=600
+        )
+
+    assert env["AGENTCC_API_KEY"] == "sk-shared-static-harness-key"
+    fake_client.create_key.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["RL_METERING_PLATFORM_ORG_ID", *_PER_RUN_KEY_ENV])
+def test_any_per_run_key_setting_turns_them_on_and_requires_them_on_cloud(
+    settings, monkeypatch, name
+):
+    from simulate.services.sandbox_ephemeral_key import (
+        _ephemeral_keys_enabled,
+        _ephemeral_keys_required,
+    )
+
     settings.CLOUD_DEPLOYMENT = "US"
+    settings.RL_METERING_PLATFORM_ORG_ID = ""
+    for env_name in _PER_RUN_KEY_ENV:
+        monkeypatch.delenv(env_name, raising=False)
+    if name in _PER_RUN_KEY_ENV:
+        monkeypatch.setenv(name, "true")
+    else:
+        setattr(settings, name, PLATFORM_ORG)
+
+    assert _ephemeral_keys_enabled() is True
+    assert _ephemeral_keys_required() is True
+
+
+def test_cloud_default_refuses_a_launch_without_admin_token(settings, monkeypatch):
+    """On Future AGI Cloud with per-run keys configured, a launch that cannot mint
+    its key is refused instead of receiving the shared harness key."""
+    settings.CLOUD_DEPLOYMENT = "US"
+    settings.RL_METERING_PLATFORM_ORG_ID = PLATFORM_ORG
     monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
     monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)

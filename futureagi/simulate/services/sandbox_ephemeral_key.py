@@ -92,16 +92,44 @@ def _env_truthy(name: str, *, default: bool = False) -> bool:
 
 
 def _ephemeral_keys_enabled() -> bool:
-    return _env_truthy("AGENTCC_SANDBOX_EPHEMERAL_KEYS", default=True)
+    return per_run_keys_configured() and _env_truthy(
+        "AGENTCC_SANDBOX_EPHEMERAL_KEYS", default=True
+    )
 
 
-def _cloud_deployment() -> str:
+def _deployment_setting(name: str) -> str:
     try:
         from django.conf import settings
 
-        return str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "")
+        return str(getattr(settings, name, "") or "")
     except ImproperlyConfigured:
-        return os.environ.get("CLOUD_DEPLOYMENT", "")
+        return os.environ.get(name, "")
+
+
+def _on_cloud() -> bool:
+    return is_cloud_env(_deployment_setting("CLOUD_DEPLOYMENT"))
+
+
+def per_run_keys_configured() -> bool:
+    """Whether this deployment's sandboxes get per-run gateway keys at all.
+
+    A self-hosted install always tries to mint one. Future AGI Cloud starts once
+    an operator sets any of the settings below, and then refuses rather than
+    falls back (``_ephemeral_keys_required``). A per-run key works only where the
+    platform organization has a provider for every model a run calls and every
+    gateway replica the sandbox reaches holds the key. A launch can check
+    neither, so with none of them set Cloud keeps the deployment's
+    ``AGENTCC_HARNESS_API_KEY`` for builds, runs and chats.
+    """
+    if not _on_cloud():
+        return True
+    return bool(_deployment_setting("RL_METERING_PLATFORM_ORG_ID").strip()) or any(
+        (os.environ.get(name) or "").strip()
+        for name in (
+            "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY",
+            "AGENTCC_SANDBOX_EPHEMERAL_KEYS",
+        )
+    )
 
 
 def _ephemeral_keys_required() -> bool:
@@ -111,13 +139,14 @@ def _ephemeral_keys_required() -> bool:
     ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` decides when it is set to a
     non-blank value, in either direction (``false`` is the Cloud rollback).
     Unset or blank, it is on when ``CLOUD_DEPLOYMENT`` names a Future AGI Cloud
-    region and off on a self-hosted install, where no platform organization may
-    resolve and every calling launch would be refused.
+    region with per-run keys configured (``per_run_keys_configured``) and off
+    otherwise: on a self-hosted install no platform organization may resolve and
+    every calling launch would be refused.
     """
     raw = (os.environ.get("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY") or "").strip()
     if raw:
         return raw.lower() in {"1", "true", "yes", "on"}
-    return is_cloud_env(_cloud_deployment())
+    return _on_cloud() and per_run_keys_configured()
 
 
 def _sandbox_key_max_spend_usd(override: float | None = None) -> float:
@@ -763,13 +792,14 @@ def issue_ephemeral_sandbox_key(
     control-plane key ownership checks without claiming a person UUID identity.
     ``speech_relay`` and ``platform_funded`` are explicit server-side flags; any
     reserved keys in ``extra_metadata`` are stripped.
-    Returns ``None`` when the key cannot be created and per-run keys are not
-    required (``_ephemeral_keys_required``: off by default on a self-hosted
-    install, on by default on Future AGI Cloud);
-    non-calling sandbox launches switch to a per-run ``reading_model_credentials``
-    token on ``None`` while calling launches keep the deployment's
-    ``AGENTCC_HARNESS_API_KEY``. Raises ``HostedHarnessError`` (503) directly
-    when that setting is true and the key cannot be created.
+    Returns ``None`` when this deployment does not use per-run keys
+    (``per_run_keys_configured``), and when the key cannot be created and per-run
+    keys are not required (``_ephemeral_keys_required``: off by default on a
+    self-hosted install, on once configured on Future AGI Cloud). In the second
+    case non-calling sandbox launches switch to a per-run
+    ``reading_model_credentials`` token while calling launches keep the
+    deployment's ``AGENTCC_HARNESS_API_KEY``. Raises ``HostedHarnessError`` (503)
+    directly when keys are required and the key cannot be created.
     """
     if not _ephemeral_keys_enabled():
         return None

@@ -2001,12 +2001,11 @@ def platform_model_gateway(for_sandbox: bool = False) -> tuple[str, str]:
     """The sandbox-reachable AgentCC URL and the platform-owned gateway key.
 
     ``for_sandbox``: requires ``AGENTCC_HARNESS_API_KEY`` to be configured, never
-    falling back to the platform-wide ``AGENTCC_INTERNAL_API_KEY``. Sandbox launches
-    attempt to replace this shared harness key with a per-run scoped ephemeral gateway
-    key (falling back to a per-run ``reading_model_credentials`` token on non-calling
-    paths, or failing closed with HTTP 503 on calling paths when per-run keys are
-    required: ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY``, which defaults to on for
-    Future AGI Cloud and off for self-hosted installs).
+    falling back to the platform-wide ``AGENTCC_INTERNAL_API_KEY``. Where per-run keys
+    are in use (``per_run_keys_configured``), sandbox launches replace this shared
+    harness key with a per-run scoped ephemeral gateway key (falling back to a per-run
+    ``reading_model_credentials`` token on non-calling paths, or failing closed with
+    HTTP 503 when per-run keys are required: ``_ephemeral_keys_required``).
     """
     url = str(
         os.environ.get("ALK_HOSTED_AGENTCC_BASE_URL")
@@ -2151,7 +2150,7 @@ def _require_ephemeral_sandbox_key(
     Calls ``_mint_ephemeral_sandbox_key`` whenever ``simulator_env`` carries a
     gateway key. When issuance returns ``None``, fails closed with HTTP 503
     (``sandbox_ephemeral_key_unavailable``) only if per-run keys are required
-    (``_ephemeral_keys_required``: on by default for Future AGI Cloud); otherwise
+    (``_ephemeral_keys_required``: on for Future AGI Cloud once configured); otherwise
     keeps the configured ``AGENTCC_HARNESS_API_KEY`` fallback in ``simulator_env``.
     """
     has_gateway_key = bool(
@@ -2194,9 +2193,14 @@ def _require_scoped_model_sandbox_env(
     endpoint_base_url: str | None = None,
 ) -> tuple[dict[str, str], str | None, str | None]:
     """Ensure a reading, authoring, reviewed-build, or chat sandbox never receives
-    the shared platform harness gateway key.
+    the shared platform harness gateway key where per-run keys are in use.
 
-    Tries ``_mint_ephemeral_sandbox_key`` first (issuing a platform-owned
+    Future AGI Cloud with no per-run key setting (``per_run_keys_configured``)
+    keeps the harness key here, as on its calling launches. The run token is no
+    stand-in for it: its small spend cap and lifetime are sized for one reading,
+    and its endpoint accepts no authoring key.
+
+    Otherwise tries ``_mint_ephemeral_sandbox_key`` first (issuing a platform-owned
     per-run key with customer organization/workspace attribution); if that
     returns ``None`` (for example when gateway admin credentials or the
     platform org are unavailable or key issuance fails), switches the sandbox
@@ -2208,7 +2212,9 @@ def _require_scoped_model_sandbox_env(
         str(simulator_env.get("AGENTCC_API_KEY") or "").strip()
         or str(simulator_env.get("ALK_CLAUDE_GATEWAY_API_KEY") or "").strip()
     )
-    if not has_gateway_key:
+    from simulate.services.sandbox_ephemeral_key import per_run_keys_configured
+
+    if not has_gateway_key or not per_run_keys_configured():
         return simulator_env, None, None
     updated, minted_key_id = _mint_ephemeral_sandbox_key(
         simulator_env,
