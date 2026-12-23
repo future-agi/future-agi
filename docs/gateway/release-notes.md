@@ -142,6 +142,35 @@ Proof: `TestStoreSetKeepsTheLastSavedOrActivatedConfig`,
 **Who notices:** an admin who activates an older config version. **What to
 do:** nothing.
 
+### A gateway loads the org configs in pages, and is ready after the first load
+
+- The gateway asks the control plane for 100 organizations at a time. Before,
+  one answer held all of them: with about 1,000 organizations it took longer
+  than the gateway waits, and above 10 MiB the gateway could not read it. Until
+  a load succeeded, the gateway refused every organization's key.
+- The pages are applied together. If one fails, the last good configs stay and
+  the gateway tries again.
+- `/readyz` answers 503 until the first load is applied. The reason it gives is
+  `waiting for the first org config load from the control plane`. An
+  organization whose config cannot be built does not hold it back. A new
+  install whose database has no tables yet still reports ready, and so does a
+  gateway without a control plane.
+- Each load logs its number of organizations and pages, its size and its time.
+  A load above 100 MiB logs one warning.
+- The key sync no longer waits for the org configs: a long load does not delay
+  the refusal of a revoked key.
+
+Proof: `internal/tenant` `TestOrgSync_*`,
+`TestPeriodicSync_ALongOrgLoadDoesNotDelayTheKeySync`, `internal/server`
+`TestReadyz_WaitsForTheFirstOrgConfigLoad`, `cmd/agentcc`
+`TestReadiness_WaitsForTheOrgConfigsOfManyOrgs`.
+
+**Who notices:** whoever runs a gateway with a control plane: a gateway that
+starts can report ready later, by the time its organizations take to load, and
+stays not ready while the control plane cannot answer
+`/agentcc/org-configs/bulk/`. **What to do:** nothing. The gateway and the
+backend can be updated in either order; the pages need both.
+
 ### Settings that cannot work are refused when you save them
 
 - A cache lifetime must be a number of seconds or one number with a unit
