@@ -173,9 +173,10 @@ def test_resolve_resource_trace_applies_projection_and_policy_failure_hides(
     from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
     project_id = str(uuid.uuid4())
+    trace_id = str(uuid.uuid4())
     raw_span = {
         "id": "span-1",
-        "trace_id": "trace-1",
+        "trace_id": trace_id,
         "parent_id": None,
         "name": "root",
         "input": f"hello {_SAMPLE_TOKEN}",
@@ -200,12 +201,13 @@ def test_resolve_resource_trace_applies_projection_and_policy_failure_hides(
     link = SimpleNamespace(
         id=uuid.uuid4(),
         resource_type="trace",
-        resource_id="trace-1",
+        resource_id=trace_id,
         organization=None,
         workspace=None,
     )
 
     # Privacy off: credentials scrubbed, structure intact.
+    orig_policy_mode = shared_trace_projection._policy_mode
     monkeypatch.setattr(shared_trace_projection, "_policy_mode", lambda _pid: None)
     resolved = shared_link._resolve_resource(link)
     assert resolved is not None
@@ -219,10 +221,31 @@ def test_resolve_resource_trace_applies_projection_and_policy_failure_hides(
         raise RuntimeError("db unavailable")
 
     monkeypatch.setattr(shared_trace_projection, "_redaction_mode", _boom)
-    monkeypatch.setattr(
-        shared_trace_projection, "_policy_mode", shared_trace_projection._policy_mode
-    )
+    monkeypatch.setattr(shared_trace_projection, "_policy_mode", orig_policy_mode)
     hidden = shared_link._resolve_resource(link)
     assert hidden is not None
     assert hidden["trace"]["input"] == "[hidden: io]"
     assert hidden["observation_spans"][0]["observation_span"]["input"] == "[hidden: io]"
+
+
+def test_project_shared_trace_detail_handles_deep_span_chain(monkeypatch) -> None:
+    monkeypatch.setattr(shared_trace_projection, "_policy_mode", lambda _pid: None)
+    node: dict = {"observation_span": {"id": "leaf", "input": "ok"}, "children": []}
+    for i in range(1200):
+        node = {
+            "observation_span": {"id": f"s-{i}", "input": "ok"},
+            "children": [node],
+        }
+    detail = {
+        "trace": {"id": str(uuid.uuid4())},
+        "observation_spans": [node],
+        "summary": {"total_spans": 1201},
+    }
+    projected = shared_trace_projection.project_shared_trace_detail(detail, "proj-1")
+    cur = projected["observation_spans"][0]
+    depth = 0
+    while cur["children"]:
+        cur = cur["children"][0]
+        depth += 1
+    assert depth == 1200
+    assert cur["observation_span"]["id"] == "leaf"

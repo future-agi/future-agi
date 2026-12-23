@@ -741,11 +741,9 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         # No call the trace names can be checked in an organization that is
         # unknown, so the trace is served with no URL at all.
         withhold_every_url(cast(dict, detail))
-    if isinstance(detail, dict):
-        from tracer.utils.shared_trace_projection import project_shared_trace_detail
+    from tracer.utils.shared_trace_projection import project_shared_trace_detail
 
-        return project_shared_trace_detail(detail, str(group.project_id))
-    return detail
+    return project_shared_trace_detail(detail, str(group.project_id))
 
 
 def _resolve_resource(link):

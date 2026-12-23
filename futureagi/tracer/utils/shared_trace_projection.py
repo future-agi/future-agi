@@ -192,15 +192,17 @@ class _ScrubBudget:
             raise _ScrubBudgetExceeded()
 
     def _charge(self, value: Any) -> None:
-        if isinstance(value, str):
-            self.scanned += len(value)
-        elif isinstance(value, dict):
-            for key, item in value.items():
-                self._charge(key)
-                self._charge(item)
-        elif isinstance(value, (list, tuple)):
-            for item in value:
-                self._charge(item)
+        stack: list[Any] = [value]
+        while stack:
+            current = stack.pop()
+            if isinstance(current, str):
+                self.scanned += len(current)
+            elif isinstance(current, dict):
+                for key, item in current.items():
+                    stack.append(item)
+                    stack.append(key)
+            elif isinstance(current, (list, tuple)):
+                stack.extend(current)
 
 
 class _Masker:
@@ -353,23 +355,36 @@ def _eval_score(score, redact, budget=None):
 def _entry(entry, redact, budget=None):
     # The tree keys (children here, observation_spans in _project) never reach
     # the depth-capped scrub: each span's own values are scrubbed instead.
+    # Walk children iteratively so deep span chains never hit recursion limits.
     if not isinstance(entry, dict):
         return _scrubbed(redact(entry), budget)
-    projected = {}
-    for key, value in entry.items():
-        if key == "observation_span":
-            projected[key] = _record(value, _SPAN_STRUCTURAL_KEYS, redact, budget)
-        elif key == "children" and isinstance(value, list):
-            projected[key] = [_entry(child, redact, budget) for child in value]
-        elif key == "eval_scores" and isinstance(value, list):
-            projected[key] = [_eval_score(score, redact, budget) for score in value]
-        elif key == "eval_rollup":
-            projected[key] = _rollup(value, redact, budget)
-        elif key in _ENTRY_PASSTHROUGH_KEYS:
-            _put(projected, key, value, budget)
-        else:
-            _put(projected, key, redact(value), budget)
-    return projected
+    root_projected: dict[str, Any] = {}
+    stack: list[tuple[dict[str, Any], dict[str, Any]]] = [(entry, root_projected)]
+    while stack:
+        current, projected = stack.pop()
+        for key, value in current.items():
+            if key == "observation_span":
+                projected[key] = _record(value, _SPAN_STRUCTURAL_KEYS, redact, budget)
+            elif key == "children" and isinstance(value, list):
+                projected_children: list[Any] = [None] * len(value)
+                projected[key] = projected_children
+                for idx in range(len(value) - 1, -1, -1):
+                    child = value[idx]
+                    if isinstance(child, dict):
+                        child_projected: dict[str, Any] = {}
+                        projected_children[idx] = child_projected
+                        stack.append((child, child_projected))
+                    else:
+                        projected_children[idx] = _scrubbed(redact(child), budget)
+            elif key == "eval_scores" and isinstance(value, list):
+                projected[key] = [_eval_score(score, redact, budget) for score in value]
+            elif key == "eval_rollup":
+                projected[key] = _rollup(value, redact, budget)
+            elif key in _ENTRY_PASSTHROUGH_KEYS:
+                _put(projected, key, value, budget)
+            else:
+                _put(projected, key, redact(value), budget)
+    return root_projected
 
 
 def _project(detail, redact, budget=None):
