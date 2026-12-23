@@ -9,9 +9,10 @@ import Typography from "@mui/material/Typography";
 import { useSnackbar } from "notistack";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
-import { useSandboxServices } from "../api/queries";
+import { servicesNotOffered, useSandboxServices } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
 import Section from "../components/Section";
+import { mayResume } from "../lib/format";
 import { sandboxErrorText } from "../lib/offerCopy";
 import {
   gatewayRefusalCopy,
@@ -23,11 +24,14 @@ const mono = {
   fontSize: 11,
 };
 
+const NOT_OFFERED =
+  "Services and preview links are not available for sandboxes on this deployment. You can still run commands in the sandbox.";
+
 /**
  * The services of a running sandbox and their preview links. The server is
- * asked at once, so a deployment without services says so (in its own words)
- * before anyone starts a server for a preview. Any other failure is shown as a
- * failure, never as an empty list.
+ * asked at once, so a deployment without services says so before anyone starts
+ * a server for a preview. Any other failure is shown as a failure, never as an
+ * empty list; what was read before stays below it.
  */
 export default function PortsPanel({ sandbox }) {
   const api = useSandboxesApi();
@@ -60,7 +64,8 @@ export default function PortsPanel({ sandbox }) {
 
   const list = services.data ?? [];
   const refused = isRouteRefusedByGateway(services.error);
-  const notOffered = services.error?.code === "services_unavailable" || refused;
+  const notOffered = servicesNotOffered(services.error);
+  const failed = Boolean(services.error) && !notOffered;
 
   return (
     <Section
@@ -83,24 +88,11 @@ export default function PortsPanel({ sandbox }) {
         ) : null
       }
     >
-      {!active ? (
-        <Typography typography="s2" color="text.secondary">
-          Resume this sandbox to inspect running services and preview ports.
-        </Typography>
-      ) : notOffered ? (
-        <Typography
-          typography="s2"
-          color="text.secondary"
-          data-testid="ports-unavailable"
-        >
-          {refused
-            ? gatewayRefusalCopy("Previewing a sandbox's services")
-            : sandboxErrorText(services.error)}
-        </Typography>
-      ) : services.error && !services.data ? (
+      {active && failed && (
         <Alert
           severity="error"
           data-testid="ports-error"
+          sx={list.length > 0 ? { mb: 1 } : undefined}
           action={
             <Button
               size="small"
@@ -114,8 +106,26 @@ export default function PortsPanel({ sandbox }) {
         >
           Couldn&apos;t read this sandbox&apos;s services.{" "}
           {sandboxErrorText(services.error)}
+          {list.length > 0 && " Below is what was read before."}
         </Alert>
-      ) : services.isLoading ? (
+      )}
+      {!active ? (
+        <Typography typography="s2" color="text.secondary">
+          {mayResume(sandbox)
+            ? "Resume this sandbox to inspect running services and preview ports."
+            : "Services and preview ports are shown for your own sandboxes while they run."}
+        </Typography>
+      ) : notOffered ? (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="ports-unavailable"
+        >
+          {refused
+            ? gatewayRefusalCopy("Previewing a sandbox's services")
+            : NOT_OFFERED}
+        </Typography>
+      ) : failed && list.length === 0 ? null : services.isLoading ? (
         <Typography typography="s2" color="text.secondary">
           Checking active sandbox services...
         </Typography>
