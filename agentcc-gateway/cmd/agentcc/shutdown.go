@@ -51,28 +51,31 @@ func resolveShutdownDrainTimeout(cfg *config.Config) time.Duration {
 }
 
 type shutdownDrainTargets struct {
-	stopServer      func(context.Context) error
-	drainCredits    func(context.Context) creditsplugin.DrainSummary
-	drainMCPCredits func(context.Context) (before, remaining int)
-	closeLogging    func(context.Context)
-	droppedLogs     func() int64
-	closeAlerts     func(context.Context) (unsent int)
-	closeAudit      func()
-	closeOTel       func()
-	closeRedis      func()
+	stopServer                 func(context.Context) error
+	drainCredits               func(context.Context) creditsplugin.DrainSummary
+	drainMCPCredits            func(context.Context) (before, remaining int)
+	drainCapabilitySettlements func(context.Context) (before, remaining int)
+	closeLogging               func(context.Context)
+	droppedLogs                func() int64
+	closeAlerts                func(context.Context) (unsent int)
+	closeAudit                 func()
+	closeOTel                  func()
+	closeRedis                 func()
 }
 
 type shutdownDrainSummary struct {
-	ServerErr           error
-	Credits             creditsplugin.DrainSummary
-	MCPPendingBefore    int
-	MCPPendingRemaining int
-	LogsDropped         int64
-	AlertsUnsent        int
-	AuditTimedOut       bool
-	OTelTimedOut        bool
-	TimedOut            bool
-	Duration            time.Duration
+	ServerErr                  error
+	Credits                    creditsplugin.DrainSummary
+	MCPPendingBefore           int
+	MCPPendingRemaining        int
+	CapabilityPendingBefore    int
+	CapabilityPendingRemaining int
+	LogsDropped                int64
+	AlertsUnsent               int
+	AuditTimedOut              bool
+	OTelTimedOut               bool
+	TimedOut                   bool
+	Duration                   time.Duration
 }
 
 // remainingDeadline returns how much time remains on ctx, or 0 if ctx is nil,
@@ -151,6 +154,13 @@ func executeGracefulShutdown(serverCtx context.Context, drainTimeout time.Durati
 	if t.drainMCPCredits != nil {
 		if drainCtx.Err() == nil {
 			summary.MCPPendingBefore, summary.MCPPendingRemaining = t.drainMCPCredits(drainCtx)
+		} else {
+			summary.TimedOut = true
+		}
+	}
+	if t.drainCapabilitySettlements != nil {
+		if drainCtx.Err() == nil {
+			summary.CapabilityPendingBefore, summary.CapabilityPendingRemaining = t.drainCapabilitySettlements(drainCtx)
 		} else {
 			summary.TimedOut = true
 		}
