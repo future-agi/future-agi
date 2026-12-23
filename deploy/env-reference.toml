@@ -1678,7 +1678,7 @@ matters in an image built with a PostHog key.
     keys = ["SIGNUP_MODE"]
     default = "closed once the first account exists"
     setups = ["S", "D", "H"]
-    text = "`open` lets anyone who can reach the UI make an account. `closed` or `invite_only`: after the first account, new people come in by invite only, and sign-up answers `403` with `SIGNUP_CLOSED`. Read on installs without an Enterprise license."
+    text = "`open`: the sign-up API makes an account for anyone who can reach it (the sign-up page of an install with an account still leads to the sign-in page). `closed` or `invite_only`: after the first account, new people come in by invite only, and sign-up answers `403` with `SIGNUP_CLOSED`. Read on installs without an Enterprise license."
 
     [[part.section.row]]
     keys = ["SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY"]

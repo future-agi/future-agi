@@ -15,8 +15,9 @@ Future AGI, its Omega gateway and Omega EE trust each other through two things:
 - **A key pair.** Future AGI signs a short session for each signed-in person
   with the private key. The gateway and Omega EE check it with the public keys
   and the name of the signer, the issuer.
-- **A shared secret.** Future AGI signs the events that tell Omega EE when a
-  person was removed.
+- **A shared secret.** The gateway signs its request for Omega EE's list of
+  routes with it, and Future AGI the events that tell Omega EE when a person was
+  removed. With two different secrets the Console stays closed.
 
 ## 1. Make the keys
 
@@ -101,15 +102,22 @@ The gateway serves the Console's files, also with Omega EE elsewhere: put the
 ./bin/install --with-omega
 ```
 
-It checks the settings before it changes anything, starts the gateway and the
-Console, and ends when the gateway reaches Omega EE.
+Add `--from-source` when the release named in the checkout has no sign-in for
+Omega yet; the installer says so. It checks the settings before it changes
+anything, starts the gateway and the Console, and ends when the gateway reaches
+Omega EE.
+
+A key file or a setting that does not fit keeps only Omega from starting, never
+Future AGI. `docker compose logs omega-keys-init` names it.
 
 ## 6. Check the connection
 
-Make a key under **Keys** in the app and call Omega with it, on the address you
-open Future AGI on:
+Make a new key under **Keys** in the app (the system key that is listed there
+already does not work for Omega) and call Omega with it, on the address you open
+Future AGI on:
 
 ```bash
+export FI_API_KEY=the-new-api-key FI_SECRET_KEY=its-secret-key
 curl -s http://localhost:3000/omega/api/readyz
 curl -s -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" \
   http://localhost:3000/omega/api/workspace/capabilities
@@ -123,30 +131,53 @@ the events about removed people: `"channel": "ready"` and nothing under
 `last_errors`. On Distributed, write `backend` in place of `-u 10001` and `app`:
 as another user the command cannot read the secret and says `misconfigured`.
 
+None of the three uses the two keys of step 4. Ask Omega EE itself for the first
+one; `200` is right and `401` means that the two sides have different values:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' \
+  -H "Authorization: Bearer the-value-in-.env" https://omega.example.com/os/status
+```
+
+No command shows whether `OMEGA_EE_INTERNAL_TOKEN` is the same on both sides.
+Compare it by hand.
+
 | What you see | What to look at |
 | --- | --- |
 | `minted_wrong_issuer` | `OMEGA_SQUAD_DELEGATION_ISSUER` is set in `.env` and differs from `OMEGA_ASSERTION_ISSUER`. Remove it. |
 | `assertion_invalid` | Omega EE's `host-assertions.json` has another issuer or other public keys. Make it again (step 2) and restart Omega EE. |
-| `"ee":"fail"` and `omega_remote_unreachable` | Omega EE does not run or is not at `OMEGA_REMOTE_BASE_URL`. It does not start without `OMEGA_ACCOUNTS=1` or with host assertions off; its log says why. |
-| `"ee":"fail"` and `"manifest":"closed"` | Omega EE answers but refuses the name it is called by: `OMEGA_OS_ALLOWED_HOSTS`. |
-| `ee_refused_signature` under `last_errors` | Omega EE has another `host-events-secrets.json`. Copy it again (step 2) and restart Omega EE; the waiting events are sent then. |
+| `manifest_temporarily_unavailable` or `omega_remote_unreachable` | Omega EE does not run, or is not at `OMEGA_REMOTE_BASE_URL` (its host or port). It does not start without `OMEGA_ACCOUNTS=1` or with host assertions off; its log says why. |
+| `route_not_in_manifest` and `"ee":"fail"` | Omega EE answers but refuses the name it is called by: `OMEGA_OS_ALLOWED_HOSTS`. |
+| `route_not_in_manifest` and `"ee":"ok"` with `"manifest":"closed"` | Omega EE has another `host-events-secrets.json`. Copy it again (step 2) and restart Omega EE. |
+| `ee_refused_signature` under `last_errors` | The same. It shows a minute or more after a person was removed; the waiting events are sent once the files are the same. |
+| `no_bearer` | `FI_API_KEY` or `FI_SECRET_KEY` is not set in this terminal. |
+| `omega_key_not_admitted` | That key is not for Omega. Make a new one under **Keys**. |
 | `not_found` for `/workspace/capabilities` | `OMEGA_WORKSPACE_TENANCY=per-caller` is missing at Omega EE. |
 
 ## Without the Compose overlay
 
 The overlay gives each service the settings above under its own names. A Future
-AGI API or a gateway you start yourself needs them spelled out:
+AGI API or a gateway you start yourself needs them spelled out. These are the
+keys and addresses; everything else the overlay sets is in
+`docker-compose.omega.standalone.yml` in this folder:
 
 | Service | Setting | Value |
 | --- | --- | --- |
 | Future AGI's API | `OMEGA_SQUAD_DELEGATION_ISSUER` | the issuer |
 | | `OMEGA_SQUAD_DELEGATION_KEY_ID` | `selfhost-1`, the `kid` in `issuer.jwks.json` |
 | | `OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE` | path of `issuer.pem` |
+| | `OMEGA_EE_INTERNAL_URL` | Omega EE's address |
+| | `OMEGA_OS_API_KEY`, `OMEGA_EE_INTERNAL_TOKEN` | the values Omega EE has |
 | Future AGI's API and workers | `OMEGA_HOST_EVENTS_URL` | Omega EE's address and `/host/events` |
 | | `OMEGA_HOST_EVENTS_KEY_ID` | `selfhost-1`, the name of the key in `host-events-secrets.json` |
 | | `OMEGA_HOST_EVENTS_SECRET_FILE` | path of a file that holds only the secret of that key |
 | | `OMEGA_HOST_EVENTS_ALLOW_HTTP` | `1` when that address is plain `http` |
-| The gateway | `OMEGA_REMOTE_BASE_URL` | Omega EE's address |
+| The gateway | `OMEGA_GATEWAY_MODE` | `local-container`, also when it runs without a container |
+| | `OMEGA_GATEWAY_BASE_PATH` | `/omega/api` |
+| | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | path of `services/omega-gateway/config/selfhost-route-policy.json` |
+| | `OMEGA_ALLOWED_ORIGINS` | the address people open Future AGI on |
+| | `OMEGA_GATEWAY_LOCAL_HOSTS` | the hosts among these addresses that use plain `http`, other than this machine |
+| | `OMEGA_REMOTE_BASE_URL` | Omega EE's address |
 | | `OMEGA_SESSION_EXCHANGE_URL` | the API's address and `/accounts/omega/session-exchange/` |
 | | `OMEGA_ASSERTION_ISSUER` | the issuer |
 | | `OMEGA_ASSERTION_JWKS_FILE` | path of `issuer.jwks.json` |

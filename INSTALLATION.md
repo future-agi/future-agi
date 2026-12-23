@@ -246,8 +246,9 @@ Team invites work without email too: the invite dialog returns a link for each
 invitee for you to share. To have them emailed, see [Email](#email).
 
 Public sign-up closes once the first account exists, so everyone else comes in
-by invite. To let anyone who can reach the UI make an account, set
-`SIGNUP_MODE=open` in `.env` and run `docker compose up -d`.
+by invite. `SIGNUP_MODE=open` in `.env`, followed by `docker compose up -d`, opens
+the sign-up API again to anyone who can reach it. The sign-up page still leads to
+the sign-in page, so invite people also then.
 
 ### Stop, start and remove
 
