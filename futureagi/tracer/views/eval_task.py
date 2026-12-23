@@ -24,7 +24,7 @@ from django.db.models import (
     Value,
 )
 from django.db.models.fields.json import KT
-from django.db.models.functions import Cast, Coalesce, Left, Length, NullIf
+from django.db.models.functions import Cast, Coalesce, Collate, Left, Length, NullIf
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg import openapi
@@ -1334,14 +1334,14 @@ _EVAL_TASK_LIST_DATETIME_FIELDS = {
     "created_at": "created_at",
     "last_run": "last_run",
 }
-# Keep every result-table text filter and text sort in ``FilterEngine``.
-# Python's Unicode ``str.lower`` and code-point ordering are not equivalent to
-# PostgreSQL's locale-dependent ILIKE/collation semantics, and a different
-# ordering would move rows across page boundaries.
+# Keep result-table text filters in ``FilterEngine`` (Python's Unicode
+# ``str.lower`` differs from PostgreSQL ILIKE), while text sorts use
+# ``COLLATE "C"`` byte order to match Python's UTF-8 code-point ordering.
 _EVAL_TASK_LIST_SORT_FIELDS = {
     **_EVAL_TASK_LIST_NUMBER_FIELDS,
     **_EVAL_TASK_LIST_DATETIME_FIELDS,
 }
+_EVAL_TASK_LIST_TEXT_SORT_FIELDS = {"name": "name", "status": "status"}
 
 
 def _eval_task_number_filter_q(field_name, filter_op, filter_value):
@@ -1442,6 +1442,9 @@ def _eval_task_list_orm_queryset(
     """
 
     sort_fields = dict(_EVAL_TASK_LIST_SORT_FIELDS)
+    text_sort_fields = dict(_EVAL_TASK_LIST_TEXT_SORT_FIELDS)
+    if include_project_name:
+        text_sort_fields["project_name"] = "project__name"
 
     candidate = queryset
     for filter_item in filters:
@@ -1472,13 +1475,20 @@ def _eval_task_list_orm_queryset(
     if sort_params:
         ordering = []
         for sort_param in sort_params:
-            field_name = sort_fields.get(sort_param.get("column_id"))
-            if field_name is None:
+            column_id = sort_param.get("column_id")
+            if column_id in sort_fields:
+                expression = F(sort_fields[column_id])
+            elif column_id in text_sort_fields:
+                expression = Collate(F(text_sort_fields[column_id]), "C")
+            elif column_id == "project_name":
+                # Not present in list_eval_tasks rows; keep default ordering.
+                continue
+            else:
                 return None
             if sort_param.get("direction", "asc") == "desc":
-                ordering.append(F(field_name).desc(nulls_first=True))
+                ordering.append(expression.desc(nulls_first=True))
             else:
-                ordering.append(F(field_name).asc(nulls_last=True))
+                ordering.append(expression.asc(nulls_last=True))
         # Preserve the legacy -created_at tie ordering, with ID as the final
         # deterministic cursor so adjacent numbered pages cannot overlap.
         ordering.append(F("created_at").desc())
