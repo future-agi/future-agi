@@ -1,0 +1,270 @@
+# shellcheck shell=bash
+# bin/install --with-omega: checks what Omega needs before the installer
+# changes anything, then makes the keys, records the settings, and waits for
+# Omega to run. Sourced with the repository root as the working directory;
+# needs env.sh, images.sh, secrets.sh, bin/install's output helpers,
+# preflight_fail, install_retry_command and compose_service_snapshot, and the
+# settings DC, NO_UP and WITH_OMEGA.
+
+# The Omega EE server the overlays start (profile omega-ee).
+OMEGA_BUNDLED_URL=http://omega-ee:8787
+OMEGA_GUIDE='deploy/README.md, "Add Omega with the installer"'
+# The settings that name key files, in the order init-keys.sh prints them.
+OMEGA_FILE_SETTINGS=(OMEGA_HOST_EVENTS_SECRETS_FILE OMEGA_ASSERTION_JWKS_FILE OMEGA_ISSUER_PRIVATE_KEY_PATH OMEGA_GATEWAY_ROUTE_POLICY_FILE)
+
+OMEGA_MISSING=()
+# NAME=VALUE lines omega_record_settings still has to write to .env.
+OMEGA_NEW_SETTINGS=()
+# After omega_wait_ready: ready, or down with the reason in OMEGA_PROBLEM.
+OMEGA_STATE=""
+OMEGA_PROBLEM=""
+
+omega_lacks() { OMEGA_MISSING+=("$1"); }
+
+# Succeeds when PROFILE is in the comma-separated COMPOSE_PROFILES Compose uses.
+omega_profile_is_on() { # PROFILE
+  [[ ",$(compose_env_value COMPOSE_PROFILES ""), " == *",$1,"* ]]
+}
+
+# Whether this run installs Omega: asked for with --with-omega, or recorded in
+# .env by an earlier run (its overlay in COMPOSE_FILE and its profile).
+omega_is_selected() {
+  if (( WITH_OMEGA == 1 )); then return 0; fi
+  [[ "$(compose_env_value COMPOSE_FILE "")" == *deploy/docker-compose.omega.* ]] && omega_profile_is_on omega
+}
+
+# Whether this install runs its own Omega EE. --with-omega adds it unless
+# OMEGA_REMOTE_BASE_URL names another server.
+omega_runs_own_server() {
+  local url
+  if omega_profile_is_on omega-ee; then return 0; fi
+  url=$(compose_env_value OMEGA_REMOTE_BASE_URL "")
+  (( WITH_OMEGA == 1 )) && [[ -z "$url" || "${url%/}" == "$OMEGA_BUNDLED_URL" ]]
+}
+
+# Whether the Console files come from the bundle image. --with-omega adds it
+# unless OMEGA_CONSOLE_STATIC_DIR names a folder that has them.
+omega_runs_console_bundle() {
+  if omega_profile_is_on omega-console-bundle; then return 0; fi
+  (( WITH_OMEGA == 1 )) && [[ -z "$(compose_env_value OMEGA_CONSOLE_STATIC_DIR "")" ]]
+}
+
+# The profiles --with-omega turns on, one a line.
+omega_profiles() {
+  printf 'omega\n'
+  if omega_runs_console_bundle; then printf 'omega-console-bundle\n'; fi
+  if omega_runs_own_server; then printf 'omega-ee\n'; fi
+}
+
+# Whether the gateway's image is built from this checkout.
+omega_builds_gateway() {
+  omega_is_selected && [[ -z "$(compose_env_value OMEGA_GATEWAY_IMAGE "")" ]]
+}
+
+# An image has to be on this machine or in a registry it can pull from. No
+# option of the installer builds these two: they come from Omega EE.
+omega_check_image() { # VAR DEFAULT WHAT BUILD_COMMAND
+  local image
+  image=$(compose_env_value "$1" "$2")
+  if docker image inspect "$image" >/dev/null 2>&1; then
+    ok "  $3: $image"
+  elif [[ "$image" == *:local ]]; then
+    omega_lacks "$3: image $image is not on this machine. Build it in your Omega EE checkout with \`$4\`, or set $1 in .env to an image this machine can pull"
+  elif image_ref_floats "$image" && ! floating_images_allowed; then
+    omega_lacks "$3: $1=$image is latest or untagged. Pin it to a release tag or digest"
+  elif (( NO_UP == 1 )); then
+    ok "  $3: $image (pulled when the stack starts)"
+  else
+    say "  Pulling $image"
+    if docker pull --quiet "$image" >/dev/null; then
+      ok "  $3: $image"
+    else
+      omega_lacks "$3: this machine cannot pull $image (the line above says why). Check $1 in .env and \`docker login\`"
+    fi
+  fi
+}
+
+# A setting that names a file has to name one. An empty setting is fine: the
+# installer makes that file.
+omega_check_file() { # VAR
+  local file
+  file=$(compose_env_value "$1" "")
+  if [[ -z "$file" ]]; then return 0; fi
+  if [[ "$file" != /* ]]; then
+    omega_lacks "$1 has to be an absolute path, and is $file"
+  elif [[ -d "$file" ]]; then
+    omega_lacks "$1 names a folder: $file. Docker makes an empty one when a file it mounts is missing: remove it, then put the file there"
+  elif [[ ! -s "$file" ]]; then
+    omega_lacks "$1 names a file that is missing, empty or not visible to you: $file"
+  fi
+}
+
+# The private key and the public keys belong together: the installer makes
+# both or neither.
+omega_keys_have_to_be_made() {
+  [[ -z "$(compose_env_value OMEGA_HOST_EVENTS_SECRETS_FILE "")" \
+     || -z "$(compose_env_value OMEGA_GATEWAY_ROUTE_POLICY_FILE "")" \
+     || -z "$(compose_env_value OMEGA_ASSERTION_JWKS_FILE "")" ]]
+}
+
+# Everything Omega needs, checked in one go and before .env changes.
+omega_check() {
+  local dir issuer url var item public private
+  step "Checking what Omega needs"
+  OMEGA_MISSING=()
+
+  if omega_runs_own_server; then
+    omega_check_image OMEGA_EE_IMAGE futureagi/omega-ee:local "Omega EE server" \
+      "docker build -f deploy/Dockerfile -t futureagi/omega-ee:local ."
+  else
+    url=$(compose_env_value OMEGA_REMOTE_BASE_URL "")
+    ok "  Omega EE server: yours at $url (OMEGA_REMOTE_BASE_URL)"
+  fi
+  if omega_runs_console_bundle; then
+    omega_check_image OMEGA_CONSOLE_STATIC_IMAGE futureagi/omega-console-static:local "Omega Console files" \
+      "docker build --target console-static -f deploy/Dockerfile -t futureagi/omega-console-static:local ."
+  else
+    dir=$(compose_env_value OMEGA_CONSOLE_STATIC_DIR "")
+    if [[ -z "$dir" ]]; then
+      warn "  Omega Console files: neither the omega-console-bundle profile nor OMEGA_CONSOLE_STATIC_DIR is set, so the Console page stays empty"
+    elif [[ -s "$dir/console.html" || -s "$dir/index.html" ]]; then
+      ok "  Omega Console files: $dir"
+    else
+      omega_lacks "OMEGA_CONSOLE_STATIC_DIR names a folder without the Console's console.html: $dir"
+    fi
+  fi
+
+  for var in "${OMEGA_FILE_SETTINGS[@]}"; do omega_check_file "$var"; done
+  # Half a pair of your own: nobody could open Omega.
+  public=$(compose_env_value OMEGA_ASSERTION_JWKS_FILE "")
+  private=$(compose_env_value OMEGA_ISSUER_PRIVATE_KEY_PATH "")
+  if [[ -n "$public" && -z "$private" && -z "$(compose_env_value OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE "")" ]]; then
+    item="OMEGA_ISSUER_PRIVATE_KEY_PATH is empty. Set it to the private key of the public keys in OMEGA_ASSERTION_JWKS_FILE, or empty both and the installer makes a pair"
+    # An install that ran like this may go on: Future AGI works without it.
+    if (( WITH_OMEGA == 1 )); then omega_lacks "$item"; else warn "  $item"; fi
+  elif [[ -z "$public" && -n "$private" ]]; then
+    omega_lacks "OMEGA_ASSERTION_JWKS_FILE is empty. Set it to the public keys (JWKS) of the key in OMEGA_ISSUER_PRIVATE_KEY_PATH, or empty both and the installer makes a pair"
+  fi
+  issuer=$(compose_env_value OMEGA_ASSERTION_ISSUER "https://localhost/omega")
+  if [[ "$issuer" != https://?* ]]; then
+    omega_lacks "OMEGA_ASSERTION_ISSUER has to start with https://, and is $issuer"
+  fi
+  if omega_keys_have_to_be_made && ! command -v openssl >/dev/null 2>&1; then
+    omega_lacks "openssl, which makes the key files, is not installed"
+  fi
+
+  if (( ${#OMEGA_MISSING[@]} == 0 )); then
+    ok "Omega can be added"
+    return 0
+  fi
+  warn "Omega cannot be added yet. What is missing:"
+  for item in "${OMEGA_MISSING[@]}"; do say "    • $item"; done
+  say "  Where each one comes from: $OMEGA_GUIDE."
+  preflight_fail "Nothing was changed: .env is as it was, and Future AGI runs as before. Put the ${#OMEGA_MISSING[@]} item(s) above in place, then re-run $(install_retry_command)"
+}
+
+# Makes the key files .env does not name yet. The new settings are exported,
+# so Compose can read the stack at once, and written by omega_record_settings.
+omega_prepare_keys() {
+  local lines line public
+  if ! omega_keys_have_to_be_made; then return 0; fi
+  public=$(compose_env_value OMEGA_ASSERTION_JWKS_FILE "")
+  lines=$(./services/omega-gateway/scripts/init-keys.sh) \
+    || die "Could not make Omega's key files (the line above says why). .env is as it was."
+  while IFS= read -r line; do
+    if [[ -n "$(compose_env_value "${line%%=*}" "")" ]]; then continue; fi
+    # Not the new private key next to public keys of your own.
+    if [[ "$line" == OMEGA_ISSUER_PRIVATE_KEY_PATH=* && -n "$public" ]]; then continue; fi
+    OMEGA_NEW_SETTINGS+=("$line")
+    export "${line%%=*}=${line#*=}"
+  done <<<"$lines"
+  ok "Omega's key files are in .futureagi-omega (keep them private and in your backups)"
+}
+
+omega_record_settings() {
+  local line
+  for line in ${OMEGA_NEW_SETTINGS[@]+"${OMEGA_NEW_SETTINGS[@]}"}; do
+    set_env_var "${line%%=*}" "${line#*=}"
+  done
+  OMEGA_NEW_SETTINGS=()
+  # The bundled server's own keys. A server of yours brings its own.
+  if omega_runs_own_server; then
+    fill_secret OMEGA_OS_API_KEY gen_secret
+    fill_secret OMEGA_EE_INTERNAL_TOKEN gen_secret
+  fi
+}
+
+# One look at Omega's containers. Sets OMEGA_STATE to ready, waiting or down.
+omega_look() {
+  local service status code restarts health answer
+  local -a wanted=(omega-keys-init)
+  OMEGA_STATE=waiting
+  if omega_profile_is_on omega-ee; then wanted+=(omega-ee); fi
+  wanted+=(omega-gateway)
+  for service in "${wanted[@]}"; do
+    IFS='|' read -r _ status code restarts health _ <<<"$(compose_service_snapshot "$service")"
+    if [[ "$service" == omega-keys-init ]]; then
+      if [[ "$status" == exited && "$code" == 0 ]]; then continue; fi
+      OMEGA_PROBLEM="omega-keys-init did not finish (it is $status, exit code $code)"
+      if [[ "$status" == exited ]]; then OMEGA_STATE=down; fi
+      return 0
+    fi
+    if [[ "$status" == running && "$health" == healthy ]]; then continue; fi
+    OMEGA_PROBLEM="$service is $status"
+    if [[ "$status" == running ]]; then OMEGA_PROBLEM="$service is $health"; fi
+    if [[ "$restarts" =~ ^[0-9]+$ ]] && (( restarts > 0 )); then
+      OMEGA_PROBLEM="$service keeps stopping ($restarts restarts"
+      # Docker says 0 while the container is up between two stops.
+      if [[ "$code" != 0 ]]; then OMEGA_PROBLEM+=", exit code $code"; fi
+      OMEGA_PROBLEM+=")"
+      if (( restarts >= 3 )); then OMEGA_STATE=down; fi
+    fi
+    return 0
+  done
+  # The gateway's own check of Omega EE and of Future AGI's sign-in.
+  answer=$($DC exec -T omega-gateway node -e \
+    "fetch('http://127.0.0.1:8088/readyz').then(r=>r.text()).then(t=>console.log(t)).catch(()=>{})" \
+    2>/dev/null </dev/null || true)
+  if [[ "$answer" == *'"ready":true'* ]]; then
+    OMEGA_STATE=ready
+    OMEGA_PROBLEM=""
+  else
+    OMEGA_PROBLEM="omega-gateway does not reach everything it needs: ${answer:-no answer}"
+  fi
+}
+
+# Future AGI is up; now the same for Omega. Never stops the install: the
+# summary says what is wrong and the installer then exits 1.
+omega_wait_ready() { # TIMEOUT_SECONDS
+  local deadline
+  step "Waiting for Omega to become ready"
+  deadline=$(( $(date +%s) + $1 ))
+  while :; do
+    omega_look
+    if [[ "$OMEGA_STATE" == ready ]]; then
+      ok "Omega is ready"
+      return 0
+    fi
+    if [[ "$OMEGA_STATE" == down ]] || (( $(date +%s) >= deadline )); then break; fi
+    sleep 5
+  done
+  OMEGA_STATE=down
+  warn "Omega is not running: $OMEGA_PROBLEM"
+}
+
+# Omega's part of the closing summary.
+omega_summary() { # UI_URL
+  say ""
+  if [[ "$OMEGA_STATE" != ready ]]; then
+    say "  ${BOLD}${YELLOW}Omega is not running (ACTION REQUIRED)${RESET}"
+    say "     ${OMEGA_PROBLEM}"
+    say "     See why:  ${BOLD}$DC logs --tail 50 omega-keys-init omega-ee omega-gateway${RESET}"
+    say "     Then re-run ${BOLD}$(install_retry_command)${RESET}. Future AGI itself runs without it."
+    return 0
+  fi
+  say "  ${BOLD}Omega${RESET}"
+  say "     Console:  $1/dashboard/console"
+  if omega_profile_is_on omega-ee && [[ -z "$(compose_env_value OMEGA_EE_ARGS "")" ]]; then
+    say "     Chats need a model: set OMEGA_EE_ARGS in .env ($OMEGA_GUIDE)."
+  fi
+}

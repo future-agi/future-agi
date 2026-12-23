@@ -1282,11 +1282,8 @@ reaches through the Omega gateway
 ([services/omega-gateway/README.md](services/omega-gateway/README.md)). To
 start the `omega-gateway` sidecar with Compose (`--profile omega`, built from
 `services/omega-gateway` with health checks when `OMEGA_GATEWAY_IMAGE` is unset)
-— or run the full local Omega stack (`--profile omega --profile omega-console-bundle --profile omega-ee`,
-which `./bin/install --with-omega` enables automatically, using `OMEGA_EE_IMAGE`
-defaulting to `futureagi/omega-ee:local` and writing `OMEGA_REMOTE_BASE_URL=http://omega-ee:8787`
-in `.env` when unset while keeping overlay defaults untouched when `--profile omega-ee`
-is not active) —
+— or add the gateway, the Console and an Omega EE server of this install's own
+in one step ([Add Omega with the installer](deploy/README.md#add-omega-with-the-installer)) —
 and toggle `VITE_OMEGA_CONSOLE` at runtime in `.env` (`/config.js`) without
 rebuilding the frontend image, see
 [deploy/README.md](deploy/README.md#omega-gateway---profile-omega-optional). An

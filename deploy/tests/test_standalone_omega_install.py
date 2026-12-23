@@ -1,0 +1,424 @@
+"""./bin/install --with-omega, run whole in a clean checkout with a stand-in Docker.
+
+The stand-in answers what the installer asks Docker before it starts anything:
+which images are here, which volumes and containers a project has. The tests
+look at what a customer is left with: the exit code, what the installer says
+is missing, and .env byte for byte. Runs that pass the check end at --no-up;
+Omega's readiness wait is run on its own, with the containers' states given.
+Nothing here starts Docker."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+EE_IMAGE = "futureagi/omega-ee:local"
+CONSOLE_IMAGE = "futureagi/omega-console-static:local"
+STANDALONE_OVERLAY = "deploy/docker-compose.omega.standalone.yml"
+DISTRIBUTED_OVERLAY = "deploy/docker-compose.omega.distributed.yml"
+KEY_SETTINGS = (
+    "OMEGA_HOST_EVENTS_SECRETS_FILE",
+    "OMEGA_ASSERTION_JWKS_FILE",
+    "OMEGA_ISSUER_PRIVATE_KEY_PATH",
+    "OMEGA_GATEWAY_ROUTE_POLICY_FILE",
+)
+
+# What the installer reads from the checkout.
+CHECKOUT = (
+    ".env.example",
+    "bin",
+    "deploy",
+    "docker-compose.yml",
+    "docker-compose.distributed.yml",
+    "services/omega-gateway",
+)
+
+FAKE_DOCKER = """\
+import json, os, sys
+
+args = sys.argv[1:]
+with open(os.environ["FAKE_DOCKER_CALLS"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\\n")
+images = os.environ["FAKE_IMAGES"].split()
+if args[:1] == ["info"]:
+    print("{}" if "--format" in args and "json" in " ".join(args) else "17179869184")
+elif args[:2] == ["compose", "version"]:
+    print("2.40.0")
+elif args[:2] == ["image", "inspect"]:
+    sys.exit(0 if args[-1] in images else 1)
+elif args[:1] == ["pull"]:
+    if args[-1] not in os.environ.get("FAKE_REGISTRY", "").split():
+        sys.stderr.write("pull access denied\\n")
+        sys.exit(1)
+elif args[:1] == ["ps"] or args[:2] == ["volume", "ls"] or "down" in args:
+    pass
+else:
+    # A project with no volumes, no containers and no configuration to print.
+    sys.exit(1)
+"""
+
+
+def parse_env(text: str) -> dict[str, str]:
+    values = {}
+    for line in text.splitlines():
+        if "=" in line and not line.startswith("#"):
+            key, value = line.split("=", 1)
+            values[key] = value
+    return values
+
+
+@unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+class WithOmegaTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="omega-install-")
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name).resolve()
+        self.checkout = base / "future-agi"
+        self.checkout.mkdir()
+        for name in CHECKOUT:
+            source, target = ROOT / name, self.checkout / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(
+                    source,
+                    target,
+                    ignore=shutil.ignore_patterns(
+                        "tests", "test", "node_modules", "helm"
+                    ),
+                )
+            else:
+                shutil.copy2(source, target)
+        self.env_file = self.checkout / ".env"
+        self.shims = base / "shims"
+        self.shims.mkdir()
+        docker = self.shims / "docker"
+        docker.write_text(f"#!{sys.executable} -I\n{FAKE_DOCKER}", encoding="utf-8")
+        docker.chmod(0o700)
+        self.calls_file = base / "calls.jsonl"
+
+    def install(self, *args: str, images: tuple[str, ...] = (), registry: str = ""):
+        return self.run_script(
+            "./bin/install",
+            "--with-omega",
+            "-y",
+            *args,
+            images=images,
+            registry=registry,
+        )
+
+    def run_script(
+        self, *command: str, images: tuple[str, ...] = (), registry: str = ""
+    ):
+        self.calls_file.write_text("")
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith(("OMEGA_", "COMPOSE_", "FAGI_", "FI_"))
+        }
+        env.update(
+            PATH=f"{self.shims}{os.pathsep}{os.environ['PATH']}",
+            CI="1",
+            FAKE_IMAGES=" ".join(images),
+            FAKE_REGISTRY=registry,
+            FAKE_DOCKER_CALLS=str(self.calls_file),
+        )
+        result = subprocess.run(
+            ["/bin/bash", *command],
+            cwd=self.checkout,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=300,
+        )
+        self.output = result.stdout + result.stderr
+        return result
+
+    def docker_calls(self) -> list[list[str]]:
+        return [json.loads(line) for line in self.calls_file.read_text().splitlines()]
+
+    def last_line_with(self, text: str) -> str:
+        return [line for line in self.output.splitlines() if text in line][-1]
+
+    def settings(self) -> dict[str, str]:
+        return parse_env(self.env_file.read_text())
+
+    # ---- a run that cannot add Omega ----
+
+    def test_a_clean_checkout_without_the_images_is_left_clean(self) -> None:
+        for flags in ((), ("--no-up",), ("--distributed",), ("--from-source",)):
+            with self.subTest(flags=flags):
+                result = self.install(*flags)
+                self.assertNotEqual(result.returncode, 0, self.output)
+                self.assertFalse(self.env_file.exists())
+                self.assertFalse((self.checkout / ".futureagi-omega").exists())
+                # Both at once, each with the command that makes it.
+                for image in (EE_IMAGE, CONSOLE_IMAGE):
+                    self.assertIn(f"-t {image} .", self.output)
+                self.assertIn("deploy/README.md", self.output)
+                self.assertNotIn("Re-run with --from-source", self.output)
+                self.assertNotIn("unbound variable", self.output)
+                # The command to repeat, with the options of this run.
+                retry = " ".join(self.last_line_with("then re-run ").split())
+                for flag in ("./bin/install", *flags, "--with-omega", "-y"):
+                    self.assertIn(flag, retry)
+                self.assertFalse(
+                    [c for c in self.docker_calls() if "up" in c or "build" in c]
+                )
+
+    def test_an_install_that_runs_keeps_its_settings_file(self) -> None:
+        self.env_file.write_text("COMPOSE_PROJECT_NAME=mine\nFRONTEND_PORT=3100\n")
+        before = self.env_file.read_bytes()
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual(self.env_file.read_bytes(), before)
+
+    def test_every_missing_thing_is_listed_at_once(self) -> None:
+        folder = self.checkout / "made-by-docker.json"
+        folder.mkdir()
+        self.env_file.write_text(
+            f"OMEGA_HOST_EVENTS_SECRETS_FILE={folder}\n"
+            "OMEGA_GATEWAY_ROUTE_POLICY_FILE=/does/not/exist.json\n"
+            "OMEGA_ASSERTION_ISSUER=http://localhost/omega\n"
+            "OMEGA_CONSOLE_STATIC_DIR=/does/not/exist\n"
+            "OMEGA_EE_IMAGE=registry.example/omega-ee:1.2.3\n"
+        )
+        before = self.env_file.read_bytes()
+        self.assertNotEqual(self.install().returncode, 0)
+        for name in (
+            "OMEGA_HOST_EVENTS_SECRETS_FILE names a folder",
+            "OMEGA_GATEWAY_ROUTE_POLICY_FILE names a file that is missing",
+            "OMEGA_ASSERTION_ISSUER has to start with https://",
+            "OMEGA_CONSOLE_STATIC_DIR",
+            "cannot pull registry.example/omega-ee:1.2.3",
+        ):
+            self.assertIn(name, self.output)
+        self.assertEqual(self.env_file.read_bytes(), before)
+
+    def test_half_a_key_pair_is_refused(self) -> None:
+        key = self.checkout / "own.json"
+        key.write_text("{}")
+        for setting, other in (
+            ("OMEGA_ASSERTION_JWKS_FILE", "OMEGA_ISSUER_PRIVATE_KEY_PATH"),
+            ("OMEGA_ISSUER_PRIVATE_KEY_PATH", "OMEGA_ASSERTION_JWKS_FILE"),
+        ):
+            with self.subTest(setting=setting):
+                self.env_file.write_text(f"{setting}={key}\n")
+                result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{other} is empty", self.output)
+
+    # ---- a run that can ----
+
+    def test_a_clean_checkout_with_the_images_gets_everything_it_needs(self) -> None:
+        for flags, base, overlay in (
+            ((), "docker-compose.yml", STANDALONE_OVERLAY),
+            (("--distributed",), "docker-compose.distributed.yml", DISTRIBUTED_OVERLAY),
+        ):
+            with self.subTest(flags=flags):
+                self.env_file.unlink(missing_ok=True)
+                result = self.install(
+                    "--no-up", *flags, images=(EE_IMAGE, CONSOLE_IMAGE)
+                )
+                self.assertEqual(result.returncode, 0, self.output)
+                settings = self.settings()
+                self.assertEqual(settings["COMPOSE_FILE"], f"{base}:{overlay}")
+                self.assertEqual(
+                    settings["COMPOSE_PROFILES"], "omega,omega-console-bundle,omega-ee"
+                )
+                self.assertEqual(
+                    settings["OMEGA_REMOTE_BASE_URL"], "http://omega-ee:8787"
+                )
+                for name in KEY_SETTINGS:
+                    self.assertGreater(Path(settings[name]).stat().st_size, 0, name)
+                for name in ("OMEGA_OS_API_KEY", "OMEGA_EE_INTERNAL_TOKEN"):
+                    self.assertRegex(settings[name], r"^[0-9a-f]{64}$")
+                    self.assertNotIn(settings[name], self.output)
+                # The gateway's ports are looked at like the others.
+                self.assertIn("OMEGA_GATEWAY_PORT=", self.output)
+                self.assertIn("OMEGA_CONSOLE_PORT=", self.output)
+
+    def test_a_second_run_keeps_keys_and_settings(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        self.assertEqual(self.install("--no-up", images=images).returncode, 0)
+        before = self.settings()
+        keys = {
+            file.name: file.read_bytes()
+            for file in (self.checkout / ".futureagi-omega").iterdir()
+        }
+        self.assertEqual(self.install("--no-up", images=images).returncode, 0)
+        self.assertEqual(self.settings(), before)
+        for name, content in keys.items():
+            self.assertEqual(
+                (self.checkout / ".futureagi-omega" / name).read_bytes(), content
+            )
+
+    def test_a_purge_takes_the_key_files_along(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        self.assertEqual(self.install("--no-up", images=images).returncode, 0)
+        keys = self.checkout / ".futureagi-omega"
+        self.run_script("./bin/uninstall", "-y")
+        self.assertTrue(keys.is_dir(), self.output)
+        self.run_script("./bin/uninstall", "--purge", "-y")
+        self.assertFalse(keys.exists(), self.output)
+        self.assertFalse(self.env_file.exists(), self.output)
+
+    def test_settings_an_earlier_release_left_half_done_are_completed(self) -> None:
+        # It recorded the overlay before it looked for the files the overlay
+        # needs; from then on every docker compose command stopped.
+        self.env_file.write_text(
+            f"COMPOSE_FILE=docker-compose.yml:{STANDALONE_OVERLAY}\n"
+            "COMPOSE_PROFILES=omega,omega-console-bundle,omega-ee\n"
+            "OMEGA_REMOTE_BASE_URL=http://omega-ee:8787\n"
+        )
+        result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+        self.assertEqual(result.returncode, 0, self.output)
+        settings = self.settings()
+        for name in KEY_SETTINGS:
+            self.assertTrue(Path(settings[name]).is_file(), name)
+
+    def test_an_omega_ee_and_a_console_build_of_your_own_need_no_image(self) -> None:
+        console = self.checkout / "console-build"
+        console.mkdir()
+        (console / "console.html").write_text("<!doctype html>")
+        self.env_file.write_text(
+            "OMEGA_REMOTE_BASE_URL=https://omega.example.com\n"
+            f"OMEGA_CONSOLE_STATIC_DIR={console}\n"
+        )
+        result = self.install("--no-up")
+        self.assertEqual(result.returncode, 0, self.output)
+        settings = self.settings()
+        self.assertEqual(settings["COMPOSE_PROFILES"], "omega")
+        self.assertEqual(settings["OMEGA_REMOTE_BASE_URL"], "https://omega.example.com")
+        # That server has its own operator key; an invented one would not fit.
+        self.assertNotIn("OMEGA_OS_API_KEY", settings)
+
+    def test_an_image_in_a_registry_is_pulled_before_anything_changes(self) -> None:
+        image = "registry.example/omega-ee:1.2.3"
+        self.env_file.write_text(f"OMEGA_EE_IMAGE={image}\n")
+        before = self.env_file.read_bytes()
+        # The Console image is still missing, so the run stops there.
+        result = self.install(registry=image)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(["pull", "--quiet", image], self.docker_calls())
+        self.assertNotIn(f"cannot pull {image}", self.output)
+        self.assertEqual(self.env_file.read_bytes(), before)
+
+    # ---- docker-compose.override.yml ----
+
+    def test_an_override_file_goes_last_into_the_setting_written(self) -> None:
+        (self.checkout / "docker-compose.override.yml").write_text("services: {}\n")
+        result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+        self.assertEqual(result.returncode, 0, self.output)
+        self.assertEqual(
+            self.settings()["COMPOSE_FILE"],
+            f"docker-compose.yml:{STANDALONE_OVERLAY}:docker-compose.override.yml",
+        )
+
+    def test_an_override_file_added_later_is_named_as_not_used(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        self.assertEqual(self.install("--no-up", images=images).returncode, 0)
+        recorded = self.settings()["COMPOSE_FILE"]
+        (self.checkout / "docker-compose.override.yml").write_text("services: {}\n")
+        self.assertEqual(self.install("--no-up", images=images).returncode, 0)
+        self.assertEqual(self.settings()["COMPOSE_FILE"], recorded)
+        self.assertIn("docker-compose.override.yml is NOT used", self.output)
+        self.assertIn(
+            f"COMPOSE_FILE={recorded}:docker-compose.override.yml", self.output
+        )
+
+
+HEALTHY = "id|running|0|0|healthy|now"
+DONE = "id|exited|0|0|none|now"
+
+# Runs omega_wait_ready and omega_summary with given container states.
+WAIT_SCRIPT = """\
+set -eEuo pipefail
+trap 'echo ERR-TRAP; exit 9' ERR
+cd "$1"
+. "$2/bin/lib/env.sh"; . "$2/bin/lib/images.sh"; . "$2/bin/lib/secrets.sh"
+. "$2/bin/lib/omega.sh"
+BOLD="" DIM="" YELLOW="" RESET="" WITH_OMEGA=1 NO_UP=0
+step() { echo "STEP $*"; }; ok() { echo "OK $*"; }; warn() { echo "WARN $*"; }; say() { echo "$*"; }
+install_retry_command() { printf './bin/install --with-omega'; }
+sleep() { :; }
+compose() { printf '%s\\n' "$READYZ"; }
+DC=compose
+compose_service_snapshot() {
+  case "$1" in
+    omega-keys-init) printf '%s' "$KEYS" ;;
+    omega-ee) printf '%s' "$SERVER" ;;
+    omega-gateway) printf '%s' "$GATEWAY" ;;
+  esac
+}
+omega_wait_ready 1
+omega_summary http://localhost:3000
+echo "STATE $OMEGA_STATE"
+"""
+
+
+class OmegaReadinessTests(unittest.TestCase):
+    def wait(self, settings: str = "", **states: str) -> str:
+        with tempfile.TemporaryDirectory(prefix="omega-wait-") as tmp:
+            (Path(tmp) / ".env").write_text(
+                f"COMPOSE_PROFILES=omega,omega-ee\n{settings}"
+            )
+            result = subprocess.run(
+                ["/bin/bash", "-c", WAIT_SCRIPT, "-", tmp, str(ROOT)],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "KEYS": DONE,
+                    "SERVER": HEALTHY,
+                    "GATEWAY": HEALTHY,
+                    "READYZ": '{"ready":true}',
+                    **states,
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_ready_only_when_the_gateway_reaches_everything(self) -> None:
+        output = self.wait()
+        self.assertIn("STATE ready", output)
+        self.assertIn("http://localhost:3000/dashboard/console", output)
+
+    def test_a_server_that_keeps_stopping_is_named(self) -> None:
+        # Up for a moment between two stops: Docker has no exit code then.
+        output = self.wait(SERVER="id|running|0|4|starting|now")
+        self.assertIn("omega-ee keeps stopping (4 restarts)", output)
+        output = self.wait(SERVER="id|restarting|78|4|unhealthy|now")
+        self.assertIn("STATE down", output)
+        self.assertIn("omega-ee keeps stopping (4 restarts, exit code 78)", output)
+        self.assertIn("ACTION REQUIRED", output)
+
+    def test_a_failed_key_copy_is_named(self) -> None:
+        output = self.wait(KEYS="id|exited|1|0|none|now")
+        self.assertIn("STATE down", output)
+        self.assertIn("omega-keys-init did not finish", output)
+
+    def test_what_the_gateway_cannot_reach_is_shown(self) -> None:
+        answer = '{"ready":false,"checks":{"exchange":"fail"}}'
+        output = self.wait(READYZ=answer)
+        self.assertIn("STATE down", output)
+        self.assertIn(answer, output)
+
+    def test_the_summary_says_when_chats_have_no_model(self) -> None:
+        self.assertIn("OMEGA_EE_ARGS", self.wait())
+        chosen = self.wait(settings="OMEGA_EE_ARGS=--backend openai --model m\n")
+        self.assertNotIn("OMEGA_EE_ARGS", chosen)
+
+
+if __name__ == "__main__":
+    unittest.main()
