@@ -36,13 +36,13 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 	// (resolveRoute, AnthropicMessages, and an async job's clone carries it),
 	// so this only ever fixes one for a request that reached dispatch without
 	// routing, from its state before any attempt (fallback_plan.go).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	if rc.Flags.AdmissionDryRun != nil {
 		return provider, nil
 	}
 	// Fix the request's fallback route before any attempt or failover rewrites
 	// rc.Request.Model (no-op if routing already fixed it).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 
 	// Determine effective failover: org routing config takes priority over global.
 	effectiveFailover := h.effectiveFailover(orgCfg)

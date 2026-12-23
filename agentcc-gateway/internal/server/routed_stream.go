@@ -35,7 +35,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	// (resolveRoute, AnthropicMessages), so this only ever fixes one for a
 	// request that reached dispatch without routing, from its state before
 	// any attempt (fallback_plan.go).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	var chunks <-chan models.StreamChunk
 	var errCh <-chan error
 	var firstChunk *models.StreamChunk

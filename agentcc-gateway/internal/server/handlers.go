@@ -1917,7 +1917,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 				setChainMode(rc, models.CredentialBYOK)
 			}
 			refusedProviders := make(map[string]bool)
-			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 				for ctx.Err() == nil {
 					before := saveHopRouting(rc)
 					fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
@@ -2038,7 +2038,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
 				return nil, "", refusal
 			}
-			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 				if h.keyModelAllowed(rc, fbModel) != nil {
 					continue
 				}
@@ -2105,7 +2105,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		// request for it gets, not the resolution error.
 		var refused *models.APIError
 		refusedProviders := make(map[string]bool)
-		for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+		for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 			modelExcluded := make(map[string]bool, len(refusedProviders))
 			for id := range refusedProviders {
 				modelExcluded[id] = true

@@ -122,6 +122,27 @@ and calls it as `provider/model`: a longer one now gives the call its time, and
 a shorter one ends it sooner. **What to do:** nothing, or save another timeout
 for the whole id.
 
+### A fallback chain covers the model named with its provider
+
+- A chain saved for `gpt-4o` (Fallbacks, or `routing.model_fallbacks` in
+  `config.yaml`) now also runs for a request for `openai/gpt-4o`. Before, only
+  the exact name counted. The Fallbacks page offers the plain names and the
+  model pages show the ids with the provider, so such a request got the
+  provider's error and no other model was tried.
+- A chain saved for the whole id still wins, and an empty one there still means
+  no chain. `deepseek/deepseek-r1` on OpenRouter is a name of its own, as for
+  model timeouts above.
+- The models a chain may reach do not change: the key's models, providers,
+  groups and budgets are checked on every one of them, as before.
+
+Proof: `TestFallbackChainCoversTheModelNamedWithItsProvider`,
+`TestModelFallbackServesTheModelNamedWithItsProvider`
+
+**Who notices:** an organization with a chain that calls the model as
+`provider/model`: when that provider fails, the next model answers and its
+price applies. **What to do:** nothing. To keep a whole id without a fallback,
+save an empty chain for it.
+
 ### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
 - `/v1/responses` failover checks the key's access groups on the model of each

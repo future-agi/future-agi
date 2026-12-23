@@ -121,7 +121,7 @@ func TestCAT2FallbackIdentityAdmission(t *testing.T) {
 				}
 				// Routing fixes the request's fallback route just before
 				// admission judges it (resolveRoute).
-				fixFallbackRoute(rc)
+				g.srv.handlers.fixFallbackRoute(rc)
 				want := plan != "empty"
 				if got := g.srv.handlers.mixedCataloguePlan(rc, managedOptIn(), &card); got != want {
 					t.Fatalf("mixedCataloguePlan=%t want=%t", got, want)
