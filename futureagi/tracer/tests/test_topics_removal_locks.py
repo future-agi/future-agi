@@ -36,6 +36,8 @@ from tracer.models.topics import (
     TopicCentroid,
     TopicConfig,
     TopicEdit,
+    TopicMapLayout,
+    TopicMapPoint,
     TopicReviewItem,
     TopicSessionFact,
     TopicTaxonomyVersion,
@@ -168,6 +170,36 @@ def test_an_erasure_waits_for_a_batch_being_stored_and_erases_it(observe_project
 
     assert not TopicSessionFact._base_manager.exists()
     assert not TopicAssignment._base_manager.exists()
+
+
+@pytest.mark.parametrize("drawn_before", [True, False], ids=["moved", "new"])
+def test_a_unit_being_removed_gets_no_point_on_the_map(observe_project, drawn_before):
+    """A layout reads its units' vectors, works out where they go, and only
+    then writes: a unit removed by that time is left out."""
+    map_job = pytest.importorskip("ee.agenthub.topics.map_job")
+    facts = [_read(observe_project, unit_id) for unit_id in ("s1", "s2")]
+    rows = [(fact.pk, fact.unit_id, (1.0, 1.0, 1.0)) for fact in facts]
+
+    def write(version):
+        return map_job.write_points(
+            observe_project.pk,
+            LENS,
+            rows,
+            placed=False,
+            version=version,
+            now=timezone.now(),
+        )
+
+    if drawn_before:
+        assert write("v1") == 2
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: store.tombstone_units(str(observe_project.id), ["s1"])):
+            written, pid = second(pool, lambda: write("v2"))
+            assert _table(Project) in blocked_query(pid)
+        assert written.result(timeout=10) == 1
+
+    points = TopicMapPoint.objects.filter(project=observe_project)
+    assert list(points.values_list("unit_id", "layout_version")) == [("s2", "v2")]
 
 
 # ─── Locks taken in the same order ───────────────────────────────────────────
@@ -700,6 +732,44 @@ def test_a_re_sort_lets_others_have_the_project_between_small_batches(
     assert sum(batches) == 120
     # As many as a drain stores in one transaction.
     assert max(batches) <= 50
+
+
+def test_a_map_is_laid_out_with_the_project_free_and_counts_the_units_left(
+    observe_project, monkeypatch
+):
+    """Working a layout out can take minutes, and a unit can be removed
+    meanwhile: the layout says how many points it really has."""
+    import numpy as np
+
+    map_job = pytest.importorskip("ee.agenthub.topics.map_job")
+    live(observe_project, embed_model="m1")
+    for number in range(12):
+        _place(observe_project, _read(observe_project, f"s{number}"))
+    lock_project, free, batches = store.lock_project, [], []
+
+    def laying_out(matrix, previous):
+        free.append(project_is_free(observe_project))
+        assert store.tombstone_units(str(observe_project.id), ["s0"]) == 1
+        batches.clear()
+        return np.arange(3.0 * len(matrix)).reshape(-1, 3)
+
+    def locking(project):
+        batches.append(project_is_free(observe_project))
+        lock_project(project)
+
+    monkeypatch.setattr(map_job.map_layout, "layout", laying_out)
+    monkeypatch.setattr(map_job, "WRITE_BATCH", 5, raising=False)
+    monkeypatch.setattr(store, "lock_project", locking)
+    laid_out = map_job.layout_lens(str(observe_project.id), LENS)
+
+    assert free == [True]
+    # Free again before each batch of points.
+    assert batches == [True] * 3
+    points = TopicMapPoint.objects.filter(project=observe_project)
+    drawn = {f"s{number}" for number in range(1, 12)}
+    assert set(points.values_list("unit_id", flat=True)) == drawn
+    assert laid_out["points"] == 11
+    assert TopicMapLayout.objects.get(project=observe_project).point_count == 11
 
 
 # ─── What is written while a removal drops quotes ────────────────────────────
