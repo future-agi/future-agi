@@ -18,6 +18,10 @@ func TestLogFlusher_CapsBatchSizeAndFlushesConcurrently(t *testing.T) {
 	var totalReceived atomic.Int64
 	var inFlight atomic.Int64
 	var peakInFlight atomic.Int64
+	// The first send is held until a second one is in flight, so the test does
+	// not depend on how long a batch takes to encode.
+	overlapped := make(chan struct{})
+	var overlap sync.Once
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cur := inFlight.Add(1)
@@ -26,6 +30,13 @@ func TestLogFlusher_CapsBatchSizeAndFlushesConcurrently(t *testing.T) {
 			if cur <= prev || peakInFlight.CompareAndSwap(prev, cur) {
 				break
 			}
+		}
+		if cur >= 2 {
+			overlap.Do(func() { close(overlapped) })
+		}
+		select {
+		case <-overlapped:
+		case <-time.After(10 * time.Second):
 		}
 		time.Sleep(40 * time.Millisecond)
 		inFlight.Add(-1)

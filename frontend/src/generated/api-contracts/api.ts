@@ -3217,6 +3217,7 @@ import type {
   UserAlertMonitorLogWriteResponseApi,
   UserAlertMonitorMetricOptionsResponseApi,
   UserAlertMonitorPreviewGraphApi,
+  UserAlertMonitorThresholdPreviewResponseApi,
   UserChecksResponseApi,
   UserCodeExampleResponseApi,
   UserEvalMutationRequestApi,
@@ -175500,6 +175501,64 @@ export const tracerUserAlertsPreviewGraph = async (
   );
 };
 
+export type tracerUserAlertsPreviewResponse200 = {
+  data: UserAlertMonitorThresholdPreviewResponseApi;
+  status: 200;
+};
+
+export type tracerUserAlertsPreviewResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerUserAlertsPreviewResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerUserAlertsPreviewResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 503>;
+};
+
+export type tracerUserAlertsPreviewResponseSuccess =
+  tracerUserAlertsPreviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerUserAlertsPreviewResponseError = (
+  | tracerUserAlertsPreviewResponse400
+  | tracerUserAlertsPreviewResponse503
+  | tracerUserAlertsPreviewResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerUserAlertsPreviewResponse =
+  | tracerUserAlertsPreviewResponseSuccess
+  | tracerUserAlertsPreviewResponseError;
+
+export const getTracerUserAlertsPreviewUrl = () => {
+  return `/tracer/user-alerts/preview/`;
+};
+
+/**
+ * Preview an unsaved definition over at most seven days / 168 intervals.
+ */
+export const tracerUserAlertsPreview = async (
+  userAlertMonitorApi: NonReadonly<UserAlertMonitorApi>,
+  options?: RequestInit,
+): Promise<tracerUserAlertsPreviewResponse> => {
+  return apiMutator<tracerUserAlertsPreviewResponse>(
+    getTracerUserAlertsPreviewUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(userAlertMonitorApi),
+    },
+  );
+};
+
 export type tracerUserAlertsReadResponse200 = {
   data: UserAlertMonitorApi;
   status: 200;
@@ -175766,6 +175825,71 @@ export const tracerUserAlertsGraphData = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerUserAlertsPreviewEditResponse200 = {
+  data: UserAlertMonitorThresholdPreviewResponseApi;
+  status: 200;
+};
+
+export type tracerUserAlertsPreviewEditResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerUserAlertsPreviewEditResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerUserAlertsPreviewEditResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerUserAlertsPreviewEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 503>;
+};
+
+export type tracerUserAlertsPreviewEditResponseSuccess =
+  tracerUserAlertsPreviewEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerUserAlertsPreviewEditResponseError = (
+  | tracerUserAlertsPreviewEditResponse400
+  | tracerUserAlertsPreviewEditResponse404
+  | tracerUserAlertsPreviewEditResponse503
+  | tracerUserAlertsPreviewEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerUserAlertsPreviewEditResponse =
+  | tracerUserAlertsPreviewEditResponseSuccess
+  | tracerUserAlertsPreviewEditResponseError;
+
+export const getTracerUserAlertsPreviewEditUrl = (id: string) => {
+  return `/tracer/user-alerts/${id}/preview/`;
+};
+
+/**
+ * Preview unsaved edits without changing the saved monitor.
+ */
+export const tracerUserAlertsPreviewEdit = async (
+  id: string,
+  userAlertMonitorApi: NonReadonly<UserAlertMonitorApi>,
+  options?: RequestInit,
+): Promise<tracerUserAlertsPreviewEditResponse> => {
+  return apiMutator<tracerUserAlertsPreviewEditResponse>(
+    getTracerUserAlertsPreviewEditUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(userAlertMonitorApi),
     },
   );
 };

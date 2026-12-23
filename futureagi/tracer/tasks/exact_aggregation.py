@@ -323,25 +323,25 @@ def _attribute_detail_payload(identity: dict[str, Any]) -> Any:
 def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
     if namespace.startswith("observe-"):
         from tracer.services.clickhouse.graph_dispatch import (
+            stamp_eval_choice_denominator,
             stamp_exact_window_bounds,
         )
         from tracer.services.clickhouse.graph_metric_statistic import (
             stamp_snapshot_statistic,
         )
 
-        # The statistic and the window-bound precision travel in the cached
-        # payload. Readers serve a latency snapshot only when it says "mean",
-        # and an exact system or agent graph snapshot only when it says its
-        # window was read at microsecond precision, so one an older worker
-        # cached during a rolling deploy (unmarked) is a miss
-        # (graph_metric_statistic.snapshot_names_its_statistic,
-        # graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD).
-        return stamp_exact_window_bounds(
+        # The statistic, window-bound precision, and choice-denominator marker
+        # travel in the cached payload so snapshots written by an older worker
+        # during a rolling deploy are treated as misses.
+        return stamp_eval_choice_denominator(
             namespace,
-            stamp_snapshot_statistic(
+            stamp_exact_window_bounds(
                 namespace,
-                identity.get("metric_id"),
-                _observe_payload(namespace, identity),
+                stamp_snapshot_statistic(
+                    namespace,
+                    identity.get("metric_id"),
+                    _observe_payload(namespace, identity),
+                ),
             ),
         )
     if namespace in DASHBOARD_QUERY_NAMESPACES:
