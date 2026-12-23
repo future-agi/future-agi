@@ -183,8 +183,9 @@ describe("W5-C-004 hosted CSV dialect preview", () => {
     );
 
     expect(parsed.columns).toEqual(["question", "locale;answer"]);
+    // The quotes are inside the value here; csv.reader keeps them as text.
     expect(parsed.records).toEqual([
-      { question: padding, "locale;answer": " France;Paris" },
+      { question: padding, "locale;answer": ' France;"Paris"' },
     ]);
     expect(parsed.total).toBe(1);
     expect(parsed.rejected).toEqual([]);

@@ -1147,6 +1147,7 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
             column__source_id=str(run_prompter.id),
             dataset_id=dataset_id,
             deleted=False,
+            row__deleted=False,
             **filter_kwargs,
         )
         cells_stats = cells.aggregate(

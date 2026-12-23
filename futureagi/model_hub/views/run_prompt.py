@@ -2606,7 +2606,10 @@ class RunPrompts:
 
     def empty_column(self, column):
         cells = Cell.objects.filter(
-            dataset=self.run_prompt_model.dataset, column=column, deleted=False
+            dataset=self.run_prompt_model.dataset,
+            column=column,
+            deleted=False,
+            row__deleted=False,
         ).all()
 
         for cell in cells:
@@ -3070,7 +3073,7 @@ class EditRunPromptColumnView(APIView):
                         message="Editing run prompt while it's running. Current run will be cancelled.",
                     )
 
-                Cell.objects.filter(column=column).update(
+                Cell.objects.filter(column=column, row__deleted=False).update(
                     value="",
                     value_infos=json.dumps({}),
                     status=CellStatus.RUNNING.value,

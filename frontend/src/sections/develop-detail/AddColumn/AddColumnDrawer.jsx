@@ -24,7 +24,6 @@ import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 import { useParams } from "react-router";
-import { useColumnFromPathStore } from "src/sections/common/Values/columnFromPathStore";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "src/components/snackbar";
@@ -157,10 +156,9 @@ const AddColumnForm = ({
     } else if (type === "classification") {
       setOpenClassification(true);
     } else if (type === "extractJsonKey") {
-      // IT-R2 G5 P5: the one path picker (sample values + coverage); the
-      // legacy free-text form stays only where no dataset is open.
-      if (datasetId) useColumnFromPathStore.getState().openFor({ datasetId });
-      else setOpenExtractJsonKey(true);
+      // This form creates the column without a preview, so rows without the
+      // key don't stop it: they get an error and the other rows a value.
+      setOpenExtractJsonKey(true);
     } else if (type === "retrieval") {
       setOpenRetrieval(true);
     } else if (type === "conditionalnode") {

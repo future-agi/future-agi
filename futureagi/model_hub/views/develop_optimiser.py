@@ -101,6 +101,7 @@ class DevelopOptimizer:
                     column=column,
                     dataset=self.dataset,
                     row__dataset=self.dataset,
+                    row__deleted=False,
                     deleted=False,
                 )
                 cell_values_strings = []

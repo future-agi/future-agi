@@ -210,15 +210,13 @@ def generation_config(dataset, columns, source):
     if source["basis"] == "rows":
         config["reference_row_ids"] = source["row_ids"]
     elif source["basis"] == "all":
+        # The generator takes at most 50 reference rows; the form says that it
+        # reads the first rows, up to 50.
         ids = list(
             Row.no_workspace_objects.filter(dataset=dataset, deleted=False)
             .order_by("order", "id")
-            .values_list("id", flat=True)[:51]
+            .values_list("id", flat=True)[:50]
         )
-        if len(ids) > 50:
-            raise ValidationError(
-                "Select at most 50 saved reference rows instead of all rows."
-            )
         if not ids:
             raise ValidationError(
                 "Describe rows to generate or select saved reference rows."

@@ -181,6 +181,22 @@ describe("upload completion lifecycle", () => {
     expect(mocks.post).toHaveBeenCalledTimes(0);
   });
 
+  it("warns about a repeated column name and still imports the file", async () => {
+    mocks.content = "id,name,name\n1,Ann,Lee\n";
+    await startUpload();
+
+    expect(screen.getByTestId("upload-warning")).toHaveTextContent(
+      'The repeated ones are imported as "name_1".',
+    );
+    expect(screen.queryByTestId("upload-problem")).toBeNull();
+    const preview = within(screen.getByRole("table", { name: "File preview" }));
+    expect(
+      preview.getAllByRole("cell").map((cell) => cell.textContent),
+    ).toEqual(["1", "1", "Ann", "Lee"]);
+    const file = mocks.post.mock.calls[0][1].get("file");
+    expect(await file.text()).toBe(mocks.content);
+  });
+
   it("imports ordinary and smart-quoted CSV rows", async () => {
     mocks.content = "id,name\n1,plain\n2,“b,c”\n";
     render(

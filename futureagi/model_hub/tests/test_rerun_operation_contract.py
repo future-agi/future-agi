@@ -181,6 +181,7 @@ def test_rerun_operation_view_failed_scope_short_circuits_when_no_errored_cells(
     mock_cell_filter.assert_called_once_with(
         column_id="col-2",
         deleted=False,
+        row__deleted=False,
         status=CellStatus.ERROR.value,
     )
     assert column.status == StatusType.COMPLETED.value

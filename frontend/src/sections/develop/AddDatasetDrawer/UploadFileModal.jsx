@@ -99,6 +99,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
       flatten,
       parseJson,
       rejectMalformedCsv: !isPrototypeMode(),
+      renameRepeated: !isPrototypeMode(),
     });
     setParsed(p);
     setRoles((cur) =>
@@ -643,6 +644,11 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
               >
                 {parsed.problem}
               </Typography>
+            )}
+            {parsed && !problem && !parsed.problem && parsed.warning && (
+              <Alert severity="warning" data-testid="upload-warning">
+                {parsed.warning}
+              </Alert>
             )}
             {parsed && !problem && (
               <ImportPreviewPane

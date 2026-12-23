@@ -115,6 +115,36 @@ def test_estimate_does_not_generate_or_create_jobs(actors):
     assert DatasetImportJob.objects.count() == 0
 
 
+def test_generate_from_saved_rows_uses_the_first_fifty(actors):
+    a, _, client, _, provider = actors
+    clear_workspace_context()
+    rows = Row.no_workspace_objects.bulk_create(
+        [Row(dataset=a["dataset"], order=order) for order in range(51)]
+    )
+    Cell.no_workspace_objects.bulk_create(
+        [
+            Cell(
+                dataset=a["dataset"],
+                column=a["column"],
+                row=row,
+                value=f"Question {row.order}",
+            )
+            for row in rows
+        ]
+    )
+    body = payload(a)
+    body["source"]["basis"] = "all"
+    body["source"].pop("description")
+
+    response = client.post(URL, body, format="json")
+
+    assert response.status_code == 200, response.content
+    config = provider.call_args.args[2]
+    assert [str(row_id) for row_id in config["reference_row_ids"]] == [
+        str(row.id) for row in rows[:50]
+    ]
+
+
 def test_trace_project_is_scoped_before_reader(actors, monkeypatch):
     from model_hub.models.ai_model import AIModel
     from model_hub.services import dataset_imports

@@ -2413,6 +2413,7 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                     Cell.objects.filter(
                         column_id=column.id,
                         deleted=False,
+                        row__deleted=False,
                         status=CellStatus.ERROR.value,
                     ).values_list("row_id", flat=True)
                 )
@@ -2437,8 +2438,11 @@ class RerunOperationView(PlatformFeatureLimited, APIView):
                     status=CellStatus.RUNNING.value,
                 )
             else:
-                # Clear existing cell values but keep the cells
-                Cell.objects.filter(column_id=column.id, deleted=False).update(
+                # Clear existing cell values but keep the cells. A deleted row can
+                # keep live cells: no job would ever finish them, so skip them.
+                Cell.objects.filter(
+                    column_id=column.id, deleted=False, row__deleted=False
+                ).update(
                     value=None,
                     value_infos=json.dumps({}),
                     status=CellStatus.RUNNING.value,
@@ -2821,13 +2825,15 @@ def classify_column_async(
 ):
     concurrency = bounded_concurrency(concurrency)
     view = ClassifyColumnView()
-    # Process cells concurrently with select_related for optimization
+    # Process cells concurrently with select_related for optimization.
+    # A deleted row can keep live cells; never call the model for them.
     source_cells_qs = Cell.objects.filter(
         column_id=column_id,
         column__dataset_id=dataset_id,
         column__deleted=False,
         dataset_id=dataset_id,
         row__dataset_id=dataset_id,
+        row__deleted=False,
         deleted=False,
     ).select_related("row", "column")
     if row_ids is not None:
@@ -2968,13 +2974,15 @@ def extract_async(
     row_ids=None,
 ):
     concurrency = bounded_concurrency(concurrency)
-    # Process cells concurrently with select_related (optimization)
+    # Process cells concurrently with select_related (optimization).
+    # A deleted row can keep live cells; never call the model for them.
     source_cells_qs = Cell.objects.filter(
         column_id=source_column_id,
         column__dataset_id=dataset_id,
         column__deleted=False,
         dataset_id=dataset_id,
         row__dataset_id=dataset_id,
+        row__deleted=False,
         deleted=False,
     ).select_related("row", "column")
     if row_ids is not None:
@@ -3130,6 +3138,7 @@ def extract_json_async(
         column__deleted=False,
         dataset_id=dataset_id,
         row__dataset_id=dataset_id,
+        row__deleted=False,
         deleted=False,
     )
     if row_ids is not None:

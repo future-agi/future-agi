@@ -35,7 +35,9 @@ export function splitCsvLine(line) {
 /**
  * CSV text → records `[{line, cells}]` (1-based line where the record
  * starts). Quoted cells may hold delimiters, escaped quotes and line breaks;
- * blank lines are skipped. The default delimiter remains a comma.
+ * a quote opens a cell only as its first character, as the server reads it
+ * (`5" tall` is plain text). Blank lines are skipped. The default delimiter
+ * remains a comma.
  */
 export function csvRecords(text, delimiter = ",") {
   const src = String(text ?? "");
@@ -43,6 +45,7 @@ export function csvRecords(text, delimiter = ",") {
   let cells = [];
   let cur = "";
   let quoted = false;
+  let atStart = true;
   let line = 1;
   let start = 1;
   let any = false;
@@ -53,6 +56,7 @@ export function csvRecords(text, delimiter = ",") {
     cells = [];
     cur = "";
     any = false;
+    atStart = true;
   };
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
@@ -65,19 +69,24 @@ export function csvRecords(text, delimiter = ",") {
         if (ch === "\n") line += 1;
         cur += ch;
       }
-    } else if (ch === '"') {
+    } else if (ch === '"' && atStart) {
       quoted = true;
       any = true;
+      atStart = false;
     } else if (ch === delimiter) {
       cells.push(cur);
       cur = "";
       any = true;
+      atStart = true;
     } else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && src[i + 1] === "\n") i += 1;
       endRecord();
       line += 1;
       start = line;
-    } else cur += ch;
+    } else {
+      cur += ch;
+      atStart = false;
+    }
   }
   if (cur !== "" || cells.length || any) endRecord();
   return out;
@@ -268,12 +277,43 @@ export function duplicateHeaderProblem(columns = []) {
 }
 
 /**
+ * Repeated header names, named as the upload route names them (file_reader.py
+ * `_deduplicate_columns`): `id, name, id` → `id, name, id_1`, never a name
+ * that the file already has. Returns `{columns, renamed}`.
+ */
+export function renameRepeatedHeaders(columns = []) {
+  const taken = new Set(columns.map((c) => c.trim()));
+  const used = new Set();
+  const nextSuffix = new Map();
+  const renamed = [];
+  const out = columns.map((column) => {
+    const base = column.trim();
+    let name = column;
+    if (used.has(base)) {
+      let suffix = nextSuffix.get(base) ?? 0;
+      do {
+        suffix += 1;
+        name = `${column}_${suffix}`;
+      } while (used.has(name.trim()) || taken.has(name.trim()));
+      nextSuffix.set(base, suffix);
+      renamed.push(name.trim());
+    }
+    used.add(name.trim());
+    return name.trim();
+  });
+  return { columns: out, renamed };
+}
+
+/**
  * Parse file text. Returns `{columns, rows (arrays of strings), records
  * (objects by column, typed values), errors: [{line, message}] (first 5),
- * rejected: [{line, reason, text}] (every skipped line), total, problem}`.
+ * rejected: [{line, reason, text}] (every skipped line), total, problem,
+ * warning?}`. A `problem` stops the import, a `warning` does not.
  * `opts.flatten` unwraps one-key wrappers and flattens nested objects to
  * `parent.child` columns; `opts.parseJson` reads JSON inside text cells.
  * `opts.rejectMalformedCsv` refuses whole-file uploads with malformed rows.
+ * `opts.renameRepeated` names repeated headers as the upload route does and
+ * warns about it, instead of refusing the file.
  * This is the ONE parser: the upload dialogs and the mock (IM1 `file`
  * source) both call it.
  */
@@ -282,15 +322,23 @@ export function parseImport(text, ext, opts = {}) {
     flatten = false,
     parseJson = false,
     rejectMalformedCsv = false,
+    renameRepeated = false,
   } = opts ?? {};
   const rejected = [];
   let records = [];
   let header = null;
+  let warning = null;
   const srcLines = String(text ?? "").split(/\r?\n/);
   const lineText = (n) => srcLines[n - 1] ?? "";
   if (ext === "csv") {
     const recs = csvImportRecords(text);
     header = recs.length ? recs[0].cells.map((h) => h.trim()) : [];
+    if (renameRepeated) {
+      const unique = renameRepeatedHeaders(recs[0]?.cells);
+      header = unique.columns;
+      if (unique.renamed.length)
+        warning = `Some column names appear more than once. The repeated ones are imported as ${unique.renamed.map((c) => `"${c}"`).join(", ")}.`;
+    }
     recs.slice(1).forEach(({ line, cells }) => {
       if (cells.length !== header.length)
         rejected.push({
@@ -374,6 +422,7 @@ export function parseImport(text, ext, opts = {}) {
       (rejectMalformedCsv && ext === "csv" && rejected.length
         ? "CSV rows have inconsistent column counts. Correct the file and upload it again; no rows will be imported."
         : null),
+    ...(warning ? { warning } : {}),
   };
 }
 

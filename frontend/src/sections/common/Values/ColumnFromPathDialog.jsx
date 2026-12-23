@@ -26,6 +26,7 @@ import { revealGridColumn } from "./revealColumn";
 import { previewSummary } from "./columnFromPathPreview";
 import { notify } from "src/sections/common/ux/toast";
 import CustomTooltip from "src/components/tooltip";
+import { isPrototypeMode } from "src/utils/prototype";
 
 const TYPE_LABEL = {
   integer: "Number",
@@ -42,12 +43,27 @@ const TYPE_KIND = {
   text: "text",
 };
 
+const PREVIEW_FAILED =
+  "The first rows can't be read with this path. You can still add the column: rows without this path get an error.";
+const NAMED_FIELDS_ONLY =
+  "Use field names joined by dots, such as customer.tier. List items such as [0] can't become a column.";
+
 /** `{column_id, json_key}` for a full path typed in the dialog. */
 export function extractBody(columnId, columnName, path) {
   const parsed = parsePath(path, { columns: [columnName] });
   if (!parsed.ok || parsed.column !== columnName || !parsed.steps.length)
     return null;
-  return { column_id: columnId, json_key: formatPath(null, parsed.steps) };
+  // The server splits the key on dots and takes each part as it is written,
+  // so a name such as order-id must not get the path syntax's quotes.
+  const plain = parsed.steps.every(
+    (s) => s.type === "key" && !/[.[\]]/.test(s.key),
+  );
+  return {
+    column_id: columnId,
+    json_key: plain
+      ? parsed.steps.map((s) => s.key).join(".")
+      : formatPath(null, parsed.steps),
+  };
 }
 
 /**
@@ -126,12 +142,18 @@ const ColumnFromPathDialog = ({ datasetId: fallbackDatasetId }) => {
         endpoints.develop.addColumns.preview(datasetId, "extract_json"),
         b,
       ),
+    // The dialog says it itself.
+    meta: { errorHandled: true },
   });
   const { mutate: runPreview, reset: resetPreview } = preview;
+  // A list step or a quoted name never matches on the server: every row of
+  // the new column would be an error.
+  const unsupported =
+    !isPrototypeMode() && Boolean(body?.json_key.includes("["));
   useEffect(() => {
     // L2: dev's preview route is strict (PreviewDatasetOperationRequest has
     // no new_column_name; the name travels only with Add column).
-    if (body)
+    if (body && !unsupported)
       runPreview({ column_id: body.column_id, json_key: body.json_key });
     else resetPreview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -178,16 +200,20 @@ const ColumnFromPathDialog = ({ datasetId: fallbackDatasetId }) => {
     fixed && parsedNow?.ok && parsedNow.column !== target?.columnName
       ? `Start the path with ${target?.columnName}`
       : null;
+  // The preview fails as a whole when one of its rows lacks the path; adding
+  // the column does not, so a failed preview keeps the button on.
   const addReason =
     !path.trim() || !body
       ? "Pick a path first"
       : outside
         ? outside
-        : !result
-          ? "Checking rows…"
-          : !finalName
-            ? "Name the column"
-            : null;
+        : unsupported
+          ? NAMED_FIELDS_ONLY
+          : !result && !preview.isError
+            ? "Checking rows…"
+            : !finalName
+              ? "Name the column"
+              : null;
 
   return (
     <ClosableDialog open={open} onClose={close} fullWidth maxWidth="sm">
@@ -257,9 +283,13 @@ const ColumnFromPathDialog = ({ datasetId: fallbackDatasetId }) => {
             >
               {summary
                 ? summary.label
-                : body
-                  ? "Checking rows…"
-                  : "Type a path to preview it"}
+                : unsupported
+                  ? NAMED_FIELDS_ONLY
+                  : preview.isError
+                    ? PREVIEW_FAILED
+                    : body
+                      ? "Checking rows…"
+                      : "Type a path to preview it"}
             </Typography>
             {typeLabel && summary.found > 0 && (
               <Stack

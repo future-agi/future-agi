@@ -187,6 +187,49 @@ def test_rerun_rejects_foreign_source_column_before_mutating_state(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("scope", ["all", "failed"])
+def test_rerun_leaves_cells_of_deleted_rows_as_they_are(auth_client, user, scope):
+    """No job finishes the cell of a deleted row, so it must not turn Running."""
+    dataset, source_column, row = _create_dataset(user, _default_workspace(user))
+    generated_column, cell = _create_generated_column(
+        dataset,
+        row,
+        "json_col",
+        SourceChoices.EXTRACTED_JSON.value,
+        {"column_id": str(source_column.id), "json_key": "name"},
+    )
+    deleted_row = Row.objects.create(dataset=dataset, order=2)
+    deleted_row_cell = Cell.objects.create(
+        dataset=dataset,
+        row=deleted_row,
+        column=generated_column,
+        value="old-value",
+        status=CellStatus.ERROR.value,
+    )
+    Cell.objects.filter(id=cell.id).update(status=CellStatus.ERROR.value)
+    # As Save version does it: the row is deleted, its cells stay live.
+    deleted_row.delete()
+
+    with patch("model_hub.views.dynamic_columns.extract_json_async.delay") as mock_task:
+        response = auth_client.post(
+            reverse("rerun-operation", kwargs={"column_id": str(generated_column.id)}),
+            data={"operation_type": "extract_json", "scope": scope},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    mock_task.assert_called_once()
+    assert mock_task.call_args.kwargs.get("row_ids") == (
+        [str(row.id)] if scope == "failed" else None
+    )
+    cell.refresh_from_db()
+    assert cell.status == CellStatus.RUNNING.value
+    deleted_row_cell.refresh_from_db()
+    assert deleted_row_cell.status == CellStatus.ERROR.value
+    assert deleted_row_cell.value == "old-value"
+
+
+@pytest.mark.django_db
 def test_rerun_rejects_deleted_source_column_before_mutating_state(auth_client, user):
     workspace = _default_workspace(user)
     dataset, source_column, row = _create_dataset(user, workspace, name="Primary")

@@ -128,11 +128,11 @@ _UNSET = object()
 
 
 def _resolve_column_completion_status(column, dataset):
-    """Return ``(column_status, total, passed, error)`` from non-deleted cells."""
+    """Return ``(column_status, total, passed, error)`` from cells of live rows."""
     from django.db.models import Count, Q
 
     counts = Cell.objects.filter(
-        column=column, dataset=dataset, deleted=False
+        column=column, dataset=dataset, deleted=False, row__deleted=False
     ).aggregate(
         total=Count("id"),
         passed=Count("id", filter=Q(status=CellStatus.PASS.value)),
@@ -1553,9 +1553,10 @@ class EvaluationRunner:
 
         if self.is_only_eval and self.replace_column_id and not new_column:
             # Preserve existing cell values and value_infos across a full re-run
-            # so prior scores survive if re-evaluation fails mid-run.
+            # so prior scores survive if re-evaluation fails mid-run. Only rows
+            # that are evaluated: a deleted row's cell would stay Running.
             Cell.objects.filter(
-                column__id=self.replace_column_id, deleted=False
+                column__id=self.replace_column_id, deleted=False, row__deleted=False
             ).update(status=CellStatus.RUNNING.value)
             return Column.objects.get(id=self.replace_column_id)
 

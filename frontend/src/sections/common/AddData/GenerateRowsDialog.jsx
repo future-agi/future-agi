@@ -567,7 +567,8 @@ function Body({ request, onClose, onBusyChange }) {
               <FormControlLabel
                 value="all"
                 control={<Radio size="small" />}
-                label="every row"
+                // The server reads at most 50 reference rows.
+                label={real ? "the first rows, up to 50" : "every row"}
               />
               <FormControlLabel
                 value="description"

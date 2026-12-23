@@ -741,7 +741,9 @@ def get_errored_eval_cell_counts(column_ids):
         return {}
     return {
         row["column_id"]: row
-        for row in Cell.objects.filter(column_id__in=column_ids, deleted=False)
+        for row in Cell.objects.filter(
+            column_id__in=column_ids, deleted=False, row__deleted=False
+        )
         .values("column_id")
         .annotate(
             total=Count("id"),

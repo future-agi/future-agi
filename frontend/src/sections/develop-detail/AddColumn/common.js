@@ -115,9 +115,9 @@ export const buildDynamicColumns = (executeCodeOffered) => [
     icon: "solar:code-linear",
     value: "extractJsonKey",
     color: "text.primary",
-    // Opens the path picker (sample values, rows with a value).
+    // Opens the Extract JSON Key form (a JSON column, then a key inside it).
     helpingText:
-      "Add a nested value as its own column, e.g. metadata.customer.tier: pick the path, see sample values and how many rows have it.",
+      "Add a nested value as its own column, e.g. customer.tier: choose the JSON column and type the key.",
     keywords: [
       "path",
       "nested",

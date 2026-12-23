@@ -3335,6 +3335,7 @@ class GetDatasetTableView(APIView):
                                 cells = Cell.objects.filter(
                                     column=column,
                                     deleted=False,
+                                    row__deleted=False,
                                 ).exclude(
                                     status=CellStatus.ERROR.value,
                                 )
@@ -7280,7 +7281,9 @@ class UpdateColumnTypeView(APIView):
     def _validate_conversion(self, column, new_data_type, force_update):
         """Validate the conversion without making changes"""
         try:
-            cells = Cell.objects.filter(column=column, deleted=False)
+            cells = Cell.objects.filter(
+                column=column, deleted=False, row__deleted=False
+            )
             validation_result = self._get_validation_result(cells, new_data_type)
 
             if validation_result.get("invalid_count", 0) > 0 and not force_update:
@@ -9221,6 +9224,7 @@ class StartEvalsProcess(APIView):
                 column__dataset=dataset,
                 column__source_id__in=source_ids,
                 deleted=False,
+                row__deleted=False,
             ).update(status=CellStatus.RUNNING.value)
             existing_columns = {
                 str(col.source_id): col
@@ -9296,6 +9300,7 @@ class StartEvalsProcess(APIView):
                     column__dataset=dataset,
                     column__source_id=source_id,
                     deleted=False,
+                    row__deleted=False,
                 ).update(status=CellStatus.RUNNING.value)
 
             if column_order_changed:
@@ -9993,6 +9998,7 @@ class EditAndRunUserEvalView(APIView):
                             column_id__in=corresponding_column_ids,
                             column__dataset=eval_metric.dataset,
                             deleted=False,
+                            row__deleted=False,
                         ).update(status=CellStatus.RUNNING.value)
                         reason_source_ids = [
                             f"{cid}-sourceid-{eval_metric.id}"
@@ -10002,6 +10008,7 @@ class EditAndRunUserEvalView(APIView):
                             column__source_id__in=reason_source_ids,
                             column__dataset=eval_metric.dataset,
                             deleted=False,
+                            row__deleted=False,
                         ).update(status=CellStatus.RUNNING.value)
                     else:
                         # Dataset fallback: reset cells under the base source_id
@@ -10009,6 +10016,7 @@ class EditAndRunUserEvalView(APIView):
                             column__source_id=str(eval_id),
                             column__dataset=eval_metric.dataset,
                             deleted=False,
+                            row__deleted=False,
                         ).update(status=CellStatus.RUNNING.value)
 
                 if new_name:
@@ -10576,7 +10584,9 @@ class DatasetColumnRunsStatusView(APIView):
         )
         if col_ids:
             for agg in (
-                Cell.objects.filter(column_id__in=col_ids, deleted=False)
+                Cell.objects.filter(
+                    column_id__in=col_ids, deleted=False, row__deleted=False
+                )
                 .values("column_id", "status")
                 .annotate(count=Count("id"))
             ):
@@ -11412,7 +11422,9 @@ def extract_json_async(column_id, json_key, concurrency, dataset_id, new_column_
     view = ExtractJsonColumnView()
     # Process cells concurrently
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
-    source_cells = Cell.objects.filter(column_id=column_id, deleted=False)
+    source_cells = Cell.objects.filter(
+        column_id=column_id, deleted=False, row__deleted=False
+    )
     new_cells = []
     total_processed = 0
     failed_cells = 0
@@ -11605,7 +11617,9 @@ def classify_column_async(
     concurrency = bounded_concurrency(concurrency)
     view = ClassifyColumnView()
     # Process cells concurrently
-    source_cells = Cell.objects.filter(column_id=column_id, deleted=False)
+    source_cells = Cell.objects.filter(
+        column_id=column_id, deleted=False, row__deleted=False
+    )
     new_cells = []
     total_processed = 0
     failed_cells = 0
@@ -11824,7 +11838,9 @@ def extract_async(
 ):
     concurrency = bounded_concurrency(concurrency)
     # Process cells concurrently
-    source_cells = Cell.objects.filter(column_id=source_column_id, deleted=False)
+    source_cells = Cell.objects.filter(
+        column_id=source_column_id, deleted=False, row__deleted=False
+    )
     new_cells = []
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
     total_processed = 0
@@ -14474,6 +14490,7 @@ def run_evaluation_task(evaluation_data):
                     column_id__in=list(col_by_id.keys()),
                     dataset_id__in={col.dataset_id for col in eval_cols},
                     deleted=False,
+                    row__deleted=False,
                 )
                 .values("column_id")
                 .annotate(
@@ -16888,6 +16905,7 @@ class CompareDatasetsStatsView(APIView):
                 column_id__in=base_columns,
                 status=CellStatus.PASS.value,
                 deleted=False,
+                row__deleted=False,
             ).select_related("dataset", "column")
 
             # Group cells by dataset_id
@@ -17296,7 +17314,9 @@ class CompareDatasetsStartEvalsProcess(APIView):
 
                 # Update Cell status for reason column
                 Cell.objects.filter(
-                    column__source_id=f"{column.id}-sourceid-{metric.id}", deleted=False
+                    column__source_id=f"{column.id}-sourceid-{metric.id}",
+                    deleted=False,
+                    row__deleted=False,
                 ).update(status=CellStatus.RUNNING.value)
 
             return self._gm.success_response(
@@ -17650,7 +17670,10 @@ class CreateKnowledgeBaseView(APIView):
         dataset instead of loading every cell's text into Python."""
         total = (
             Cell.objects.filter(
-                dataset=dataset, column_id__in=column_ids, deleted=False
+                dataset=dataset,
+                column_id__in=column_ids,
+                deleted=False,
+                row__deleted=False,
             )
             .exclude(value__isnull=True)
             .exclude(value="")
