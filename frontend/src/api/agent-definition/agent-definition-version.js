@@ -8,6 +8,19 @@ import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
 /**
+ * A version as its routes serve it: always with its id and number, and with
+ * `is_active` and `is_latest` as booleans, which the contract types as text.
+ *
+ * @template Version
+ * @typedef {Omit<Version, "id" | "version_number" | "is_active" | "is_latest"> & {
+ *   id: string,
+ *   version_number: number,
+ *   is_active?: boolean,
+ *   is_latest?: boolean,
+ * }} ServedAgentVersion
+ */
+
+/**
  * One page of an agent's versions, newest first.
  * @typedef {{
  *   count: number,
@@ -15,7 +28,7 @@ import { getSafeActionErrorMessage } from "src/utils/errorUtils";
  *   previous: string | null,
  *   total_pages: number,
  *   current_page: number,
- *   results: import("src/generated/api-contracts/api.schemas").AgentVersionListResponseApi[],
+ *   results: ServedAgentVersion<import("src/generated/api-contracts/api.schemas").AgentVersionListResponseApi>[],
  * }} AgentVersionPage
  */
 
@@ -84,7 +97,7 @@ export const useAgentDefinitionVersions = ({
  *   onSuccess?: (response: VersionCreated) => void,
  *   errorHandled?: boolean,
  * }} options
- * @returns {import("@tanstack/react-query").UseMutationResult<VersionCreated, Error, import("src/generated/api-contracts/api.schemas").AgentVersionCreateRequestApi>}
+ * @returns {import("@tanstack/react-query").UseMutationResult<VersionCreated, Error, import("src/generated/api-contracts/api.schemas").AgentVersionCreateRequestApi | void>}
  */
 export const useCreateAgentDefinitionVersion = ({
   agentDefinitionId,

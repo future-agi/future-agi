@@ -517,7 +517,7 @@ export { useOptimizationRuns, mapOptimizationRuns } from "./optimizer";
  * @property {?string} provider      `provider`.
  * @property {?number} durationS     `duration` (seconds).
  * @property {Array<{ role: "agent"|"customer"|string, text: string,
- *   thinking?: string, at: ?number, toolCalls: ?any }>} turns  From
+ *   thinking?: string, at: ?number, toolCalls: unknown }>} turns  From
  *   `transcript` (voice `CallTranscriptSerializer`, chat
  *   `ChatMessageSerializer`); `thinking` is a message's reasoning, if any.
  * @property {{ turnCount: ?number, latencyMs: ?number, userPct: ?number,
@@ -862,8 +862,9 @@ const NON_CONVERSATION_CONTENT_KINDS = new Set([
 
 function isConversationPart(part) {
   return (
-    !NON_CONVERSATION_CONTENT_KINDS.has(String(part.kind || "").toLowerCase()) &&
-    !NON_CONVERSATION_ROLES.has(String(part.role || "").toLowerCase())
+    !NON_CONVERSATION_CONTENT_KINDS.has(
+      String(part.kind || "").toLowerCase(),
+    ) && !NON_CONVERSATION_ROLES.has(String(part.role || "").toLowerCase())
   );
 }
 

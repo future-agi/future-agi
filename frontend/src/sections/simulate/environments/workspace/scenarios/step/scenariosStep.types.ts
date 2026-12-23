@@ -1,10 +1,12 @@
 import type { UseMutationResult } from "@tanstack/react-query";
 import type {
   HarnessLifecycleCountsApi,
-  HarnessScenarioAmendResponseApi,
   HarnessScenarioEditingApi,
-  HarnessScenarioRowApi,
 } from "src/generated/api-contracts/api.schemas";
+import type {
+  ScenarioAmendAnswer,
+  ServedScenarioRow,
+} from "src/api/simulate-environments/scenarios";
 import type { ScenarioQualityReview } from "src/api/simulate-environments/scenarioQualityReview";
 import type useSelection from "../useSelection";
 import type { MustPassSummaryData } from "../MustPassProtectionBar";
@@ -61,17 +63,15 @@ export interface ScenarioPage {
 
 export type ScenarioSelection = ReturnType<typeof useSelection>;
 
-// A row as the list route serves it, which is what a selection is resolved from.
-export type ServedScenarioRow = Omit<HarnessScenarioRowApi, "draft_change"> & {
-  draft_change?: string | null;
-};
+// A selection is resolved from the rows the list route serves.
+export type { ServedScenarioRow };
 
 // Projects every selected row, read under the current search and filters.
 export type ResolveSelection = <Picked>(
   pick: (row: ServedScenarioRow) => Picked,
 ) => Promise<Picked[]>;
 
-export type AmendResponse = Partial<HarnessScenarioAmendResponseApi>;
+export type AmendResponse = Partial<ScenarioAmendAnswer>;
 
 export interface AmendBody {
   rework: boolean;

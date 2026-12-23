@@ -462,7 +462,7 @@ export function useAddSuggestedEvaluation() {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (
-      /** @type {{ id: string, name: string, required?: boolean, passThreshold?: number | null }} */
+      /** @type {{ id?: string, name: string, required?: boolean, passThreshold?: number | null }} */
       { id, ...body },
     ) => addSuggestedEvaluation(id, body),
     onSuccess: (detail, { id }) => {

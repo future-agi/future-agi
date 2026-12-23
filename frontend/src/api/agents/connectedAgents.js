@@ -25,7 +25,7 @@ export const CONNECTED_AGENT_FILTERS = [
  * @property {number | "all"} page
  * @property {number} [pageSize]
  * @property {string} [search]
- * @property {ConnectedAgentFilters} [filters]
+ * @property {ConnectedAgentFilters | null} [filters]
  */
 
 /** @param {ConnectedAgentsQuery} query */

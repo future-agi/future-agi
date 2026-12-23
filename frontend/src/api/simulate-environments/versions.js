@@ -835,7 +835,7 @@ export const canMakeDefault = (piece, version) =>
     : version.pickable !== false) &&
   !version.isDefault;
 
-/** @typedef {Pick<import("src/generated/api-contracts/api.schemas").HarnessVersionApi, "id"> & Partial<import("src/generated/api-contracts/api.schemas").HarnessVersionApi>} ServedVersion */
+/** @typedef {{ id: string, status?: string } & Partial<Omit<import("src/generated/api-contracts/api.schemas").HarnessVersionApi, "id" | "status">>} ServedVersion */
 
 /**
  * The three lists plus each piece's default, so readers never search for it. A

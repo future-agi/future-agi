@@ -21,11 +21,17 @@ export const agentDetailQueryKey = agentKeys.detail;
 
 /**
  * The agent's detail as the server sends it. The contract types `versions` and
- * `active_version` as plain text; both hold serialized versions.
+ * `active_version` as plain text and leaves `model_details` open; the must-pass
+ * summary always comes whole.
  *
- * @typedef {Omit<import("src/generated/api-contracts/api.schemas").AgentDefinitionDetailResponseApi, "versions" | "active_version"> & {
- *   versions?: import("src/generated/api-contracts/api.schemas").AgentVersionListResponseApi[],
+ * @typedef {Omit<import("src/generated/api-contracts/api.schemas").AgentDefinitionDetailResponseApi, "versions" | "active_version" | "model_details" | "must_pass_summary"> & {
+ *   versions?: import("src/api/agent-definition/agent-definition-version").ServedAgentVersion<import("src/generated/api-contracts/api.schemas").AgentVersionListResponseApi>[],
  *   active_version?: { id?: string, version_number?: number } | null,
+ *   model_details?: { model?: string } | null,
+ *   must_pass_summary?: {
+ *     total: number,
+ *     environments: { id: string, name: string, count: number }[],
+ *   } | null,
  * }} AgentDetailBody
  */
 
@@ -81,7 +87,7 @@ export const toLibrarySkill = (raw) => ({
   attachedAt: raw.attached_at ?? null,
 });
 
-/** @param {import("src/generated/api-contracts/api.schemas").AgentVersionListResponseApi | import("src/generated/api-contracts/api.schemas").AgentVersionDetailResponseApi} v */
+/** @param {import("src/api/agent-definition/agent-definition-version").ServedAgentVersion<import("src/generated/api-contracts/api.schemas").AgentVersionListResponseApi> | import("src/api/agent-definition/agent-definition-version").ServedAgentVersion<import("src/generated/api-contracts/api.schemas").AgentVersionDetailResponseApi>} v */
 export const toVersion = (v) => ({
   id: v.id,
   number: v.version_number,
@@ -138,7 +144,7 @@ export const pollWhileChecking = (query) =>
 /** @returns {"pinned" | "follow"} */
 export const toPolicy = (value) => (value === "pinned" ? "pinned" : "follow");
 
-/** @param {import("src/generated/api-contracts/api.schemas").AgentVersionListResponseApi[] | undefined} versions */
+/** @param {import("src/api/agent-definition/agent-definition-version").ServedAgentVersion<import("src/generated/api-contracts/api.schemas").AgentVersionListResponseApi>[] | undefined} versions */
 const initialCheckStepOf = (versions) => {
   const mapped = Array.isArray(versions) ? versions.map(toVersion) : [];
   const newest = mapped.find((v) => v.check !== "discarded") ?? null;
@@ -238,7 +244,7 @@ const toStoredAgent = (d) => ({
   origin: d.origin ?? "build",
 });
 
-/** @param {import("src/generated/api-contracts/api.schemas").AgentVersionDetailResponseApi} raw */
+/** @param {import("src/api/agent-definition/agent-definition-version").ServedAgentVersion<import("src/generated/api-contracts/api.schemas").AgentVersionDetailResponseApi>} raw */
 export const mapVersionDetail = (raw) => ({
   ...toVersion(raw),
   commitMessage: raw.commit_message || null,
@@ -357,7 +363,7 @@ const agentVersionQuery = (agentId, versionId) =>
  *
  * @param {AgentId} agentId
  * @param {AgentId} versionId
- * @returns {import("@tanstack/react-query").UseQueryResult<import("src/generated/api-contracts/api.schemas").AgentVersionDetailResponseApi>}
+ * @returns {import("@tanstack/react-query").UseQueryResult<import("src/api/agent-definition/agent-definition-version").ServedAgentVersion<import("src/generated/api-contracts/api.schemas").AgentVersionDetailResponseApi>>}
  */
 export function useAgentVersionDetail(agentId, versionId) {
   return useQuery(agentVersionQuery(agentId, versionId));
@@ -570,9 +576,10 @@ export function useEditVoiceCredentials(agentId) {
 }
 
 /**
- * Partial update of agent-level Epoch Constraints (never creates a new agent version).
+ * Partial update of agent-level Epoch Constraints (never creates a new agent version);
+ * null puts back the defaults.
  * @param {AgentId} agentId
- * @returns {import("@tanstack/react-query").UseMutationResult<import("src/generated/api-contracts/api.schemas").AgentDefinitionResponseApi, Error, import("src/generated/api-contracts/api.schemas").AgentEpochConstraintsPatchApi>}
+ * @returns {import("@tanstack/react-query").UseMutationResult<import("src/generated/api-contracts/api.schemas").AgentDefinitionResponseApi, Error, (Omit<import("src/generated/api-contracts/api.schemas").AgentEpochConstraintsPatchApi, "max_minutes"> & { max_minutes?: number | null }) | null>}
  */
 export function useUpdateAgentConstraints(agentId) {
   const queryClient = useQueryClient();
@@ -805,7 +812,7 @@ export function useObserveSetupCode() {
  * 200 with `up_to_date` and the version that already stands for that content.
  *
  * @param {AgentId} agentId
- * @returns {import("@tanstack/react-query").UseMutationResult<import("src/generated/api-contracts/api.schemas").AgentVersionChangeResponseApi, Error, import("src/generated/api-contracts/api.schemas").AgentVersionChangeRequestApi>}
+ * @returns {import("@tanstack/react-query").UseMutationResult<Omit<import("src/generated/api-contracts/api.schemas").AgentVersionChangeResponseApi, "version"> & { version?: import("src/api/agent-definition/agent-definition-version").ServedAgentVersion<import("src/generated/api-contracts/api.schemas").AgentVersionResponseApi> }, Error, Omit<import("src/generated/api-contracts/api.schemas").AgentVersionChangeRequestApi, "provider"> & { provider?: string }>}
  */
 export function useChangeVersion(agentId) {
   const queryClient = useQueryClient();

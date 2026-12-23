@@ -212,11 +212,18 @@ ConnectedDrawerMoreMenu.propTypes = {
 };
 
 /**
+ * A review status this build doesn't know shows no badge, so the drawer takes any word.
+ * @typedef {Omit<import("./step/scenariosStep.types").ScenarioRow, "qualityReview"> & {
+ *   qualityReview?: (Omit<import("src/api/simulate-environments/scenarioQualityReview").ScenarioQualityReview, "status"> & { status: string }) | null,
+ * }} ShownScenarioRow
+ */
+
+/**
  * @typedef {object} ScenarioDrawerProps
  * @property {string} [envId]
  * @property {object | null} [worldSurface]
  * @property {boolean} [isBenchmark]
- * @property {import("./step/scenariosStep.types").ScenarioRow | null} [row]
+ * @property {ShownScenarioRow | null} [row]
  * @property {() => void} onClose
  * @property {(row: import("./step/scenariosStep.types").ScenarioRow) => void} [onEdit]
  * @property {(id: string) => void} [onRemove]
