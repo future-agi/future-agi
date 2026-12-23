@@ -5,6 +5,7 @@ import Iconify from "src/components/iconify";
 import { seriesColor } from "src/theme/data-colors";
 import { panel } from "../TopicAttention";
 import { DIAGNOSTICS } from "./liveModel";
+import { tileDiscs } from "./mapLayers";
 import MapTilePreview from "./MapTilePreview";
 
 // One row of Explore tiles under the topics: each a short name and a mini
@@ -13,10 +14,10 @@ import MapTilePreview from "./MapTilePreview";
 // from what the overview already holds and with no numbers, so a thumbnail
 // never contradicts its view. One mark per tile is red, the rest quiet.
 // Never generate or retrieve a map, evals or a cohort query just to draw a
-// tile: Silent failures draws the topics the overview already flags as
-// failing with no error (a fixed sketch when none is), Evals has nothing in
-// the overview, so it draws a fixed sketch of its chart in quiet ink; the
-// Map tile draws its icon until the caller knows a layout exists.
+// tile, and never draw a chart that is not this project's: a tile with
+// nothing to draw shows its view's icon. Silent failures draws the topics the
+// overview already flags as failing with no error, the Map tile the groups of
+// the map's own read; Evals has nothing in the overview, so it is its icon.
 const icons = {
   moved: "solar:sort-vertical-linear",
   hurt: "solar:users-group-rounded-linear",
@@ -148,94 +149,6 @@ function silentRows(topics) {
   return rows.length ? rows : null;
 }
 
-// The fixed sketches: Evals is an eval line (dashed) over a users line that
-// drops away from it; Silent failures is errors to the left of a centre
-// line and the struggle signal to the right.
-const EVALS_SKETCH = {
-  eval: "2,15 30,14 60,15 90,14 118,13",
-  users: "2,17 40,16 56,17 64,34 90,33 118,32",
-};
-const SILENT_SKETCH = [
-  [10, 46],
-  [22, 34],
-  [6, 28],
-  [14, 20],
-  [8, 14],
-];
-function Sketch({ id }) {
-  const theme = useTheme();
-  const quiet = theme.palette.text.disabled;
-  const ink = theme.palette.text.tertiary;
-  // A sketch is drawn from no data, so it marks nothing red: a red mark
-  // would claim a silent failure, or an eval that misses users, that this
-  // project may not have. Its lead is in darker ink instead.
-  const hot = ink;
-  return (
-    <Box
-      component="svg"
-      viewBox={`0 0 ${W} ${H}`}
-      preserveAspectRatio="none"
-      aria-hidden="true"
-      data-testid={`tile-sketch-${id}`}
-      data-tone="neutral"
-      sx={{ display: "block", height: H, width: "100%" }}
-    >
-      {id === "evals" ? (
-        <>
-          <polyline
-            points={EVALS_SKETCH.eval}
-            fill="none"
-            stroke={quiet}
-            strokeWidth={1.5}
-            strokeDasharray="3 2"
-            vectorEffect="non-scaling-stroke"
-          />
-          <polyline
-            points={EVALS_SKETCH.users}
-            fill="none"
-            stroke={hot}
-            strokeWidth={1.75}
-            strokeLinejoin="round"
-            vectorEffect="non-scaling-stroke"
-          />
-        </>
-      ) : (
-        <>
-          <line
-            x1="60"
-            x2="60"
-            y1="0"
-            y2={H}
-            stroke={theme.palette.divider}
-            vectorEffect="non-scaling-stroke"
-          />
-          {SILENT_SKETCH.map(([left, right], i) => (
-            <React.Fragment key={i}>
-              <rect
-                x={59 - left}
-                y={i * 9 + 3}
-                width={left}
-                height={5}
-                rx={1.5}
-                fill={quiet}
-              />
-              <rect
-                x={61}
-                y={i * 9 + 3}
-                width={right}
-                height={5}
-                rx={1.5}
-                fill={i === 0 ? hot : ink}
-              />
-            </React.Fragment>
-          ))}
-        </>
-      )}
-    </Box>
-  );
-}
-Sketch.propTypes = { id: PropTypes.oneOf(["evals", "silent"]).isRequired };
-
 function Frame({ id, children }) {
   return (
     <Box
@@ -252,15 +165,15 @@ function Frame({ id, children }) {
 }
 Frame.propTypes = { id: PropTypes.string.isRequired, children: PropTypes.node };
 
-function Preview({ id, topics, measure, mapReady, mapClusters }) {
+function Preview({ id, topics, measure, mapClusters }) {
   const theme = useTheme();
-  if (id === "map" && mapClusters?.length)
+  if (id === "map" && tileDiscs(mapClusters).length)
     return <MapTilePreview clusters={mapClusters} />;
   const hot = theme.palette.status.danger.solid;
   const mute = theme.palette.text.disabled;
   const line = seriesColor(theme, 0);
   // Silent failures draws the project's quiet topics when the overview
-  // flags any; Evals has nothing in the overview, so it keeps its sketch.
+  // flags any.
   const quietRows = id === "silent" ? silentRows(topics) : null;
   if (quietRows) {
     const peak = Math.max(0.0001, ...quietRows.map((r) => r.rate));
@@ -304,41 +217,6 @@ function Preview({ id, topics, measure, mapReady, mapClusters }) {
           );
         })}
       </Frame>
-    );
-  }
-  if (id === "evals" || id === "silent") return <Sketch id={id} />;
-  if (id === "map" && mapReady && topics.some((topic) => topic.sessions > 0)) {
-    const peak = Math.max(...topics.map((topic) => topic.sessions));
-    return (
-      <Box
-        component="svg"
-        aria-hidden="true"
-        data-testid="tile-map-preview"
-        viewBox={`0 0 ${W} ${H}`}
-        sx={{ height: H, width: "100%" }}
-      >
-        {topics.map((topic, i) => {
-          const count = Math.ceil((24 * topic.sessions) / peak);
-          return (
-            <g key={topic.id} fill={seriesColor(theme, i)} opacity={0.78}>
-              {Array.from({ length: count }, (_, j) => (
-                <circle
-                  key={j}
-                  r={1.6}
-                  cx={
-                    18 + 40 * (i % 3) + Math.cos(j * 2.4) * Math.sqrt(j) * 2.8
-                  }
-                  cy={
-                    12 +
-                    24 * Math.floor(i / 3) +
-                    Math.sin(j * 2.4) * Math.sqrt(j) * 2.1
-                  }
-                />
-              ))}
-            </g>
-          );
-        })}
-      </Box>
     );
   }
   const icon = (
@@ -511,7 +389,6 @@ Preview.propTypes = {
   id: PropTypes.string.isRequired,
   topics: PropTypes.array.isRequired,
   measure: PropTypes.object,
-  mapReady: PropTypes.bool,
   mapClusters: PropTypes.array,
 };
 
@@ -520,7 +397,6 @@ export default function LiveTiles({
   topics,
   onView,
   measure,
-  mapReady = false,
   mapClusters = null,
   selected = null,
   voice = false,
@@ -602,7 +478,6 @@ export default function LiveTiles({
               id={item.id}
               topics={sample}
               measure={measure}
-              mapReady={mapReady}
               mapClusters={mapClusters}
             />
           </ButtonBase>
@@ -617,11 +492,8 @@ LiveTiles.propTypes = {
   onView: PropTypes.func.isRequired,
   // The selected measure, so What moved marks the change the wrong way.
   measure: PropTypes.object,
-  // Whether a map layout exists for this scope; the Map tile draws its
-  // icon until it does.
-  mapReady: PropTypes.bool,
   // The map read's clusters: the Map tile draws each group where the map
-  // puts it.
+  // puts it, and its icon until they are read (or where none is laid out).
   mapClusters: PropTypes.array,
   // The view on screen, when it is one of the tiles (the Map under the map).
   selected: PropTypes.string,
