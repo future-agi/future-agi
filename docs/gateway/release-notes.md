@@ -328,7 +328,10 @@ Providers.
   They were charged at the 30-minute rate.
 - `mistral-large-latest` and `mistral-large` are priced as Mistral Large 4,
   the model both names serve now: $0.70 per million input tokens, $0.07 for
-  cached ones and $2.10 for output. A host with no price of its own for these
+  cached ones and $2.10 for output. `mistral-large` was at $2 and $6, so its
+  cost goes down. For `mistral-large-latest` on Mistral itself, the default
+  daily price fetch already gave the new price.
+  A host with no price of its own for these
   names follows them. If your host serves an older Large model under one, set
   its price in `model_database.overrides`, with one key for each name that the
   host serves: `<provider>/mistral-large`, `<provider>/mistral-large-latest`.
@@ -339,7 +342,9 @@ Providers.
   or a JSON schema gets a 400. Full example:
   <https://docs.futureagi.com/docs/command-center/features/cost-tracking#custom-model-pricing>.
   The trace collector's bundled price for `mistral/mistral-large-latest`
-  changes too.
+  changes too, and so does the platform's own price list, which had $0.50 and
+  $1.50. Platform features that price this model from that list cost more from
+  now on, and the cost shown for earlier run-prompt columns goes up with it.
 - A refresh of the managed providers' models keeps the daily price list, and
   the daily fetch and a config reload keep the managed models. Each dropped
   the other's before.
@@ -360,7 +365,8 @@ Proof: `TestVertexGeminiIsPricedOnEachRouteWhenItsAnswerHasNoImage`,
 `TestAnAdminPriceRefreshStaysAndKeepsWhatIsFree`.
 
 **Who notices:** an organization that calls these models with its own provider
-key. Its recorded cost goes up, and that cost counts toward its budgets.
+key. Its recorded cost goes up, except for Mistral Large as described above,
+and that cost counts toward its budgets.
 Platform features that bill from the cost the gateway reports, such as the
 agent evaluator and Falcon chat, follow the new price.
 **What to do:** check the limit of a budget that covers these models.
