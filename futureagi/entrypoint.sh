@@ -269,7 +269,11 @@ wait_for_db() {
 # Function to run migrations with error handling
 run_migrations() {
     echo "Running database migrations..."
-    if ! python manage.py migrate --noinput; then
+    local migrate_db_args=()
+    if [ -n "${PG_DIRECT_HOST:-}" ]; then
+        migrate_db_args=(--database=default_direct)
+    fi
+    if ! python manage.py migrate --noinput "${migrate_db_args[@]}"; then
         echo "ERROR: Database migrations failed"
         exit 1
     fi

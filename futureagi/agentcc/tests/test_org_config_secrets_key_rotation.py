@@ -108,6 +108,8 @@ def _tokens(config):
 
 def _reencrypt(*args):
     out = StringIO()
+    if "--dry-run" not in args:
+        args = (*args, "--external-readers-updated")
     call_command("integrations_reencrypt", *args, stdout=out)
     return out.getvalue()
 

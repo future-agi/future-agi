@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
@@ -661,6 +662,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		} else {
 			result = p.engine.RunPost(ctx, input, keyPolicy, reqPolicy)
 		}
+		sanitizePostDiagnostics(rc, result)
 
 		if result.Blocked {
 			rc.Flags.GuardrailTriggered = true
@@ -854,6 +856,9 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 			continue
 		}
 		p.recordOrgOutcome(result, orgID, rc, c, outcomes[i])
+	}
+	if stage == StagePost {
+		sanitizePostDiagnostics(rc, result)
 	}
 
 	if blockIdx >= 0 {
@@ -1568,7 +1573,9 @@ func withholdAnswer(rc *models.RequestContext, err *models.APIError) {
 	if rc.Response == nil {
 		return
 	}
-	rc.WithheldUsage = rc.Response.Usage
+	if !rc.Flags.CacheHit {
+		rc.WithheldUsage = rc.Response.Usage
+	}
 	rc.Response = nil
 	rc.Flags.AnswerRefused = true
 	rc.AddError(err)
@@ -1617,6 +1624,53 @@ func (p *GuardrailPlugin) buildBlockMessage(result *PipelineResult) string {
 		return fmt.Sprintf("Request blocked by guardrail: %s — %s", tg.Name, tg.Message)
 	}
 	return "Request blocked by guardrail"
+}
+
+const maxGuardrailDiagnosticBytes = 512
+
+// sanitizePostDiagnostics scrubs secrets, control characters, and oversized raw
+// detail from post-stage guardrail messages and warnings before they are stored
+// on rc.GuardrailResults, copied to metadata, or returned in a block response.
+func sanitizePostDiagnostics(rc *models.RequestContext, result *PipelineResult) {
+	if result == nil {
+		return
+	}
+	for i := range result.Triggered {
+		result.Triggered[i].Message = sanitizeDiagnosticMessage(rc, result.Triggered[i].Message)
+	}
+	for i := range result.Warnings {
+		result.Warnings[i] = sanitizeDiagnosticMessage(rc, result.Warnings[i])
+	}
+}
+
+func sanitizeDiagnosticMessage(rc *models.RequestContext, msg string) string {
+	if msg == "" {
+		return ""
+	}
+	if rc != nil {
+		msg = rc.RedactForLog(msg)
+	} else {
+		msg = models.RedactSecrets(msg)
+	}
+	var b strings.Builder
+	b.Grow(min(len(msg), maxGuardrailDiagnosticBytes))
+	for _, r := range msg {
+		if r < 0x20 || r == 0x7f {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if len(cleaned) <= maxGuardrailDiagnosticBytes {
+		return cleaned
+	}
+	const ellipsis = "..."
+	limit := maxGuardrailDiagnosticBytes - len(ellipsis)
+	for limit > 0 && !utf8.RuneStart(cleaned[limit]) {
+		limit--
+	}
+	return strings.TrimRight(cleaned[:limit], " ") + ellipsis
 }
 
 // InvalidateDynamicCache is called after an org's config changes. It removes

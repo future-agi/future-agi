@@ -122,7 +122,7 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	body, e := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if e != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_request", "Could not read video request"))
+		models.WriteError(w, bodyReadRefusal(e, "invalid_request", "Could not read video request"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {

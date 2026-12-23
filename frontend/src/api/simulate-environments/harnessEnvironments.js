@@ -138,6 +138,16 @@ export const patchHarnessEnvironmentBlockerField = async (id, field, value) =>
 export const renameHarnessEnvironment = async (id, name) =>
   (await axios.patch(environmentPath(id), { name })).data;
 
+export const updateHarnessEnvironmentEgressDomains = async (
+  id,
+  allowedEgressDomains,
+) =>
+  (
+    await axios.patch(environmentPath(id), {
+      allowed_egress_domains: allowedEgressDomains,
+    })
+  ).data;
+
 // Remove an applied evaluation (soft delete). Returns 204; the caller must
 // re-fetch the detail and read `evaluations.selected` rather than removing
 // locally.

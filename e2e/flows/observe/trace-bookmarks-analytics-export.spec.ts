@@ -328,9 +328,7 @@ test(
         await expect(page.getByText('No scores in this project yet')).toHaveCount(0);
         await expect(page.getByText('Score analytics could not be loaded')).toHaveCount(0);
         await expect(
-          page
-            .getByRole('tab', { name: /Score Analytics/ })
-            .or(page.getByText('Score Analytics').first()),
+          page.getByRole('tab', { name: /Score Analytics/ }),
         ).toBeVisible();
 
         await page.goto(`/dashboard/observe/${pid}/score-analytics?tab=score-analytics`, {

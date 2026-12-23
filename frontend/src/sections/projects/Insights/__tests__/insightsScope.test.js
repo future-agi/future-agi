@@ -24,6 +24,7 @@ import {
   savedDateOption,
   scopeDateLabel,
   scopeHeadline,
+  scopeRest,
   seedTopic,
   shownScopeLabel,
   spreadPick,
@@ -325,6 +326,20 @@ describe("sampleSentence", () => {
       }),
     ).toBe("Analysing an even sample of 300 of 1,200 traces");
   });
+
+  // A map selection hands over one session per dot: every one handed over
+  // is read, but that is not all of the selection.
+  it("never calls a sample of a larger selection all", () => {
+    const seed = { unit: "sessions", total: 142, sampleSize: 300 };
+    const handed = { ...seed, handedOver: true, ofTotal: 12551 };
+    expect(sampleSentence(handed)).toBe("Analysing 142 of 12,551 sessions");
+    expect(sampleShareTip(handed)).toBe(
+      "Reads every one handed over, a sample of the selection",
+    );
+    expect(sampleSentence({ ...seed, handedOver: true, ofTotal: 142 })).toBe(
+      "Analysing all 142 sessions",
+    );
+  });
 });
 
 describe("sampleShareTip", () => {
@@ -400,6 +415,16 @@ describe("scopeHeadline", () => {
         scopeText: "Refunds",
       }),
     ).toEqual({ count: "12 sessions", detail: " in topic Refunds" });
+    // Part of a topic says which part, after the topic's name.
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 1000,
+        topic: "Refunds",
+        source: "Topics: Refunds",
+        scopeText: "Refunds · newest of 12,480",
+      }).detail,
+    ).toBe(" in topic Refunds · newest of 12,480");
     expect(
       scopeHeadline({
         unit: "sessions",
@@ -435,6 +460,34 @@ describe("scopeHeadline", () => {
         scopeText: "Was it resolved?",
       }).detail,
     ).toBe(" from Instant eval: Was it resolved?");
+  });
+
+  it("gives what a handed-over label adds to its source", () => {
+    expect(scopeRest("Refund status · Weekly review", "Weekly review")).toBe(
+      "Refund status",
+    );
+    expect(scopeRest("Weekly review", "Weekly review")).toBe("");
+    expect(scopeRest("Refunds", "Topics: Refunds")).toBe("");
+    expect(scopeRest("Past 7D · 1 filter", undefined)).toBe(
+      "Past 7D · 1 filter",
+    );
+    expect(scopeRest(undefined, "Weekly review")).toBe("");
+  });
+
+  it("names an Ask hand-off's question once", () => {
+    const asked = "Did it resolve the issue?";
+    const source = `Instant eval: ${asked}`;
+    expect(scopeRest(`No · ${asked}`, source)).toBe("No");
+    expect(scopeRest(`No · ${asked} · 300 of 1,241`, source)).toBe(
+      "No · 300 of 1,241",
+    );
+    const line = scopeHeadline({
+      unit: "sessions",
+      total: 241,
+      source,
+      scopeText: `No · ${asked}`,
+    });
+    expect(line.detail).toBe(` from ${source} · No`);
   });
 
   it("has nothing to say before the count", () => {
@@ -516,5 +569,27 @@ describe("shownScopeLabel", () => {
     ).toBe("12 sessions from Instant eval");
     expect(shownScopeLabel({ label: "All" })).toBe("All");
     expect(shownScopeLabel(undefined)).toBe("");
+  });
+
+  it("describes a scope saved with no label from its days and filters", () => {
+    // A report the server wrote (no scope bar label) read one week.
+    expect(
+      shownScopeLabel({
+        preset: "Custom",
+        filters: [],
+        window: [day(13), day(19, 23, 59, 59, 999)],
+      }),
+    ).toBe("Oct 13–19");
+    expect(
+      shownScopeLabel({
+        preset: "Custom",
+        filters: [STATUS],
+        window: [day(13), day(19, 23, 59, 59, 999)],
+      }),
+    ).toBe("Oct 13–19 · 1 filter");
+    expect(shownScopeLabel({ preset: "7D", filters: [] })).toBe("Past 7D");
+    // All of the data: nothing to name, the caller says "All".
+    expect(shownScopeLabel({})).toBe("");
+    expect(shownScopeLabel({ filters: [] })).toBe("");
   });
 });

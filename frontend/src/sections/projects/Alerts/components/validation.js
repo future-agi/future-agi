@@ -66,7 +66,7 @@ export const AlertConfigValidationSchema = z
     ),
     notification: z
       .object({
-        method: z.enum(["email", "slack", "webhook"], {
+        method: z.enum(["email", "slack", "webhook", "pagerduty", "dynatrace"], {
           error: "Select notification method",
         }),
         emails: z
@@ -87,8 +87,23 @@ export const AlertConfigValidationSchema = z
             url: z.string().optional(),
           })
           .optional(),
+        pagerduty: z
+          .object({
+            routingKey: z.string().optional(),
+            configured: z.boolean().optional(),
+          })
+          .optional(),
+        dynatrace: z
+          .object({
+            environmentUrl: z.string().optional(),
+            apiToken: z.string().optional(),
+            configured: z.boolean().optional(),
+          })
+          .optional(),
       })
       .superRefine((notif, ctx) => {
+        const urlPattern = /^(https?:\/\/)[^\s/$.?#].[^\s]*$/i;
+
         if (notif.method === "email" && !notif.keepNoEmails) {
           if (!notif.emails || notif.emails.length === 0) {
             ctx.addIssue({
@@ -106,15 +121,12 @@ export const AlertConfigValidationSchema = z
               code: "custom",
               message: "Webhook URL is required",
             });
-          } else {
-            const urlPattern = /^(https?:\/\/)[^\s/$.?#].[^\s]*$/i;
-            if (!urlPattern.test(notif.slack.webhookUrl)) {
-              ctx.addIssue({
-                path: ["slack", "webhookUrl"],
-                code: "custom",
-                message: "Invalid Slack webhook URL",
-              });
-            }
+          } else if (!urlPattern.test(notif.slack.webhookUrl)) {
+            ctx.addIssue({
+              path: ["slack", "webhookUrl"],
+              code: "custom",
+              message: "Invalid Slack webhook URL",
+            });
           }
         }
 
@@ -125,15 +137,48 @@ export const AlertConfigValidationSchema = z
               code: "custom",
               message: "Webhook URL is required",
             });
-          } else {
-            const urlPattern = /^(https?:\/\/)[^\s/$.?#].[^\s]*$/i;
-            if (!urlPattern.test(notif.webhook.url)) {
-              ctx.addIssue({
-                path: ["webhook", "url"],
-                code: "custom",
-                message: "Invalid webhook URL",
-              });
-            }
+          } else if (!urlPattern.test(notif.webhook.url)) {
+            ctx.addIssue({
+              path: ["webhook", "url"],
+              code: "custom",
+              message: "Invalid webhook URL",
+            });
+          }
+        }
+
+        if (notif.method === "pagerduty") {
+          const routingKey = notif.pagerduty?.routingKey?.trim();
+          if (!routingKey && !notif.pagerduty?.configured) {
+            ctx.addIssue({
+              path: ["pagerduty", "routingKey"],
+              code: "custom",
+              message: "PagerDuty routing key is required",
+            });
+          }
+        }
+
+        if (notif.method === "dynatrace") {
+          const environmentUrl = notif.dynatrace?.environmentUrl?.trim();
+          if (!environmentUrl) {
+            ctx.addIssue({
+              path: ["dynatrace", "environmentUrl"],
+              code: "custom",
+              message: "Dynatrace environment URL is required",
+            });
+          } else if (!urlPattern.test(environmentUrl)) {
+            ctx.addIssue({
+              path: ["dynatrace", "environmentUrl"],
+              code: "custom",
+              message: "Invalid Dynatrace environment URL",
+            });
+          }
+          const apiToken = notif.dynatrace?.apiToken?.trim();
+          if (!apiToken && !notif.dynatrace?.configured) {
+            ctx.addIssue({
+              path: ["dynatrace", "apiToken"],
+              code: "custom",
+              message: "Dynatrace API token is required",
+            });
           }
         }
       }),
@@ -344,6 +389,35 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
     "slackWebhookUrl",
     "slack_webhook_url",
   );
+  const pagerdutyRoutingKey = readAlertField(
+    existingConfig,
+    "pagerdutyRoutingKey",
+    "pagerduty_routing_key",
+  );
+  const pagerdutyConfigured = Boolean(
+    readAlertField(
+      existingConfig,
+      "pagerdutyConfigured",
+      "pagerduty_configured",
+    ),
+  );
+  const dynatraceEnvironmentUrl = readAlertField(
+    existingConfig,
+    "dynatraceEnvironmentUrl",
+    "dynatrace_environment_url",
+  );
+  const dynatraceApiToken = readAlertField(
+    existingConfig,
+    "dynatraceApiToken",
+    "dynatrace_api_token",
+  );
+  const dynatraceConfigured = Boolean(
+    readAlertField(
+      existingConfig,
+      "dynatraceConfigured",
+      "dynatrace_configured",
+    ),
+  );
   const notificationEmails = readAlertField(
     existingConfig,
     "notificationEmails",
@@ -408,7 +482,16 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       scaleDefaults.warning,
     ),
     notification: {
-      method: webhookUrl ? "webhook" : slackWebhookUrl ? "slack" : "email",
+      method:
+        dynatraceEnvironmentUrl || dynatraceConfigured
+          ? "dynatrace"
+          : pagerdutyRoutingKey || pagerdutyConfigured
+            ? "pagerduty"
+            : webhookUrl
+              ? "webhook"
+              : slackWebhookUrl
+                ? "slack"
+                : "email",
       emails: notificationEmails || [],
       slack: {
         webhookUrl: slackWebhookUrl || "",
@@ -417,6 +500,15 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       },
       webhook: {
         url: webhookUrl || "",
+      },
+      pagerduty: {
+        routingKey: pagerdutyRoutingKey || "",
+        configured: pagerdutyConfigured,
+      },
+      dynatrace: {
+        environmentUrl: dynatraceEnvironmentUrl || "",
+        apiToken: dynatraceApiToken || "",
+        configured: dynatraceConfigured,
       },
     },
   };

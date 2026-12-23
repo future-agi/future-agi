@@ -16,6 +16,17 @@ import { parseVersionResponse } from "../utils/versionPayloadUtils";
 import { getPromptResponseDataSchema } from "../utils/promptPortUtils";
 import _ from "lodash";
 import { useWorkflowRunStore } from "./workflow-run-store";
+import { isGenericNodeType, usesServerPorts } from "../nodeKit/overrides/names";
+import { keepEdgesWithLivePorts } from "../nodeKit/ports";
+import { portNameFromHandle } from "../nodeKit/constants";
+import {
+  configFromNodeResponse,
+  portsFromNodeResponse,
+} from "../nodeKit/payloads";
+
+// `${source}->${target}` plus the source port for per-port connections.
+const connectionKey = (source, target, portName) =>
+  portName ? `${source}->${target}|${portName}` : `${source}->${target}`;
 
 const getNodeLabel = (nodeId) => nodeId;
 
@@ -432,6 +443,36 @@ export const useAgentPlaygroundStore = create(
                   }
                 : {};
 
+        // Generic nodes persist their raw `config` (the template's
+        // default_config); the server derives their ports, so none is faked.
+        const isGeneric = isGenericNodeType(type);
+        if (isGeneric) {
+          const genericConfig =
+            config && typeof config === "object" ? config : {};
+          const genericNode = {
+            id: nodeId,
+            type,
+            position: position || calculateNodePosition(nodes),
+            data: {
+              label,
+              ...(nodeTemplateId && { node_template_id: nodeTemplateId }),
+              config: genericConfig,
+            },
+          };
+          const genericEdgeId = sourceNodeId ? crypto.randomUUID() : null;
+          return {
+            nodeId,
+            edgeId: genericEdgeId,
+            newNode: genericNode,
+            newEdge: sourceNodeId
+              ? { id: genericEdgeId, source: sourceNodeId, target: nodeId }
+              : null,
+            position: genericNode.position,
+            ports: undefined,
+            config: genericConfig,
+          };
+        }
+
         // Caller-provided config is transient — only for form population, not persisted
         const initialConfig =
           config && Object.keys(config).length > 0 ? config : null;
@@ -627,12 +668,16 @@ export const useAgentPlaygroundStore = create(
         if (useWorkflowRunStore.getState().isRunning) return;
         const { edges } = get();
 
-        // Build a clean node-to-node edge (ignore handle IDs from React Flow)
+        // Build a clean node-to-node edge (ignore handle IDs from React Flow,
+        // except a per-port source handle, which binds the edge to a port)
         const edgeId = connection.id || crypto.randomUUID();
         const newEdge = {
           id: edgeId,
           source: connection.source,
           target: connection.target,
+          ...(portNameFromHandle(connection.sourceHandle) !== null && {
+            sourceHandle: connection.sourceHandle,
+          }),
         };
 
         const newEdges = addEdge(newEdge, edges);
@@ -812,6 +857,42 @@ export const useAgentPlaygroundStore = create(
         }
       },
 
+      /**
+       * Replace a node's ports with the server-derived ones (generic nodes)
+       * and drop canvas edges whose source port no longer exists.
+       */
+      replaceNodePorts: (nodeId, ports) => {
+        if (!Array.isArray(ports)) return;
+        const { nodes, edges } = get();
+        if (!nodes.some((n) => n.id === nodeId)) return;
+        set(
+          {
+            nodes: nodes.map((n) =>
+              n.id === nodeId ? { ...n, data: { ...n.data, ports } } : n,
+            ),
+            edges: keepEdgesWithLivePorts(edges, nodeId, ports),
+          },
+          false,
+          "replaceNodePorts",
+        );
+      },
+
+      /**
+       * Hydrate server-derived ports and config (generic and conditional nodes) from a
+       * create-version response (node ids are the ones the snapshot sent).
+       */
+      syncGenericPortsFromResponse: (apiNodes) => {
+        if (!Array.isArray(apiNodes)) return;
+        apiNodes.forEach((apiNode) => {
+          const node = get().nodes.find((n) => n.id === apiNode?.id);
+          if (!node || !usesServerPorts(node.type)) return;
+          const ports = portsFromNodeResponse(apiNode);
+          if (ports) get().replaceNodePorts(node.id, ports);
+          const config = configFromNodeResponse(apiNode);
+          if (config) get().updateNodeData(node.id, { config });
+        });
+      },
+
       // Get node by id
       getNodeById: (nodeId) => {
         const { nodes } = get();
@@ -908,11 +989,17 @@ export const useAgentPlaygroundStore = create(
         nodeConnections.forEach((nc) => {
           const src = nc.sourceNodeId || nc.source_node_id;
           const tgt = nc.targetNodeId || nc.target_node_id;
-          if (src && tgt && nc.id) lookup.set(`${src}->${tgt}`, nc.id);
+          const port = nc.sourcePortName || nc.source_port_name;
+          if (src && tgt && nc.id)
+            lookup.set(connectionKey(src, tgt, port), nc.id);
         });
         const { edges } = get();
         const updated = edges.map((e) => {
-          const key = `${e.source}->${e.target}`;
+          const key = connectionKey(
+            e.source,
+            e.target,
+            portNameFromHandle(e.sourceHandle),
+          );
           const backendId = lookup.get(key);
           return backendId ? { ...e, id: backendId } : e;
         });

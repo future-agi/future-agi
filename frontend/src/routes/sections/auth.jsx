@@ -58,6 +58,9 @@ const TwoFactorPage = lazyWithRetry(
 const InviteAccepted = lazyWithRetry(
   () => import("src/sections/auth/jwt/invite-accepted"),
 );
+const InviteAcceptExisting = lazyWithRetry(
+  () => import("src/sections/auth/jwt/invite-accept-existing"),
+);
 
 // ----------------------------------------------------------------------
 
@@ -91,6 +94,10 @@ const authJwt = {
           <JwtLoginPage />
         </AuthClassicLayout>
       ),
+    },
+    {
+      path: "invitation/accept-existing/:token",
+      element: <InviteAcceptExisting />,
     },
     {
       path: "invitation/set-password/:uuid/:token",

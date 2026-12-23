@@ -336,6 +336,9 @@ func (p *Plugin) AdmitProvider(ctx context.Context, rc *models.RequestContext, p
 	return models.ErrForbidden("API key does not have access to provider: " + provider)
 }
 
+// resolveKey is a snapshot of the request's key as it is now: a key update
+// replaces the live key's lists while a request reads them. nil when there is
+// no such key.
 func (p *Plugin) resolveKey(ctx context.Context, rc *models.RequestContext) *authpkg.APIKey {
 	if apiKey := authpkg.DelegatedPrincipal(ctx); apiKey != nil {
 		return apiKey
@@ -344,7 +347,7 @@ func (p *Plugin) resolveKey(ctx context.Context, rc *models.RequestContext) *aut
 		return nil
 	}
 	if apiKey := authpkg.ScheduledKey(ctx); apiKey != nil {
-		cur := p.keyStore.Get(apiKey.ID)
+		cur := p.keyStore.Snapshot(p.keyStore.Get(apiKey.ID))
 		if cur == nil || cur.ID != apiKey.ID || cur.KeyHash != apiKey.KeyHash ||
 			cur.Metadata["org_id"] != apiKey.Metadata["org_id"] || !cur.IsActive() {
 			return nil
@@ -352,9 +355,7 @@ func (p *Plugin) resolveKey(ctx context.Context, rc *models.RequestContext) *aut
 		return cur
 	}
 	if id := rc.Metadata["auth_key_id"]; id != "" {
-		if cur := p.keyStore.Get(id); cur != nil {
-			return cur
-		}
+		return p.keyStore.Snapshot(p.keyStore.Get(id))
 	}
 	return nil
 }

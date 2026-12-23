@@ -140,23 +140,6 @@ export const agentNodeFormSchema = z.object({
     .optional(),
 });
 
-/**
- * Schema for Eval Node Form
- */
-export const evalNodeFormSchema = z.object({
-  nodeType: z.literal("eval").optional(),
-  nodeId: z.string().optional(),
-  name: z
-    .string()
-    .min(1, "Node name is required")
-    .regex(
-      /^[a-z][a-z0-9_]*$/,
-      "Name must be lowercase letters, numbers, and underscores only",
-    )
-    .trim(),
-  evaluators: z.array(z.any()).optional(),
-});
-
 // Credentials are not stored on the node: the auth token, the password and
 // credential header values may only be a single {{variable}} reference,
 // filled from an input when the node runs. The server applies the same rule.
@@ -369,7 +352,7 @@ export const conditionalNodeFormSchema = z.object({
 
 /**
  * Get the appropriate schema based on node type
- * @param {string} nodeType - The type of node ('prompt', 'agent', 'eval', 'http_request', 'conditional')
+ * @param {string} nodeType - The type of node (llm_prompt, agent, or a template name)
  * @returns {z.ZodSchema} The Zod schema for the node type
  */
 /**
@@ -395,7 +378,7 @@ export const codeExecutionNodeFormSchema = z.object({
     .number()
     .int("Timeout must be a whole number")
     .min(1, "Timeout must be at least 1 second")
-    .max(300, "Timeout must be 300 seconds or less")
+    .max(45, "Timeout must be 45 seconds or less")
     .optional()
     .default(30),
 });
@@ -412,13 +395,13 @@ export function getNodeFormSchema(nodeType) {
       return codeExecutionNodeFormSchema;
     case NODE_TYPES.CONDITIONAL:
       return conditionalNodeFormSchema;
-    case "eval":
-      return evalNodeFormSchema;
     default:
-      // Return a basic schema for unknown types
+      // Generic (template-driven) nodes: the name here; `config` is checked
+      // against the template's schema by the generic form.
       return z.object({
         nodeType: z.string().optional(),
         nodeId: z.string().optional(),
+        config: z.any().optional(),
         name: z
           .string()
           .min(1, "Name is required")

@@ -2097,10 +2097,48 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         )
 
         assert response.status_code == 400, response.json()
-        assert "already exists" in response.json()["message"]
+        message = response.json()["message"]
+        assert "already exists" in message
+        if is_active:
+            assert "Edit that provider instead" in message
+        else:
+            assert "turned off" in message
+            assert "Edit that provider instead" not in message
         assert self.NEW_KEY not in response.content.decode()
         push.assert_not_called()
         self._assert_unchanged(cred, saved)
+
+    @pytest.mark.parametrize("is_active", [True, False])
+    def test_an_add_refuses_case_insensitive_duplicate_provider_name(
+        self, secondary_org_context, secondary_org_client, push, is_active
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b, provider_name="Google", is_active=is_active)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update(
+            secondary_org_client,
+            name="google",
+            base_url=self.NEW_URL,
+            api_key=self.NEW_KEY,
+            create_only=True,
+        )
+
+        assert response.status_code == 400, response.json()
+        message = response.json()["message"]
+        assert "already exists" in message
+        if is_active:
+            assert "Edit that provider instead" in message
+        else:
+            assert "turned off" in message
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+        assert (
+            AgentccProviderCredential.no_workspace_objects.filter(
+                organization=org_b, provider_name="google", deleted=False
+            ).count()
+            == 0
+        )
 
     def test_an_add_under_a_new_id_creates_the_provider(
         self, secondary_org_context, secondary_org_client, push
