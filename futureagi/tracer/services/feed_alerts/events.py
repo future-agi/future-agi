@@ -56,16 +56,19 @@ def record_issue_event(*, cluster, before: dict | None, source_key: str) -> None
     after = issue_snapshot(cluster)
     if before == after or not cluster.project.workspace_id:
         return
-    if (
-        not ErrorFeedAlertRule.no_workspace_objects.filter(
+    event_kind = "new_issue" if before is None else "issue_changed"
+    probe = ErrorFeedIssueEvent(event_kind=event_kind, before=before or {}, after=after)
+    rules = (
+        ErrorFeedAlertRule.no_workspace_objects.filter(
             organization_id=cluster.project.organization_id,
             workspace_id=cluster.project.workspace_id,
             enabled=True,
             deleted=False,
         )
         .filter(Q(project_id=cluster.project_id) | Q(project__isnull=True))
-        .exists()
-    ):
+        .only("trigger_type", "trigger_value", "filters")
+    )
+    if not any(_matches(rule, probe) for rule in rules):
         return
     if not isinstance(source_key, str) or not 1 <= len(source_key) <= 255:
         raise ValueError("issue event needs a bounded idempotency key")
@@ -76,7 +79,7 @@ def record_issue_event(*, cluster, before: dict | None, source_key: str) -> None
             "workspace_id": cluster.project.workspace_id,
             "project_id": cluster.project_id,
             "cluster": cluster,
-            "event_kind": "new_issue" if before is None else "issue_changed",
+            "event_kind": event_kind,
             "before": before or {},
             "after": after,
         },
@@ -590,6 +593,8 @@ def notify_issue_epoch_ended(
 
 
 DRAIN_BUDGET_SECONDS = 90
+# Reserve half the budget for event queueing so deliveries are never starved.
+EVENT_STAGE_SECONDS = DRAIN_BUDGET_SECONDS // 2
 # Budget is checked between items; one Slack call or query may run past it.
 DRAIN_TIME_LIMIT_SECONDS = 180
 
@@ -598,19 +603,26 @@ DRAIN_TIME_LIMIT_SECONDS = 180
 def drain_feed_alerts() -> None:
     """Recover missed dispatch and process bounded event/delivery batches."""
     started = monotonic()
-    event_ids = list(
-        ErrorFeedIssueEvent.no_workspace_objects.filter(processed_at__isnull=True)
-        .order_by("created_at", "id")
-        .values_list("id", flat=True)[:100]
-    )
-    for event_id in event_ids:
-        if monotonic() - started >= DRAIN_BUDGET_SECONDS:
-            logger.warning("feed_alert_drain_budget_reached", stage="events")
+    cursor = Q()
+    while monotonic() - started < EVENT_STAGE_SECONDS:
+        batch = list(
+            ErrorFeedIssueEvent.no_workspace_objects.filter(processed_at__isnull=True)
+            .filter(cursor)
+            .order_by("created_at", "id")
+            .values_list("id", "created_at")[:100]
+        )
+        if not batch:
             break
-        try:
-            _queue_event(ErrorFeedIssueEvent.no_workspace_objects.get(pk=event_id))
-        except Exception:
-            logger.exception("feed_alert_event_failed", event_id=str(event_id))
+        for event_id, _ in batch:
+            if monotonic() - started >= EVENT_STAGE_SECONDS:
+                logger.warning("feed_alert_drain_budget_reached", stage="events")
+                break
+            try:
+                _queue_event(ErrorFeedIssueEvent.no_workspace_objects.get(pk=event_id))
+            except Exception:
+                logger.exception("feed_alert_event_failed", event_id=str(event_id))
+        last_id, last_at = batch[-1]
+        cursor = Q(created_at__gt=last_at) | Q(created_at=last_at, id__gt=last_id)
     now = timezone.now()
     due_ids = list(
         ErrorFeedAlertDelivery.no_workspace_objects.filter(
