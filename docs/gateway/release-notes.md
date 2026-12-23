@@ -369,6 +369,22 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
 
+### MCP analytics: a good tool call is not shown as "Blocked"
+
+The analytics of Connectors & MCP counted every tool call as a guardrail block,
+because the gateway sends an empty list of blocking checks with each call. The
+success rate was 0%. Now a call is a block only when a guardrail or a rule of the
+organization refused it. A call refused for another reason counts under errors:
+a rate limit, a budget, missing credits, the run guard, a missing sign-in, or a
+tool that is quarantined or not listed. Calls that are already stored are counted
+correctly too.
+
+Proof: `test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it`.
+
+**Who notices:** everyone who reads MCP analytics, also for past days. The success
+rate goes up and the guardrail blocks go down. Errors go up by the calls refused
+for those other reasons. **What to do:** nothing.
+
 ### Threshold alert emails are sent, and Try again sends old webhook events
 
 - Email alerts on a threshold (error rate, p95 latency, spend) are now
@@ -4745,12 +4761,21 @@ neither served nor named is dropped, as before.
 ### Present but switched off
 
 - **Managed models and credits.** The code to serve models with FutureAGI's
-  own upstream keys, hold and settle prepaid credit, and answer 402 is in
-  this release, but nothing turns it on. No shipped config marks a provider
-  `managed: true`. Without one, the managed admin routes answer 404
-  `managed_models_disabled`, and the console offers no managed models (N7).
-  Do not mark a provider `managed: true` in this release: settled
-  managed spend does not reach the billing ledger yet.
+  own upstream keys (via Vercel AI Gateway at 0% default markup), hold and
+  settle prepaid credit, answer 402, drain settled spend into the billing
+  ledger (`drain_managed_settlements_activity`), and reconcile pending holds
+  (`reconcile_managed_reservations_activity`) is in this release, and stays
+  switched off by default. No shipped config marks a provider `managed: true`,
+  and `AGENTCC_MANAGED_MODELS_ON_FOR_NEW_ORGS` is unset by default. Without a
+  managed provider, managed admin routes answer 404 `managed_models_disabled`
+  and the console offers no managed models (N7).
+- **Self-hosted Stripe startup refusal and Redis requirement.** Self-hosted
+  deployments refuse startup (`ImproperlyConfigured`) if `STRIPE_SECRET_KEY`,
+  `WEBHOOK_SECRET_LIVE`, `WEBHOOK_SECRET_TEST`, or `STRIPE_API_BASE` is set
+  without `CLOUD_DEPLOYMENT`. Redis is required for shared budgets, run
+  budgets, and daily admission caps; without it, blocking budgets fail closed
+  with HTTP `503` (`budget_state_unavailable`) and daily cap activation returns
+  HTTP `409` (`admission_cap_ledger_unavailable`).
 - **Managed tools.** `tools.enabled` defaults to false, and a managed tool
   call answers 503 `managed_capability_unavailable`.
 - **Settings that nothing reads yet.** `security.*`,

@@ -132,22 +132,29 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 			continue
 		}
 
-		if strict && !statesRate(rawEntry) {
-			skipped++
-			continue
-		}
-
 		mode := mapMode(entry.Mode)
 		if mode == ModeChat && IsSafetyClassifierModel(key) {
 			mode = ModeModeration
 		}
 
-		if zero != nil && (mode == ModeChat || mode == ModeEmbedding) {
-			state := priceNonzero
-			if isZeroPricing(mode, entry) {
-				state = declaredPrice(rawEntry, nil)
+		if strict && !statesRate(rawEntry) {
+			if zero != nil && declaredPrice(rawEntry, nil) == priceNonzero {
+				zero[key] = priceDeclaration{raw: rawEntry, state: priceNonzero}
 			}
-			zero[key] = priceDeclaration{raw: rawEntry, state: state, readRate: entry.CacheReadInputTokenCost}
+			skipped++
+			continue
+		}
+
+		if zero != nil {
+			if mode == ModeChat || mode == ModeEmbedding {
+				state := priceNonzero
+				if isZeroPricing(mode, entry) {
+					state = declaredPrice(rawEntry, nil)
+				}
+				zero[key] = priceDeclaration{raw: rawEntry, state: state, readRate: entry.CacheReadInputTokenCost}
+			} else if declaredPrice(rawEntry, nil) == priceNonzero {
+				zero[key] = priceDeclaration{raw: rawEntry, state: priceNonzero}
+			}
 		}
 		if isZeroPricing(mode, entry) {
 			skipped++

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 var (
 	ErrIdempotencyKeyReused  = errors.New("idempotency key already used with different request")
 	ErrIdempotencyKeyExpired = errors.New("idempotency key expired")
+	ErrCallerRefused         = errors.New("batch submitter is not eligible to resume this batch")
 )
 
 const (
@@ -280,6 +282,67 @@ func (p *Processor) SubmitWithKeyAs(ctx context.Context, caller Caller, key, tra
 		owner = caller.KeyID
 	}
 	return p.submitWithKey(ctx, owner, key, runAs{caller: caller, traceID: traceID}, requests, maxConc)
+}
+
+// ResumeAs attaches the verified submitter's caller to an unfinished replicated
+// batch on this replica (for example after the replica that originally accepted
+// it stopped) and attempts to claim and run its remaining unstarted items.
+//
+// Only the original submitter (matching owner, key id, and caller kind) whose
+// credentials are currently active may resume the batch. A different submitter,
+// mismatched caller kind, unaccepted record, or unknown batch returns
+// ErrNotFound. A batch is never run without its submitter's identity.
+func (p *Processor) ResumeAs(ctx context.Context, caller Caller, batchID, traceID string) (*Batch, error) {
+	if p.replicated == nil {
+		return nil, ErrNotFound
+	}
+	kind := caller.storedKind()
+	if kind == callerKindInternal || caller.KeyID == "" {
+		return nil, ErrNotFound
+	}
+	owner := keyOwner(caller.OrgID, caller.KeyID)
+	if owner == "" {
+		return nil, ErrNotFound
+	}
+	if !p.beginWork() {
+		return nil, errors.New("batch processor is stopping")
+	}
+	defer p.work.Done()
+
+	m, err := p.replicated.Meta(ctx, batchID)
+	if err != nil {
+		return nil, err
+	}
+	if !m.Accepted || m.Owner != owner || m.KeyID != caller.KeyID || m.CallerKind == "" || m.CallerKind != kind {
+		return nil, ErrNotFound
+	}
+	if reason := p.callerRejection(withCaller(ctx, caller)); reason != "" {
+		return nil, fmt.Errorf("%w: %s", ErrCallerRefused, reason)
+	}
+	if m.CompletedAt != nil || m.CancelRequested {
+		results, err := p.replicated.Results(ctx, batchID)
+		if err != nil {
+			return nil, err
+		}
+		return p.snapshot(m, results), nil
+	}
+
+	as := runAs{
+		caller:    caller,
+		traceID:   traceID,
+		accepted:  time.Now(),
+		createdNs: m.CreatedAt.UnixNano(),
+	}
+	p.callers.Store(m.ID, as)
+	p.unheldSince.Delete(m.ID)
+	if lease, err := p.replicated.Claim(ctx, m.ID, p.replicaID, p.leaseTTL); err == nil {
+		p.work.Go(func() { p.runShared(lease) })
+	}
+	results, err := p.replicated.Results(ctx, batchID)
+	if err != nil {
+		return nil, err
+	}
+	return p.snapshot(m, results), nil
 }
 
 func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as runAs, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {

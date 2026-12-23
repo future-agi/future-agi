@@ -71,6 +71,12 @@ type Server struct {
 	listenAddrs          map[string]string
 	stopCertReload       context.CancelFunc
 	shuttingDown         bool
+	reqBaseCtx           context.Context
+	cancelRequests       context.CancelCauseFunc
+	inFlightMu           sync.Mutex
+	inFlight             int
+	inFlightZero         chan struct{}
+	shutdownCancelGrace  time.Duration
 	internalServer       *http.Server
 	internalInitErr      error
 	router               *Router
@@ -308,6 +314,14 @@ func (s *Server) servedBy(rc *models.RequestContext) (providers.Provider, bool) 
 func (s *Server) SetKeyRevocationPublisher(pub KeyRevocationPublisher) {
 	if s.keyHandlers != nil {
 		s.keyHandlers.SetRevocationPublisher(pub)
+	}
+}
+
+// SetSharedCreatedKeyStore attaches a shared store for newly created keys so
+// keys minted on one replica can immediately authenticate on another.
+func (s *Server) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
+	if s.keyHandlers != nil {
+		s.keyHandlers.SetSharedCreatedKeyStore(store)
 	}
 }
 
@@ -978,6 +992,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		s.keyHandlers = NewKeyHandlers(keyStore, cfg.Admin.Token)
 		s.keyHandlers.SetAdminAuth(s.matchAdminBearer)
 		s.keyHandlers.authoringMeterReady = cfg.Auth.Enabled && redisClient != nil && cfg.ControlPlane.URL != "" && cfg.ControlPlane.WebhookSecret != ""
+		if stateRedis != nil {
+			sharedKeys := redisstate.NewSharedKeyStore(stateRedis, redisPrefix+"created_key:")
+			keyStore.SetSharedKeyLookup(sharedKeys.Lookup)
+			s.keyHandlers.SetSharedCreatedKeyStore(sharedKeys)
+		}
 		adminRouter.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		adminRouter.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
 		adminRouter.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)
@@ -1297,8 +1316,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		handler = serviceAuth.Observe(handler)
 	}
 	handler = router.preserveEscapedRoutePath(handler)
+	s.reqBaseCtx, s.cancelRequests = context.WithCancelCause(context.Background())
+
 	handler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(handler)
 	handler = middleware.Recovery(handler)
+	handler = s.trackInFlight(handler)
 
 	s.httpServer = &http.Server{
 		Addr:              cfg.Addr(),
@@ -1334,6 +1356,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		adminHandler = middleware.RequestID(adminHandler)
 		adminHandler = middleware.Recovery(adminHandler)
 		adminHandler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(adminHandler)
+		adminHandler = s.trackInFlight(adminHandler)
 		s.adminServer = &http.Server{
 			Addr:              adminAddr,
 			Handler:           adminHandler,
