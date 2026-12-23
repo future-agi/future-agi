@@ -40,10 +40,9 @@ interface RefusalEnvelope {
   retryable?: boolean;
 }
 
+// serialize_job (simulate/services/harness_provider.py): the job's state is under `status`.
 interface ContinueResponse {
-  state?: string;
-  error?: string;
-  retryable?: boolean;
+  status: { state: string };
 }
 
 test(
@@ -72,7 +71,7 @@ test(
         'POST /simulate/api/harness-jobs/<id>/conversation/messages/ returns 409 code=conversation_closed and writes 0 user messages',
         'POST /simulate/api/harness-releases/customize/<id>/continue/ returns 409 error=customization_still_stopping retryable=true while cleanup_verified_at is NULL and leaves state=parked',
         're-emitting question_requested with the same message_id clears payload.closed_reason in simulate_hosted_harness_conversation_message',
-        'once cleanup_verified_at is set, Continue returns 202 state=queued and Postgres job state leaves parked',
+        'once cleanup_verified_at is set, Continue returns 202 status.state=queued and Postgres job state leaves parked',
       ],
       browserChecks: [
         'CustomizeTheCopy shows the parked pause banner, Continue button, and exactly 1 question-closed summary before re-emit',
@@ -212,7 +211,7 @@ test(
       const response = await pending;
       expect(response.status()).toBe(202);
       const body = (await response.json()) as ContinueResponse;
-      expect(body.state).toBe('queued');
+      expect(body.status.state).toBe('queued');
 
       await expect
         .poll(
