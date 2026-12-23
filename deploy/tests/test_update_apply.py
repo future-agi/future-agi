@@ -421,6 +421,10 @@ class UpdaterCase(unittest.TestCase):
                  f"AGENTCC_MCP_STATE_KEYS={'synthetic-mcp-state-' + 'x' * 32}"]
         if self.mode == "distributed":
             lines.append("COMPOSE_FILE=docker-compose.distributed.yml")
+            # As ./bin/install writes them: an empty pair would get new values
+            # (deploy/update/gateway_tokens.py, test_gateway_token_rotation.py).
+            lines += [f"AGENTCC_ADMIN_TOKEN={'synthetic-gateway-admin-' + 'x' * 32}",
+                      f"AGENTCC_INTERNAL_API_KEY={'synthetic-gateway-internal-' + 'x' * 32}"]
         lines.append("")
         for variable, value in values.items():
             if value is not None:
