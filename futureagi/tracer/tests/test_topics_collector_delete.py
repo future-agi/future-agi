@@ -1251,17 +1251,63 @@ def test_a_thread_deleted_in_part_keeps_the_results_of_the_session(
     assert _gone([result]) == {True}
 
 
-@pytest.mark.parametrize("left", [False, True], ids=["all-deleted", "one-left"])
+def _mirrored(project, session, **fields) -> str:
+    """One more trace of the session as the SDK stores it: a Postgres row, and
+    its span in ClickHouse, whose tombstone a delete only queues."""
+    row = Trace.objects.create(project=project, name="call", session=session, **fields)
+    return _trace(project, str(session.id), trace_id=str(row.id))
+
+
+@pytest.mark.parametrize(
+    ("merged_holds", "goes"),
+    [([], True), (["deleted"] * 2, True), (["deleted", "deleted", "live"], False)],
+    ids=["nothing", "deleted-traces", "deleted-traces-and-a-live-one"],
+)
+def test_a_trace_whose_tombstones_are_only_queued_keeps_no_result_of_a_thread(
+    observe_project, custom_eval_config, delete, queued, monkeypatch, merged_holds, goes
+):
+    """Postgres marks an SDK trace deleted at once, and ClickHouse shows its
+    spans until a queued job has run. Neither the thread just deleted nor a
+    trace deleted earlier under its other id counts as left: only a live
+    trace there keeps what is stored under that id."""
+    monkeypatch.setattr(trace_delete, "_RESULTS_TRACES", 1)
+    thread, merged = (
+        TraceSession.objects.create(project=observe_project) for _ in "ab"
+    )
+    trace_id = _mirrored(observe_project, thread)
+    under_merged = {
+        "deleted": lambda: _mirrored(observe_project, merged, deleted=True),
+        # The last by id, past the deleted ones.
+        "live": lambda: _trace(
+            observe_project, str(merged.id), trace_id=str(uuid.UUID(int=2**128 - 1))
+        ),
+    }
+    shown = [trace_id, *(under_merged[kind]() for kind in merged_holds)]
+    task = _task(observe_project, "sessions")
+    result = _scored(task, custom_eval_config, session_id=str(merged.id))
+    aliases = dict.fromkeys((str(thread.id), str(merged.id)), str(merged.id))
+    monkeypatch.setattr(analysis_retention, "_session_aliases", lambda ids: aliases)
+
+    delete("public-thread", str(thread.id), [trace_id])
+
+    live_now = collector_tombstones.live_span_counts(observe_project.id, shown)
+    assert live_now == dict.fromkeys(shown, 1)
+    assert queued == []
+    assert _gone([result]) == {goes}
+
+
+@pytest.mark.parametrize("left", [None, "merged", "own"], ids=["none", "one", "resent"])
 def test_a_deleted_threads_results_under_a_merged_id_go_with_its_last_trace(
     observe_project, custom_eval_config, delete, queued, monkeypatch, left
 ):
     """The session was merged into another id, under which it was scored. While
     ClickHouse can't say so, what is stored under its own id still goes, and
     the retry finds the rest: unless a trace is left under the other id. A
-    result stored since the delete is of the session sent again."""
+    result stored since the delete is of the session sent again, and that one
+    does not keep the older results."""
     session_id, merged = str(uuid.uuid4()), str(uuid.uuid4())
     trace_id = _trace(observe_project, session_id)
-    if left:
+    if left == "merged":
         _trace(observe_project, merged)
 
     def scored():
@@ -1276,6 +1322,8 @@ def test_a_deleted_threads_results_under_a_merged_id_go_with_its_last_trace(
         delete("public-thread", session_id, [trace_id])
     assert _gone([own]) == {True}
     assert _gone([other]) == {False}
+    if left == "own":
+        _trace(observe_project, session_id)
     since = scored()
 
     aliases = {session_id: merged, merged: merged}
@@ -1284,5 +1332,5 @@ def test_a_deleted_threads_results_under_a_merged_id_go_with_its_last_trace(
     for retry in list(queued):
         retry()
 
-    assert _gone([other]) == {not left}
+    assert _gone([other]) == {left != "merged"}
     assert _gone(since) == {False}

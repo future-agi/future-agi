@@ -308,6 +308,24 @@ def retire_results_of_sessions(project_id, session_ids, *, cutoff: datetime) -> 
             return
 
 
+def _any_trace_left(project, session_id) -> bool:
+    """Whether a trace is left in the session. One that Postgres has marked
+    deleted is not, though the tombstones of its spans may only be queued."""
+    from tracer.services.analysis_retention import deleted_source_ids
+    from tracer.services.public_query.session_traces import live_session_trace_ids
+
+    limit = _RESULTS_TRACES
+    while True:
+        found = live_session_trace_ids(project, session_id, limit)
+        deleted, _ = deleted_source_ids(project.id, found)
+        if not deleted.issuperset(found):
+            return True
+        if len(found) < limit:
+            return False
+        # As many as were asked for, all of them deleted: look past them.
+        limit *= 10
+
+
 @primary_required
 def retire_results_of_thread(project, session_id, *, cutoff: datetime) -> None:
     """Soft-delete what was scored by ``cutoff`` of a session as a whole, once
@@ -316,19 +334,20 @@ def retire_results_of_thread(project, session_id, *, cutoff: datetime) -> None:
 
     A thread is one stored session id. When the session was merged with others,
     its results can be stored under another id of the group: those go too, but
-    only when no trace is left under any of them. ClickHouse is asked for the
-    group, after what needs no answer has gone: with none this raises, and a
-    repeat finishes it.
+    only when no trace is left under any other id. The thread's own is not
+    asked about: its traces are deleted, and one sent again by the time of a
+    repeat is newer than ``cutoff``. ClickHouse is asked for the group, after
+    what needs no answer has gone: with none this raises, and a repeat
+    finishes it.
     """
     from tracer.services.analysis_retention import _uuids, equivalent_session_ids
-    from tracer.services.public_query.session_traces import live_session_trace_ids
 
     own = _uuids([session_id])
     _sweep_results_alone(project.id, Q(trace_session_id__in=own), cutoff=cutoff)
-    group = _uuids([*own, *equivalent_session_ids(own)])
-    if group == own or any(live_session_trace_ids(project, of, 1) for of in group):
+    others = [of for of in _uuids(equivalent_session_ids(own)) if of not in own]
+    if not others or any(_any_trace_left(project, of) for of in others):
         return
-    _sweep_results_alone(project.id, Q(trace_session_id__in=group), cutoff=cutoff)
+    _sweep_results_alone(project.id, Q(trace_session_id__in=others), cutoff=cutoff)
 
 
 def retire_thread_results(project, session_id) -> None:
