@@ -2,22 +2,24 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { useAgentConfigForm, useAgentSubmit } from "../useAgentConfigForm";
 import { createAgentDefinitionSchema } from "../helper";
 import KeyConfiguration from "./KeyConfiguration";
 import { LoadingButton } from "@mui/lab";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "src/components/snackbar";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const UpdateKeysDialogChild = ({
   agentDetails,
+  isSaving,
+  onSavingChange,
   onClose,
   onComplete,
   agentDefinitionId,
@@ -53,11 +55,20 @@ const UpdateKeysDialogChild = ({
 
   const { errors, isSubmitting } = formState;
 
+  const save = async (data) => {
+    onSavingChange(true);
+    try {
+      await onSubmit(data);
+    } finally {
+      onSavingChange(false);
+    }
+  };
+
   return (
     <Box
       component="form"
       noValidate
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={handleSubmit(save)}
       sx={{ display: "contents" }}
     >
       <DialogTitle sx={{ padding: 2 }}>
@@ -72,7 +83,12 @@ const UpdateKeysDialogChild = ({
         </Box>
       </DialogContent>
       <DialogActions sx={{ padding: 2 }}>
-        <Button variant="outlined" color="inherit" onClick={onClose}>
+        <Button
+          variant="outlined"
+          color="inherit"
+          disabled={isSaving}
+          onClick={onClose}
+        >
           Cancel
         </Button>
         <LoadingButton
@@ -91,6 +107,8 @@ const UpdateKeysDialogChild = ({
 
 UpdateKeysDialogChild.propTypes = {
   agentDetails: PropTypes.object,
+  isSaving: PropTypes.bool,
+  onSavingChange: PropTypes.func,
   onClose: PropTypes.func,
   onComplete: PropTypes.func,
   agentDefinitionId: PropTypes.string,
@@ -103,21 +121,24 @@ const UpdateKeysDialog = ({
   onComplete,
   agentDefinitionId,
 }) => {
+  const [isSaving, setIsSaving] = useState(false);
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
-      onClose={onClose}
+      onClose={isSaving ? undefined : onClose}
       maxWidth={false}
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
       <UpdateKeysDialogChild
         agentDetails={agentDetails}
+        isSaving={isSaving}
+        onSavingChange={setIsSaving}
         onClose={onClose}
         onComplete={onComplete}
         agentDefinitionId={agentDefinitionId}
       />
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

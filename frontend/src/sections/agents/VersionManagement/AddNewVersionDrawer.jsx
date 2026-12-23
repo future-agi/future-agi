@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import {
-  Drawer,
   Box,
   Typography,
   IconButton,
@@ -13,6 +12,7 @@ import Iconify from "src/components/iconify";
 import EditAgentDetails from "../AgentConfiguration/EditAgentDetails";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { ConfirmDialog } from "src/components/custom-dialog";
+import SideDrawer from "src/components/side-drawer";
 import { createAgentDefinitionSchema } from "../helper";
 import { useAgentVersionDetail } from "src/api/agents/agentDetail";
 import { useSnackbar } from "notistack";
@@ -20,7 +20,6 @@ import { useAgentConfigForm, useAgentSubmit } from "../useAgentConfigForm";
 import { useParams } from "react-router";
 import { LoadingButton } from "@mui/lab";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const AddNewVersionDrawer = ({
@@ -84,26 +83,14 @@ const AddNewVersionDrawer = ({
     onClose: resetFormAndClose,
   });
 
-  const covered = useDrawerCovered(open);
-
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
-        sx={coveredDrawerSx(covered)}
-        variant="temporary"
         onClose={handleDrawerClose}
         PaperProps={{
-          sx: {
-            height: "100vh",
-            position: "fixed",
-            display: "flex",
-            flexDirection: "column",
-            borderRadius: "8px 0 0 8px",
-            backgroundColor: "background.paper",
-            width: "50vw",
-          },
+          "aria-label": "Create new version",
+          sx: { width: "50vw", height: "100vh", borderRadius: "8px 0 0 8px" },
         }}
         ModalProps={{
           BackdropProps: {
@@ -128,13 +115,6 @@ const AddNewVersionDrawer = ({
             >
               Create new version
             </Typography>
-            {/* <Typography
-              typography="s2_1"
-              color="text.disabled"
-              fontWeight={"fontWeightRegular"}
-            >
-              {`Create a new version of ${agentName}`}
-            </Typography> */}
             <Typography
               typography="s2_1"
               color="text.secondary"
@@ -240,7 +220,7 @@ const AddNewVersionDrawer = ({
             {`Create version v${latestVersion + 1}`}
           </LoadingButton>
         </Box>
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         open={confirmDialogOpen}
         onClose={() => setConfirmDialogOpen(false)}
