@@ -74,8 +74,14 @@ func startTLSGateway(t *testing.T, upstreamURL string, mutate func(*config.Confi
 	g.srv = New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
 	started := make(chan error, 1)
 	go func() { started <- g.srv.Start() }()
+	// ready comes before the listeners, so wait for the address too.
+	httpsAddr := func() string {
+		g.srv.lifecycle.Lock()
+		defer g.srv.lifecycle.Unlock()
+		return g.srv.listenAddrs["https"]
+	}
 	deadline := time.Now().Add(10 * time.Second)
-	for !g.srv.ready.Load() {
+	for !g.srv.ready.Load() || httpsAddr() == "" {
 		select {
 		case err := <-started:
 			t.Fatalf("Start returned before ready: %v", err)
@@ -92,7 +98,7 @@ func startTLSGateway(t *testing.T, upstreamURL string, mutate func(*config.Confi
 		g.srv.Shutdown(ctx)
 		<-started
 	})
-	g.httpsURL = "https://" + g.srv.listenAddrs["https"]
+	g.httpsURL = "https://" + httpsAddr()
 	g.clientTLS = &tls.Config{RootCAs: g.pki.rootPool, ServerName: "localhost"}
 	return g
 }

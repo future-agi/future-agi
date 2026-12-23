@@ -13972,8 +13972,32 @@ Returns all active org configs keyed by org ID, plus the ids of orgs whose
 payload cannot be built (any error but a transient one), or has no room in
 the response budget. A transient error (database, timeout, connection)
 fails the request (503) instead.
+
+With ``limit`` the orgs come in pages, in org id order. A page ends at
+``limit`` orgs, or before the org that would take it over the response
+budget, so no org is left out for the size of the others. While more orgs
+remain, ``next_after_id`` is the ``after_id`` of the next page.
+
 Authenticated by admin token (not user JWT).
  */
+export const agentccOrgConfigsBulkListQueryLimitMax = 500;
+
+export const AgentccOrgConfigsBulkListQueryParams = zod.object({
+  limit: zod
+    .number()
+    .min(1)
+    .max(agentccOrgConfigsBulkListQueryLimitMax)
+    .optional()
+    .describe(
+      "Most orgs to return in one page. Without it, every org is returned in one answer.",
+    ),
+  after_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Return the orgs after this org id: the next_after_id of the page before. Needs limit.",
+    ),
+});
 
 export const AgentccOrgConfigsBulkListResponse = zod.object({
   status: zod.boolean(),
@@ -14002,6 +14026,12 @@ export const AgentccOrgConfigsBulkListResponse = zod.object({
     .array(zod.string().min(1))
     .describe(
       "Orgs with an active config that could not be built. The gateway keeps their last good config instead of dropping them.",
+    ),
+  next_after_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "The after_id of the next page. Sent only with limit, while more orgs remain.",
     ),
 });
 
@@ -30334,6 +30364,21 @@ export const ModelHubDatasetEvalStatsListParams = zod.object({
   dataset_id: zod.string(),
 });
 
+export const ModelHubDatasetEvalStatsListQueryParams = zod.object({
+  split_ids: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated split ids. Only rows in these splits are summarized.",
+    ),
+  version: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Saved dataset version, by id or number."),
+});
+
 export const ModelHubDatasetEvalStatsListResponse = zod.object({
   status: zod.boolean(),
   result: zod.array(
@@ -30389,6 +30434,21 @@ export const ModelHubDatasetJsonSchemaListResponse = zod.object({
 
 export const ModelHubDatasetRunPromptStatsListParams = zod.object({
   dataset_id: zod.string(),
+});
+
+export const ModelHubDatasetRunPromptStatsListQueryParams = zod.object({
+  split_ids: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated split ids. Only rows in these splits are summarized.",
+    ),
+  version: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Saved dataset version, by id or number."),
 });
 
 export const ModelHubDatasetRunPromptStatsListResponse = zod.object({
@@ -85292,6 +85352,10 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
   environments: zod.array(zod.enum(["with", "without"])).optional(),
   observe: zod.array(zod.enum(["linked", "not_linked"])).optional(),
   agent_definition_id: zod.guid().optional(),
+  view: zod
+    .enum(["options"])
+    .optional()
+    .describe("options: only each agent's id and agent_name, for a picker."),
   page: zod
     .number()
     .min(1)
@@ -99700,6 +99764,9 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
     completed: zod.number(),
     failed: zod.number(),
   }),
+  listed_total: zod
+    .number()
+    .describe("Every environment the list shows, before search and filters."),
 });
 
 /**
@@ -157099,7 +157166,7 @@ export const TelemetryRegisterCreateBody = zod.object({
     .min(1)
     .max(telemetryRegisterCreateBodyVersionMax)
     .regex(telemetryRegisterCreateBodyVersionRegExp),
-  deployment_type: zod.enum(["docker", "kubernetes", "bare_metal"]),
+  deployment_type: zod.enum(["docker", "kubernetes", "bare_metal", "ci"]),
   timestamp: zod.iso.datetime({ offset: true }),
   telemetry_disabled: zod.boolean(),
   users: zod
