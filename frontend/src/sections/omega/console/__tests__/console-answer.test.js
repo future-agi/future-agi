@@ -4,6 +4,7 @@ import { DIAGNOSIS, LOAD_AGAIN, STILL_LOADING } from "src/sections/omega/embed";
 
 import {
   ASK_AGAIN_MS,
+  CONSOLE_EMPTY_LIMIT_MS,
   CONSOLE_LOAD_LIMIT_MS,
   CONSOLE_UNSEEN_LIMIT_MS,
   consoleBuildUrl,
@@ -30,7 +31,12 @@ const ERROR_PAGE = holding("<h1>502 Bad Gateway</h1>");
 const OWN_PAGE = holding(
   `<script src="${HERE}/assets/index-1.js"></script><div id="root"></div>`,
 );
+// The browser's own error page, or a page it blocked. Firefox shows it for a cut
+// connection without a load event.
 const BLOCKED = { contentDocument: null };
+// What every frame holds until its page arrives. Safari leaves it there for a
+// cut connection, without a load event.
+const NO_PAGE_YET = holding("");
 
 const explain = async (wait, fetchImpl) => {
   const answer = explainConsoleNoHello(
@@ -49,19 +55,18 @@ afterEach(() => {
 });
 
 describe("explainConsoleNoHello", () => {
-  it("keeps waiting for a frame that has no page yet while a Console is served at the address", async () => {
+  it("keeps waiting for a frame that has no page yet while a Console is served at the address, and loads it once more", async () => {
     const fetchImpl = answering(CONSOLE);
-    const wait = { loaded: false, frame: BLOCKED };
+    const wait = { loaded: false, frame: NO_PAGE_YET };
+    const after = (waitedMs, more) =>
+      explain({ ...wait, ...more, waitedMs }, fetchImpl);
     expect(await explain(wait, fetchImpl)).toBe(STILL_LOADING);
-    expect(
-      await explain(
-        { ...wait, waitedMs: CONSOLE_LOAD_LIMIT_MS - 1 },
-        fetchImpl,
-      ),
-    ).toBe(STILL_LOADING);
-    expect(
-      await explain({ ...wait, waitedMs: CONSOLE_LOAD_LIMIT_MS }, fetchImpl),
-    ).toBe(DIAGNOSIS.tooSlow);
+    expect(await after(CONSOLE_EMPTY_LIMIT_MS - 1)).toBe(STILL_LOADING);
+    // The Console has answered a question asked long after the page.
+    expect(await after(CONSOLE_EMPTY_LIMIT_MS)).toBe(LOAD_AGAIN);
+    const again = { loadedAgain: true };
+    expect(await after(CONSOLE_LOAD_LIMIT_MS - 1, again)).toBe(STILL_LOADING);
+    expect(await after(CONSOLE_LOAD_LIMIT_MS, again)).toBe(DIAGNOSIS.tooSlow);
     const [url, init] = fetchImpl.mock.calls[0];
     expect(url).toBe(`${HERE}/omega/console/build.json`);
     expect(init).toMatchObject({
@@ -99,6 +104,15 @@ describe("explainConsoleNoHello", () => {
     },
   );
 
+  it("knows an error page that came without a load event", async () => {
+    const fetchImpl = answering(CONSOLE);
+    const wait = { loaded: false, frame: BLOCKED };
+    expect(await explain(wait, fetchImpl)).toBe(LOAD_AGAIN);
+    expect(
+      await explain({ ...wait, loadedAgain: true }, fetchImpl),
+    ).toBeUndefined();
+  });
+
   it("loads the Console once more when its own page says it cannot load, then says it did not arrive", async () => {
     const fetchImpl = answering(CONSOLE);
     const wait = { frame: FAILED_PAGE };
@@ -135,7 +149,9 @@ describe("explainConsoleNoHello", () => {
     const fetchImpl = answering(CONSOLE).mockRejectedValueOnce(
       new TypeError("Failed to fetch"),
     );
-    expect(await explain({ loaded: false }, fetchImpl)).toBe(STILL_LOADING);
+    expect(
+      await explain({ loaded: false, frame: NO_PAGE_YET }, fetchImpl),
+    ).toBe(STILL_LOADING);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
@@ -167,12 +183,14 @@ describe("explainConsoleNoHello", () => {
       await vi.advanceTimersByTimeAsync(5000);
       return answer;
     };
-    const noPage = { loaded: false, frame: BLOCKED };
+    const noPage = { loaded: false, frame: NO_PAGE_YET };
     expect(await after(CONSOLE_LOAD_LIMIT_MS - 1, noPage)).toBe(STILL_LOADING);
     expect(await after(CONSOLE_LOAD_LIMIT_MS, noPage)).toBeUndefined();
     // The frame already holds an error page: that is no slow line.
     expect(await after(CONSOLE_UNSEEN_LIMIT_MS - 1)).toBe(STILL_LOADING);
     expect(await after(CONSOLE_UNSEEN_LIMIT_MS)).toBeUndefined();
+    const unreadable = { loaded: false, frame: BLOCKED };
+    expect(await after(CONSOLE_UNSEEN_LIMIT_MS, unreadable)).toBeUndefined();
   });
 
   it("waits less for a Console on its own origin, whose answer it cannot read", async () => {

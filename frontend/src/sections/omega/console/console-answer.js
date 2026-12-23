@@ -22,6 +22,10 @@ export const CONSOLE_LOAD_LIMIT_MS = 120000;
 // what that page is, so an address that is not routed to the Console looks like
 // one that is still loading.
 export const CONSOLE_UNSEEN_LIMIT_MS = 30000;
+// A frame that still has no page after this, while the Console answers a
+// question asked later, lost its page on the way: Safari shows nothing for a cut
+// connection. A page that was only slow is asked for once more, never twice.
+export const CONSOLE_EMPTY_LIMIT_MS = 15000;
 const ASK_TIMEOUT_MS = 5000;
 // One lost question says nothing about the address: a bad answer is asked for
 // once more after this.
@@ -38,6 +42,7 @@ const HOLDS = Object.freeze({
   console: "console", // the Console's own page, whose code is on its way
   failed: "failed", // the Console's own page, which cannot load
   other: "other", // an error page, another page, or one the browser blocked
+  empty: "empty", // no page yet
 });
 
 // The folder the Console is served from, whatever file name its document has.
@@ -52,8 +57,10 @@ export const consoleBuildUrl = (src, origin = window.location.origin) =>
 
 // What a frame on this site holds. The Console's page takes its scripts from its
 // own folder; this app's page or a gateway's error page does not. Before the
-// frame's load event any other page is only the empty one it starts with.
-function frameHolds(frame, folder) {
+// frame's load event any other page is only the empty one it starts with, except
+// one that cannot be read: that is the browser's own error page, which Firefox
+// shows for a cut connection without a load event.
+function frameHolds(frame, folder, loaded) {
   let page = null;
   try {
     page = frame?.contentDocument ?? null;
@@ -63,7 +70,8 @@ function frameHolds(frame, folder) {
   const scripts = [...(page?.querySelectorAll("script[src]") ?? [])]
     .map((script) => script.src)
     .filter((src) => src.startsWith(folder));
-  if (scripts.length === 0) return HOLDS.other;
+  if (scripts.length === 0)
+    return loaded || (frame && !page) ? HOLDS.other : HOLDS.empty;
   return page.querySelector('#root [role="alert"]') || lost(frame, scripts)
     ? HOLDS.failed
     : HOLDS.console;
@@ -117,8 +125,8 @@ async function ask(src, options) {
  * EmbeddedSurface's `explainNoHello` for the Console.
  * @param {{ src: string, loaded: boolean, waitedMs: number,
  *   frame?: HTMLIFrameElement | null, loadedAgain?: boolean }} wait
- *   `loaded`: the frame's load event has fired (in Chromium it does for an
- *   error page too); `loadedAgain`: LOAD_AGAIN was already followed
+ *   `loaded`: the frame's load event has fired (in Chromium also for a cut
+ *   connection); `loadedAgain`: LOAD_AGAIN was already followed
  * @returns {Promise<string | undefined>} STILL_LOADING, LOAD_AGAIN, a DIAGNOSIS
  *   cause, or undefined for the shared diagnosis
  */
@@ -131,7 +139,7 @@ export async function explainConsoleNoHello(
   if (isLoopbackOrigin(consoleOrigin(src, origin), origin)) return undefined;
   const holds =
     consoleOrigin(src, origin) === origin
-      ? frameHolds(frame, consoleFolder(src, origin))
+      ? frameHolds(frame, consoleFolder(src, origin), loaded)
       : null;
   if (holds === HOLDS.failed)
     return loadedAgain ? DIAGNOSIS.tooSlow : LOAD_AGAIN;
@@ -140,11 +148,18 @@ export async function explainConsoleNoHello(
   const answer = await ask(src, { origin, fetchImpl });
   if (answer === ANSWER.other) return undefined;
   // The Console is there, and this frame will never hold it as it is.
-  if (loaded && holds === HOLDS.other && answer === ANSWER.console)
+  if (holds === HOLDS.other && answer === ANSWER.console)
     return loadedAgain ? undefined : LOAD_AGAIN;
+  if (
+    holds === HOLDS.empty &&
+    answer === ANSWER.console &&
+    waitedMs >= CONSOLE_EMPTY_LIMIT_MS &&
+    !loadedAgain
+  )
+    return LOAD_AGAIN;
   // The frame holds a page, and it is not the Console's or cannot be seen.
   const limit =
-    loaded && (answer === ANSWER.unseen || holds === HOLDS.other)
+    holds === HOLDS.other || (loaded && answer === ANSWER.unseen)
       ? CONSOLE_UNSEEN_LIMIT_MS
       : CONSOLE_LOAD_LIMIT_MS;
   if (waitedMs < limit) return STILL_LOADING;

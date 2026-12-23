@@ -99,11 +99,13 @@ export function useEmbedSession({
   const [status, setStatus] = useState(EMBED_STATUS.connecting);
   const [diagnosis, setDiagnosis] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  // This attempt has been waiting for longer than slowAfterMs.
+  // The person has been waiting for longer than slowAfterMs.
   const [slow, setSlow] = useState(false);
   // The frame was loaded once more by itself (LOAD_AGAIN; see LOADED_WELL_MS).
   const loadedAgain = useRef(false);
   const startOver = useRef(() => {});
+  // How often the person has started over.
+  const [retries, setRetries] = useState(0);
 
   const bridgeRef = useRef(null);
   const helloSeen = useRef(false);
@@ -417,14 +419,15 @@ export function useEmbedSession({
     latest.current.onStatusChange?.(status, diagnosis);
   }, [status, diagnosis]);
 
-  // One wait from the frame's start to an answer, whatever step it is in.
+  // One wait from the frame's start to an answer, whatever step it is in, and
+  // also while the frame loads itself once more.
   const waiting = WAITING.has(status);
   useEffect(() => {
     setSlow(false);
     if (!waiting || !slowAfterMs) return undefined;
     const timer = setTimeout(() => setSlow(true), slowAfterMs);
     return () => clearTimeout(timer);
-  }, [attempt, waiting, slowAfterMs]);
+  }, [retries, waiting, slowAfterMs]);
 
   const connected = status === EMBED_STATUS.connected;
   useEffect(() => {
@@ -456,6 +459,7 @@ export function useEmbedSession({
   // The person's own retry: the frame may load itself once more again.
   const retry = useCallback(() => {
     loadedAgain.current = false;
+    setRetries((n) => n + 1);
     reload();
   }, [reload]);
 
