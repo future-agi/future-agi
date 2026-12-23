@@ -1,6 +1,12 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from "src/utils/test-utils";
 
 import {
   buildCreateSavedViewPayload,
@@ -275,6 +281,57 @@ describe("ViewConfigModal custom display template editor, preview, and persisten
     const payload = mockUpdate.mock.calls[0][0];
     expect(payload.id).toBe("view-42");
     expect(payload.config.display_template.template).toBe("{{name}} ({{latency}})");
+  });
+
+  it("adds a field typed after a comma at the end of Trace fields", async () => {
+    renderModal({
+      mode: "edit",
+      // A list row (SavedViewListSerializer).
+      initialValues: {
+        id: "7d1e5a90-2b3c-4d5e-8f60-718293a4b5c6",
+        name: "Fields View",
+        tab_type: "traces",
+        visibility: "personal",
+        position: 1,
+        icon: null,
+        created_by: {
+          id: "8e1d2c3b-4a59-4687-90ab-cdef01234567",
+          name: "Owner",
+          email: "owner@example.com",
+        },
+        created_at: "2026-12-01T10:00:00Z",
+        updated_at: "2026-12-02T10:00:00Z",
+        config: {
+          display: { viewMode: "graph" },
+          // Every key validate_display_template stores.
+          display_template: {
+            enabled: true,
+            mode: "structured",
+            template: "",
+            fields: ["name", "latency"],
+            match_field: "",
+            match_value: "",
+            fallback_mode: "raw",
+          },
+        },
+      },
+    });
+
+    const input = screen.getByLabelText("Trace fields");
+    expect(input).toHaveValue("name, latency");
+
+    await userEvent.type(input, ", ");
+    expect(input).toHaveValue("name, latency, ");
+    await userEvent.type(input, "model");
+    expect(input).toHaveValue("name, latency, model");
+
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+    expect(mockUpdate.mock.calls[0][0].config.display_template.fields).toEqual([
+      "name",
+      "latency",
+      "model",
+    ]);
   });
 });
 

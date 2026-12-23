@@ -46,6 +46,7 @@ const ViewConfigModal = ({
   onClose,
   mode = "create",
   initialValues,
+  isActiveView = false,
   projectId,
   sampleTrace: sampleTraceProp = null,
   onSuccess,
@@ -112,7 +113,10 @@ const ViewConfigModal = ({
     e.preventDefault();
     if (!trimmedName || isDuplicateName || !templateValidation.valid) return;
 
-    const snapshot = getViewConfig?.() ?? null;
+    // The page behind this window can show another view: its live settings
+    // belong to the edited view only when that view is the open one.
+    const snapshot =
+      mode === "edit" && !isActiveView ? null : getViewConfig?.() ?? null;
     const baseConfig =
       mode === "edit"
         ? snapshot ?? initialValues?.config ?? {}
@@ -281,6 +285,8 @@ ViewConfigModal.propTypes = {
     visibility: PropTypes.string,
     config: PropTypes.object,
   }),
+  // Edit mode: true when the edited view is the one open on the page.
+  isActiveView: PropTypes.bool,
   projectId: PropTypes.string.isRequired,
   sampleTrace: PropTypes.object,
   onSuccess: PropTypes.func,

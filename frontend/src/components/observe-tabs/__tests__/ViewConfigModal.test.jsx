@@ -148,11 +148,12 @@ describe("ViewConfigModal — config snapshot on save", () => {
     expect(mockCreate.mock.calls[0][0].config).toEqual({});
   });
 
-  it("edit mode re-captures live config on save", async () => {
+  it("edit mode re-captures live config on save when the view is open", async () => {
     const fresh = { filters: [canonicalFilter("duration")] };
     const stale = { filters: [canonicalFilter("status")] };
     renderWithCtx(() => fresh, {
       mode: "edit",
+      isActiveView: true,
       initialValues: {
         id: "v9",
         name: "Old",
@@ -170,6 +171,7 @@ describe("ViewConfigModal — config snapshot on save", () => {
     const stale = { filters: [canonicalFilter("status")] };
     renderWithCtx(() => null, {
       mode: "edit",
+      isActiveView: true,
       initialValues: {
         id: "v9",
         name: "Old",
@@ -181,6 +183,83 @@ describe("ViewConfigModal — config snapshot on save", () => {
     await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
     expect(mockUpdate.mock.calls[0][0].config).toEqual(stale);
     expect(mockUpdate.mock.calls[0][0]).not.toHaveProperty("tab_type");
+  });
+
+  // One row of the list's `custom_views` (SavedViewListSerializer), with the
+  // config its own page saves (each page's buildViewConfig / getConfig).
+  const listedView = (tabType, config) => ({
+    id: "5b0c0f7e-3f0a-4c55-9a52-0d2f6a1b7c11",
+    name: "Slow checkout",
+    tab_type: tabType,
+    visibility: "project",
+    position: 1,
+    icon: null,
+    config,
+    created_by: {
+      id: "8e1d2c3b-4a59-4687-90ab-cdef01234567",
+      name: "Teammate",
+      email: "teammate@example.com",
+    },
+    created_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-02T10:00:00Z",
+  });
+  const dateFilter = {
+    dateFilter: ["2026-11-24 00:00:00", "2026-12-01 23:59:59"],
+    dateOption: "7D",
+  };
+  const traceViewConfig = {
+    display: { viewMode: "graph", cellHeight: "Tall", dateFilter },
+    filters: [canonicalFilter("status")],
+    extra_filters: [canonicalFilter("model")],
+  };
+  const listViewConfig = {
+    display: { cellHeight: "Tall", dateFilter, visibleColumns: { cost: true } },
+    extra_filters: [canonicalFilter("user_id")],
+  };
+  const openPageConfig = {
+    display: { cellHeight: "Short", showCompare: false },
+    extra_filters: [],
+  };
+
+  it.each([
+    ["traces", traceViewConfig],
+    ["spans", traceViewConfig],
+    ["sessions", listViewConfig],
+    ["users", listViewConfig],
+  ])(
+    "edit mode keeps the stored config of a %s view that is not open",
+    async (tabType, stored) => {
+      const view = listedView(tabType, stored);
+      renderWithCtx(() => openPageConfig, {
+        mode: "edit",
+        initialValues: view,
+      });
+      fireEvent.change(screen.getByLabelText("Name *"), {
+        target: { value: "Slow checkout v2" },
+      });
+      fireEvent.click(screen.getByText("Save"));
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+      expect(mockUpdate.mock.calls[0][0]).toEqual({
+        id: view.id,
+        name: "Slow checkout v2",
+        visibility: "project",
+        config: stored,
+      });
+    },
+  );
+
+  it("edit mode adds a template to the stored config of a view that is not open", async () => {
+    renderWithCtx(() => openPageConfig, {
+      mode: "edit",
+      initialValues: listedView("traces", traceViewConfig),
+    });
+    fireEvent.click(screen.getByLabelText("Custom trace display template"));
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+    const { display_template: template, ...rest } =
+      mockUpdate.mock.calls[0][0].config;
+    expect(rest).toEqual(traceViewConfig);
+    expect(template.enabled).toBe(true);
   });
 });
 

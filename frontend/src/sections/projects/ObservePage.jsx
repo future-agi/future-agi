@@ -403,6 +403,7 @@ const ObservePage = React.memo(() => {
         onClose={closeCreateModal}
         mode={editModalView ? "edit" : "create"}
         initialValues={editModalView}
+        isActiveView={activeTab === `view-${editModalView?.id}`}
         projectId={observeId}
         onSuccess={(newView) => {
           if (newView?.id) {
