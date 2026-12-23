@@ -170,7 +170,8 @@ def test_queued_rescore_is_scored_once_with_the_selected_version(
             eval_results=[
                 {
                     "metrics": [{"id": "accuracy", "value": 0.75}],
-                    "reason": "Mostly right",
+                    # A judge can write NUL or a lone surrogate; the store refuses both.
+                    "reason": "Mostly\x00 right\ud800",
                     "metadata": {},
                 }
             ]
@@ -194,7 +195,7 @@ def test_queued_rescore_is_scored_once_with_the_selected_version(
     score = {
         "metric_id": str(metric.id),
         "evaluator_version_id": str(newer.id),
-        "explanation": "Mostly right",
+        "explanation": "Mostly right?",
         "status": "assessed",
         "value": 0.75,
     }

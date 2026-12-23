@@ -197,6 +197,10 @@ class ExternalRunEvaluationView(APIView):
         parent = get_run(run_id=run_id, datasets=scoped_dataset_queryset(request))
         if parent is None:
             return _gm.not_found("Experiment run not found")
+        # The same rule as creating the run: scoring makes paid evaluator calls.
+        from model_hub.services.dataset_share import access_view, require_permission
+
+        require_permission(access_view(request, parent.dataset_version.dataset), "run")
         try:
             child = admit_external_run_evaluation(
                 parent=parent, actor=request.user, **request.validated_data

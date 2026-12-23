@@ -493,7 +493,10 @@ class StoredEvaluationRunner(EvaluationRunner):
         explanation = response.get("reason", response.get("explanation"))
         ref = dict(self._pair)
         if isinstance(explanation, str):
-            ref["explanation"] = explanation[:16384]
+            # The stored receipt refuses NUL and lone surrogates; a paid score must
+            # not be lost, nor its claim left open, because of its explanation text.
+            clean = explanation.replace("\x00", "").encode("utf-8", "replace")
+            ref["explanation"] = clean.decode("utf-8")[:16384]
         if status == CellStatus.ERROR.value:
             return {**ref, "status": "error"}
         numeric = value.get("score") if isinstance(value, dict) else value
