@@ -1,0 +1,230 @@
+"""The re-sort after a person's change asks the model which sessions belong in
+what changed (``ee.agenthub.topics.claim``); by vectors alone a topic described
+in a person's own words took almost none of the sessions about it.
+
+Everything but the models is real: ``run_resort`` on stored rows."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from ee.agenthub.insights.llm import InsightModelError
+from ee.agenthub.topics import choose, claim
+from ee.agenthub.topics.tests.test_sort_by_model import Picker
+from tfc.temporal.topics import resort
+from tracer.models.topics import TopicTaxonomyVersion
+from tracer.services.topics import store
+from tracer.tests._topics import live, switch_on, topic
+from tracer.tests.test_instant_eval_insights_licensing import (
+    _keep_service_state as _keep_service_state,
+)
+
+pytestmark = pytest.mark.django_db
+
+X, Y, Z = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]
+SEED = {"seed": {"vector": Y, "embed_model": "hash-v1"}}
+
+
+@pytest.fixture(autouse=True)
+def topics_on(_keep_service_state, settings, monkeypatch):
+    switch_on(settings, monkeypatch, "insights", "turing_models")
+    return settings
+
+
+@pytest.fixture
+def orders(observe_project):
+    live(observe_project, embed_model="hash-v1")
+    TopicTaxonomyVersion.objects.create(
+        project=observe_project, lens="want", version=1, source="setup"
+    )
+    row = topic(observe_project, "Orders")
+    rows = [{"topic_id": str(row.pk), "vector": X}]
+    store.write_centroids(observe_project, "want", 1, rows, "hash-v1")
+    return row
+
+
+def sessions(project, count, want, vector, held=None, *, by="centroid", **fact):
+    for n in range(count):
+        row = store.upsert_fact(
+            project,
+            "sessions",
+            f"{want}-{n:03d}",
+            started_at=timezone.now() - timedelta(hours=2),
+            lens_readings={"want": {"label": "", "answer": f"{want} {n}"}},
+            embeddings={"want": vector},
+            embed_model="hash-v1",
+            **fact,
+        )
+        store.assign(
+            project,
+            "want",
+            row,
+            str(held.pk) if held else None,
+            assigned_by=by,
+            taxonomy_version=1,
+        )
+
+
+def held(project) -> dict:
+    rows = store.assignments(project, "want").select_related("topic", "sub_topic")
+    return {
+        row.unit_id: (
+            row.topic.name if row.topic else None,
+            row.sub_topic.name if row.sub_topic else None,
+        )
+        for row in rows
+    }
+
+
+def added(project, name="Gift cards", **fields):
+    return topic(project, name, origin="user", origin_ref=SEED, **fields)
+
+
+def run(project, *topics):
+    ids = [str(row.pk) for row in topics]
+    return resort.run_resort(str(project.pk), "want", topic_ids=ids)
+
+
+def test_an_added_topic_takes_what_is_about_it_however_near(
+    observe_project, orders, monkeypatch
+):
+    # Nearer the topic they are in, yet about gift cards.
+    sessions(observe_project, 5, "voucher", [0.8, 0.6, 0.0], orders)
+    # Near the new topic, yet about something else.
+    sessions(observe_project, 5, "parcel", [0.1, 0.9, 0.4], orders)
+    sessions(observe_project, 5, "weather", [0.0, 0.7, 0.7])
+    sessions(observe_project, 2, "voucher mine", Y, orders, by="human")
+    cards = added(observe_project)
+    picker = Picker({"voucher": "Gift cards", "parcel": "Orders", "weather": None})
+    monkeypatch.setattr(choose, "chat_json", picker)
+
+    assert run(observe_project, cards) == {"moved": 5}
+
+    found = held(observe_project)
+    assert found["voucher-003"] == ("Gift cards", None)
+    assert found["parcel-001"] == ("Orders", None)
+    assert found["weather-001"] == (None, None)
+    # A person's own placement is not even asked about.
+    assert found["voucher mine-000"] == ("Orders", None)
+    assert not any("mine" in text for batch in picker.batches for text in batch)
+    cards.refresh_from_db()
+    assert cards.sort_progress["finished_at"] and "error" not in cards.sort_progress
+
+
+def test_asking_stops_where_the_topic_ends(observe_project, orders, monkeypatch):
+    monkeypatch.setattr(claim, "STEP", 10)
+    sessions(observe_project, 10, "voucher", Y, orders)
+    sessions(observe_project, 10, "parcel", [0.6, 0.8, 0.0], orders)
+    sessions(observe_project, 30, "refund", [0.9, 0.4, 0.0], orders)
+    picker = Picker({"voucher": "Gift cards", "parcel": "Orders"})
+    monkeypatch.setattr(choose, "chat_json", picker)
+
+    assert run(observe_project, added(observe_project)) == {"moved": 10}
+
+    asked = [text for batch in picker.batches for text in batch]
+    assert len(asked) == 20 and not any("refund" in text for text in asked)
+
+
+def test_equal_answers_move_together_past_the_last_question(monkeypatch):
+    """Two steps, or the last step and what lies past it, may hold sessions
+    with one answer: it is asked once, and they all go where it says."""
+    monkeypatch.setattr(claim, "STEP", 10)
+    picker = Picker({"voucher": "Gift cards", "parcel": "Orders"})
+    monkeypatch.setattr(choose, "chat_json", picker)
+    choices = [choose.Choice("g", "Gift cards"), choose.Choice("o", "Orders")]
+
+    def some(count, text, nearness):
+        return [
+            claim.Session(f"{text}-{n:02d}", text, frozenset({"g"}), nearness)
+            for n in range(count)
+        ]
+
+    every = [*some(12, "voucher", 0.9), *some(28, "parcel", 0.5)]
+    parents = {"g": None, "o": None}
+    found = claim.claims("What users want", choices, parents, every)
+
+    assert {found[f"voucher-{n:02d}"] for n in range(12)} == {"g"}
+    assert {found[f"parcel-{n:02d}"] for n in range(28)} == {None}
+    asked = [text for batch in picker.batches for text in batch]
+    assert sorted(asked) == ["parcel", "voucher"]
+
+    # The first step asks about one voucher in ten and is the last.
+    monkeypatch.setattr(claim, "MIN_YIELD", 0.2)
+    near = [*some(9, "parcel", 0.9), *some(5, "voucher", 0.8)]
+    found = claim.claims("What users want", choices, parents, near)
+    assert {found[f"voucher-{n:02d}"] for n in range(5)} == {"g"}
+
+
+def test_without_the_model_the_vectors_decide(observe_project, orders, monkeypatch):
+    def down(*args, **kwargs):
+        raise InsightModelError("Down", unavailable=True)
+
+    monkeypatch.setattr(choose, "chat_json", down)
+    sessions(observe_project, 3, "voucher", Y, orders)
+    sessions(observe_project, 3, "parcel", X, orders)
+
+    assert run(observe_project, added(observe_project)) == {"moved": 3}
+
+    found = held(observe_project)
+    assert found["voucher-000"] == ("Gift cards", None)
+    assert found["parcel-000"] == ("Orders", None)
+
+
+@pytest.mark.parametrize("model_up", [True, False])
+def test_a_removed_topics_sessions_go_to_a_topic_and_its_subtopic(
+    observe_project, orders, monkeypatch, model_up
+):
+    """The nearest centroid is a subtopic's: the session goes into its topic
+    and that subtopic, never into the subtopic as if it were a topic."""
+    late = topic(observe_project, "Late orders", parent=orders)
+    rows = [{"topic_id": str(late.pk), "vector": Z}]
+    store.write_centroids(observe_project, "want", 1, rows, "hash-v1")
+    gone = topic(
+        observe_project, "Removed", status="hidden", origin_ref={"removed": True}
+    )
+    sessions(observe_project, 3, "slow parcel", Z, gone)
+    picker = Picker({"slow": "Late orders"}) if model_up else Picker({}, refuses="slow")
+    monkeypatch.setattr(choose, "chat_json", picker)
+
+    assert run(observe_project) == {"moved": 3}
+
+    assert set(held(observe_project).values()) == {("Orders", "Late orders")}
+
+
+def test_a_split_topics_sessions_are_offered_its_parts_alone(
+    observe_project, orders, monkeypatch
+):
+    late = topic(
+        observe_project,
+        "Late",
+        origin="user",
+        origin_ref={"split_from": str(orders.pk), "seed": SEED["seed"]},
+    )
+    lost = topic(
+        observe_project,
+        "Lost",
+        origin="user",
+        origin_ref={
+            "split_from": str(orders.pk),
+            "seed": {"vector": Z, "embed_model": "hash-v1"},
+        },
+    )
+    other = topic(observe_project, "Refunds")
+    rows = [{"topic_id": str(other.pk), "vector": X}]
+    store.write_centroids(observe_project, "want", 1, rows, "hash-v1")
+    orders.origin_ref = {"split_into": [str(late.pk), str(lost.pk)]}
+    orders.save(update_fields=["origin_ref"])
+    sessions(observe_project, 3, "lost parcel", X, orders)
+    sessions(observe_project, 3, "refund", X, other)
+    picker = Picker({"lost": "Lost"})
+    monkeypatch.setattr(choose, "chat_json", picker)
+
+    assert run(observe_project, late, lost) == {"moved": 3}
+
+    assert held(observe_project)["lost parcel-001"] == ("Lost", None)
+    assert held(observe_project)["refund-001"] == ("Refunds", None)
+    (prompt,) = picker.prompts
+    assert ": Refunds." not in prompt and ": Late." in prompt
