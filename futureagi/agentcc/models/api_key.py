@@ -4,6 +4,7 @@ from django.db import models
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
+from agentcc.models.api_key_ownership import enforce_api_key_ownership_immutable
 from tfc.utils.base_model import BaseModel
 
 
@@ -132,6 +133,28 @@ class AgentccAPIKey(BaseModel):
 
     def __str__(self):
         return f"{self.name} ({self.key_prefix}...)"
+
+    def save(self, *args, **kwargs):
+        force_insert = kwargs.get("force_insert", False)
+        force_update = kwargs.get("force_update", False)
+        using = kwargs.get("using")
+        update_fields = kwargs.get("update_fields")
+        if len(args) >= 1:
+            force_insert = args[0]
+        if len(args) >= 2:
+            force_update = args[1]
+        if len(args) >= 3:
+            using = args[2]
+        if len(args) >= 4:
+            update_fields = args[3]
+        enforce_api_key_ownership_immutable(
+            self,
+            force_insert=bool(force_insert),
+            force_update=bool(force_update),
+            using=using,
+            update_fields=update_fields,
+        )
+        return super().save(*args, **kwargs)
 
     def previous_secret_active(self, now=None):
         """Whether the secret a rotation replaced still authenticates."""
