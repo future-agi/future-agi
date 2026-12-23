@@ -1,6 +1,10 @@
 import ipaddress
 import os
 import socket
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 from urllib.parse import urlparse
 
@@ -9,9 +13,21 @@ import structlog
 from requests.utils import prepend_scheme_if_needed, select_proxy
 from urllib3.exceptions import LocationValueError
 
-from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
+from tfc.utils.ssrf_guard import (
+    METADATA_HOSTNAMES,
+    IPClass,
+    _DeadlineHTTPConnection,
+    classify_ip,
+    run_before_deadline,
+)
 
 logger = structlog.get_logger(__name__)
+
+# Lookups with a deadline have their own threads: names whose DNS never answers
+# must not hold up the process's other guarded fetches.
+_MAX_LOOKUPS = 16
+_RESOLVERS = ThreadPoolExecutor(_MAX_LOOKUPS, thread_name_prefix="outbound-resolver")
+_RESOLVER_SLOTS = threading.BoundedSemaphore(_MAX_LOOKUPS)
 
 BLOCKED_PORTS = {
     22,
@@ -312,8 +328,20 @@ def _proxy_keeps_checked_address(url: str, proxies: Any) -> bool:
     return urlparse(_normalised_proxy(proxy)).scheme.lower().startswith("socks")
 
 
+def look_up_before_deadline(
+    check: Callable[..., Any], args: tuple[Any, ...], deadline: float
+) -> Any:
+    """``check(*args)``, or TimeoutError at ``deadline`` (a time.monotonic value)."""
+    return run_before_deadline(
+        check, args, deadline, pool=_RESOLVERS, slots=_RESOLVER_SLOTS
+    )
+
+
 def build_ssrf_safe_session(
-    connect_error_message: str, *, allow_private: bool = False
+    connect_error_message: str,
+    *,
+    allow_private: bool = False,
+    deadline: float | None = None,
 ) -> http_requests.Session:
     """A session that connects only to an address it has just checked.
 
@@ -329,6 +357,10 @@ def build_ssrf_safe_session(
     IP address, not the name), and a SOCKS proxy connects to it. A plain http
     URL is never handed to a forwarding proxy, which would look the name up
     itself: it connects directly, and a warning names the skipped proxy's host.
+
+    ``deadline`` (a time.monotonic value) ends every request of the session, its
+    lookups and redirect hops included. A request's own timeout does not: it
+    starts again with each byte that arrives.
     """
 
     class _PinnedAddressAdapter(http_requests.adapters.HTTPAdapter):
@@ -343,11 +375,17 @@ def build_ssrf_safe_session(
             )
             host_params: dict[str, Any] = dict(attributes[0])
             pool_kwargs: dict[str, Any] = dict(attributes[1])
-            addresses = _checked_addresses(
+            check = partial(
+                _checked_addresses,
                 request.url or "",
                 connect_error_message,
                 ConnectionError,
                 allow_private=allow_private,
+            )
+            addresses = (
+                check()
+                if deadline is None
+                else look_up_before_deadline(check, (), deadline)
             )
             if not addresses:
                 raise ConnectionError(connect_error_message)
@@ -363,6 +401,18 @@ def build_ssrf_safe_session(
                 pool_kwargs["server_hostname"] = host
                 pool_kwargs["assert_hostname"] = host
             return host_params, pool_kwargs
+
+        def get_connection_with_tls_context(self, *args: Any, **kwargs: Any) -> Any:
+            pool: Any = super().get_connection_with_tls_context(*args, **kwargs)
+            if deadline is not None and "deadline" not in pool.conn_kw:
+                # On top of the pool's own class, which can be a SOCKS one.
+                pool.ConnectionCls = type(
+                    "DeadlineConnection",
+                    (_DeadlineHTTPConnection, pool.ConnectionCls),
+                    {},
+                )
+                pool.conn_kw["deadline"] = deadline
+            return pool
 
         def send(self, request, **kwargs):
             # Redirect hops are built from the caller's request, so the Host

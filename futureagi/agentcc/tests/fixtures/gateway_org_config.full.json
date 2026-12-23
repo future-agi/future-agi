@@ -212,7 +212,8 @@
           "gpt-4o": 20
         }
       }
-    }
+    },
+    "admission_estimate": true
   },
   "cost_tracking": {
     "enabled": true,
