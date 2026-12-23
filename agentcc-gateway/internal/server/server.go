@@ -1267,7 +1267,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// KeyAuth applies the pipeline's IP rules on every gated path, with its
 	// own ip_acl instance (keyGateIPACL). It also applies a scoped key's
 	// scope on every route (key_scope.go).
-	sessionStreams := newSessionStreamRoutes(cfg)
 	// Per-org in-flight cap runs right after KeyAuthScoped so one organization's
 	// slow or retrying upstream cannot fill the global MaxInFlight gate.
 	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), sessionStreams.match)(handler)
