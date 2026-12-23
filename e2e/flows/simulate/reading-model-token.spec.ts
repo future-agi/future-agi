@@ -349,13 +349,16 @@ test(
           platform_org_id: platformActor.organizationId,
           disable_direct_key: false,
         });
-        const source = await uploadAgentSource(request, actor, `e2e-reading-d-direct-${suffix}`);
+        const directName = `e2e-reading-d-direct-${suffix}`;
+        const source = await uploadAgentSource(request, actor, directName, { contentTag: directName });
         const started = await request.post(`${E2E.apiUrl}${SCAN_PATH}`, {
           headers,
           data: { kind: 'archive', archive_artifact_id: source.source_id },
         });
         expect(started.status(), await started.text()).toBe(202);
-        directScanId = (await started.json()).id;
+        const startedBody = (await started.json()) as { id: string; status: string };
+        expect(startedBody.status).toBe('pending');
+        directScanId = startedBody.id;
         await testInfo.attach('seeded-direct-scan', {
           contentType: 'application/json',
           body: JSON.stringify({ scanId: directScanId, sourceId: source.source_id }),
@@ -436,13 +439,16 @@ test(
 
       await test.step('with no temporary key, the reading runs on the backend route without the shared key in secrets.json, simulator-secrets.json, /work/job.json, command-id, or exports', async () => {
         await actor.api.post(READING_ROUTE_OVERRIDE_PATH, { disable_direct_key: true });
-        const source = await uploadAgentSource(request, actor, `e2e-reading-d-nokey-${suffix}`);
+        const noKeyName = `e2e-reading-d-nokey-${suffix}`;
+        const source = await uploadAgentSource(request, actor, noKeyName, { contentTag: noKeyName });
         const started = await request.post(`${E2E.apiUrl}${SCAN_PATH}`, {
           headers,
           data: { kind: 'archive', archive_artifact_id: source.source_id },
         });
         expect(started.status(), await started.text()).toBe(202);
-        const noKeyScanId = (await started.json()).id as string;
+        const startedBody = (await started.json()) as { id: string; status: string };
+        expect(startedBody.status).toBe('pending');
+        const noKeyScanId = startedBody.id;
         await testInfo.attach('seeded-nokey-scan', {
           contentType: 'application/json',
           body: JSON.stringify({ scanId: noKeyScanId, sourceId: source.source_id }),
@@ -606,7 +612,7 @@ test(
         platform_org_id: opts.platformOrgId,
         disable_direct_key: false,
       });
-      const source = await uploadAgentSource(request, actor, jobName);
+      const source = await uploadAgentSource(request, actor, jobName, { contentTag: jobName });
       const armed = await request.post(READING_ROUTE_HOLD, {
         data: {
           name: jobName,
@@ -623,7 +629,9 @@ test(
         data: { kind: 'archive', archive_artifact_id: source.source_id },
       });
       expect(started.status(), await started.text()).toBe(202);
-      const scanId = (await started.json()).id as string;
+      const startedBody = (await started.json()) as { id: string; status: string };
+      expect(startedBody.status).toBe('pending');
+      const scanId = startedBody.id;
       await testInfo.attach(`seeded-scan-${caseName}`, {
         contentType: 'application/json',
         body: JSON.stringify({ scanId, sourceId: source.source_id, platformOrgId: opts.platformOrgId }),
