@@ -7,6 +7,27 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A rate limit per model holds however the model is named
+
+- `gpt-4o` and `openai/gpt-4o`, sent to the provider `openai`, are one model for
+  `rate_limiting`: they share the count of `per_model_rpm` and of
+  `defaults.model`. Before, each name had a count of its own.
+- A limit set for one of the two names in `rate_limiting.models` holds for the
+  other. Before, a request that used the other name was not held by it. When
+  both names have a limit of their own, each keeps it.
+- Only the provider that the request goes to counts as the part in front.
+  `deepseek/deepseek-r1` on OpenRouter is still one name. The same model name on
+  two providers shares one count, as before.
+
+Proof: `TestModelLimitCountsBothNamesOfAModelTogether`,
+`TestModelLimitKeepsOtherNamesApart`, `TestModelLimitCountsARequestOnce`,
+`TestModelLimitSetForEitherName`, `TestModelLimitSetForBothNamesKeepsBoth`,
+`TestR7PerModelRPMThroughGatewayWithProviderInTheName`.
+
+**Who notices:** an organization with a limit per model whose clients use both
+names of a model: they reach the limit sooner. **What to do:** raise the limit if
+it was set for one of the two names.
+
 ### A webhook says when the cost of a request is not known
 
 - `cost` in the payload of a gateway webhook is now `null` when no price is
@@ -3566,7 +3587,8 @@ it):
   the key itself (`auth.keys` `rate_limit_rpm`) is used instead.
 - `per_key_tpm`: each key's tokens per minute.
 - `per_model_rpm`: each model's requests per minute from every key of the
-  organization, counted by the model name the request sends.
+  organization. A model named with its provider, `openai/gpt-4o`, counts as
+  the same model as `gpt-4o`.
 - `per_user_rpm`: each end user's requests per minute from every key. On
   chat completions the user is `x-agentcc-user-id` (or
   `metadata.agent.user_id`), else the body's `user`; on completions and

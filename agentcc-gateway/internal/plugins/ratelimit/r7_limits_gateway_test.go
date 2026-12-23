@@ -198,7 +198,12 @@ func newR7Gateway(t *testing.T, rl *tenant.RateLimitConfig, nKeys int, opts ...r
 // chat sends one chat request with key; extra is appended to the body and
 // hdr set on the request.
 func (g *r7Gateway) chat(key, extra string, hdr map[string]string) *httptest.ResponseRecorder {
-	body := `{"model":"` + r7Model + `","messages":[{"role":"user","content":"Say hello."}]` + extra + `}`
+	return g.chatModel(r7Model, key, extra, hdr)
+}
+
+// chatModel is chat for a request that names model.
+func (g *r7Gateway) chatModel(model, key, extra string, hdr map[string]string) *httptest.ResponseRecorder {
+	body := `{"model":"` + model + `","messages":[{"role":"user","content":"Say hello."}]` + extra + `}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
@@ -282,6 +287,13 @@ func TestR7PerUserRPMThroughGateway(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		r7Want(t, "no user", g.chat(g.keys[0], "", nil), http.StatusOK, "")
 	}
+}
+
+// per_model_rpm=1: the model named with its provider is the same model.
+func TestR7PerModelRPMThroughGatewayWithProviderInTheName(t *testing.T) {
+	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 1}, 2)
+	r7Want(t, "openai/"+r7Model+" via key1", g.chatModel("openai/"+r7Model, g.keys[0], "", nil), http.StatusOK, "")
+	r7Want(t, r7Model+" via key2", g.chat(g.keys[1], "", nil), http.StatusTooManyRequests, "per_model_rpm")
 }
 
 // A caller's x-agentcc-metadata or body metadata neither sets nor raises an

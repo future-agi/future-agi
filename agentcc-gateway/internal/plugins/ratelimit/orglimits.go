@@ -490,6 +490,26 @@ func requestModels(rc *models.RequestContext) ([2]string, int) {
 	return out, n
 }
 
+// modelLimitName is the name a request's model is limited and counted under,
+// so that gpt-4o and openai/gpt-4o, sent to providerID "openai", are one model
+// with one limit. A limit set for the name as sent wins, then one set for its
+// other spelling; without either, the name without the provider counts. Only
+// providerID, the provider the request is routed to, is read as a prefix:
+// deepseek/deepseek-r1 on OpenRouter is a name of its own.
+func modelLimitName(limits map[string]*tenant.RateLimitBucket, name, providerID string) string {
+	if providerID == "" || limits[name] != nil {
+		return name
+	}
+	prefix, plain := providerID+"/", name
+	if len(name) > len(prefix) && strings.EqualFold(name[:len(prefix)], prefix) {
+		plain = name[len(prefix):]
+	}
+	if limits[plain] == nil && limits[prefix+plain] != nil {
+		return prefix + plain
+	}
+	return plain
+}
+
 // processKeyOnlyLimits enforces config-file key limits (rate_limit_rpm and
 // rate_limit_tpm) through MultiLimiter so key-level TPM is shared in Redis
 // across replicas and emits x-ratelimit-*-tokens headers.
@@ -650,10 +670,17 @@ func (p *Plugin) processMultiScope(
 	}
 
 	modelNames, nModels := requestModels(rc)
+	var countedModels [2]string
+	for i := range nModels {
+		countedModels[i] = modelLimitName(orgRL.Models, modelNames[i], rc.Provider)
+	}
+	if nModels == 2 && countedModels[0] == countedModels[1] {
+		nModels = 1
+	}
 	var modelBuckets [2]tenant.RateLimitBucket
 	hasModelTPM := false
 	for i := 0; i < nModels; i++ {
-		modelBuckets[i] = orgRL.ResolveBucket(tenant.RateLimitScopeModel, modelNames[i])
+		modelBuckets[i] = orgRL.ResolveBucket(tenant.RateLimitScopeModel, countedModels[i])
 		if modelBuckets[i].TPM > 0 {
 			hasModelTPM = true
 		}
@@ -741,9 +768,9 @@ func (p *Plugin) processMultiScope(
 	// external refusal scope on rc.Model so hidden routing targets are never
 	// disclosed to callers.
 	for i := 0; i < nModels; i++ {
-		mName := modelNames[i]
+		mName := countedModels[i]
 		mb := modelBuckets[i]
-		visibleModel := mName
+		visibleModel := modelNames[i]
 		if i > 0 && rc.Model != "" {
 			visibleModel = rc.Model
 		}
