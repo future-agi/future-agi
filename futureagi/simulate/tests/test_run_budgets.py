@@ -2735,7 +2735,7 @@ class TestAuditRegressionsB1ToB10:
         assert preview["cost"]["reason"] == "no_history"
 
     def test_batched_run_cost_summaries_zero_n_plus_one_and_parity(
-        self, user, workspace, settings, cloud_billing
+        self, user, workspace, settings, cloud_billing, monkeypatch
     ):
         """run_cost_summaries uses 0 queries on finalized runs without refusals and
         O(1) batched queries across multiple provisional + limit-stopped runs."""
@@ -2743,6 +2743,14 @@ class TestAuditRegressionsB1ToB10:
         from django.test.utils import CaptureQueriesContext
 
         from simulate.selectors.run_cost import run_cost_summaries, run_cost_summary
+
+        # Reading the organization's plan is counted apart: once, not per run.
+        plan_reads: list[str] = []
+        monkeypatch.setattr(
+            harness_usage,
+            "_org_uses_v2_pricing",
+            lambda org_id: plan_reads.append(org_id) or True,
+        )
 
         env = _env_with_scenarios(user, workspace, settings)
         keys = list(env.scenario_registrations.values_list("scenario_key", flat=True))
@@ -2812,9 +2820,11 @@ class TestAuditRegressionsB1ToB10:
                 id__in=[r.test_execution_id for r in runs]
             ).select_related("hosted_harness_job")
         )
+        plan_reads.clear()
         with CaptureQueriesContext(connection) as provisional_queries:
             batched_prov = run_cost_summaries(executions)
         assert len(provisional_queries) == 2
+        assert plan_reads == [str(user.organization_id)]
         for ex in executions:
             assert batched_prov[ex.id] == run_cost_summary(ex, ex.hosted_harness_job)
             assert batched_prov[ex.id]["not_started"] == 1

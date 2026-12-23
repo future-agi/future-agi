@@ -1174,8 +1174,9 @@ def populate_placeholders(
     """Fill a prompt's placeholders with this row's values.
 
     A placeholder that has no value in this row (a missing or deleted column,
-    a missing key, an index past the end of a list) renders as empty text, so
-    optional values do not stop a row. f-string templates refuse it.
+    a missing key, an index past the end of a list) renders as empty text in
+    Mustache. Jinja and f-string templates refuse it; in Jinja, ``| default``
+    or a condition makes a value optional.
 
     With ``strict`` (the default), a prompt that could not be prepared, or
     whose column values could not be read from the database, raises instead of
@@ -1563,7 +1564,7 @@ def process_text_with_media(
         if effective_format == "jinja":
             effective_format = TEMPLATE_FORMAT_JINJA2
         try:
-            # A placeholder without a value in this row renders as empty text.
+            # In Mustache, a placeholder without a value renders as empty text.
             processed_text = render_template(
                 part.text,
                 context,
@@ -1572,8 +1573,8 @@ def process_text_with_media(
             )
         except PromptRenderLimitError:
             if strict and effective_format in (None, "", TEMPLATE_FORMAT_JINJA2):
-                # Jinja cannot read a key of a missing column, and that failure
-                # is reported as a size limit. Name the column instead.
+                # The bounded Jinja render reports a missing value as a size
+                # limit. Name the value instead.
                 render_template(
                     part.text,
                     context,

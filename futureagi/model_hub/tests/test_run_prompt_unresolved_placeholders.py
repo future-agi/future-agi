@@ -1,8 +1,9 @@
 """What Run Prompt does with placeholders that have no value in a row.
 
-A row is sent with empty text for a placeholder it cannot fill: a missing or
-deleted column, a missing key, an index past the end of a list. A prompt that
-could not be prepared at all, or whose values could not be read, is not sent.
+In Mustache, a row is sent with empty text for a placeholder it cannot fill: a
+missing or deleted column, a missing key, an index past the end of a list. Jinja
+refuses such a row and names the placeholder. A prompt that could not be prepared
+at all, or whose values could not be read, is not sent.
 
 ``render_template(strict=True)`` raises ``UnresolvedPromptPlaceholdersError``
 naming the missing placeholders. Only the template is checked:
@@ -371,23 +372,44 @@ class TestPopulatePlaceholders:
 
         assert _text(rendered) == value
 
-    @pytest.mark.parametrize("template_format", ["jinja", None, "mustache"])
-    def test_a_missing_column_name_is_sent_as_empty_text(
-        self, organization, workspace, user, template_format
+    def _outcome(self, dataset, row, output, content, template_format):
+        """The text that is sent, or the names in the row's error.
+
+        Mustache sends empty text for a missing value. Jinja has always refused
+        such a row; its error names the value and not a size limit.
+        """
+        if template_format == "mustache":
+            return _text(_populate(dataset, row, output, content, template_format))
+        with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
+            _populate(dataset, row, output, content, template_format)
+        return exc.value.placeholders
+
+    @pytest.mark.parametrize(
+        "template_format,outcome",
+        [("mustache", "hello []"), ("jinja", ["gone"]), (None, ["gone"])],
+    )
+    def test_a_missing_column_name(
+        self, organization, workspace, user, template_format, outcome
     ):
         dataset, row, output = _dataset_with_row(
             organization, workspace, user, {"notes": "hello"}
         )
 
-        rendered = _populate(
-            dataset, row, output, "{{notes}} [{{gone}}]", template_format
+        assert (
+            self._outcome(dataset, row, output, "{{notes}} [{{gone}}]", template_format)
+            == outcome
         )
 
-        assert _text(rendered) == "hello []"
-
-    @pytest.mark.parametrize("template_format", ["jinja", None, "mustache"])
-    def test_a_deleted_column_referenced_by_id_is_sent_as_empty_text(
-        self, organization, workspace, user, template_format
+    @pytest.mark.parametrize(
+        "template_format,outcome",
+        [
+            ("mustache", "hello []"),
+            ("jinja", ["old column"]),
+            (None, ["old column"]),
+        ],
+    )
+    def test_a_deleted_column_referenced_by_id(
+        self, organization, workspace, user, template_format, outcome
     ):
         dataset, row, output = _dataset_with_row(
             organization, workspace, user, {"notes": "hello", "old column": "bye"}
@@ -396,25 +418,22 @@ class TestPopulatePlaceholders:
         dataset.column_order = dataset.column_order[:1]
         dataset.save()
 
-        rendered = _populate(
-            dataset, row, output, "{{notes}} [{{" + old_id + "}}]", template_format
-        )
+        content = "{{notes}} [{{" + old_id + "}}]"
+        assert self._outcome(dataset, row, output, content, template_format) == outcome
 
-        assert _text(rendered) == "hello []"
-
-    @pytest.mark.parametrize("template_format", ["jinja", None, "mustache"])
-    def test_a_row_without_a_cell_for_a_used_column_is_sent(
-        self, organization, workspace, user, template_format
+    @pytest.mark.parametrize(
+        "template_format,outcome",
+        [("mustache", "hello []"), ("jinja", ["extra"]), (None, ["extra"])],
+    )
+    def test_a_row_without_a_cell_for_a_used_column(
+        self, organization, workspace, user, template_format, outcome
     ):
         dataset, row, output = _dataset_with_row(
             organization, workspace, user, {"notes": "hello", "extra": None}
         )
 
-        rendered = _populate(
-            dataset, row, output, "{{notes}} [{{extra}}]", template_format
-        )
-
-        assert _text(rendered) == "hello []"
+        content = "{{notes}} [{{extra}}]"
+        assert self._outcome(dataset, row, output, content, template_format) == outcome
 
     def test_an_empty_value_is_a_value(self, organization, workspace, user):
         dataset, row, output = _dataset_with_row(
@@ -425,20 +444,20 @@ class TestPopulatePlaceholders:
 
         assert _text(rendered) == "ab"
 
-    @pytest.mark.parametrize("template_format", ["jinja", None, "mustache"])
+    @pytest.mark.parametrize(
+        "template_format,outcome",
+        [("mustache", "Plan []"), ("jinja", ["plan"]), (None, ["plan"])],
+    )
     @pytest.mark.parametrize("cell", ['{"name": "Acme"}', ""])
-    def test_a_json_cell_missing_a_used_key_is_sent_as_empty_text(
-        self, organization, workspace, user, template_format, cell
+    def test_a_json_cell_missing_a_used_key(
+        self, organization, workspace, user, template_format, outcome, cell
     ):
         dataset, row, output = _dataset_with_row(
             organization, workspace, user, {"account": cell}
         )
 
-        rendered = _populate(
-            dataset, row, output, "Plan [{{account.plan}}]", template_format
-        )
-
-        assert _text(rendered) == "Plan []"
+        content = "Plan [{{account.plan}}]"
+        assert self._outcome(dataset, row, output, content, template_format) == outcome
 
     @pytest.mark.parametrize("template_format", ["jinja", None])
     def test_a_key_of_a_missing_column_is_refused_by_name(
@@ -482,17 +501,14 @@ class TestPopulatePlaceholders:
         )
         return dataset, row, output
 
-    @pytest.mark.parametrize(
-        "by_id,template_format", [(True, "mustache"), (False, "jinja")]
-    )
-    def test_a_row_with_fewer_images_than_the_prompt_names_is_sent(
-        self, organization, workspace, user, by_id, template_format
+    def test_a_row_with_fewer_images_than_a_mustache_prompt_names_is_sent(
+        self, organization, workspace, user
     ):
         urls = ["https://example.com/a.png", "https://example.com/b.png"]
         dataset, row, output = self._images_row(
             organization, workspace, user, json.dumps(urls)
         )
-        name = dataset.column_order[0] if by_id else "shots"
+        name = dataset.column_order[0]
         content = " ".join("{{" + f"{name}[{index}]" + "}}" for index in range(3))
 
         with mock.patch.object(
@@ -500,7 +516,7 @@ class TestPopulatePlaceholders:
             "convert_image_from_url_to_base64",
             side_effect=lambda url: f"data:{url}",
         ):
-            rendered = _populate(dataset, row, output, content, template_format)
+            rendered = _populate(dataset, row, output, content, "mustache")
 
         parts = rendered[0]["content"]
         assert [
@@ -509,19 +525,16 @@ class TestPopulatePlaceholders:
         assert "[2]" not in _text(rendered)
 
     @pytest.mark.parametrize(
-        "by_id,template_format", [(True, "mustache"), (False, "jinja")]
+        "template_format,outcome", [("mustache", "Look []"), ("jinja", [])]
     )
-    def test_a_row_without_images_is_sent(
-        self, organization, workspace, user, by_id, template_format
+    def test_a_row_without_images(
+        self, organization, workspace, user, template_format, outcome
     ):
         dataset, row, output = self._images_row(organization, workspace, user, "")
-        name = dataset.column_order[0] if by_id else "shots"
+        name = dataset.column_order[0] if template_format == "mustache" else "shots"
 
-        rendered = _populate(
-            dataset, row, output, "Look [{{" + name + "[0]}}]", template_format
-        )
-
-        assert _text(rendered) == "Look []"
+        content = "Look [{{" + name + "[0]}}]"
+        assert self._outcome(dataset, row, output, content, template_format) == outcome
 
     def _failing_column(self, dataset, failing_name, error=None):
         real_get = Column.objects.get

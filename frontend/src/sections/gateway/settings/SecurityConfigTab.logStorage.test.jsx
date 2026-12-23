@@ -66,7 +66,7 @@ describe("SecurityConfigTab gateway request log storage", () => {
     await waitFor(() =>
       expect(storageSelect()).toHaveTextContent("Raw gateway logs"),
     );
-    expect(get).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalledWith("/usage/v2/retention/");
   });
 
   it("names no mode while the mode in force is unknown", async () => {

@@ -74,6 +74,26 @@ class TestEmitter:
         props = json.loads(data["properties"])
         assert props["key"] == "val"
 
+    def test_emit_with_ack_writes_the_same_fields_as_emit(self):
+        from ee.usage.services.emitter import (
+            STREAM_KEY,
+            emit,
+            emit_with_ack,
+            get_redis,
+        )
+
+        event = UsageEvent(
+            org_id="org-1",
+            event_type="test",
+            amount=2.5,
+            properties={"workspace_id": "ws-1", "source_id": "run-1"},
+        )
+        emit(event)
+        assert emit_with_ack(event) is True
+
+        (_, plain), (_, acknowledged) = get_redis().xrange(STREAM_KEY)
+        assert acknowledged == plain
+
     def test_emit_auto_generates_event_id(self):
         from ee.usage.services.emitter import STREAM_KEY, emit, get_redis
 

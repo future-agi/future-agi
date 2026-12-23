@@ -319,20 +319,23 @@ def dimension_unit_usd(
     return _paid_unit_usd(config, dimension)
 
 
-def hosted_sandbox_unit_usd(
-    dimension: str,
+def hosted_sandbox_rates_usd(
     *,
     org_id: str | None = None,
     config: Any | None = None,
-) -> Decimal:
-    """List-rate US dollar price per unit of a hosted run's sandbox time.
+) -> tuple[Decimal, Decimal]:
+    """List-rate US dollar price per vCPU hour and per GiB hour of a hosted run's
+    sandbox.
 
     The invoice of a legacy V1 paid plan has no line for sandbox time, so there it
     costs nothing and never uses up a run limit or an Epoch spending cap.
     """
     if org_id and not _org_uses_v2_pricing(org_id):
-        return Decimal(0)
-    return dimension_unit_usd(dimension, org_id=org_id, config=config)
+        return Decimal(0), Decimal(0)
+    return (
+        dimension_unit_usd("sandbox_vcpu_hours", org_id=org_id, config=config),
+        dimension_unit_usd("sandbox_ram_gib_hours", org_id=org_id, config=config),
+    )
 
 
 def voice_simulation_pricing_unit_usd(
@@ -740,12 +743,7 @@ def provisional_sim_usd_batch(
             rate_cache[org_id] = (
                 dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config),
                 dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config),
-                hosted_sandbox_unit_usd(
-                    "sandbox_vcpu_hours", org_id=org_id, config=config
-                ),
-                hosted_sandbox_unit_usd(
-                    "sandbox_ram_gib_hours", org_id=org_id, config=config
-                ),
+                *hosted_sandbox_rates_usd(org_id=org_id, config=config),
             )
         text_rate, voice_rate, vcpu_rate, ram_rate = rate_cache[org_id]
         sbx_usd = (
@@ -2831,12 +2829,7 @@ def sandbox_compute_usd(
     if is_oss():
         return Decimal("0.0000"), usage
     resolved_org = org_id if org_id is not None else _job_org_id(job)
-    vcpu_rate = hosted_sandbox_unit_usd(
-        "sandbox_vcpu_hours", org_id=resolved_org, config=config
-    )
-    ram_rate = hosted_sandbox_unit_usd(
-        "sandbox_ram_gib_hours", org_id=resolved_org, config=config
-    )
+    vcpu_rate, ram_rate = hosted_sandbox_rates_usd(org_id=resolved_org, config=config)
     usd = (
         usage["sandbox_vcpu_hours"] * vcpu_rate
         + usage["sandbox_ram_gib_hours"] * ram_rate

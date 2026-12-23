@@ -12,9 +12,9 @@ Fire-and-forget. Non-blocking (~0.5ms). On Redis failure, logs but does NOT rais
 
 from __future__ import annotations
 
-from typing import Optional
-
+import json
 import sys
+from typing import Optional
 
 import redis
 import structlog
@@ -37,6 +37,18 @@ def get_redis() -> redis.Redis:
         redis_url = getattr(settings, "REDIS_URL", "redis://localhost:6379/0")
         _redis_client = redis.Redis.from_url(redis_url, decode_responses=True)
     return _redis_client
+
+
+def _stream_fields(event: UsageEvent) -> dict[str, str]:
+    """The event as the flat text fields of a stream entry. The consumer reads
+    the details, such as the workspace, from ``properties`` only."""
+    fields = {}
+    for key, value in event.model_dump(mode="json").items():
+        if isinstance(value, dict):
+            fields[key] = json.dumps(value)
+        elif value is not None:
+            fields[key] = str(value)
+    return fields
 
 
 def emit(event: UsageEvent) -> None:
@@ -80,18 +92,9 @@ def emit(event: UsageEvent) -> None:
             logger.debug("usage_consumer_start_deferred")
 
     try:
-        # Serialize to flat string dict for Redis Stream
-        data = {}
-        dumped = event.model_dump(mode="json")
-        for key, value in dumped.items():
-            if isinstance(value, dict):
-                import json
-
-                data[key] = json.dumps(value)
-            elif value is not None:
-                data[key] = str(value)
-
-        get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
+        get_redis().xadd(
+            STREAM_KEY, _stream_fields(event), maxlen=settings.USAGE_EVENTS_MAX_LEN
+        )
     except Exception:
         # Fire-and-forget billing: a failure here is permanently lost usage,
         # otherwise invisible. The structured log already reaches Sentry via the
@@ -126,21 +129,9 @@ def emit_with_ack(event: UsageEvent) -> bool:
         return False
 
     try:
-        data = {
-            "event_id": event.event_id,
-            "org_id": event.org_id,
-            "event_type": event.event_type,
-            "amount": str(event.amount),
-            "timestamp": event.timestamp.isoformat(),
-        }
-        workspace_id = getattr(event, "workspace_id", None)
-        if workspace_id:
-            data["workspace_id"] = str(workspace_id)
-        for key, value in event.properties.items():
-            if value is not None:
-                data[key] = str(value)
-
-        get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
+        get_redis().xadd(
+            STREAM_KEY, _stream_fields(event), maxlen=settings.USAGE_EVENTS_MAX_LEN
+        )
         return True
     except (redis.RedisError, OSError, RuntimeError, ValueError, TypeError):
         logger.error(
