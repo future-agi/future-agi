@@ -17,7 +17,7 @@ const reads = vi.hoisted(() => ({
 }));
 vi.mock("src/api/rl-training/rlAccess", () => ({
   useRlAccess: (_, options) => {
-    reads.accessOptions = options;
+    if (options?.refetchInterval) reads.accessOptions = options;
     return reads.access;
   },
 }));
