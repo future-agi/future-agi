@@ -31,6 +31,7 @@ from tracer.models.observability_provider import (
     ProviderChoices,
 )
 from tracer.models.project import Project, ProjectSourceChoices
+from tracer.services.project_deletion import soft_delete_projects
 
 PROVIDERS_PATH = "/tracer/observability-provider/"
 
@@ -604,6 +605,61 @@ def test_turn_on_after_a_deleted_project_takes_the_agents_plain_name(
     named = Project._base_manager.filter(name=agent.agent_name, trace_type="observe")
     assert named.count() == 2
     assert named.filter(deleted=False).get().pk == row.project_id
+
+
+def _agent_whose_project_the_user_deleted(organization, workspace):
+    """An agent that was on, after the full project deletion; and its old row."""
+    agent = _agent_with_row(organization, workspace, enabled=True)
+    row = agent.observability_provider
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(
+        production_project_id=row.project_id
+    )
+    with patch("tracer.services.project_deletion.publish_project_invalidation"):
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(pk=row.project_id), "observe"
+        )
+    # The deletion itself switches the row off, so nothing polls for it.
+    assert _stored(row)[1] is False
+    return _stored_agent(agent), row
+
+
+def test_turn_on_after_the_project_deletion_makes_a_fresh_project(
+    organization, workspace, user
+):
+    agent, dead = _agent_whose_project_the_user_deleted(organization, workspace)
+    assert not switch.observability_is_on(agent)
+
+    with seams(make_summary(agent_definition_id=agent.id)):
+        row = _turn(agent, True, user, organization, workspace)
+
+    assert row.pk != dead.pk and row.project_id != dead.project_id
+    assert _stored(row)[1] is True
+    assert _stored(dead)[1] is False
+    stored = _stored_agent(agent)
+    assert stored.observability_provider_id == row.pk
+    assert stored.production_project_id == row.project_id
+
+
+def test_turn_on_after_the_deleted_project_is_restored_reuses_it(
+    organization, workspace, user
+):
+    # A restored project leaves its row off; the switch turns the same row on
+    # and links the agent to the project again.
+    agent, old = _agent_whose_project_the_user_deleted(organization, workspace)
+    Project._base_manager.filter(pk=old.project_id).update(
+        deleted=False, deleted_at=None
+    )
+    created = _created()
+
+    with seams(make_summary(agent_definition_id=agent.id)):
+        row = _turn(agent, True, user, organization, workspace)
+
+    assert row.pk == old.pk
+    assert _stored(old)[1] is True
+    assert _created() == created
+    stored = _stored_agent(agent)
+    assert stored.observability_provider_id == old.pk
+    assert stored.production_project_id == old.project_id
 
 
 def test_turn_off_after_a_deleted_project_switches_a_link_made_meanwhile(

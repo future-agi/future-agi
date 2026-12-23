@@ -24,6 +24,7 @@ from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.monitor import UserAlertMonitor
+from tracer.models.observability_provider import ObservabilityProvider
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
@@ -164,6 +165,11 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             AgentDefinition.no_workspace_objects.filter(
                 production_project_id__in=deleted_ids
             ).update(production_project=None, updated_at=now)
+            # A provider left on would import by project name and so create the
+            # project again. Lock order: Project, AgentDefinition, provider.
+            ObservabilityProvider.no_workspace_objects.filter(
+                project_id__in=deleted_ids, enabled=True
+            ).update(enabled=False, updated_at=now)
 
     if invalidation_groups:
         batches = [
