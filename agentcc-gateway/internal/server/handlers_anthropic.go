@@ -1174,8 +1174,11 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		return
 	}
 	defer func() {
-		if opened != nil && opened.cancel != nil {
-			opened.cancel()
+		if opened != nil {
+			opened.lease.Abandon()
+			if opened.cancel != nil {
+				opened.cancel()
+			}
 		}
 	}()
 
@@ -1293,14 +1296,24 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// to first chunk (openRoutedStream recorded a failed start), as chat
 	// records it: never for a caller that stopped the stream.
 	var upstreamErr error
-	defer func() {
-		if !callerStoppedStream(ctx, clientWriteFailed) {
-			h.recordProviderOutcome(ctx, opened.provider, opened.firstChunkLatency, upstreamErr)
+	settled := false
+	settle := func() {
+		if settled {
+			return
 		}
-	}()
+		settled = true
+		if !callerStoppedStream(ctx, clientWriteFailed) {
+			opened.lease.Complete(ctx, upstreamErr)
+			h.recordProviderOutcome(ctx, opened.provider, opened.firstChunkLatency, upstreamErr)
+		} else {
+			opened.lease.Abandon()
+		}
+	}
+	defer settle()
 	// Every terminal exit below must drain -> finalize -> cancel. Canceling
 	// first can discard even the already-admitted first chunk during replay.
 	finalize := func(detach bool) {
+		settle() // before the post-plugins: the caller may leave while they run
 		drainUsage()
 		markStreamCallEnd(rc, upstreamEnded || translatorEnded, ctx, opened.ctx, clientWriteFailed, streamFailure)
 		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed))
@@ -1499,6 +1512,11 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				endStream(w, flusher, held, rc, anthropicfmt.StreamErrorEvent)
 				return
 			}
+			if isStop {
+				// The provider finished. Many callers close on message_stop, so
+				// this cannot wait until it is written.
+				settle()
+			}
 			if _, writeErr := w.Write(event); writeErr != nil {
 				slog.Warn("error writing translated anthropic stream", "request_id", rc.RequestID, "error", writeErr)
 				clientWriteFailed = true
@@ -1555,6 +1573,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 
 		if translatorFailed && eventCh == nil && translatorErrCh == nil {
 			translatorEnded = true
+			drainReadyProviderErrors() // a queued provider error is its outcome
 			finalize(false)
 			settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent)
 			return

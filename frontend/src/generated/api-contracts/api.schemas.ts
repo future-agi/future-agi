@@ -8761,6 +8761,8 @@ export interface OrgConfigBulkResponseApi {
   result: OrgConfigBulkResponseApiResult;
   /** Orgs with an active config that could not be built. The gateway keeps their last good config instead of dropping them. */
   unbuilt_org_ids: string[];
+  /** The after_id of the next page. Sent only with limit, while more orgs remain. */
+  next_after_id?: string;
 }
 
 export type AgentccProviderCredentialApiModelsList = { [key: string]: unknown };
@@ -70594,6 +70596,7 @@ export const DeploymentRegistrationApiDeploymentType = {
   docker: "docker",
   kubernetes: "kubernetes",
   bare_metal: "bare_metal",
+  ci: "ci",
 } as const;
 
 export interface TelemetryUserApi {
@@ -97249,6 +97252,19 @@ export type AgentccOrgConfigsActive200 = {
   results: AgentccOrgConfigApi[];
 };
 
+export type AgentccOrgConfigsBulkListParams = {
+  /**
+   * Most orgs to return in one page. Without it, every org is returned in one answer.
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * Return the orgs after this org id: the next_after_id of the page before. Needs limit.
+   */
+  after_id?: string;
+};
+
 export type AgentccProviderCredentialsListParams = {
   /**
    * A page number within the paginated result set.
@@ -98223,6 +98239,32 @@ export type ModelHubDatasetOptimizationList200 = {
 };
 
 export type ModelHubDatasetAnnotationSummaryListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetEvalStatsListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetRunPromptStatsListParams = {
   /**
    * Comma-separated split ids. Only rows in these splits are summarized.
    * @minLength 1

@@ -357,6 +357,7 @@ def calculate_total_cost(
     *,
     custom_endpoint: bool = False,
     at: datetime | None = None,
+    warn_missing: bool = True,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -385,6 +386,9 @@ def calculate_total_cost(
             a catalogue entry that only matches the endpoint's name.
         at: The instant the usage happened, timezone-aware; catalogue prices
             are those in force then. None means now.
+        warn_missing: Log a warning for a model that is not in the catalogue.
+            A caller that prices many requests turns it off and reports the
+            models once.
 
     Returns:
         Dict with keys:
@@ -441,11 +445,12 @@ def calculate_total_cost(
             pricing = DEFAULT_STT_FALLBACK_PRICING
             fallback_type = "default_stt"
         else:
-            logger.warning(
-                "unknown_model_pricing",
-                model=model_name,
-                fallback_type="unknown",
-            )
+            if warn_missing:
+                logger.warning(
+                    "unknown_model_pricing",
+                    model=model_name,
+                    fallback_type="unknown",
+                )
             return {
                 "total_cost": None,
                 "prompt_cost": None,
@@ -453,11 +458,12 @@ def calculate_total_cost(
                 "pricing_source": "unknown",
             }
 
-        logger.warning(
-            f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",
-            model=model_name,
-            fallback_type=fallback_type,
-        )
+        if warn_missing:
+            logger.warning(
+                f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",
+                model=model_name,
+                fallback_type=fallback_type,
+            )
         pricing_source = "fallback" if fallback_pricing else "default"
 
     # Detect pricing type and calculate accordingly
