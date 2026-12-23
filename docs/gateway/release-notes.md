@@ -591,26 +591,6 @@ replies take more than the default: it keeps fewer of them, so it has fewer
 hits. **What to do:** nothing, or set the limits to the memory you want to
 give the cache.
 
-### A budget block answers 429 insufficient_quota, not rate_limit_error
-
-A request refused because a budget is exhausted still answers HTTP 429, but
-the error `type` is now `insufficient_quota` (OpenAI's type for quota
-exhaustion) instead of `rate_limit_error`, on the OpenAI-compatible API, on
-`/v1/messages` and in streams (an HTTP error before the stream and an
-in-stream error event alike). The `code` is unchanged: `org_budget_exceeded`
-for an organization's budget, `budget_exceeded` for the config-file tracker.
-The message reads "Budget exceeded for <scope>. Raise the limit in Gateway >
-Budgets or wait for the period to reset." (a total budget never resets, so
-it omits the wait). A budget block no longer sends `Retry-After`, because
-waiting does not help until the period resets or the limit is raised; the
-`error.refusal` envelope (`GATEWAY_BUDGET_EXHAUSTED`, `retryable`,
-`resets_at`) is unchanged. Rate limits keep 429 `rate_limit_error` with
-`Retry-After`; `budget_throttled` stays a throttle (`rate_limit_error` with
-`Retry-After`); budgets held keep 503 `budget_state_unavailable`. SDK clients
-that backed off and retried on 429 `rate_limit_error` for a budget block must
-stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
-and the console say "Budget exceeded" for these refusals.
-
 ### A limit refusal says which limit it is, also with a guardrail
 
 - With an enforced guardrail on a key, a request that a gateway limit refused
@@ -642,6 +622,26 @@ Proof: `TestGatewayLimitIsNamedUnderAnEnforcedGuardrail`,
 `request_failed` on a 402 or 429. **What to do:** match the limit's code, such as
 `org_budget_exceeded` or `rate_limit_exceeded`, and wait for `Retry-After` when
 it is there.
+
+### A budget block answers 429 insufficient_quota, not rate_limit_error
+
+A request refused because a budget is exhausted still answers HTTP 429, but
+the error `type` is now `insufficient_quota` (OpenAI's type for quota
+exhaustion) instead of `rate_limit_error`, on the OpenAI-compatible API, on
+`/v1/messages` and in streams (an HTTP error before the stream and an
+in-stream error event alike). The `code` is unchanged: `org_budget_exceeded`
+for an organization's budget, `budget_exceeded` for the config-file tracker.
+The message reads "Budget exceeded for <scope>. Raise the limit in Gateway >
+Budgets or wait for the period to reset." (a total budget never resets, so
+it omits the wait). A budget block no longer sends `Retry-After`, because
+waiting does not help until the period resets or the limit is raised; the
+`error.refusal` envelope (`GATEWAY_BUDGET_EXHAUSTED`, `retryable`,
+`resets_at`) is unchanged. Rate limits keep 429 `rate_limit_error` with
+`Retry-After`; `budget_throttled` stays a throttle (`rate_limit_error` with
+`Retry-After`); budgets held keep 503 `budget_state_unavailable`. SDK clients
+that backed off and retried on 429 `rate_limit_error` for a budget block must
+stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
+and the console say "Budget exceeded" for these refusals.
 
 ### An organization's budget holds what each call in flight can cost
 
