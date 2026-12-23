@@ -12,7 +12,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { createEmbedBridge } from "./bridge";
-import { HELLO_TIMEOUT_MS, diagnoseMissingHello } from "./diagnosis";
+import {
+  HELLO_TIMEOUT_MS,
+  STILL_LOADING,
+  diagnoseMissingHello,
+} from "./diagnosis";
 import { EMBED_STATUS, GATE_EVENT, nextEmbedStatus } from "./gate-status";
 import { childPathFromParent, parentPathFromChild } from "./route-sync";
 
@@ -41,8 +45,19 @@ export { EMBED_STATUS };
 // user reconnects (retry).
 export const NO_KEY_GATE_TIMEOUT_MS = 8000;
 
-const keyCheckTimeoutMs = (noKeyTimeoutMs) =>
-  noKeyTimeoutMs > 0 ? noKeyTimeoutMs : NO_KEY_GATE_TIMEOUT_MS;
+//
+// A child that asks its own server again after a failed answer (the Console)
+// needs longer than that; its surface names the bound with `keyCheckTimeoutMs`.
+const keyCheckBound = ({ keyCheckTimeoutMs, noKeyTimeoutMs }) => {
+  if (keyCheckTimeoutMs > 0) return keyCheckTimeoutMs;
+  return noKeyTimeoutMs > 0 ? noKeyTimeoutMs : NO_KEY_GATE_TIMEOUT_MS;
+};
+
+const WAITING = new Set([
+  EMBED_STATUS.connecting,
+  EMBED_STATUS.checking,
+  EMBED_STATUS.diagnosing,
+]);
 
 export function useEmbedSession({
   frameRef,
@@ -62,6 +77,9 @@ export function useEmbedSession({
   onBadge,
   helloTimeoutMs = HELLO_TIMEOUT_MS,
   noKeyTimeoutMs = NO_KEY_GATE_TIMEOUT_MS,
+  keyCheckTimeoutMs,
+  explainNoHello,
+  slowAfterMs,
   requireGate = false,
   requireDoc = false,
 }) {
@@ -70,6 +88,8 @@ export function useEmbedSession({
   const [status, setStatus] = useState(EMBED_STATUS.connecting);
   const [diagnosis, setDiagnosis] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  // This attempt has been waiting for longer than slowAfterMs.
+  const [slow, setSlow] = useState(false);
 
   const bridgeRef = useRef(null);
   const helloSeen = useRef(false);
@@ -104,6 +124,8 @@ export function useEmbedSession({
     navigate,
     basePath,
     noKeyTimeoutMs,
+    keyCheckTimeoutMs,
+    explainNoHello,
     requireGate,
     frameSrc,
     probePath,
@@ -142,7 +164,7 @@ export function useEmbedSession({
           checkingKey.current = false;
           step({ kind: GATE_EVENT.noVerdict });
         },
-        forKey ? keyCheckTimeoutMs(bound) : bound,
+        forKey ? keyCheckBound(latest.current) : bound,
       );
     },
     [step],
@@ -154,6 +176,9 @@ export function useEmbedSession({
   }, []);
 
   // Waits helloTimeoutMs for a hello. None: find out why, then show the cause.
+  // A surface's own `explainNoHello` is asked first: it can say that the page is
+  // still loading (the wait goes on, and it is asked again after the same
+  // time), name the cause, or leave it to the shared diagnosis.
   const waitForHello = useCallback(() => {
     cancelHelloWait();
     helloSeen.current = false;
@@ -163,14 +188,29 @@ export function useEmbedSession({
       probePath: probe,
       helloTimeoutMs: timeoutMs,
     } = latest.current;
-    const timer = setTimeout(async () => {
-      if (helloSeen.current || cancelled) return;
-      setStatus(EMBED_STATUS.diagnosing);
-      const result = await diagnoseMissingHello({ src, probePath: probe });
-      if (cancelled || helloSeen.current) return;
+    const startedAt = Date.now();
+    const over = () => cancelled || helloSeen.current;
+    const look = async () => {
+      if (over()) return;
+      const cause = await latest.current.explainNoHello?.({
+        src,
+        loaded: frameLoaded.current,
+        waitedMs: Date.now() - startedAt,
+      });
+      if (over()) return;
+      if (cause === STILL_LOADING) {
+        timer = setTimeout(look, timeoutMs);
+        return;
+      }
+      if (!cause) setStatus(EMBED_STATUS.diagnosing);
+      const result = cause
+        ? { cause }
+        : await diagnoseMissingHello({ src, probePath: probe });
+      if (over()) return;
       setDiagnosis(result);
       setStatus(EMBED_STATUS.timeout);
-    }, timeoutMs);
+    };
+    let timer = setTimeout(look, timeoutMs);
     stopHelloWait.current = () => {
       cancelled = true;
       clearTimeout(timer);
@@ -346,6 +386,15 @@ export function useEmbedSession({
     latest.current.onStatusChange?.(status, diagnosis);
   }, [status, diagnosis]);
 
+  // One wait from the frame's start to an answer, whatever step it is in.
+  const waiting = WAITING.has(status);
+  useEffect(() => {
+    setSlow(false);
+    if (!waiting || !slowAfterMs) return undefined;
+    const timer = setTimeout(() => setSlow(true), slowAfterMs);
+    return () => clearTimeout(timer);
+  }, [attempt, waiting, slowAfterMs]);
+
   // Reloads the frame and starts a fresh handshake and timer.
   const retry = useCallback(() => {
     clearNoKeyTimer();
@@ -363,5 +412,5 @@ export function useEmbedSession({
     setAttempt((n) => n + 1);
   }, [clearNoKeyTimer]);
 
-  return { status, diagnosis, attempt, retry, onFrameLoad };
+  return { status, diagnosis, attempt, slow, retry, onFrameLoad };
 }

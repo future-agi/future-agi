@@ -6,6 +6,7 @@ export { EMBED_STATUS, NO_KEY_GATE_TIMEOUT_MS } from "./use-embed-session";
 export {
   DIAGNOSIS,
   HELLO_TIMEOUT_MS,
+  STILL_LOADING,
   diagnoseMissingHello,
   diagnosisCopy,
 } from "./diagnosis";

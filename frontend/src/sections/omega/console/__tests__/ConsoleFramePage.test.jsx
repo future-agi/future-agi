@@ -12,13 +12,10 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { HelmetProvider } from "react-helmet-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  EMBED_STATUS,
-  HELLO_TIMEOUT_MS,
-  NO_KEY_GATE_TIMEOUT_MS,
-} from "src/sections/omega/embed";
+import { EMBED_STATUS, HELLO_TIMEOUT_MS } from "src/sections/omega/embed";
 
 import ConsoleFramePage from "../ConsoleFramePage";
+import { CONSOLE_KEY_CHECK_TIMEOUT_MS } from "../console-config";
 import { AssertionMintError, MINT_STATE } from "../session-assertion";
 
 const chrome = vi.hoisted(() => ({ setFrameShown: null }));
@@ -146,9 +143,15 @@ const connect = async () => {
 beforeEach(() => {
   chrome.setFrameShown = vi.fn();
   Object.assign(levels, NOT_LOADED);
+  // No Console is served at the frame's address (console-answer.js asks it).
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("Not found", { status: 404 })),
+  );
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -418,7 +421,7 @@ describe("ConsoleFramePage handshake", () => {
     await post(HELLO);
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(NO_KEY_GATE_TIMEOUT_MS - 1000);
+      await vi.advanceTimersByTimeAsync(CONSOLE_KEY_CHECK_TIMEOUT_MS - 1000);
     });
     expect(pageState()).toBe(EMBED_STATUS.checking);
     expect(screen.getByText("Opening Omega Console…")).toBeInTheDocument();
@@ -500,13 +503,14 @@ describe("ConsoleFramePage handshake", () => {
       return states;
     };
 
-    // Hellos at 0 .. 7000 ms; the clock is at 7500 ms.
-    const before = await helloFor(NO_KEY_GATE_TIMEOUT_MS - HELLO_EVERY_MS);
+    // The last hello comes one HELLO_EVERY_MS before the bound.
+    const before = await helloFor(
+      CONSOLE_KEY_CHECK_TIMEOUT_MS - HELLO_EVERY_MS,
+    );
     expect(new Set(before)).toEqual(new Set([EMBED_STATUS.checking]));
     expect(screen.getByText("Opening Omega Console…")).toBeInTheDocument();
 
-    // The bound runs from the first key: it passes at 8000 ms, however many
-    // keys came after it.
+    // The bound runs from the first key, however many keys came after it.
     await helloFor(2 * HELLO_EVERY_MS);
     expect(pageState()).toBe(EMBED_STATUS.needsKey);
     expect(
@@ -514,7 +518,7 @@ describe("ConsoleFramePage handshake", () => {
     ).toBeInTheDocument();
 
     // More hellos, each handed another key, never bring "pending" back.
-    const after = await helloFor(NO_KEY_GATE_TIMEOUT_MS);
+    const after = await helloFor(CONSOLE_KEY_CHECK_TIMEOUT_MS);
     expect(new Set(after)).toEqual(new Set([EMBED_STATUS.needsKey]));
     expect(
       screen.getByRole("button", { name: "Reconnect" }),
@@ -712,7 +716,9 @@ describe("ConsoleFramePage when nothing at /omega/console/ is the Console", () =
 
     expect(await screen.findByText("No workspace access")).toBeInTheDocument();
     expect(
-      screen.getByText(/Ask an organization owner or admin to add you to a workspace/i),
+      screen.getByText(
+        /Ask an organization owner or admin to add you to a workspace/i,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Future AGI is unavailable/i)).toBeNull();
     expect(screen.queryByTitle("Omega Console")).toBeNull();
@@ -720,6 +726,8 @@ describe("ConsoleFramePage when nothing at /omega/console/ is the Console", () =
 
     // Once granted a workspace seat, "Check again" restores the Console frame.
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(screen.getByTitle("Omega Console")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTitle("Omega Console")).toBeInTheDocument(),
+    );
   });
 });
