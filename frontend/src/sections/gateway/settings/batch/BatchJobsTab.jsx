@@ -84,9 +84,12 @@ const BATCH_SUBMIT_OFF =
   "Batch submission from the console is not available yet.";
 
 // The list below holds this browser tab's own submissions, so an empty one says
-// nothing about the batches the organization sent to /v1/batches.
-const API_JOBS_NOTE =
-  "Batches sent with the API are not listed here; open one by its ID above.";
+// nothing about the batches the organization sent to /v1/batches. Those have no
+// recorded person, and the API opens such a batch for an Owner or Admin only.
+const apiJobsNote = (isAdmin) =>
+  isAdmin
+    ? "Batches sent with the API are not listed here; open one by its ID above."
+    : "Batches sent with the API are not listed here; an Owner or Admin can open one by its ID.";
 
 const SAMPLE_REQUEST = {
   model: "gpt-5-mini",
@@ -397,10 +400,10 @@ const BatchJobsView = ({
             title="No jobs submitted in this browser tab"
             description={
               !submissionAvailable
-                ? `${BATCH_SUBMIT_OFF} ${API_JOBS_NOTE}`
+                ? `${BATCH_SUBMIT_OFF} ${apiJobsNote(canEdit)}`
                 : canEdit
-                  ? `Submit a batch job to follow it here. ${API_JOBS_NOTE}`
-                  : `An Owner or Admin can submit one. ${API_JOBS_NOTE}`
+                  ? `Submit a batch job to follow it here. ${apiJobsNote(true)}`
+                  : `An Owner or Admin can submit one. ${apiJobsNote(false)}`
             }
             actionLabel={
               canEdit && submissionAvailable ? "Submit batch job" : undefined

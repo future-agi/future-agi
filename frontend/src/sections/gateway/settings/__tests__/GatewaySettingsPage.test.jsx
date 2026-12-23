@@ -225,7 +225,7 @@ describe("Gateway settings page", () => {
         screen.getByText(
           role === "Owner"
             ? "Submit a batch job to follow it here. Batches sent with the API are not listed here; open one by its ID above."
-            : "An Owner or Admin can submit one. Batches sent with the API are not listed here; open one by its ID above.",
+            : "An Owner or Admin can submit one. Batches sent with the API are not listed here; an Owner or Admin can open one by its ID.",
         ),
       ).toBeInTheDocument();
       expect(screen.queryByText(/No batch jobs submitted yet/)).toBeNull();
