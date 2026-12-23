@@ -7518,7 +7518,9 @@ def test_power_shell_reads_the_containers_as_bash_with_and_without_its_helper(
 
     assert all(b.get("reader") == "helper" for b in results["pwsh"])
     assert all(b.get("reader") == "fallback" for b in results["pwsh-without-helper"])
-    pwsh_clean = [{k: v for k, v in b.items() if k != "reader"} for b in results["pwsh"]]
+    pwsh_clean = [
+        {k: v for k, v in b.items() if k != "reader"} for b in results["pwsh"]
+    ]
     fb_clean = [
         {k: v for k, v in b.items() if k != "reader"}
         for b in results["pwsh-without-helper"]
