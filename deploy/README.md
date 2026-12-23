@@ -1138,12 +1138,12 @@ already there, and prints the four `.env` lines that name them:
 
 They are in `.futureagi-omega` in the checkout (mode `0700`, ignored by git and
 by image builds). Keep the folder private and in your backups. The files can
-stay mode `0600` whoever owns them: on each `docker compose up` the one-shot
+stay mode `0600` whoever owns them: at each Compose `up` the one-shot
 `omega-keys-init` service copies each file into a volume of the one service
 that reads it, owned by that service's user, and only Future AGI gets the
-private key. After you change a file, run `docker compose up -d`, then
-`docker compose restart` for `omega-gateway`, `omega-ee` and `app` (Standalone)
-or `backend worker` (Distributed).
+private key. After you change a file, run the Compose `up -d` command again,
+then the Compose `restart` command for `omega-gateway`, `omega-ee` and `app`
+(Standalone) or `backend worker` (Distributed).
 
 Compose refuses to start the overlay until the first three are set:
 
@@ -1180,8 +1180,9 @@ endpoint (default `http://host.docker.internal:8787`).
 No `omega-gateway` image is published yet. With `OMEGA_GATEWAY_IMAGE` unset,
 Compose builds the gateway from this checkout's `services/omega-gateway` and
 tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
-an update). `docker compose pull` leaves an Omega image that is on this machine
-as it is; until the gateway is built once, pass it `--ignore-buildable`. Set
+an update). The Compose `pull` command leaves an Omega image that is on this
+machine as it is; until the gateway is built once, pass it
+`--ignore-buildable`. Set
 `OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if pulling that tag
 fails, standard Compose `image` + `build` behaviour builds from
 `services/omega-gateway` under that tag).
