@@ -722,6 +722,10 @@ func main() {
 	}
 	if budgetPlugin != nil {
 		h := srv.Handlers()
+		var orgLookup func(orgID string) *tenant.OrgConfig
+		if tenantStore != nil {
+			orgLookup = tenantStore.Get
+		}
 		budgetPlugin.SetAdmissionEstimator(orgAdmissionEstimator(
 			func(providerID, model, endpointID string) (models.PriceCard, bool) {
 				return h.Deps().Prices(providerID, model, endpointID)
@@ -737,6 +741,7 @@ func main() {
 				_, out, _ := db.GetLimits(model)
 				return out
 			},
+			orgLookup,
 			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens))
 	}
 	costPlugin.SetPriceTables(srv.PriceTableName)
