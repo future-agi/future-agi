@@ -44,17 +44,26 @@ match the new ones.
 - The check applies only when a change turns a setting on. A setting that is
   already on can be kept, changed and turned off. The full config save refused
   that.
-- A setting counts as on when the gateway applies it: `enabled` is true. Saved
+- Without the plan or licence, a setting that was turned off cannot be turned
+  on again. A full config save that leaves the section out turns it off too,
+  and a rollback to a version that has it on is refused.
+- Data masking and audit export count as on when `enabled` is true. Saved
   patterns or sinks in a section that is off do not count.
+- Protect counts as on when the gateway would run a Future AGI check, under
+  any name, for the organization or in a key policy. The full config save
+  looked only at two names and at one place of the provider, so it now refuses
+  checks that it accepted before.
 - The console shows one message that says which plan or licence is needed. It
   showed two, and one was only "Failed to save config".
 
 Proof: `agentcc/tests/test_config_licence.py`,
 `frontend/src/sections/gateway/upgradeRequired.test.jsx`.
 
-**Who notices:** an install without the licence that tries to turn one of
-these settings on in the console. **What to do:** get a plan or a licence that
-includes the feature, or leave the setting off.
+**Who notices:** an organization without the plan or licence that turns one of
+these settings on, in the console or through the API: `update-config`,
+`toggle-guardrail`, `update-guardrail`, `activate`, and the full config save
+for a Future AGI check under a name of its own. **What to do:** get a plan or a
+licence that includes the feature, or leave the setting off.
 
 ### Batches and the tool catalogue: answers that match what happened
 

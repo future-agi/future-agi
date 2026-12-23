@@ -4,6 +4,7 @@ import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { authInitScript } from '../../lib/auth';
+import { LICENSED_EMAIL_PREFIX } from '../../lib/licensed-customer';
 import { provisionActor } from '../../lib/provisioning';
 
 // GuardrailManagementSection.jsx TAB_SLUGS and its Configuration tab's Save and activate.
@@ -65,9 +66,11 @@ test('GW-E2E-004: an organization explicitly opts into continuing after a guardr
   test.setTimeout(720_000);
   // The blocking check, provider, key and request logs below belong to an
   // organization of this test's own, so later specs on the worker's shared
-  // actor never see them.
+  // actor never see them. It is a licensed customer, since a Future AGI check
+  // needs the Protect licence.
   const accounts = await request.newContext({ baseURL: E2E.apiUrl });
-  const actor = await provisionActor(accounts, `gw-optin-${testInfo.workerIndex}`);
+  const actor = await provisionActor(accounts, `licensed-gw-optin-${testInfo.workerIndex}`);
+  expect(actor.email.startsWith(LICENSED_EMAIL_PREFIX)).toBe(true);
   const context = await browser.newContext({ baseURL: E2E.appUrl });
   await context.addInitScript(authInitScript, {
     access: actor.tokens.access,

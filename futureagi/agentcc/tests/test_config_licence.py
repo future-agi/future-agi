@@ -9,6 +9,8 @@ import pytest
 
 from accounts.models.user import OrgApiKey
 from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
+from agentcc.services.config_licence import require_licence_to_turn_on
+from agentcc.services.config_push import OrgConfigRejected
 from tfc import ee_gating
 from tfc.capabilities import service
 from tfc.capabilities import testing as capability_testing
@@ -157,10 +159,12 @@ def _post(client, url, body):
     return client.post(url, body, format="json")
 
 
-def _assert_refused(response, feature):
+def _assert_refused(response, feature, code="LICENSE_FEATURE_MISSING"):
     assert response.status_code == 402, response.content
     body = response.json()
     assert body["upgrade_required"] is True
+    # The console picks its words by this code.
+    assert body["code"] == code
     assert body["error"]["detail"]["feature"] == feature
 
 
@@ -220,7 +224,7 @@ def test_both_routes_give_the_same_answer(
         _post(auth_client, url, {section: on}) for url in (FULL_SAVE, CONSOLE_SAVE)
     )
 
-    _assert_refused(full, feature)
+    _assert_refused(full, feature, code="EE_CODE_UNAVAILABLE")
     assert full.json()["message"] == f"{name} is not available."
     assert (console.status_code, console.json()) == (full.status_code, full.json())
 
@@ -335,12 +339,43 @@ def test_each_stored_shape_of_a_protect_check_needs_the_licence(
 def test_other_guardrails_need_no_licence(auth_client, organization, licence, url):
     checks = {
         "pii-detection": {"enabled": True, "action": "block", "config": {}},
+        "input-validation": {**CHECK, "config": {"provider": "futureagi"}},
         "futureagi-eval": {**CHECK, "enabled": False},
     }
 
     response = _post(auth_client, url, {"guardrails": {"checks": checks}})
 
     assert response.status_code == 200, response.content
+
+
+def test_guardrails_that_cannot_be_read_are_refused(organization, licence):
+    """A key policy table replaces the inline policies of a push, so the
+    section can hold inline ones that the validation of the push never reads."""
+    config = AgentccOrgConfig(
+        organization=organization, guardrails={**_protect(), "key_policies": "x"}
+    )
+
+    with pytest.raises(OrgConfigRejected, match="guardrails section cannot be read"):
+        require_licence_to_turn_on(None, config)
+
+
+@each_feature
+@pytest.mark.parametrize("sent", [{}, None], ids=["left out", "null"])
+def test_a_full_save_without_a_section_turns_it_off(
+    auth_client, organization, licence, section, feature, name, on, changed, off, sent
+):
+    _store(organization, **{section: on})
+    body = {"cost_tracking": {"enabled": True}}
+    if sent is None:
+        body[section] = None
+
+    response = _post(auth_client, FULL_SAVE, body)
+
+    if response.status_code == 200:
+        assert getattr(_active(organization), section) != on
+    else:
+        assert response.status_code == 400, response.content
+        assert _active(organization).version == 1
 
 
 @pytest.mark.parametrize(
