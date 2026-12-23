@@ -7137,7 +7137,11 @@ function WidgetEditorBody() {
           >
             {/* Tabs */}
             <Box sx={{ px: 2 }}>
-              <Tabs value={rightTab} onChange={(_, v) => setRightTab(v)}>
+              <Tabs
+                value={rightTab}
+                onChange={(_, v) => setRightTab(v)}
+                sx={{ boxShadow: "none" }}
+              >
                 <Tab label="Query" />
                 <Tab label="Chart" />
               </Tabs>
