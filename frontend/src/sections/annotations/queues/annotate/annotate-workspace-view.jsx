@@ -1026,6 +1026,7 @@ export default function AnnotateWorkspaceView() {
         { queueId, itemId: currentItemId, annotations, notes, itemNotes },
         {
           onSuccess: () => {
+            isDirtyRef.current = false;
             completeItem(
               {
                 queueId,

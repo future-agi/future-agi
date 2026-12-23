@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
   user: { id: "user-1" },
   params: new URLSearchParams("itemId=item-1&mode=annotate"),
   listen: vi.fn(() => () => {}),
+  submitMutate: vi.fn(),
+  completeMutate: vi.fn(),
 }));
 vi.mock("react-router-dom", async (original) => ({
   ...(await original()),
@@ -51,14 +53,25 @@ vi.mock("src/api/annotation-queues/annotation-queues", async (original) => ({
         }
       : query;
   },
-  useSubmitAnnotations: () => ({}),
-  useCompleteItem: () => ({}),
+  useSubmitAnnotations: () => ({ mutate: state.submitMutate }),
+  useCompleteItem: () => ({ mutate: state.completeMutate }),
   useSkipItem: () => ({}),
   useReviewItem: () => ({}),
   useAssignQueueItems: () => ({}),
 }));
 vi.mock("../annotate/annotate-header", () => ({ default: () => null }));
-vi.mock("../annotate/annotate-footer", () => ({ default: () => null }));
+vi.mock("../annotate/annotate-footer", () => ({
+  default: ({ onPrev, onNext }) => (
+    <div>
+      <button type="button" onClick={onPrev}>
+        Prev
+      </button>
+      <button type="button" onClick={onNext}>
+        Next
+      </button>
+    </div>
+  ),
+}));
 vi.mock("../annotate/content-panel", () => ({ default: () => null }));
 vi.mock("../annotate/discussion-panel", () => ({
   CollaborationDrawer: () => null,
@@ -112,6 +125,8 @@ const detail = {
 beforeEach(() => {
   state.fetch.mockReset();
   state.initialError = null;
+  state.submitMutate.mockReset();
+  state.completeMutate.mockReset();
 });
 
 function mount(initialData = detail) {
@@ -183,5 +198,70 @@ describe("annotation workspace refetch recovery", () => {
       screen.queryByRole("button", { name: "Try Again" }),
     ).not.toBeInTheDocument();
     client.clear();
+  });
+
+  it("keeps the unsaved-changes prompt and drafts after a failed submit", async () => {
+    state.fetch.mockResolvedValue(detail);
+    state.submitMutate.mockImplementation((_vars, { onError }) => {
+      onError?.(new Error("Annotations can only be submitted when the queue is active."));
+    });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      const client = mount();
+      await waitFor(() => expect(state.fetch).toHaveBeenCalled());
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+
+      fireEvent.change(screen.getByLabelText("Score"), {
+        target: { value: "draft score" },
+      });
+      fireEvent.change(screen.getByLabelText("Label notes"), {
+        target: { value: "draft label note" },
+      });
+      fireEvent.change(
+        screen.getByPlaceholderText("Add notes for this item..."),
+        { target: { value: "draft item note" } },
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /Submit & Next/i }));
+      expect(state.submitMutate).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      expect(confirmSpy).toHaveBeenCalledWith(
+        "You have unsaved changes. Load another item?",
+      );
+      expectDrafts();
+      client.clear();
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  it("clears the unsaved-changes prompt once submit succeeds even if complete fails", async () => {
+    state.fetch.mockResolvedValue(detail);
+    state.submitMutate.mockImplementation((_vars, { onSuccess }) => {
+      onSuccess?.();
+    });
+    state.completeMutate.mockImplementation((_vars, { onError }) => {
+      onError?.(new Error("complete failed"));
+    });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      const client = mount();
+      await waitFor(() => expect(state.fetch).toHaveBeenCalled());
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+
+      fireEvent.change(screen.getByLabelText("Score"), {
+        target: { value: "draft score" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Submit & Next/i }));
+      expect(state.submitMutate).toHaveBeenCalledTimes(1);
+      expect(state.completeMutate).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      expect(confirmSpy).not.toHaveBeenCalled();
+      client.clear();
+    } finally {
+      confirmSpy.mockRestore();
+    }
   });
 });
