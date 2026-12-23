@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -1736,6 +1737,7 @@ type OTelConfig struct {
 type PrometheusConfig struct {
 	Enabled bool   `yaml:"enabled" json:"enabled"`
 	Path    string `yaml:"path" json:"path"` // default: "/-/metrics"
+	Token   string `yaml:"token" json:"-"`   // optional bearer for this endpoint only
 }
 
 // AlertingConfig controls threshold-based alerting.
@@ -2523,6 +2525,10 @@ func loadFromEnv(cfg *Config) {
 	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN_PREVIOUS"); ok {
 		cfg.Admin.PreviousToken = v
 	}
+	if v, ok := os.LookupEnv("AGENTCC_METRICS_TOKEN"); ok {
+		cfg.Prometheus.Token = v
+	}
+	cfg.Prometheus.Token = strings.TrimSpace(cfg.Prometheus.Token)
 	if v, ok := os.LookupEnv("AGENTCC_TRIGGER_ADMIN_TOKEN_SHA256"); ok {
 		cfg.Admin.TriggerAdminTokenSHA256 = v
 	}
@@ -2861,6 +2867,15 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateAdminTokens(); err != nil {
 		return err
+	}
+	// A scraper given a reused credential would inherit its other privileges.
+	if token := c.Prometheus.Token; token != "" {
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+		if token == c.Admin.Token || token == c.Admin.PreviousToken || token == c.ControlPlane.AdminToken ||
+			digest == c.Admin.TriggerAdminTokenSHA256 || digest == c.Admin.TriggerAdminTokenSHA256Next ||
+			authKeyConfigured(c.Auth.Keys, token) {
+			return fmt.Errorf("prometheus.token (AGENTCC_METRICS_TOKEN) must be distinct from admin tokens and API keys")
+		}
 	}
 	if err := c.validateInternalAPIKey(); err != nil {
 		return err

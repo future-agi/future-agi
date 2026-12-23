@@ -597,6 +597,10 @@ envFrom:
 {{- if $g.controlPlaneSync -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_CONTROL_PLANE_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
 {{- end -}}
+{{- $metrics := $g.metricsToken | default dict -}}
+{{- if $metrics.existingSecret -}}
+{{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_METRICS_TOKEN" "secret" ($metrics.existingSecret | quote) "key" ($metrics.key | default "AGENTCC_METRICS_TOKEN" | quote)) -}}
+{{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
 {{- $mcpSecretOptional := ne (toString $v.secrets.existingSecret) "" -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_MCP_DJANGO_SECRET" "secret" $appSecret "key" "AGENTCC_MCP_DJANGO_SECRET" "optional" $mcpSecretOptional) -}}

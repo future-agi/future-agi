@@ -120,6 +120,11 @@ refused=(
   "collector volume with an unknown access mode|fiCollector.persistence.accessMode must be ReadWriteOnce or ReadWriteMany|--set fiCollector.persistence.enabled=true --set fiCollector.persistence.accessMode=ReadOnlyMany"
   "gateway admin token in ConfigMap|agentccGateway.config.admin.token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.token=t"
   "gateway previous admin token in ConfigMap|agentccGateway.config.admin.previous_token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.previous_token=t"
+  "gateway metrics token in ConfigMap|agentccGateway.config.prometheus.token must not be set in the ConfigMap|--set-string agentccGateway.config.prometheus.token=fixture"
+  "gateway plain metrics token|agentccGateway.metricsToken.existingSecret|--set-string agentccGateway.extraEnv.AGENTCC_METRICS_TOKEN=fixture"
+  "shared plain metrics token|agentccGateway.metricsToken.existingSecret|--set-string config.extraEnv.AGENTCC_METRICS_TOKEN=fixture"
+  "webhook plain metrics token|agentccGateway.metricsToken.existingSecret|--set backend.logsWebhook.enabled=true --set-string backend.logsWebhook.extraEnv.AGENTCC_METRICS_TOKEN=fixture"
+  "shared metrics token|agentccGateway.metricsToken.existingSecret|--set-string secrets.extra.AGENTCC_METRICS_TOKEN=fixture"
   "gateway control-plane token in ConfigMap|agentccGateway.config.control_plane.token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.token=t"
   "gateway control-plane admin token in ConfigMap|agentccGateway.config.control_plane.admin_token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.admin_token=t"
   "gateway webhook secret in ConfigMap|agentccGateway.config.control_plane.webhook_secret must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.webhook_secret=t"
@@ -359,6 +364,9 @@ from pathlib import Path
 import yaml
 
 key = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
+metrics = "AGENTCC_METRICS_TOKEN"
+metrics_ref = {"name": "gateway-scraper", "key": "scrape-token"}
+metrics_env = {"name": metrics, "valueFrom": {"secretKeyRef": metrics_ref}}
 empty = {"name": key, "value": ""}
 other = {"secretRef": {"name": "other-env"}}
 receivers = {
@@ -395,6 +403,11 @@ for render in ("bundled", "overrides", "gitops", "managed-envfrom", "existing-en
         for group in ("containers", "initContainers"):
             for container in pod.get(group, []):
                 identity = (kind, name, group, container["name"])
+                gateway = identity in receivers and container["name"] == "agentcc-gateway"
+                entries = [e for e in container.get("env", []) if e["name"] == metrics]
+                assert entries == ([metrics_env] if gateway and render == "overrides" else []), (
+                    render, identity, metrics
+                )
                 entries = [e for e in container.get("env", []) if e["name"] == key]
                 sources = container.get("envFrom", [])
                 if identity not in receivers:

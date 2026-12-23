@@ -1451,9 +1451,13 @@ writes fail, which `/metrics` counts.
 - **Metrics.** The chart has no ServiceMonitor yet. fi-collector serves
   Prometheus metrics at `/metrics` on port 9464 when authenticated with
   `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>` (`401` when unset or
-  mismatched). The LLM gateway serves Prometheus metrics at `/-/metrics`
-  (with the admin token) when `agentccGateway.config.prometheus.enabled` is
-  true. Watch the datastores and Temporal with their own exporters.
+  mismatched). Set `agentccGateway.config.prometheus.enabled: true` to scrape
+  the self-hosted gateway at `/-/metrics` or the configured `prometheus.path`.
+  For a scraper without admin access, set `agentccGateway.metricsToken.existingSecret`
+  to the name of a Secret containing a distinct token under `AGENTCC_METRICS_TOKEN`
+  (override the key with `agentccGateway.metricsToken.key`). Send the token
+  as a bearer credential. Restart the gateway pods after rotating the Secret.
+  The admin token still works. Watch the datastores and Temporal with their own exporters.
 - **The platform's own traces.** `config.otel` exports them over
   OpenTelemetry; set the `OTEL_*` variables in `config.extraEnv`.
 - **Errors.** Set `SENTRY_DSN` in `secrets.extra`.
@@ -2047,6 +2051,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.preStopSleepSeconds` | `10` | Seconds each gateway pod waits before it stops (preStop, the kubelet's sleep action: Kubernetes 1.30 or newer, skipped on older clusters), so Services stop sending it requests first. 0: none. |
 | `agentccGateway.terminationGracePeriodSeconds` | `45` | Seconds a stopping gateway gets. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for in-flight streams) + 5 s (the gateway then sends its buffered request logs): 10 + 30 + 5 = 45. With `config.otel.exporter: otlp`, add up to 15 s for the exporter's last flush. |
 | `agentccGateway.existingConfigMap` | `""` | Existing ConfigMap with the gateway configuration under the key `config.yaml`. Empty: rendered from `config`. |
+| `agentccGateway.metricsToken.existingSecret` | `""` | Optional existing Secret for a metrics-only bearer token [AGENTCC_METRICS_TOKEN]. Only the gateway reads it. Enable scraping separately with `agentccGateway.config.prometheus.enabled`. |
+| `agentccGateway.metricsToken.key` | `"AGENTCC_METRICS_TOKEN"` | Key of the metrics token in `existingSecret`. |
 | `agentccGateway.tls.enabled` | `false` | Serve native HTTPS on the gateway [AGENTCC_TLS_ENABLED]. Requires existingSecret. |
 | `agentccGateway.tls.existingSecret` | `""` | Existing kubernetes.io/tls Secret with the full certificate chain and private key; updated in place for hot reload. |
 | `agentccGateway.tls.certKey` | `"tls.crt"` | Certificate-chain key in the Secret [AGENTCC_TLS_CERT_FILE]. |

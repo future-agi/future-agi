@@ -211,13 +211,23 @@ schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 put a token in the pod spec as a plain value. Names are compared trimmed, as
 the rendered env name is (YAML drops a plain scalar's outer spaces). */ -}}
 {{- $appSecretName := include "futureagi.appSecretName" . -}}
-{{- range $source := concat (list $v.config $v.backend $v.worker $gw $v.frontend $v.fiCollector $v.serving $v.codeExecutor) ($v.worker.queues | default list) -}}
+{{- $envSources := concat (list $v.config $v.backend $v.worker $gw $v.frontend $v.fiCollector $v.serving $v.codeExecutor) ($v.worker.queues | default list) -}}
+{{- range $source := $envSources -}}
 {{- range $name, $value := $source.extraEnv | default dict -}}
 {{- $key := trim (toString $name) -}}
 {{- if has $key (list "AGENTCC_ADMIN_TOKEN" "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}
 {{- $errors = append $errors (printf "put %s in the app Secret %s, not in extraEnv" $key $appSecretName) -}}
 {{- else if eq $key "AGENTCC_CONTROL_PLANE_TOKEN" -}}
 {{- $errors = append $errors (printf "remove AGENTCC_CONTROL_PLANE_TOKEN from extraEnv: with agentccGateway.controlPlaneSync the gateway reads it from AGENTCC_ADMIN_TOKEN in the app Secret %s, and otherwise it belongs in a Secret listed in agentccGateway.extraEnvFrom" $appSecretName) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* secrets.extra goes to the Python pods, never to the gateway. */ -}}
+{{- $otherSources := list $v.backend.logsWebhook ($v.omega | default dict).gateway (dict "extraEnv" $v.secrets.extra) -}}
+{{- range $source := concat $envSources $otherSources | compact -}}
+{{- range $name := keys ($source.extraEnv | default dict) -}}
+{{- if eq (include "futureagi.providerCredentials.name" $name) "AGENTCC_METRICS_TOKEN" -}}
+{{- $errors = append $errors "remove AGENTCC_METRICS_TOKEN from extraEnv or secrets.extra and set agentccGateway.metricsToken.existingSecret so only the gateway receives it" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -408,7 +418,7 @@ address. */ -}}
 {{- end -}}
 {{- end -}}
 {{- $gwCfg := $v.agentccGateway.config | default dict -}}
-{{- range $spec := list (dict "section" "admin" "key" "token") (dict "section" "admin" "key" "previous_token") (dict "section" "control_plane" "key" "token") (dict "section" "control_plane" "key" "admin_token") (dict "section" "control_plane" "key" "webhook_secret") -}}
+{{- range $spec := list (dict "section" "admin" "key" "token") (dict "section" "admin" "key" "previous_token") (dict "section" "prometheus" "key" "token") (dict "section" "control_plane" "key" "token") (dict "section" "control_plane" "key" "admin_token") (dict "section" "control_plane" "key" "webhook_secret") -}}
 {{- $sec := get $gwCfg $spec.section -}}
 {{- if kindIs "map" $sec -}}
 {{- if hasKey $sec $spec.key -}}

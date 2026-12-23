@@ -1062,9 +1062,10 @@ guardrails:
 # endpoint through the header. Body fields are whatever the payload carried —
 # scalars only, redacted, and only on endpoints whose body the gateway parses.
 
-# Prometheus metrics endpoint, served at path (default /-/metrics) and read
-# with the admin token (Authorization: Bearer <admin.token>). Pick a path
-# outside /v1: with auth on, everything under /v1 also needs an API key.
+# Prometheus accepts the admin token or an optional metrics-only bearer.
+# Set AGENTCC_METRICS_TOKEN from a secret to give the scraper its own token.
+# It overrides prometheus.token, and an empty value disables this credential.
+# Keep the path outside /v1, where API key checks also apply.
 # prometheus:
 #   enabled: true
 #   path: "/-/metrics"

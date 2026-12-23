@@ -2880,6 +2880,20 @@
           "type": "string",
           "description": "Existing ConfigMap with the gateway configuration under the key `config.yaml`. Empty: rendered from `config`."
         },
+        "metricsToken": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "Optional existing Secret for a metrics-only bearer token [AGENTCC_METRICS_TOKEN]. Only the gateway reads it. Enable scraping separately with `agentccGateway.config.prometheus.enabled`."
+            },
+            "key": {
+              "type": "string",
+              "description": "Key of the metrics token in `existingSecret`."
+            }
+          }
+        },
         "tls": {
           "type": "object",
           "additionalProperties": false,
