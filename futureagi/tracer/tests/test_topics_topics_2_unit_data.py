@@ -211,6 +211,15 @@ def test_metrics_of_a_session(reader):
     )
 
 
+def test_a_units_times_carry_their_zone(reader):
+    """The spans' reader gives UTC times without a zone."""
+    start = T0.replace(tzinfo=None)
+    reader([span("t1", "s1", start_time=start, end_time=start)])
+    metrics = unit_data.metrics_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
+    assert metrics["started_at"] == T0.isoformat()
+    assert metrics["last_seen_at"] == T0.isoformat()
+
+
 def test_metrics_of_a_trace_count_one_turn(reader):
     reader([span("tr1", "s1")])
     assert (

@@ -440,7 +440,11 @@ def attrs_for_units(
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if isinstance(value, datetime) else None
+    """An ISO time with its zone: ClickHouse gives UTC times without one, and
+    the drain compares these with the clock."""
+    if not isinstance(value, datetime):
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
 
 
 def unit_metrics(spans: list, unit: str) -> dict:
