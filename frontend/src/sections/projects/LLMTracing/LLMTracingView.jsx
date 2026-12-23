@@ -1,6 +1,7 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
 import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
 import { useTabStore } from "./tabStore";
+import { toggleAgentNodeTypeFilter } from "./GraphSection/agentNodeFilter";
 import { savedViewStorageKeys } from "./savedViewStorage";
 import {
   Alert,
@@ -1844,31 +1845,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const handleAgentNodeClick = useCallback(
     (nodeData) => {
       if (!nodeData?.type) return;
-      const isSame = extraFilters.some(
-        (f) =>
-          f.column_id === "node_type" &&
-          (Array.isArray(f.filter_config?.filter_value)
-            ? f.filter_config.filter_value.includes(nodeData.type)
-            : f.filter_config?.filter_value === nodeData.type),
-      );
-      const others = extraFilters.filter((f) => f.column_id !== "node_type");
-      setExtraFilters(
-        isSame
-          ? others
-          : [
-              ...others,
-              {
-                column_id: "node_type",
-                filter_config: {
-                  filter_type: "text",
-                  filter_op: "in",
-                  filter_value: [nodeData.type],
-                },
-              },
-            ],
+      setExtraFilters((prev) => toggleAgentNodeTypeFilter(prev, nodeData));
+    },
+    [setExtraFilters],
+  );
+
+  const handleCompareAgentNodeClick = useCallback(
+    (nodeData) => {
+      if (!nodeData?.type) return;
+      setCompareExtraFilters((prev) =>
+        toggleAgentNodeTypeFilter(prev, nodeData),
       );
     },
-    [extraFilters, setExtraFilters],
+    [setCompareExtraFilters],
   );
 
   const handleSimulatorConfigLoaded = useCallback(
@@ -4815,7 +4804,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   <CompareAgentGraph
                     projectId={compareAgentGraphProjectId}
                     filters={compareAgentGraphFilters}
-                    onNodeClick={handleAgentNodeClick}
+                    onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
               )}
@@ -4895,7 +4884,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     data={compareAgentPathData}
                     isLoading={isCompareAgentPathLoading}
                     isError={isCompareAgentPathError}
-                    onNodeClick={handleAgentNodeClick}
+                    onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
               )}
