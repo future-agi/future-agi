@@ -502,13 +502,17 @@ class GraphBuilder:
                         child_boundary_ports[(cp.routing_key, "output")] = cp
 
             # Create input ports
-            # Use key="custom" for DYNAMIC-mode templates; display_name
-            # carries the logical name and is used as routing_key.
+            # A STRICT-mode input template only allows keys its template defines,
+            # so use the logical key there; DYNAMIC inputs use key="custom" with
+            # display_name carrying the logical routing_key.
+            strict_inputs = (
+                template is not None and template.input_mode == PortMode.STRICT
+            )
             for key in node_spec.input_keys:
                 ref_port = child_boundary_ports.get((key, "input"))
                 port = Port(
                     node=node,
-                    key="custom",
+                    key=key if strict_inputs else "custom",
                     display_name=key,
                     direction=PortDirection.INPUT,
                     data_schema={},
