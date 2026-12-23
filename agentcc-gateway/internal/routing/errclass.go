@@ -197,7 +197,7 @@ func MatchesFailoverStatus(codes []int, err error) bool {
 	// An outage of the gateway's own account keeps the 503 it was given.
 	gatewayAnswer := apiErr.ProviderStatus == 0 && models.IsGatewayCode(apiErr.Code)
 	if up >= http.StatusBadRequest && up < http.StatusInternalServerError && !gatewayAnswer {
-		return slices.Contains(codes, up) && !(up == http.StatusForbidden && isContentModerationBlock(apiErr))
+		return slices.Contains(codes, up) && !(up == http.StatusForbidden && IsContentModerationBlock(apiErr))
 	}
 	if up == 0 {
 		switch apiErr.Status {
@@ -499,7 +499,9 @@ func isInvalidModelError(e *models.APIError) bool {
 	return false
 }
 
-func isContentModerationBlock(e *models.APIError) bool {
+// IsContentModerationBlock reports whether e says that content moderation
+// flagged the input: by its code or message, or by the provider's own mark.
+func IsContentModerationBlock(e *models.APIError) bool {
 	if e == nil {
 		return false
 	}
@@ -556,10 +558,8 @@ func ShouldAutoFallback(err error) bool {
 		return false
 	case models.ErrClassRateLimited, models.ErrClassUpstream5xx, models.ErrClassTimeout, models.ErrClassNetwork, models.ErrClassCircuitOpen:
 		return true
-	case models.ErrClassAuth, models.ErrClassInsufficientCredits:
-		return origin == models.OriginUpstream
-	case models.ErrClassPolicy:
-		return origin == models.OriginUpstream && !isContentModerationBlock(apiErr)
+	case models.ErrClassAuth, models.ErrClassInsufficientCredits, models.ErrClassPolicy:
+		return origin == models.OriginUpstream && !IsContentModerationBlock(apiErr)
 	}
 	if !hasAPI {
 		return false

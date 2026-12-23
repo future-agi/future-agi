@@ -97,9 +97,10 @@ target's model to one of the key's groups.
   codes no longer matches such a 4xx.
 - The gateway's own 401, 402, 403 and 404, and a provider's 403 for content
   moderation, never move a request, even when the list names the code. The
-  moderation mark in OpenRouter's `error.metadata` counts as one. A
-  request that sent `models` still moves past a model that no provider serves,
-  or that the key or the organization's rules do not allow.
+  moderation mark in OpenRouter's `error.metadata` counts as one when the
+  provider's API format is `openai`. A request that sent `models` still moves
+  past a model that no provider serves, or that the key or the organization's
+  rules do not allow.
 - `models`, `fallbacks` and the fallback `on_status_codes` of
   `x-agentcc-config` follow the same rule. Retry and circuit-breaker lists do
   not change.

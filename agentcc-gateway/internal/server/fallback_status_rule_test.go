@@ -250,3 +250,46 @@ func TestOwnModelsAreHeldToTheCallersStatusList(t *testing.T) {
 		})
 	}
 }
+
+// An output guardrail replaces the provider's refusal on Responses with the
+// gateway's own words. Failover still tells flagged input from a refused key.
+func TestInspectedResponsesKeepFlaggedInputAtItsProvider(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		calls      int32
+	}{
+		{"flagged input", `{"error":{"code":403,"message":"Your input was refused","metadata":{"reasons":["violence"],"flagged_input":"hi"}}}`, 1},
+		{"moderation code", `{"error":{"code":"moderation_blocked","message":"refused"}}`, 1},
+		{"refused key", `{"error":{"code":403,"message":"Key limit exceeded"}}`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Both providers refuse alike, so the calls show if the request moved.
+			var calls atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method != http.MethodPost {
+					_, _ = io.WriteString(w, `{"data":[]}`)
+					return
+				}
+				calls.Add(1)
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer up.Close()
+			policy := runtimePolicy("runtime-post", "enforce", "block", true, nil)
+			srv, _ := runtimePolicyServer(t, up.URL, routeR2Org(policy), nil, func(cfg *config.Config) {
+				cfg.Providers["spare"] = cfg.Providers["openai"]
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"gpt-5.5": {{Provider: "openai"}, {Provider: "spare"}}}
+				cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2}
+			})
+			defer srv.asyncWorker.Stop()
+			w := runtimePolicySend(srv, guardedRoute{"responses", "/v1/responses", `{"model":"gpt-5.5","stream":%v,"input":%q}`}, false, "a")
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), models.UpstreamRejectionMessage(http.StatusForbidden)) {
+				t.Errorf("answer %d %s, want the gateway's own words for a provider's 403", w.Code, w.Body.String())
+			}
+			if got := calls.Load(); got != tc.calls {
+				t.Errorf("%d provider calls, want %d", got, tc.calls)
+			}
+		})
+	}
+}
