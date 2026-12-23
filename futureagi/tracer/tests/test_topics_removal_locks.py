@@ -12,6 +12,7 @@ second one waiting (``blocked_query``), rather than a sleep.
 
 from __future__ import annotations
 
+import concurrent.futures
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -54,6 +55,11 @@ from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
 from tracer.tests.test_source_deletion_fence import blocked_query, worker
+from tracer.tests.test_span_dual_write import (
+    SINGLE_SPAN_INGEST,
+    _InlinePool,
+    _otel_span,
+)
 from tracer.views import trace_session
 from tracer.views.project_version import _soft_delete_project_version_tree
 from tracer.views.topics import enable as enable_views
@@ -304,6 +310,51 @@ def test_a_public_delete_holds_no_trace_while_it_waits_for_the_project(
             assert _table(Project) in blocked_query(pid)
             assert Trace.objects.filter(pk=trace.pk).update(name="Read again") == 1
         assert answer.result(timeout=10) == ([str(trace.pk)], [])
+
+
+@pytest.mark.parametrize("count", [1, 2], ids=["one-span", "batch"])
+def test_a_first_session_being_stored_holds_no_trace_while_it_waits_for_the_project(
+    auth_client, observe_project, monkeypatch, count
+):
+    """A span whose id redaction changed is stored in one transaction with the
+    rest of its request, and a project's first session writes the project's
+    session settings in it: not after a trace a removal is waiting for."""
+    from tracer.views import observation_span as ingest
+
+    monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "false")
+    monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _InlinePool)
+    prepare = ingest.prepare_otel_span
+    monkeypatch.setattr(
+        ingest,
+        "prepare_otel_span",
+        lambda *args, **options: {**prepare(*args, **options), "changed_pk": True},
+    )
+    Project.objects.filter(pk=observe_project.pk).update(session_config=[])
+    traces = [Trace.objects.create(project=observe_project) for _ in range(count)]
+    spans = [
+        _otel_span(
+            observe_project,
+            trace_id=trace.pk.hex,
+            span_id=uuid.uuid4().hex,
+            session_name="first" if trace == traces[-1] else None,
+        )
+        for trace in traces
+    ]
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            stored, pid = second(
+                pool,
+                lambda: auth_client.post(SINGLE_SPAN_INGEST, spans, format="json"),
+            )
+            assert _table(Project) in blocked_query(pid)
+            of_request = Trace.objects.filter(project=observe_project)
+            assert of_request.update(name="Read again") == count
+        response = stored.result(timeout=10)
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert ObservationSpan.objects.filter(trace__in=traces).count() == count
+    observe_project.refresh_from_db()
+    assert observe_project.session_config
 
 
 def _rename(client, project, row):
