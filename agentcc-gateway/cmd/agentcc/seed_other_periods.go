@@ -75,7 +75,6 @@ func (s *spendSeeder) look() (tried []<-chan struct{}, over bool) {
 	}
 	s.ended = true
 	s.budgetPlugin.MarkSpendSeeded()
-	s.letLogsGo()
 	return tried, true
 }
 
@@ -118,7 +117,6 @@ func (s *spendSeeder) periodSeeded(period string, summary *tenant.SpendSummary, 
 		org.spend[period], org.until = summary, time.Now().Add(lateOrgConfigWindow)
 	}
 	s.budgetPlugin.SpendSeedRead("", period)
-	s.letLogsGoSoon()
 }
 
 // orgNotSeededWarning is logged once for each org in the spend summary that the

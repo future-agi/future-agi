@@ -435,32 +435,64 @@ func (s *Store) Waiting(ctx context.Context) ([]string, error) {
 			return err
 		}
 		done, err := rdb.SMembersMap(ctx, s.dKey()).Result()
-		if err != nil {
-			return err
-		}
-		for _, z := range spooled {
-			if _, delivered := done[z.Member.(string)]; !delivered {
-				out = append(out, waitingName(z))
-			}
-		}
-		return nil
+		out = undelivered(spooled, done)
+		return err
 	})
 	return out, err
 }
 
-func waitingName(z redis.Z) string {
-	return z.Member.(string) + "@" + strconv.FormatInt(int64(z.Score), 10)
+// undelivered names the spooled batches that are not marked as delivered.
+func undelivered(spooled []redis.Z, done map[string]struct{}) []string {
+	var names []string
+	for _, z := range spooled {
+		if _, delivered := done[z.Member.(string)]; !delivered {
+			names = append(names, z.Member.(string)+"@"+strconv.FormatInt(int64(z.Score), 10))
+		}
+	}
+	return names
 }
 
-// Evicted returns the batches that were dropped undelivered in the last hour
-// with their spend kept as tombstones, as Waiting named them.
-func (s *Store) Evicted(ctx context.Context) ([]string, error) {
-	var ids []string
-	err := s.do(ctx, func(rdb redis.UniversalClient) (err error) {
-		ids, err = rdb.ZRange(ctx, s.tombPrefix()+"ids", 0, -1).Result()
+// Snapshot reads the spool's spend.
+func (s *Store) Snapshot(ctx context.Context, last *Raw, keys ...[]byte) (*Raw, error) {
+	return snapshot(ctx, last, s.look, func(ctx context.Context, names []string) (map[string][]SpendLine, error) {
+		ids, name := make([]string, len(names)), map[string]string{}
+		for i, n := range names {
+			ids[i], _, _ = strings.Cut(n, "@")
+			name[ids[i]] = n
+		}
+		var batches []Stored
+		err := s.do(ctx, func(rdb redis.UniversalClient) (err error) {
+			batches, err = s.read(ctx, rdb, ids)
+			return err
+		})
+		lines := map[string][]SpendLine{}
+		for _, st := range batches {
+			lines[name[st.ID]] = countedSpend(st.Batch, keys)
+		}
+		return lines, err
+	})
+}
+
+// look reads, at one moment, which batches wait, which were dropped undelivered
+// in the last hour, and the tombstones of the current budget period.
+func (s *Store) look(ctx context.Context) (*Raw, error) {
+	r := &Raw{TombStart: PeriodStart(s.period, s.now())}
+	err := s.do(ctx, func(rdb redis.UniversalClient) error {
+		tx := rdb.TxPipeline()
+		spooled, done := tx.ZRangeWithScores(ctx, s.tKey(), 0, -1), tx.SMembersMap(ctx, s.dKey())
+		dropped, tombs := tx.ZRange(ctx, s.tombPrefix()+"ids", 0, -1), tx.HGetAll(ctx, s.tombKey(r.TombStart))
+		if _, err := tx.Exec(ctx); err != nil {
+			return err
+		}
+		r.waiting, r.dropped = undelivered(spooled.Val(), done.Val()), dropped.Val()
+		var err error
+		r.Tombs, err = tombstones(tombs.Val())
 		return err
 	})
-	return ids, err
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // All returns every spooled batch.
@@ -518,29 +550,25 @@ func (s *Store) read(ctx context.Context, rdb redis.UniversalClient, ids []strin
 	return out, nil
 }
 
-// Tombstones returns the spend kept from dropped batches for the budget
-// period that starts at start: field (org, key id, user id, model) to cost.
-func (s *Store) Tombstones(ctx context.Context, start time.Time) (map[string]float64, error) {
-	suffix := "total"
-	if s.period != "total" {
-		suffix = strconv.FormatInt(start.Unix(), 10)
+func (s *Store) tombKey(start time.Time) string {
+	if s.period == "total" {
+		return s.tombPrefix() + "total"
 	}
-	out := map[string]float64{}
-	err := s.do(ctx, func(rdb redis.UniversalClient) error {
-		vals, err := rdb.HGetAll(ctx, s.tombPrefix()+suffix).Result()
+	return s.tombPrefix() + strconv.FormatInt(start.Unix(), 10)
+}
+
+// tombstones parses the spend kept from dropped batches for a budget period:
+// field (org, key id, user id, model) to cost.
+func tombstones(vals map[string]string) (map[string]float64, error) {
+	out := make(map[string]float64, len(vals))
+	for f, v := range vals {
+		c, err := strconv.ParseFloat(v, 64)
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("logspool: tombstone %q: %w", f, err)
 		}
-		for f, v := range vals {
-			c, err := strconv.ParseFloat(v, 64)
-			if err != nil {
-				return fmt.Errorf("logspool: tombstone %q: %w", f, err)
-			}
-			out[f] = c
-		}
-		return nil
-	})
-	return out, err
+		out[f] = c
+	}
+	return out, nil
 }
 
 // KeepRefused keeps nothing: the Redis that the replicas share is no place for

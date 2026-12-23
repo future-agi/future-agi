@@ -562,8 +562,7 @@ func main() {
 		logFlusher.SetJournal(logJournal)
 		logFlusher.CountRecovered(logRecovered)
 		if spendSeed != nil {
-			logFlusher.HoldDrain(spendSeed.logsMayGo, &spendSeed.waiting.drains, spendSeed.letLogsGoSoon)
-			spendSeed.waiting.sendUnsure = logFlusher.SendUnsure
+			spendSeed.waiting.sender = logFlusher
 		}
 		spoolingFlusher = logFlusher
 		loggingPlugin.SetFlusher(logFlusher)
@@ -1132,17 +1131,12 @@ type spendSeeder struct {
 	// over, from when on nothing may be held anew.
 	late  map[string]*lateOrg
 	ended bool
-
-	// logsMayGo is closed when the waiting request logs may be delivered
-	// (letLogsGo).
-	logsMayGo           chan struct{}
-	logsGo, logsGoLater sync.Once
 }
 
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool logspool.Spool, spoolKey []byte) *spendSeeder {
 	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
-		redisBudgetStore: redisBudgetStore, waiting: &waitingLogs{spool: spool, key: spoolKey}, ctx: context.Background(),
-		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{}, logsMayGo: make(chan struct{})}
+		redisBudgetStore: redisBudgetStore, waiting: newWaitingLogs(spool, spoolKey), ctx: context.Background(),
+		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{}}
 }
 
 // stopOn makes the seed stop when ctx ends (the server's shutdown): an
@@ -1222,9 +1216,6 @@ func (s *spendSeeder) failed(retryLog *seedRetryLog, attempt int, next time.Dura
 	if s.budgetPlugin != nil {
 		s.budgetPlugin.NoteSpendSeedFailure(retryLog.period, seedFailureReason(err))
 	}
-	if answered(err) {
-		s.letLogsGoSoon()
-	}
 	retryLog.failed(attempt, next, err)
 }
 
@@ -1262,9 +1253,10 @@ func (s *spendSeeder) seedPeriod(attempt int, l *seedRetryLog) error {
 func (s *spendSeeder) fetch(period string) (*tenant.SpendSummary, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
 	defer cancel()
-	return s.waiting.addTo(ctx, period, func() (*tenant.SpendSummary, error) {
-		return tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period)
-	})
+	return s.waiting.addTo(ctx, spendQuery{period: period, holds: func() bool { return true },
+		read: func(ctx context.Context) (*tenant.SpendSummary, error) {
+			return tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period)
+		}})
 }
 
 // seedAttemptTimeout bounds one attempt to read the spend summary, all its
@@ -1301,7 +1293,6 @@ func (s *spendSeeder) run() {
 	if s.cfg.ControlPlane.URL == "" {
 		// No control plane to read: nothing was recorded to seed.
 		markSpendSeeded(s.budgetPlugin, 0, 1)
-		s.letLogsGo()
 		return
 	}
 	s.budgetPlugin.RequireSpendSeed()

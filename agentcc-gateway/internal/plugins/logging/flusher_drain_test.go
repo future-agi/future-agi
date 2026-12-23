@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -386,28 +385,6 @@ func TestTheStopSpoolsBatchesThatTheWebhookTakes(t *testing.T) {
 	}
 }
 
-func TestTheDrainWaitsForTheSeed(t *testing.T) {
-	store := folderSpool(t)
-	wh := newPickyWebhook(t, takeAll)
-	f := NewLogFlusher(wh.URL, spoolTestSecret, 5*time.Millisecond, 100)
-	f.SetSpool(store, spoolTestKey)
-	seeded := make(chan struct{})
-	var drains atomic.Uint64
-	f.HoldDrain(seeded, &drains, nil)
-	spoolLogs(t, f, "spooled")
-	go f.Run(context.Background())
-	t.Cleanup(func() { f.Close(context.Background()) })
-	f.Enqueue(spoolRecord("new")) // its delivery asks for a drain
-	waitUntil(t, "the new log is delivered", func() bool { _, taken := wh.got(); return slices.Contains(taken, "new") })
-	time.Sleep(50 * time.Millisecond)
-	if _, taken := wh.got(); len(taken) != 1 {
-		t.Fatalf("delivered before the seed: %v", taken)
-	}
-	close(seeded)
-	waitUntil(t, "the spooled log is delivered", func() bool { _, taken := wh.got(); return slices.Contains(taken, "spooled") })
-	waitUntil(t, "its delivery has a start and an end", func() bool { return drains.Load() == 2 })
-}
-
 func waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(time.Millisecond) {
@@ -487,67 +464,53 @@ func TestLogsTheSpoolCannotTakeAreSentWithTheNextOnes(t *testing.T) {
 	}
 }
 
-// heldFlusher holds its spool, as a gateway does until the recorded spend is read.
-func heldFlusher(t *testing.T, url string, store logspool.Spool) (f *LogFlusher, taken *atomic.Int64) {
-	t.Helper()
-	f, taken = spooledFlusher(t, url, store, 100), new(atomic.Int64)
-	f.HoldDrain(make(chan struct{}), new(atomic.Uint64), func() { taken.Add(1) })
-	return f, taken
-}
-
-func TestLogsTheWebhookMayHaveAreSentWhileTheOthersAreHeld(t *testing.T) {
-	store := folderSpool(t)
+func TestLogsTheWebhookMayHaveAreSentAlone(t *testing.T) {
+	store, ctx := folderSpool(t), context.Background()
 	killed := spooledFlusher(t, "http://127.0.0.1:1", store, 100)
 	for _, id := range []string{"oldest", "second", "third"} {
 		spoolLogs(t, killed, id)
 	}
-	raw, _ := spoolEntry(spoolRecord("recovered"), nil)
 	path := t.TempDir()
-	openJournal(t, path).Add("recovered", raw)
-	if _, err := openJournal(t, path).Recover(context.Background(), store, spoolTestKey); err != nil {
-		t.Fatal(err)
+	want := []string{"oldest"}
+	for i := range 2 * unsureBatches * logspool.MaxBatchEntries / 1000 {
+		want = append(want, fmt.Sprint("recovered-", i))
+	}
+	for _, id := range want[1:] {
+		raw, _ := spoolEntry(spoolRecord(id), nil)
+		openJournal(t, path).Add(id, raw)
+		if got, err := openJournal(t, path).Recover(ctx, store, spoolTestKey); err != nil || got.Logs != 1 { // a batch each
+			t.Fatalf("recovered %+v, %v", got, err)
+		}
 	}
 
 	wh := newPickyWebhook(t, func([]string, int) (int, string) { return http.StatusServiceUnavailable, "" })
-	f, told := heldFlusher(t, wh.URL, store)
-	if f.SendUnsure(context.Background()) || told.Load() != 0 {
+	f := spooledFlusher(t, wh.URL, store, 100)
+	send := func() bool {
+		t.Helper()
+		lease, err := store.Acquire(ctx)
+		if err != nil || lease == nil {
+			t.Fatalf("no lease: %v", err)
+		}
+		defer lease.Release(ctx)
+		return f.SendUnsure(ctx, lease)
+	}
+	if send() || !f.Unsure() {
 		t.Fatal("the webhook took nothing")
 	}
 	wh.setRefuse(takeAll)
+	// The oldest was sent in vain, so a gateway may have been killed while it sent
+	// the second.
+	want = append(want, "second")
 	for range 2 {
-		if !f.SendUnsure(context.Background()) {
+		if !send() || f.Unsure() {
 			t.Fatal("the webhook took everything it was sent")
 		}
-		f.drain(context.Background()) // is held
-		// The oldest was sent in vain, so a gateway may have been killed while it
-		// sent the second.
-		if _, taken := wh.got(); !slices.Equal(taken, []string{"oldest", "recovered", "second"}) || told.Load() == 0 {
-			t.Fatalf("the webhook took %v, want what it may have had and no more", taken)
+		if _, taken := wh.got(); !slices.Equal(taken, want) {
+			t.Fatalf("the webhook took %v, want what it may have had and no more: %v", taken, want)
 		}
 	}
 	if got := pending(t, store); got != 1 {
 		t.Errorf("%d batches wait, want the third", got)
-	}
-}
-
-// Until the webhook has taken a log, nobody knows that it does: the hold must not
-// last for good when the spend cannot be read and no new call is made.
-func TestTheOldestLogsAreSentUntilTheWebhookTakesOne(t *testing.T) {
-	store := folderSpool(t)
-	wh := newPickyWebhook(t, takeAll)
-	f, told := heldFlusher(t, wh.URL, store)
-	if !f.SendUnsure(context.Background()) {
-		t.Fatal("nothing waits")
-	}
-	spoolLogs(t, f, "one")
-	spoolLogs(t, f, "two")
-	for range 3 {
-		if !f.SendUnsure(context.Background()) {
-			t.Fatal("the webhook took everything it was sent")
-		}
-	}
-	if _, taken := wh.got(); !slices.Equal(taken, []string{"one"}) || told.Load() != 1 {
-		t.Fatalf("the webhook took %v and that was told %d times, want the oldest once", taken, told.Load())
 	}
 }
 

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -176,8 +175,7 @@ func TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate(t *testing.T) {
 	seeder := newSpendSeeder(cfg, tenants, plugin, tracker, nil, spool, key)
 	flusher := logging.NewLogFlusher(logging.FormatLogsWebhookURL(srv.URL), "", 5*time.Millisecond, 100)
 	flusher.SetSpool(spool, key)
-	flusher.HoldDrain(seeder.logsMayGo, &seeder.waiting.drains, seeder.letLogsGoSoon)
-	seeder.waiting.sendUnsure = flusher.SendUnsure
+	seeder.waiting.sender = flusher
 	go flusher.Run(context.Background())
 	t.Cleanup(func() { flusher.Close(context.Background()) })
 	go seeder.run()
@@ -233,65 +231,23 @@ func TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce(t *testing.T) {
 	if _, _, err := spool.Put(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
-	waiting := &waitingLogs{spool: spool, key: key}
-	reads := 0
-	summary, err := waiting.addTo(ctx, "monthly", func() (*tenant.SpendSummary, error) {
-		if reads++; reads == 1 {
-			waiting.drains.Add(1)
-			time.AfterFunc(2*firstRereadWait, func() { // a look in between must wait, too
-				defer waiting.drains.Add(1)
-				lease, err := spool.Acquire(ctx)
-				if err == nil {
-					err = lease.Delivered(ctx, batch.ID)
-				}
-				if err != nil {
-					t.Error(err)
-				}
-			})
-		}
-		return &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
-			Orgs: map[string]tenant.OrgSpendSummary{seedOrg: {TotalSpend: 4}}}, nil
-	})
-	if err != nil || summary.Orgs[seedOrg].TotalSpend != 4 || reads < 2 {
-		t.Fatalf("spend = %+v, %v after %d reads; want 4 after another read", summary, err, reads)
+	lease, err := spool.Acquire(ctx) // of the delivery
+	if err != nil || lease == nil {
+		t.Fatalf("no lease: %v", err)
 	}
-}
-
-func TestWhenTheWaitingLogsMayGo(t *testing.T) {
-	refused := &tenant.SpendSyncStatusError{StatusCode: http.StatusInternalServerError}
-	away := &tenant.SpendSyncStatusError{StatusCode: http.StatusServiceUnavailable}
-	for name, tc := range map[string]struct {
-		does  func(*spendSeeder)
-		after time.Duration // -1 is not in a day
-	}{
-		"the seed is over":                       {(*spendSeeder).letLogsGo, 0},
-		"a period is seeded, another is not":     {func(s *spendSeeder) { s.periodSeeded("monthly", nil, nil) }, holdLogsFor},
-		"the control plane refuses to tell it":   {func(s *spendSeeder) { s.failed(newSeedRetryLog(time.Now), 1, time.Second, refused) }, holdLogsFor},
-		"the control plane is not there":         {func(s *spendSeeder) { s.failed(newSeedRetryLog(time.Now), 1, time.Second, away) }, -1},
-		"the control plane cannot be reached":    {func(s *spendSeeder) { s.failed(newSeedRetryLog(time.Now), 1, time.Second, io.EOF) }, -1},
-		"a log was taken":                        {(*spendSeeder).letLogsGoSoon, holdLogsFor},
-		"there is no control plane to read from": {func(s *spendSeeder) { s.cfg.ControlPlane.URL = ""; s.run() }, 0},
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				cfg := spoolConfig("http://127.0.0.1:1")
-				tenants := tenant.NewStore()
-				plugin, tracker := buildBudgetPlugin(cfg, tenants, nil)
-				seeder := newSpendSeeder(cfg, tenants, plugin, tracker, nil, nil, nil)
-				start := time.Now()
-				tc.does(seeder)
-				select {
-				case <-seeder.logsMayGo:
-					if got := time.Since(start); got != tc.after {
-						t.Errorf("after %v, want %v", got, tc.after)
-					}
-				case <-time.After(24 * time.Hour):
-					if tc.after >= 0 {
-						t.Error("never")
-					}
-				}
-			})
-		})
+	time.AfterFunc(300*time.Millisecond, func() {
+		if err := lease.Delivered(ctx, batch.ID); err != nil {
+			t.Error(err)
+		}
+		lease.Release(ctx)
+	})
+	summary, err := newWaitingLogs(spool, key).addTo(ctx, spendQuery{period: "monthly", holds: func() bool { return true },
+		read: func(context.Context) (*tenant.SpendSummary, error) {
+			return &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
+				Orgs: map[string]tenant.OrgSpendSummary{seedOrg: {TotalSpend: 4}}}, nil
+		}})
+	if err != nil || summary.Orgs[seedOrg].TotalSpend != 4 {
+		t.Fatalf("spend = %+v, %v; want 4", summary, err)
 	}
 }
 
@@ -367,18 +323,10 @@ func startSeed(t *testing.T, cfg *config.Config, spool logspool.Spool, key []byt
 	seeder := newSpendSeeder(cfg, tenants, plugin, tracker, nil, spool, key)
 	flusher := logging.NewLogFlusher(logging.FormatLogsWebhookURL(cfg.ControlPlane.URL), "", 5*time.Millisecond, 100)
 	flusher.SetSpool(spool, key)
-	flusher.HoldDrain(seeder.logsMayGo, &seeder.waiting.drains, seeder.letLogsGoSoon)
-	seeder.waiting.sendUnsure = flusher.SendUnsure
+	seeder.waiting.sender = flusher
 	go flusher.Run(context.Background())
 	t.Cleanup(func() { flusher.Close(context.Background()) })
 	return seeder, flusher, func() float64 { spend, _ := tracker.GetSpend("org", seedOrg); return spend }
-}
-
-func holdLogsOnly(t *testing.T, d time.Duration) {
-	t.Helper()
-	before := holdLogsFor
-	holdLogsFor = d
-	t.Cleanup(func() { holdLogsFor = before })
 }
 
 // The control plane had stored the logs of a batch, and the gateway was killed
@@ -408,12 +356,11 @@ func TestLogsThatArrivedBeforeTheKillCountOnce(t *testing.T) {
 	} {
 		for status, want := range map[int]float64{
 			0: 11, // it takes them: 6 and 4 were recorded, 1 is new
-			// It refuses to say, and answers for the spend. The budget is not held for
-			// good, and is on the safe side.
+			// It refuses to say, and answers for the spend. The budget does not wait,
+			// and is on the safe side.
 			http.StatusUnauthorized: 15,
 		} {
 			t.Run(fmt.Sprintf("%s, log webhook %d", name, status), func(t *testing.T) {
-				holdLogsOnly(t, 300*time.Millisecond)
 				cp := newSentLogs(t, map[string]float64{"earlier": 6, "arrived": 4})
 				cp.logs = status
 				cfg, path := spoolConfig(cp.URL), t.TempDir()
@@ -432,7 +379,6 @@ func TestLogsThatArrivedBeforeTheKillCountOnce(t *testing.T) {
 // The recorded spend takes too long, and the control plane takes logs all the
 // time. The waiting ones go, also when no new call is made.
 func TestWaitingLogsGoAlthoughTheSpendCannotBeRead(t *testing.T) {
-	holdLogsOnly(t, 100*time.Millisecond)
 	cp := newSentLogs(t, map[string]float64{})
 	cp.spend = http.StatusGatewayTimeout
 	cfg := spoolConfig(cp.URL)

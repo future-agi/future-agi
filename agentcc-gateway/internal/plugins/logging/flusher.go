@@ -103,9 +103,6 @@ type LogFlusher struct {
 	spoolKey  []byte
 	spill     []TraceRecord
 	journal   *logspool.Journal // SetJournal; nil keeps no copy
-	drainGate <-chan struct{}   // HoldDrain; nil never holds
-	drains    *atomic.Uint64    // HoldDrain; nil counts nothing
-	taken     func()            // HoldDrain; nil tells nobody
 	drainKick chan struct{}
 	// accepted is when the webhook last took log records, in unix ns.
 	accepted atomic.Int64
@@ -335,17 +332,6 @@ func (f *LogFlusher) SetSpool(store logspool.Spool, key []byte) {
 // Spool is the flusher's spool, nil when off.
 func (f *LogFlusher) Spool() logspool.Spool { return f.spool }
 
-// HoldDrain makes the flusher deliver nothing from the spool until open is
-// closed, but for SendUnsure: the budgets are first seeded from the recorded
-// spend plus the spooled one, and a batch that moves from one to the other
-// meanwhile would count twice, or not at all. drains goes up when the delivery
-// of a spooled batch starts and when it ends, so that it is odd in between: for
-// the reads of the recorded spend after that. taken is called each time the
-// webhook takes logs. Call before Run.
-func (f *LogFlusher) HoldDrain(open <-chan struct{}, drains *atomic.Uint64, taken func()) {
-	f.drainGate, f.drains, f.taken = open, drains, taken
-}
-
 // SetJournal makes the flusher keep a copy on disk of the records that wait
 // in memory, so that a killed gateway does not lose them. Call before Run.
 func (f *LogFlusher) SetJournal(j *logspool.Journal) { f.journal = j }
@@ -373,7 +359,6 @@ func (f *LogFlusher) Run(ctx context.Context) {
 	defer drainTicker.Stop()
 	// Batches a previous run left are delivered first.
 	f.requestDrain()
-	gate := f.drainGate
 
 	slog.Info("log flusher started",
 		"interval", f.interval.String(),
@@ -396,9 +381,6 @@ func (f *LogFlusher) Run(ctx context.Context) {
 		case <-drainTicker.C:
 			f.drain(ctx)
 		case <-f.drainKick:
-			f.drain(ctx)
-		case <-gate:
-			gate = nil
 			f.drain(ctx)
 		}
 	}
@@ -1394,12 +1376,8 @@ func (f *LogFlusher) refusedForGood(status int, code string, records int) bool {
 
 // noteAccepted notes that the webhook took log records just now.
 func (f *LogFlusher) noteAccepted(records int) {
-	if records == 0 {
-		return
-	}
-	f.accepted.Store(time.Now().UnixNano())
-	if f.taken != nil {
-		f.taken()
+	if records > 0 {
+		f.accepted.Store(time.Now().UnixNano())
 	}
 }
 
@@ -1812,6 +1790,12 @@ const (
 	// flushes.
 	drainBatches = 20
 	drainRounds  = 10
+	// After drainTurn a drain gives the lease up for drainPause, for a gateway
+	// that starts and has to read the recorded spend while nothing is delivered.
+	// When it does not get the lease it asks again after drainRetry.
+	drainTurn  = 2 * time.Second
+	drainPause = 250 * time.Millisecond
+	drainRetry = time.Second
 	// drainSkips is how many batches, refused in all their parts, one drain
 	// passes over before it leaves the webhook alone.
 	drainSkips = 3
@@ -1823,9 +1807,10 @@ const (
 	// long for its next send, and twice as long after each further one.
 	refusedWait    = 30 * time.Second
 	refusedMaxWait = 30 * time.Minute
-	// unsureBatches and unsureTimeout bound one SendUnsure.
-	unsureBatches = 20
-	unsureTimeout = 30 * time.Second
+	// unsureBatches is how many batches SendUnsure reads at a time, and
+	// unsureTimeout its limit: calls can be held meanwhile.
+	unsureBatches = 4
+	unsureTimeout = 10 * time.Second
 )
 
 // refusal is a spooled batch that the webhook refused in all its parts that
@@ -1838,19 +1823,6 @@ type refusal struct {
 }
 
 func (r refusal) waits() bool { return time.Since(r.at) < r.wait }
-
-// drainHeld reports whether HoldDrain still holds the spool back.
-func (f *LogFlusher) drainHeld() bool {
-	if f.drainGate == nil {
-		return false
-	}
-	select {
-	case <-f.drainGate:
-		return false
-	default:
-		return true
-	}
-}
 
 // drain delivers spooled batches, oldest first, under the spool's lease, so
 // replicas never deliver the same batch at once. A delivered batch is marked
@@ -1867,7 +1839,8 @@ func (f *LogFlusher) drain(ctx context.Context) {
 	case f.delivering <- struct{}{}:
 		defer func() { <-f.delivering }()
 	default:
-		return // SendUnsure asks for a drain when it is done
+		time.AfterFunc(drainRetry, f.requestDrain) // SendUnsure delivers
+		return
 	}
 	dctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -1878,16 +1851,20 @@ func (f *LogFlusher) drain(ctx context.Context) {
 		return // the flushes go on, also when the disk hangs
 	}
 	f.noteStats(stats)
-	if stats.Pending == 0 || f.drainHeld() {
+	if stats.Pending == 0 {
 		return
 	}
 	lease, err := f.spool.Acquire(dctx)
-	if err != nil || lease == nil {
+	if err != nil {
+		return
+	}
+	if lease == nil {
+		time.AfterFunc(drainRetry, f.requestDrain)
 		return
 	}
 	defer lease.Release(context.Background())
 	defer f.refreshStats(dctx)
-	skipped := map[string]bool{}
+	started, skipped := time.Now(), map[string]bool{}
 	for round := 0; round < drainRounds; round++ {
 		n := 1 // while the webhook is away there is no use in reading more
 		if round > 0 {
@@ -1919,22 +1896,24 @@ func (f *LogFlusher) drain(ctx context.Context) {
 					return
 				}
 			}
+			if time.Since(started) > drainTurn {
+				time.AfterFunc(drainPause, f.requestDrain)
+				return
+			}
 		}
 	}
 }
 
-// SendUnsure delivers the spooled batches that the webhook may have although
-// they wait, also while HoldDrain holds the others: the recorded spend can have
-// them already, so nobody may add the spend of the waiting logs to it before.
-// The control plane keeps one log for each request, so a second send does no
-// harm. It reports whether the webhook answered for all of them. Until the
-// webhook has taken any log it sends the oldest batch in any case, to learn
-// that it does (HoldDrain's taken).
-func (f *LogFlusher) SendUnsure(ctx context.Context) bool {
-	done := func() bool { return f.spool == nil || f.sure.Load() && f.accepted.Load() != 0 }
-	if done() {
-		return true
-	}
+// Unsure reports whether the webhook may have a spooled batch although it waits
+// (SendUnsure).
+func (f *LogFlusher) Unsure() bool { return f.spool != nil && !f.sure.Load() }
+
+// SendUnsure delivers, under the caller's lease, the spooled batches that the
+// webhook may have although they wait: the recorded spend can have them already,
+// so nobody may add the spend of the waiting logs to it before. The control plane
+// keeps one log for each request, so a second send does no harm. It reports
+// whether the webhook answered for all of them.
+func (f *LogFlusher) SendUnsure(ctx context.Context, lease logspool.Lease) bool {
 	ctx, cancel := context.WithTimeout(ctx, unsureTimeout)
 	defer cancel()
 	select {
@@ -1943,39 +1922,36 @@ func (f *LogFlusher) SendUnsure(ctx context.Context) bool {
 	case <-ctx.Done():
 		return false
 	}
-	if done() {
-		return true
-	}
-	batches, err := f.spool.Unsure(ctx, unsureBatches, func(id string) bool { return f.refusals[id].waits() })
-	if err != nil {
-		return false
-	}
-	if len(batches) == 0 {
-		f.sure.Store(true)
-		return true
-	}
-	lease, err := f.spool.Acquire(ctx)
-	if err != nil || lease == nil {
-		return false // or another replica is sending them
-	}
-	defer lease.Release(context.Background())
-	defer f.requestDrain()
 	refused := 0
-	for _, st := range batches {
-		if !lease.Renew(ctx) {
+	for pass := 0; f.Unsure(); pass++ {
+		batches, err := f.spool.Unsure(ctx, unsureBatches, func(id string) bool { return f.refusals[id].waits() })
+		if err != nil {
 			return false
 		}
-		switch f.drainOne(ctx, lease, st) {
-		case drainStop:
-			return false
-		case drainSkip:
-			if refused++; refused == drainSkips {
-				return true // that is an answer, for the rest too
+		if pass > 0 {
+			// The oldest that was never sent has got its answer.
+			batches = slices.DeleteFunc(batches, func(st logspool.Stored) bool {
+				return st.Batch != nil && st.Batch.Attempts == 0 && !st.Batch.Unsure
+			})
+		}
+		if len(batches) == 0 {
+			f.sure.Store(true)
+		}
+		for _, st := range batches {
+			if !lease.Renew(ctx) {
+				return false
+			}
+			switch f.drainOne(ctx, lease, st) {
+			case drainStop:
+				return false
+			case drainSkip:
+				if refused++; refused == drainSkips {
+					return true // that is an answer, for the rest too
+				}
 			}
 		}
 	}
-	f.sure.Store(len(batches) < unsureBatches)
-	return f.sure.Load()
+	return true
 }
 
 // What drain does after a batch.
@@ -1989,10 +1965,6 @@ const (
 
 // drainOne handles one spooled batch.
 func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logspool.Stored) drainNext {
-	if f.drains != nil {
-		f.drains.Add(1)
-		defer f.drains.Add(1)
-	}
 	onUnless := func(err error) drainNext {
 		if err != nil {
 			return drainStop

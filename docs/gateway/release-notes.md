@@ -24,7 +24,10 @@ no test is not listed here as a feature.
   `redis_unavailable`, which still means that the gateway has lost its Redis.
 - With Redis, request logs that wait to be sent to the control plane count as
   spent. They were counted twice when they were sent while the gateway was still
-  reading the spend. That is cured for every period, the default one too.
+  reading the spend. That is cured for every period, the default one too: while a
+  gateway reads the spend after its start, none of the gateways on that Redis
+  sends waiting logs, and they take turns when a read takes long. Logs of new
+  calls are sent as always.
 - A spend summary of the day, week or month before, as when the period ends
   during the read, is read again and not counted in the new period. This too
   holds for every period.
@@ -48,6 +51,8 @@ Proof: `TestUsedUpDailyBudgetIsHeldAfterARestartUntilItsSpendIsRead`,
 `TestTheSeedDoesNotEndBeforeTheFullListOfSettings`,
 `TestNodeBudgetOfAnotherPeriodIsHeldUntilRead`,
 `TestWaitingLogsAreCountedOnceInEveryPeriod`,
+`TestCallsAreServedWhileManyWaitingLogsAreDelivered`,
+`TestReadsLeaveTheDeliveriesTheirTurn`,
 `TestSpendOfThePeriodBeforeIsReadAgain`,
 `TestAPeriodOfBudgetsThatOnlyWarnIsNotReportedAsHeld`,
 `test_fail_closed_gateway_policy_refusals_do_not_fall_back`.
@@ -120,12 +125,14 @@ match the new ones.
   taken yet. Before, a gateway without Redis had them in memory: a kill lost
   the last seconds, and a restart while the control plane was down lost all
   that waited, with their spend.
-- After a restart the gateway reads the recorded spend, adds that of the logs
-  that wait to the budgets, and only then sends them, also when the control
-  plane comes back late. When some of the spend still cannot be read a minute
-  after the control plane answers, the logs are sent, and that spend is read
-  while no log is on its way. The control plane keeps one log for each request,
-  also when one is sent twice.
+- After a restart the budgets count the recorded spend and that of the logs that
+  wait, also when the control plane comes back late. While the gateway reads the
+  recorded spend it sends no waiting logs, but for those that it was sending when
+  it was killed. They go first, as the control plane may have them already: it
+  keeps one log for each request, also when one is sent twice. When it does not
+  take them at that moment, the budgets do not wait for it. Such a log can then
+  count twice until the next restart, and the gateway's log says so. With Redis
+  too.
 - The copy has no request or answer body and no headers, so a log that comes
   back this way shows none, as with Redis. It does hold the client's address,
   the user id, the key's name, metadata, and the text of errors and guardrail
@@ -135,12 +142,16 @@ match the new ones.
   or a stop while the control plane is down, still loses them.
 - The logs may take a fifth of `AGENTCC_STATE_DIR_MAX_MB`, which all
   organizations share. When that is full, the oldest are dropped, and the
-  gateway's log says so. A full disk drops none that are there already.
+  gateway's log says so. After a restart, the spend of dropped logs counts
+  against budgets of the default period only. A full disk drops none that are
+  there already.
 - A batch that the control plane refuses with 400 or 413 no longer holds the
-  others up: it is sent in parts, and only a log that is refused on its own is
-  given up, with one error in the gateway's log. With a state folder it is kept
-  in `logs-refused`. A gateway that stops with thousands of waiting logs saves
-  them in batches that the control plane takes. Both hold with Redis too.
+  others up: it is sent in parts. Only a log that the control plane calls
+  malformed on its own (`invalid_log_batch`) is given up, with one error in the
+  gateway's log. With a state folder it is kept in `logs-refused`. The others
+  wait and are sent again, less and less often. A gateway that stops with
+  thousands of waiting logs saves them in batches that the control plane takes.
+  All of this holds with Redis too.
 - A slow disk holds a call up by at most a tenth of a second.
 - A power cut can still lose the last seconds: the copy is not forced to the
   disk for each request.
@@ -152,8 +163,10 @@ Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
 `TestSeedCountsWhatWaitedInAKilledGateway`,
 `TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate`,
 `TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce`,
-`TestWhenTheWaitingLogsMayGo`,
-`TestALogTheWebhookRefusesDoesNotHoldTheOthersUp`,
+`TestLogsThatArrivedBeforeTheKillCountOnce`,
+`TestWaitingLogsGoAlthoughTheSpendCannotBeRead`,
+`TestALogTheWebhookCallsMalformedDoesNotHoldTheOthersUp`,
+`TestALogTheWebhookRefusesWaitsAndDoesNotHoldTheOthersUp`,
 `TestTheStopSpoolsBatchesThatTheWebhookTakes`,
 `TestTheJournalDoesNotHoldCallsUp`.
 
@@ -5411,11 +5424,11 @@ neither served nor named is dropped, as before.
   logs for each period that a budget uses. Its count can be lower than the bar
   in these cases (the page says it can be lower after a restart or a change of
   period):
-  - After a restart: the logs count spend by key id and by the body's user or
-    the key's owner; key budgets count by key name and user budgets by the
-    request's user (C54), so a key budget, and a user budget for a user named
-    only in `x-agentcc-user-id`, is not seeded. Nor is a team or tag budget. The
-    organization level is seeded for every organization, its budgets on or off.
+  - After a restart: the control plane sends the spend by key name and by the
+    body's user or the key's owner. So a budget for a user named only in
+    `x-agentcc-user-id` (C54), or for a key named by its ID or prefix, is not
+    seeded. Nor is a team or tag budget. The organization level is seeded for
+    every organization, its budgets on or off.
   - A budget whose period changes can count less than the new period's
     spend until that period next starts: the gateway counts the
     organization level in its current period only.

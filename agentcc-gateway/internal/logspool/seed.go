@@ -2,6 +2,7 @@ package logspool
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -76,115 +77,123 @@ func (x *Spend) add(org, keyID, userID, model string, cost float64) {
 // Empty reports whether x holds no spend.
 func (x *Spend) Empty() bool { return x == nil || len(x.Orgs) == 0 }
 
-// Raw is the spool's spend as read at one moment: the spend lines of every
-// spooled batch whose MAC verifies and that is not marked delivered, counted
-// once per (org, request id), and the tombstones of dropped batches for the
-// period that held that moment.
+// Raw is the spool's spend at one moment: the spend lines of the batches that
+// waited, and the tombstones of dropped batches for the period that held that
+// moment.
 type Raw struct {
-	Lines     []SpendLine
+	// waiting are the batches as Waiting names them, oldest first, and lines the
+	// spend of each: none for one that cannot be read or whose MAC is wrong.
+	waiting []string
+	lines   map[string][]SpendLine
+	// dropped are the batches that left the spool undelivered before that
+	// moment: their spend is in Tombs.
+	dropped   []string
 	Tombs     map[string]float64
 	TombStart time.Time
-	// waiting are the batches that waited at that moment, also the ones whose
-	// content is lost. undelivered are those, and the ones dropped before it with
-	// their spend kept in Tombs (Delivered).
-	waiting, undelivered map[string]bool
 }
 
-// Snapshot reads the spool's spend. A batch that is delivered while the spend
-// summary is read may be in the summary or not: see Delivered.
-func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
-	// Listed before and after the batches are read. One that changes meanwhile is
-	// then read again at the next look (SameAs), and one that is delivered, wholly
-	// or in part, is noticed now (Delivered). One that is listed still, but was not
-	// among them, has lost its content.
-	waiting, err := s.Waiting(ctx)
-	if err != nil {
-		return nil, err
+// snapshotBatches is how many batches Snapshot reads at a time. Each comes with
+// its logs, and all of them together can be as large as the spool.
+const snapshotBatches = 4
+
+// snapshot is the Snapshot of a store. look is what the store holds at one
+// moment, without the spend of the batches, and read the spend of the batches
+// with these names, but for those whose content is not there. Each batch is read
+// once and only its spend is kept: those that last has are not read again. A batch
+// that is delivered while the spend summary is read may be in the summary or not:
+// see Delivered.
+func snapshot(ctx context.Context, last *Raw, look func(context.Context) (*Raw, error),
+	read func(ctx context.Context, names []string) (map[string][]SpendLine, error)) (*Raw, error) {
+	var known, lost map[string][]SpendLine
+	if last != nil {
+		known = last.lines
 	}
-	batches, err := s.All(ctx)
-	if err != nil {
-		return nil, err
+	for {
+		r, err := look(ctx)
+		if err != nil {
+			return nil, err
+		}
+		r.lines = map[string][]SpendLine{}
+		var unread []string
+		for _, name := range r.waiting {
+			if lines, ok := known[name]; ok {
+				r.lines[name] = lines
+			} else if _, ok := lost[name]; ok {
+				r.lines[name] = nil // it waits still, so its content is lost
+			} else {
+				unread = append(unread, name)
+			}
+		}
+		if len(unread) == 0 {
+			return r, nil
+		}
+		known, lost = r.lines, map[string][]SpendLine{}
+		for names := range slices.Chunk(unread, snapshotBatches) {
+			lines, err := read(ctx, names)
+			if err != nil {
+				return nil, err
+			}
+			for _, name := range names {
+				if _, ok := lines[name]; !ok {
+					lost[name] = nil
+				}
+			}
+			maps.Copy(known, lines)
+		}
+		// Batches can have left the spool meanwhile, so it looks again.
 	}
-	listed, err := s.Waiting(ctx)
-	if err != nil {
-		return nil, err
+}
+
+// countedSpend is the spend of a batch that counts: none when its MAC is wrong.
+func countedSpend(b *Batch, keys [][]byte) []SpendLine {
+	if b == nil || !b.Verify(keys...) {
+		return nil
 	}
-	evicted, err := s.Evicted(ctx)
-	if err != nil {
-		return nil, err
-	}
-	start := PeriodStart(s.period, s.now())
-	tombs, err := s.Tombstones(ctx, start)
-	if err != nil {
-		return nil, err
-	}
-	r := rawOf(batches, tombs, start, keys...)
-	r.waiting, r.undelivered = map[string]bool{}, map[string]bool{}
-	for _, name := range waiting {
-		r.waiting[name] = true
-	}
-	for _, name := range slices.Concat(listed, evicted) {
-		r.undelivered[name] = true
-	}
-	return r, nil
+	return b.Spend
 }
 
 // Delivered reports whether a batch that waited before r was read (Waiting) has
-// been delivered since: it waits no more, and its spend is not kept in Tombs.
+// been delivered since, wholly or in part: it waits no more under that name, and
+// its spend is not kept in Tombs.
 func (r *Raw) Delivered(before []string) bool {
-	return slices.ContainsFunc(before, func(id string) bool { return !r.undelivered[id] })
-}
-
-// SameAs reports whether r still is the spool's spend when ids wait (Waiting)
-// and the spool's budget period starts at tombStart.
-func (r *Raw) SameAs(ids []string, tombStart time.Time) bool {
-	return len(ids) == len(r.waiting) && r.TombStart.Equal(tombStart) &&
-		!slices.ContainsFunc(ids, func(id string) bool { return !r.waiting[id] })
-}
-
-func rawOf(batches []Stored, tombs map[string]float64, tombStart time.Time, keys ...[]byte) *Raw {
-	r := &Raw{Tombs: tombs, TombStart: tombStart}
-	seen := map[seenKey]bool{}
-	for _, st := range batches {
-		if st.Corrupt || st.Delivered || st.Batch == nil || !st.Batch.Verify(keys...) {
-			continue
-		}
-		r.add(st.Batch.Spend, seen)
-	}
-	return r
-}
-
-type seenKey struct{ org, id string }
-
-// add counts the lines of one batch, except for the requests in seen.
-func (r *Raw) add(lines []SpendLine, seen map[seenKey]bool) {
-	for _, l := range lines {
-		k := seenKey{l.Org, l.RequestID}
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		r.Lines = append(r.Lines, l)
-	}
+	return slices.ContainsFunc(before, func(name string) bool {
+		_, waits := r.lines[name]
+		return !waits && !slices.Contains(r.dropped, name)
+	})
 }
 
 // Spend is X for the budget period that starts at periodStart: the lines of
-// requests that started in it, and the tombstones when they are that period's.
+// requests that started in it, and the tombstones when they are that period's. A
+// request that two batches have counts once.
 func (r *Raw) Spend(period string, periodStart time.Time) *Spend {
+	return r.spend("", period, periodStart)
+}
+
+// OrgSpend is Spend of one org.
+func (r *Raw) OrgSpend(org, period string, periodStart time.Time) *Spend {
+	return r.spend(org, period, periodStart)
+}
+
+func (r *Raw) spend(org, period string, periodStart time.Time) *Spend {
 	x := &Spend{}
 	if r == nil {
 		return x
 	}
-	for _, l := range r.Lines {
-		if period != "total" && l.StartedAt.Before(periodStart) {
-			continue
+	type request struct{ org, id string }
+	seen := map[request]bool{}
+	for _, id := range r.waiting {
+		for _, l := range r.lines[id] {
+			if org != "" && l.Org != org || period != "total" && l.StartedAt.Before(periodStart) || seen[request{l.Org, l.RequestID}] {
+				continue
+			}
+			seen[request{l.Org, l.RequestID}] = true
+			x.add(l.Org, l.KeyID, l.UserID, l.Model, l.Cost)
 		}
-		x.add(l.Org, l.KeyID, l.UserID, l.Model, l.Cost)
 	}
 	if period == "total" || r.TombStart.Equal(periodStart) {
 		for field, cost := range r.Tombs {
 			parts := strings.SplitN(field, fieldSep, 4)
-			if len(parts) != 4 {
+			if len(parts) != 4 || org != "" && parts[0] != org {
 				continue
 			}
 			x.add(parts[0], parts[1], parts[2], parts[3], cost)

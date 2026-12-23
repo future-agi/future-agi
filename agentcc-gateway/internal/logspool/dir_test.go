@@ -409,7 +409,8 @@ func TestSplitKeepsPartsWithinABatch(t *testing.T) {
 }
 
 // What a read of the recorded spend asks the spool: did a batch that waited
-// before it get delivered, and did anything change since the last look.
+// before it get delivered, and what do those cost that wait now. An earlier look,
+// which spares reading batches again, must not show in the answer.
 func TestWhatWaitsAfterEachChange(t *testing.T) {
 	ctx := context.Background()
 	type spool struct {
@@ -434,12 +435,12 @@ func TestWhatWaitsAfterEachChange(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct {
-		change          func(*testing.T, spool, *Batch)
-		delivered, same bool
-		spend           float64
-		folderOnly      bool
+		change     func(*testing.T, spool, *Batch)
+		delivered  bool
+		spend      float64
+		folderOnly bool
 	}{
-		"nothing": {change: func(*testing.T, spool, *Batch) {}, same: true, spend: 7},
+		"nothing": {change: func(*testing.T, spool, *Batch) {}, spend: 7},
 		"another batch": {change: func(t *testing.T, s spool, _ *Batch) {
 			putBatch(t, s, batch(t, entry("org-a", "req-9", 1, time.Now())))
 		}, spend: 8},
@@ -457,7 +458,7 @@ func TestWhatWaitsAfterEachChange(t *testing.T) {
 			if err := os.Mkdir(file, 0o700); err != nil {
 				t.Fatal(err)
 			}
-		}, same: true, spend: 4, folderOnly: true},
+		}, spend: 4, folderOnly: true},
 	} {
 		for kind, open := range stores {
 			if tc.folderOnly && kind != "folder" {
@@ -472,27 +473,28 @@ func TestWhatWaitsAfterEachChange(t *testing.T) {
 				if err != nil || len(before) != 2 {
 					t.Fatalf("waiting: %v, %v", before, err)
 				}
-				look := func(key []byte) *Raw {
-					t.Helper()
-					raw, err := s.Snapshot(ctx, key)
-					if err != nil {
-						t.Fatal(err)
-					}
-					return raw
+				earlier, err := s.Snapshot(ctx, nil, testKey)
+				if err != nil {
+					t.Fatal(err)
 				}
 				tc.change(t, s, first)
-				raw := look(testKey)
-				if got := raw.Delivered(before); got != tc.delivered {
-					t.Errorf("Delivered() = %v, want %v", got, tc.delivered)
-				}
-				if got := raw.SameAs(before, raw.TombStart); got != tc.same {
-					t.Errorf("SameAs() = %v, want %v", got, tc.same)
-				}
-				if got := total(raw.Spend("daily", raw.TombStart), "org-a"); got != tc.spend {
-					t.Errorf("spend = %v, want %v", got, tc.spend)
+				var raw *Raw
+				for when, last := range map[string]*Raw{"the first look": nil, "a later one": earlier} {
+					if last != nil && tc.folderOnly {
+						continue // it has the spend from before the fault
+					}
+					if raw, err = s.Snapshot(ctx, last, testKey); err != nil {
+						t.Fatal(err)
+					}
+					if got := raw.Delivered(before); got != tc.delivered {
+						t.Errorf("%s: Delivered() = %v, want %v", when, got, tc.delivered)
+					}
+					if got := total(raw.Spend("daily", raw.TombStart), "org-a"); got != tc.spend {
+						t.Errorf("%s: spend = %v, want %v", when, got, tc.spend)
+					}
 				}
 				now, err := s.Waiting(ctx)
-				if err != nil || !raw.SameAs(now, raw.TombStart) || raw.Delivered(now) {
+				if err != nil || raw.Delivered(now) {
 					t.Errorf("a look does not agree with what waits: %v, %v", now, err)
 				}
 			})
@@ -502,7 +504,7 @@ func TestWhatWaitsAfterEachChange(t *testing.T) {
 		s := stores["folder"](t)
 		putBatch(t, s, batch(t, entry("org-a", "req-1", 1, time.Now())))
 		before, _ := s.Waiting(ctx)
-		raw, err := s.Snapshot(ctx, []byte("another key"))
+		raw, err := s.Snapshot(ctx, nil, []byte("another key"))
 		if err != nil || len(before) != 1 || raw.Delivered(before) || total(raw.Spend("daily", raw.TombStart), "org-a") != 0 {
 			t.Errorf("it counts as delivered, or in the spend: %v, %+v, %v", before, raw, err)
 		}

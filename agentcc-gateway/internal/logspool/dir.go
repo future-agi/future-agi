@@ -31,9 +31,6 @@ type DirStore struct {
 	turn    chan struct{}
 	batches []dirBatch // oldest first
 	notes   spendNotes
-	// lines are the spend of the batches that a Snapshot has read, for the
-	// next one.
-	lines map[string][]SpendLine
 	// evicted are the batches that were dropped with their spend kept, as
 	// Waiting named them, and when.
 	evicted map[string]time.Time
@@ -76,7 +73,7 @@ func NewDirStore(dir, refused *statedir.Dir, period string) *DirStore {
 		period = "monthly"
 	}
 	s := &DirStore{dir: dir, refused: refused, period: period, now: time.Now, turn: make(chan struct{}, 1),
-		lines: map[string][]SpendLine{}, evicted: map[string]time.Time{}}
+		evicted: map[string]time.Time{}}
 	dir.Load(func(name string, header []byte) (owner string, err error) {
 		if name == notesRecord {
 			_, body, err := dir.Get(name)
@@ -238,12 +235,7 @@ func (s *DirStore) remove(id string) error {
 }
 
 func (s *DirStore) forget(id string) {
-	s.batches = slices.DeleteFunc(s.batches, func(b dirBatch) bool {
-		if b.ID == id {
-			delete(s.lines, b.name())
-		}
-		return b.ID == id
-	})
+	s.batches = slices.DeleteFunc(s.batches, func(b dirBatch) bool { return b.ID == id })
 }
 
 func (s *DirStore) bury(lines []tombLine) {
@@ -360,70 +352,54 @@ func (s *DirStore) Waiting(ctx context.Context) ([]string, error) {
 // Snapshot is the spend of the undelivered batches and of the evicted ones. A
 // batch that cannot be read or is not sealed with one of keys has none, but it
 // waits like the others (Waiting).
-func (s *DirStore) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
-	var read map[string][]SpendLine
-	for {
-		type step struct {
-			unread []dirBatch
-			raw    *Raw
-		}
-		next, err := run(ctx, s, func() (step, error) {
-			maps.Copy(s.lines, read)
-			var next step
+func (s *DirStore) Snapshot(ctx context.Context, last *Raw, keys ...[]byte) (*Raw, error) {
+	var batches map[string]dirBatch // of the last look, by name
+	look := func(ctx context.Context) (*Raw, error) {
+		return run(ctx, s, func() (*Raw, error) {
+			r := s.look()
+			batches = make(map[string]dirBatch, len(s.batches))
 			for _, b := range s.batches {
-				if _, ok := s.lines[b.name()]; !ok {
-					next.unread = append(next.unread, b)
-				}
+				batches[b.name()] = b
 			}
-			if len(next.unread) == 0 {
-				next.raw = s.spend()
-			}
-			return next, nil
+			return r, nil
 		})
-		if err != nil || next.raw != nil {
-			return next.raw, err
-		}
-		// Not in the turn: a flush that spools must not wait for all of it.
-		read = make(map[string][]SpendLine, len(next.unread))
-		for _, b := range next.unread {
+	}
+	// Not in the turn: a flush that spools must not wait for all of it.
+	return snapshot(ctx, last, look, func(ctx context.Context, names []string) (map[string][]SpendLine, error) {
+		lines := map[string][]SpendLine{}
+		for _, name := range names {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			st, err := s.read(b)
+			st, err := s.read(batches[name])
 			if err != nil {
-				slog.Warn("log spool: a batch cannot be read, and its spend does not count", "records", b.Records, "error", err)
+				slog.Warn("log spool: a batch cannot be read, and its spend does not count", "records", batches[name].Records, "error", err)
 			}
-			read[b.name()] = nil
-			if st.Batch != nil && st.Batch.Verify(keys...) {
-				read[b.name()] = st.Batch.Spend
-			}
+			lines[name] = countedSpend(st.Batch, keys)
 		}
-	}
+		return lines, nil
+	})
 }
 
-// spend is the Raw of the batches that are here now, all of which are read.
-func (s *DirStore) spend() *Raw {
-	raw := &Raw{Tombs: map[string]float64{}, TombStart: PeriodStart(s.period, s.now()), waiting: map[string]bool{}, undelivered: map[string]bool{}}
-	for name := range s.evicted {
-		raw.undelivered[name] = true
-	}
+// look is what the folder holds now. The spend of a batch that is noted already is
+// in Tombs, so the batch counts as dropped although it is still there.
+func (s *DirStore) look() *Raw {
+	r := &Raw{Tombs: map[string]float64{}, TombStart: PeriodStart(s.period, s.now()), dropped: slices.Collect(maps.Keys(s.evicted))}
 	suffix := "total"
 	if s.period != "total" {
-		suffix = strconv.FormatInt(raw.TombStart.Unix(), 10)
+		suffix = strconv.FormatInt(r.TombStart.Unix(), 10)
 	}
 	for field, t := range s.notes.Spend[suffix] {
-		raw.Tombs[field] = t.Cost
+		r.Tombs[field] = t.Cost
 	}
-	seen := map[seenKey]bool{}
 	for _, b := range s.batches {
-		raw.waiting[b.name()], raw.undelivered[b.name()] = true, true
-		if !slices.Contains(s.notes.Batches, b.ID) {
-			raw.add(s.lines[b.name()], seen)
+		if slices.Contains(s.notes.Batches, b.ID) {
+			r.dropped = append(r.dropped, b.name())
+		} else {
+			r.waiting = append(r.waiting, b.name())
 		}
 	}
-	// Of batches that changed while a Snapshot read them.
-	maps.DeleteFunc(s.lines, func(name string, _ []SpendLine) bool { return !raw.waiting[name] })
-	return raw
+	return r
 }
 
 // KeepRefused stores the entries for the operator. Nothing reads them again.
@@ -489,7 +465,6 @@ func (l dirLease) Update(ctx context.Context, b *Batch) error {
 		if err := s.dir.Put(statedir.Name(b.ID), header, body); err != nil {
 			return err
 		}
-		delete(s.lines, s.batches[i].name())
 		s.batches[i] = entry
 		return nil
 	})

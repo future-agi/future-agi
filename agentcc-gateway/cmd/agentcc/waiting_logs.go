@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,68 +21,67 @@ var errLogsBeingDelivered = errors.New("spend sync: request logs were being deli
 // were delivered during it. It doubles each time, up to seedMaxBackoff.
 const firstRereadWait = 250 * time.Millisecond
 
-// readWaitingTimeout bounds one read of all waiting logs. In a state folder they
-// can be hundreds of megabytes after a long outage.
-const readWaitingTimeout = 2 * time.Minute
+// readWaitingTimeout bounds one read of all waiting logs. keepWaitingLogs is how
+// long what was read is kept for the next read.
+const (
+	readWaitingTimeout = 2 * time.Minute
+	keepWaitingLogs    = time.Minute
+)
 
 // waitingLogs are the request logs that wait in Redis or in the state folder
-// until the control plane takes them. Their spend is not in what the control
-// plane has recorded, so every read of the recorded spend adds it (addTo).
+// until the control plane takes them. Their spend is not in what the control plane has recorded, so
+// every read of the recorded spend adds it (addTo).
 type waitingLogs struct {
 	spool logspool.Spool // nil on a gateway that keeps no logs
 	key   []byte
-	// drains is odd while this gateway delivers a batch (LogFlusher.HoldDrain).
-	// Until that is answered the batch still waits, and may be in the recorded
-	// spend already.
-	drains atomic.Uint64
-	// sendUnsure sends those of the logs that the control plane may have
-	// already, and reports whether none of them is left
-	// (LogFlusher.SendUnsure). Nil when this gateway sends none.
-	sendUnsure func(context.Context) bool
+	// sender sends those of the logs that the control plane may have already
+	// (LogFlusher). Nil when this gateway sends none.
+	sender interface {
+		Unsure() bool
+		SendUnsure(context.Context, logspool.Lease) bool
+	}
 
-	mu sync.Mutex
-	// unsureSince is when the recorded spend was first read while such logs were
-	// left, zero when none were. unsureLogged is set once that was given up.
-	unsureSince  time.Time
-	unsureLogged bool
-	// last is the last full read. An org's own read is made for each org, and
-	// the logs can be many: they are read again only when others wait.
+	// turn is held by the one that reads the waiting logs, and with it last, what
+	// was read before. The logs can be many and each org asks for them, so they
+	// are read by one at a time, and each batch once.
+	turn   chan struct{}
 	last   *logspool.Raw
-	warned bool // the logs could not be read, and that was logged
+	forget *time.Timer
+	pauses pauses
+	// unreadable is set when the logs could not be read, and that was logged.
+	unreadable atomic.Bool
 }
 
-// addTo runs read, which asks the control plane for the spend it has recorded,
-// and adds what waits after it. Logs that were delivered meanwhile may be in the
-// answer or not, so the answer is then dropped and read again, until none were or
-// ctx ends. Logs that start to wait meanwhile do not matter: they are not in the
-// answer. Before it reads, the logs that may be in the answer although they wait
-// are sent (sendUnsure). When the waiting logs cannot be read, the answer is used
-// without them.
-func (w *waitingLogs) addTo(ctx context.Context, period string, read func() (*tenant.SpendSummary, error)) (*tenant.SpendSummary, error) {
-	if w == nil || w.spool == nil {
-		return read()
-	}
+func newWaitingLogs(spool logspool.Spool, key []byte) *waitingLogs {
+	return &waitingLogs{spool: spool, key: key, turn: make(chan struct{}, 1)}
+}
+
+// spendQuery is one read of the recorded spend.
+type spendQuery struct {
+	org    string // "" is all of them
+	period string
+	// holds reports whether calls can be held until this is read. The waiting
+	// logs are then not delivered meanwhile (pause).
+	holds func() bool
+	// slots bounds the queries that run at once; nil does not.
+	slots chan struct{}
+	// read asks the control plane.
+	read func(ctx context.Context) (*tenant.SpendSummary, error)
+}
+
+// addTo is the spend that q reads, with that of the logs that wait after it. Logs
+// that were delivered meanwhile may be in the answer or not, so the answer is then
+// dropped and read again, until none were or ctx ends. Logs that start to wait
+// meanwhile do not matter: they are not in the answer. Those that may be in the
+// answer although they wait are sent before the read (pause). When the waiting
+// logs cannot be read, the answer is used without them.
+func (w *waitingLogs) addTo(ctx context.Context, q spendQuery) (*tenant.SpendSummary, error) {
 	for wait := firstRereadWait; ; wait = min(2*wait, seedMaxBackoff) {
-		sure := w.sendUnsure == nil || w.sendUnsure(ctx)
-		drains := w.drains.Load()
-		before, spoolErr := w.ids(ctx)
-		summary, err := read()
-		if err != nil || summary == nil {
+		summary, delivered, err := w.tryAddTo(ctx, q)
+		if !delivered {
 			return summary, err
 		}
-		now, err := w.now(ctx)
-		switch {
-		case ctx.Err() != nil:
-			return nil, ctx.Err()
-		case spoolErr != nil || err != nil:
-			w.unread(cmp.Or(spoolErr, err))
-			return summary, nil
-		case !w.mayAdd(sure):
-		case drains%2 == 0 && drains == w.drains.Load() && !now.Delivered(before):
-			start := logspool.SummaryPeriodStart(summary, period, time.Now())
-			return logspool.Merge(summary, now.Spend(period, start), period, start), nil
-		}
-		slog.Info("spend seed: waiting request logs were delivered during the read, or may be in it; reading again", "period", period, "wait", wait.String())
+		slog.Info("spend seed: waiting request logs were delivered during the read; reading again", "period", q.period, "wait", wait.String())
 		select {
 		case <-ctx.Done():
 			return nil, errLogsBeingDelivered
@@ -92,28 +90,168 @@ func (w *waitingLogs) addTo(ctx context.Context, period string, read func() (*te
 	}
 }
 
-// mayAdd reports whether the spend of the waiting logs can be added to what was
-// read: when no log is left that may be in both (sure), or when the control plane
-// did not take those for holdLogsFor although it answers. A budget must not wait
-// for that for good, and counts them twice at the worst.
-func (w *waitingLogs) mayAdd(sure bool) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+// tryAddTo is addTo with one read. It reports whether logs were delivered
+// meanwhile.
+func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery) (_ *tenant.SpendSummary, delivered bool, _ error) {
+	if q.slots != nil {
+		select {
+		case q.slots <- struct{}{}:
+			defer func() { <-q.slots }()
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+	}
+	if w == nil || w.spool == nil {
+		summary, err := q.read(ctx)
+		return summary, false, err
+	}
+	sure := true
+	if q.holds() || w.unsure() {
+		var resume func()
+		resume, sure = w.pause(ctx)
+		defer resume()
+	}
+	before, spoolErr := w.ids(ctx)
+	summary, err := q.read(ctx)
+	if err != nil || summary == nil {
+		return summary, false, err
+	}
+	now, err := w.now(ctx)
 	switch {
-	case sure:
-		w.unsureSince, w.unsureLogged = time.Time{}, false
-		return true
-	case w.unsureSince.IsZero():
-		w.unsureSince = time.Now()
+	case ctx.Err() != nil:
+		return nil, false, ctx.Err()
+	case spoolErr != nil || err != nil:
+		if !w.unreadable.Swap(true) {
+			slog.Warn("spend seed: the request-log spool could not be read; seeding without it", "error", cmp.Or(spoolErr, err))
+		}
+		return summary, false, nil
+	case now.Delivered(before), sure && w.unsure(): // or sent, and not answered
+		return nil, true, nil
+	case !sure:
+		w.pauses.countsTwice()
 	}
-	if time.Since(w.unsureSince) < holdLogsFor {
-		return false
+	start := logspool.SummaryPeriodStart(summary, q.period, time.Now())
+	spend := now.Spend(q.period, start)
+	if q.org != "" {
+		spend = now.OrgSpend(q.org, q.period, start)
 	}
-	if !w.unsureLogged {
+	return logspool.Merge(summary, spend, q.period, start), false, nil
+}
+
+// A read waits pauseWait at the most for the lease that it pauses the deliveries
+// with, and asks for it every pausePoll. A gateway that delivers gives the lease up
+// after two seconds (logging.drainTurn) and the batch it is sending: that one may be
+// in the recorded spend already. One that was killed holds it until it runs out.
+const (
+	pauseWait = 10 * time.Second
+	pausePoll = 100 * time.Millisecond
+)
+
+// After pauseTurn the reads let the deliveries have the lease for deliveryTurn: a
+// control plane that takes logs may not answer the reads.
+var (
+	pauseTurn    = 30 * time.Second
+	deliveryTurn = 1500 * time.Millisecond
+)
+
+// pauses is the pause that the running reads share.
+type pauses struct {
+	mu     sync.Mutex
+	reads  int
+	resume func() // nil when no read has the lease
+	from   time.Time
+	// sure is set when no log waited at the start of the pause that the control
+	// plane may have already, and twice is when spend was last used without that.
+	sure  bool
+	twice time.Time
+	// next is when a read may pause the deliveries again. Until noWait none waits
+	// for the lease, as another has just waited in vain.
+	next, noWait time.Time
+}
+
+// countsTwice notes that the spend of logs is used that the control plane may have
+// already, and does not take now. A budget does not wait for that.
+func (p *pauses) countsTwice() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.twice.IsZero() {
 		slog.Warn("spend seed: the control plane does not take request logs that it may have already; their spend can count twice until the next restart")
 	}
-	w.unsureLogged = true
-	return true
+	p.twice = time.Now()
+}
+
+func (w *waitingLogs) unsure() bool { return w.sender != nil && w.sender.Unsure() }
+
+// pause keeps every gateway on this spool from delivering waiting logs until
+// resume is called: they deliver under a lease, and the read then has it. Without
+// that, a delivery of many batches would make each read start again, and the calls
+// that wait for one would be refused until all are delivered. A read that does not
+// get the lease goes on without it. The pause starts with sending the logs that the
+// control plane may have although they wait, as when a gateway was killed before
+// the answer came; sure reports that none of them is left.
+func (w *waitingLogs) pause(ctx context.Context) (resume func(), sure bool) {
+	for end := time.Now().Add(pauseWait); ; {
+		resume, sure, err := w.tryPause(ctx, end)
+		if resume != nil {
+			return resume, sure
+		}
+		if err != nil || ctx.Err() != nil {
+			return func() {}, !w.unsure()
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(pausePoll):
+		}
+	}
+}
+
+// errNoPause is why a read that waited for the lease until end goes on without it.
+var errNoPause = errors.New("another gateway keeps the lease")
+
+// tryPause returns nil when others have the lease, or are to have it.
+func (w *waitingLogs) tryPause(ctx context.Context, end time.Time) (resume func(), sure bool, _ error) {
+	p := &w.pauses
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	ours := p.resume != nil
+	if !ours && !now.Before(p.next) {
+		lease, err := w.spool.Acquire(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		if lease != nil {
+			p.resume, p.from = logspool.Keep(lease), now
+			ours = true
+			p.sure = !w.unsure()
+			// Not for each org's own read while the control plane takes none.
+			if !p.sure && now.Sub(p.twice) >= pauseTurn {
+				p.sure = w.sender.SendUnsure(ctx, lease)
+			}
+		}
+	}
+	if !ours || now.Sub(p.from) >= pauseTurn {
+		if now.After(end) {
+			p.noWait = now.Add(pauseTurn)
+		}
+		if now.Before(p.noWait) {
+			return nil, false, errNoPause
+		}
+		return nil, false, nil
+	}
+	p.reads++
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.reads--; p.reads > 0 {
+			return
+		}
+		p.resume()
+		p.resume = nil
+		if time.Since(p.from) >= pauseTurn {
+			p.next = time.Now().Add(deliveryTurn)
+		}
+	}, p.sure, nil
 }
 
 func (w *waitingLogs) ids(ctx context.Context) ([]string, error) {
@@ -122,27 +260,31 @@ func (w *waitingLogs) ids(ctx context.Context) ([]string, error) {
 	return w.spool.Waiting(ctx)
 }
 
-// now is the spend of the logs that wait now.
+// now is the spend of the logs that wait now: when the caller has its turn, never
+// what another read before that.
 func (w *waitingLogs) now(ctx context.Context) (*logspool.Raw, error) {
-	ids, err := w.ids(ctx)
-	if err != nil {
-		return nil, err
-	}
-	w.mu.Lock()
-	last := w.last
-	w.mu.Unlock()
-	if last != nil && last.SameAs(ids, logspool.PeriodStart(w.spool.Period(), time.Now())) {
-		return last, nil
+	select {
+	case w.turn <- struct{}{}:
+		defer func() { <-w.turn }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	ctx, cancel := context.WithTimeout(ctx, readWaitingTimeout)
 	defer cancel()
-	raw, err := w.spool.Snapshot(ctx, w.key)
+	raw, err := w.spool.Snapshot(ctx, w.last, w.key)
 	if err != nil {
 		return nil, err
 	}
-	w.mu.Lock()
-	w.last, w.warned = raw, false
-	w.mu.Unlock()
+	w.last = raw
+	w.unreadable.Store(false)
+	if w.forget == nil {
+		w.forget = time.AfterFunc(keepWaitingLogs, func() {
+			w.turn <- struct{}{}
+			w.last = nil
+			<-w.turn
+		})
+	}
+	w.forget.Reset(keepWaitingLogs)
 	return raw, nil
 }
 
@@ -162,43 +304,4 @@ func (w *waitingLogs) alone(ctx context.Context, period string) *tenant.SpendSum
 		return nil
 	}
 	return logspool.Merge(nil, spend, period, start)
-}
-
-// unread logs that a summary is used without the waiting logs, as they cannot be
-// read: once until they can.
-func (w *waitingLogs) unread(err error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !w.warned {
-		slog.Warn("spend seed: the request-log spool could not be read; seeding without it", "error", err)
-	}
-	w.warned = true
-}
-
-// holdLogsFor is how long the waiting logs are still held at the most once the
-// control plane answers a read or takes a log.
-var holdLogsFor = time.Minute
-
-// letLogsGo lets the logs that waited when the gateway started go to the control
-// plane. The seed calls it when it is over: a delivery during a read makes the
-// gateway read again, so the start of the deliveries waits for the first reads.
-func (s *spendSeeder) letLogsGo() {
-	s.logsGo.Do(func() { close(s.logsMayGo) })
-}
-
-// letLogsGoSoon is for a seed that is not over although the control plane is
-// there, as with one period that it cannot tell or that takes too long. The logs
-// do not wait for that for good.
-func (s *spendSeeder) letLogsGoSoon() {
-	s.logsGoLater.Do(func() { time.AfterFunc(holdLogsFor, s.letLogsGo) })
-}
-
-// answered reports whether the control plane gave an answer to the read that
-// failed with err, so that it can take request logs too.
-func answered(err error) bool {
-	var status *tenant.SpendSyncStatusError
-	if errors.As(err, &status) {
-		return status.StatusCode != http.StatusBadGateway && status.StatusCode != http.StatusServiceUnavailable && status.StatusCode != http.StatusGatewayTimeout
-	}
-	return errors.Is(err, tenant.ErrSpendSummaryTooLarge) || errors.Is(err, errSpendOfAnotherPeriod)
 }
