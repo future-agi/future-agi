@@ -15,6 +15,7 @@ test(
       steps: [
         "seed a provider credential with a model for the isolated organization",
         "open /dashboard/gateway/overview and verify it redirects cleanly to /dashboard/gateway Overview",
+        "pick the seeded model in the Overview's Configured model list",
         "open /dashboard/gateway/models and verify it degrades cleanly on /agentcc/managed-models/ 404 into Your models showing the seeded model",
         "open /dashboard/gateway/models/catalog, /models/your, and /models/auto",
         "open /dashboard/gateway/models/:provider/:model and verify the model detail view and tabs",
@@ -22,7 +23,7 @@ test(
         "open /dashboard/gateway/runs, open a run id to /dashboard/gateway/runs/:runId, and navigate back to Runs",
       ],
       backendChecks: [
-        "provider credential creation succeeds for the organization and exposes the seeded model on /agentcc/gateways/default/providers/",
+        "provider credential creation succeeds for the organization and exposes the seeded model on /agentcc/gateways/default/providers/ as pushed",
         "missing /agentcc/managed-models/ route (404) does not fail the gateway Overview, Models, Model Detail, or Auto routing pages",
         "request-logs read behind /dashboard/gateway/runs succeeds cleanly",
       ],
@@ -50,6 +51,10 @@ test(
       page.getByRole("heading", { level: 1, name: "Overview" }),
     ).toBeVisible({ timeout: UI_READY });
     await expect(page).toHaveURL(/\/dashboard\/gateway\/?$/);
+    const configuredModel = page.getByLabel("Configured model");
+    const seededRoute = `${providerName}/${modelName}`;
+    await configuredModel.selectOption(seededRoute, { timeout: UI_READY });
+    await expect(configuredModel).toHaveValue(seededRoute);
 
     await page.goto("/dashboard/gateway/capabilities", {
       waitUntil: "domcontentloaded",
