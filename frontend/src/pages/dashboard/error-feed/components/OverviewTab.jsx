@@ -491,7 +491,7 @@ function EventsUsersChart({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDark, eventsData.length]);
+  }, [isDark, data, deployMarkersProp]);
 
   const inner = (
     <Box
@@ -2997,7 +2997,6 @@ export default function OverviewTab({
               <EventsUsersChart
                 flat
                 data={eventsOverTime}
-                deployMarkers={[]}
                 loading={isOverviewLoading && !overview}
               />
             ) : (
