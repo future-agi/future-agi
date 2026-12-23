@@ -9,15 +9,9 @@ import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useNavigate } from "react-router-dom";
 
-import {
-  isUnanswered,
-  retryIdempotent,
-  retryIdempotentDelay,
-  useEnvironments,
-  useFormKey,
-  useSandboxMutation,
-  useScope,
-} from "../api/queries";
+import { makeErrorText, useMakeOnce } from "../api/makeOnce";
+import { useEnvironments, useScope } from "../api/queries";
+import useLinkNotice from "../components/useLinkNotice";
 import ShowAsCode from "../../code/ShowAsCode";
 import { sandboxCreateRequest } from "../../code/sandboxRequests";
 import SandboxIcon from "../components/SandboxIcon";
@@ -31,8 +25,8 @@ import {
   sizeSummary,
   validateForm,
 } from "../lib/createForm";
-import { sandboxSettingsHref } from "../lib/links";
-import { CREATE_BLOCKED_LINE, sandboxErrorText } from "../lib/offerCopy";
+import { sandboxPath, sandboxSettingsHref } from "../lib/links";
+import { CREATE_BLOCKED_LINE } from "../lib/offerCopy";
 import CreateBlockedPanel from "./CreateBlockedPanel";
 import CreateSandboxForm from "./CreateSandboxForm";
 
@@ -124,15 +118,20 @@ export default function CreateSandboxDrawer({
   // Read when the drawer opens: the Environment source shows only when the
   // workspace has a container environment to start from.
   const environments = useEnvironments(open);
-  const key = useFormKey();
-  const create = useSandboxMutation(
-    (api, { payload, idempotencyKey }) =>
-      api.create(payload, { idempotencyKey }),
+  const notify = useLinkNotice();
+  const create = useMakeOnce(
+    (api, payload, sent) => api.create(payload, sent),
     {
-      retry: retryIdempotent,
-      retryDelay: retryIdempotentDelay,
-      onSuccess: (sandbox) => onCreated(sandbox),
-      onError: (error) => key.failed(error),
+      sameFormSameKey: true,
+      onMade: (sandbox, here) => {
+        if (here) onCreated(sandbox);
+        else
+          notify(`${sandbox.name} is ready`, {
+            link: "Open it",
+            to: sandboxPath(sandbox.id),
+            variant: "success",
+          });
+      },
     },
   );
 
@@ -141,7 +140,6 @@ export default function CreateSandboxDrawer({
       setDraft(submitBlocked ? null : initialForm(caps, initialImage));
       setErrors({});
       create.reset();
-      key.reset();
     }
     // Reset when the drawer opens or its preselected image changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -178,8 +176,7 @@ export default function CreateSandboxDrawer({
     const found = validateForm(form, caps);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
-    const payload = buildCreatePayload(form, caps);
-    create.mutate({ payload, idempotencyKey: key.next(payload) });
+    create.press(buildCreatePayload(form, caps));
   };
 
   return (
@@ -303,9 +300,10 @@ export default function CreateSandboxDrawer({
         >
           {create.error && (
             <Alert severity="error" sx={{ mb: 1.5 }} data-testid="create-error">
-              {sandboxErrorText(create.error)}
-              {isUnanswered(create.error) &&
-                " The sandbox may have been made all the same. Create it again without changing the form to open it."}
+              {makeErrorText(create.error, {
+                what: "The sandbox",
+                where: "the list of sandboxes",
+              })}
             </Alert>
           )}
           <Box

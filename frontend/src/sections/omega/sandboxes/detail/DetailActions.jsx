@@ -13,15 +13,10 @@ import { useNavigate } from "react-router-dom";
 import { ClosableDialog } from "src/components/custom-dialog";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
-import {
-  isUnanswered,
-  newIdempotencyKey,
-  retryIdempotent,
-  retryIdempotentDelay,
-  useDeleteSandbox,
-  useSandboxMutation,
-} from "../api/queries";
+import { isUnanswered, makeErrorText, useMakeOnce } from "../api/makeOnce";
+import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
+import useLinkNotice from "../components/useLinkNotice";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
   PAUSE_HELPER,
@@ -49,16 +44,20 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const [confirming, setConfirming] = useState(false);
-  /** `unsure`: what to add when no answer came and it may have worked. */
-  const notifyError = (error, unsure) =>
-    enqueueSnackbar(
-      [sandboxErrorText(error), isUnanswered(error) && unsure]
-        .filter(Boolean)
-        .join(" "),
-      { variant: "error" },
-    );
+  const notifyLink = useLinkNotice();
+  const notifyError = (error) =>
+    enqueueSnackbar(sandboxErrorText(error), { variant: "error" });
+  /** It may have worked all the same: say so, and lead to where it shows. */
+  const notifyNotMade = (error, { what, where, link, to }) =>
+    isUnanswered(error)
+      ? notifyLink(makeErrorText(error, { what, where }), {
+          link,
+          to,
+          variant: "warning",
+        })
+      : notifyError(error);
   const hibernate = useSandboxMutation((api) => api.hibernate(sandbox.id), {
-    onError: (error) => notifyError(error),
+    onError: notifyError,
   });
   const api = useSandboxesApi();
   const pause = useSandboxMutation((client) => client.pause(sandbox.id), {
@@ -83,42 +82,47 @@ export default function DetailActions({ sandbox, onLeaving }) {
     onError: (error) =>
       enqueueSnackbar(resumeErrorText(error), { variant: "error" }),
   });
-  // The key is made by the click and handed to the call, so a call that is
-  // sent again after a lost answer is still the same click.
-  const fork = useSandboxMutation(
-    (client, idempotencyKey) =>
+  const fork = useMakeOnce(
+    (client, _, sent) =>
       client.fork(
         sandbox.id,
         { name: `${sandbox.name}-fork`.slice(0, 120) },
-        { idempotencyKey },
+        sent,
       ),
     {
-      retry: retryIdempotent,
-      retryDelay: retryIdempotentDelay,
-      onSuccess: (created) => {
-        enqueueSnackbar(`Forked ${sandbox.name}`, { variant: "success" });
-        if (created?.id) navigate(sandboxPath(created.id));
+      subject: sandbox.id,
+      onMade: (created, here) => {
+        const done = `Forked ${sandbox.name}`;
+        if (!created?.id || here) {
+          enqueueSnackbar(done, { variant: "success" });
+          if (created?.id) navigate(sandboxPath(created.id));
+        } else
+          notifyLink(done, {
+            link: "Open the copy",
+            to: sandboxPath(created.id),
+            variant: "success",
+          });
       },
-      onError: (error) =>
-        notifyError(
-          error,
-          "The fork may have been made all the same: look in the list of sandboxes before you try again.",
-        ),
+      onFailed: (error) =>
+        notifyNotMade(error, {
+          what: "The copy",
+          where: "the list of sandboxes",
+          link: "Open the list",
+          to: sandboxesPath(),
+        }),
     },
   );
-  const quickSnapshot = useSandboxMutation(
-    (client, idempotencyKey) => client.snapshot(sandbox.id, { idempotencyKey }),
+  const quickSnapshot = useMakeOnce(
+    (client, _, sent) => client.snapshot(sandbox.id, sent),
     {
-      retry: retryIdempotent,
-      retryDelay: retryIdempotentDelay,
-      onSuccess: () => {
-        enqueueSnackbar("Snapshot taken", { variant: "success" });
-      },
-      onError: (error) =>
-        notifyError(
-          error,
-          "The snapshot may have been taken all the same: look in the Snapshots tab before you try again.",
-        ),
+      onMade: () => enqueueSnackbar("Snapshot taken", { variant: "success" }),
+      onFailed: (error) =>
+        notifyNotMade(error, {
+          what: "The snapshot",
+          where: "the Snapshots tab",
+          link: "Open the tab",
+          to: sandboxPath(sandbox.id, "snapshots"),
+        }),
     },
   );
   const destroy = useDeleteSandbox(sandbox.id, {
@@ -155,7 +159,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={quickSnapshot.isPending}
           disabled={busy}
-          onClick={() => quickSnapshot.mutate(newIdempotencyKey())}
+          onClick={() => quickSnapshot.press()}
           startIcon={<SandboxIcon name="camera" size={14} />}
           data-testid="sandbox-quick-snapshot"
         >
@@ -169,7 +173,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={fork.isPending}
           disabled={busy}
-          onClick={() => fork.mutate(newIdempotencyKey())}
+          onClick={() => fork.press()}
           startIcon={<SandboxIcon name="fork" size={14} />}
           data-testid="sandbox-fork"
         >
