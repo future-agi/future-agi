@@ -51,3 +51,32 @@ func TestMaxInFlightEnvOverride(t *testing.T) {
 		t.Fatalf("server.max_in_flight = %d, want 0 from AGENTCC_MAX_IN_FLIGHT", cfg.Server.MaxInFlight)
 	}
 }
+
+func TestMaxInFlightPerOrgDefaultsAndOverrides(t *testing.T) {
+	if got := DefaultMaxInFlightPerOrg(512); got != 128 {
+		t.Fatalf("DefaultMaxInFlightPerOrg(512) = %d, want 128", got)
+	}
+	if got := DefaultMaxInFlightPerOrg(2); got != 1 {
+		t.Fatalf("DefaultMaxInFlightPerOrg(2) = %d, want 1", got)
+	}
+	if got := DefaultMaxInFlightPerOrg(1); got != 0 {
+		t.Fatalf("DefaultMaxInFlightPerOrg(1) = %d, want 0", got)
+	}
+	if got := (ServerConfig{MaxInFlight: 512, MaxInFlightPerOrg: -1}).EffectiveMaxInFlightPerOrg(); got != 0 {
+		t.Fatalf("EffectiveMaxInFlightPerOrg(disabled) = %d, want 0", got)
+	}
+	if got := (ServerConfig{MaxInFlight: 100, MaxInFlightPerOrg: 250}).EffectiveMaxInFlightPerOrg(); got != 100 {
+		t.Fatalf("EffectiveMaxInFlightPerOrg(clamped) = %d, want 100", got)
+	}
+
+	t.Setenv("AGENTCC_ADMIN_TOKEN", strongToken)
+	t.Setenv("AGENTCC_MAX_IN_FLIGHT", "400")
+	t.Setenv("AGENTCC_MAX_IN_FLIGHT_PER_ORG", "64")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	if cfg.Server.EffectiveMaxInFlightPerOrg() != 64 {
+		t.Fatalf("EffectiveMaxInFlightPerOrg() = %d, want 64 from AGENTCC_MAX_IN_FLIGHT_PER_ORG", cfg.Server.EffectiveMaxInFlightPerOrg())
+	}
+}
