@@ -15894,7 +15894,8 @@
         "/agentcc/guardrail-feedback/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_list",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "page",
@@ -15956,7 +15957,8 @@
             },
             "post": {
                 "operationId": "agentcc_guardrail-feedback_create",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16055,7 +16057,8 @@
         "/agentcc/guardrail-feedback/{id}/": {
             "get": {
                 "operationId": "agentcc_guardrail-feedback_read",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -16077,7 +16080,8 @@
             },
             "put": {
                 "operationId": "agentcc_guardrail-feedback_update",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16108,7 +16112,8 @@
             },
             "patch": {
                 "operationId": "agentcc_guardrail-feedback_partial_update",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -16139,7 +16144,8 @@
             },
             "delete": {
                 "operationId": "agentcc_guardrail-feedback_delete",
-                "description": "Feedback on guardrail decisions. Org-scoped.",
+                "summary": "Feedback on guardrail decisions, scoped to the request log's workspace.",
+                "description": "An Owner or Admin answers about, and reads, the feedback of every request\nlog the Logs view shows them (``reads_organization_request_logs``).",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -37415,7 +37421,24 @@
             "get": {
                 "operationId": "model-hub_dataset_annotation-summary_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -37441,6 +37464,18 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -37450,7 +37485,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -37465,7 +37502,24 @@
             "get": {
                 "operationId": "model-hub_dataset_eval-stats_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -37512,7 +37566,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -37595,7 +37651,24 @@
             "get": {
                 "operationId": "model-hub_dataset_run-prompt-stats_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -37642,7 +37715,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -153766,7 +153841,7 @@
                     {
                         "name": "topic",
                         "in": "query",
-                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
                         "required": false,
                         "type": "string",
                         "maxLength": 128
@@ -154969,7 +155044,7 @@
                     {
                         "name": "topic",
                         "in": "query",
-                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
                         "required": false,
                         "type": "string",
                         "maxLength": 128
@@ -155205,7 +155280,7 @@
                     {
                         "name": "topic",
                         "in": "query",
-                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
                         "required": false,
                         "type": "string",
                         "maxLength": 128
@@ -187485,6 +187560,16 @@
                 },
                 "model_map": {
                     "title": "Model map",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "managed_models": {
+                    "title": "Managed models",
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
@@ -232810,6 +232895,12 @@
                     "title": "Huggingface dataset split",
                     "type": "string",
                     "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "Hub branch, tag or commit to read; send the resolved commit.",
+                    "type": "string",
+                    "maxLength": 200
                 }
             }
         },
@@ -232944,6 +233035,44 @@
                 }
             }
         },
+        "ManualDatasetColumn": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "text",
+                        "integer",
+                        "float",
+                        "boolean",
+                        "json",
+                        "array",
+                        "datetime"
+                    ],
+                    "default": "text"
+                },
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "enum": [
+                        "input",
+                        "expected",
+                        "metadata"
+                    ],
+                    "default": "metadata"
+                }
+            }
+        },
         "ManualDatasetCreateRequest": {
             "required": [
                 "dataset_name"
@@ -232953,19 +233082,46 @@
                 "dataset_name": {
                     "title": "Dataset name",
                     "type": "string",
+                    "maxLength": 2000,
                     "minLength": 1
                 },
                 "number_of_rows": {
                     "title": "Number of rows",
                     "type": "integer",
                     "default": 1,
-                    "minimum": 1
+                    "maximum": 100,
+                    "minimum": 0
                 },
                 "number_of_columns": {
                     "title": "Number of columns",
                     "type": "integer",
-                    "default": 1,
+                    "maximum": 100,
                     "minimum": 1
+                },
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ManualDatasetColumn"
+                    }
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "rows",
+                        "task_suite"
+                    ]
+                },
+                "environment": {
+                    "title": "Environment",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -233632,6 +233788,12 @@
                     "title": "Dataset path",
                     "type": "string",
                     "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "Hub branch, tag or commit to read; send the resolved commit.",
+                    "type": "string",
+                    "maxLength": 200
                 }
             }
         },
@@ -234633,6 +234795,12 @@
                     "title": "Huggingface dataset split",
                     "type": "string",
                     "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "Hub branch, tag or commit to read; send the resolved commit.",
+                    "type": "string",
+                    "maxLength": 200
                 }
             }
         },
@@ -299269,13 +299437,14 @@
                 "start_time_ms": {
                     "title": "Start time ms",
                     "type": "integer",
-                    "default": 0,
+                    "maximum": 9223372036854775807,
                     "minimum": 0
                 },
                 "end_time_ms": {
                     "title": "End time ms",
                     "type": "integer",
                     "default": 0,
+                    "maximum": 9223372036854775807,
                     "minimum": 0
                 },
                 "confidence_score": {
@@ -337862,6 +338031,18 @@
                     "minimum": -2147483648,
                     "x-nullable": true
                 },
+                "reported_duration_ms": {
+                    "title": "Reported duration ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "text_timeline_source": {
+                    "title": "Text timeline source",
+                    "type": "string",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "start_time": {
                     "title": "Start time",
                     "type": "string",
@@ -340517,6 +340698,11 @@
                     "type": "integer",
                     "readOnly": true
                 },
+                "skipped_dataset_row_count": {
+                    "title": "Skipped dataset row count",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "scenario_ids": {
                     "type": "array",
                     "items": {
@@ -342192,6 +342378,13 @@
                         "Cancelled"
                     ],
                     "readOnly": true
+                },
+                "failure_reason": {
+                    "title": "Failure reason",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "agent_type": {
                     "title": "Agent type",
@@ -344399,6 +344592,11 @@
                     "title": "Start time ms",
                     "type": "integer"
                 },
+                "observed_start_time_ms": {
+                    "title": "Observed start time ms",
+                    "description": "Delivery offset before display clamping.",
+                    "type": "integer"
+                },
                 "ok": {
                     "title": "Ok",
                     "type": "boolean"
@@ -345686,6 +345884,18 @@
                     "type": "integer",
                     "maximum": 2147483647,
                     "minimum": -2147483648,
+                    "x-nullable": true
+                },
+                "reported_duration_ms": {
+                    "title": "Reported duration ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "text_timeline_source": {
+                    "title": "Text timeline source",
+                    "type": "string",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "start_time": {
@@ -360691,6 +360901,13 @@
                 "sampling_policy": {
                     "$ref": "#/definitions/SamplingPolicy"
                 },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
                 "last_run": {
                     "title": "Last run",
                     "type": "string",
@@ -363247,6 +363464,13 @@
             "properties": {
                 "sampling_policy": {
                     "$ref": "#/definitions/SamplingPolicy"
+                },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
                 },
                 "name": {
                     "title": "Name",
@@ -394035,7 +394259,7 @@
                 },
                 "topic": {
                     "title": "Topic",
-                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
                     "type": "string",
                     "maxLength": 128
                 }
@@ -395094,7 +395318,7 @@
                 },
                 "topic": {
                     "title": "Topic",
-                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
                     "type": "string",
                     "maxLength": 128
                 }
@@ -395367,7 +395591,7 @@
                 },
                 "topic": {
                     "title": "Topic",
-                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
                     "type": "string",
                     "maxLength": 128
                 }

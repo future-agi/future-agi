@@ -5493,6 +5493,10 @@ export type GatewayConfigPatchRequestApiModelMap = {
   [key: string]: { [key: string]: unknown };
 };
 
+export type GatewayConfigPatchRequestApiManagedModels = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface GatewayConfigPatchRequestApi {
   guardrails?: GatewayConfigPatchRequestApiGuardrails;
   routing?: GatewayConfigPatchRequestApiRouting;
@@ -5509,6 +5513,7 @@ export interface GatewayConfigPatchRequestApi {
   audit?: GatewayConfigPatchRequestApiAudit;
   model_database?: GatewayConfigPatchRequestApiModelDatabase;
   model_map?: GatewayConfigPatchRequestApiModelMap;
+  managed_models?: GatewayConfigPatchRequestApiManagedModels;
   /** @maxLength 500 */
   change_description?: string;
 }
@@ -20575,6 +20580,11 @@ export interface HuggingFaceDatasetCreateRequestApi {
   huggingface_dataset_config?: string;
   /** @minLength 1 */
   huggingface_dataset_split: string;
+  /**
+   * Hub branch, tag or commit to read; send the resolved commit.
+   * @maxLength 200
+   */
+  revision?: string;
 }
 
 export interface DatasetCreateStartedResultApi {
@@ -20616,13 +20626,69 @@ export interface LocalFileDatasetCreateStartedResponseApi {
   result: LocalFileDatasetCreateStartedResultApi;
 }
 
+export type ManualDatasetCreateRequestApiKind =
+  (typeof ManualDatasetCreateRequestApiKind)[keyof typeof ManualDatasetCreateRequestApiKind];
+
+export const ManualDatasetCreateRequestApiKind = {
+  rows: "rows",
+  task_suite: "task_suite",
+} as const;
+
+export type ManualDatasetCreateRequestApiEnvironment = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type ManualDatasetColumnApiType =
+  (typeof ManualDatasetColumnApiType)[keyof typeof ManualDatasetColumnApiType];
+
+export const ManualDatasetColumnApiType = {
+  text: "text",
+  integer: "integer",
+  float: "float",
+  boolean: "boolean",
+  json: "json",
+  array: "array",
+  datetime: "datetime",
+} as const;
+
+export type ManualDatasetColumnApiRole =
+  (typeof ManualDatasetColumnApiRole)[keyof typeof ManualDatasetColumnApiRole];
+
+export const ManualDatasetColumnApiRole = {
+  input: "input",
+  expected: "expected",
+  metadata: "metadata",
+} as const;
+
+export interface ManualDatasetColumnApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  name: string;
+  type?: ManualDatasetColumnApiType;
+  role?: ManualDatasetColumnApiRole;
+}
+
 export interface ManualDatasetCreateRequestApi {
-  /** @minLength 1 */
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
   dataset_name: string;
-  /** @minimum 1 */
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
   number_of_rows?: number;
-  /** @minimum 1 */
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
   number_of_columns?: number;
+  columns?: ManualDatasetColumnApi[];
+  kind?: ManualDatasetCreateRequestApiKind;
+  environment?: ManualDatasetCreateRequestApiEnvironment;
 }
 
 export interface ManualDatasetCreateResultApi {
@@ -20838,6 +20904,11 @@ export interface DatasetListResponseApi {
 export interface HuggingFaceDatasetConfigRequestApi {
   /** @minLength 1 */
   dataset_path: string;
+  /**
+   * Hub branch, tag or commit to read; send the resolved commit.
+   * @maxLength 200
+   */
+  revision?: string;
 }
 
 export type HuggingFaceDatasetConfigResultApiDatasetInfo = {
@@ -21260,6 +21331,11 @@ export interface HuggingFaceAddRowsRequestApi {
   huggingface_dataset_config: string;
   /** @minLength 1 */
   huggingface_dataset_split: string;
+  /**
+   * Hub branch, tag or commit to read; send the resolved commit.
+   * @maxLength 200
+   */
+  revision?: string;
 }
 
 export interface DatasetRowsImportMessageResultApi {
@@ -46463,9 +46539,15 @@ export interface ALKSimulateTranscriptSegmentApi {
   /** @maxLength 255 */
   speaker_name?: string;
   content: string;
-  /** @minimum 0 */
+  /**
+   * @minimum 0
+   * @maximum 9223372036854776000
+   */
   start_time_ms?: number;
-  /** @minimum 0 */
+  /**
+   * @minimum 0
+   * @maximum 9223372036854776000
+   */
   end_time_ms?: number;
   /**
    * @minimum 0
@@ -62569,6 +62651,8 @@ export interface CallExecutionDetailApi {
    * @maximum 2147483647
    */
   duration_seconds?: number;
+  readonly reported_duration_ms?: number;
+  readonly text_timeline_source?: string;
   readonly start_time?: string;
   readonly transcript?: string;
   /** @minLength 1 */
@@ -63571,6 +63655,7 @@ export interface RunTestExecutionResponseApi {
   readonly status?: string;
   readonly total_scenarios?: number;
   readonly total_calls?: number;
+  readonly skipped_dataset_row_count?: number;
   readonly scenario_ids?: readonly string[];
   readonly max_credits?: number | null;
 }
@@ -64261,6 +64346,8 @@ export interface ScenarioDetailResponseApi {
   readonly deleted?: boolean;
   readonly deleted_at?: string;
   readonly status?: ScenarioDetailResponseApiStatus;
+  /** @minLength 1 */
+  readonly failure_reason?: string;
   /** @minLength 1 */
   readonly agent_type?: string;
   readonly graph?: ScenarioDetailResponseApiGraph;
@@ -65149,6 +65236,8 @@ export interface SimulateRunV3FunctionCallApi {
   output?: SimulateRunV3FunctionCallApiOutput;
   duration_ms?: number;
   start_time_ms?: number;
+  /** Delivery offset before display clamping. */
+  observed_start_time_ms?: number;
   ok?: boolean;
   error?: string;
   refused?: boolean;
@@ -65745,6 +65834,8 @@ export interface CallExecutionV3DetailResponseApi {
    * @maximum 2147483647
    */
   duration_seconds?: number;
+  readonly reported_duration_ms?: number;
+  readonly text_timeline_source?: string;
   readonly start_time?: string;
   readonly transcript?: string;
   /** @minLength 1 */
@@ -72190,6 +72281,8 @@ export interface EvalTaskApi {
    */
   sampling_rate: number;
   sampling_policy?: SamplingPolicyApi;
+  /** Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC. */
+  weekly_spend_limit_usd?: string;
   last_run?: string;
   /**
    * @minimum 1
@@ -73342,6 +73435,8 @@ export const EvalTaskUpdateRequestApiEditType = {
 
 export interface EvalTaskUpdateRequestApi {
   sampling_policy?: SamplingPolicyApi;
+  /** Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC. */
+  weekly_spend_limit_usd?: string;
   /**
    * @minLength 1
    * @maxLength 255
@@ -85811,7 +85906,7 @@ export interface TraceSessionListTopicQueryApi {
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean;
   /**
-   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.
    * @maxLength 128
    */
   topic?: string;
@@ -86293,7 +86388,7 @@ export interface TraceListTopicQueryApi {
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean;
   /**
-   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.
    * @maxLength 128
    */
   topic?: string;
@@ -86417,7 +86512,7 @@ export interface TraceObserveListTopicQueryApi {
   /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
   simulation_filter?: TraceObserveListTopicQueryApiSimulationFilter;
   /**
-   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.
    * @maxLength 128
    */
   topic?: string;
@@ -94833,6 +94928,45 @@ export type ModelHubDatasetOptimizationList200 = {
   next?: string;
   previous?: string;
   results: DatasetOptimizationListApi[];
+};
+
+export type ModelHubDatasetAnnotationSummaryListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetEvalStatsListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetRunPromptStatsListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
 };
 
 export type ModelHubDatasetsQueryListParams = {
@@ -104526,7 +104660,7 @@ export type TracerTraceSessionListSessionsParams = {
    */
   allow_sampled?: boolean;
   /**
-   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.
    * @maxLength 128
    */
   topic?: string;
@@ -104697,7 +104831,7 @@ export type TracerTraceListTracesParams = {
    */
   allow_sampled?: boolean;
   /**
-   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.
    * @maxLength 128
    */
   topic?: string;
@@ -104751,7 +104885,7 @@ export type TracerTraceListTracesOfSessionParams = {
    */
   simulation_filter?: TracerTraceListTracesOfSessionSimulationFilter;
   /**
-   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.
    * @maxLength 128
    */
   topic?: string;

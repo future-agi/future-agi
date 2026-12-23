@@ -1530,8 +1530,11 @@ import type {
   ModelHubAnnotationsListParams,
   ModelHubApiKeysListParams,
   ModelHubApiModelsListListParams,
+  ModelHubDatasetAnnotationSummaryListParams,
+  ModelHubDatasetEvalStatsListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
+  ModelHubDatasetRunPromptStatsListParams,
   ModelHubDatasetsQueryListParams,
   ModelHubDatasetsRowsActivityListParams,
   ModelHubDatasetsSplitsExportListParams,
@@ -21455,7 +21458,9 @@ export const getAgentccGuardrailFeedbackListUrl = (
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackList = async (
   params?: AgentccGuardrailFeedbackListParams,
@@ -21498,7 +21503,9 @@ export const getAgentccGuardrailFeedbackCreateUrl = () => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackCreate = async (
   agentccGuardrailFeedbackApi: NonReadonly<AgentccGuardrailFeedbackApi>,
@@ -21604,7 +21611,9 @@ export const getAgentccGuardrailFeedbackReadUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackRead = async (
   id: string,
@@ -21647,7 +21656,9 @@ export const getAgentccGuardrailFeedbackUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackUpdate = async (
   id: string,
@@ -21693,7 +21704,9 @@ export const getAgentccGuardrailFeedbackPartialUpdateUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackPartialUpdate = async (
   id: string,
@@ -21739,7 +21752,9 @@ export const getAgentccGuardrailFeedbackDeleteUrl = (id: string) => {
 };
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * An Owner or Admin answers about, and reads, the feedback of every request
+log the Logs view shows them (``reads_organization_request_logs``).
+ * @summary Feedback on guardrail decisions, scoped to the request log's workspace.
  */
 export const agentccGuardrailFeedbackDelete = async (
   id: string,
@@ -46268,6 +46283,16 @@ export type modelHubDatasetAnnotationSummaryListResponse403 = {
   status: 403;
 };
 
+export type modelHubDatasetAnnotationSummaryListResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetAnnotationSummaryListResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type modelHubDatasetAnnotationSummaryListResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -46275,7 +46300,7 @@ export type modelHubDatasetAnnotationSummaryListResponse500 = {
 
 export type modelHubDatasetAnnotationSummaryListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type modelHubDatasetAnnotationSummaryListResponseSuccess =
@@ -46285,6 +46310,8 @@ export type modelHubDatasetAnnotationSummaryListResponseSuccess =
 export type modelHubDatasetAnnotationSummaryListResponseError = (
   | modelHubDatasetAnnotationSummaryListResponse400
   | modelHubDatasetAnnotationSummaryListResponse403
+  | modelHubDatasetAnnotationSummaryListResponse404
+  | modelHubDatasetAnnotationSummaryListResponse409
   | modelHubDatasetAnnotationSummaryListResponse500
   | modelHubDatasetAnnotationSummaryListResponseDefault
 ) & {
@@ -46297,16 +46324,34 @@ export type modelHubDatasetAnnotationSummaryListResponse =
 
 export const getModelHubDatasetAnnotationSummaryListUrl = (
   datasetId: string,
+  params?: ModelHubDatasetAnnotationSummaryListParams,
 ) => {
-  return `/model-hub/dataset/${datasetId}/annotation-summary/`;
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/annotation-summary/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/annotation-summary/`;
 };
 
 export const modelHubDatasetAnnotationSummaryList = async (
   datasetId: string,
+  params?: ModelHubDatasetAnnotationSummaryListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetAnnotationSummaryListResponse> => {
   return apiMutator<modelHubDatasetAnnotationSummaryListResponse>(
-    getModelHubDatasetAnnotationSummaryListUrl(datasetId),
+    getModelHubDatasetAnnotationSummaryListUrl(datasetId, params),
     {
       ...options,
       method: "GET",
@@ -46368,16 +46413,36 @@ export type modelHubDatasetEvalStatsListResponse =
   | modelHubDatasetEvalStatsListResponseSuccess
   | modelHubDatasetEvalStatsListResponseError;
 
-export const getModelHubDatasetEvalStatsListUrl = (datasetId: string) => {
-  return `/model-hub/dataset/${datasetId}/eval-stats/`;
+export const getModelHubDatasetEvalStatsListUrl = (
+  datasetId: string,
+  params?: ModelHubDatasetEvalStatsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/eval-stats/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/eval-stats/`;
 };
 
 export const modelHubDatasetEvalStatsList = async (
   datasetId: string,
+  params?: ModelHubDatasetEvalStatsListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetEvalStatsListResponse> => {
   return apiMutator<modelHubDatasetEvalStatsListResponse>(
-    getModelHubDatasetEvalStatsListUrl(datasetId),
+    getModelHubDatasetEvalStatsListUrl(datasetId, params),
     {
       ...options,
       method: "GET",
@@ -46521,16 +46586,36 @@ export type modelHubDatasetRunPromptStatsListResponse =
   | modelHubDatasetRunPromptStatsListResponseSuccess
   | modelHubDatasetRunPromptStatsListResponseError;
 
-export const getModelHubDatasetRunPromptStatsListUrl = (datasetId: string) => {
-  return `/model-hub/dataset/${datasetId}/run-prompt-stats/`;
+export const getModelHubDatasetRunPromptStatsListUrl = (
+  datasetId: string,
+  params?: ModelHubDatasetRunPromptStatsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/run-prompt-stats/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/run-prompt-stats/`;
 };
 
 export const modelHubDatasetRunPromptStatsList = async (
   datasetId: string,
+  params?: ModelHubDatasetRunPromptStatsListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetRunPromptStatsListResponse> => {
   return apiMutator<modelHubDatasetRunPromptStatsListResponse>(
-    getModelHubDatasetRunPromptStatsListUrl(datasetId),
+    getModelHubDatasetRunPromptStatsListUrl(datasetId, params),
     {
       ...options,
       method: "GET",
