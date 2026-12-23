@@ -87,6 +87,10 @@ PROMPT_COMPONENT = "prompt"
 PROMPT_PREFIX = "Prompt "
 AGENT_KIND = "agent"
 RATE_UNIT = "pct"
+# The rate whose attribute has to be found first (``_votes``), and what is
+# found where nobody voted.
+VOTES_RATE = "thumbs_down_rate"
+NO_VOTES = ""
 # The path from an assignment to its fact's fields.
 FACT = "fact__"
 MARKERS_TTL_S = 60
@@ -261,15 +265,35 @@ def attribute(
     if not found:
         return []
     start, end = _bounds(window)
-    key = _attribution_key(project, lens, str(topic_id), measure_id, start, end, found)
+    votes = _votes(project, lens, measure_id, (start, end))
+    if votes == NO_VOTES:
+        return _unattributed(found)
+    key = _attribution_key(
+        project, lens, str(topic_id), measure_id, start, end, found, votes=votes
+    )
 
     def read() -> list[dict]:
         if _eval_changed(project, measure_id, start, end):
             return _unattributed(found)
         population = _Population(project, lens, (start, end))
-        return _evaluate(population, str(topic_id), found, measure_id)
+        return _evaluate(population, str(topic_id), found, measure_id, votes)
 
     return _once(key, read)
+
+
+def _votes(project, lens: str, measure_id: str, window) -> str | None:
+    """The attribute the rule reads a thumbs-down rate from, as the chart's
+    own line does (``analytics.resolved_measure``): the page's
+    (``measures.one_votes_measure``) or, where the page's window holds no
+    vote, the one these days hold. NO_VOTES when no session of theirs voted;
+    None for any other measure, and where the rule reads none
+    (``over_index``). Pages of other windows share these days, so an
+    attribution is kept under it (``_attribution_key``)."""
+    from tracer.services.topics import analytics
+
+    if lens == FALLS_SHORT_LENS or measure_id != VOTES_RATE:
+        return None
+    return analytics.resolved_measure(project, VOTES_RATE, window) or NO_VOTES
 
 
 def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
@@ -395,12 +419,15 @@ def attribute_many(
     if not found:
         return {topic_id: [] for topic_id in ids}
     start, end = _bounds(window)
+    votes = _votes(project, lens, measure_id, (start, end))
+    if votes == NO_VOTES:
+        return {topic_id: _unattributed(found) for topic_id in ids}
     out: dict[str, list[dict]] = {}
     unread: dict[str, str] = {}
     moved = _moved(project)
     for topic_id in ids:
         key = _attribution_key(
-            project, lens, topic_id, measure_id, start, end, found, moved
+            project, lens, topic_id, measure_id, start, end, found, moved, votes=votes
         )
         cached = _kept(key)
         if cached is None:
@@ -420,7 +447,7 @@ def attribute_many(
             if population is None:
                 items = _unattributed(found)
             else:
-                items = _evaluate(population, topic_id, found, measure_id)
+                items = _evaluate(population, topic_id, found, measure_id, votes)
         _keep(unread[topic_id], items, made_of)
         return items
 
@@ -448,16 +475,17 @@ def _moved(project) -> str:
 
 
 def _attribution_key(
-    project, lens, topic_id, measure_id, start, end, found, moved=None
+    project, lens, topic_id, measure_id, start, end, found, moved=None, votes=None
 ) -> str:
     """Where a topic's attribution is kept; ``moved`` is ``_moved`` when the
-    caller has read it."""
+    caller has read it, ``votes`` the attribute a thumbs-down rate is read
+    from (``_votes``), which the measure's id does not say."""
     ids = ",".join(sorted(str(item["id"]) for item in found))
     parts = "|".join(
         [
             str(lens),
             topic_id,
-            str(measure_id),
+            str(measure_id) if votes is None else f"{measure_id}={votes}",
             _stamp(_hour_floor(start)),
             _stamp(_hour_ceil(end)),
             ids,
@@ -615,7 +643,11 @@ class _Population:
 
 
 def _evaluate(
-    population: _Population, topic_id: str, found: list[dict], measure_id: str
+    population: _Population,
+    topic_id: str,
+    found: list[dict],
+    measure_id: str,
+    votes: str | None = None,
 ) -> list[dict]:
     newest = {item["id"] for item in found[-ATTRIBUTE_NEWEST:]}
     topic = population.topic_facts(topic_id)
@@ -627,7 +659,7 @@ def _evaluate(
         if falls_short:
             on, off = population.sides(marker)
             return _over_index(population.facts, topic, on, off, grew)
-        return _rate_gap(population, topic_id, marker, measure_id)
+        return _rate_gap(population, topic_id, marker, measure_id, votes)
 
     # Each release's units and sides are read on their own: at once.
     rules = _at_once(
@@ -682,15 +714,19 @@ def _sides(units, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | N
 
 
 def _rate_gap(
-    population: _Population, topic_id: str, marker: dict, measure_id: str
+    population: _Population,
+    topic_id: str,
+    marker: dict,
+    measure_id: str,
+    votes: str | None = None,
 ) -> str | None:
     from tracer.services.topics import analytics
 
     measure = _rate_measure(measure_id)
-    # The thumbs-down rate reads the page's attribute
-    # (``measures.one_votes_measure``), or outside a page the one the topic's
-    # own facts hold: both sides the same.
-    read = measures.resolve_thumbs(
+    # The thumbs-down rate reads the attribute found for the topic's
+    # attribution (``_votes``), or by itself the one the topic's own facts
+    # hold: both sides the same.
+    read = votes or measures.resolve_thumbs(
         measures.parse_id(measure), population.topic_facts(topic_id)
     )
     if read is None:

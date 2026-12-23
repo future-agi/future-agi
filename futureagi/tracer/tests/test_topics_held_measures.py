@@ -590,3 +590,109 @@ def test_the_marks_read_ahead_are_on_the_pages_own_attribute(voted, monkeypatch)
     )
     page_of(voted, "thumbs_down_rate")
     assert set(seen) == {(timedelta(days=14), f"attr:{VOTES}")}
+
+
+# ── The releases a page on votes marks ──────────────────────────────────────
+DAY, FORTNIGHT = (
+    (HOUR - timedelta(days=1), HOUR),
+    (HOUR - timedelta(days=14), HOUR),
+)
+RELEASED = {
+    "id": "m1",
+    "name": "Prompt v2.4",
+    "at": at(days=5),
+    "kind": "release",
+    "version": "v2.4",
+}
+
+
+def _sides(world, days, key, down_on: int, down_off: int):
+    """30 of Refunds' sessions on the release and 30 off it, ``days`` ago, the
+    first 10 of each with a vote under ``key``, that many of them down."""
+    for version, down in (("v2.4", down_on), ("v2.3", down_off)):
+        for n in range(30):
+            row = fact(world["project"], world["refunds"], at(days=days, minutes=n))
+            row.attrs = {"prompt_version": version}
+            if n < 10:
+                row.attrs[key] = n < down
+            row.save(update_fields=["attrs"])
+
+
+@pytest.fixture
+def released(world, monkeypatch):
+    from tracer.services.topics import release_attribution
+
+    monkeypatch.setattr(
+        release_attribution, "markers_in", lambda *args: [dict(RELEASED)]
+    )
+    monkeypatch.setattr(analytics, "why_refs", lambda *args: {})
+    return world
+
+
+def marks(world, window) -> tuple[str | None, str | None]:
+    """The release Refunds' page marks on the thumbs-down rate over the
+    window, by its rule, and the one its row on the list names."""
+    page = topic_detail.detail(
+        world["project"],
+        world["refunds"],
+        window=window,
+        compare="prev7",
+        measure_id="thumbs_down_rate",
+        unit_ids=None,
+    )
+    listed = analytics.overview(
+        world["project"],
+        "want",
+        window=window,
+        compare="prev7",
+        measure_id="thumbs_down_rate",
+        unit_ids=None,
+        sort=None,
+        with_why=False,
+        daily_measure=True,
+    )
+    [mark] = page["markers"]
+    [row] = [row for row in listed["topics"] if row["name"] == "Refunds"]
+    return mark["rule"], (row["release"] or {}).get("name")
+
+
+def test_a_page_with_no_vote_yet_marks_what_its_days_show(released):
+    """A few sessions a week vote, none of them today. Today's page draws the
+    14 days' votes, so it marks the release on them too, and leaves nothing
+    behind that hides it from the week's page, which shares those days."""
+    _sides(released, days=3, key=VOTES, down_on=8, down_off=1)
+    assert analytics.window_votes(released["project"], DAY) is None
+    found = "rate_gap", "Prompt v2.4"
+    assert marks(released, DAY) == found
+    assert marks(released, WINDOW) == found
+    cache.clear()
+    assert marks(released, WINDOW) == found
+
+
+def test_a_page_marks_releases_on_its_own_attribute(released):
+    """Two weeks of one attribute's votes, then more of another's: the pages
+    of the week and of the 14 days draw a rate each, over the same days, and
+    neither is answered with the other's marks."""
+    _sides(released, days=3, key=VOTES, down_on=8, down_off=1)
+    _sides(released, days=10, key="thumbs_down", down_on=1, down_off=1)
+    _sides(released, days=11, key="thumbs_down", down_on=1, down_off=1)
+    alone = {}
+    for window in (WINDOW, FORTNIGHT):
+        cache.clear()
+        alone[window] = marks(released, window)
+    assert alone == {WINDOW: ("rate_gap", "Prompt v2.4"), FORTNIGHT: (None, None)}
+    for order in ((WINDOW, FORTNIGHT), (FORTNIGHT, WINDOW)):
+        cache.clear()
+        assert {window: marks(released, window) for window in order} == alone
+
+
+def test_days_with_no_vote_mark_no_release(released):
+    from tracer.services.topics import release_attribution
+
+    asked = {"window": FORTNIGHT, "measure_id": "thumbs_down_rate"}
+    refunds = str(released["refunds"].id)
+    unmarked = [{**RELEASED, "attributed": False, "rule": None}]
+    project = released["project"]
+    assert release_attribution.attribute(project, "want", refunds, **asked) == unmarked
+    many = release_attribution.attribute_many(project, "want", [refunds], **asked)
+    assert many == {refunds: unmarked}
