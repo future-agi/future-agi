@@ -58,6 +58,32 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### Data masking, Protect and audit export: the plan is checked when a save turns one on
+
+- These three gateway settings need a paid plan or a licence. The full config
+  save (`POST /agentcc/org-configs/`) checked it on every save. It now checks
+  only when the save turns a setting on. A setting that is already on can be
+  kept, changed and turned off.
+- On the cloud, the save of the console (`update-config`), the two routes that
+  change one guardrail and the activation of an older config version now check
+  the plan too. Without the plan they answer 402 and save nothing. A setting
+  that was turned off cannot be turned on again without the plan.
+- A self-hosted install without a licence loses nothing: every save that
+  worked still works.
+- Data masking and audit export count as on when `enabled` is true. Saved
+  patterns or sinks in a section that is off do not count.
+- On the cloud, Protect counts as on when the gateway would run a Future AGI
+  check, under any name, for the organization or in a key policy.
+- The console shows one message that says which plan or licence is needed. It
+  showed two, and one was only "Failed to save config".
+
+Proof: `agentcc/tests/test_config_licence.py`,
+`frontend/src/sections/gateway/upgradeRequired.test.jsx`.
+
+**Who notices:** an organization on the cloud whose plan lacks one of these
+settings and that turns it on, in the console or through the API. **What to
+do:** get a plan that includes the feature, or leave the setting off.
+
 ### The Logs export holds every column the table can show
 
 - `GET /agentcc/request-logs/export/` adds `application`, `service`, `agent_id`,
