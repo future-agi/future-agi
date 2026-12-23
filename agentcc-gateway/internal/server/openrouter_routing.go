@@ -221,6 +221,9 @@ func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models
 // parentCtx is still live) into a 504 gateway_timeout APIError so failover and
 // model fallbacks treat it as a timeout without seeing a dead parent context.
 func wrapAttemptTimeout(parentCtx, attemptCtx context.Context, err error) error {
+	if routing.DispatchRejection(err) != nil {
+		return err
+	}
 	if err != nil && parentCtx.Err() == nil && attemptCtx.Err() == context.DeadlineExceeded {
 		return models.ErrGatewayTimeout("upstream provider request timed out")
 	}

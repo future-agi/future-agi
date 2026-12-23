@@ -87,6 +87,9 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 // validate and check the actual attempted request before any provider submission.
 func (h *Handlers) reAdmitChangedInspection(ctx context.Context, rc *models.RequestContext) *models.APIError {
 	settleMessagesThinkingForAttempt(rc, rc.Request)
+	if capErr := h.orgReasoningDisabledError(rc, rc.Provider, rc.Request); capErr != nil {
+		return capErr
+	}
 	request := rc.Request
 	if rc.GuardrailRequest != nil {
 		request = rc.GuardrailRequest

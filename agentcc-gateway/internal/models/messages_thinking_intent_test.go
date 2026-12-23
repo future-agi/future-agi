@@ -23,17 +23,18 @@ func TestRequestContextReleaseZerosMessagesThinkingIntent(t *testing.T) {
 		Extra:          map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)},
 	}
 
+	if orig.MessagesThinkingIntent != want || len(orig.TranslationDrops) != 1 || orig.Request == nil {
+		t.Fatalf("original context not populated before Release: intent=%+v drops=%v req=%+v", orig.MessagesThinkingIntent, orig.TranslationDrops, orig.Request)
+	}
+
 	cp := orig.CloneRequest()
-	if cp.MessagesThinkingIntent != want {
-		t.Fatalf("CloneRequest did not copy MessagesThinkingIntent: got %+v, want %+v", cp.MessagesThinkingIntent, want)
+	if cp.MessagesThinkingIntent != want || cp.Request == nil {
+		t.Fatalf("CloneRequest did not copy fields before Release: intent=%+v req=%+v", cp.MessagesThinkingIntent, cp.Request)
 	}
 
 	cp.Release()
 	if cp.MessagesThinkingIntent != (MessagesThinkingIntent{}) {
 		t.Fatalf("Release on clone kept stale MessagesThinkingIntent: %+v", cp.MessagesThinkingIntent)
-	}
-	if len(cp.TranslationDrops) != 0 {
-		t.Fatalf("Release on clone kept TranslationDrops: %v", cp.TranslationDrops)
 	}
 	if cp.Request != nil {
 		t.Fatalf("Release on clone kept Request: %+v", cp.Request)

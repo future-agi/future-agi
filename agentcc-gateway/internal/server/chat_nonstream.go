@@ -233,7 +233,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 		return nil, nil
 	}
 	// Mutating rc.Request in place relies on hedgePlan keeping racing off.
-	if err := h.settleMessagesThinkingForDispatch(ctx, rc); err != nil {
+	if err := h.settleMessagesThinkingForDispatch(ctx, rc, providerID); err != nil {
 		return nil, err
 	}
 	strict := capbudget.RequestAdmission(rc) != nil

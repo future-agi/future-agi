@@ -16,6 +16,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
@@ -1016,8 +1017,43 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 
 // ─── Translation-path helpers ─────────────────────────────────────────────────
 
-func (h *Handlers) settleMessagesThinkingForDispatch(ctx context.Context, rc *models.RequestContext) error {
-	if settleMessagesThinkingForAttempt(rc, rc.Request) {
+func (h *Handlers) orgReasoningDisabledError(rc *models.RequestContext, providerID string, req *models.ChatCompletionRequest) *models.APIError {
+	if h == nil || h.tenantStore == nil || rc == nil || req == nil || !rc.MessagesThinkingIntent.Active || req.Extra == nil {
+		return nil
+	}
+	raw, ok := req.Extra["reasoning_effort"]
+	if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil
+	}
+	orgID := rc.Metadata[tenant.MetadataKeyOrgID]
+	if orgID == "" {
+		return nil
+	}
+	if providerID == "" {
+		providerID = rc.Provider
+	}
+	orgCfg := h.tenantStore.Get(orgID)
+	ov := orgdb.Override(orgCfg, providerID, req.Model)
+	if ov == nil && rc.RoutedModel != "" && rc.RoutedModel != req.Model {
+		ov = orgdb.Override(orgCfg, providerID, rc.RoutedModel)
+	}
+	if ov == nil || ov.Capabilities == nil || ov.Capabilities.Reasoning == nil || *ov.Capabilities.Reasoning {
+		return nil
+	}
+	return &models.APIError{
+		Status:  http.StatusBadRequest,
+		Type:    models.ErrTypeInvalidRequest,
+		Code:    "model_capability_error",
+		Message: fmt.Sprintf("the request asks for reasoning: the organization's model database turns off reasoning for model %q", req.Model),
+	}
+}
+
+func (h *Handlers) settleMessagesThinkingForDispatch(ctx context.Context, rc *models.RequestContext, providerID string) error {
+	changed := settleMessagesThinkingForAttempt(rc, rc.Request)
+	if capErr := h.orgReasoningDisabledError(rc, providerID, rc.Request); capErr != nil {
+		return routing.RejectDispatch(capErr)
+	}
+	if changed {
 		if inspErr := h.reAdmitChangedInspection(ctx, rc); inspErr != nil {
 			return routing.RejectDispatch(inspErr)
 		}
