@@ -399,6 +399,46 @@ func checkCases() []checkCase {
 			in.Model, in.Request = "google/gemini-3-pro", toolTranscript("call_0::sig::c2ln")
 			return in
 		}()},
+		{name: "gemini-3 with parallel tool calls where only the first sibling is signed", in: func() Input {
+			in := byokIn(nil)
+			in.Model = "gemini-3.8-flash"
+			in.Request = &models.ChatCompletionRequest{
+				Messages: []models.Message{{
+					Role: "assistant",
+					ToolCalls: []models.ToolCall{
+						{ID: "call_6dcd2ab940a8fd16-sig-c2ln", Type: "function"},
+						{ID: "call_1", Type: "function"},
+						{ID: "call_2", Type: "function"},
+					},
+				}},
+			}
+			return in
+		}()},
+		{name: "gemini-3 with parallel tool calls where no sibling is signed", in: func() Input {
+			in := byokIn(nil)
+			in.Model = "gemini-3.8-flash"
+			in.Request = &models.ChatCompletionRequest{
+				Messages: []models.Message{{
+					Role: "assistant",
+					ToolCalls: []models.ToolCall{
+						{ID: "call_0", Type: "function"},
+						{ID: "call_1", Type: "function"},
+					},
+				}},
+			}
+			return in
+		}(), wantCode: CodeToolHistoryIncompatible},
+		{name: "gemini-3 does not carry a signature across separate assistant turns", in: func() Input {
+			in := byokIn(nil)
+			in.Model = "gemini-3.8-flash"
+			in.Request = &models.ChatCompletionRequest{
+				Messages: []models.Message{
+					{Role: "assistant", ToolCalls: []models.ToolCall{{ID: "call_6dcd2ab940a8fd16-sig-c2ln", Type: "function"}}},
+					{Role: "assistant", ToolCalls: []models.ToolCall{{ID: "call_1", Type: "function"}}},
+				},
+			}
+			return in
+		}(), wantCode: CodeToolHistoryIncompatible},
 		{name: "gemini-3 named without its vendor", in: func() Input {
 			in := byokIn(nil)
 			in.Model, in.Request = "gemini-3-flash", toolTranscript("call_abc")

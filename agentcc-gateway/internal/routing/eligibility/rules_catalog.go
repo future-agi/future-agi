@@ -150,12 +150,18 @@ func hasUnsignedToolCall(req *models.ChatCompletionRequest, aggregator bool) boo
 			continue
 		}
 		// The native Gemini adapter restores the thought signature from the
-		// tool call id it signed, in either of its id forms. OpenRouter instead
-		// restores opaque extra_content or reasoning_details, never these ids.
+		// tool call id it signed, in either of its id forms. Gemini signs a
+		// parallel-call group (typically only the first sibling), not every
+		// sibling; never carry a signature across separate assistant messages.
+		signed := false
 		for _, tc := range m.ToolCalls {
-			if !gemini.IsSignedToolCallID(tc.ID) {
-				return true
+			if gemini.IsSignedToolCallID(tc.ID) {
+				signed = true
+				break
 			}
+		}
+		if !signed {
+			return true
 		}
 	}
 	return false
