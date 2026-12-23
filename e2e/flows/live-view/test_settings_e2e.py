@@ -248,7 +248,7 @@ def test_settings_e2e_import_does_not_touch_simulate_before_apps_ready(
 
     monkeypatch.setattr(sys, "meta_path", [_ForbidSimulateImport(), *sys.meta_path])
 
-    for driver_value, expect_app in (("", True), ("sandbox", True), ("fake", False)):
+    for driver_value in ("", "sandbox", "fake"):
         if driver_value:
             monkeypatch.setenv("HARNESS_GUEST_DRIVER", driver_value)
         else:
@@ -259,8 +259,13 @@ def test_settings_e2e_import_does_not_touch_simulate_before_apps_ready(
         assert spec is not None and spec.loader is not None
         loaded = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(loaded)
-        expected_entry = f"{loaded.__name__}.E2EFakeGuestRoutingConfig"
-        assert (expected_entry in loaded.INSTALLED_APPS) is expect_app
+        expected_entry = f"{loaded.__name__}.E2EBackendHooksConfig"
+        own_entries = [
+            entry
+            for entry in loaded.INSTALLED_APPS
+            if isinstance(entry, str) and entry.startswith(f"{loaded.__name__}.")
+        ]
+        assert own_entries == [expected_entry]
         assert orig_apps == ["simulate"]
 
 
@@ -275,7 +280,7 @@ def test_e2e_workflow_wrapper_accepts_positional_args_for_non_fake_and_fake_call
             "job-fake": {"metadata": {"fake_guest_script": "voice_vapi_happy.yaml"}},
         },
     )
-    app_config = loaded.E2EFakeGuestRoutingConfig(loaded.__name__, loaded)
+    app_config = loaded.E2EBackendHooksConfig(loaded.__name__, loaded)
     app_config.ready()
     # Calling ready() again must remain idempotent and never double-wrap.
     app_config.ready()
@@ -329,6 +334,22 @@ def test_e2e_workflow_wrapper_accepts_positional_args_for_non_fake_and_fake_call
     )
     assert result_fake == "fake:job-fake"
     assert calls["fake_start"] == [("job-fake", "http://backend:80", False)]
+
+
+def test_e2e_backend_hooks_config_skips_fake_guest_routing_when_driver_is_fake(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded, _calls = _load_settings_e2e(
+        monkeypatch,
+        env={"HARNESS_GUEST_DRIVER": "fake"},
+        job_payloads={},
+    )
+    client = sys.modules["simulate.temporal.client"]
+    orig_start = client.start_hosted_harness_gateway_workflow
+    app_config = loaded.E2EBackendHooksConfig(loaded.__name__, loaded)
+    app_config.ready()
+    assert client.start_hosted_harness_gateway_workflow is orig_start
+    assert not getattr(client, "_e2e_fake_guest_routing_installed", False)
 
 
 def test_e2e_logging_isolates_backend_and_worker_log_handlers(

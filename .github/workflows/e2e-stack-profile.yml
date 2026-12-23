@@ -366,6 +366,15 @@ jobs:
           tags: futureagi/agentcc-gateway:${{ env.IMAGE_TAG }}
           cache-from: ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:gateway', env.CACHE_REPO) || '' }}
 
+      - name: Build reading-route image from PR code
+        if: matrix.stack == 'distributed'
+        run: |
+          args=()
+          if [ "$E2E_COLD_BUILD" = true ]; then
+            args+=(--set reading-route.cache-from=)
+          fi
+          docker buildx bake -f e2e/stack/docker-bake.hcl "${args[@]}" reading-route
+
       - name: Assemble futureagi/standalone from those images
         if: matrix.stack == 'standalone'
         # The docker driver's builder sees the images loaded above; the buildx

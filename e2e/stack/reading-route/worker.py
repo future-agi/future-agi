@@ -7,6 +7,7 @@ isolated across concurrent tests. Never writes or prints any credential value.
 from __future__ import annotations
 
 import concurrent.futures
+import errno
 import http.client
 import inspect
 import json
@@ -71,23 +72,40 @@ def swap_origin(url: str, replacement_base: str) -> str:
     return urlunsplit((dst.scheme, dst.netloc, merged_path, src.query, ""))
 
 
-def allocate_closed_loopback_url() -> str:
-    """Return an HTTP URL on 127.0.0.2 with an ephemeral port nothing listens on."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+def _bind_loopback_ephemeral(sock: socket.socket) -> tuple[str, int]:
+    """Bind ``sock`` to 127.0.0.2:0, falling back to 127.0.0.1:0 when unavailable."""
+    try:
         sock.bind(("127.0.0.2", 0))
-        port = sock.getsockname()[1]
-    return f"http://127.0.0.2:{port}"
+    except OSError as exc:
+        if exc.errno != errno.EADDRNOTAVAIL:
+            raise
+        sock.bind(("127.0.0.1", 0))
+    host, port = sock.getsockname()[:2]
+    return str(host), int(port)
+
+
+def allocate_closed_loopback_url(*, exclude_port: int | None = None) -> str:
+    """Return an HTTP loopback URL on an ephemeral port nothing listens on."""
+    for _ in range(16):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            host, port = _bind_loopback_ephemeral(sock)
+        if exclude_port is None or host != "127.0.0.1" or port != exclude_port:
+            return f"http://{host}:{port}"
+    raise RuntimeError("unable to allocate a distinct closed loopback port")
 
 
 class _StalledLoopbackListener:
-    """TCP listener on 127.0.0.2 that accepts connections and never sends bytes."""
+    """TCP loopback listener that accepts connections and never sends bytes."""
 
     def __init__(self) -> None:
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._sock.bind(("127.0.0.2", 0))
-        self._sock.listen(16)
-        self._sock.settimeout(0.2)
-        self._port = int(self._sock.getsockname()[1])
+        try:
+            self._host, self._port = _bind_loopback_ephemeral(self._sock)
+            self._sock.listen(16)
+            self._sock.settimeout(0.2)
+        except Exception:
+            self._sock.close()
+            raise
         self._stop = threading.Event()
         self._clients_lock = threading.Lock()
         self._clients: list[socket.socket] = []
@@ -100,7 +118,7 @@ class _StalledLoopbackListener:
 
     @property
     def url(self) -> str:
-        return f"https://127.0.0.2:{self._port}"
+        return f"https://{self._host}:{self._port}"
 
     def _accept_loop(self) -> None:
         while not self._stop.is_set():

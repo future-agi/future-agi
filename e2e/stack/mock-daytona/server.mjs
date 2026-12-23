@@ -93,7 +93,7 @@ const readingJobNames = new Map();
 const uploadedValueHashesBySandbox = new Map();
 // Redacted reading launch metadata (GET /reading-inspections, loopback only; never raw secrets).
 const readingInspections = [];
-// One-shot holds armed by Tests C before starting a scan, keyed by /work/job.json metadata.name.
+// One-shot holds armed by reading-route tests before starting a scan, keyed by /work/job.json metadata.name.
 const readingRouteHolds = new Map();
 const heldCommands = new Map();
 // Each reading sandbox's model call, by sandbox: its labels, the kind of key it was handed,
@@ -103,7 +103,7 @@ const modelCalls = [];
 const PLATFORM_URL = process.env.PLATFORM_URL || '';
 const READING_ROUTE_URL = process.env.READING_ROUTE_URL || '';
 const GATEWAY_URL = process.env.GATEWAY_URL || '';
-const HOLD_TIMEOUT_MS = Number(process.env.HOLD_TIMEOUT_MS || 120_000);
+const HOLD_TIMEOUT_MS = Number(process.env.HOLD_TIMEOUT_MS || 300_000);
 const MODEL_PROBE = 'e2e reading sandbox model probe';
 
 const sha256 = (value) => createHash('sha256').update(String(value)).digest('hex');

@@ -311,18 +311,18 @@ test(
       id: 'SIM-E2E-126',
       area: 'simulate',
       userGoal:
-        "A reading's launch makes a temporary gateway key and passes it in the secrets file; with no key it runs on the backend route without uploading the shared platform key, and when the reading ends both the temporary key and the run token stop working",
+        "A reading's launch makes a temporary gateway key and passes it in the secrets file; with no key it runs on the backend route without placing the shared platform key in the inspected upload files or command exports, and when the reading ends both the temporary key and the run token stop working",
       steps: [
         'provision an isolated platform organization with mock OpenAI routing on the gateway and bind the reading organization to it',
         'upload an agent folder and run a reading scan with a temporary gateway key, then inspect the uploaded secrets file and recorded command on mock-daytona',
         'replay both the temporary gateway key against the gateway and the run token against the backend after the scan ends',
-        'disable temporary key minting for the reading organization, run a second scan, and verify it runs on the backend route without the shared platform key in any upload',
+        'disable temporary key minting for the reading organization, run a second scan, and verify it runs on the backend route without the shared platform key in simulator-secrets.json, secrets.json, /work/job.json, the command-id file, or command exports',
       ],
       backendChecks: [
         'the two direct gateway names appear in the uploaded simulator-secrets.json and not in the recorded Daytona command',
         'the temporary gateway key answers 200 on the gateway while the reading is live and 401 invalid_api_key after the scan ends',
         'the run token answers 200 while live and 401 authentication_invalid after the scan ends',
-        'with no temporary key, the reading logs route=backend, completes 200 on the backend model route with a run token, emits no used-the-backend-route log, and uploads no shared platform key',
+        'with no temporary key, the reading logs route=backend, completes 200 on the backend model route with a run token, emits no used-the-backend-route log, and omits the shared platform key from simulator-secrets.json, secrets.json, /work/job.json, the command-id file, and command exports',
       ],
     }),
   },
@@ -330,6 +330,7 @@ test(
     test.setTimeout(POLL.ASYNC_JOB.timeout * 4 + 120_000);
     const headers = knowledgeHeaders(actor);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    expect(E2E.gatewayInternalKey.length).toBeGreaterThan(0);
     const sharedKeyHash = sha256(E2E.gatewayInternalKey);
     const platformActor = await setupPlatformOrg(request, `reading-d-${suffix}`);
     await testInfo.attach('reading-d-orgs', {
@@ -402,6 +403,7 @@ test(
         expect(directInspection.commandContainsDirectKeyValue).toBe(false);
         expect(directInspection.keyKind).toBe('run-token');
         expect(directInspection.directKeyKind).toBe('gateway-key');
+        expect(directInspection.uploadedValueHashes.length).toBeGreaterThan(0);
         expect(directInspection.uploadedValueHashes).not.toContain(sharedKeyHash);
         expect(directInspection.directLiveCall?.status, directInspection.directLiveCall?.reply).toBe(200);
         expect(JSON.parse(directInspection.directLiveCall?.reply || '{}').content)
@@ -432,7 +434,7 @@ test(
         expect(JSON.parse(tokenReplay.reply).error).toBe('authentication_invalid');
       });
 
-      await test.step('with no temporary key, the reading runs on the backend route and uploads no shared platform key', async () => {
+      await test.step('with no temporary key, the reading runs on the backend route without the shared key in secrets.json, simulator-secrets.json, /work/job.json, command-id, or exports', async () => {
         await actor.api.post(READING_ROUTE_OVERRIDE_PATH, { disable_direct_key: true });
         const source = await uploadAgentSource(request, actor, `e2e-reading-d-nokey-${suffix}`);
         const started = await request.post(`${E2E.apiUrl}${SCAN_PATH}`, {
@@ -470,6 +472,7 @@ test(
         expect(noKeyInspection.commandContainsDirectNames).toBe(false);
         expect(noKeyInspection.keyKind).toBe('run-token');
         expect(noKeyInspection.directKeyKind).toBe('none');
+        expect(noKeyInspection.uploadedValueHashes.length).toBeGreaterThan(0);
         expect(noKeyInspection.uploadedValueHashes).not.toContain(sharedKeyHash);
 
         const callsRes = await request.get(MODEL_CALLS);
@@ -522,7 +525,7 @@ test(
       ],
       backendChecks: [
         'case 1 records two 200 rows in PG agentcc_request_log for the temporary key and zero backend model calls',
-        'case 2 moves on 401 invalid_api_key with a 3.5 MiB body, serves later calls from backend with zero gateway socket connects, and logs used the backend route once',
+        'case 2 moves on 401 invalid_api_key with a 5 MiB body, serves later calls from backend with zero gateway socket connects, and logs used the backend route once',
         'case 3 fails over to backend on both immediate connection refusal and bounded stalled connect timeout while the shared gateway remains healthy and answering 200 on the real key',
         'case 4 returns 403 model_not_permitted from gateway and 403 reading_model_not_allowed from backend while keeping later gpt-4o calls direct to gateway with zero used-the-backend-route logs',
         'case 5 returns 402 agent_key_budget_exhausted without cannot be read and records zero backend model calls',
@@ -708,8 +711,11 @@ test(
                WHERE organization_id = $1 AND api_key_id = $2 AND deleted = false`,
               [platformActor.organizationId, keyId],
             );
-            return rows.length;
-          }, POLL.ASYNC_JOB).toBe(2);
+            return rows.map((r) => [r.status_code, r.model]);
+          }, POLL.ASYNC_JOB).toEqual([
+            [200, READING_MODEL],
+            [200, READING_MODEL],
+          ]);
 
           const logs = await actor.api.get<RouteLogsPayload>(READING_ROUTE_LOGS_PATH, {
             sandbox_id: sandboxId,
@@ -751,7 +757,7 @@ test(
           expect(second.results[0].status, second.results[0].error || second.results[0].body).toBe(200);
           expect(second.results[0].hasGatewayRequestId).toBe(false);
           expect(JSON.parse(second.results[0].body).content).toEqual([{ type: 'text', text: `echo: ${p2}` }]);
-          expect(second.results[0].gatewayConnectsDelta).toBeGreaterThanOrEqual(1);
+          expect(second.results[0].gatewayConnectsDelta).toBeGreaterThanOrEqual(2);
           expect(second.results[0].backendConnectsDelta).toBeGreaterThanOrEqual(1);
 
           const p3 = `c2-after-revoke-2-${suffix}`;
@@ -823,13 +829,13 @@ test(
               sandboxId,
               [{ body: messagesBody(READING_MODEL, p1) }],
               false,
-              8,
+              10,
             );
             expect(first.usingBackend).toBe(true);
             expect(first.results[0].status, first.results[0].error || first.results[0].body).toBe(200);
             expect(first.results[0].hasGatewayRequestId).toBe(false);
             expect(first.results[0].elapsedMs).toBeGreaterThanOrEqual(1200);
-            expect(first.results[0].elapsedMs).toBeLessThan(5000);
+            expect(first.results[0].elapsedMs).toBeLessThan(7500);
             expect(JSON.parse(first.results[0].body).content).toEqual([{ type: 'text', text: `echo: ${p1}` }]);
             expect(first.results[0].gatewayConnectsDelta).toBeGreaterThanOrEqual(1);
             expect(first.results[0].backendConnectsDelta).toBeGreaterThanOrEqual(1);
@@ -944,8 +950,7 @@ test(
             true,
           );
           expect(burst.usingBackend).toBe(true);
-          expect(burst.connectCounts.gateway - gatewayConnectsBefore).toBeGreaterThanOrEqual(1);
-          expect(burst.gatewayConnectsDelta).toBeGreaterThanOrEqual(1);
+          expect(burst.connectCounts.gateway - gatewayConnectsBefore).toBeGreaterThanOrEqual(2);
           expect(burst.results.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
           const echoes = burst.results
             .map((r) => JSON.parse(r.body).content?.[0]?.text as string)

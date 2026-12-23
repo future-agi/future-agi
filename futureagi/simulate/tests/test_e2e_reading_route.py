@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import json
+import os
+import shutil
 import socket
+import subprocess
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -422,11 +427,11 @@ def test_allocate_closed_loopback_url_refuses_connection():
     url = worker.allocate_closed_loopback_url()
     parsed = urlsplit(url)
     assert parsed.scheme == "http"
-    assert parsed.hostname == "127.0.0.2"
+    assert parsed.hostname in {"127.0.0.1", "127.0.0.2"}
     assert parsed.port is not None and parsed.port > 0
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(1.0)
-        assert sock.connect_ex(("127.0.0.2", parsed.port)) != 0
+        assert sock.connect_ex((parsed.hostname, parsed.port)) != 0
 
 
 def test_stalled_loopback_listener_accepts_and_stalls_without_bytes():
@@ -435,12 +440,46 @@ def test_stalled_loopback_listener_accepts_and_stalls_without_bytes():
     try:
         parsed = urlsplit(listener.url)
         assert parsed.scheme == "https"
-        assert parsed.hostname == "127.0.0.2"
+        assert parsed.hostname in {"127.0.0.1", "127.0.0.2"}
         assert parsed.port is not None and parsed.port > 0
-        with socket.create_connection(("127.0.0.2", parsed.port), timeout=1.0) as sock:
+        with socket.create_connection(
+            (parsed.hostname, parsed.port), timeout=1.0
+        ) as sock:
             sock.settimeout(0.2)
             with pytest.raises(TimeoutError):
                 sock.recv(1)
+    finally:
+        listener.close()
+
+
+def test_loopback_helpers_fall_back_to_127_0_0_1_on_eaddrnotavail(monkeypatch):
+    worker = _load_module("reading_route_worker_fallback", READING_ROUTE_WORKER_PATH)
+    real_socket = socket.socket
+
+    class _No127002Socket(real_socket):
+        def bind(self, address):
+            if isinstance(address, tuple) and address[0] == "127.0.0.2":
+                raise OSError(errno.EADDRNOTAVAIL, "cannot assign 127.0.0.2")
+            return super().bind(address)
+
+    monkeypatch.setattr(worker.socket, "socket", _No127002Socket)
+
+    dead_parsed = urlsplit(worker.allocate_closed_loopback_url())
+    assert dead_parsed.scheme == "http"
+    assert dead_parsed.hostname == "127.0.0.1"
+    assert dead_parsed.port is not None and dead_parsed.port > 0
+
+    listener = worker._StalledLoopbackListener()
+    try:
+        stall_parsed = urlsplit(listener.url)
+        assert stall_parsed.scheme == "https"
+        assert stall_parsed.hostname == "127.0.0.1"
+        assert stall_parsed.port is not None and stall_parsed.port > 0
+        with real_socket(socket.AF_INET, socket.SOCK_STREAM) as client:
+            client.settimeout(0.2)
+            client.connect(("127.0.0.1", stall_parsed.port))
+            with pytest.raises(TimeoutError):
+                client.recv(1)
     finally:
         listener.close()
 
@@ -463,3 +502,114 @@ def test_serialize_json_body_pads_with_valid_json_whitespace_without_mutating_in
         "max_tokens": 16,
         "messages": [{"role": "user", "content": "keep-this-prompt"}],
     }
+
+
+def test_settings_e2e_django_setup_succeeds_without_fake_guest_driver(tmp_path: Path):
+    overlay = tmp_path / "overlay"
+    (overlay / "tfc" / "settings").mkdir(parents=True)
+    (overlay / "simulate" / "views").mkdir(parents=True)
+    extend_init = (
+        "from pkgutil import extend_path\n__path__ = extend_path(__path__, __name__)\n"
+    )
+    (overlay / "tfc" / "__init__.py").write_text(extend_init, encoding="utf-8")
+    (overlay / "tfc" / "settings" / "__init__.py").write_text(
+        extend_init, encoding="utf-8"
+    )
+    (overlay / "simulate" / "__init__.py").write_text(extend_init, encoding="utf-8")
+    real_views_init = (
+        REPO_ROOT / "futureagi" / "simulate" / "views" / "__init__.py"
+    ).read_text(encoding="utf-8")
+    (overlay / "simulate" / "views" / "__init__.py").write_text(
+        extend_init + real_views_init, encoding="utf-8"
+    )
+    shutil.copy2(
+        REPO_ROOT / "e2e" / "stack" / "backend" / "settings_e2e.py",
+        overlay / "tfc" / "settings" / "e2e.py",
+    )
+    shutil.copy2(
+        REPO_ROOT / "e2e" / "stack" / "backend" / "e2e_reading_route.py",
+        overlay / "simulate" / "views" / "e2e_reading_route.py",
+    )
+
+    env = dict(os.environ)
+    env.pop("HARNESS_GUEST_DRIVER", None)
+    env["DJANGO_SETTINGS_MODULE"] = "tfc.settings.e2e"
+    env["PYTHONPATH"] = f"{overlay}{os.pathsep}{REPO_ROOT / 'futureagi'}"
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import django; django.setup(); "
+                "from django.apps import apps; "
+                "import simulate.temporal.client as tc; "
+                "import simulate.views.e2e_reading_route as err; "
+                "assert apps.get_app_config('e2e_backend_hooks') is not None; "
+                "assert getattr(tc, '_e2e_fake_guest_routing_installed', False) is True; "
+                "assert err._hooks_installed is True"
+            ),
+        ],
+        cwd=str(overlay),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+
+
+def test_release_image_absence_check_runs_without_django_settings_and_detects_module(
+    tmp_path: Path,
+):
+    check_snippet = (
+        "import os; from importlib.util import find_spec; "
+        'root = os.path.dirname(os.path.dirname(find_spec("tfc").origin)); '
+        'target = os.path.join(root, "simulate", "views", "e2e_reading_route"); '
+        'assert find_spec("e2e_attachment_storage") is None '
+        'and find_spec("tfc.settings.e2e") is None '
+        'and not os.path.exists(target + ".py") '
+        "and not os.path.exists(target)"
+    )
+
+    clean_env = dict(os.environ)
+    clean_env.pop("DJANGO_SETTINGS_MODULE", None)
+    clean_env["PYTHONPATH"] = str(REPO_ROOT / "futureagi")
+    absent = subprocess.run(
+        [sys.executable, "-c", check_snippet],
+        cwd=str(tmp_path),
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert absent.returncode == 0, (
+        f"clean checkout check failed:\nstdout:\n{absent.stdout}\nstderr:\n{absent.stderr}"
+    )
+
+    fake_root = tmp_path / "release_root"
+    (fake_root / "tfc" / "settings").mkdir(parents=True)
+    (fake_root / "tfc" / "__init__.py").write_text("", encoding="utf-8")
+    (fake_root / "tfc" / "settings" / "__init__.py").write_text("", encoding="utf-8")
+    (fake_root / "simulate" / "views").mkdir(parents=True)
+    (fake_root / "simulate" / "views" / "e2e_reading_route.py").write_text(
+        "# dummy\n", encoding="utf-8"
+    )
+    present_env = dict(clean_env)
+    present_env["PYTHONPATH"] = str(fake_root)
+    present = subprocess.run(
+        [sys.executable, "-c", check_snippet],
+        cwd=str(fake_root),
+        env=present_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert present.returncode != 0
+    assert "AssertionError" in present.stderr
+
+    ci_text = (REPO_ROOT / ".github" / "workflows" / "e2e-ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert 'find_spec("simulate.views.e2e_reading_route")' not in ci_text
+    assert 'os.path.join(root, "simulate", "views", "e2e_reading_route")' in ci_text

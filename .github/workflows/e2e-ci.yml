@@ -1402,7 +1402,7 @@ jobs:
       - name: Verify the release image carries no E2E-only modules
         if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
         run: |
-          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'from importlib.util import find_spec; assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None and find_spec("simulate.views.e2e_reading_route") is None'
+          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'import os; from importlib.util import find_spec; root = os.path.dirname(os.path.dirname(find_spec("tfc").origin)); target = os.path.join(root, "simulate", "views", "e2e_reading_route"); assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None and not os.path.exists(target + ".py") and not os.path.exists(target)'
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
@@ -2295,7 +2295,7 @@ jobs:
       - name: Verify the release image carries no E2E-only modules
         if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
         run: |
-          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'from importlib.util import find_spec; assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None and find_spec("simulate.views.e2e_reading_route") is None'
+          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'import os; from importlib.util import find_spec; root = os.path.dirname(os.path.dirname(find_spec("tfc").origin)); target = os.path.join(root, "simulate", "views", "e2e_reading_route"); assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None and not os.path.exists(target + ".py") and not os.path.exists(target)'
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
@@ -2775,7 +2775,7 @@ jobs:
       - name: Verify the release image carries no E2E-only modules
         if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
         run: |
-          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'from importlib.util import find_spec; assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None and find_spec("simulate.views.e2e_reading_route") is None'
+          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'import os; from importlib.util import find_spec; root = os.path.dirname(os.path.dirname(find_spec("tfc").origin)); target = os.path.join(root, "simulate", "views", "e2e_reading_route"); assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None and not os.path.exists(target + ".py") and not os.path.exists(target)'
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
