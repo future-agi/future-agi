@@ -750,12 +750,14 @@ def _write_facts(
     *,
     merge_only: bool,
     source_data: tuple,
-    held: dict,
+    held: dict | None = None,
 ) -> int:
     """A fact per read unit and its assignment per lens. On a new lens of a
     live project (``merge_only``) only that lens's reading and vector are
     merged into the stored fact. A unit that has lost the fact ``held`` names
-    (``_held_facts``) is left out, so what was removed does not come back."""
+    (``_held_facts``) is left out, so what was removed does not come back.
+    None, like an empty ``held``, says that no unit had a fact before it was
+    read: none can have lost one, and every reading is stored."""
     try:
         from tracer.services.topics import store
     except ImportError:
@@ -768,6 +770,7 @@ def _write_facts(
         for fact in store.facts(project, unit=unit, unit_ids=set(unit_ids))
     }
     attrs, metrics, evals = source_data
+    held = held or {}
     now = _now()
     written = 0
     for unit_id, reading in readings.items():

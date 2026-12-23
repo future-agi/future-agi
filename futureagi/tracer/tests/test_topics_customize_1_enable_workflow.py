@@ -314,6 +314,40 @@ def test_a_unit_removed_while_discovery_reads_it_is_not_written_back(
 
 
 @needs_buildout
+def test_units_that_had_no_fact_before_they_were_read_are_stored_without_naming_any(
+    observe_project,
+):
+    """``held`` names the facts the units had before they were read. Left out,
+    no unit had one: every reading is stored. A unit whose held fact is gone
+    stays out."""
+    from tracer.services.topics import store as facts_store
+
+    def write(**held):
+        return enable._write_facts(
+            observe_project,
+            "sessions",
+            FOUND["readings"],
+            FOUND["vectors"],
+            ["want"],
+            {},
+            None,
+            "hash-v1",
+            merge_only=False,
+            source_data=({}, {}, {}),
+            **held,
+        )
+
+    assert write() == 2
+    facts = facts_store.facts(observe_project)
+    held = dict(facts.values_list("unit_id", "pk"))
+    assert set(held) == {"u1", "u2"}
+
+    facts_store.tombstone_units(str(observe_project.id), ["u1"])
+    assert write(held=held) == 1
+    assert list(facts.values_list("unit_id", flat=True)) == ["u2"]
+
+
+@needs_buildout
 @pytest.mark.parametrize("again", ["new", "whole", "set-up"])
 def test_a_setup_that_keeps_an_older_answer_does_not_make_a_reading_new(
     observe_project, config, monkeypatch, again
