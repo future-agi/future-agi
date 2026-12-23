@@ -318,9 +318,9 @@ func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summa
 //
 // cmd/agentcc/main.go reads the summary for the gateway's default period
 // (budgets.default_period, else monthly: seedPeriod), so a counter is seeded
-// only when it counts over that period; a counter of another period starts
-// from the gateway's start. The org level is seeded for every org, its
-// budgets on, off or not set, as it is counted for every org
+// only when it counts over that period; a counter of another period is seeded
+// from that period's summary (SeedOrgFromSummary). The org level is seeded for
+// every org, its budgets on, off or not set, as it is counted for every org
 // (recordOrgHierarchicalSpend). A seed never lowers what the gateway has
 // already counted in the same period.
 func (p *Plugin) SeedOrgSpend(orgID string, summary OrgSpendSummary) {

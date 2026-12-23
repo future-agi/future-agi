@@ -96,6 +96,20 @@ func TestOME1159NodeTrackerHoldNamesTheLevel(t *testing.T) {
 	}
 }
 
+// A level that counts over another period than the node's default is held too.
+func TestNodeTrackerHoldsALevelOfAnotherPeriod(t *testing.T) {
+	p, _ := ome1159TrackerPlugin(config.BudgetsConfig{DefaultPeriod: "monthly",
+		Org: &config.BudgetLevelConfig{Limit: 5, Period: "daily"}}, nil)
+	p.RequireSpendSeed()
+	ome1159WantSeedHold(t, "daily node level", ome1159TrackerReq(p, "", ""), "org budget")
+	p.SpendSeedRead([]string{"monthly"}, []string{"daily"})
+	ome1159WantSeedHold(t, "daily node level, monthly read", ome1159TrackerReq(p, "", ""), "org budget")
+	p.SpendSeedRead([]string{"monthly", "daily"}, nil)
+	if err := ome1159TrackerReq(p, "", ""); err != nil {
+		t.Fatalf("once the daily spend is read: %d %s", err.Status, err.Code)
+	}
+}
+
 // GUARD: a per-model-only hard level is held for that model only.
 func TestOME1159NodeTrackerHoldsAPerModelLevelForItsModel(t *testing.T) {
 	p, _ := ome1159TrackerPlugin(config.BudgetsConfig{
@@ -118,7 +132,6 @@ func TestOME1159NodeTrackerHoldSparesNonBlockingLevels(t *testing.T) {
 		org  string
 	}{
 		{"soft (warn-only) level", config.BudgetsConfig{Org: &config.BudgetLevelConfig{Limit: 5, Hard: &soft}}, ""},
-		{"level of another period than the seed's", config.BudgetsConfig{Org: &config.BudgetLevelConfig{Limit: 5, Period: "daily"}}, ""},
 		{"no limit", config.BudgetsConfig{Org: &config.BudgetLevelConfig{}}, ""},
 		{"no node budget", config.BudgetsConfig{}, ""},
 		{"org with budgets.fail_mode=open", config.BudgetsConfig{Org: &config.BudgetLevelConfig{Limit: 5}}, "org-open"},

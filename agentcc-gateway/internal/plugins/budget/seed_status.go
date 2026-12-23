@@ -12,7 +12,7 @@ import (
 // spendSeedStatus is the start-up spend seed hold as operators see it
 // (OME-1159): since when RequireSpendSeed has held the blocking budgets, the
 // reason class of the seed's last failure and the failures counted by reason.
-// It reports the hold; it never lifts or places one (seedPending does).
+// It reports the hold; it never lifts or places one (seedHold does).
 type spendSeedStatus struct {
 	mu       sync.Mutex
 	since    time.Time // zero while not held
@@ -26,6 +26,14 @@ func (s *spendSeedStatus) held(now time.Time) {
 	if s.since.IsZero() {
 		s.since = now
 	}
+}
+
+// retry is held for another period: what failed before is over.
+func (s *spendSeedStatus) retry(now time.Time) {
+	s.held(now)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reason = ""
 }
 
 func (s *spendSeedStatus) lifted() {
@@ -50,16 +58,22 @@ func (p *Plugin) NoteSpendSeedFailure(reason string) {
 	s.reason = reason
 }
 
-// SpendSeedHold reports whether the start-up spend seed holds the blocking
+// SpendSeedHold reports whether the start-up spend seed holds blocking
 // budgets (they answer 503 budget_state_unavailable) and the reason class of
-// its last failure ("" while it has not failed yet).
+// its last failure ("" while it has not failed yet). When only some periods
+// are still held, the reason names them: "summary timeout (daily budgets)".
 func (p *Plugin) SpendSeedHold() (held bool, reason string) {
-	if !p.seedPending.Load() {
+	hold := p.seedHold.Load()
+	if !hold.active() {
 		return false, ""
 	}
 	p.seedStatus.mu.Lock()
 	defer p.seedStatus.mu.Unlock()
-	return true, p.seedStatus.reason
+	reason = p.seedStatus.reason
+	if reason != "" && len(hold.left) > 0 {
+		reason += " (" + strings.Join(hold.left, ", ") + " budgets)"
+	}
+	return true, reason
 }
 
 // HoldSummary is the one line /readyz and /-/health show for a hold
@@ -84,7 +98,7 @@ func (p *Plugin) SpendSeedMetrics() []metrics.Family {
 	s := &p.seedStatus
 	s.mu.Lock()
 	var heldFor float64
-	if !s.since.IsZero() && p.seedPending.Load() {
+	if !s.since.IsZero() && p.seedHold.Load().active() {
 		heldFor = time.Since(s.since).Seconds()
 	}
 	failures := metrics.Family{

@@ -39,6 +39,7 @@ func TestOME1159SeedHoldRefusesOnlyBlockingLevelsUntilSeeded(t *testing.T) {
 	for _, tc := range []struct{ org, team, name string }{
 		{"org-block", "", "org budget"},
 		{"org-team", "eng", "team 'eng' budget"},
+		{"org-daily", "", "org budget"}, // not the gateway's default period
 	} {
 		err := req(tc.org, tc.team)
 		if err == nil || err.Status != http.StatusServiceUnavailable || err.Code != "budget_state_unavailable" {
@@ -56,7 +57,6 @@ func TestOME1159SeedHoldRefusesOnlyBlockingLevelsUntilSeeded(t *testing.T) {
 		{"org-warn", ""},
 		{"org-open", ""},
 		{"org-none", ""},
-		{"org-daily", ""}, // a period the seed never covers
 	} {
 		if err := req(tc.org, tc.team); err != nil {
 			t.Fatalf("%s/%s held before the seed: %d %s", tc.org, tc.team, err.Status, err.Code)

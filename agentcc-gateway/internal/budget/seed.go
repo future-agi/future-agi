@@ -7,16 +7,15 @@ import (
 )
 
 // SeedHeldLevel reports the first of a call's levels that the start-up spend
-// seed must have read before it can be checked (OME-1159): a level that
-// blocks past its limit (hard), counts over the seeded period (the node's
-// default period; SeedSpend seeds no other) and has a limit for the call, in
-// total or for one of models. Until the seed succeeds such a level's counter
-// starts from zero, so an exhausted budget would admit again. A soft
-// (warn-only) level, a level of another period and a level the call is not
-// held to are never reported. It reads configuration only, never spend.
-func (t *Tracker) SeedHeldLevel(team string, users []string, keyName string, models []string, tags map[string]string) (level, key string, held bool) {
+// seed must have read before it can be checked: a level that
+// blocks past its limit (hard), counts over a period that is unread and has a
+// limit for the call, in total or for one of models. Until the seed succeeds
+// such a level's counter starts from zero, so an exhausted budget would admit
+// again. A soft (warn-only) level and a level the call is not held to are
+// never reported. It reads configuration only, never spend.
+func (t *Tracker) SeedHeldLevel(unread func(period string) bool, team string, users []string, keyName string, models []string, tags map[string]string) (level, key string, held bool) {
 	holds := func(lb *levelBudget) bool {
-		if lb == nil || !lb.hard || RefusalPeriod(lb.period) != RefusalPeriod(t.defaultPeriod) {
+		if lb == nil || !lb.hard || !unread(lb.period) {
 			return false
 		}
 		if lb.limit > 0 {

@@ -20,8 +20,8 @@ import (
 // The refusal names the requested model, not the hop's.
 //
 // Until the spend seed succeeds (or while the org is a held late org), the
-// hop is held to every blocking org, team, user, key and tag level of the
-// seeded period exactly as the first attempt is (unseededBudget, OME-1159):
+// hop is held to every blocking org, team, user, key and tag level of a
+// period not read yet exactly as the first attempt is (unseededBudget):
 // that level's counter starts from zero, so an exhausted budget would admit
 // the hop's call.
 func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string, model string) *models.APIError {

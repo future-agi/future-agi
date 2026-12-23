@@ -60,35 +60,18 @@ type Plugin struct {
 	notCountedWarned   warnOnce     // models warnNotCountedNodeWide named
 	unpricedAlertCount atomic.Int64 // total requests hitting cost_source=unpriced in budget metering
 
-	// seedPending is set from RequireSpendSeed until MarkSpendSeeded: the
-	// start-up spend seed has not read the recorded spend yet, so every
-	// blocking org budget level, and every blocking level of the node's own
-	// budgets (nodeSeedHold), fails closed (OME-1159). lateOrgs holds the
-	// orgs in the spend summary whose config had not arrived when it was
-	// seeded (HoldLateOrg), until their own seed (ReleaseLateOrg).
-	seedPending atomic.Bool
-	lateOrgs    sync.Map // orgID -> struct{}
+	// seedHold is set from RequireSpendSeed until MarkSpendSeeded: the
+	// start-up spend seed has not read the recorded spend of every budget
+	// period yet, so the blocking org budget levels of the periods it has not
+	// read, and those levels of the node's own budgets (nodeSeedHold), fail
+	// closed. lateOrgs holds the orgs in the spend summary whose
+	// config had not arrived when it was seeded (HoldLateOrg), until their own
+	// seed (ReleaseLateOrg).
+	seedHold atomic.Pointer[seedHold]
+	lateOrgs sync.Map // orgID -> struct{}
 	// seedStatus is what the hold reports (SpendSeedHold, SpendSeedMetrics):
 	// since when it holds and why the seed last failed.
 	seedStatus spendSeedStatus
-}
-
-// RequireSpendSeed makes every blocking org budget level of the seeded period,
-// and every blocking level of the node's own budgets, fail closed with 503
-// budget_state_unavailable until MarkSpendSeeded: before
-// the start-up seed has read what each org spent this period, a counter would
-// start from zero and an exhausted budget would admit again. Calls held to no
-// budget level are not affected. cmd/agentcc calls it before serving when it
-// seeds.
-func (p *Plugin) RequireSpendSeed() {
-	p.seedStatus.held(time.Now())
-	p.seedPending.Store(true)
-}
-
-// MarkSpendSeeded lifts RequireSpendSeed's hold once the seed has succeeded.
-func (p *Plugin) MarkSpendSeeded() {
-	p.seedPending.Store(false)
-	p.seedStatus.lifted()
 }
 
 // HoldLateOrg keeps RequireSpendSeed's hold on one org after MarkSpendSeeded:
@@ -99,8 +82,8 @@ func (p *Plugin) HoldLateOrg(orgID string) { p.lateOrgs.Store(orgID, struct{}{})
 // ReleaseLateOrg lifts HoldLateOrg once the org is seeded or given up on.
 func (p *Plugin) ReleaseLateOrg(orgID string) { p.lateOrgs.Delete(orgID) }
 
-func (p *Plugin) seedHeld(orgID string) bool {
-	if p.seedPending.Load() {
+func (p *Plugin) seedHeld(orgID, period string) bool {
+	if p.seedHold.Load().unread(period) {
 		return true
 	}
 	_, held := p.lateOrgs.Load(orgID)
@@ -109,16 +92,12 @@ func (p *Plugin) seedHeld(orgID string) bool {
 
 // unseededBudget is the refusal of a call held to an org budget level that
 // blocks past its limit while its seed is still pending, unless the org sets
-// budgets.fail_mode=open. Only a level counted over the seeded period is
-// held: a level of another period is never seeded (SeedOrgSpend), and a warn
-// or throttle level never refuses a call for its spend. The message names the
-// level only, never spend; the metadata asks for a retry, as the other
-// transient budget_state_unavailable refusals do.
+// budgets.fail_mode=open. A warn or throttle level is not held: it never
+// refuses a call for its spend. The message names the level only, never
+// spend; the metadata asks for a retry, as the other transient
+// budget_state_unavailable refusals do.
 func (p *Plugin) unseededBudget(c orgLevelCheck) *models.APIError {
-	if c.action != tenant.BudgetActionBlock || !p.seedHeld(c.orgID) {
-		return nil
-	}
-	if budgetpkg.RefusalPeriod(c.period) != budgetpkg.RefusalPeriod(p.seedPeriod()) {
+	if c.action != tenant.BudgetActionBlock || !p.seedHeld(c.orgID, c.period) {
 		return nil
 	}
 	if p.tenantStore != nil {
@@ -133,11 +112,12 @@ func (p *Plugin) unseededBudget(c orgLevelCheck) *models.APIError {
 // levels (the node tracker, budgets: in the gateway's config) while the
 // start-up spend seed is pending: the seed reads those levels' spend too
 // (seedNodeTracker), so until then their counters start from zero. Only a
-// level that blocks (hard) over the seeded period is held
+// level that blocks (hard) over a period not read yet is held
 // (budgetpkg.Tracker.SeedHeldLevel); a call from an org that sets
 // budgets.fail_mode=open is not, as for its own levels.
 func (p *Plugin) nodeSeedHold(rc *models.RequestContext, id identity) *models.APIError {
-	if !p.seedPending.Load() {
+	hold := p.seedHold.Load()
+	if hold == nil {
 		return nil
 	}
 	if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" && p.tenantStore != nil {
@@ -145,7 +125,7 @@ func (p *Plugin) nodeSeedHold(rc *models.RequestContext, id identity) *models.AP
 			return nil
 		}
 	}
-	level, key, held := p.tracker.SeedHeldLevel(id.team, id.users, id.keyName, []string{id.model, rc.Model}, id.tags)
+	level, key, held := p.tracker.SeedHeldLevel(hold.unread, id.team, id.users, id.keyName, []string{id.model, rc.Model}, id.tags)
 	if !held {
 		return nil
 	}

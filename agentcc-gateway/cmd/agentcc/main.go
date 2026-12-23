@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -1181,6 +1182,10 @@ func (s *spendSeeder) failed(retryLog *seedRetryLog, attempt int, next time.Dura
 // and the seed's shutdown cuts it off.
 func (s *spendSeeder) readSummary(period string, attempt int, retryLog *seedRetryLog) (*tenant.SpendSummary, error) {
 	retryLog.attemptStarted(attempt)
+	return s.fetch(period)
+}
+
+func (s *spendSeeder) fetch(period string) (*tenant.SpendSummary, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
 	defer cancel()
 	return tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period)
@@ -1217,8 +1222,10 @@ func (s *spendSeeder) run() {
 	if budgetPlugin != nil {
 		budgetPlugin.RequireSpendSeed()
 	}
+	// The first period read is the one seedSummary seeds (Plugin.seedPeriod):
+	// the default of the node's own budgets, or monthly when it has none.
 	period := cfg.Budgets.DefaultPeriod
-	if period == "" {
+	if period == "" || tracker == nil {
 		period = "monthly"
 	}
 
@@ -1290,61 +1297,7 @@ func (s *spendSeeder) run() {
 	start := logspool.SummaryPeriodStart(summary, period, time.Now())
 	summary = logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start)
 	seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period, summary)
-	s.seedOtherPeriods(period, spooled)
-	markSpendSeeded(budgetPlugin, len(summary.Orgs), attempt)
-}
-
-// seedOtherPeriods seeds node and tenant budget levels that count over a period
-// other than the default, reading each distinct non-default period once from
-// the control plane. A read that fails is warned about and leaves those levels
-// counting from zero.
-func (s *spendSeeder) seedOtherPeriods(defaultPeriod string, spooled *logspool.Raw) {
-	seen := map[string]bool{defaultPeriod: true}
-	var periods []string
-	addPeriod := func(p string) {
-		if p == "" || seen[p] {
-			return
-		}
-		seen[p] = true
-		periods = append(periods, p)
-	}
-	if s.tracker != nil {
-		for _, p := range s.tracker.OtherSeedPeriods() {
-			addPeriod(p)
-		}
-	}
-	if s.budgetPlugin != nil && s.tenantStore != nil {
-		for orgID := range s.tenantStore.GetAll() {
-			for _, p := range s.budgetPlugin.OrgBudgetPeriods(orgID) {
-				addPeriod(p)
-			}
-		}
-	}
-	for _, p := range periods {
-		if s.stopped() {
-			return
-		}
-		ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
-		summary, err := tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, p)
-		cancel()
-		if err != nil {
-			slog.Warn("spend seed: the summary for another budget period could not be read; its levels count from zero", "period", p, "default_period", defaultPeriod, "error", err)
-			continue
-		}
-		if summary == nil {
-			continue
-		}
-		start := logspool.SummaryPeriodStart(summary, p, time.Now())
-		summary = logspool.Merge(summary, spooledRaw(spooled).Spend(p, start), p, start)
-		if s.tracker != nil {
-			seedNodeTracker(s.tracker, p, summary)
-		}
-		if s.budgetPlugin != nil {
-			for orgID := range summary.Orgs {
-				s.budgetPlugin.SeedOrgFromSummary(orgID, summary)
-			}
-		}
-	}
+	s.defaultPeriodSeeded(period, spooled, len(summary.Orgs), attempt, retryLog)
 }
 
 // The start-up spend seed's retry schedule: seedQuickAttempts attempts in the
@@ -1390,6 +1343,7 @@ type seedRetryLog struct {
 	warned   bool       // an ERROR has been logged, last at lastWarn
 	lastWarn time.Time
 	reason   string // the last failure's reason class; "" before the first
+	budgets  string // the budgets it is about, once the default period is seeded
 	// attempt is the attempt running since attemptAt; 0 between attempts.
 	attempt   int
 	attemptAt time.Time
@@ -1399,12 +1353,26 @@ func newSeedRetryLog(now func() time.Time) *seedRetryLog {
 	return &seedRetryLog{now: now, started: now()}
 }
 
+// otherPeriods makes the log about the budgets of the given periods, which are
+// read after the default one. The first time it starts anew: the next failure
+// is an ERROR, and the alarm counts from now.
+func (l *seedRetryLog) otherPeriods(periods []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.budgets == "" {
+		l.started, l.warned, l.reason = l.now(), false, ""
+	}
+	l.budgets = strings.Join(periods, ", ") + " budgets"
+}
+
+func (l *seedRetryLog) held() string { return cmp.Or(l.budgets, "org budgets") }
+
 // attemptStarted logs "spend seed started (attempt N)" at INFO.
 func (l *seedRetryLog) attemptStarted(attempt int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.attempt, l.attemptAt = attempt, l.now()
-	slog.Info(fmt.Sprintf("spend seed started (attempt %d)", attempt), "attempt", attempt)
+	slog.Info(fmt.Sprintf("spend seed started (attempt %d)", attempt), "attempt", attempt, "budgets", l.held())
 }
 
 // seedAlarmTick is how often spendSeeder.alarm looks whether an ERROR is due.
@@ -1414,7 +1382,7 @@ const seedAlarmTick = 30 * time.Second
 // has been logged for seedWarnEvery (stillFailing), so an ERROR comes at
 // least every seedWarnEvery + seedAlarmTick, however long one attempt (all
 // its pages) or its wait takes, the first one included. It returns once
-// nothing is held, or when the seed's shutdown comes.
+// the seed is over, or when its shutdown comes.
 func (s *spendSeeder) alarm(l *seedRetryLog) {
 	t := time.NewTicker(seedAlarmTick)
 	defer t.Stop()
@@ -1424,10 +1392,12 @@ func (s *spendSeeder) alarm(l *seedRetryLog) {
 			return
 		case <-t.C:
 		}
-		if held, _ := s.budgetPlugin.SpendSeedHold(); !held {
+		if !s.budgetPlugin.SpendSeeding() {
 			return
 		}
-		l.stillFailing()
+		if held, _ := s.budgetPlugin.SpendSeedHold(); held {
+			l.stillFailing()
+		}
 	}
 }
 
@@ -1455,8 +1425,8 @@ func (l *seedRetryLog) stillFailing() {
 		running = fmt.Sprintf("; attempt %d running for %s", l.attempt, now.Sub(l.attemptAt).Round(time.Second))
 	}
 	slog.Log(context.Background(), slog.LevelError, fmt.Sprintf(
-		"spend seed failed: %s; org budgets fail closed until it succeeds (held for %s%s; POST /-/admin/budgets/reseed retries now)",
-		reason, now.Sub(l.started).Round(time.Second), running),
+		"spend seed failed: %s; %s fail closed until it succeeds (held for %s%s; POST /-/admin/budgets/reseed retries now)",
+		reason, l.held(), now.Sub(l.started).Round(time.Second), running),
 		"reason", strings.NewReplacer(" ", "_", "-", "_").Replace(reason))
 }
 
@@ -1474,11 +1444,11 @@ func (l *seedRetryLog) failed(attempt int, next time.Duration, err error) {
 	if now := l.now(); first || !l.warned || now.Sub(l.lastWarn) >= seedWarnEvery {
 		l.warned, l.lastWarn = true, now
 		slog.Log(context.Background(), slog.LevelError, fmt.Sprintf(
-			"spend seed failed: %s; org budgets fail closed until it succeeds (attempt %d, next retry in %s; POST /-/admin/budgets/reseed retries now)", reason, attempt, next), attrs...)
+			"spend seed failed: %s; %s fail closed until it succeeds (attempt %d, next retry in %s; POST /-/admin/budgets/reseed retries now)", reason, l.held(), attempt, next), attrs...)
 		return
 	}
 	slog.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
-		"spend seed failed, retrying; org budgets fail closed until it succeeds (attempt %d, next retry in %s)", attempt, next), attrs...)
+		"spend seed failed, retrying; %s fail closed until it succeeds (attempt %d, next retry in %s)", l.held(), attempt, next), attrs...)
 }
 
 // seedFailureReason names why a spend summary read failed, without its
@@ -1537,6 +1507,10 @@ func markSpendSeeded(budgetPlugin *budgetplugin.Plugin, orgs, attempts int) {
 	if budgetPlugin != nil {
 		budgetPlugin.MarkSpendSeeded()
 	}
+	logSpendSeeded(orgs, attempts)
+}
+
+func logSpendSeeded(orgs, attempts int) {
 	if attempts > 1 {
 		slog.Info(fmt.Sprintf("spend seed succeeded after %d attempts", attempts), "attempts", attempts, "orgs", orgs)
 		return
@@ -1577,8 +1551,7 @@ func (s *spendSeeder) retrySeedSummary(period string, spooled *logspool.Raw, bac
 			start := logspool.SummaryPeriodStart(summary, period, time.Now())
 			seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period,
 				logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start))
-			s.seedOtherPeriods(period, spooled)
-			markSpendSeeded(budgetPlugin, len(summary.Orgs), attempt)
+			s.defaultPeriodSeeded(period, spooled, len(summary.Orgs), attempt, retryLog)
 			return
 		}
 		if err == nil {
