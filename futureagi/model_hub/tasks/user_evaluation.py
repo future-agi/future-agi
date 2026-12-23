@@ -1525,7 +1525,13 @@ def trigger_error_localization_for_playground(
         """
         input_data_dict = mapping
         input_keys = list(input_data_dict.keys())
-        input_type_dict = _get_input_type(input_data_dict)
+        # Type detection fetches URL inputs, so playground/preview requests leave
+        # it to the localizer worker (empty = not detected yet).
+        input_type_dict = (
+            {}
+            if isinstance(input_data_dict, dict)
+            else _get_input_type(input_data_dict)
+        )
 
         workspace = log.workspace
         if not workspace:
@@ -1604,7 +1610,13 @@ def trigger_error_localization_for_simulate(
         """
         input_data_dict = mapping
         input_keys = list(input_data_dict.keys())
-        input_type_dict = _get_input_type(input_data_dict)
+        # Type detection fetches URL inputs, so playground/preview requests leave
+        # it to the localizer worker (empty = not detected yet).
+        input_type_dict = (
+            {}
+            if isinstance(input_data_dict, dict)
+            else _get_input_type(input_data_dict)
+        )
 
         # # Create a unique source_id combining call_execution and eval_config
 
@@ -1732,12 +1744,11 @@ def process_single_error_localization(task_id):
                 organization=task.organization, is_default=True, is_active=True
             )
         if (
-            task.source == ErrorLocalizerSource.STANDALONE
-            and not task.input_types
+            not task.input_types
             and isinstance(task.input_data, dict)
             and task.input_data
         ):
-            # Standalone evaluations leave type detection to this worker.
+            # Request-path triggers leave type detection to this worker.
             task.input_types = _get_input_type(task.input_data)
             task.save(update_fields=["input_types"])
         # Pre-check: enforce free tier limits

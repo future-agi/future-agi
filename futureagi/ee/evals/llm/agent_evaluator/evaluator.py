@@ -951,16 +951,56 @@ class AgentEvaluator:
 
             kept: dict[str, Any] = {}
             blocked_keys: set[str] = set()
+            seen_url_kinds: dict[str, str | None] = {}
+
+            def _classify_http_url(url: str) -> str | None:
+                if url in seen_url_kinds:
+                    return seen_url_kinds[url]
+                kind = _sniff_and_keep_url(url, kept_media)
+                seen_url_kinds[url] = kind
+                return kind
+
             if kept_media is not None:
                 for key, val in _remaining.items():
                     if isinstance(val, str) and val.startswith(("http://", "https://")):
                         try:
-                            kept[key] = _sniff_and_keep_url(val, kept_media)
+                            kept[key] = _classify_http_url(val)
                         except MediaNotAccessibleError:
                             # Blocked by outbound policy: never fetch, keep, or
                             # fall back to detect_input_type (matches dev's
                             # detect_input_type catch behavior).
                             blocked_keys.add(key)
+                    elif isinstance(val, list):
+                        if not val:
+                            kept[key] = "text"
+                            continue
+                        item_types: list[str] = []
+                        blocked = False
+                        for item in val:
+                            try:
+                                if isinstance(item, str) and item.startswith(
+                                    ("http://", "https://")
+                                ):
+                                    item_kind = _classify_http_url(item) or "text"
+                                else:
+                                    item_kind = (detect_input_type(item) or {}).get(
+                                        "type", "text"
+                                    )
+                            except MediaNotAccessibleError:
+                                blocked_keys.add(key)
+                                blocked = True
+                                break
+                            except Exception:
+                                item_kind = "text"
+                            item_types.append(item_kind)
+                        if blocked:
+                            continue
+                        if all(t == "image" for t in item_types):
+                            kept[key] = "images"
+                        elif len(set(item_types)) == 1:
+                            kept[key] = item_types[0]
+                        else:
+                            kept[key] = "text"
             rest = {
                 k: v
                 for k, v in _remaining.items()
@@ -1024,9 +1064,16 @@ class AgentEvaluator:
         input_dict = input_dict or {}
         exclude_keys = exclude_keys or set()
 
+        kept_media: dict | None = {} if input_types is None else None
         if input_types is None:
-            _, derived, _ = AgentEvaluator.detect_eval_media(input_dict)
-            input_types = dict(derived.items())
+            _, derived, url_to_key = AgentEvaluator.detect_eval_media(
+                input_dict, kept_media=kept_media
+            )
+            input_types = {}
+            for url, mtype in derived.items():
+                key = url_to_key.get(url)
+                if key:
+                    input_types[key] = mtype
 
         def _sub(match: "re.Match[str]") -> str:
             key = match.group(1)
@@ -1079,6 +1126,7 @@ class AgentEvaluator:
             _build_openai_media_blocks(
                 media_urls or None,
                 media_types_map,
+                kept_media=kept_media,
                 organization_id=organization_id,
             )
             if media_urls
