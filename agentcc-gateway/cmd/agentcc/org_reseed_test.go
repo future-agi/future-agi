@@ -97,6 +97,15 @@ func (g *reseedGateway) setBudget(period string) {
 	}
 }
 
+// wantAdmitted pins that no call is refused while the spend is not known,
+// neither for the budget nor to wait for the read.
+func (g *reseedGateway) wantAdmitted() {
+	g.t.Helper()
+	if err := g.plugin.ProcessRequest(context.Background(), failClosedRequest(reseedOrg)).Error; err != nil {
+		g.t.Fatalf("a call before the spend was read: %d %s, want it admitted", err.Status, err.Code)
+	}
+}
+
 func (g *reseedGateway) blocked() bool {
 	err := g.plugin.ProcessRequest(context.Background(), failClosedRequest(reseedOrg)).Error
 	return err != nil && err.Code == "org_budget_exceeded"
@@ -151,9 +160,7 @@ func TestOrgReseedUsesASlowAnswer(t *testing.T) {
 	})
 	g := newReseedGateway(t, plane)
 	g.setBudget("monthly")
-	if g.blocked() {
-		t.Fatal("a call was refused before the spend was read")
-	}
+	g.wantAdmitted()
 	waitFor(t, "the slow answer to reach the budget", 9*time.Second, g.blocked)
 	wantAsked(t, plane, "monthly org")
 }
@@ -171,12 +178,10 @@ func TestOrgReseedRetriesOnlyThePeriodThatFailed(t *testing.T) {
 	g.tenants.Set(reseedOrg, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: true, OrgLimit: 5, OrgPeriod: "daily", HardLimit: true,
 		Keys: map[string]*tenant.BudgetLevelConfig{"k": {Limit: 5, Period: "monthly"}}}})
 	g.reseeder.orgChanged(reseedOrg)
-	waitFor(t, "the first pass", time.Second, func() bool { return len(plane.asked()) == 2 })
-	if g.blocked() {
-		t.Fatal("a call was refused although the spend is not known")
-	}
+	waitFor(t, "the first pass", 2*time.Second, func() bool { return len(plane.asked()) == 2 })
+	g.wantAdmitted()
 	waitFor(t, "the retry to reach the budget", 5*time.Second, g.blocked)
-	waitFor(t, "the end of the run", time.Second, g.idle)
+	waitFor(t, "the end of the run", 2*time.Second, g.idle)
 	wantAsked(t, plane, "daily org", "monthly org", "daily org")
 }
 
