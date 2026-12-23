@@ -1207,6 +1207,14 @@ guardrails:
 #   file_ttl: 168h                   # shared Files API retention TTL (default 7d; env: AGENTCC_REDIS_FILE_TTL)
 #   require_durable: false
 
+# Without Redis: the folder that keeps uploaded files and stored responses over
+# a restart. Use a volume that outlives the gateway, and one folder for each
+# gateway. Without it they are kept in memory. Files in it do not expire; a move
+# to Redis does not take them along (README, "State without Redis").
+# state_dir:
+#   path: "/var/lib/agentcc-gateway/state"   # env: AGENTCC_STATE_DIR
+#   max_mb: 4096                             # the most the folder may take (env: AGENTCC_STATE_DIR_MAX_MB)
+
 # Edge / region-aware routing.
 # After upgrading the gateway, regenerate the edge worker script from
 # GET /-/admin/edge/config and redeploy it so requests carry the current
