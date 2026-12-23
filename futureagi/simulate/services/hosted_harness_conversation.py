@@ -7,7 +7,7 @@ import logging
 import secrets
 import tarfile
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
@@ -123,6 +123,32 @@ def _history(rows: list, older: bool) -> dict[str, Any]:
     }
 
 
+def unbuilt_prelaunch_closed(job: HostedHarnessJob) -> bool:
+    """Whether ``job`` ended before any build attempt ever started (reading failed,
+    design discarded, or held build check failed).
+
+    Keyed strictly on ``current_attempt_number == 0`` and never on ``READING_STAGE``
+    (``"understanding_agent"``) because launched attempts can also fail in that stage.
+    """
+    if getattr(job, "current_attempt_number", 0) != 0:
+        return False
+    from simulate.services.harness_design_review import (
+        DISCARDED,
+        READING_FAILED,
+        stored_review,
+    )
+    from simulate.services.harness_held_builds import HOLD_STAGE
+
+    review = stored_review(job)
+    if isinstance(review, Mapping) and review.get("status") in {
+        READING_FAILED,
+        DISCARDED,
+    }:
+        return True
+    failure = getattr(job, "failure", None)
+    return isinstance(failure, Mapping) and failure.get("stage") == HOLD_STAGE
+
+
 def serialize_conversation(
     conversation: HostedHarnessConversation,
     *,
@@ -149,6 +175,7 @@ def serialize_conversation(
     terminal = conversation.job.state in _TERMINAL_JOB_STATES
     chat_available = (
         conversation.state != HostedHarnessConversation.State.RETIRED
+        and not unbuilt_prelaunch_closed(conversation.job)
         # Only a design's own process answers it: a finished design is continued or started
         # again, never chatted with.
         and not (terminal and is_design(job_metadata))
@@ -709,7 +736,12 @@ def recover_stalled_conversations(
             | Q(state__in=_ACTIVE_CONVERSATION_STATES)
             | (
                 Q(job__environment__isnull=True)
-                & ~Q(job__state__in=_TERMINAL_JOB_STATES)
+                & ~Q(
+                    job__state__in=(
+                        *_TERMINAL_JOB_STATES,
+                        HostedHarnessJob.State.RECEIVED,
+                    )
+                )
                 # An uploaded bundle builds nothing: its harness is never the build. (A
                 # missing key compares as NULL, so it is matched explicitly.)
                 & (
@@ -756,6 +788,7 @@ def recover_stalled_conversations(
             session_builds
             and candidate.job.environment_id is None
             and candidate.job.state not in _TERMINAL_JOB_STATES
+            and candidate.job.state != HostedHarnessJob.State.RECEIVED
             and not ((candidate.job.payload or {}).get("metadata") or {}).get(
                 "provided_bundle"
             )
@@ -1294,6 +1327,12 @@ def enqueue_message(
     """Queue a user command. ``server_payload`` holds the ``_`` keys only the platform
     sets; ``expected_revision`` is the environment revision when the caller read it."""
     _refuse_while_design_review_pending(job)
+    if unbuilt_prelaunch_closed(job):
+        raise HostedHarnessError(
+            "conversation_closed",
+            "This build stopped before an environment was started; start a new build to chat.",
+            status_code=409,
+        )
     from simulate.services.harness_build_questions import answer_build_question
 
     revision = (
