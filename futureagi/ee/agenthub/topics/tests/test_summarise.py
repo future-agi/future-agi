@@ -365,9 +365,7 @@ class TestReading:
         assert thinking >= 1500
         assert calls[0]["max_tokens"] == 900 + thinking
         assert (
-            900 + thinking
-            < calls[1]["max_tokens"]
-            <= summarise.MAX_TOKENS + thinking
+            900 + thinking < calls[1]["max_tokens"] <= summarise.MAX_TOKENS + thinking
         )
         # Every lens the cap allows gets its full room.
         most = summarise.MAX_LENSES
