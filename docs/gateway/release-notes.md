@@ -344,8 +344,9 @@ Proof:
 `test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it`, with rows in
 the shape that the gateway writes.
 
-**Who notices:** everyone who reads MCP analytics: the success rate goes up and
-the guardrail blocks go down, also for past days. **What to do:** nothing.
+**Who notices:** everyone who reads MCP analytics, also for past days. The success
+rate goes up and the guardrail blocks go down. Errors go up by the calls that a
+rate limit or a budget refused. **What to do:** nothing.
 
 ### Threshold alert emails are sent, and Try again sends old webhook events
 
