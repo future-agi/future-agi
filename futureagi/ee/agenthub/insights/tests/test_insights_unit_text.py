@@ -1207,9 +1207,9 @@ class TestExtract:
         assert found["sentiment"] == score
 
     def test_a_units_prompt_stays_within_the_read_estimate(self, load):
-        """``billing.READ_TOKENS`` holds what reading any of these sessions
-        sends, with the prompt around it; one that fills the whole budget
-        takes a little over twice that."""
+        """What reading a session sends, with the prompt around it, is within
+        what one of its length is estimated at: the usual figure for these,
+        and up to one that fills the whole budget."""
         out, _ = load({k: v[1] for k, v in seed.SESSIONS.items()})
         attributes = [
             {"key": f"attribute_{i}", "type": "boolean", "description": "d" * 60}
@@ -1228,9 +1228,10 @@ class TestExtract:
             return len(text) / billing.CHARS_PER_TOKEN
 
         largest = max(prompt_tokens(u.content) for u in out.values())
-        clipped = prompt_tokens("x" * (units.SESSION_CHARS + 120))
         assert largest <= billing.READ_TOKENS[0]
-        assert clipped <= 2.3 * billing.READ_TOKENS[0]
+        for chars in (12_000, units.SESSION_CHARS + 120):
+            sent = prompt_tokens("x" * chars)
+            assert sent <= billing.read_tokens(unit_chars=chars)[0]
 
 
 class TestReport:

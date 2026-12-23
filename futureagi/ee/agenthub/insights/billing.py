@@ -31,9 +31,12 @@ _EVENT_NAMESPACE = uuid.UUID("5d0f3c9e-7f3a-4c1e-9b6a-2e8d4a1f6c70")
 # Tokens each step sends and gets back, for estimates (the charge is always
 # the actual cost). For the built-in engine: what real chats took on average,
 # read whole with their tool calls, with a reply that quotes them and the
-# thinking before it, and classified 20 to a call. One as long as is ever sent
-# (24,000 characters) takes two to three times the input, by its language.
+# thinking before it, and classified 20 to a call. Longer ones take more: what
+# is sent around a unit's text, and the text at what those chats' took. A
+# project's last reports say how long its units' text is.
 READ_TOKENS = (3_600, 1_100)
+READ_AROUND_TOKENS = 2_100
+TEXT_TOKENS_PER_CHAR = 0.36
 CLASSIFY_TOKENS = (3_000, 800)
 CLASSIFY_BATCH = 20
 REPORT_TOKENS = (30_000, 6_000)
@@ -77,13 +80,14 @@ CHARS_PER_TOKEN = 4
 def read_tokens(
     contract: str | None = None, unit: str | None = None, unit_chars=None
 ) -> tuple[int, int]:
-    """Tokens reading one unit takes on ``contract``: a fixed figure for the
-    built-in engine and v1, what a chat of usual length takes
-    (``READ_TOKENS``: a long one takes more), the unit's size for v2."""
+    """Tokens reading one unit takes on ``contract``, by its size: for the
+    built-in engine and v1 the length of its text, and never less than a chat
+    of usual length takes (``READ_TOKENS``)."""
     from ee.agenthub.insights.agent import CONTRACT_V2
 
     if contract != CONTRACT_V2:
-        return READ_TOKENS
+        sent = READ_AROUND_TOKENS + int((unit_chars or 0) * TEXT_TOKENS_PER_CHAR)
+        return max(READ_TOKENS[0], sent), READ_TOKENS[1]
     chars = int(unit_chars or V2_UNIT_CHARS.get(unit or "", V2_UNIT_CHARS["sessions"]))
     if chars <= V2_INLINE_CHARS:
         return V2_TURN_TOKENS[0] + chars // CHARS_PER_TOKEN, V2_TURN_TOKENS[1]

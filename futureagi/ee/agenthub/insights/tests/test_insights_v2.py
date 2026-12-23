@@ -1400,6 +1400,14 @@ class TestEstimates:
         )
         assert billing.read_tokens("insights-agent/v1", "users") == billing.READ_TOKENS
 
+    def test_a_long_units_text_costs_more_to_read_and_a_short_ones_no_less(self):
+        assert billing.read_tokens(None, "sessions", 900) == billing.READ_TOKENS
+        # Near what the 14 longest real chats read sent: 8,266 tokens for
+        # 17,561 characters, on average.
+        sent = billing.read_tokens(None, "sessions", 17_561)[0]
+        assert sent == pytest.approx(8_266, rel=0.03)
+        assert billing.read_tokens(None, "sessions", 24_000)[0] == 10_740
+
     def test_a_v2_unit_costs_its_size_up_to_the_readers_budget(self):
         v2 = "insights-agent/v2"
         small = billing.read_tokens(v2, "traces", 8_000)
