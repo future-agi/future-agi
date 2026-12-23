@@ -228,9 +228,10 @@ func (h *Handlers) orgPolicyInput(rc *models.RequestContext, orgCfg *tenant.OrgC
 // providerID with model. The refusal is the one an explicit chat route gets.
 // It changes nothing on rc: what the engine's verdict sets there
 // (applyVerdict) is how a chat attempt is held and paid. An org with neither
-// rule ends here at once.
+// rule ends here at once, and so does a call that only removes an object or
+// stops a run (onlyRemoves).
 func (h *Handlers) orgPolicyRefusal(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, p providers.Provider) *models.APIError {
-	if !orgCfg.RestrictsProviders() {
+	if !orgCfg.RestrictsProviders() || onlyRemoves(rc) {
 		return nil
 	}
 	in := h.orgPolicyInput(rc, orgCfg, h.catalog.Load(), providerID, model, h.managedCandidate(rc, orgCfg, providerID, false))

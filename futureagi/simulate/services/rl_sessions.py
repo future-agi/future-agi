@@ -227,7 +227,7 @@ _LOG_MAX_BYTES = 256 * 1024
 _MAX_MOVES = 500
 
 
-def _bound_environment_id(request):
+def bound_environment_id(request):
     """The one environment an RL trainer key is limited to, or None for an unbound key."""
     key = getattr(request, "org_api_key", None)
     if key is not None and key.type == "rl_trainer":
@@ -244,7 +244,7 @@ def rl_scope(request, queryset, environment: str):
     scoped = scope_jobs(
         queryset.filter(organization=request_organization(request)), request
     )
-    bound = _bound_environment_id(request)
+    bound = bound_environment_id(request)
     if bound is not None:
         scoped = scoped.filter(**{environment: bound})
     return scoped
@@ -817,7 +817,7 @@ def _ready_suite(request, env_name: str):
     limited to one of the organization's environments reaches no ready one. When
     ``RL_BYO_CORPORA`` is enabled, also resolves the caller's own acknowledged BYO corpus."""
     if (
-        _bound_environment_id(request) is not None
+        bound_environment_id(request) is not None
         or READY_NAME_SEPARATOR not in env_name
     ):
         return None
@@ -869,7 +869,7 @@ def list_environments(request) -> list[str]:
         if name not in own and _listed(lock):
             own.add(name)
     ready: set[str] = set()
-    if _bound_environment_id(request) is None:
+    if bound_environment_id(request) is None:
         ready = {ready_name(suite) for suite in ready_suites()}
         if getattr(settings, "RL_BYO_CORPORA", False):
             from simulate.services import rl_corpora
@@ -4694,7 +4694,7 @@ def _judge_usage_record(session: RlSession) -> dict:
 
 
 _RL_GATEWAY_KEY_CACHE_PREFIX = "simulate:rl_session_gateway_key:"
-_RL_GATEWAY_KEY_IDS: dict[str, str] = {}
+_RL_GATEWAY_KEY_IDS: dict[str, dict[str, str] | str] = {}
 _SERVER_PLATFORM_CANCEL_REASONS = frozenset({"boot_failed", "sandbox_lost"})
 
 
@@ -4720,31 +4720,81 @@ def _rl_gateway_run_id(session_id: Any) -> str:
     return f"rl-session-{session_id}"
 
 
-def _remember_rl_gateway_key_id(session_id: Any, key_id: str) -> None:
+def _current_platform_org_id() -> str:
+    try:
+        org = rl_gateway_metering.platform_org()
+    except Exception as exc:  # noqa: BLE001 - non-DB tests or transient DB lookup failures fall back safely
+        logger.warning(
+            "rl_platform_org_lookup_failed",
+            error_type=type(exc).__name__,
+        )
+        return ""
+    return str(getattr(org, "id", "") or "").strip()
+
+
+def _parse_rl_gateway_key_record(raw: Any) -> tuple[str | None, str | None]:
+    if isinstance(raw, str):
+        key_id = raw.strip()
+        return (key_id or None), None
+    if isinstance(raw, Mapping):
+        key_id = str(raw.get("key_id") or "").strip()
+        org_id = str(raw.get("organization_id") or "").strip()
+        return (key_id or None), (org_id or None)
+    return None, None
+
+
+def _rl_gateway_key_org_cache_key(sid: str) -> str:
+    return f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}:org"
+
+
+def _remember_rl_gateway_key_id(
+    session_id: Any, key_id: str, *, organization_id: Any = None
+) -> None:
     sid = str(session_id)
-    _RL_GATEWAY_KEY_IDS[sid] = key_id
+    resolved_org_id = str(organization_id or "").strip()
+    record: dict[str, str] = {"key_id": key_id}
+    if resolved_org_id:
+        record["organization_id"] = resolved_org_id
+    _RL_GATEWAY_KEY_IDS[sid] = record
     try:
         cache.set(
             f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}",
             key_id,
             timeout=MAX_SESSION_SECONDS + 3600,
         )
+        if resolved_org_id:
+            cache.set(
+                _rl_gateway_key_org_cache_key(sid),
+                resolved_org_id,
+                timeout=MAX_SESSION_SECONDS + 3600,
+            )
+        else:
+            cache.delete(_rl_gateway_key_org_cache_key(sid))
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_store_failed", session_id=sid)
 
 
-def _lookup_rl_gateway_key_id(session_id: Any) -> str | None:
+def _lookup_rl_gateway_key(session_id: Any) -> tuple[str | None, str | None]:
     sid = str(session_id)
-    key_id = _RL_GATEWAY_KEY_IDS.get(sid)
+    key_id, org_id = _parse_rl_gateway_key_record(_RL_GATEWAY_KEY_IDS.get(sid))
     if key_id:
-        return key_id
+        return key_id, org_id
     try:
         cached = cache.get(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
-        if isinstance(cached, str) and cached.strip():
-            return cached.strip()
+        key_id, org_id = _parse_rl_gateway_key_record(cached)
+        if key_id:
+            if not org_id:
+                cached_org = cache.get(_rl_gateway_key_org_cache_key(sid))
+                if isinstance(cached_org, str) and cached_org.strip():
+                    org_id = cached_org.strip()
+            return key_id, org_id
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_read_failed", session_id=sid)
-    return None
+    return None, None
+
+
+def _lookup_rl_gateway_key_id(session_id: Any) -> str | None:
+    return _lookup_rl_gateway_key(session_id)[0]
 
 
 def _forget_rl_gateway_key_id(session_id: Any) -> None:
@@ -4752,6 +4802,7 @@ def _forget_rl_gateway_key_id(session_id: Any) -> None:
     _RL_GATEWAY_KEY_IDS.pop(sid, None)
     try:
         cache.delete(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
+        cache.delete(_rl_gateway_key_org_cache_key(sid))
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_delete_failed", session_id=sid)
 
@@ -4795,39 +4846,39 @@ def _rl_ephemeral_allowed_models(simulator_env: Mapping[str, str]) -> list[str]:
 def _bind_rl_ephemeral_gateway_key(
     session: RlSession, simulator_env: dict[str, str]
 ) -> str | None:
-    """Mint a per-session ephemeral AgentCC key scoped to all simulator/harness/judge
-    models and stamped with customer org_id + user_id metadata so control-plane
-    gateways accept the key and log_ingestion resolves logs to session.organization."""
+    """Mint a per-session ephemeral AgentCC key owned by the platform org,
+    scoped to all simulator/harness/judge models, with customer org/workspace
+    metadata attached for fairness bucketing and audit."""
     simulator_env["AGENTCC_SESSION_ID"] = str(session.id)
     if not (
         simulator_env.get("AGENTCC_BASE_URL")
         or simulator_env.get("ALK_CLAUDE_GATEWAY_URL")
     ):
         return None
-    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
 
     org_id = str(session.organization_id or "").strip()
     workspace_id = getattr(session, "workspace_id", None)
-    user_id = str(getattr(session, "created_by_id", None) or org_id).strip()
-    ephemeral = issue_ephemeral_sandbox_key(
+    ephemeral = issue_platform_sandbox_key(
         run_id=_rl_gateway_run_id(session.id),
         models=_rl_ephemeral_allowed_models(simulator_env),
-        organization_id=org_id,
-        workspace_id=workspace_id,
-        user_id=user_id,
+        customer_organization_id=org_id,
+        customer_workspace_id=workspace_id,
         ttl_seconds=_session_ttl_seconds(),
-        extra_metadata={
-            "org_id": org_id,
-            "user_id": user_id,
-            "rl_session_id": str(session.id),
-        },
+        extra_metadata={"rl_session_id": str(session.id)},
     )
     if ephemeral is None:
         return None
     simulator_env["AGENTCC_API_KEY"] = ephemeral.api_key
     if "ALK_CLAUDE_GATEWAY_API_KEY" in simulator_env:
         simulator_env["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
-    _remember_rl_gateway_key_id(session.id, ephemeral.key_id)
+    key_org_id = (
+        str(getattr(ephemeral, "organization_id", "") or "").strip()
+        or _current_platform_org_id()
+    )
+    _remember_rl_gateway_key_id(
+        session.id, ephemeral.key_id, organization_id=key_org_id
+    )
     return ephemeral.key_id
 
 
@@ -4921,23 +4972,48 @@ def _is_server_platform_failure(session: RlSession) -> bool:
 def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage:
     """Read authoritative platform-side gateway metering for an RL session.
 
-    When a per-session ephemeral key was minted, matches ``AgentccRequestLog``
-    strictly on the platform-owned ``api_key_id`` so sandbox code cannot evade
-    attribution by altering the client ``x-agentcc-session-id`` header.
+    When a per-session ephemeral key was minted, matches strictly on the
+    platform-owned ``api_key_id`` via ``rl_gateway_metering.metered_tokens``
+    (covering both stored ``AgentccRequestLog`` rows and ZDR-off
+    ``AgentccRequestMetricBucket`` counters) across the platform org (current
+    keys) and ``session.organization`` (pre-deploy in-flight keys) so sandbox
+    code cannot evade attribution by altering ``x-agentcc-session-id``.
     """
-    key_id = _lookup_rl_gateway_key_id(session.id)
-    if key_id:
-        match_q = Q(api_key_id=key_id)
-    else:
-        match_q = Q(session_id=str(session.id))
-
+    key_id, key_org_id = _lookup_rl_gateway_key(session.id)
     from django.core.exceptions import ValidationError
 
     try:
+        if key_id:
+            candidate_org_ids: list[str] = []
+            for raw_org_id in (
+                key_org_id,
+                _current_platform_org_id(),
+                str(session.organization_id or "").strip(),
+            ):
+                if raw_org_id and raw_org_id not in candidate_org_ids:
+                    candidate_org_ids.append(raw_org_id)
+
+            tok_total = 0
+            req_count = 0
+            for org_id in candidate_org_ids:
+                org_tokens, org_requests = rl_gateway_metering.metered_tokens(
+                    key_id, organization_id=org_id
+                )
+                tok_total += org_tokens
+                req_count += org_requests
+            if req_count > 0 or tok_total > 0:
+                return _PlatformGatewayUsage(
+                    request_count=req_count,
+                    total_tokens=tok_total,
+                    key_id=key_id,
+                    source="gateway_ledger",
+                )
+            return _PlatformGatewayUsage(key_id=key_id)
+
         from agentcc.models.request_log import AgentccRequestLog
 
         agg = AgentccRequestLog.no_workspace_objects.filter(
-            match_q,
+            session_id=str(session.id),
             organization_id=session.organization_id,
             deleted=False,
         ).aggregate(
@@ -5205,8 +5281,8 @@ def check_key(request, env_name: str | None) -> dict[str, Any]:
     body: dict[str, Any] = {
         "ok": True,
         "bound_environment_id": (
-            str(_bound_environment_id(request))
-            if _bound_environment_id(request)
+            str(bound_environment_id(request))
+            if bound_environment_id(request)
             else None
         ),
         "environments": list_environments(request),

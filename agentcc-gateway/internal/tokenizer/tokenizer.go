@@ -86,14 +86,7 @@ func estimateContentTokens(raw json.RawMessage) int {
 		}
 		switch part.Type {
 		case "input_audio", "audio", "file", "document", "input_file":
-			est := len(rawPart) / 256
-			if est < MediaPartTokens {
-				est = MediaPartTokens
-			}
-			if est > maxNonImageMediaTokens {
-				est = maxNonImageMediaTokens
-			}
-			total += est
+			total += MediaTokens(len(rawPart))
 		default:
 			total += MediaPartTokens
 		}
@@ -103,6 +96,12 @@ func estimateContentTokens(raw json.RawMessage) int {
 
 // estimateStringTokens estimates tokens from a string using the ~4 chars/token heuristic.
 // This is a reasonable approximation for cl100k_base and o200k_base encodings.
+// MediaTokens estimates the tokens of a document, audio or video part from
+// the size of its JSON: at least an image's, at most maxNonImageMediaTokens.
+func MediaTokens(size int) int {
+	return min(max(size/256, MediaPartTokens), maxNonImageMediaTokens)
+}
+
 func estimateStringTokens(s string) int {
 	if s == "" {
 		return 0
