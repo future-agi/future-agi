@@ -3,7 +3,9 @@ auto-reload arming/events/intents, idempotency, and cross-org isolation."""
 
 from __future__ import annotations
 
+import sys
 from decimal import Decimal
+from types import ModuleType
 
 import pytest
 from django.db import IntegrityError, transaction
@@ -174,6 +176,24 @@ def test_auto_reload_intent_single_nonterminal_constraint():
         ).count()
         == 1
     )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, False), ("", False), (" ", False), ("false", False), ("true", True)],
+)
+def test_auto_reload_is_off_until_an_operator_turns_it_on(monkeypatch, value, expected):
+    """Having the Cloud auto top-up runner installed does not start charging
+    saved cards."""
+    runner = "ee.cloud.billing.managed_auto_topup"
+    monkeypatch.setitem(sys.modules, runner, ModuleType(runner))
+    if value is None:
+        monkeypatch.delenv("BILLING_V2_AUTO_RELOAD_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("BILLING_V2_AUTO_RELOAD_ENABLED", value)
+
+    with override_settings(AUTO_RELOAD_AVAILABLE=None):
+        assert managed_credits._default_auto_reload_available() is expected
 
 
 @pytest.mark.django_db

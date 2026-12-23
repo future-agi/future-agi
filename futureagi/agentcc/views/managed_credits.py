@@ -151,31 +151,27 @@ MANAGED_SPEND_EVENT_TYPE = "gateway_managed_spend"
 CURRENCY = "USD"
 
 
-# Nothing in this build runs a managed-credit auto-reload: no caller starts
-# one and cloud billing has no reload adapter. So the settings save refuses
-# turning it on, before writing anything, and every summary reports it as not
-# available, instead of taking an agreement to charges that cannot happen.
-# Stored settings and consent receipts are kept exactly as they are.
+# A reload charges a saved card with nobody present, so it runs only where an
+# operator has turned it on. Everywhere else no reload runs: the settings save
+# refuses turning it on, before writing anything, and every summary reports it
+# as not available, instead of taking an agreement to charges that cannot
+# happen. Stored settings and consent receipts are kept exactly as they are.
 def _default_auto_reload_available() -> bool:
-    """Resolve whether automatic managed-credit reloads are enabled.
+    """Resolve whether automatic reloads are enabled: off unless turned on.
 
     Checks ``settings.AUTO_RELOAD_AVAILABLE`` first, then env
-    ``BILLING_V2_AUTO_RELOAD_ENABLED``, and otherwise returns True only when
-    the Cloud auto-topup runner module is installed (fail-closed otherwise).
+    ``BILLING_V2_AUTO_RELOAD_ENABLED``. Unset or blank means off, also where
+    the Cloud auto-topup runner is installed.
     """
     override = getattr(django_settings, "AUTO_RELOAD_AVAILABLE", None)
     if override is not None:
         return bool(override)
-    env_raw = os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED")
-    if env_raw is not None and env_raw.strip() != "":
-        return env_raw.strip().lower() in ("1", "true", "yes", "on")
-    try:
-        importlib.import_module("ee.cloud.billing.managed_auto_topup")
-        return True
-    except ImportError:
-        return False
+    env_raw = os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED") or ""
+    return env_raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+# Read once at import by cloud billing's sweep, so a change of the environment
+# variable takes effect when the pod restarts.
 AUTO_RELOAD_AVAILABLE: bool = _default_auto_reload_available()
 AUTO_RELOAD_UNAVAILABLE = "auto_reload_unavailable"
 AUTO_RELOAD_UNAVAILABLE_MESSAGE = "Automatic reloads are not available in this release."
