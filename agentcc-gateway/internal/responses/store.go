@@ -56,9 +56,13 @@ type StoredResponse struct {
 type Store struct {
 	mu        sync.RWMutex
 	responses map[storeKey]*StoredResponse // unused with Redis
+	swept     time.Time                    // when expired responses were last removed
 	ttl       time.Duration
 	redis     *redisBackend
 }
+
+// sweepEvery is how often a write removes the expired responses from memory.
+const sweepEvery = time.Minute
 
 // storeKey is a response's id within the org that stored it ("" is the
 // no-org tenant, not a wildcard).
@@ -141,6 +145,10 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding, providerID string, body []
 	key := storeKey{orgID: orgID, id: id}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if now.Sub(s.swept) >= sweepEvery {
+		s.swept = now
+		s.removeExpiredLocked(now)
+	}
 	if current := s.responses[key]; current != nil && current.deleted && !now.After(current.ExpiresAt) {
 		return false, nil
 	}
@@ -266,12 +274,15 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
-// CleanExpired removes expired responses and tombstones. Returns the count removed.
+// CleanExpired removes expired responses and tombstones. Returns the count
+// removed. Writes do the same once per sweepEvery; Redis expires its own.
 func (s *Store) CleanExpired() int {
-	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.removeExpiredLocked(time.Now())
+}
 
+func (s *Store) removeExpiredLocked(now time.Time) int {
 	removed := 0
 	for k, r := range s.responses {
 		if now.After(r.ExpiresAt) {

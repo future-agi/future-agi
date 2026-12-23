@@ -182,3 +182,19 @@ func TestStore_PutReusesAnExpiredId(t *testing.T) {
 		t.Error("org B could not reuse an expired id")
 	}
 }
+
+func TestStore_WritesRemoveExpiredResponses(t *testing.T) {
+	s := NewStore(time.Hour)
+	s.Put("old", "org", []byte(`{"id":"old"}`))
+	s.Put("live", "org", []byte(`{"id":"live"}`))
+	s.responses[storeKey{orgID: "org", id: "old"}].ExpiresAt = time.Now().Add(-time.Second)
+	s.Put("early", "org", []byte(`{"id":"early"}`))
+	if len(s.responses) != 3 {
+		t.Fatalf("%d responses, want no sweep within %s of the last one", len(s.responses), sweepEvery)
+	}
+	s.swept = time.Now().Add(-sweepEvery)
+	s.Put("late", "org", []byte(`{"id":"late"}`))
+	if len(s.responses) != 3 || s.Get("live", "org") == nil || s.Get("late", "org") == nil {
+		t.Fatalf("%d responses after the sweep, want the expired one gone", len(s.responses))
+	}
+}
