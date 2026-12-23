@@ -209,16 +209,17 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
     if not queue_items:
         return
 
-    # Batch: collect scored label IDs per queue_item in one query
+    # Batch: collect scored label IDs per (queue_item, annotator) in one query
+    # so multi-annotator queues honor annotations_required.
     queue_item_ids = [qi.id for qi in queue_items]
-    scored_by_item = defaultdict(set)
-    for label_id, queue_item_id in Score.objects.filter(
+    scored_by_item_annotator = defaultdict(lambda: defaultdict(set))
+    for label_id, queue_item_id, score_annotator_id in Score.objects.filter(
         **{f"{fk_field}_id": source_pk},
-        annotator=annotator,
         queue_item_id__in=queue_item_ids,
         deleted=False,
-    ).values_list("label_id", "queue_item_id"):
-        scored_by_item[queue_item_id].add(label_id)
+    ).values_list("label_id", "queue_item_id", "annotator_id"):
+        if score_annotator_id is not None:
+            scored_by_item_annotator[queue_item_id][score_annotator_id].add(label_id)
 
     # Batch-fetch required labels for all relevant queues upfront (avoids N+1)
     queue_ids = {qi.queue_id for qi in queue_items}
@@ -228,21 +229,45 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
     ):
         required_by_queue[ql.queue_id].add(ql.label_id)
 
+    current_annotator_id = getattr(annotator, "id", None)
     for qi in queue_items:
         required_label_ids = required_by_queue.get(qi.queue_id, set())
         if not required_label_ids:
             continue
 
-        # If all required labels are scored *for this queue_item*, mark it complete
-        if required_label_ids <= scored_by_item.get(qi.id, set()):
-            qi.status = QueueItemStatus.COMPLETED.value
-            qi.save(update_fields=["status", "updated_at"])
+        by_annotator = scored_by_item_annotator.get(qi.id, {})
+        if not (required_label_ids <= by_annotator.get(current_annotator_id, set())):
+            continue
+
+        # Honor the queue's annotations_required and requires_review rules
+        # (matching QueueItemViewSet.complete_item).
+        completed_annotators = sum(
+            1
+            for label_ids in by_annotator.values()
+            if required_label_ids <= label_ids
+        )
+        annotations_required = max(1, int(getattr(qi.queue, "annotations_required", 1)))
+        requires_review = bool(getattr(qi.queue, "requires_review", False))
+
+        if completed_annotators >= annotations_required:
+            if requires_review:
+                qi.status = QueueItemStatus.IN_PROGRESS.value
+                qi.review_status = "pending_review"
+                qi.save(update_fields=["status", "review_status", "updated_at"])
+            else:
+                qi.status = QueueItemStatus.COMPLETED.value
+                qi.save(update_fields=["status", "updated_at"])
             logger.info(
                 "queue_item_auto_completed",
                 queue_item_id=str(qi.id),
                 source_type=source_type,
-                annotator_id=str(annotator.id) if annotator else None,
+                annotator_id=str(current_annotator_id)
+                if current_annotator_id
+                else None,
             )
+        elif qi.status == QueueItemStatus.PENDING.value:
+            qi.status = QueueItemStatus.IN_PROGRESS.value
+            qi.save(update_fields=["status", "updated_at"])
 
 
 def _auto_create_queue_items_for_default_queues(
