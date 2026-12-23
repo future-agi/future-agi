@@ -59,11 +59,13 @@ async function runInNewProcess(api, sandboxId, input, options) {
     },
   });
   const ended = await handle?.done;
+  // A connection that breaks after the end changes nothing.
+  if (exit) return exit;
   if (ended && ended.ok === false) throw new OmegaError(ended);
-  if (streamError && !exit) throw new Error(streamError);
+  if (streamError) throw new Error(streamError);
   // No `exit` event: the stream was cut before the sandbox reported a status.
   // Never present that as a successful `exit 0`.
-  return exit ?? { incomplete: true };
+  return { incomplete: true };
 }
 
 let made = 0;
@@ -75,11 +77,15 @@ const newCellId = () => {
 /** The live runs, by cell. They outlive the tab, so they are not kept in it. */
 const runs = new Map();
 
+/** The end of a cell that is over may still be on its way. */
+const END_WAIT_MS = 3000;
+
 /** Why the page stopped waiting for the end of a cell. */
 const GAVE_UP = {
   silent:
     "The connection to the sandbox was lost without a word, so this page stopped waiting. The code may still run.",
   stop: "The sandbox did not say that this cell has ended, so this page stopped waiting. The code may still run.",
+  over: "The cell does not run any more, but how it ended did not arrive here.",
   unnamed:
     "The sandbox did not answer, so this page stopped waiting. The code may still run.",
 };
@@ -148,8 +154,14 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
       } catch (error) {
         // It has ended meanwhile: there is nothing left to stop.
         if (!isCellLive(cellNow(cellId))) return;
+        if (error?.status === 404) {
+          setTimeout(() => runs.get(cellId)?.abort("over"), END_WAIT_MS);
+          return;
+        }
         setStopError(error.message);
-        patchCell(cellId, (one) => ({ ...one, stopping: null }));
+        // Without an answer the sandbox may have stopped it all the same.
+        const stopAsked = isAnswerLost(error);
+        patchCell(cellId, (one) => ({ ...one, stopAsked, stopping: null }));
       }
     },
     [api, cellNow, id, patchCell],
@@ -187,7 +199,10 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
         waking: resume,
       });
       const controller = new AbortController();
-      const silence = silenceWatch(() => controller.abort("silent"), limit);
+      const silence = silenceWatch(
+        () => controller.abort(cellNow(cell.id)?.execId ? "silent" : "unnamed"),
+        limit,
+      );
       runs.set(cell.id, controller);
       setStopError(null);
       update(({ cells }) => ({
@@ -247,6 +262,7 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
         let fresh = null;
         if (language === "python" && !now.noSession && api.runCode) {
           patch((one) => ({ ...one, kernel: true }));
+          silence.asked();
           try {
             answer = await api.runCode(
               id,
@@ -260,12 +276,15 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
             patch((one) => ({ ...one, kernel: false }));
           }
         }
-        answer ??= await runInNewProcess(
-          api,
-          id,
-          { command: buildExecCommand(language, code), ...timeout },
-          options,
-        );
+        if (!answer) {
+          silence.asked();
+          answer = await runInNewProcess(
+            api,
+            id,
+            { command: buildExecCommand(language, code), ...timeout },
+            options,
+          );
+        }
         // The sandbox itself is there, so what it said about Python holds.
         if (language === "python" && !now.noSession) update(() => ({ fresh }));
         if (controller.signal.aborted && answer.incomplete)

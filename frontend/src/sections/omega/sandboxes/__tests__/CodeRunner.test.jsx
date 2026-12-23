@@ -307,6 +307,23 @@ describe("a running cell", () => {
     expect(screen.queryByText(/from outside this page/)).toBeNull();
   });
 
+  it("doesn't say that you stopped it when your Stop was refused", async () => {
+    const { api, last } = python({
+      cancelExec: vi.fn(async () => {
+        throw refusal("forbidden", "Not yours.", {}, 403);
+      }),
+    });
+    show(api);
+    await runCell("train()");
+    await last().start();
+    await step(() => fireEvent.click(screen.getByTestId("code-cell-stop")));
+    expect(screen.getByText(/could not be stopped/)).toBeVisible();
+    await last().end({ exitCode: null, cancelled: true, executionCount: 1 });
+    expect(status()).toHaveTextContent("stopped");
+    expect(screen.queryByText("You stopped this cell.")).toBeNull();
+    expect(screen.getByText(/from outside this page/)).toBeVisible();
+  });
+
   it("is started once by keys that are held down", async () => {
     const { api, last } = python();
     show(api);
@@ -495,6 +512,29 @@ describe("variables between cells", () => {
     expect(
       screen.getByText("You restarted Python while this cell was running."),
     ).toBeVisible();
+  });
+
+  it("leaves a running cell's end to Python when the restart failed", async () => {
+    const { api, last } = python({
+      restartCode: vi.fn(async () => {
+        throw refusal("provider_failed", "Restart the context.", {}, 502);
+      }),
+    });
+    show(api);
+    await runCell("train()");
+    await last().start();
+    fireEvent.click(screen.getByTestId("code-interpreter-restart"));
+    const ask = await screen.findByRole("dialog");
+    await step(() =>
+      fireEvent.click(
+        within(ask).getByRole("button", { name: "Restart Python" }),
+      ),
+    );
+    const guess = "Python stopped (it may have run out of memory).";
+    await last().say("error", { name: "KernelDied", value: guess });
+    await last().end({ exitCode: 1, failure: guess });
+    expect(screen.getByText(/out of memory/)).toBeVisible();
+    expect(screen.queryByText(/You restarted Python/)).toBeNull();
   });
 
   it("doesn't offer to try again when the person may not run code here", async () => {

@@ -14,31 +14,40 @@ export const STOP_WAIT_MS = 30_000;
 const LOOK_MS = 10_000;
 const QUIET_LOOKS = 5;
 
+/** Before the first word a sandbox may wake and Python may start: 2 min more. */
+const START_LOOKS = 12;
+
 /**
  * Calls `onSilent` when a connection has gone silent. Something on the way may
  * hold the signs of life back, and then a quiet command must not be taken for a
- * lost one. So until such a sign has come, only `limit` counts, the seconds
- * after which the sandbox stops the command. Nothing counts before the first
- * word: waking a sandbox takes its time.
+ * lost one: giving it up ends it. So until such signs come through, only `limit`
+ * counts, the seconds after which the sandbox stops the command.
  */
 export function silenceWatch(onSilent, limit = null) {
   let timer = null;
   let quiet = 0;
+  let signs = 0;
   let enough = limit
     ? Math.ceil((limit * 1000) / LOOK_MS) + QUIET_LOOKS
     : Infinity;
-  const heard = () => {
-    quiet = 0;
+  const listen = (more = 0) => {
+    quiet = -more;
     timer ??= setInterval(() => {
       quiet += 1;
       if (quiet === enough) onSilent();
     }, LOOK_MS);
   };
   return {
-    heard,
-    alive() {
-      enough = QUIET_LOOKS;
-      heard();
+    /** The command is on its way to the sandbox. */
+    asked: () => listen(START_LOOKS),
+    /** An event has come. */
+    heard: () => listen(),
+    /** Something else has come: `isSign` when it was a sign of life, alone. */
+    alive(isSign) {
+      if (isSign) signs += 1;
+      // One alone may be the last bit of a piece that was held back.
+      if (signs === 2) enough = QUIET_LOOKS;
+      listen();
     },
     end: () => clearInterval(timer),
   };
