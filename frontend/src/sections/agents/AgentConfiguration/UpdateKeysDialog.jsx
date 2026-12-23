@@ -2,6 +2,7 @@ import {
   Alert,
   Box,
   Button,
+  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,7 +13,6 @@ import { useAgentConfigForm, useAgentSubmit } from "../useAgentConfigForm";
 import { createAgentDefinitionSchema } from "../helper";
 import KeyConfiguration from "./KeyConfiguration";
 import { LoadingButton } from "@mui/lab";
-import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "src/components/snackbar";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
@@ -123,7 +123,7 @@ const UpdateKeysDialog = ({
 }) => {
   const [isSaving, setIsSaving] = useState(false);
   return (
-    <ClosableDialog
+    <Dialog
       open={open}
       onClose={isSaving ? undefined : onClose}
       maxWidth={false}
@@ -138,7 +138,7 @@ const UpdateKeysDialog = ({
         onComplete={onComplete}
         agentDefinitionId={agentDefinitionId}
       />
-    </ClosableDialog>
+    </Dialog>
   );
 };
 

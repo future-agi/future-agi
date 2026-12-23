@@ -78,6 +78,7 @@ export default function AddOpenEnvironmentDialog({ open, onClose, onAdded }) {
             placeholder="https://openreward.ai/environments/... or https://github.com/owner/repo"
             disabled={addLink.isPending}
             onChange={() => clearErrors("url")}
+            InputLabelProps={{ style: { background: "none", paddingRight: 0 } }}
           />
           <Typography sx={{ ...T12, color: "text.secondary" }}>
             Added links open as Discovered · Unsupported and cannot run until an

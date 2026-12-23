@@ -100,7 +100,6 @@ beforeEach(() => {
 
 describe("UpdateKeysDialog", () => {
   it.each([
-    ["the close button", () => userEvent.click(button("Close"))],
     ["Cancel", () => userEvent.click(button("Cancel"))],
     ["Escape", () => userEvent.keyboard("{Escape}")],
     [
@@ -129,7 +128,6 @@ describe("UpdateKeysDialog", () => {
     fireEvent.click(backdrop());
     expect(onClose).not.toHaveBeenCalled();
     expect(button("Cancel")).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
 
     const response = { data: { version: { id: "v2" } } };
     save.resolve(response);
@@ -148,7 +146,7 @@ describe("UpdateKeysDialog", () => {
       "The provider refused this key",
     );
 
-    await userEvent.click(button("Close"));
+    await userEvent.click(button("Cancel"));
     await isClosed();
     await openDialog();
 

@@ -1,10 +1,12 @@
 import {
   Box,
   Button,
+  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Grid,
+  IconButton,
   Stack,
   Typography,
   useTheme,
@@ -12,7 +14,7 @@ import {
 import PropTypes from "prop-types";
 import React from "react";
 import Image from "src/components/image";
-import { ClosableDialog } from "src/components/custom-dialog";
+import SvgColor from "src/components/svg-color";
 import { getStepsInfo } from "./constants";
 import { useNavigate, useParams } from "react-router";
 
@@ -103,7 +105,7 @@ export default function CreateAgentScenarioHelp({ open, onClose }) {
     onClose();
   };
   return (
-    <ClosableDialog
+    <Dialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -143,6 +145,16 @@ export default function CreateAgentScenarioHelp({ open, onClose }) {
             Use your agent definition to create scenarios and run tests
           </Typography>
         </Stack>
+        <IconButton aria-label="Close" onClick={onClose}>
+          <SvgColor
+            src="/assets/icons/ic_close.svg"
+            color="text.primary"
+            sx={{
+              width: "22px",
+              height: "22px",
+            }}
+          />
+        </IconButton>
       </DialogTitle>
       <DialogContent
         sx={{
@@ -176,7 +188,7 @@ export default function CreateAgentScenarioHelp({ open, onClose }) {
           Create agent scenarios
         </Button>
       </DialogActions>
-    </ClosableDialog>
+    </Dialog>
   );
 }
 
