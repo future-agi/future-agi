@@ -4373,6 +4373,12 @@ always wins. A virtual server that names no key, agent or user is open to
 every key of its organization. The MCP tools page's Virtual servers tab
 edits them.
 
+An MCP client can sign in to a virtual server for a person, who approves it
+on the console's consent page (`/gateway/mcp/authorize`).
+Approving gives the client new access, so the page needs the person's own
+password or OAuth sign-in: an API key, a SAML session and a session that
+support started get 403. The platform's own MCP server has the same rule.
+
 **N16. One record for every tool call.** Every `tools/call` through
 `/mcp` or a virtual server is recorded once, whatever its outcome:
 `success`, `is_error`, `denied` (with its code, such as `tool_denied` or
@@ -4384,12 +4390,16 @@ result only under content mode `full`, and never a key, a bearer or the
 session id. Every result a call returns carries
 `_meta["io.futureagi/tool_call"]` with that record's `tool_call_id`.
 
-- `GET /agentcc/mcp/tool-calls/` lists the organization's calls, newest
-  first, 50 to a page (`limit` up to 100), filtered by `run_id`,
-  `agent_id`, `api_key_id`, `server_id`, `tool` or `outcome` (each a comma
-  list), `billing_mode`, and `from` and `to` (ISO 8601).
-  `GET /agentcc/mcp/tool-calls/{id}/` is one call. The MCP tools page's
-  Tool calls tab shows them.
+- `GET /agentcc/mcp/tool-calls/` lists calls, newest first, 50 to a page
+  (`limit` up to 100), filtered by `run_id`, `agent_id`, `api_key_id`,
+  `server_id`, `tool` or `outcome` (each a comma list), `billing_mode`,
+  and `from` and `to` (ISO 8601). An organization Owner or Admin reads the
+  whole organization's calls; anyone else, and a workspace-bound API key,
+  reads only the calls made as that user. The same rule covers one call
+  (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
+  and the arguments and result shown on an approval
+  (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls tab
+  shows them.
 
 **N17. Apps from the connector catalogue.** The gateway ships a catalogue
 of apps (`agentcc-gateway/catalog/connectors`), and the Integrations page
