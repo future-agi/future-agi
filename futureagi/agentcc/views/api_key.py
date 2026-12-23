@@ -30,7 +30,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyUpdateSerializer,
     AgentccAPIKeyWithWarningSerializer,
 )
-from agentcc.services import auth_bridge, ee_agent_key_policy
+from agentcc.services import auth_bridge, deployment_grants, ee_agent_key_policy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
@@ -275,6 +275,7 @@ class AgentccAPIKeyViewSet(
             if source_key is not None and revoke_rotated_key:
                 already_revoked = False
                 with transaction.atomic():
+                    deployment_grants.lock_grant_of(source_key)
                     locked_source = (
                         AgentccAPIKey.no_workspace_objects.select_for_update().get(
                             pk=source_key.pk
@@ -288,6 +289,7 @@ class AgentccAPIKeyViewSet(
                     else:
                         locked_source.status = AgentccAPIKey.REVOKED
                         locked_source.save(update_fields=["status", "updated_at"])
+                        deployment_grants.key_revoked(locked_source)
                         source_key = locked_source
                 if already_revoked:
                     try:
@@ -298,7 +300,18 @@ class AgentccAPIKeyViewSet(
                         )
                     return self._gm.bad_request("Cannot rotate a revoked API key.")
 
-                source_key, gateway_failed = auth_bridge.revoke_key(source_key)
+                # The old key is revoked and the new secret is only in this
+                # response: any failure here is the gateway missing the revoke,
+                # never an error that loses the secret.
+                try:
+                    source_key, gateway_failed = auth_bridge.revoke_key(source_key)
+                except Exception as exc:  # noqa: BLE001 - after the commit: logged, reported as gateway_failed
+                    logger.exception(
+                        "gateway_unreachable_on_key_rotation",
+                        key_id=source_key.gateway_key_id,
+                        error_class=type(exc).__name__,
+                    )
+                    gateway_failed = True
                 gateway_revocation_confirmed = not gateway_failed
                 if gateway_failed:
                     revoke_warning = (
