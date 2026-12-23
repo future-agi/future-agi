@@ -402,6 +402,8 @@ const PlaygroundRunner = ({
   );
   const result = execution?.response;
   const requestSequence = useRef(0);
+  // Set at once, so a second click before the next render sends nothing.
+  const inFlight = useRef(false);
   useEffect(
     () => () => {
       requestSequence.current += 1;
@@ -529,7 +531,7 @@ const PlaygroundRunner = ({
   };
 
   const handleExecute = (confirmed = false) => {
-    if (runDisabled) return;
+    if (runDisabled || inFlight.current) return;
     let args;
     if (fields) {
       const parsed = validateToolArguments(
@@ -566,7 +568,9 @@ const PlaygroundRunner = ({
     const request = { gatewayId, name: toolName, arguments: args };
     const sequence = ++requestSequence.current;
     setExecution({ request, response: null });
+    inFlight.current = true;
     const complete = (response) => {
+      inFlight.current = false;
       if (sequence === requestSequence.current)
         setExecution({ request, response });
     };
@@ -640,7 +644,7 @@ const PlaygroundRunner = ({
       <Panel>
         <SectionTitle
           title="Run a tool"
-          note="Choose a tool and edit its arguments here. Running a tool requires MCP to be on and an organization Owner or Admin. A run invokes the tool on its server."
+          note="Choose a tool and edit its arguments here. Running a tool requires MCP to be on and an organization Owner or Admin. A run invokes the tool on its server. This runs as an organization admin, not as one of your keys."
         />
         <Autocomplete
           options={toolNames}

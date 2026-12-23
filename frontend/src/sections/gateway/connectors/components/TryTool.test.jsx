@@ -159,7 +159,7 @@ describe("Try a tool in an app's drawer", () => {
     expect(heading).toHaveStyle({ fontSize: typography.m1.fontSize });
     expect(
       screen.getByText(
-        "Run one of E2E Echo's tools once to check the connection works.",
+        "Run one of E2E Echo's tools once to check the connection works. This runs as an organization admin, not as one of your keys.",
       ),
     ).toBeVisible();
     expect(screen.queryByText("No Rows To Show")).toBeNull();

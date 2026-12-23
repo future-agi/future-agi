@@ -295,22 +295,19 @@ describe("PlaygroundTab", () => {
     expect(testMutate).toHaveBeenCalledOnce();
   });
 
-  it("ignores a callback superseded by another explicit run", () => {
+  it("sends one run for two clicks before the page shows that it is open", () => {
     renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
       route: "/?tool=crm-tools__find_account",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Run" }));
-    const previous = testMutate.mock.calls[0][1];
-    fireEvent.click(screen.getByRole("button", { name: "Run" }));
-    const current = testMutate.mock.calls[1][1];
-    act(() =>
-      current.onSuccess({
-        content: [{ type: "text", text: "Current answer" }],
-      }),
-    );
-    act(() => previous.onError(new Error("Superseded failure")));
-    expect(screen.getByText("Current answer")).toBeInTheDocument();
-    expect(screen.queryByText("Superseded failure")).toBeNull();
+    const button = screen.getByRole("button", { name: "Run" });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(testMutate).toHaveBeenCalledOnce();
+    act(() => testMutate.mock.calls[0][1].onSuccess({ content: [] }));
+    fireEvent.click(button);
+    expect(testMutate).toHaveBeenCalledTimes(2);
   });
 
   // The API answers a reported failure with an error object
@@ -422,7 +419,9 @@ describe("PlaygroundTab", () => {
       screen.getByText(
         /Running a tool requires MCP to be on and an organization Owner or Admin/i,
       ),
-    ).toBeInTheDocument();
+    ).toHaveTextContent(
+      "This runs as an organization admin, not as one of your keys.",
+    );
   });
 
   it("opens on the tool a link names", () => {

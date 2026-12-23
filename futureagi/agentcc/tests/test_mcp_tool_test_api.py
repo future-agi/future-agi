@@ -212,7 +212,7 @@ def test_mcp_must_be_on_for_the_organization(auth_client, config, gateway, mcp):
         # Another gateway version: it would run an operator's tool of this name.
         (OPERATOR_STATUS, 400, "gateway_not_org_scoped"),
         ({"ok": True}, 400, "gateway_not_org_scoped"),
-        ({**ORG_STATUS, "org_enabled": False}, 503, "gateway_unreachable"),
+        ({**ORG_STATUS, "org_enabled": False}, 400, "mcp_off_for_organization"),
         ({**ORG_STATUS, "org_enabled": "yes"}, 503, "gateway_unreachable"),
         ({**ORG_STATUS, "enabled": None}, 503, "gateway_unreachable"),
         ([], 503, "gateway_unreachable"),
@@ -304,7 +304,9 @@ def test_a_connectors_tool_is_not_sent_without_its_virtual_server(
         ({"code": "approval_required"}, 403, "mcp_approval_required"),
         ({"code": "tool_call_blocked"}, 403, "mcp_call_blocked"),
         ({"code": "tool_not_found"}, 404, "mcp_tool_not_found"),
-        ({"code": ""}, 404, "mcp_tool_not_found"),
+        # Not found, ambiguous or unreadable arguments: only the text says which.
+        ({"code": ""}, 409, "mcp_run_refused"),
+        ({}, 409, "mcp_run_refused"),
         ({"code": "tool_rate_limited"}, 409, "mcp_run_refused"),
     ],
 )
@@ -374,6 +376,9 @@ def test_a_tools_own_error_is_its_result(auth_client, config, gateway):
         {"content": [], "is_error": "false"},
         # The gateway's own timeout or lost connection to the MCP server.
         {"code": "upstream_error", "is_error": True, "error": "secret-detail"},
+        # The MCP server answered that it limits calls.
+        {"code": "upstream_rate_limited", "is_error": False, "error": "secret-detail"},
+        {"code": ["secret-detail"], "is_error": False},
     ],
 )
 def test_an_unknown_outcome_is_not_a_failure_and_is_sent_once(
@@ -389,6 +394,21 @@ def test_an_unknown_outcome_is_not_a_failure_and_is_sent_once(
     }
     assert len(gateway.runs) == 1
     assert recorded(user.organization).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("rule", "named"),
+    [("access.rules[0]", " (access.rules[0])"), (None, ""), ("", ""), ([1], "")],
+)
+def test_an_access_rule_is_named_only_when_the_gateway_names_it(
+    auth_client, config, gateway, rule, named
+):
+    gateway.run = {"code": "tool_denied", "rule": rule, "is_error": False}
+    body = refused(run(auth_client), 403, "mcp_access_denied")
+    assert body["message"] == (
+        f"An access rule of your organization refused this tool{named}. "
+        "The tool did not run."
+    )
 
 
 def test_a_result_that_a_guardrail_withholds_still_says_that_the_tool_ran(

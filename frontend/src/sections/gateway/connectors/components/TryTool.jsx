@@ -222,7 +222,7 @@ function effectAccess(discovered, listed, declared) {
 }
 
 const runnerHelp = (appName) =>
-  `Run one of ${appName}'s tools once to check the connection works.`;
+  `Run one of ${appName}'s tools once to check the connection works. This runs as an organization admin, not as one of your keys.`;
 
 const buttonTarget = {
   minHeight: 44,

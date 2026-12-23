@@ -105,6 +105,10 @@ RUN_NOT_SENT_MESSAGE = (
 TOOL_RUN_TIMEOUT = 45.0
 # The failures of a request that never left: nothing ran.
 _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+# The gateway's codes for a call that it sent to the MCP server and that failed
+# there. ``upstream_error`` is every such failure, a timeout included. A server
+# that limits calls has answered, so whether the tool ran is not known.
+_SENT_AND_FAILED = frozenset({"upstream_error", "upstream_rate_limited"})
 # The gateway's own 503s, given before any call: nothing ran. Any other 5xx can
 # come from a proxy that lost the answer.
 _NOT_RUN_5XX = frozenset({"policy_unavailable", "mcp_tenancy_unavailable"})
@@ -355,6 +359,8 @@ def _tool_server(org_id: str, name: str, servers: dict[str, Any]) -> str:
             raise ToolRunRefused(
                 400, GATEWAY_NOT_ORG_SCOPED, GATEWAY_NOT_ORG_SCOPED_MESSAGE
             )
+        if status["org_enabled"] is False:
+            raise ToolRunRefused(400, MCP_OFF_FOR_ORG, MCP_OFF_FOR_ORG_MESSAGE)
         if status.get("enabled") is not True or status["org_enabled"] is not True:
             raise ToolRunRefused(503, GATEWAY_UNREACHABLE, RUN_NOT_SENT_MESSAGE)
         tools = _gateway_read(gateway_mcp.list_tools, org_id)
@@ -385,14 +391,14 @@ def _run_answer(result: dict[str, Any]) -> dict[str, Any]:
 
     ``is_error`` with no ``code`` is the tool's own error. A ``code`` is the
     gateway's: with ``is_error`` the tool ran and its result was withheld, and
-    without it nothing ran. ``upstream_error`` is every failure of the call to
-    the MCP server, a timeout included, so whether the tool ran is not known.
+    without it nothing ran, except for ``_SENT_AND_FAILED``.
     """
     code = result.get("code")
     is_error = result.get("is_error")
     content = result.get("content", [])  # left out when the tool returned nothing
     if (
-        code == "upstream_error"
+        not isinstance(code, str | None)
+        or code in _SENT_AND_FAILED
         or not isinstance(is_error, bool)
         or not isinstance(content, list)
     ):
@@ -420,27 +426,30 @@ def _run_answer(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _refused_by_gateway(code: Any, rule: Any) -> ToolRunRefused:
+def _refused_by_gateway(code: str | None, rule: Any) -> ToolRunRefused:
     """The refusal for a gateway answer that says that nothing ran."""
     if code == "tool_denied" and rule == "access.default":
         return ToolRunRefused(
             403, MCP_ACCESS_DEFAULT_DENY, MCP_ACCESS_DEFAULT_DENY_MESSAGE
         )
     if code == "tool_denied":
+        named = f" ({rule})" if rule and isinstance(rule, str) else ""
         return ToolRunRefused(
             403,
             MCP_ACCESS_DENIED,
-            f"An access rule of your organization refused this tool ({rule}). "
+            f"An access rule of your organization refused this tool{named}. "
             "The tool did not run.",
         )
     if code == "approval_required":
         return ToolRunRefused(403, MCP_APPROVAL_REQUIRED, MCP_APPROVAL_REQUIRED_MESSAGE)
     if code == "tool_call_blocked":
         return ToolRunRefused(403, MCP_CALL_BLOCKED, MCP_CALL_BLOCKED_MESSAGE)
-    # The gateway names a tool it cannot find among the org's servers, or the
-    # virtual server's, with no code.
-    if not code or code == "tool_not_found":
+    if code == "tool_not_found":
         return ToolRunRefused(404, MCP_TOOL_NOT_FOUND, MCP_TOOL_NOT_FOUND_MESSAGE)
+    # With no code the gateway did not find the tool, or found more than one, or
+    # could not read the arguments. Only its own text says which.
+    if not code:
+        return ToolRunRefused(409, MCP_RUN_REFUSED, MCP_RUN_REFUSED_MESSAGE)
     return ToolRunRefused(
         409,
         MCP_RUN_REFUSED,
