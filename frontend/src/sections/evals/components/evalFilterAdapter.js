@@ -127,3 +127,6 @@ export const rowsToFilters = (rows) => {
 
   return Object.keys(result).length > 0 ? result : null;
 };
+
+// Filters the eval list backend always ANDs outside the combinator group.
+export const EVAL_ALWAYS_AND_FIELDS = ["owner", "name"];

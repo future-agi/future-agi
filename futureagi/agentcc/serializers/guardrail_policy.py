@@ -8,11 +8,12 @@ from rest_framework import serializers
 
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
-    bounded_go_pattern_error,
     builtin_config_error,
     can_redact,
     colliding_check_names,
     duplicate_check_identity,
+    go_pattern_error,
+    guardrails_empty_pattern_error,
     guardrails_remediation_error,
     is_pairs_list_config,
     mask_policy_check_secrets,
@@ -73,7 +74,7 @@ def _blocklist_terms_error(config):
     if not _nonblank_strings(patterns):
         return "patterns must be an array of non-blank regex strings"
     for index, pattern in enumerate(patterns):
-        if reason := bounded_go_pattern_error(pattern):
+        if reason := go_pattern_error(pattern):
             return f"patterns[{index}]: {reason}"
     if not patterns and not words:
         return "words or patterns must hold at least one entry"
@@ -321,6 +322,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         self._validate_stored_checks_before_running(attrs)
         self._validate_one_entry_per_global_check(attrs)
         if "checks" in attrs:
+            self._validate_submitted_patterns(attrs)
             self._validate_builtin_checks_before_running(attrs, attrs["checks"])
         if self.instance is not None and not ({"scope", "applied_keys"} & attrs.keys()):
             # A change that leaves scope and keys alone (Active, mode, checks)
@@ -340,6 +342,18 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             )
         # Project policies are persisted but not evaluated by the gateway yet.
         return attrs
+
+    def _validate_submitted_patterns(self, attrs):
+        # Only checks this save sends: a stored empty pattern does not stop a
+        # rename or another change.
+        active = attrs.get(
+            "is_active", self.instance.is_active if self.instance else True
+        )
+        if not active or self._is_org_config_row():
+            return
+        reason = guardrails_empty_pattern_error({"checks": attrs["checks"]}, "checks")
+        if reason:
+            raise serializers.ValidationError({"checks": reason})
 
     def _validate_reserved_transition(self, attrs):
         instance = self.instance

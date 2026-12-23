@@ -217,7 +217,7 @@ const KPI_ANALYTICS = {
   cost: `${gw.analytics}/cost`,
   latency: `${gw.analytics}/latency`,
   errors: `${gw.analytics}/errors`,
-  cache: `${gw.providers}?tab=cache`,
+  cache: `${gw.providers}/cache`,
 };
 
 function Kpis({ overview }) {

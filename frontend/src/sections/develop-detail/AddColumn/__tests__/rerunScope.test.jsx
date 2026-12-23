@@ -170,4 +170,32 @@ describe("selective rerun contracts", () => {
       screen.getByRole("radio", { name: "Only failed cells", exact: true }),
     ).toBeInTheDocument();
   });
+
+  it("offers all three scopes when editing a Run Prompt column", () => {
+    expect(
+      SWAGGER.definitions?.[EDIT_RUN_PROMPT_BODY]?.properties?.scope?.enum,
+    ).toEqual(["all", "changed", "failed"]);
+    const onChange = vi.fn();
+    render(
+      <RerunScopeField
+        value="all"
+        onChange={onChange}
+        definition={EDIT_RUN_PROMPT_BODY}
+      />,
+    );
+    expect(screen.queryByTestId("rerun-scope-line")).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("radio", {
+        name: "Only rows whose inputs changed",
+        exact: true,
+      }),
+    );
+    expect(onChange).toHaveBeenLastCalledWith("changed");
+    expect(
+      screen.getByRole("radio", { name: "Re-run all rows", exact: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: "Only failed cells", exact: true }),
+    ).toBeInTheDocument();
+  });
 });

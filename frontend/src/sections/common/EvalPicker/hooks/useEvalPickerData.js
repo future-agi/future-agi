@@ -96,6 +96,7 @@ export function useEvalPickerData({
   const [pageSize, setPageSize] = useState(25);
   const [sorting, setSorting] = useState([{ id: "last_updated", desc: true }]);
   const [filters, setFilters] = useState(null);
+  const [filterCombinator, setFilterCombinator] = useState("and");
   const debouncedSearch = useDebounce(searchQuery.trim(), 500);
 
   const ownerFilter = filters?.owner || "all";
@@ -145,6 +146,26 @@ export function useEvalPickerData({
     : "updated_at";
   const sortOrder = sorting[0]?.desc ? "desc" : "asc";
 
+  const hasLockedFilters = Boolean(
+    lockedFilters &&
+      (lockedFilters.eval_type?.length ||
+        lockedFilters.eval_type_not?.length ||
+        lockedFilters.output_type?.length ||
+        lockedFilters.template_type?.length),
+  );
+  // On the templates endpoint (`!sourceId`), lockedFilters are merged into the
+  // same `filters` payload that `filter_combinator=or` ORs together. Force AND
+  // and disable OR whenever locked filters are active so locks are never dropped.
+  const supportsOrCombinator = Boolean(sourceId) || !hasLockedFilters;
+  const orDisabledReason = supportsOrCombinator
+    ? undefined
+    : "OR matching is disabled while required context filters are locked";
+  const hasAlwaysAndFilter = Boolean(filters?.owner || filters?.search);
+  const effectiveCombinator =
+    !supportsOrCombinator || hasAlwaysAndFilter || filterCombinator !== "or"
+      ? "and"
+      : "or";
+
   const newEndpointQuery = useEvalsList({
     page,
     pageSize,
@@ -152,6 +173,7 @@ export function useEvalPickerData({
     search: debouncedSearch || filters?.search || null,
     ownerFilter,
     filters: apiFilters,
+    filterCombinator: effectiveCombinator,
     sortBy,
     sortOrder,
     enabled: enabled && !sourceId,
@@ -211,24 +233,40 @@ export function useEvalPickerData({
     const tags = filters?.tags;
     const nameMatch = filters?.search;
     return items.filter((it) => {
+      // Locked filters, owner, and name search always apply with AND.
       if (lf?.eval_type_not?.includes(it.eval_type)) return false;
-      if (evalTypes?.length && !evalTypes.includes(it.eval_type)) return false;
-      if (outputTypes?.length && !outputTypes.includes(it.output_type))
+      if (lf?.eval_type?.length && !lf.eval_type.includes(it.eval_type))
         return false;
-      if (owner && owner !== "all" && it.owner !== owner) return false;
+      if (lf?.output_type?.length && !lf.output_type.includes(it.output_type))
+        return false;
       if (templateTypes?.length && !templateTypes.includes(it.template_type))
         return false;
-      if (templateType && it.template_type !== templateType) return false;
-      if (tags?.length && !tags.some((t) => it.eval_template_tags?.includes(t)))
-        return false;
+      if (owner && owner !== "all" && it.owner !== owner) return false;
       if (
         nameMatch &&
         !it.name?.toLowerCase().includes(nameMatch.toLowerCase())
       )
         return false;
-      return true;
+
+      const checks = [];
+      if (!lf?.eval_type && evalTypes?.length) {
+        checks.push(evalTypes.includes(it.eval_type));
+      }
+      if (!lf?.output_type && outputTypes?.length) {
+        checks.push(outputTypes.includes(it.output_type));
+      }
+      if (!templateTypes?.length && templateType) {
+        checks.push(it.template_type === templateType);
+      }
+      if (tags?.length) {
+        checks.push(tags.some((t) => it.eval_template_tags?.includes(t)));
+      }
+      if (!checks.length) return true;
+      return effectiveCombinator === "or"
+        ? checks.some(Boolean)
+        : checks.every(Boolean);
     });
-  }, [items, isUsingOldEndpoint, filters, lockedFilters]);
+  }, [items, isUsingOldEndpoint, filters, lockedFilters, effectiveCombinator]);
 
   const total = isUsingOldEndpoint ? filteredItems.length : rawData?.total || 0;
 
@@ -258,5 +296,9 @@ export function useEvalPickerData({
     setSorting,
     filters,
     setFilters,
+    filterCombinator: effectiveCombinator,
+    setFilterCombinator,
+    supportsOrCombinator,
+    orDisabledReason,
   };
 }

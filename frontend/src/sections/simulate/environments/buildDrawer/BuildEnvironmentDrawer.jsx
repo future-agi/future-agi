@@ -201,7 +201,7 @@ export default function BuildEnvironmentDrawer({
     note: availabilityNote,
     operatorHint: availabilityHint,
     pending: availabilityPending,
-  } = useConnectWays();
+  } = useConnectWays({ enabled: Boolean(open) });
   const {
     worlds,
     isLoading: worldsLoading,

@@ -1,12 +1,15 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, ButtonBase, Typography } from "@mui/material";
+import { Box, ButtonBase, Tooltip, Typography } from "@mui/material";
 import { Link } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useFeatureAllowed, CAPABILITY } from "src/hooks/useCapabilities";
 import { useWhyExplainerFlag } from "src/sections/topics/why/whyExplainerFlag";
 import { useInsightsHub } from "./hubContext";
+
+// The row's tooltip, word for word as the design's template row has it.
+const TEMPLATE_TIP = "Each number that moved this week and what led to it";
 
 // "Why did a number change?" as one more template row: the same spacing,
 // icon size and text as the Reports rail's template rows it sits among. Like
@@ -47,19 +50,23 @@ export default function ChangeTemplate({ heading = "" }) {
     !permission.allowed
   )
     return null;
+  // It opens the explainer list, What changed this week, as the design's
+  // template does; the list's own button explains a new number.
   const row = (
-    <ButtonBase
-      component={Link}
-      to={paths.dashboard.insightsHub.whyList(projectId) + "?new=1"}
-      sx={ROW_SX}
-    >
-      <Iconify
-        icon="solar:graph-up-linear"
-        width={14}
-        sx={{ color: "text.secondary", flexShrink: 0 }}
-      />
-      <Typography variant="body2">Why did a number change?</Typography>
-    </ButtonBase>
+    <Tooltip title={TEMPLATE_TIP} placement="right" describeChild arrow>
+      <ButtonBase
+        component={Link}
+        to={paths.dashboard.insightsHub.whyList(projectId)}
+        sx={ROW_SX}
+      >
+        <Iconify
+          icon="solar:graph-up-linear"
+          width={14}
+          sx={{ color: "text.secondary", flexShrink: 0 }}
+        />
+        <Typography variant="body2">Why did a number change?</Typography>
+      </ButtonBase>
+    </Tooltip>
   );
   if (!heading) return row;
   return (

@@ -11,7 +11,7 @@ vi.mock("notistack", () => ({
   enqueueSnackbar: (...args) => mockEnqueueSnackbar(...args),
 }));
 vi.mock("../../../providers/hooks/useAccountPools", () => ({
-  POOL_MODELS_ROUTES_AVAILABLE: false,
+  POOL_MODELS_ROUTES_AVAILABLE: true,
   extractPoolError: (err, fallback) => err?.message || fallback,
   useAccountPoolModels: (...args) => mockModelsQuery(...args),
   useRefreshPoolModels: () => ({

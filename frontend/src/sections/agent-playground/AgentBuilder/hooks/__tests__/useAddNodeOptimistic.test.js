@@ -182,6 +182,35 @@ describe("useAddNodeOptimistic", () => {
     });
   });
 
+  it("draft path: sends the store's default config for a palette http_request add", async () => {
+    mockEnsureDraft.mockResolvedValue("existing-draft");
+    const storeConfig = {
+      method: "GET",
+      url: "",
+      headers: {},
+      body: null,
+      auth: { type: "none" },
+      timeout: 30,
+      retries: 0,
+    };
+    mockAddOptimisticNode.mockReturnValue({
+      ...defaultOptimisticResult,
+      config: storeConfig,
+    });
+    mockGetNodeById.mockReturnValue({ id: "node-123", type: "http_request" });
+
+    const { result } = renderHook(() => useAddNodeOptimistic());
+    await act(async () => {
+      await result.current.addNode({
+        ...defaultPayload,
+        type: "http_request",
+        config: undefined,
+      });
+    });
+
+    expect(addNodeApi.mock.calls[0][0].data.config).toEqual(storeConfig);
+  });
+
   it("draft path: persists full seeded LLM prompt config in addNodeApi payload", async () => {
     mockEnsureDraft.mockResolvedValue("existing-draft");
     mockAddOptimisticNode.mockReturnValue(defaultOptimisticResult);

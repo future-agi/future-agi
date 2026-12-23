@@ -1635,6 +1635,11 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
         """
 
         annotation = self.get_queryset().get(id=annotation_id)
+        if (
+            annotation.dataset_id is None
+            or not self._scoped_datasets().filter(id=annotation.dataset_id).exists()
+        ):
+            return False, None
         row = Row.objects.get(id=row_id, dataset=annotation.dataset)
         label = self._scoped_labels().get(id=label_id, annotation_label=annotation)
 

@@ -15,6 +15,7 @@ import { useParams } from "react-router";
 import { LoadingButton } from "@mui/lab";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 
+import { getWinnerConfigKey } from "src/sections/project-detail/common";
 import WeightSliderSection from "./WeightSliderSection";
 import WeightSlider from "./WeightSlider";
 import SideDrawer from "src/components/side-drawer";
@@ -22,7 +23,7 @@ import SideDrawer from "src/components/side-drawer";
 const getDefaultValues = (columns) => {
   const values = {};
   columns.forEach((column) => {
-    values[column.id] = column.value ?? 5;
+    values[getWinnerConfigKey(column.id)] = column.value ?? 5;
   });
   // Backend expects snake_case keys in `config`
   // (see tracer/views/project_version.py).

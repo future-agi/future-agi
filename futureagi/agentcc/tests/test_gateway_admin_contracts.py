@@ -646,6 +646,27 @@ def test_push_all_org_configs_continues_after_payload_error(
     client.set_org_config.assert_called_once_with("good-org", {"cache": {}})
 
 
+@patch("agentcc.services.config_push.logger")
+@patch("agentcc.services.config_push._build_payload", return_value={"cache": {}})
+@patch("agentcc.services.config_push.get_gateway_client")
+@patch("agentcc.services.config_push.AgentccOrgConfig")
+def test_push_all_org_configs_does_not_count_a_dropped_push_as_success(
+    mock_org_config, mock_get_gateway_client, mock_build_payload, mock_logger
+):
+    mock_org_config.no_workspace_objects.filter.return_value.select_related.return_value = [
+        SimpleNamespace(organization_id="kept-org", version=1),
+        SimpleNamespace(organization_id="applied-org", version=2),
+    ]
+    mock_get_gateway_client.return_value.set_org_config.side_effect = [
+        {"status": "ok", "applied": False},
+        {"status": "ok", "applied": True},
+    ]
+
+    push_all_org_configs()
+
+    mock_logger.info.assert_called_with("config_push_all_complete", success=1, failed=1)
+
+
 def test_key_admin_requests_are_typed_at_backend_boundary():
     create = CreateKeyRequest(
         name="Production key",

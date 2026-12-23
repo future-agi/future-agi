@@ -359,6 +359,15 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
         return version.id if version else None
 
 
+class AgentDefinitionOptionResponseSerializer(serializers.ModelSerializer):
+    """One item in GET /agent-definitions/?view=options."""
+
+    class Meta:
+        model = AgentDefinition
+        fields = ["id", "agent_name"]
+        read_only_fields = fields
+
+
 class AgentDefinitionListPaginatedResponseSerializer(serializers.Serializer):
     """ExtendedPageNumberPagination envelope for agent-definition lists."""
 

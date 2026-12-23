@@ -281,7 +281,8 @@ describe("split", () => {
     const dialog = await screen.findByRole("dialog", {
       name: 'Split "Refund status"',
     });
-    expect(within(dialog).getByText("Along its sub-topics")).toBeVisible();
+    // The design's drawer subtitle.
+    expect(within(dialog).getByText("From its sub-topics")).toBeVisible();
     fireEvent.click(within(dialog).getByLabelText("Sub-topic 3"));
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Split into 2" }),

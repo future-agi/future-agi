@@ -1,4 +1,8 @@
-from agent_playground.templates._registry import TemplateDefinition, register_template
+from agent_playground.templates._registry import (
+    TemplateDefinition,
+    palette_hidden,
+    register_template,
+)
 
 # Keep seeding independent of engine imports; tests pin parity with the runner.
 DETERMINISTIC_TEXT_TEMPLATE: TemplateDefinition = {
@@ -22,6 +26,8 @@ DETERMINISTIC_TEXT_TEMPLATE: TemplateDefinition = {
             "suffix": {"type": "string", "maxLength": 4096},
         },
     },
+    # Internal transform with no builder form: kept off the palette.
+    "ui": {"available": palette_hidden},
 }
 
 register_template(DETERMINISTIC_TEXT_TEMPLATE)

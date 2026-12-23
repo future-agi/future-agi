@@ -329,6 +329,26 @@ type textSpan struct {
 	end   int
 }
 
+// RemoveNamedSecrets replaces each of secrets in message, in every spelling
+// removeNamed reads, and nothing else: no registered config secret and no
+// credential pattern. A provider adapter removes its own key this way, before
+// the shared patterns can rewrite part of it and leave the rest, and leaves
+// registered values for the server, which answers an upstream error that
+// quotes one with its own fixed message.
+func RemoveNamedSecrets(message string, secrets ...string) string {
+	list := make([]namedSecret, 0, len(secrets))
+	for _, secret := range secrets {
+		if secret = strings.TrimSpace(secret); len(secret) >= minSecretLen {
+			list = append(list, newNamedSecret(secret))
+		}
+	}
+	if len(list) == 0 {
+		return message
+	}
+	sortLongestFirst(list)
+	return removeNamed(message, list)
+}
+
 // removeNamed replaces each of secrets in message, verbatim and as JSON
 // escapes it. Matched spans are collected against the original message and
 // merged before replacement so credentials that overlap at their edges are

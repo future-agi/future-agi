@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from unittest.mock import patch
 
+import httpx
 import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -11,7 +12,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from agentcc.models import AgentccMCPToolRevision, AgentccOrgConfig
 from agentcc.services import mcp_revisions
 from agentcc.services.gateway_admin import mcp_revisions as gateway_revisions
-from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.gateway_client import GatewayClient, GatewayClientError
 from agentcc.views.mcp_revisions import (
     MCPRevisionApproveBaselineView,
     MCPRevisionApproveView,
@@ -365,3 +366,51 @@ def test_approve_in_non_default_workspace_deactivates_org_config():
     active = AgentccOrgConfig.no_workspace_objects.get(organization=org, is_active=True)
     assert active.version == 2
     assert active.mcp["pinning"]["pins"]["srv-1/ws_tool"] == "9" * 64
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_message"),
+    [
+        (httpx.ReadError("connection reset"), "transport error"),
+        (httpx.RemoteProtocolError("server disconnected"), "transport error"),
+        (ValueError("Expecting value"), "not JSON"),
+    ],
+)
+def test_gateway_admin_maps_transport_and_non_json_errors(exc, expected_message):
+    with patch.object(GatewayClient, "_request", side_effect=exc):
+        with pytest.raises(GatewayClientError, match=expected_message) as rev_err:
+            gateway_revisions.list_revisions("org-1")
+        assert rev_err.value.status_code is None
+
+        with pytest.raises(GatewayClientError, match=expected_message) as tools_err:
+            gateway_revisions.list_tools("org-1")
+        assert tools_err.value.status_code is None
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        httpx.ReadError("connection reset"),
+        ValueError("Expecting value"),
+    ],
+)
+def test_revision_list_view_falls_back_on_transport_and_non_json_errors(exc):
+    org, admin = _make_org_and_user("rev-fallback", level=Level.ADMIN)
+    _seed_mcp_config(org)
+    stored = AgentccMCPToolRevision.objects.create(
+        organization=org,
+        server_id="srv-1",
+        tool="cached_tool",
+        revision="a" * 64,
+        status=AgentccMCPToolRevision.Status.PENDING,
+    )
+
+    request = APIRequestFactory().get("/agentcc/mcp/revisions/?status=pending")
+    request.organization = org
+    force_authenticate(request, user=admin)
+    with patch.object(GatewayClient, "_request", side_effect=exc):
+        response = MCPRevisionListView.as_view()(request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["gateway_synced"] is False
+    assert [item["id"] for item in response.data["result"]["revisions"]] == [stored.pk]

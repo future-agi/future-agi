@@ -28,3 +28,20 @@ export const atFieldSx = {
   alignItems: "center",
   flexShrink: 0,
 };
+
+// Every field in a gateway drawer or dialog is the gateway's 28px box
+// (FIELD_HEIGHT), not the DS small field, which is 32px. A small multi-value
+// picker (Autocomplete) pads itself to 36px; this brings it to 28 like the
+// text fields and selects beside it. Spread into the drawer or dialog paper's sx; the
+// extra .MuiAutocomplete-root outranks MUI's own small-size padding rule.
+export const smallFieldSx = {
+  "& .MuiAutocomplete-root .MuiAutocomplete-inputRoot.MuiInputBase-sizeSmall": {
+    py: "2px",
+  },
+};
+
+// Gateway drawers keep the page behind them visible, like the environments
+// drawer: no dimming backdrop. Spread into a Drawer's ModalProps.
+export const transparentBackdropModalProps = {
+  BackdropProps: { style: { backgroundColor: "transparent" } },
+};

@@ -4804,6 +4804,12 @@
         },
         "expires_at": {
           "type": "string"
+        },
+        "allowed_ips": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -4840,6 +4846,12 @@
         "metadata": {
           "type": "object",
           "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "allowed_ips": {
+          "type": "array",
+          "items": {
             "type": "string"
           }
         }
@@ -4889,6 +4901,12 @@
           }
         },
         "allowed_providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowed_ips": {
           "type": "array",
           "items": {
             "type": "string"
@@ -5030,6 +5048,12 @@
         },
         "previous_key_expires_at": {
           "type": "string"
+        },
+        "allowed_ips": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
