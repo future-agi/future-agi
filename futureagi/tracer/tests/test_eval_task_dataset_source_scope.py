@@ -13,8 +13,7 @@ from rest_framework.test import APIRequestFactory
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
-from accounts.models.workspace_membership import WorkspaceMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
 from model_hub.models.develop_dataset import Dataset
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -32,9 +31,7 @@ def _make_project(organization, workspace, name, *, created_at=None):
         trace_type="observe",
     )
     if created_at is not None:
-        Project.no_workspace_objects.filter(pk=project.pk).update(
-            created_at=created_at
-        )
+        Project.no_workspace_objects.filter(pk=project.pk).update(created_at=created_at)
         project.refresh_from_db()
     return project
 
@@ -85,10 +82,9 @@ def test_default_workspace_member_cannot_target_other_workspace_project():
         workspace=ws_default,
         is_active=True,
     )
-    WorkspaceMembership.objects.create(
+    WorkspaceMembership.no_workspace_objects.create(
         user=member,
         workspace=ws_default,
-        organization=org,
     )
     dataset = Dataset.no_workspace_objects.create(
         name="ds-default",

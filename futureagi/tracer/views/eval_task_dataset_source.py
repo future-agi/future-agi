@@ -20,10 +20,6 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
 from tracer.selectors.eval_tasks.scope import eval_tasks_in_scope
-from tracer.utils.workspace_scope import (
-    request_project_queryset,
-    request_project_scope_q,
-)
 from tracer.services.eval_tasks.dataset_source import (
     SOURCE_TYPE_DATASET,
     DatasetAccessDeniedError,
@@ -34,6 +30,10 @@ from tracer.services.eval_tasks.dataset_source import (
     resolve_tenant_scoped_dataset,
     score_dataset_for_task,
     validate_dataset_source_config,
+)
+from tracer.utils.workspace_scope import (
+    request_project_queryset,
+    request_project_scope_q,
 )
 
 logger = structlog.get_logger(__name__)
