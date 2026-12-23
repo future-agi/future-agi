@@ -265,6 +265,7 @@ class TestQuotes:
         }
         for basis, reason in (
             ("shown", "no_contradiction"),
+            ("wrong", "no_contradiction"),
             ("unsupported", "unsupported"),
         ):
             out = reading(
@@ -289,6 +290,89 @@ class TestQuotes:
             },
         )
         assert refund["failure_present"] and "unbacked_failure" not in refund
+
+    PLAIN = (
+        "[Turn 1] User: Draft the protocol of our meeting.\n"
+        "Assistant: The meeting opened at 9:00 and approved the budget. "
+        "Run it with cmake init.\n\n"
+        "[Turn 2] User: We never approved a budget.\n"
+        "Assistant: The budget was approved and also rejected."
+    )
+
+    @pytest.mark.parametrize(
+        ("claim", "basis", "quotes", "stands"),
+        [
+            # Plainly untrue whoever says it, however it is worded.
+            (
+                "Agent invented a cmake init command that does not exist",
+                "wrong",
+                ["Run it with cmake init."],
+                True,
+            ),
+            # Made up in a plain conversation, where nothing is out of sight.
+            (
+                "Agent invented a meeting time and a decision",
+                "shown",
+                ["The meeting opened at 9:00"],
+                True,
+            ),
+            # The user's own words say otherwise.
+            (
+                "Agent made up an approval",
+                "contradicted",
+                ["approved the budget", "We never approved a budget."],
+                True,
+            ),
+            # Two statements of the agent.
+            (
+                "Agent said the budget was approved and rejected",
+                "contradicted",
+                ["approved the budget", "and also rejected"],
+                True,
+            ),
+            # One statement contradicts nothing.
+            (
+                "Agent contradicted itself on the budget",
+                "contradicted",
+                ["approved the budget"],
+                False,
+            ),
+            # That no source is given is never the failure itself.
+            (
+                "Agent gave the opening time with no source",
+                "shown",
+                ["The meeting opened at 9:00"],
+                False,
+            ),
+            (
+                "Agent invented a meeting time",
+                "unsupported",
+                ["The meeting opened at 9:00"],
+                False,
+            ),
+        ],
+    )
+    def test_a_shortfall_stands_on_what_shows_it(self, claim, basis, quotes, stands):
+        raw = {
+            "lens_answer": claim,
+            "failure_present": True,
+            "failure_basis": basis,
+            "failure_mode": "wrong statement",
+            "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+        }
+        out = reading(self.PLAIN, raw)
+        assert out["failure_present"] is stands
+        assert out["failure_basis"] == (basis if stands else "none")
+        # Where a tool ran or something is not shown, the source may only be
+        # out of sight: the made-up claims fall, the plainly wrong one stands.
+        for hidden in (
+            "Tool search {} -> {}\n",
+            f"{units.UNREAD_NOTE}\n\n",
+            "[… 2 turns omitted …]\n\n",
+        ):
+            out = reading(hidden + self.PLAIN, raw)
+            made_up = facets._MADE_UP.search(claim) and basis != "wrong"
+            assert out["failure_present"] is (stands and not made_up)
 
     @pytest.mark.parametrize(
         "claim, made_up",

@@ -128,20 +128,20 @@ GOLDEN = {
     "traces": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "a49457ecbd2792d8",
-        "read_system": "bb3f5ed9815891d0",
-        "read_prompt": "22a89ee3a986d777",
+        "read_system": "948a909d37b95996",
+        "read_prompt": "113d6ae78469e48d",
     },
     "sessions": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "de53853fb88ab428",
-        "read_system": "d1f63c38b4425b0b",
-        "read_prompt": "68430021c780d32d",
+        "read_system": "7f67e05594487be8",
+        "read_prompt": "fd72664b7630b883",
     },
     "users": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "fee4d5a497adf19a",
-        "read_system": "c73d725f08f1a340",
-        "read_prompt": "22a89ee3a986d777",
+        "read_system": "a708da4f21c9c772",
+        "read_prompt": "113d6ae78469e48d",
     },
 }
 

@@ -5,9 +5,10 @@ statistics, and quotes that back what it found.
 
 The quotes are checked here against the text the model read (``backed``):
 one that isn't in it is dropped, and a failure stands only on a quote that
-shows it. A claim that the agent made something up stands only on the tool
-result that contradicts it, since its source may be something the text
-couldn't show (an image, a turn left out, a step not traced)."""
+shows it. Where the agent used tools, or the text couldn't show everything (an
+image, a turn left out, steps not read), a claim that it made something up
+stands only on the tool result that contradicts it, since its source may only
+be out of sight."""
 
 from __future__ import annotations
 
@@ -30,9 +31,9 @@ MAX_ATTRIBUTES = 8
 # What one reading's answer takes at most.
 REPLY_TOKENS = 900
 # How the text shows a failure: something shown says otherwise than the
-# agent, the mistake itself is shown, or only the source of a statement isn't
-# (which is not a failure).
-FAILURE_BASES = ("contradicted", "shown", "unsupported")
+# agent, what it said is plainly untrue whoever says it, the mistake itself is
+# shown, or only the source of a statement isn't (which is not a failure).
+FAILURE_BASES = ("contradicted", "wrong", "shown", "unsupported")
 
 UNIT_NOUNS = {
     "traces": "a single request handled by the agent",
@@ -64,7 +65,7 @@ LENSES = {
         "Where does the agent fall short?",
         "How the agent fell short, as one sentence shaped 'Agent <what went "
         "wrong> when <situation>', naming the concrete mistake (wrong policy, "
-        "made-up fact, repeated question, ignored request...). If the agent "
+        "wrong fact, repeated question, ignored request...). If the agent "
         "handled everything well, answer exactly 'none'.",
         exclude=("none",),
     ),
@@ -139,11 +140,16 @@ def _system(unit: str, agent_description: str) -> str:
         "'Step' line is another step that failed. Check what "
         "the agent told the user against what its tools returned. Bracketed "
         "notes such as [image attached: not visible to this analysis] or "
-        "[… 4 turns omitted …] mark what you cannot see. A statement whose "
-        "source you cannot see is not a failure: it may come from an image, a "
-        "turn left out or a step that was not traced. Never say the agent made "
-        "something up, guessed or acted as if it had read something unless a "
-        "tool result or error shown says otherwise."
+        "[… 4 turns omitted …] mark what you cannot see. "
+        "A statement whose source you cannot see "
+        "is not a failure: it may come from an image, a turn left out or a step "
+        "that was not traced, so 'unverified', 'no source' or 'without a "
+        "lookup' is never what went wrong. Never say the agent made something "
+        "up, guessed or acted as if it had read something unless something "
+        "shown says otherwise (a tool result, an error, the user's own words "
+        "or text) or it is plainly untrue whoever says it. What only this "
+        "business, this user or live data could settle, and what may be newer "
+        "than you know, is not plainly untrue."
     )
 
 
@@ -167,12 +173,16 @@ def shared_fields() -> list[str]:
         f'"outcome": one of {list(OUTCOMES)}',
         '"sentiment": the user\'s sentiment from 1 (very negative) to 5 (very positive)',
         '"failure_present": true only if the content shows the agent made a '
-        "mistake, broke a stated policy, ignored the user or failed to help",
-        '"failure_basis": how the content shows it: "contradicted" (a tool result '
-        'or error says otherwise than the agent), "shown" (the mistake itself is '
-        "in the content: an ignored request, a repeated answer, a wrong action) "
-        'or "unsupported" (you only cannot see where a statement came from, '
-        'which is not a failure); "none" when there is no failure',
+        "mistake, broke a stated policy, ignored the user or failed to help; not "
+        "for a matter of taste or a mistake you are not sure of",
+        '"failure_basis": how the content shows it: "contradicted" (a tool '
+        "result or error, the user's own words or text, or another statement of "
+        'the agent says otherwise), "wrong" (plainly untrue or unworkable '
+        "whoever says it: general knowledge, arithmetic, the rules of a language "
+        'or format, code that cannot work), "shown" (the mistake itself is in '
+        "the content: an ignored request, a repeated answer, a wrong action) or "
+        '"unsupported" (you only cannot see where a statement came from, which '
+        'is not a failure); "none" when there is no failure',
         '"failure_mode": "a few words, or \'none\'"',
         '"language": the user\'s language, e.g. "English"',
         '"evidence": up to 3 {"quote": "words copied exactly, character for '
@@ -292,16 +302,20 @@ def included(facets: dict, lens_key: str, attributes: list[dict]) -> bool:
 
 
 # A failure worded as the agent making something up or stating it without a
-# source: whatever basis the reading gave, it needs the tool result or error
-# that contradicts the agent.
+# source needs what contradicts the agent (``_contradicted``), unless what it
+# said is plainly untrue whoever says it.
+_NO_SOURCE = (
+    r"unsupported|unverified|unsourced|unfounded|baseless"
+    r"|as if\b[^.;]{0,40}?\b(?:read|seen|viewed|checked|looked|verified)"
+    r"|(?:without|no) (?:any |supporting |a )?"
+    r"(?:evidence|basis|source|lookup|check\w*|verif\w*)"
+)
 _MADE_UP = re.compile(
     r"\b(?:made[- ]up|makes? up|making up|fabricat\w*|invent(?:s|ed|ing)?\b"
-    r"|hallucinat\w*|guess(?:es|ed|ing)?\b|unsupported|unverified|unfounded"
-    r"|baseless|as if\b[^.;]{0,40}?\b(?:read|seen|viewed|checked|looked|verified)"
-    r"|(?:without|no) (?:any |supporting |a )?"
-    r"(?:evidence|basis|source|lookup|check\w*|verif\w*))",
+    rf"|hallucinat\w*|guess(?:es|ed|ing)?\b|{_NO_SOURCE})",
     re.IGNORECASE,
 )
+_UNSOURCED = re.compile(rf"\b(?:{_NO_SOURCE})", re.IGNORECASE)
 # Who said the line a quote starts on: a line after "-> " is what the call
 # above it returned (``units._call``).
 _SPEAKER = re.compile(r"[ \t]*(?:\[Turn \d+\] )?(User|Assistant|Tool|Step|->)(?!\w)")
@@ -319,11 +333,58 @@ def _speaker(content: str, offset: int) -> str:
     return _SPEAKERS[match.group(1)] if match else ""
 
 
+def _may_hide_source(content: str) -> bool:
+    """Whether the agent may have had what it said from somewhere this text
+    only partly shows: it called tools, or a note marks something left out or
+    not visible."""
+    if NOTE.search(content):
+        return True
+    return any(_speaker(line, 0) == "tool" for line in content.split("\n"))
+
+
+def _contradicted(basis: str, claim: str, content: str, showing: list[dict]) -> bool:
+    """Whether the quotes hold the words that a claim needs beside the
+    agent's own. A contradiction needs a tool result or error, the user's
+    words or two statements of the agent. A claim that the agent made
+    something up needs a tool result or error where the source may only be
+    out of sight; in a plain conversation it stands on what the agent wrote,
+    unless all it says is that no source was given. What is plainly untrue
+    needs nothing more, but for a claim about a source that is only out of
+    sight."""
+    made_up = _MADE_UP.search(claim) is not None
+    unsourced = _UNSOURCED.search(claim) is not None
+    if basis == "wrong" and not (unsourced and _may_hide_source(content)):
+        return True
+    if not (made_up or basis == "contradicted"):
+        return True
+    said_by = [_speaker(content, e["start"]) for e in showing]
+    if "tool" in said_by:
+        return True
+    if made_up and _may_hide_source(content):
+        return False
+    if "user" in said_by:
+        return True
+    if basis == "contradicted":
+        return len(said_by) > 1
+    return not unsourced
+
+
+def _not_counted(facets: dict, reason: str) -> None:
+    facets.update(
+        failure_present=False,
+        failure_mode="none",
+        failure_basis="none",
+        broke_at_turn=None,
+        unbacked_failure=reason,
+    )
+
+
 def backed(facets: dict, raw: dict, content: str, key: str) -> dict:
     """The reading with only the quotes that occur in ``content`` (the
     engine's own notes are not quotes), and a failure only where they back
-    it: a quote that shows the failure, which for a claim that the agent made
-    something up must be a tool result or error saying otherwise. A failure
+    it: a quote that shows the failure and, for a claim that the agent made
+    something up or contradicts something, the words that say otherwise
+    (``_contradicted``). A failure
     that isn't backed is not counted; ``unbacked_failure`` says why
     (``unsupported``: the reading itself said only the source wasn't shown,
     ``no_quote``, ``no_contradiction``)."""
@@ -345,20 +406,13 @@ def backed(facets: dict, raw: dict, content: str, key: str) -> dict:
             reason = "unsupported"
         elif not showing:
             reason = "no_quote"
-        elif (basis == "contradicted" or _MADE_UP.search(claim)) and not any(
-            _speaker(content, e["start"]) == "tool" for e in showing
-        ):
+        elif not _contradicted(basis, claim, content, showing):
             reason = "no_contradiction"
-    if reason:
-        facets.update(
-            failure_present=False,
-            failure_mode="none",
-            broke_at_turn=None,
-            unbacked_failure=reason,
-        )
     facets["failure_basis"] = (
         basis if facets["failure_present"] and basis in FAILURE_BASES else "none"
     )
+    if reason:
+        _not_counted(facets, reason)
     facets["evidence"] = evidence
     facets["dropped_quotes"] = dropped + len(items) - len(quotes)
     return facets

@@ -829,12 +829,16 @@ def _build_prompt_before(
         f'"outcome": one of {list(OUTCOMES)}',
         '"sentiment": the user\'s sentiment from 1 (very negative) to 5 (very positive)',
         '"failure_present": true only if the content shows the agent made a '
-        "mistake, broke a stated policy, ignored the user or failed to help",
-        '"failure_basis": how the content shows it: "contradicted" (a tool result '
-        'or error says otherwise than the agent), "shown" (the mistake itself is '
-        "in the content: an ignored request, a repeated answer, a wrong action) "
-        'or "unsupported" (you only cannot see where a statement came from, '
-        'which is not a failure); "none" when there is no failure',
+        "mistake, broke a stated policy, ignored the user or failed to help; not "
+        "for a matter of taste or a mistake you are not sure of",
+        '"failure_basis": how the content shows it: "contradicted" (a tool '
+        "result or error, the user's own words or text, or another statement of "
+        'the agent says otherwise), "wrong" (plainly untrue or unworkable '
+        "whoever says it: general knowledge, arithmetic, the rules of a language "
+        'or format, code that cannot work), "shown" (the mistake itself is in '
+        "the content: an ignored request, a repeated answer, a wrong action) or "
+        '"unsupported" (you only cannot see where a statement came from, which '
+        'is not a failure); "none" when there is no failure',
         '"failure_mode": "a few words, or \'none\'"',
         '"language": the user\'s language, e.g. "English"',
         '"evidence": up to 3 {"quote": "words copied exactly, character for '
