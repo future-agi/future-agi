@@ -52,6 +52,7 @@ export const HARNESS_DETAIL_ENABLED = true;
 
 const REFETCH_MS = MIN_FALLBACK_POLL_MS;
 const REFETCH_ACTIVE_MS = MIN_FALLBACK_POLL_MS;
+const ENVIRONMENT_DETAIL_STALE_TIME_MS = 30_000;
 
 // A READY env is terminal, so without the conversation check a chat reply would
 // never poll in. Poll fast while the agent has a turn in flight; otherwise stop
@@ -226,6 +227,7 @@ export const useHarnessJob = (envId, { enabled } = {}) => {
   const isEnabled = Boolean(envId) && (enabled ?? true);
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
+    dedupeKey: harnessJobKeys.detail(envId),
     matches: (event) => {
       if (
         event.resource !== ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
@@ -268,6 +270,7 @@ export const harnessEnvironmentQuery = (envId, { enabled = true } = {}) => ({
   queryKey: harnessEnvironmentKey(envId),
   queryFn: ({ signal }) => getHarnessEnvironment(envId, { signal }),
   enabled: Boolean(envId) && enabled,
+  staleTime: ENVIRONMENT_DETAIL_STALE_TIME_MS,
   refetchOnWindowFocus: false,
   retry: (failureCount, error) => !isJobNotFound(error) && failureCount < 3,
 });

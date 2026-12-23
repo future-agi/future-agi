@@ -128,6 +128,31 @@ describe("useConnectedAgents", () => {
       connectedAgentsQueryKey({ page: 2, pageSize: 50, search: "a" }),
     ).toEqual(["agents", "connected", { page: 2, pageSize: 50, search: "a" }]);
   });
+
+  it("asks for id and name only, under a key of its own", async () => {
+    await load({ page: 0, pageSize: 100, optionsOnly: true });
+    expect(axios.get).toHaveBeenCalledWith("/simulate/agent-definitions/", {
+      params: { page: 1, limit: 100, view: "options" },
+      paramsSerializer: expect.any(Object),
+      signal: expect.any(AbortSignal),
+    });
+    expect(
+      connectedAgentsQueryKey({ page: 0, pageSize: 100, view: "options" }),
+    ).not.toEqual(connectedAgentsQueryKey({ page: 0, pageSize: 100 }));
+  });
+
+  it("keeps a page fresh for the staleTime it is given", async () => {
+    const read = async (options) => {
+      const { result } = renderHook(
+        () => useConnectedAgents({ page: 0, pageSize: 25 }, options),
+        { wrapper: makeWrapper() },
+      );
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      return result.current.isStale;
+    };
+    expect(await read({ staleTime: 30_000 })).toBe(false);
+    expect(await read({})).toBe(true);
+  });
 });
 
 describe("mapConnectedAgent", () => {

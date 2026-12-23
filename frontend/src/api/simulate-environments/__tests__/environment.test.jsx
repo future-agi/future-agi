@@ -27,6 +27,7 @@ const {
   harnessEnvState,
   canRunHeader,
   harnessJobQuery,
+  harnessEnvironmentQuery,
   jobRefetchInterval,
   SAVE_GRACE_MS,
 } = await import("../environment");
@@ -807,6 +808,23 @@ describe("useEnvironment keeps the versions current", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("harnessEnvironmentQuery", () => {
+  it("serves a detail read in the last 30s to every panel that mounts", async () => {
+    getHarnessEnvironment.mockReset();
+    getHarnessEnvironment.mockResolvedValue({ id: "env-1" });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    await client.fetchQuery(harnessEnvironmentQuery("env-1"));
+    await client.fetchQuery(harnessEnvironmentQuery("env-1"));
+    expect(getHarnessEnvironment).toHaveBeenCalledTimes(1);
+
+    await client.invalidateQueries({ queryKey: ["harness-environment"] });
+    await client.fetchQuery(harnessEnvironmentQuery("env-1"));
+    expect(getHarnessEnvironment).toHaveBeenCalledTimes(2);
   });
 });
 

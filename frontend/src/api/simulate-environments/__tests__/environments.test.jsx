@@ -53,7 +53,12 @@ const {
   environmentRunTestKey,
   SIMULATE_ENVIRONMENTS_KEY,
   myEnvironmentsQueryKey,
+  readListedEnvironmentsTotal,
+  useListedEnvironmentsTotal,
 } = await import("../environments");
+const { EMPTY_ENV_FILTERS } = await import(
+  "src/api/simulate-environments/environmentListParams"
+);
 
 // The paginated harness-environments payload the hook maps into table rows.
 const HARNESS_ENVS = {
@@ -408,6 +413,67 @@ describe("useMyEnvironments", () => {
   });
 });
 
+describe("useListedEnvironmentsTotal", () => {
+  const failedOnly = { ...EMPTY_ENV_FILTERS, status: "failed" };
+
+  it("reads the unfiltered total from a filtered page", () => {
+    const { queryClient } = makeWrapper();
+    queryClient.setQueryData(myEnvironmentsQueryKey(0, 25, failedOnly), {
+      count: 1,
+      listed_total: 9,
+      results: [],
+    });
+    expect(readListedEnvironmentsTotal(queryClient)).toEqual({
+      total: 9,
+      isError: false,
+    });
+  });
+
+  it("falls back to the count only of an unfiltered page", () => {
+    const { queryClient } = makeWrapper();
+    queryClient.setQueryData(myEnvironmentsQueryKey(0, 25, failedOnly), {
+      count: 1,
+      results: [],
+    });
+    expect(readListedEnvironmentsTotal(queryClient).total).toBeNull();
+    queryClient.setQueryData(myEnvironmentsQueryKey(1, 25), {
+      count: 4,
+      results: [],
+    });
+    expect(readListedEnvironmentsTotal(queryClient).total).toBe(4);
+  });
+
+  it("follows the list as its pages load, without a request of its own", async () => {
+    const { queryClient, Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useListedEnvironmentsTotal(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.total).toBeNull();
+
+    act(() => {
+      queryClient.setQueryData(myEnvironmentsQueryKey(0, 25, failedOnly), {
+        count: 0,
+        listed_total: 3,
+        results: [],
+      });
+    });
+
+    await waitFor(() => expect(result.current.total).toBe(3));
+    expect(listHarnessEnvironments).not.toHaveBeenCalled();
+  });
+
+  it("leaves the list unread while disabled", async () => {
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(
+      () => useMyEnvironments({ page: 0, pageSize: 25, enabled: false }),
+      { wrapper: Wrapper },
+    );
+    await act(async () => {});
+    expect(result.current.fetchStatus).toBe("idle");
+    expect(listHarnessEnvironments).not.toHaveBeenCalled();
+  });
+});
+
 describe("useDeleteEnvironment", () => {
   it("deletes by id and invalidates the list so the page refetches", async () => {
     const { queryClient, Wrapper } = makeWrapper();
@@ -428,6 +494,9 @@ describe("useDeleteEnvironment", () => {
     // filtered in place.
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "list"],
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["agents", "connected"],
     });
   });
 });

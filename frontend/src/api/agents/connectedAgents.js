@@ -14,6 +14,8 @@ export const CONNECTED_AGENT_FILTERS = [
   "observe",
 ];
 
+const AGENT_OPTIONS_VIEW = "options";
+
 /**
  * What the list can be narrowed to; the keys are CONNECTED_AGENT_FILTERS.
  * @typedef {Partial<Record<"agent_type" | "source" | "environments" | "observe", string[]>>} ConnectedAgentFilters
@@ -26,6 +28,7 @@ export const CONNECTED_AGENT_FILTERS = [
  * @property {number} [pageSize]
  * @property {string} [search]
  * @property {ConnectedAgentFilters | null} [filters]
+ * @property {string} [view] "options" asks for the short rows a picker needs
  */
 
 /** @param {ConnectedAgentsQuery} query */
@@ -34,7 +37,12 @@ export const connectedAgentsQueryKey = ({
   pageSize,
   search,
   filters,
-}) => ["agents", "connected", { page, pageSize, search, filters }];
+  view,
+}) => [
+  "agents",
+  "connected",
+  { page, pageSize, search, filters, ...(view && { view }) },
+];
 
 /**
  * The list takes a 1-based page; the table keeps a 0-based one. Unknown
@@ -47,9 +55,15 @@ export const buildConnectedAgentsParams = ({
   pageSize,
   search,
   filters,
+  view,
 }) => {
   const q = (search || "").trim();
-  const params = { page: page + 1, limit: pageSize, ...(q && { search: q }) };
+  const params = {
+    page: page + 1,
+    limit: pageSize,
+    ...(q && { search: q }),
+    ...(view && { view }),
+  };
   CONNECTED_AGENT_FILTERS.forEach((key) => {
     if (filters?.[key]?.length) params[key] = filters[key];
   });
@@ -142,22 +156,37 @@ export const fetchAllConnectedAgents = async (
 };
 
 /**
- * @param {ConnectedAgentsQuery} query
- * @param {{ refetchOnWindowFocus?: boolean, enabled?: boolean }} [options]
+ * @param {ConnectedAgentsQuery & { optionsOnly?: boolean }} query
+ * @param {{
+ *   refetchOnMount?: boolean | "always",
+ *   refetchOnWindowFocus?: boolean,
+ *   enabled?: boolean,
+ *   staleTime?: number,
+ * }} [options]
  */
 export function useConnectedAgents(
-  { page, pageSize, search, filters },
-  { refetchOnWindowFocus, enabled } = {},
+  { page, pageSize, search, filters, optionsOnly = false },
+  { refetchOnMount, refetchOnWindowFocus, enabled, staleTime } = {},
 ) {
+  const view = optionsOnly ? AGENT_OPTIONS_VIEW : undefined;
   return useQuery({
     // ConnectedAgentsView shows a failed read as its own inline error, so it
     // raises no toast.
     meta: { errorHandled: true },
-    queryKey: connectedAgentsQueryKey({ page, pageSize, search, filters }),
+    queryKey: connectedAgentsQueryKey({
+      page,
+      pageSize,
+      search,
+      filters,
+      view,
+    }),
     queryFn: ({ signal }) =>
       page === "all"
         ? fetchAllConnectedAgents({ pageSize, search, filters }, signal)
-        : fetchConnectedAgents({ page, pageSize, search, filters }, signal),
+        : fetchConnectedAgents(
+            { page, pageSize, search, filters, view },
+            signal,
+          ),
     select: (
       /** @type {Pick<import("src/generated/api-contracts/api.schemas").AgentDefinitionListPaginatedResponseApi, "results" | "count">} */ d,
     ) => ({
@@ -165,8 +194,10 @@ export function useConnectedAgents(
       total: d.count ?? 0,
     }),
     placeholderData: keepPreviousData,
+    ...(refetchOnMount !== undefined && { refetchOnMount }),
     ...(refetchOnWindowFocus !== undefined && { refetchOnWindowFocus }),
     ...(enabled !== undefined && { enabled }),
+    ...(staleTime !== undefined && { staleTime }),
   });
 }
 
