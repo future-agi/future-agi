@@ -832,7 +832,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   useEffect(() => {
     if (!filtersStorageKey || activeViewTabId) return;
     if (restoredFiltersKeyRef.current === filtersStorageKey) return;
+    const switchedProject = restoredFiltersKeyRef.current !== null;
     restoredFiltersKeyRef.current = filtersStorageKey;
+    if (switchedProject) {
+      setCompareExtraFilters([]);
+    }
     try {
       const raw = localStorage.getItem(filtersStorageKey);
       const restored = hydrateStoredFilterList(
@@ -841,9 +845,15 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       if (restored.length) {
         setExtraFiltersRaw(restored);
         setFilterChipsSaved(true);
+      } else if (switchedProject) {
+        setExtraFiltersRaw([]);
+        setFilterChipsSaved(false);
       }
     } catch {
-      /* ignore a corrupted entry */
+      if (switchedProject) {
+        setExtraFiltersRaw([]);
+        setFilterChipsSaved(false);
+      }
     }
   }, [filtersStorageKey, activeViewTabId]);
   const saveFilters = useCallback(() => {
@@ -1027,6 +1037,12 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     }
   }, [autoSizeOn]);
 
+  const resetSessionFilters = useCallback(() => {
+    setExtraFiltersRaw([]);
+    setFilterChipsSaved(false);
+    setCompareExtraFilters([]);
+  }, []);
+
   // --- Header config ---
   useEffect(() => {
     // In user mode the page lives outside the observe shell — the parent
@@ -1037,8 +1053,15 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       text: "Sessions",
       filterSession: finalFilters,
       refreshData: refreshSessions,
+      resetFilters: resetSessionFilters,
     }));
-  }, [isUserMode, finalFilters, refreshSessions, setHeaderConfig]);
+  }, [
+    isUserMode,
+    finalFilters,
+    refreshSessions,
+    resetSessionFilters,
+    setHeaderConfig,
+  ]);
 
   // --- Grid disable when replay drawer is open ---
   const shouldDisable = useMemo(() => {
