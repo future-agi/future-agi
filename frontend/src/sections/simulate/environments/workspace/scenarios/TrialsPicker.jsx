@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { useState } from "react";
 import {
   Box,
+  ButtonBase,
   Stack,
   Typography,
   Button,
@@ -27,6 +28,18 @@ import {
 // extracted so the environment header can share the identical control.
 const TRIAL_PRESETS = [1, 3, 5, 8];
 const DEFAULT_TRIALS_LABEL = 1;
+
+const optionSx = {
+  display: "flex",
+  justifyContent: "flex-start",
+  textAlign: "left",
+  gap: 1,
+  width: 1,
+  px: 1.5,
+  minHeight: 30,
+  borderRadius: 1,
+  "&:hover": { bgcolor: "action.hover" },
+};
 
 export default function TrialsPicker({
   trials,
@@ -132,21 +145,15 @@ export default function TrialsPicker({
         {TRIAL_PRESETS.map((v) => {
           const active = v === k;
           return (
-            <Box
+            <ButtonBase
               key={v}
               role="menuitemradio"
+              disableRipple
               aria-checked={active}
               onClick={() => apply(v)}
               sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-                px: 1.5,
-                minHeight: 30,
-                borderRadius: 1,
-                cursor: "pointer",
+                ...optionSx,
                 bgcolor: active ? "action.selected" : "transparent",
-                "&:hover": { bgcolor: "action.hover" },
               }}
             >
               <Box
@@ -176,7 +183,7 @@ export default function TrialsPicker({
                   sx={{ color: "text.primary" }}
                 />
               )}
-            </Box>
+            </ButtonBase>
           );
         })}
         <Box
@@ -188,20 +195,14 @@ export default function TrialsPicker({
           }}
         >
           <Collapse in={!customOpen} timeout={motion} unmountOnExit>
-            <Box
+            <ButtonBase
               role="menuitemradio"
+              disableRipple
               aria-checked={isCustom}
               onClick={() => setCustomOpen(true)}
               sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-                px: 1.5,
-                minHeight: 30,
-                borderRadius: 1,
-                cursor: "pointer",
+                ...optionSx,
                 bgcolor: isCustom ? "action.selected" : "transparent",
-                "&:hover": { bgcolor: "action.hover" },
               }}
             >
               <Iconify
@@ -240,7 +241,7 @@ export default function TrialsPicker({
                   sx={{ color: "text.primary" }}
                 />
               )}
-            </Box>
+            </ButtonBase>
           </Collapse>
           <Collapse in={customOpen} timeout={motion} unmountOnExit>
             <Stack

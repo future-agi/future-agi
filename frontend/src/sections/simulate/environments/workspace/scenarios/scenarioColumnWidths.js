@@ -20,6 +20,9 @@ export const FIXED_WIDTHS = {
   "": 48,
 };
 
+// Takes the width the other columns leave.
+export const FILLER = "filler";
+
 function readWidths() {
   const saved = getStorage(WIDTHS_KEY) || {};
   return Object.fromEntries(

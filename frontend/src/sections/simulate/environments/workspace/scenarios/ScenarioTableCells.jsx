@@ -144,7 +144,7 @@ UnsavedMark.propTypes = {
   row: PropTypes.shape({ id: PropTypes.string, draftChange: PropTypes.string }),
 };
 
-export function SourceChip({ label, href = null, evidence = false }) {
+export function SourceChip({ label, href, evidence = false }) {
   if (!label) return null;
   if (evidence) {
     const chipSx = {
