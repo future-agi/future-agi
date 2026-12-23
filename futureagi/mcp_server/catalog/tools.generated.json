@@ -8640,6 +8640,13 @@
               }
             ]
           },
+          "view": {
+            "type": "string",
+            "enum": [
+              "options"
+            ],
+            "description": "options: only each agent's id and agent_name, for a picker."
+          },
           "page": {
             "type": "integer",
             "default": 1,
@@ -8671,6 +8678,7 @@
             "environments",
             "observe",
             "agent_definition_id",
+            "view",
             "page",
             "limit"
           ],

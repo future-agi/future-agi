@@ -7,85 +7,137 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
-### An organization's budget holds what each call in flight can cost
+### Some refusals change their status and code
 
-Versions v1.68.0 and v1.68.1 are affected, and no version before them: one
-call in flight could hold an organization's whole limit, so other calls were
-refused with a budget error although little was spent, most often right after
-a start or at a new budget period.
+- A model id in another letter case than the one your provider lists answers 404
+  `model_not_found` with the listed id, not 403, when the key may call that
+  model. A request with `models[]` or
+  `fallbacks[]` then moves to its next model.
+- A not-found answer suggests only models that the key may call.
+- A server tool that the route cannot run answers 400 `server_tool_unsupported`,
+  not 403 `model_not_permitted` (C11).
+- OCR or image generation on an OpenAI-compatible provider without that
+  endpoint, such as Groq, answers 400 `route_not_supported_upstream`, not 404
+  or 502. So does an Assistants or Threads call that OpenAI answers with 404.
+- Groq's over-long prompt carries `metadata.error_class` `context_length`.
+- The `x-agentcc-race-winner` header is removed. It was never sent: the `fastest`
+  strategy runs as round-robin, and the start-up log now says so. The metadata
+  name `race_winner` is no longer reserved.
 
-- Every call counts against a blocking budget while it runs, at an estimate
-  of its cost, on every replica that shares Redis. The estimate uses the
-  price the call is recorded at: the organization's own, else the
-  catalogue's, else that of the second price list.
-- Messages, Responses, Gemini and text completions are now estimated like
-  chat. Before, each of them held the cost of the largest call so far, or the
-  whole limit, so parallel calls were refused with money left.
-- The estimate counts the request's output limit up to 4,096 tokens
-  (`managed.reserve_default_output_tokens`). Chat counted all of it before.
-- A call whose cost only its answer tells holds `budgets.default_hold_usd`, a
-  new setting of config.yaml, $0.10 by default: a transcription, a
-  translation, OCR, a body the gateway cannot read, and a text call to
-  OpenRouter, Perplexity or xAI for a model that has no price here. The last
-  one applies when the provider's type or name is `openrouter`, `perplexity`
-  or `xai`, the gateway calls the vendor's own address, and
-  `ignore_provider_cost` is not set.
-- With no room left beside the calls in flight, a call answers 429
-  `budget_throttled` with `Retry-After: 1`. The budget is not spent. A call
-  that runs alone is accepted while there is money left.
-- Any other call to a model with no price holds nothing, also when the
-  provider's answer states a cost, and also an embedding or image call to
-  OpenRouter, Perplexity or xAI. A stated cost is counted when the call ends;
-  with none, the call adds $0 and is marked `unpriced`. Before, it was charged
-  up to the whole limit. A price of 0 is a price.
-- Before a fallback is sent, the hold is raised to what the fallback can
-  cost. With no room for it the fallback is skipped, with the reason
-  `skipped_budget` in the request log, and the caller gets the error of the
-  provider before it.
-- Levels with only per-model limits are enforced for parallel calls.
-- `budgets.admission_estimate` (strict mode, off by default) can now be saved.
-  It checks Messages, Responses, Gemini and text completions like chat, counts
-  the full output limit, and refuses a call it cannot price with 400
-  `budget_unenforceable`.
+Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
+`TestDXAnswersNameNoModelTheKeyMayNotCall`,
+`TestDXOtherLetterCaseMovesToTheCallersFallbacks`, `TestWebSearchNeverToBedrock`,
+`TestAssistantsOn404NamesTheRetiredAPIForOpenAIOnly`,
+`TestGroqCompletionsNonStreamAndMetadataStripping`, `TestClassifyErrorTable`,
+`TestFastestStrategyWarnsThatItDoesNotRace`.
 
-Spend can pass a hard limit by one call that runs alone, plus, for each
-parallel call, what it costs above its hold: the error of the token estimate,
-output above 4,096 tokens, or a cost above the default hold. Without Redis
-this is so on each replica.
+**Who notices:** a client that matches the old status or code. **What to do:**
+match the new ones.
 
-The hold prices the whole prompt at the normal input rate. A call that writes
-to the provider's prompt cache costs more than that, so it can pass the limit
-by the difference: for Claude, a quarter of the input price, or the full input
-price for the one-hour cache. The real cost is booked when the call ends.
+### Batches and the tool catalogue: answers that match what happened
 
-Content that the request only names counts almost nothing in the hold: an
-earlier response, a conversation, a file id, a video link. The gateway cannot
-read its size before the call. A call that runs over the end of a period is
-held in the period it started in; other replicas do not count it in the new
-one. Other replicas count a live speech session for its first 40 seconds only.
+- An unknown batch on `/v1/batches` answers 404 with the `/v1` error object
+  and code `batch_not_found`. The body was `{"error": "batch not found"}`.
+- Cancelling a batch that had already failed answers `failed`. It answered
+  `completed`.
+- An item that a cancel cut off while it was running says so, and that its
+  outcome and charge are unknown. It read as a provider that could not be
+  reached.
+- `Idempotency-Key` on `/v1/batches` and `/-/batches` takes printable ASCII
+  of at most 255 characters. It had taken 128 letters, digits and `: _ . -`.
+- A dry run on `/v1/tools/execute` refuses an argument of the wrong type, and
+  an unknown argument when the tool's schema allows no others.
+- A `/v1/tools` page past the end is an empty list, not `null`.
 
-A Responses call with `background: true` on the organization's own provider
-key is recorded without a cost, so a budget does not count it.
+Proof: `TestReplicatedCancelOfAFailedBatchAnswersFailed`,
+`TestReplicatedCancelNamesTheItemItCutOff`, `TestCallerBatchIdempotencyKey`,
+`TestExecuteToolChecksArgumentsAgainstTheSchema`, `TestEmptyListingsAreNotNil`.
 
-When a provider other than OpenRouter, Perplexity or xAI states the cost of a
-model that has no price here, the call holds nothing, so calls at the same time
-can pass the limit by their cost. An organization that wants a hold sets its
-own price for the model.
+**Who notices:** a client that reads `error` as a string from a `/v1/batches`
+404, and one whose dry runs passed with arguments the tool does not take.
+**What to do:** read `error.code`, and correct the arguments.
 
-Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
-`TestUnpricedCallHoldsAndBooksNothing`; `internal/plugins/cost`
-`TestAdmissionPrice*`; `cmd/agentcc` `TestABurstStopsAtTheLimit`,
-`TestParallelCallsWithAHighOutputLimitAreAdmitted`,
-`TestStrictAdmissionCountsTheWholeOutputLimit`,
-`TestCallsWithNoPriceLeaveRoomForPaidOnes`; `internal/server`
-`TestModelFallbackWaitsForBudgetRoom`,
-`TestResponsesFailoverWaitsForBudgetRoom`.
+### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
-**Who notices:** an organization with a hard budget: parallel calls stop near
-the limit and not before it, and calls to a model with no price no longer
-spend the budget. **What to do:** retry `budget_throttled` after its
-`Retry-After`. Set a price for each model that must count. To keep chat at its
-full output limit, turn on `budgets.admission_estimate`.
+- `/v1/responses` failover checks the key's access groups on the model of each
+  routing target (`model_override`), with and without streaming. Chat already
+  did. A target that the groups do not hold is never called.
+- A target that the access groups refuse no longer counts toward
+  `routing.failover.max_attempts`. A request can now see more real provider
+  calls than before, up to that limit.
+- When the access groups refuse every target, the caller gets a 403
+  `permission_denied` that gives the key's access as the reason. Chat gave a
+  503 `all_providers_unavailable` before. If an allowed target is only down
+  for now, the answer stays a 503.
+- A streaming chat request with its own `models[]` moves on to the next model
+  when the key may use no target, as a non-streaming one does.
+
+Proof: `TestFailoverRefusesAnAliasTheKeyMayNotUse`,
+`TestFailoverRefusalIsNotTheAnswerWhileAnAllowedTargetIsDown`,
+`TestFailoverTargetsAreHeldToTheKeysAccessGroups`,
+`TestFailoverServesTheRequestedModelUnderItsOtherName`,
+`TestFailoverReachesATargetTheAccessGroupsHold`,
+`TestChatFallsBackWhenTheKeyMayUseNoTarget`.
+
+**Who notices:** a key with access groups whose model has routing targets with
+a `model_override`. **What to do:** if the key may use a target, add the
+target's model to one of the key's groups.
+
+### Responses: background on Groq, the `store` field, and own-key labels
+
+- A `/v1/responses` request with `background: true` to Groq answers 400
+  `background_not_supported` before it is sent. Groq ran the whole request
+  first, and the gateway then refused the answer. Failover skips Groq and
+  OpenRouter for a background request.
+- A response that the gateway keeps says `"store": true`, also when the
+  provider answers `false`. A failed or incomplete streamed response is not
+  kept, and its last event stays as the provider sent it.
+- `x-agentcc-billing-mode: byok` is now also set on Responses, completions,
+  image, audio, search and OCR calls that an organization's own provider key
+  serves.
+
+Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
+`TestResponses_BackgroundFailoverSkipsATargetWithoutBackground`,
+`TestResponsesStream_StoredResponseLifecycle`,
+`TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID`.
+
+**Who notices:** a caller that sends background requests to Groq. **What to
+do:** send them without `background`.
+
+### A config rollback reaches the gateway
+
+- The gateway keeps the org config that was saved or activated last. It kept
+  the one with the highest version number, so an older version that you
+  activated again did not take effect until the next sync.
+- `PUT /-/orgs/{org_id}/config` has a new field, `applied`. It is `false` when
+  the gateway kept a newer config than the one in the request. A save or an
+  activation then answers `gateway_synced: false` with a `gateway_warning`.
+
+Proof: `TestStoreSetKeepsTheLastSavedOrActivatedConfig`,
+`TestSetOrgConfigSaysWhetherThePushWasApplied`,
+`agentcc/tests/test_org_config_api.py`
+`test_a_push_the_gateway_did_not_apply_is_reported`.
+
+**Who notices:** an admin who activates an older config version. **What to
+do:** nothing.
+
+### Settings that cannot work are refused when you save them
+
+- A cache lifetime must be a number of seconds or one number with a unit
+  (`300`, `5m`, `1h`, `2d`), from 1 second. `0` still means the gateway's
+  default.
+- A negative budget limit, a provider timeout or concurrency above 2147483647,
+  a provider API key with characters outside ASCII, and an empty deny pattern
+  in an input-validation check answer 400.
+- A value that is already stored does not stop a save that leaves it out.
+- An unknown id of a custom property or a shadow experiment, or in a config
+  diff, answers 404, not 400.
+- Monthly analytics buckets are calendar months.
+
+Proof: `agentcc/tests/test_control_plane_values.py`.
+
+**Who notices:** a script that saves one of these values. **What to do:**
+correct the value that the message names.
 
 ### Provider lock and data policy: they hold on every endpoint with the shared provider lookup
 
@@ -292,6 +344,87 @@ waiting does not help until the period resets or the limit is raised; the
 that backed off and retried on 429 `rate_limit_error` for a budget block must
 stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
 and the console say "Budget exceeded" for these refusals.
+
+### An organization's budget holds what each call in flight can cost
+
+Versions v1.68.0 and v1.68.1 are affected, and no version before them: one
+call in flight could hold an organization's whole limit, so other calls were
+refused with a budget error although little was spent, most often right after
+a start or at a new budget period.
+
+- Every call counts against a blocking budget while it runs, at an estimate
+  of its cost, on every replica that shares Redis. The estimate uses the
+  price the call is recorded at: the organization's own, else the
+  catalogue's, else that of the second price list.
+- Messages, Responses, Gemini and text completions are now estimated like
+  chat. Before, each of them held the cost of the largest call so far, or the
+  whole limit, so parallel calls were refused with money left.
+- The estimate counts the request's output limit up to 4,096 tokens
+  (`managed.reserve_default_output_tokens`). Chat counted all of it before.
+- A call whose cost only its answer tells holds `budgets.default_hold_usd`, a
+  new setting of config.yaml, $0.10 by default: a transcription, a
+  translation, OCR, a body the gateway cannot read, and a text call to
+  OpenRouter, Perplexity or xAI for a model that has no price here. The last
+  one applies when the provider's type or name is `openrouter`, `perplexity`
+  or `xai`, the gateway calls the vendor's own address, and
+  `ignore_provider_cost` is not set.
+- With no room left beside the calls in flight, a call answers 429
+  `budget_throttled` with `Retry-After: 1`. The budget is not spent. A call
+  that runs alone is accepted while there is money left.
+- Any other call to a model with no price holds nothing, also when the
+  provider's answer states a cost, and also an embedding or image call to
+  OpenRouter, Perplexity or xAI. A stated cost is counted when the call ends;
+  with none, the call adds $0 and is marked `unpriced`. Before, it was charged
+  up to the whole limit. A price of 0 is a price.
+- Before a fallback is sent, the hold is raised to what the fallback can
+  cost. With no room for it the fallback is skipped, with the reason
+  `skipped_budget` in the request log, and the caller gets the error of the
+  provider before it.
+- Levels with only per-model limits are enforced for parallel calls.
+- `budgets.admission_estimate` (strict mode, off by default) can now be saved.
+  It checks Messages, Responses, Gemini and text completions like chat, counts
+  the full output limit, and refuses a call it cannot price with 400
+  `budget_unenforceable`.
+
+Spend can pass a hard limit by one call that runs alone, plus, for each
+parallel call, what it costs above its hold: the error of the token estimate,
+output above 4,096 tokens, or a cost above the default hold. Without Redis
+this is so on each replica.
+
+The hold prices the whole prompt at the normal input rate. A call that writes
+to the provider's prompt cache costs more than that, so it can pass the limit
+by the difference: for Claude, a quarter of the input price, or the full input
+price for the one-hour cache. The real cost is booked when the call ends.
+
+Content that the request only names counts almost nothing in the hold: an
+earlier response, a conversation, a file id, a video link. The gateway cannot
+read its size before the call. A call that runs over the end of a period is
+held in the period it started in; other replicas do not count it in the new
+one. Other replicas count a live speech session for its first 40 seconds only.
+
+A Responses call with `background: true` on the organization's own provider
+key is recorded without a cost, so a budget does not count it.
+
+When a provider other than OpenRouter, Perplexity or xAI states the cost of a
+model that has no price here, the call holds nothing, so calls at the same time
+can pass the limit by their cost. An organization that wants a hold sets its
+own price for the model.
+
+Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
+`TestUnpricedCallHoldsAndBooksNothing`; `internal/plugins/cost`
+`TestAdmissionPrice*`; `cmd/agentcc` `TestABurstStopsAtTheLimit`,
+`TestParallelCallsWithAHighOutputLimitAreAdmitted`,
+`TestStrictAdmissionCountsTheWholeOutputLimit`,
+`TestCallsWithNoPriceLeaveRoomForPaidOnes`; `internal/server`
+`TestModelFallbackWaitsForBudgetRoom`,
+`TestResponsesFailoverWaitsForBudgetRoom`,
+`TestNoBudgetRoomForAnyTargetIsTheAnswer`.
+
+**Who notices:** an organization with a hard budget: parallel calls stop near
+the limit and not before it, and calls to a model with no price no longer
+spend the budget. **What to do:** retry `budget_throttled` after its
+`Retry-After`. Set a price for each model that must count. To keep chat at its
+full output limit, turn on `budgets.admission_estimate`.
 
 ### Guardrail checks fail closed by default
 
@@ -1278,8 +1411,7 @@ way, a per-model budget counts the request under the requested model.
   counts, and Gemini grounding. Such an attempt is marked `usage_estimated`,
   because the fee is the gateway's estimate of your own provider's bill.
 - A request with a server tool, pinned to a provider that cannot run it,
-  gets 403 `model_not_permitted` with `metadata.reason`
-  `server_tool_unsupported`, and no upstream is called.
+  gets 400 `server_tool_unsupported`, and no upstream is called.
 - Gemini grounded responses are never stored in the response cache, because
   the Gemini API terms forbid it.
 
@@ -2025,7 +2157,7 @@ logs. Rename a dimension of your own that uses one.
   `model_map_matched`, `model_map_provider`, `model_max_output_tokens`,
   `no_perf_disclosure`, `original_model`, `original_provider`,
   `output_tokens`, `privacy_mode`, `privacy_redacted`, `prompt_tokens`,
-  `provider_lock_target`, `provider_locked`, `quality`, `race_winner`,
+  `provider_lock_target`, `provider_locked`, `quality`,
   `request_unavailable`, `response_content_type`, `response_size_bytes`,
   `routing_rule`, `routing_strategy`, `routing_strategy_applied`,
   `tools_filtered`, `tools_requested`, `translation_drops`,
