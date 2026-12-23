@@ -189845,6 +189845,10 @@
                 "client_oauth": {
                     "title": "Client oauth",
                     "type": "boolean"
+                },
+                "siem_export": {
+                    "title": "Siem export",
+                    "type": "boolean"
                 }
             }
         },
