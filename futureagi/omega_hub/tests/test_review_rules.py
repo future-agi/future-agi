@@ -316,6 +316,10 @@ def test_the_second_decision_hears_who_decided(world, decision, said):
     assert second.json()["error"]["message"] == f"{world.maint_b.email} {said}"
     again = decide(world.b, sub_id, {**no, "decision": "reject"})
     assert again.json()["error"]["message"] == f"You {said}"
+    for step in ("start", "take-over", "recheck"):
+        late = world.a.post(f"/omega-hub/v1/review/submissions/{sub_id}/{step}")
+        assert late.status_code == 409
+        assert late.json()["error"]["message"] == f"{world.maint_b.email} {said}"
 
 
 def test_recheck_queues_a_new_job(world):

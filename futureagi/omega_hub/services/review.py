@@ -71,7 +71,7 @@ def start_review(
         Submission.Status.IN_REVIEW,
         Submission.Status.CHECK_ERROR,
     ):
-        raise HubError("OMEGA_HUB_BAD_STATE", 409)
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, _already_decided(submission, user))
     if not take_over:
         _refuse_if_held(submission, user)
     previous = submission.reviewer_id
@@ -273,7 +273,7 @@ def recheck(user, submission: Submission) -> Submission:
         Submission.Status.IN_REVIEW,
         Submission.Status.CHECK_ERROR,
     ):
-        raise HubError("OMEGA_HUB_BAD_STATE", 409)
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, _already_decided(submission, user))
     move(
         submission,
         Submission.Status.RECEIVED,

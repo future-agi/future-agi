@@ -33,6 +33,7 @@ import {
 } from "../lib/disclosure";
 import { timeAgo } from "../lib/format";
 import {
+  NO_NOTE,
   dropOldReviewDrafts,
   dropReviewDraft,
   readReviewDraft,
@@ -411,7 +412,7 @@ export default function DecisionForm({
   const cardRef = useRef(null);
   const reasonInput = useRef(null);
   const pendingReasonFocus = useRef(false);
-  // The review this person left unsent on this run of the checks, if any.
+  // The review this person left unsent, if any.
   const draftKey = reviewDraftKey(viewer, submission);
   const job = submission.job?.id || null;
   const [kept, setKept] = useState(() => readReviewDraft(draftKey, job));
@@ -429,7 +430,9 @@ export default function DecisionForm({
     (approveDisabled || diffError) && (diffLoading || !diffError);
   const decide = useDecision(submission.id);
   const takeOver = useStartReview(submission.id);
-  const heldBy = reviewHeldBy(submission, viewer?.email);
+  // The server's word counts when this computer's clock says the time is over.
+  const lockedOut = decide.error?.code === "OMEGA_HUB_REVIEW_LOCKED";
+  const heldBy = reviewHeldBy(submission, viewer?.email, lockedOut);
   // null until the reviewer picks one (or a No picks Request changes).
   const [decision, setDecision] = useState(kept?.decision || null);
   const [confirming, setConfirming] = useState(false);
@@ -442,6 +445,7 @@ export default function DecisionForm({
   );
   const [reason, setReason] = useState(kept?.reason || "");
   const [notes, setNotes] = useState(kept?.notes || []);
+  const [openNote, setOpenNote] = useState(kept?.openNote || NO_NOTE);
   const [announcement, setAnnouncement] = useState("");
   const flags = submission.flags || [];
   const groups = useMemo(
@@ -496,7 +500,6 @@ export default function DecisionForm({
   const approveBlocked = decision === "approve" && blockers.length > 0;
   const ref = `${submission.publisher}/${submission.name || submission.hints?.name || submission.id}${submission.version ? `@${submission.version}` : ""}`;
   // Once the page knows who holds the review, the card says so itself.
-  const lockedOut = decide.error?.code === "OMEGA_HUB_REVIEW_LOCKED";
   const decisionError = decide.isError && !(lockedOut && heldBy) && (
     <Alert severity="error" data-testid="hub-decision-error">
       {decide.error.message}
@@ -542,7 +545,8 @@ export default function DecisionForm({
     Object.values(checklist).some(Boolean) ||
     edited > 0 ||
     reason !== "" ||
-    notes.length > 0;
+    notes.length > 0 ||
+    openNote.note !== "";
   useEffect(() => {
     if (sent.current) return;
     if (!started) {
@@ -559,6 +563,7 @@ export default function DecisionForm({
       disclosure,
       reason,
       notes,
+      openNote,
       prefill: prefill.current,
       changesFromNo: changesFromNo.current,
       beforeNo: beforeNo.current,
@@ -574,6 +579,7 @@ export default function DecisionForm({
     disclosure,
     reason,
     notes,
+    openNote,
   ]);
   const startOver = () => {
     setStartingOver(false);
@@ -588,6 +594,7 @@ export default function DecisionForm({
     setDisclosure(initialDisclosure(submission.draftDisclosure));
     setReason("");
     setNotes([]);
+    setOpenNote(NO_NOTE);
     decide.reset();
     setAnnouncement("The review is empty again.");
   };
@@ -688,8 +695,12 @@ export default function DecisionForm({
       onDecided?.(result, decision);
     } catch (error) {
       // The form shows decide.error (and the rules-changed state). Somebody
-      // took the review over: the page reads it again, and Take over shows.
-      if (error?.code === "OMEGA_HUB_REVIEW_LOCKED") onLocked?.();
+      // took the review over: the page reads it again, and Take over shows on
+      // the card, so a box in front of it closes.
+      if (error?.code === "OMEGA_HUB_REVIEW_LOCKED") {
+        setConfirming(false);
+        onLocked?.();
+      }
     }
   };
 
@@ -867,7 +878,7 @@ export default function DecisionForm({
             </Button>
           }
         >
-          {`Your unsent review is back. Last change: ${timeAgo(kept.at)}.`}
+          {`Your unsent review is back. Last change: ${timeAgo(kept.at)}.${kept.newRun ? " The checks ran again since, so answer the flags and tick the list once more." : ""}`}
         </Alert>
       )}
       <ConfirmDialog
@@ -1025,6 +1036,8 @@ export default function DecisionForm({
                 notes={notes}
                 onChange={setNotes}
                 files={submission.files}
+                open={openNote}
+                onOpen={setOpenNote}
               />
             </>
           )}

@@ -1,14 +1,20 @@
 // A maintainer's unsent review, kept in this browser so a reload, Back or a look
-// at another page does not lose it. One draft per person and submission. It
-// belongs to one run of the checks: a new run may report other flags, so a
-// draft from an earlier run is not used. It goes when the decision is sent, and
-// after two weeks. With no browser storage the form works as before, unsaved.
+// at another page does not lose it. One draft per person and submission. A new
+// run of the checks may report other flags, so the answers and ticks of an
+// earlier run are dropped and only the words stay. The draft goes when the
+// submission is decided, and after two weeks. With no browser storage the form
+// works as before, unsaved.
 const PREFIX = "omega-hub.review-draft.";
+// A file note that is typed but not added yet.
+export const NO_NOTE = { file: "", line: "", note: "" };
 export const DRAFT_DAYS = 14;
 const DAY = 24 * 3600 * 1000;
 
 const isObject = (value) =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const isText = (value) => typeof value === "string";
+const isNote = (note) => isObject(note) && isText(note.file) && isText(note.note);
 
 const usable = (draft) =>
   isObject(draft) &&
@@ -16,9 +22,12 @@ const usable = (draft) =>
   isObject(draft.answers) &&
   isObject(draft.checklist) &&
   isObject(draft.disclosure) &&
+  Object.values(draft.disclosure).every(isText) &&
   Array.isArray(draft.acknowledged) &&
   Array.isArray(draft.notes) &&
-  typeof draft.reason === "string";
+  draft.notes.every(isNote) &&
+  (draft.openNote === undefined || isNote(draft.openNote)) &&
+  isText(draft.reason);
 
 function parsed(text) {
   try {
@@ -34,11 +43,27 @@ export const reviewDraftKey = (viewer, submission) =>
     ? `${PREFIX}${viewer.id}.${submission.id}`
     : null;
 
+// What the reviewer wrote before a new run of the checks: the reason unless it
+// was drafted from an answer, the file notes and the disclosure.
+const wordsOf = (draft) => ({
+  ...draft,
+  newRun: true,
+  answers: {},
+  acknowledged: [],
+  checklist: {},
+  reason: draft.reason === draft.prefill ? "" : draft.reason,
+  prefill: "",
+  decision: draft.decision === "approve" ? null : draft.decision,
+  changesFromNo: false,
+  beforeNo: null,
+});
+
 export function readReviewDraft(key, job) {
   if (!key) return null;
   try {
     const draft = parsed(window.localStorage.getItem(key));
-    return usable(draft) && draft.job === job ? draft : null;
+    if (!usable(draft)) return null;
+    return draft.job === job ? draft : wordsOf(draft);
   } catch {
     return null;
   }

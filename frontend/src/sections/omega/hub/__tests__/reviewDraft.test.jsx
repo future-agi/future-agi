@@ -114,20 +114,100 @@ describe("an unsent review", () => {
     expect(reasonBox()).toHaveValue(REASON);
   });
 
-  it("does not answer for a new run of the checks, or for another person", async () => {
+  it("is not shown to another person", async () => {
     const first = page();
     await halfReview();
     first.unmount();
 
     const other = { ...me, user: { ...me.user, id: "another-person" } };
     respond([["get", "/omega-hub/v1/me", other], ...routes()]);
-    const second = page();
-    await nothingKept();
-    second.unmount();
-
-    respond(routes({ ...current, job: { ...review.job, id: "a-new-run" } }));
     page();
     await nothingKept();
+  });
+
+  it("keeps the words and drops the answers when the checks run again", async () => {
+    const free = { ...current, reviewer: null, reviewStartedAt: null };
+    let row = free;
+    respond(routes(() => row, [["post", `${BASE}/start`, {}]]));
+    page();
+    await halfReview();
+    fireEvent.change(id("hub-change-note-text"), {
+      target: { value: "Name the key here." },
+    });
+    row = { ...free, job: { ...review.job, id: "a-new-run" } };
+    // The page reads the submission again while the form is open.
+    fireEvent.click(id("hub-start-review"));
+    expect(await screen.findByTestId("hub-review-draft")).toHaveTextContent(
+      "The checks ran again since",
+    );
+    const boxes = await ticks();
+    expect(boxes.filter((box) => box.checked)).toHaveLength(0);
+    expect(screen.getAllByTestId("hub-flag-ack")[0]).not.toBeChecked();
+    expect(reasonBox()).toHaveValue(REASON);
+    expect(id("hub-change-note-text")).toHaveValue("Name the key here.");
+    expect(id("hub-disclosure-row-shell")).toHaveTextContent(
+      "Runs node once, in its test.",
+    );
+  });
+
+  it("does not keep a reason that was drafted from an answer to an old flag", async () => {
+    const first = page();
+    await ticks();
+    fireEvent.click(screen.getAllByTestId("hub-flag-no")[0]);
+    expect(reasonBox().value).not.toBe("");
+    first.unmount();
+    respond(routes({ ...current, job: { ...review.job, id: "a-new-run" } }));
+    page();
+    await ticks();
+    expect(
+      screen.queryByTestId("hub-decision-reason-input")?.value ?? "",
+    ).toBe("");
+  });
+
+  it("holds a file note that is typed but not added yet", async () => {
+    const first = page();
+    await halfReview();
+    fireEvent.change(id("hub-change-note-line"), { target: { value: "12" } });
+    fireEvent.change(id("hub-change-note-text"), {
+      target: { value: "Name the key here." },
+    });
+    first.unmount();
+    page();
+    await ticks();
+    expect(id("hub-change-note-line")).toHaveValue("12");
+    expect(id("hub-change-note-text")).toHaveValue("Name the key here.");
+  });
+
+  it("goes when somebody else decided", async () => {
+    const first = page();
+    await halfReview();
+    first.unmount();
+    expect(window.localStorage).toHaveLength(1);
+    respond(routes({ ...current, status: "rejected", decision: "reject" }));
+    page();
+    await waitFor(() => expect(window.localStorage).toHaveLength(0));
+  });
+
+  it("is not renewed by opening the page, and a damaged one is not used", async () => {
+    const first = page();
+    await halfReview();
+    first.unmount();
+    const key = window.localStorage.key(0);
+    const kept = JSON.parse(window.localStorage.getItem(key));
+    const at = kept.at - 24 * 3600 * 1000;
+    window.localStorage.setItem(key, JSON.stringify({ ...kept, at }));
+    const second = page();
+    await ticks();
+    expect(id("hub-review-draft")).toBeInTheDocument();
+    second.unmount();
+    expect(JSON.parse(window.localStorage.getItem(key)).at).toBe(at);
+
+    for (const damage of [{ notes: [null] }, { disclosure: { shell: 7 } }]) {
+      window.localStorage.setItem(key, JSON.stringify({ ...kept, ...damage }));
+      const next = page();
+      await nothingKept();
+      next.unmount();
+    }
   });
 
   it("drops the ticks when the rules changed since, and keeps the rest", async () => {
@@ -226,6 +306,47 @@ describe("a review somebody else holds", () => {
     expect(screen.queryByTestId("hub-decision-held")).not.toBeInTheDocument();
     expect(reasonBox()).toHaveValue(REASON);
     expect(sentDecisions()).toHaveLength(0);
+  });
+
+  it("sends no approval either", async () => {
+    respond(routes({ ...held, flags: [], report: { steps: [] } }));
+    page();
+    const boxes = await ticks();
+    boxes.forEach((box) => fireEvent.click(box));
+    fireEvent.click(id("hub-decision-approve-tab"));
+    const send = id("hub-decision-submit");
+    expect(send).toHaveAccessibleDescription(/take over the review/);
+    fireEvent.click(send);
+    expect(sentDecisions()).toHaveLength(0);
+  });
+
+  it("offers Take over on the server's word when this computer's clock is ahead", async () => {
+    const early = new Date(Date.now() - 121 * 60 * 1000).toISOString();
+    const locked = { error: { code: "OMEGA_HUB_REVIEW_LOCKED", message: "Held." } };
+    respond(
+      routes({ ...held, reviewStartedAt: early }, [
+        ["post", `${BASE}/decision`, locked, 409],
+        ["post", `${BASE}/start`, locked, 409],
+      ]),
+    );
+    page();
+    await halfReview();
+    expect(id("hub-start-review")).toHaveTextContent("Start review");
+    fireEvent.click(id("hub-start-review"));
+    await waitFor(() =>
+      expect(id("hub-start-review")).toHaveTextContent("Take over"),
+    );
+    expect(screen.queryByTestId("hub-decision-held")).toBeNull();
+    fireEvent.click(id("hub-decision-reject-tab"));
+    fireEvent.click(id("hub-decision-submit"));
+    const box = await screen.findByRole("dialog");
+    fireEvent.click(within(box).getByRole("button", { name: /^Reject/ }));
+    // The box in front of the card closes, so Take over can be reached.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const note = await screen.findByTestId("hub-decision-held");
+    expect(
+      within(note).getByRole("button", { name: "Take over" }),
+    ).toBeEnabled();
   });
 
   it("shows Take over when somebody took the review in the meantime", async () => {

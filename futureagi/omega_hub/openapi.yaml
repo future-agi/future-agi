@@ -1255,6 +1255,8 @@ paths:
                 type: object
         default:
           $ref: "#/components/responses/Error"
+      description:
+        409 OMEGA_HUB_REVIEW_LOCKED while another maintainer holds the review, until somebody takes it over.
       parameters:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/review/reports:
