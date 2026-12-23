@@ -45,7 +45,7 @@ def _refuse_if_held(submission: Submission, user) -> None:
         )
 
 
-_DECIDED = {
+_DECIDED: dict[str, str] = {
     Submission.Status.APPROVED: "approved this submission",
     Submission.Status.REJECTED: "rejected this submission",
     Submission.Status.CHANGES_REQUESTED: "requested changes on this submission",
@@ -54,9 +54,10 @@ _DECIDED = {
 
 def _already_decided(submission: Submission, user) -> str | None:
     """Who was faster, for the maintainer whose decision came second."""
-    if submission.decided_by_id is None or submission.status not in _DECIDED:
+    decider = submission.decided_by
+    if decider is None or submission.status not in _DECIDED:
         return None
-    who = "You" if submission.decided_by_id == user.pk else submission.decided_by.email
+    who = "You" if decider.pk == user.pk else decider.email
     return f"{who} already {_DECIDED[submission.status]}."
 
 
