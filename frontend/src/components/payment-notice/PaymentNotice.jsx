@@ -53,7 +53,7 @@ export default function PaymentNotice() {
     <Alert
       data-testid="payment-notice"
       severity={notice.type === "error" ? "error" : "warning"}
-      sx={{ borderRadius: 0, flexShrink: 0 }}
+      sx={{ flexShrink: 0 }}
       action={
         <>
           <Button
