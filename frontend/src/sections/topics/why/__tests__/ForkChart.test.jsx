@@ -691,6 +691,30 @@ describe("ForkChart", () => {
     });
   });
 
+  it("leaves the day out of a long release name a narrow chart would cut", () => {
+    const name = "gpt-3.5-turbo-0301 → 0613";
+    const draw = (globals) => {
+      state.apex = [];
+      const { unmount } = render(
+        <ThemeProvider theme={themeFor("light")}>
+          <ForkChart
+            result={explanation().result}
+            bucket="hour"
+            releases={[{ id: "m", name, t: ONSET + 3600 * 1000 }]}
+          />
+        </ThemeProvider>,
+      );
+      measure(globals);
+      const { xaxis } = state.apex.at(-1).options.annotations;
+      unmount();
+      return xaxis.map((line) => line.label?.text);
+    };
+    const phone = { ...GLOBALS, translateX: 60, gridWidth: 304, svgWidth: 390 };
+    expect(draw(phone)).toContain(name);
+    const desk = { ...GLOBALS, translateX: 60, gridWidth: 900, svgWidth: 1130 };
+    expect(draw(desk)).toContain(`${name} · Nov 24`);
+  });
+
   it("gives the likely range in the end label's tooltip", async () => {
     renderChart(explanation().result);
     measure();

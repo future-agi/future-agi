@@ -1548,6 +1548,24 @@ function nearOnset(model, t, width = null) {
   return (Math.abs(t - model.onset) / span) * px < RELEASE_ROOM;
 }
 
+// About how wide a character of a release's label is, in px.
+const RELEASE_CHAR = 5.5;
+
+/**
+ * Whether a release's label fits in the chart's box: right of its line when
+ * it sits `beside` the onset, else half of it on either side. True until the
+ * chart reports its box.
+ */
+function releaseLabelFits(model, drawn, plot, beside) {
+  const span = model.to - model.from;
+  if (!isNumber(plot?.outer) || !(span > 0)) return true;
+  const x = plot.left + ((drawn.x - model.from) / span) * plot.width;
+  const width = drawn.label.text.length * RELEASE_CHAR;
+  return beside
+    ? x + 6 + width <= plot.outer
+    : width / 2 <= Math.min(x, plot.outer - x);
+}
+
 // The room the "Marked as expected" note (drawn left of its line) and an
 // eval break's label (drawn right of its line, "Eval v4") need side by side,
 // in px at the chart's 11px type.
@@ -2148,15 +2166,20 @@ export default function ForkChart({
               },
             ]
           : []),
-        ...releaseAnnotations(shownReleases, theme).map((drawn) => {
+        ...releaseAnnotations(shownReleases, theme).map((drawn, index) => {
           // A release beside the onset is labelled right of its line, where
           // "After" would sit, clear of the onset's dashed line.
-          const line = nearOnset(model, drawn.x, plot?.width)
-            ? {
-                ...drawn,
-                label: { ...drawn.label, textAnchor: "start", offsetX: 6 },
-              }
-            : drawn;
+          const beside = nearOnset(model, drawn.x, plot?.width);
+          const label = {
+            ...drawn.label,
+            // On a narrow chart a long name goes without its day, which its
+            // dot and All changes give, rather than being cut off.
+            text: releaseLabelFits(model, drawn, plot, beside)
+              ? drawn.label.text
+              : shownReleases[index].name,
+            ...(beside && { textAnchor: "start", offsetX: 6 }),
+          };
+          const line = { ...drawn, label };
           if (!canInspect) return line;
           const active = (line.x >= recoveryAt ? 1 : 0) === transition;
           const color = active
