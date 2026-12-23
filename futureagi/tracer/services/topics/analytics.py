@@ -61,12 +61,12 @@ TOTALS_DAYS = 7
 # its life only bounds what neither catches; the page says counts update
 # about every 10 minutes.
 OVERVIEW_CACHE_S = 600
-OVERVIEW_CACHE_PREFIX = "topics-ov:v3"
+OVERVIEW_CACHE_PREFIX = "topics-ov:v4"
 # The grouped reads a page's reads share (``shared_read``): the Topics list
 # and its change cards read the same lens over the same window, and a new
 # measure, compare or order reads only what it changes. The version moves with
 # the counts a kept row holds: one missing from an older copy would read as 0.
-SHARED_CACHE_PREFIX = "topics-shared:v2"
+SHARED_CACHE_PREFIX = "topics-shared:v3"
 # A read that finds the same read already running waits for its copy this
 # long (polling every SHARED_POLL_S) before reading by itself.
 SHARED_WAIT_S = 30.0
@@ -77,7 +77,7 @@ SHARED_LOCK_S = 120
 # read lately. Never one with anything in it read more than STALE_MAX_S ago
 # (``freshness``): a page nobody read for longer is built again before it is
 # shown.
-STALE_PREFIX = "topics-last:v2"
+STALE_PREFIX = "topics-last:v3"
 STALE_MAX_S = freshness.MAX_AGE_S
 # A last build begun less than this long ago is the page as it is: no other is
 # built for a batch read since. A page asked for again every few seconds while
@@ -2539,7 +2539,7 @@ def _fact_totals(
     elif agg_measure:
         annotations.update(measures.aggregates(agg_measure, ""))
     if lens == "short":
-        annotations["_clean"] = count_if(Q(lens_readings__short__answer=""))
+        annotations["_clean"] = count_if(measures.no_problem_q())
         # Falls short's topics hold only units that fell short, so their
         # own rates are no baseline: a silent failure is read against
         # every unit of the window.

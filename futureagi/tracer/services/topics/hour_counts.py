@@ -49,6 +49,8 @@ from django.db import OperationalError, connection, transaction
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncDate
 
+from tracer.services.topics.measures import NO_PROBLEM_ANSWER
+
 logger = structlog.get_logger(__name__)
 
 # The lens that holds every live unit, whatever it was sorted into.
@@ -364,7 +366,11 @@ _COLUMNS = ", ".join((*COUNTS, *MORE))
 _KEY = "project_id, lens, hour, unit, topic_id, sub_topic_id"
 _INSERT = f"INSERT INTO tracer_topic_hour_count ({_KEY}, {_COLUMNS})"
 _ONE_HOUR = "interval '1 hour'"
-_CLEAN = "(r.lens_readings #> '{short,answer}') = '\"\"'::jsonb"
+# ``measures.no_problem_q``.
+_CLEAN = (
+    "(r.lens_readings #> '{short,answer}') = '\"\"'::jsonb"
+    f" OR UPPER(r.lens_readings #>> '{{short,answer}}') = '{NO_PROBLEM_ANSWER.upper()}'"
+)
 
 
 def _hour_of(moment: str) -> str:

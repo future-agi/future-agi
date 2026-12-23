@@ -205,7 +205,7 @@ def world(observe_project):
         new,
         at(minutes=30),
         user="u8",
-        lens_readings={"short": {"answer": "", "label": ""}},
+        lens_readings={"short": {"answer": "none", "label": "none"}},
     )
     # The week before. Refunds 3 of 4, Billing 1 of 2, Old billing 1 of 1.
     fact(project, refunds, at(days=8), user="u1")

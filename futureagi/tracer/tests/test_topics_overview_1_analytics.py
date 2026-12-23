@@ -613,10 +613,12 @@ def test_overview_narrows_to_the_filtered_units(observe_project):
     assert result["topics"][0]["measure"]["value"] == pytest.approx(1.0)
 
 
-def test_no_problem_share_on_short(observe_project):
+@pytest.mark.parametrize("nothing", ["", "none", "None"])
+def test_no_problem_share_on_short(observe_project, nothing):
+    """Answered with nothing, or with the reader's own word for it."""
     live(observe_project)
     broke = topic(observe_project, "Said done, tool failed", lens="short")
-    for answer in ("tool failed", "", "", ""):
+    for answer in ("tool failed", nothing, nothing, nothing):
         fact(
             observe_project,
             broke if answer else None,
