@@ -68,7 +68,7 @@ def test_the_export_has_its_own_switch(client, monkeypatch):
 
 
 def test_a_missing_call_and_a_closed_log_have_different_codes(client, monkeypatch):
-    one_call = f"{CALLS}00000000-0000-0000-0000-000000000000/"
+    one_call = f"{CALLS}999999999/"
     missing = client.get(one_call)
     monkeypatch.setenv(EXPLORER, "false")
     closed = client.get(one_call)
