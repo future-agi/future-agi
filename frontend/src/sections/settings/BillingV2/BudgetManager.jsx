@@ -183,10 +183,9 @@ const BUDGET_OFF = "This budget is off. Reaching it does nothing.";
 // What a budget says when the plan counts its usage under other names.
 const budgetNeverReached = (label) =>
   `Never reached: your plan does not count ${label}. Delete this budget and add one for usage your plan counts.`;
-// What a pause budget says when nothing can stop the usage it watches.
-const USAGE_NOT_PAUSED =
-  "Usage is not paused when this budget is reached: this kind of usage can't be paused.";
-const PAUSE_NOT_OFFERED = "This kind of usage can't be paused.";
+const PAUSE_NOT_OFFERED = "Pause is not offered for this kind of usage.";
+// What a pause budget says that was saved before Pause was taken off its scope.
+const PAUSE_NOT_RELIABLE = `${PAUSE_NOT_OFFERED} Don't rely on this budget to stop it.`;
 // What a total-spend pause budget that fired in this billing period says
 // under its threshold line where the package acts on total-spend budgets:
 // every usage check for the organization is refused. Raising the budget above
@@ -506,7 +505,7 @@ export default function BudgetManager() {
             const isOff = budget.is_active === false;
             // Nor does one whose usage the plan never counts.
             const neverReached = !isOff && budget.counted === false;
-            const notPaused =
+            const pauseNotOffered =
               !isOff &&
               !neverReached &&
               budget.action === "pause" &&
@@ -591,9 +590,9 @@ export default function BudgetManager() {
                           </BudgetWarning>
                         </Box>
                       )}
-                      {notPaused && (
+                      {pauseNotOffered && (
                         <Box mt={0.5}>
-                          <BudgetWarning>{USAGE_NOT_PAUSED}</BudgetWarning>
+                          <BudgetWarning>{PAUSE_NOT_RELIABLE}</BudgetWarning>
                         </Box>
                       )}
                       {spendSentence && (

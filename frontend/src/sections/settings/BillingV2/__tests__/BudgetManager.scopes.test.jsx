@@ -135,14 +135,14 @@ describe("what a budget can watch", () => {
     });
   });
 
-  it("offers no pause where nothing can be paused, and drops one already picked", async () => {
+  it("offers no pause where the scope has none, and drops one already picked", async () => {
     mount({ budgets: [], scopes: SCOPES });
     await addBudget();
     await choose(1, /^Pause/);
     await choose(0, "Observe Ingest");
 
     expect(
-      screen.getByText("This kind of usage can't be paused."),
+      screen.getByText("Pause is not offered for this kind of usage."),
     ).toBeInTheDocument();
     expect(
       within(screen.getByRole("dialog")).getAllByRole("combobox")[1],
@@ -190,11 +190,11 @@ describe("a saved budget", () => {
     expect(screen.queryByText(/Never reached/)).not.toBeInTheDocument();
   });
 
-  it("says that a pause does nothing where nothing can be paused", async () => {
+  it("says not to rely on a pause that is no longer offered", async () => {
     mount({ budgets: [budget("observe_ingest_gb")], scopes: SCOPES });
 
     expect(await row("observe_ingest_gb")).toHaveTextContent(
-      "Usage is not paused when this budget is reached: this kind of usage can't be paused.",
+      "Pause is not offered for this kind of usage. Don't rely on this budget to stop it.",
     );
   });
 
