@@ -2649,17 +2649,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
-    "tracer.services.clickhouse.v2.trace_session_dict_reader": {
-        "session_exists": filed(
-            NO_SPAN_TABLE,
-            BY_ID_ALONE,
-            why=(
-                "session existence is read from the session table for the session "
-                "id it is given; the project only narrows it"
-            ),
-            table="trace_sessions",
-        ),
-    },
     "tracer.services.clickhouse.v2.trajectory_lifecycle": {
         "_audit_bucket": filed(
             NOT_A_USER_READ,
