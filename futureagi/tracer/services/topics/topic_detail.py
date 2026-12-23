@@ -909,20 +909,27 @@ class _Context:
     def _counted_scope(self) -> dict | None:
         """The scope's summary off the counts every rate is read from
         (``analytics.unit_counts``: the hour counts, where they hold the
-        window); None for a measure those have no part of, or under hub
-        filters."""
+        window), with a measure those have no part of read beside them; None
+        under hub filters, or where such a measure is better read in one pass
+        with the units (no hour counts of the window)."""
         analytics = _optional("analytics")
         read = getattr(analytics, "unit_counts", None)
         if read is None or self.unit_ids is not None:
             return None
-        if not analytics.derived_parts(_parsed_measure(self.measure_id)):
+        derived = analytics.derived_parts(_parsed_measure(self.measure_id))
+        if not derived and not analytics.totals_counted(self.project, self.window):
             return None
         counts = read(self.project, self.unit, self.window, None)
         row = {**counts, "n": int(counts.get("_units") or 0)}
+        values = _counted_values(row, [self.measure_id])
+        if self.measure_id not in values and row["n"]:
+            values[self.measure_id] = self.own_value(
+                self.measure_id, self.window, self.scope_now
+            )
         return {
             "n": row["n"],
             **{f"signal_{key}": int(row.get(f"s_{key}") or 0) for key in SIGNAL_KEYS},
-            "values": _counted_values(row, [self.measure_id]),
+            "values": values,
         }
 
     def _scope_key(self) -> str | None:
@@ -955,25 +962,75 @@ class _Context:
         n: int = self.summary_scope["n"]
         return n
 
+    def own_value(self, measure_id: str, window, facts):
+        """A measure over ``facts`` of the window, read by itself: of a
+        measure stored under a key, from those that hold a reading of it
+        (``analytics.holding``)."""
+        analytics, measures = _optional("analytics"), _optional("measures")
+        if analytics is not None and measures is not None:
+            read = measures.resolve_thumbs(_parsed_measure(measure_id), facts)
+            if read is not None:
+                facts = analytics.holding(facts, self.project, read, window)
+        return measure_value(measure_id, facts)
+
     def value_now(self, measure_id: str):
         """A measure over the topic's facts in the window (None without
-        any): read in the page's one pass when it could be."""
-        if not self.n_now:
-            return None
-        return _summary_value(self.summary_now, measure_id, self.facts_now)
+        any): read in the page's one pass when it could be, else once."""
+        if measure_id == self.measure_id:
+            return self.measure_now
+        return self._value(measure_id, self.window, self.summary_now, self.facts_now)
 
     def value_prev(self, measure_id: str):
-        if not self.n_prev:
+        if measure_id == self.measure_id:
+            return self.measure_prev
+        return self._value(
+            measure_id, self.prev_window, self.summary_prev, self.facts_prev
+        )
+
+    def _value(self, measure_id: str, window, summary: dict | None, facts):
+        """A measure from a summary of ``facts``, or read on its own when the
+        summary could not hold it; None over no units."""
+        if not summary or not summary["n"]:
             return None
-        return _summary_value(self.summary_prev, measure_id, self.facts_prev)
+        if measure_id in summary["values"]:
+            return summary["values"][measure_id]
+        return self.own_value(measure_id, window, facts)
 
     @_read_once
     def measure_now(self):
-        return self.value_now(self.measure_id)
+        return self._value(
+            self.measure_id, self.window, self.summary_now, self.facts_now
+        )
 
     @_read_once
     def measure_prev(self):
-        return self.value_prev(self.measure_id)
+        return self._value(
+            self.measure_id, self.prev_window, self.summary_prev, self.facts_prev
+        )
+
+    def sub_values(self, window, assignments, sub_ids) -> dict:
+        """``{sub-topic id: the measure}`` over the window's units of the
+        topic in each of ``sub_ids``, in one read: for a measure the topic's
+        counts have no part of."""
+        analytics, measures = _optional("analytics"), _optional("measures")
+        units = self.store.with_fact_scope(
+            assignments.filter(sub_topic_id__in=sub_ids), self.project, window
+        ).filter(fact__unit=self.unit)
+        read = measures.resolve_thumbs(
+            _parsed_measure(self.measure_id), self._facts(window, assignments)
+        )
+        if read is None:
+            return {}
+        units = analytics.holding(units, self.project, read, window)
+        rows = (
+            units.order_by()
+            .values("sub_topic_id")
+            .annotate(**measures.aggregates(read, "fact__"))
+        )
+        return {
+            str(row["sub_topic_id"]): _number(measures.from_aggregates(read, row))
+            for row in rows
+        }
 
 
 def _outcomes(qs) -> dict:
@@ -993,12 +1050,12 @@ def _count_if(condition):
     )
 
 
-def _measure_plan(measure_ids, prefix: str) -> tuple[dict, dict]:
+def _measure_plan(measure_ids, prefix: str, facts) -> tuple[dict, dict]:
     """``(annotations, plans)`` that read each measure inside a larger
     aggregate: the measures module's own aggregates, renamed per measure.
-    A measure the module can't express that way (thumbs-down, whose
-    attribute is read from the facts first, or one it refuses) is left out
-    and read on its own as before."""
+    Thumbs-down reads the page's attribute, or outside a page the one
+    ``facts`` hold; without any it is planned with nothing to read. A measure
+    the module refuses is left out and read on its own as before."""
     measures = _optional("measures")
     annotations: dict = {}
     plans: dict = {}
@@ -1006,8 +1063,9 @@ def _measure_plan(measure_ids, prefix: str) -> tuple[dict, dict]:
         return annotations, plans
     for index, measure_id in enumerate(measure_ids):
         try:
-            parsed = measures.parse_id(measure_id)
-            if parsed == "thumbs_down_rate":
+            parsed = measures.resolve_thumbs(measures.parse_id(measure_id), facts)
+            if parsed is None:
+                plans[measure_id] = None
                 continue
             found = measures.aggregates(parsed, prefix)
         except ValueError:
@@ -1027,8 +1085,12 @@ def _measure_plan(measure_ids, prefix: str) -> tuple[dict, dict]:
 
 def _plan_values(row: dict, plans: dict) -> dict:
     measures = _optional("measures")
-    values = {}
-    for measure_id, (parsed, tag) in plans.items():
+    values: dict = {}
+    for measure_id, plan in plans.items():
+        if plan is None:
+            values[measure_id] = None
+            continue
+        parsed, tag = plan
         part = {k[len(tag) :]: v for k, v in row.items() if k.startswith(tag)}
         values[measure_id] = _number(measures.from_aggregates(parsed, part))
     return values
@@ -1056,7 +1118,7 @@ def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
             errored=_count_if(Q(metrics__error_count__gt=0)),
         )
     counts = list(annotations)
-    measured, plans = _measure_plan(measure_ids, "")
+    measured, plans = _measure_plan(measure_ids, "", qs)
     row = qs.order_by().aggregate(**annotations, **measured)
     out: dict = {key: int(row.get(key) or 0) for key in counts}
     out["values"] = _plan_values(row, plans)
@@ -1065,7 +1127,7 @@ def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
 
 def _counted_values(row: dict, measure_ids) -> dict:
     """``{measure id: value}`` of the measures a row of counts holds; the
-    others are read on their own (``_summary_value``)."""
+    others are read on their own (``_Context.own_value``)."""
     analytics = _optional("analytics")
     values = {}
     for measure_id in measure_ids:
@@ -1101,14 +1163,6 @@ def _counted_summary(groups: list[dict], unit: str, users: int, measure_ids) -> 
     out["users"] = users
     out["values"] = _counted_values(row, measure_ids)
     return out
-
-
-def _summary_value(summary: dict, measure_id: str, qs):
-    """A measure from a summary, or read on its own when the summary could
-    not hold it."""
-    if measure_id in summary["values"]:
-        return summary["values"][measure_id]
-    return measure_value(measure_id, qs)
 
 
 def _sorting(topic):
@@ -1667,6 +1721,7 @@ def _markers(ctx) -> list[dict]:
     return releases + _expected_marks(ctx.project, window, ctx.measure_id)
 
 
+@measures.one_votes_measure
 def read_markers_ahead(project, topic, *, window, measure_id: str) -> None:
     """Works out the page's release marks (``_markers``) into their copy:
     they are of the topic's every unit, whatever the hub filters keep, so a
@@ -1830,7 +1885,9 @@ def _goal_previous(ctx):
     if start is None or end is None or start >= end:
         return None
     facts = ctx._facts((start, end), ctx._assignments((start, end)))
-    return measure_value(ctx.measure_id, facts) if facts.exists() else None
+    if not facts.exists():
+        return None
+    return ctx.own_value(ctx.measure_id, (start, end), facts)
 
 
 def _goal_before(ctx, changes) -> str:
@@ -1902,7 +1959,7 @@ def _goal(ctx) -> dict:
     }
     if not ctx.n_now:
         return out
-    average = _summary_value(ctx.summary_scope, ctx.measure_id, ctx.scope_now)
+    average = ctx._value(ctx.measure_id, ctx.window, ctx.summary_scope, ctx.scope_now)
     out["measure_average"] = _r4(average)
     changes = _optional("changes")
     if changes is None:
@@ -1956,7 +2013,7 @@ def _sub_groups(asg, facts, sub_ids, measure_id: str) -> dict | None:
     read: the sub-topics' assignments whose facts are the page's. A fact
     has one live assignment a lens, so its rows count the facts. None when
     the measure can't be read inside it (read per sub-topic instead)."""
-    annotations, plans = _measure_plan([measure_id], "fact__")
+    annotations, plans = _measure_plan([measure_id], "fact__", facts)
     if measure_id not in plans:
         return None
     for outcome in OUTCOME_BUCKET:
@@ -1987,8 +2044,9 @@ def _sub_groups(asg, facts, sub_ids, measure_id: str) -> dict | None:
 
 
 def _counted_sub_groups(groups, unit: str, sub_ids, measure_id: str) -> dict | None:
-    """``_sub_groups`` off the topic's counts (``topic_groups``); None where
-    they do not hold the topic or the measure."""
+    """``_sub_groups`` off the topic's counts (``topic_groups``), without the
+    ``"value"`` of a measure they have no part of; None where they do not
+    hold the topic."""
     if groups is None:
         return None
     wanted = {str(sub_id) for sub_id in sub_ids}
@@ -2001,13 +2059,13 @@ def _counted_sub_groups(groups, unit: str, sub_ids, measure_id: str) -> dict | N
     for sub, rows in by_sub.items():
         row = _total(rows)
         n = int(row["n"])
-        values = _counted_values(row, [measure_id])
-        if measure_id not in values:
-            return None
         outcomes = {bucket: int(row.get(f"o_{bucket}") or 0) for bucket in BUCKETS}
         # An outcome the page has no bucket for counts as unclear.
         outcomes["unclear"] += n - sum(outcomes.values())
-        out[sub] = {"n": n, "outcomes": outcomes, "value": values[measure_id]}
+        out[sub] = {"n": n, "outcomes": outcomes}
+        values = _counted_values(row, [measure_id])
+        if measure_id in values:
+            out[sub]["value"] = values[measure_id]
     return out
 
 
@@ -2024,16 +2082,24 @@ def _subtopics(ctx) -> list[dict]:
         return []
     ids = [sub.id for sub in subs]
 
-    def read(groups, asg, facts) -> dict | None:
+    def read(groups, window, asg, facts) -> dict | None:
         counted = _counted_sub_groups(groups, ctx.unit, ids, ctx.measure_id)
-        if counted is not None:
-            return counted
-        return _sub_groups(asg, facts, ids, ctx.measure_id)
+        if counted is None:
+            return _sub_groups(asg, facts, ids, ctx.measure_id)
+        if any("value" not in group for group in counted.values()):
+            values = ctx.sub_values(window, asg, ids)
+            for sub, group in counted.items():
+                group["value"] = values.get(sub)
+        return counted
 
     # The window and the one before it, at once.
-    reads: dict = {"now": lambda: read(ctx.groups_now, ctx.asg_now, ctx.facts_now)}
+    reads: dict = {
+        "now": lambda: read(ctx.groups_now, ctx.window, ctx.asg_now, ctx.facts_now)
+    }
     if ctx.facts_prev is not None:
-        reads["before"] = lambda: read(ctx.groups_prev, ctx.asg_prev, ctx.facts_prev)
+        reads["before"] = lambda: read(
+            ctx.groups_prev, ctx.prev_window, ctx.asg_prev, ctx.facts_prev
+        )
     found = _at_once(reads)
     now = found["now"]
     before = found.get("before") if now is not None else None
@@ -2070,7 +2136,7 @@ def _subtopics(ctx) -> list[dict]:
 
 def _subtopics_one_by_one(ctx, subs) -> list[dict]:
     """Each sub-topic read on its own: the measure could not be read in one
-    pass (thumbs-down, or no measures module)."""
+    pass (no measures module, or one it refuses)."""
     unit = ctx.measure["unit"]
     higher = ctx.measure["higher_is_better"]
     out = []

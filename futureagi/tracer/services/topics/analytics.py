@@ -120,6 +120,10 @@ DEFAULT_READERS = 16
 # (``_facts_of``). At 700,000 that takes as long as reading every fact (6 s
 # on 3.7M), so past it Postgres picks how.
 LOOKUP_MAX_UNITS = 500_000
+# Up to this many units of a page's days holding a reading of its measure (a
+# vote, an eval's result) are found once, and the page's reads of the measure
+# look those up (``holders``).
+HOLDERS_MAX_UNITS = 10_000
 MAX_WHY_QUERIES = 50
 OTHER_LABEL = "Other"
 
@@ -294,10 +298,13 @@ def shared_read(
         deadline = time.monotonic() + SHARED_WAIT_S
         while time.monotonic() < deadline:
             time.sleep(SHARED_POLL_S)
+            # Read before the copy: a lock seen gone was let go after its copy
+            # was kept, so that copy is found below.
+            held = _cache_call("get", lock) is not None
             found = _kept_copy(key)
             if found is not None:
                 return cast(_T, found["value"])
-            if _cache_call("get", lock) is None:
+            if not held:
                 break
     try:
         with freshness.building() as made_of:
@@ -970,6 +977,94 @@ def window_votes(project, window) -> str | None:
     )
 
 
+def days_of(window, compare: str | None) -> tuple[datetime, datetime]:
+    """The days a page of ``window`` reads: the window, the 7 or 30 days (or
+    the window's own length) before it, and the DAILY_DAYS its trends draw.
+    One set against a release may reach further back."""
+    start, end = window
+    before = timedelta(days=COMPARE_DAYS.get(compare or "", COMPARE_DAYS["prev7"]))
+    return min(start - max(before, end - start), _daily_span(end)[0]), end
+
+
+def holders(project, measure_id: str, window) -> str | None:
+    """The ids of the window's facts that hold a reading of a measure stored
+    under a key (``measures.held_under``), as ``store.of_facts`` takes them;
+    None for any other measure, and past HOLDERS_MAX_UNITS of them. Looked
+    for over all the days of the page being read (``measures.page_days``) and
+    kept as ``window_votes`` is, so a page looks once: that passes over every
+    fact there (1 s on 3.7M), and each read of the few there are (717 of 3.6M
+    voted) then takes some milliseconds in place of a pass of its own."""
+    held = measures.held_under(measure_id)
+    if held is None:
+        return None
+    field, key = held
+    days = measures.page_days(window)
+
+    def read() -> str | None:
+        facts = _store().facts(project, window=days)
+        ids = list(
+            facts.filter(**{f"{field}__has_key": key})
+            .order_by()
+            .values_list("id", flat=True)[: HOLDERS_MAX_UNITS + 1]
+        )
+        return None if len(ids) > HOLDERS_MAX_UNITS else "\n".join(map(str, ids))
+
+    return shared_read(
+        "holders",
+        project,
+        "",
+        {"days": [_iso(days[0]), _iso(days[1])], "measure": measure_id},
+        read,
+        stamp=str(_iso(_latest_read(project))),
+    )
+
+
+def holding(qs, project, measure_id: str, window):
+    """``qs`` (the window's facts, or assignments) without the units that
+    have no reading of the measure, where those can be told: its value over
+    them is the same (``measures.held_under``)."""
+    held = measures.held_under(measure_id)
+    if held is None:
+        return qs
+    store = _store()
+    few = holders(project, measure_id, window)
+    if few is not None:
+        return store.of_facts(qs, few)
+    field, key = held
+    to = "" if qs.model is store.TopicSessionFact else "fact__"
+    return qs.filter(**{f"{to}{field}__has_key": key})
+
+
+def read_apart(project, measure_id: str, window, unit_ids) -> bool:
+    """Whether a grouped read counts its units without the measure, as every
+    page's reads do (the hour counts, where they hold them), and reads the
+    measure from the units that hold one (``holding``). Not under a hub
+    filter that leaves many holders: both would look up the same units."""
+    return measures.held_under(measure_id) is not None and (
+        unit_ids is None or holders(project, measure_id, window) is not None
+    )
+
+
+def _with_readings(rows: list[dict], units, measure_id: str, keys) -> list[dict]:
+    """``rows`` of counts with the measure's ``aggregates`` over ``units``
+    (the assignments that hold a reading, ``holding``), grouped by ``keys``
+    as the rows are."""
+    read = measures.aggregates(measure_id, "fact__")
+    by = {"day": TruncDate("started_at", tzinfo=UTC)} if "day" in keys else {}
+    names = [key for key in keys if key not in by]
+    with pg_memory.roomy(units.db):
+        found = {
+            tuple(row[key] for key in keys): row
+            for row in units.order_by().values(*names, **by).annotate(**read)
+        }
+    none = dict.fromkeys(read)
+    out = []
+    for row in rows:
+        held = found.get(tuple(row[key] for key in keys), none)
+        out.append({**row, **{name: held[name] for name in read}})
+    return out
+
+
 # ── Grouped reads ───────────────────────────────────────────────────────────
 def _annotations(measure_id: str | None, with_users: bool = True) -> dict:
     """The grouped read's aggregates. ``with_users`` adds the distinct users:
@@ -1029,8 +1124,23 @@ def grouped_rows(
     (a page's window, which ends on the hour, has none), are read: the same
     rows, a few thousand hour rows in place of every unit of the window.
     Under a hub filter, whose units the counts can't tell apart, the units
-    it keeps are read, each fact looked up (``_facts_of``)."""
+    it keeps are read, each fact looked up (``_facts_of``). A measure few
+    units hold is read from those alone, beside the counts (``read_apart``)."""
     store = _store()
+    if measure_id is not None and read_apart(project, measure_id, window, unit_ids):
+        rows = grouped_rows(
+            project,
+            lens,
+            window=window,
+            unit_ids=unit_ids,
+            topic_ids=topic_ids,
+            measure_id=None,
+        )
+        units = store.assignments(
+            project, lens, window=window, unit_ids=unit_ids, topic_ids=topic_ids
+        )
+        units = holding(units, project, measure_id, window)
+        return _with_readings(rows, units, measure_id, ("topic_id",))
     annotations = _annotations(measure_id, with_users=False)
     found = _hours(project, lens, window, unit_ids) if measure_id is None else None
     if found is None:
@@ -1051,26 +1161,29 @@ def grouped_rows(
     return hour_counts.merged(rows, more)
 
 
-def topic_groups(project, lens: str, *, window, topic_ids=None) -> list[dict] | None:
+def topic_groups(
+    project, lens: str, *, window, topic_ids=None, include_other: bool = False
+) -> list[dict] | None:
     """The lens's units in the window by unit kind, raw topic and sub-topic
-    (``unit``, ``topic_id``, ``sub_topic_id``), Other left out, each with
-    the grouped read's counts, ``model_read`` and ``erroring``: what a topic
-    page's own reads of those units' facts count, from the hour counts and
-    from the units of the hours those do not hold. ``topic_ids`` keeps the
-    topics (as topic or sub-topic, with every topic merged into them). None
-    when the page reads the units instead: no hour can be read from the
-    counts, or a unit's fact is not of its assignment's hour."""
+    (``unit``, ``topic_id``, ``sub_topic_id``), Other (no topic) left out
+    unless ``include_other``, each with the grouped read's counts,
+    ``model_read`` and ``erroring``: what a topic page's own reads of those
+    units' facts count, from the hour counts and from the units of the hours
+    those do not hold. ``topic_ids`` keeps the topics (as topic or sub-topic,
+    with every topic merged into them). None when the page reads the units
+    instead: no hour can be read from the counts, or a unit's fact is not of
+    its assignment's hour."""
     found = _hours(project, lens, window, None)
     if found is None:
         return None
     store = _store()
     kept = None if topic_ids is None else store._expand_merged(project, lens, topic_ids)
-    rows = hour_counts.group_rows(project, lens, found, kept)
+    rows = hour_counts.group_rows(project, lens, found, kept, include_other)
     if rows is None or not found.stretches:
         return rows
     count_if = measures.count_if
     rest = store.assignments(
-        project, lens, topic_ids=topic_ids, include_other=False
+        project, lens, topic_ids=topic_ids, include_other=include_other
     ).filter(hour_counts.uncounted(found))
     with pg_memory.roomy(rest.db):
         more = list(
@@ -1493,6 +1606,7 @@ def topic_aggregates(
                 scope = qs.filter(topic_id__in=[r for r in raw if r is not None])
                 if None in raw:
                     scope = scope | qs.filter(topic_id__isnull=True)
+                scope = holding(scope, project, measure_id, window)
                 extra = scope.order_by().aggregate(
                     **measures.aggregates(measure_id, "fact__")
                 )
@@ -2392,25 +2506,32 @@ def window_totals(
     the Topics list and its change cards; the derivable rates share one
     read. With such a rate (or no measure) over a window that ends on the
     hour, as the pages' do, they are the hour counts' sums, and only the
-    units of the hours changed since are read."""
+    units of the hours changed since are read; a measure few units hold is
+    read from those alone (``read_apart``)."""
     facts = _store().facts(project, unit=unit, window=window, unit_ids=unit_ids)
     derivable = bool(derived_parts(agg_measure))
 
-    def compute() -> dict:
+    def totals_of(measure_id: str | None) -> dict:
         end = window[1]
         found = None
-        if (derivable or not agg_measure) and hour_counts.on_the_hour(end):
+        if (derivable or not measure_id) and hour_counts.on_the_hour(end):
             found = _hours(project, hour_counts.EVERY_UNIT, window, unit_ids)
         if found is None:
-            return _fact_totals(facts, agg_measure, lens, end=end)
+            return _fact_totals(facts, measure_id, lens, end=end)
         rest = facts.filter(hour_counts.uncounted(found)) if found.stretches else None
         return _fact_totals(
             rest,
-            agg_measure,
+            measure_id,
             lens,
             end=end,
             counted=lambda days: _counted_totals(project, lens, unit, found, days),
         )
+
+    def compute() -> dict:
+        if not agg_measure or not read_apart(project, agg_measure, window, unit_ids):
+            return totals_of(agg_measure)
+        held = holding(facts, project, agg_measure, window)
+        return {**totals_of(None), "measure": measures.value(agg_measure, held)}
 
     if stamp is None:
         totals = compute()
@@ -2651,6 +2772,8 @@ def _overview_body(
                 calls.append(lambda: prior_counts(prior, prior_ids))
         if unit_ids is not None:
             calls.append(every_unit)
+        if daily_measure:
+            calls.append(lambda: _warm_releases(project, lens, window[1]))
         prefetch(calls)
 
     totals = window_totals(
@@ -2706,7 +2829,9 @@ def _overview_body(
                     "unit": unit,
                     "measure": agg_measure,
                 },
-                lambda: measures.value(agg_measure, prior_facts),
+                lambda: measures.value(
+                    agg_measure, holding(prior_facts, project, agg_measure, prior)
+                ),
             )
     if daily_measure:
         _row_releases(project, lens, rows, end=window[1], measure_id=measure_id)
@@ -2770,6 +2895,16 @@ def _overview_body(
         "updated_at": _iso(last_sorted_at),
     }
     return result, [row["id"] for row in rows]
+
+
+def _warm_releases(project, lens: str, end: datetime) -> None:
+    """Which units carry each release ``_row_releases`` sets the rows
+    against, worked out beside the grouped reads: neither needs the other."""
+    try:
+        from tracer.services.topics.release_attribution import warm_bases
+    except ImportError:
+        return
+    warm_bases(project, lens, window=_daily_span(end))
 
 
 def _row_releases(project, lens: str, rows: list[dict], *, end, measure_id) -> None:
@@ -2870,16 +3005,20 @@ def daily(
     other = other if other in wanted else None
     # The Other topic also takes the hidden and unsorted units: read them.
     read_ids = None if other else topic_ids
-    annotations = {"n": Count("id")}
     derived = derived_parts(agg_measure)
-    if derived:
-        # The counts every derivable rate reads, so one read serves them all.
-        annotations.update(_rate_counts("fact__"))
-    elif agg_measure:
-        annotations.update(measures.aggregates(agg_measure, "fact__"))
 
     def grouped() -> list[dict]:
-        return daily_rows(
+        annotations = {"n": Count("id")}
+        # Its readings by themselves, beside the units a day.
+        apart = agg_measure is not None and read_apart(
+            project, agg_measure, span, unit_ids
+        )
+        if derived:
+            # The counts every derivable rate reads, so one read serves them all.
+            annotations.update(_rate_counts("fact__"))
+        elif agg_measure and not apart:
+            annotations.update(measures.aggregates(agg_measure, "fact__"))
+        rows = daily_rows(
             project,
             lens,
             span=span,
@@ -2888,6 +3027,13 @@ def daily(
             annotations=annotations,
             rate_counts=bool(derived),
         )
+        if agg_measure is None or not apart:
+            return rows
+        units = _store().assignments(
+            project, lens, window=span, unit_ids=unit_ids, topic_ids=read_ids
+        )
+        units = holding(units, project, agg_measure, span)
+        return _with_readings(rows, units, agg_measure, ("topic_id", "day"))
 
     if _stamp is None:
         rows = grouped()

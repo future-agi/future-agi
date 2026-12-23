@@ -181,6 +181,26 @@ class _AnyOf(Lookup):
         )
 
 
+def of_facts(qs, fact_ids: str):
+    """Facts, or assignments, narrowed to the given facts: their ids joined
+    by a newline ("" keeps nothing)."""
+    column = "id" if qs.model is TopicSessionFact else "fact_id"
+    return qs.filter(_AnyFact(F(column), fact_ids))
+
+
+class _AnyFact(_AnyOf):
+    """``_AnyOf`` over the facts' own ids, which are uuids."""
+
+    lookup_name = "topics_any_fact"
+
+    def as_sql(self, compiler, connection):
+        lhs, lhs_params = self.process_lhs(compiler, connection)
+        return (
+            f"{lhs} = ANY(string_to_array(%s, %s)::uuid[])",
+            (*lhs_params, self.rhs, "\n"),
+        )
+
+
 def _fact_field_names() -> frozenset[str]:
     return (
         frozenset(field.name for field in TopicSessionFact._meta.concrete_fields)

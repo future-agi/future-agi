@@ -26,7 +26,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, TypeVar, cast
 
 import structlog
@@ -608,6 +608,17 @@ def aggregates(measure_id: str, prefix: str = "") -> dict:
     raise ValueError("Choose a measure of this project.")
 
 
+def held_under(measure_id: str) -> tuple[str, str] | None:
+    """The fact's field, and the key in it, that a measure's reading of a
+    unit is stored under (an attribute's, an eval's): a unit without the key
+    has no reading of it, and counts for none of ``aggregates``. None for a
+    measure every unit may have a reading of."""
+    for prefix, field in ((ATTR_PREFIX, "attrs"), (EVAL_PREFIX, "evals")):
+        if measure_id.startswith(prefix):
+            return field, measure_id[len(prefix) :]
+    return None
+
+
 def _finite(value) -> float | None:
     if value is None or isinstance(value, bool):
         return None
@@ -646,6 +657,10 @@ def rate_counts(measure_id: str, row: dict) -> tuple[int, int] | None:
 # when first asked for.
 _shared_votes: ContextVar[Callable[[], str | None] | None] = ContextVar(
     "topics_shared_votes", default=None
+)
+# The days the reads of the page being read reach over (``page_days``).
+_page_days: ContextVar[tuple[datetime, datetime] | None] = ContextVar(
+    "topics_page_days", default=None
 )
 
 
@@ -704,16 +719,26 @@ def one_votes_measure(read: _Read) -> _Read:
     vote that is a pass over up to VOTES_MAX_UNITS facts. Every copy a rate
     is kept in is as old as the attribute it reads (``freshness``), though
     only the first of them looked for it. The read takes the project first,
-    and ``window`` and ``measure_id`` by name."""
+    and ``window`` and ``measure_id`` by name (and ``compare``, where it has
+    one). On any measure, its reads also know the days they reach over
+    together (``page_days``)."""
 
     @functools.wraps(read)
     def reading(project, *args, window, measure_id, **kwargs):
+        from tracer.services.topics import analytics
+
         def body():
-            return read(project, *args, window=window, measure_id=measure_id, **kwargs)
+            days = _page_days.get() or analytics.days_of(window, kwargs.get("compare"))
+            token = _page_days.set(days)
+            try:
+                return read(
+                    project, *args, window=window, measure_id=measure_id, **kwargs
+                )
+            finally:
+                _page_days.reset(token)
 
         if measure_id != "thumbs_down_rate" or _shared_votes.get() is not None:
             return body()
-        from tracer.services.topics import analytics
 
         @functools.cache
         def found() -> dict:
@@ -736,6 +761,15 @@ def one_votes_measure(read: _Read) -> _Read:
     return cast(_Read, reading)
 
 
+def page_days(window) -> tuple[datetime, datetime]:
+    """The days of the page being read when they hold ``window``, else the
+    window: what its reads can each narrow a look over them to."""
+    days = _page_days.get()
+    if days is None or window[0] < days[0] or window[1] > days[1]:
+        return window[0], window[1]
+    return days
+
+
 def votes_measure(facts_qs) -> str | None:
     """The ``attr:`` id of the attribute the facts' thumbs-down votes are
     under. It is found in the newest facts, as the catalog that offers the
@@ -751,21 +785,30 @@ def votes_measure(facts_qs) -> str | None:
 
 
 def _voted_key(newest) -> str | None:
-    """``thumbs_key`` of the first VOTES_MAX_UNITS facts of ``newest``, their
-    keys counted in the database (about 3 s for all of them, measured)."""
+    """``thumbs_key`` of the first VOTES_MAX_UNITS facts of ``newest`` (and
+    of any that began with the last of them), their keys counted in the
+    database. The facts are bounded by when they began, not by a LIMIT, so
+    Postgres shares them between its workers, and only those whose attributes
+    name a thumb anywhere are taken apart: 0.7 s for all of them, where the
+    LIMIT and every key of each took 2.8, measured."""
     from django.db import connections
 
     from tracer.services.topics import store
 
-    sql, params = store.sql_of(newest.values(v_attrs=F("attrs"))[:VOTES_MAX_UNITS])
+    last = VOTES_MAX_UNITS - 1
+    edge = list(newest.values_list("started_at", flat=True)[last : last + 1])
+    looked = newest.filter(started_at__gte=edge[0]) if edge else newest
+    sql, params = store.sql_of(looked.order_by().values(v_attrs=F("attrs")))
+    thumb = "%thumb%"
     with connections[newest.db].cursor() as cursor:
         cursor.execute(
             f"SELECT e.key, COUNT(*) FROM ({sql}) AS u CROSS JOIN LATERAL "
             """jsonb_each(CASE WHEN jsonb_typeof(u."v_attrs") = 'object' """
             """THEN u."v_attrs" ELSE '{}'::jsonb END) AS e """
-            "WHERE jsonb_typeof(e.value) = 'boolean' AND e.key ILIKE %s "
+            """WHERE u."v_attrs"::text ILIKE %s """
+            "AND jsonb_typeof(e.value) = 'boolean' AND e.key ILIKE %s "
             "GROUP BY 1",
-            (*params, "%thumb%"),
+            (*params, thumb, thumb),
         )
         found = cursor.fetchall()
     return _most_held({key: int(n) for key, n in found if _votes(key)})

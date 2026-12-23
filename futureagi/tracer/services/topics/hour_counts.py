@@ -245,14 +245,18 @@ def day_rows(
     return _rows(counted.values("topic_id", day=TruncDate("hour", tzinfo=UTC)), fields)
 
 
-def group_rows(project, lens: str, found: Reading, topic_ids=None) -> list[dict] | None:
+def group_rows(
+    project, lens: str, found: Reading, topic_ids=None, include_other: bool = False
+) -> list[dict] | None:
     """The counted hours by unit kind, raw topic and sub-topic
-    (``GROUP_KEYS``; None is no sub-topic), Other left out, with every count;
-    None when a read of the units' own facts would count some of them
-    elsewhere or not at all (``odd``)."""
+    (``GROUP_KEYS``; None is no sub-topic, or Other, left out unless
+    ``include_other``), with every count; None when a read of the units' own
+    facts would count some of them elsewhere or not at all (``odd``)."""
     from tracer.models.topics import NO_TOPIC
 
-    counted = _counted(project, lens, found, topic_ids).exclude(topic_id=NO_TOPIC)
+    counted = _counted(project, lens, found, topic_ids)
+    if not include_other:
+        counted = counted.exclude(topic_id=NO_TOPIC)
     rows = _rows(counted.values(*GROUP_KEYS), (*COUNTS, *MORE))
     if any(row.pop("odd") for row in rows):
         return None

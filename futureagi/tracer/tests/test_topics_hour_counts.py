@@ -462,10 +462,16 @@ def test_a_topics_groups_are_the_reads_of_its_units_facts(rolled):
     fact(project, rolled["refunds"], at(days=2, hours=7), sub=rolled["partial"])
     odd_kind = fact(project, rolled["refunds"], at(days=3, hours=7))
     TopicSessionFact.no_workspace_objects.filter(pk=odd_kind.pk).update(unit="traces")
-    for ids in (None, [str(rolled["refunds"].id)], [str(rolled["partial"].id)]):
+    kept = [None, [str(rolled["refunds"].id)], [str(rolled["partial"].id)]]
+    for ids, other in [*((ids, False) for ids in kept), (None, True)]:
         found = analytics.topic_groups(
-            project, "want", window=WINDOWS["on_the_hour"], topic_ids=ids
+            project,
+            "want",
+            window=WINDOWS["on_the_hour"],
+            topic_ids=ids,
+            include_other=other,
         )
+        assert any(row["topic_id"] is None for row in found) is other
         raw = list(
             store.with_fact_scope(
                 store.assignments(
@@ -473,7 +479,7 @@ def test_a_topics_groups_are_the_reads_of_its_units_facts(rolled):
                     "want",
                     window=WINDOWS["on_the_hour"],
                     topic_ids=ids,
-                    include_other=False,
+                    include_other=other,
                 ),
                 project,
                 WINDOWS["on_the_hour"],
