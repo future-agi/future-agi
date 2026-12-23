@@ -23,7 +23,6 @@ failed or authentication-required charge turns auto top-up off with a reason.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from functools import partial
 
 from django.conf import settings
 from django.db import transaction
@@ -283,34 +282,6 @@ def finish_auto_topup(
             account.autoreload_disabled_reason = (reason or outcome)[:255]
             changed += ["autoreload_enabled", "autoreload_disabled_reason"]
         account.save(update_fields=[*changed, "updated_at"])
-        if outcome != "succeeded":
-            _warn_if_already_low(org, account)
-
-
-def _warn_if_already_low(org: Organization, account: ManagedCreditAccount) -> None:
-    """The default low-balance mail that automatic top-up had held back.
-
-    The balance crossed the default level while automatic top-up was on, so no
-    later debit crosses it again. An own level was never held back.
-    """
-    from ee.usage.services.low_balance_alerts import (
-        alert_level_micros,
-        send_low_balance_alert,
-    )
-    from ee.usage.services.managed_credits import _buckets
-
-    level = alert_level_micros(account)
-    balance = _buckets(account).balance
-    if (
-        level is None
-        or account.low_balance_threshold_micros is not None
-        or balance >= level
-    ):
-        return
-    transaction.on_commit(
-        partial(send_low_balance_alert, org, balance, level, is_default=True),
-        robust=True,
-    )
 
 
 def clear_claim_on_fulfil(org: Organization, seq: int | None) -> None:

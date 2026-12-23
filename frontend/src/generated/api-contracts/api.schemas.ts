@@ -6119,7 +6119,7 @@ export interface ManagedCreditSummaryApi {
   low_balance_threshold_usd: number;
   /** False when an admin turned the low-balance email off. */
   low_balance_alert_enabled: boolean;
-  /** The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. It sends no email while automatic top-up runs. */
+  /** The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time. */
   low_balance_default_usd: number;
   auto_reload: ManagedCreditAutoReloadApi;
   last_reconciled_at: string;
@@ -6445,7 +6445,7 @@ export interface ManagedCreditSettingsApi {
   low_balance_threshold_usd: number;
   /** False when an admin turned the low-balance email off. */
   low_balance_alert_enabled: boolean;
-  /** The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. It sends no email while automatic top-up runs. */
+  /** The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time. */
   low_balance_default_usd: number;
   auto_reload: ManagedCreditAutoReloadApi;
   min_topup_usd: number;

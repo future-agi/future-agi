@@ -447,10 +447,14 @@ Proof: `futureagi/agentcc/tests/test_read_time_limit.py`.
   topped up. Before, no email was sent until an admin set a level.
 - An admin can set an own level or turn the email off in Settings > Billing. A
   level that is already set stays as it is.
-- One email goes out for each time the balance falls below the level.
-- The default sends no email while auto-reload can charge. It does send one
-  when today's auto-reload limit is used up, and when a failed charge turns
-  auto-reload off.
+- One email goes out for each time the balance is low. The next one can come
+  after the balance was back at the level.
+- With auto-reload on, the default email is sent only if the reload does not
+  come in time: today's limit is used up, a charge failed, auto-reload was
+  turned off, or the balance fell to half of the reload level. An own level
+  sends its email at once.
+- An organization that is already below its level at the update gets one email
+  with its next paid call.
 - `/agentcc/managed-credits/settings/` has the new field
   `low_balance_alert_enabled`, and its answer has `low_balance_default_usd`. A
   client that sends only the old fields works as before, but an empty level now

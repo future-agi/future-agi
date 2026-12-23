@@ -1,5 +1,6 @@
-"""J11-W2-003: a saved threshold delivers one email per committed crossing."""
+"""J11-W2-003: one low-balance email for each low period of an organization."""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -9,11 +10,13 @@ from django.test.utils import CaptureQueriesContext
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from ee.usage.services import balance_cache
+from ee.usage.services import auto_topup, balance_cache, low_balance_alerts
 from ee.usage.services import managed_credits as mc
 from ee.usage.tests.ledger_support import spend_record
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.temporal.common import registry
+from tfc.temporal.drop_in import get_activity_by_name
 
 save_settings = pytest.importorskip("agentcc.views.managed_credits").save_settings
 AUTO_RELOAD_CONSENT_VERSION = pytest.importorskip(
@@ -33,6 +36,10 @@ def isolated_delivery(monkeypatch, settings, mailoutbox):
     monkeypatch.setattr(
         balance_cache.balance_changed, "send_robust", lambda **kwargs: []
     )
+    # The registered handler, on the test's open transaction, without Temporal.
+    task = low_balance_alerts.send_low_balance_alert
+    deliver = get_activity_by_name(task.name)["func"]
+    monkeypatch.setattr(task, "apply_async", lambda *, args, **options: deliver(*args))
 
 
 def _fund_and_save(org, user, threshold=Decimal("5")):
@@ -367,7 +374,7 @@ def test_an_own_level_still_mails_while_automatic_topup_is_on(
 
 
 @pytest.mark.parametrize("outcome", ["failed", "requires_action"])
-def test_a_failed_automatic_topup_sends_exactly_one_default_mail(
+def test_the_first_debit_after_a_failed_automatic_topup_sends_one_default_mail(
     organization,
     mailoutbox,
     django_capture_on_commit_callbacks,
@@ -378,13 +385,58 @@ def test_a_failed_automatic_topup_sends_exactly_one_default_mail(
     _topup(organization, 50, "pi_w2_manual_fail")
     auto_topup_on()
     claim = _auto_cycle(organization, 0, capture)
-    assert mailoutbox == []
+    _spend(organization, "w2-in-flight", MICROS // 2, capture)
     with capture(execute=True):
         mc.finish_auto_topup(organization, seq=claim.seq, outcome=outcome)
-        assert mailoutbox == [], "no mail before transaction commit"
+    assert mailoutbox == []
+    _spend(organization, "w2-after-failure", MICROS // 4, capture)
     assert len(mailoutbox) == 1
-    assert "$4.00" in mailoutbox[0].body and "$10.00" in mailoutbox[0].body
-    _spend(organization, "w2-after-failure", MICROS, capture)
+    assert "$3.25" in mailoutbox[0].body and "$10.00" in mailoutbox[0].body
+    _spend(organization, "w2-still-low", MICROS, capture)
+    assert len(mailoutbox) == 1
+
+
+def test_an_automatic_topup_that_never_comes_sends_one_mail_at_half_its_level(
+    organization, mailoutbox, django_capture_on_commit_callbacks, auto_topup_on
+):
+    """Nothing claims or finishes a charge: only the balance can tell."""
+    capture = django_capture_on_commit_callbacks
+    _topup(organization, 50, "pi_w2_no_charge")
+    auto_topup_on()
+    _spend(organization, "w2-crossing", 42 * MICROS, capture)
+    _spend(organization, "w2-under-trigger", 5 * MICROS, capture)
+    assert mailoutbox == []  # $3.00 left, and the $5.00 trigger can still charge
+    _spend(organization, "w2-half", MICROS // 2, capture)
+    assert len(mailoutbox) == 1 and "$2.50" in mailoutbox[0].body
+    _spend(organization, "w2-below-half", MICROS, capture)
+    assert len(mailoutbox) == 1
+
+
+def test_a_debit_that_waits_for_the_automatic_topup_adds_no_query(
+    organization, user, mailoutbox, django_assert_num_queries, auto_topup_on
+):
+    _topup(organization, 50, "pi_w2_waiting_queries")
+    _save(organization, user, low_balance_threshold_usd=Decimal("1"))
+    with CaptureQueriesContext(connection) as own:
+        mc.settle_spend(spend_record(organization, "w2-wait-own", billed=MICROS))
+    _save(organization, user)
+    auto_topup_on()
+    mc.settle_spend(spend_record(organization, "w2-wait-cross", billed=41 * MICROS))
+    with django_assert_num_queries(len(own)):
+        mc.settle_spend(spend_record(organization, "w2-wait", billed=MICROS))
+
+
+def test_automatic_topup_switched_off_while_low_sends_one_mail_at_the_next_debit(
+    organization, user, mailoutbox, django_capture_on_commit_callbacks, auto_topup_on
+):
+    capture = django_capture_on_commit_callbacks
+    _topup(organization, 50, "pi_w2_switched_off")
+    auto_topup_on()
+    _spend(organization, "w2-crossing", 42 * MICROS, capture)
+    _save(organization, user)
+    assert mailoutbox == []
+    _spend(organization, "w2-next", MICROS, capture)
+    _spend(organization, "w2-next-again", MICROS, capture)
     assert len(mailoutbox) == 1
 
 
@@ -413,6 +465,7 @@ def test_a_failed_automatic_topup_stays_silent_when_no_default_is_due(
     claim = mc.claim_auto_topup(organization)
     with capture(execute=True):
         mc.finish_auto_topup(organization, seq=claim.seq, outcome="failed")
+    _spend(organization, "w2-silent-next", MICROS, capture)
     assert mailoutbox == []
 
 
@@ -423,7 +476,6 @@ def test_a_failed_automatic_topup_stays_silent_when_no_default_is_due(
 def test_a_saved_automatic_topup_that_never_charges_keeps_the_default_mail(
     organization,
     settings,
-    monkeypatch,
     mailoutbox,
     django_capture_on_commit_callbacks,
     auto_topup_on,
@@ -439,9 +491,12 @@ def test_a_saved_automatic_topup_that_never_charges_keeps_the_default_mail(
         )
         assert mc.claim_auto_topup(organization) is None
     elif case == "frozen":
-        monkeypatch.setattr(
-            "ee.usage.services.auto_topup.freeze_reason_for",
-            lambda *args, **kwargs: "dispute_open",
+        mc.hold_dispute(
+            organization,
+            dispute_id="dp_w2_never_charges",
+            payment_intent_id="pi_w2_never_charges",
+            amount_micros=MICROS,
+            mode=mc.StripeMode.TEST,
         )
     else:
         mc.ManagedCreditAccount.objects.filter(organization=organization).update(
@@ -462,7 +517,12 @@ def test_a_saved_automatic_topup_that_never_charges_keeps_the_default_mail(
     ids=["count", "amount"],
 )
 def test_a_used_up_daily_cap_brings_the_default_mail_back(
-    organization, mailoutbox, django_capture_on_commit_callbacks, auto_topup_on, caps
+    organization,
+    monkeypatch,
+    mailoutbox,
+    django_capture_on_commit_callbacks,
+    auto_topup_on,
+    caps,
 ):
     """Two $50 charges fit today: two silent cycles, then no top-up will come."""
     capture = django_capture_on_commit_callbacks
@@ -481,6 +541,239 @@ def test_a_used_up_daily_cap_brings_the_default_mail_back(
     assert mailoutbox == []
     assert _auto_cycle(organization, 2, capture) is None
     assert len(mailoutbox) == 1 and "$10.00" in mailoutbox[0].body
+    # The next day the caps are free again and the charge fails: same low period.
+    monkeypatch.setattr(auto_topup, "_today_start", lambda now: now)
+    claim = mc.claim_auto_topup(organization)
+    with capture(execute=True):
+        mc.finish_auto_topup(organization, seq=claim.seq, outcome="failed")
+    _spend(organization, "w2-next-day", MICROS, capture)
+    assert len(mailoutbox) == 1
+
+
+def _forget_low_balance(org):
+    """The account as the update leaves it: the new columns hold their defaults."""
+    mc.ManagedCreditAccount.objects.filter(organization=org).update(
+        last_credit_micros=None, low_balance_alerted=False
+    )
+
+
+@pytest.mark.parametrize("paid", [True, False], ids=["topup", "grant_only"])
+def test_the_first_debit_of_an_old_account_stores_its_last_credit(
+    organization,
+    user,
+    mailoutbox,
+    django_capture_on_commit_callbacks,
+    django_assert_num_queries,
+    paid,
+):
+    _grant(organization, 10, "w2-old-grant")
+    if paid:
+        _topup(organization, 100, "pi_w2_old")
+    _grant(organization, 5, "w2-goodwill")
+    last = (100 if paid else 5) * MICROS
+    _save(organization, user, low_balance_threshold_usd=Decimal("1"))
+    with CaptureQueriesContext(connection) as own:
+        mc.settle_spend(spend_record(organization, "w2-old-own", billed=MICROS))
+    _save(organization, user, low_balance_alert_enabled=True)
+    _forget_low_balance(organization)
+    # A read shows the level and stores nothing.
+    assert _default_micros(organization) == last // 5
+    assert mc.get_account(organization).last_credit_micros is None
+    mc.settle_spend(spend_record(organization, "w2-old-first", billed=MICROS))
+    assert mc.get_account(organization).last_credit_micros == last
+    with django_assert_num_queries(len(own)):
+        mc.settle_spend(spend_record(organization, "w2-old-second", billed=MICROS))
+
+
+def test_an_account_without_a_credit_entry_is_looked_up_once(
+    organization, user, mailoutbox, django_assert_num_queries
+):
+    mc.adjust(
+        organization, 9 * MICROS, idempotency_key="w2-adj", reason="test", actor=None
+    )
+    assert mc.get_account(organization).last_credit_micros == 0
+    assert _default_micros(organization) is None
+    _save(organization, user, low_balance_threshold_usd=Decimal("1"))
+    with CaptureQueriesContext(connection) as own:
+        mc.settle_spend(spend_record(organization, "w2-none-own", billed=MICROS))
+    _save(organization, user, low_balance_alert_enabled=True)
+    with django_assert_num_queries(len(own)):
+        mc.settle_spend(spend_record(organization, "w2-none", billed=MICROS))
+
+
+def test_only_an_entry_that_lowers_the_balance_sends_the_mail(
+    organization, user, mailoutbox, django_capture_on_commit_callbacks
+):
+    """An organization that is already below its level at the update."""
+    capture = django_capture_on_commit_callbacks
+    _topup(organization, 100, "pi_w2_below")
+    mc.settle_spend(spend_record(organization, "w2-before", billed=90 * MICROS))
+    _forget_low_balance(organization)
+    with capture(execute=True):
+        _grant(organization, 1, "w2-small-grant")
+        mc.debit_usage(
+            organization,
+            dimension="ai_credits",
+            product="test",
+            unit="credit",
+            quantity=Decimal(1),
+            amount_micros=MICROS,
+            period="2026-12",
+            seq=1,
+            funding_source="invoice",
+            occurred_at=datetime.now(UTC),
+            price_catalog_version="test",
+        )
+    assert mc.ledger_balance(organization).balance_micros == 11 * MICROS
+    assert mailoutbox == []
+    _spend(organization, "w2-first-paid-call", MICROS, capture)
+    _spend(organization, "w2-second-paid-call", MICROS, capture)
+    assert len(mailoutbox) == 1 and "$20.00" in mailoutbox[0].body
+
+
+def test_a_crossing_of_a_new_level_sends_although_the_old_one_has_sent(
+    organization, user, mailoutbox, django_capture_on_commit_callbacks
+):
+    capture = django_capture_on_commit_callbacks
+    _topup(organization, 250, "pi_w2_new_level")
+    _spend(organization, "w2-default-crossing", 205 * MICROS, capture)
+    assert len(mailoutbox) == 1 and "$50.00" in mailoutbox[0].body
+    _save(organization, user, low_balance_threshold_usd=Decimal("20"))
+    _spend(organization, "w2-own-crossing", 30 * MICROS, capture)
+    assert len(mailoutbox) == 2 and "$20.00" in mailoutbox[1].body
+
+
+def test_a_level_raised_above_the_balance_after_a_topup_sends_again(
+    organization, user, mailoutbox, django_capture_on_commit_callbacks
+):
+    """The balance crosses nothing here: the top-up alone ended the low period."""
+    capture = django_capture_on_commit_callbacks
+    _topup(organization, 100, "pi_w2_raise_first")
+    _spend(organization, "w2-raise-low", 85 * MICROS, capture)
+    _topup(organization, 100, "pi_w2_raise_second")
+    _save(organization, user, low_balance_threshold_usd=Decimal("150"))
+    _spend(organization, "w2-raise-next", MICROS, capture)
+    assert len(mailoutbox) == 2 and "$150.00" in mailoutbox[1].body
+
+
+def test_a_silent_crossing_forgets_the_mail_of_the_old_level(
+    organization, user, mailoutbox, django_capture_on_commit_callbacks, auto_topup_on
+):
+    capture = django_capture_on_commit_callbacks
+    _topup(organization, 250, "pi_w2_back_to_default")
+    _save(organization, user, low_balance_threshold_usd=Decimal("75"))
+    _spend(organization, "w2-own", 180 * MICROS, capture)
+    assert len(mailoutbox) == 1 and "$75.00" in mailoutbox[0].body
+    _save(organization, user)
+    auto_topup_on(threshold_micros=20 * MICROS)
+    _spend(organization, "w2-silent-crossing", 25 * MICROS, capture)
+    assert len(mailoutbox) == 1
+    _spend(organization, "w2-half-of-reload", 35 * MICROS, capture)
+    assert len(mailoutbox) == 2 and "$50.00" in mailoutbox[1].body
+
+
+@pytest.mark.parametrize("entry", ["adjustment", "reversal"])
+def test_a_crossing_without_a_paid_call_sends_the_mail(
+    organization, user, mailoutbox, django_capture_on_commit_callbacks, entry
+):
+    _topup(organization, 100, "pi_w2_other_debit")
+    with django_capture_on_commit_callbacks(execute=True):
+        if entry == "adjustment":
+            mc.adjust(
+                organization,
+                -85 * MICROS,
+                idempotency_key="w2-negative-adj",
+                reason="test",
+                actor=None,
+            )
+        else:
+            mc.reverse_topup(
+                organization,
+                refund_id="re_w2_other_debit",
+                payment_intent_id="pi_w2_other_debit",
+                amount_micros=85 * MICROS,
+                mode=mc.StripeMode.TEST,
+            )
+    assert len(mailoutbox) == 1 and "$15.00" in mailoutbox[0].body
+
+
+def test_an_own_level_of_zero_mails_below_zero(
+    organization, user, mailoutbox, django_capture_on_commit_callbacks
+):
+    capture = django_capture_on_commit_callbacks
+    _topup(organization, 100, "pi_w2_zero")
+    _save(organization, user, low_balance_threshold_usd=Decimal("0"))
+    _spend(organization, "w2-to-zero", 100 * MICROS, capture)
+    assert mailoutbox == []
+    _spend(organization, "w2-below-zero", MICROS, capture)
+    assert len(mailoutbox) == 1
+
+
+def test_the_mail_is_an_activity_with_retries_on_a_queue_the_worker_serves():
+    name = low_balance_alerts.send_low_balance_alert.name
+    assert low_balance_alerts.__name__ in registry.TEMPORAL_ACTIVITY_MODULES
+    assert name in {
+        definition.name
+        for activity in registry.get_activities_for_queue("default")
+        if (definition := getattr(activity, "__temporal_activity_definition", None))
+    }
+    metadata = get_activity_by_name(name)
+    assert (metadata["max_retries"], metadata["retry_delay"]) == (10, 60)
+
+
+def test_a_mail_server_that_fails_once_still_gives_exactly_one_mail(
+    organization, user, monkeypatch, mailoutbox, django_capture_on_commit_callbacks
+):
+    capture = django_capture_on_commit_callbacks
+    task = low_balance_alerts.send_low_balance_alert
+    attempt = get_activity_by_name(task.name)["func"]
+    started = []
+    monkeypatch.setattr(
+        task, "apply_async", lambda *, args, **options: started.append(args)
+    )
+    _topup(organization, 100, "pi_w2_retry")
+    _spend(organization, "w2-retry", 85 * MICROS, capture)
+    [args] = started
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            low_balance_alerts, "email_helper", _raise(ConnectionError("down"))
+        )
+        # Raising is what makes Temporal run the next attempt.
+        with pytest.raises(ConnectionError):
+            attempt(*args)
+    assert mailoutbox == []
+    attempt(*args)
+    assert len(mailoutbox) == 1
+    _spend(organization, "w2-retry-later", MICROS, capture)
+    assert len(started) == 1
+
+
+@pytest.mark.parametrize("mail_server_up", [True, False])
+def test_a_mail_that_cannot_be_queued_is_sent_directly(
+    organization,
+    user,
+    monkeypatch,
+    mailoutbox,
+    django_capture_on_commit_callbacks,
+    mail_server_up,
+):
+    task = low_balance_alerts.send_low_balance_alert
+    monkeypatch.setattr(task, "apply_async", _raise(ConnectionError("no Temporal")))
+    if not mail_server_up:
+        monkeypatch.setattr(
+            low_balance_alerts, "email_helper", _raise(ConnectionError("down"))
+        )
+    _topup(organization, 100, "pi_w2_unqueued")
+    # A mail that fails too must not fail the settled call.
+    _spend(organization, "w2-unqueued", 85 * MICROS, django_capture_on_commit_callbacks)
+    assert len(mailoutbox) == (1 if mail_server_up else 0)
+
+
+def _raise(error):
+    def fail(*args, **kwargs):
+        raise error
+
+    return fail
 
 
 def test_a_settled_spend_adds_no_query_for_the_default_level(

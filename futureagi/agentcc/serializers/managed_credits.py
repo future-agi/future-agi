@@ -394,8 +394,9 @@ LOW_BALANCE_THRESHOLD_HELP = (
 LOW_BALANCE_ENABLED_HELP = "False when an admin turned the low-balance email off."
 LOW_BALANCE_DEFAULT_HELP = (
     "The default alert level: 20% of the last top-up, or of the last credit grant "
-    "when the organization never topped up. Null before the first credit. It sends "
-    "no email while automatic top-up runs."
+    "when the organization never topped up. Null before the first credit. While "
+    "automatic top-up is on, its email is sent only if the top-up does not come "
+    "in time."
 )
 
 

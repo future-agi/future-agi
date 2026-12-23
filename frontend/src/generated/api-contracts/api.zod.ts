@@ -10761,7 +10761,7 @@ export const AgentccManagedCreditsListResponse = zod.object({
     low_balance_default_usd: zod
       .number()
       .describe(
-        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. It sends no email while automatic top-up runs.",
+        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
       ),
     auto_reload: zod.object({
       enabled: zod.boolean(),
@@ -11297,7 +11297,7 @@ export const AgentccManagedCreditsSettingsListResponse = zod.object({
     low_balance_default_usd: zod
       .number()
       .describe(
-        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. It sends no email while automatic top-up runs.",
+        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
       ),
     auto_reload: zod.object({
       enabled: zod.boolean(),
@@ -11376,7 +11376,7 @@ export const AgentccManagedCreditsSettingsUpdateResponse = zod.object({
     low_balance_default_usd: zod
       .number()
       .describe(
-        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. It sends no email while automatic top-up runs.",
+        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
       ),
     auto_reload: zod.object({
       enabled: zod.boolean(),

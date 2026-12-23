@@ -26,7 +26,7 @@ describe("lowBalanceStatus", () => {
     [
       "a running auto-reload",
       { auto_reload: { enabled: true } },
-      "No low-balance alert while auto-reload can add credit",
+      "Low-balance alert only if auto-reload does not come in time",
     ],
     [
       "a saved auto-reload that this release does not run",

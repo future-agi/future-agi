@@ -94,8 +94,12 @@ class ManagedCreditAccount(models.Model):
     low_balance_threshold_micros = models.BigIntegerField(null=True, blank=True)
     # db_default: pods still on the old code insert accounts without it.
     low_balance_alert_enabled = models.BooleanField(default=True, db_default=True)
-    # The last top-up, or the last grant of an org that never topped up. The
-    # ledger write keeps it, so a debit needs no query to know the default.
+    # The mail for the present low period is sent. A balance back at the level
+    # clears it.
+    low_balance_alerted = models.BooleanField(default=False, db_default=False)
+    # The last top-up, or the last grant of an org that never topped up; 0 when
+    # there is neither. The ledger write keeps it, so a debit needs no query to
+    # know the default. NULL: an older account, not looked up yet.
     last_credit_micros = models.BigIntegerField(null=True, blank=True)
     autoreload_enabled = models.BooleanField(default=False)
     autoreload_threshold_micros = models.BigIntegerField(null=True, blank=True)
@@ -169,9 +173,23 @@ class ManagedCreditAccount(models.Model):
     @property
     def low_balance_default_micros(self) -> int | None:
         """The default low-balance level; None before the first credit."""
-        if self.last_credit_micros is None:
-            return None
-        return self.last_credit_micros // LOW_BALANCE_DEFAULT_DIVISOR
+        credit = self.last_credit_micros
+        if credit is None:
+            credit = self.find_last_credit_micros()
+        return credit // LOW_BALANCE_DEFAULT_DIVISOR or None
+
+    def find_last_credit_micros(self) -> int:
+        """``last_credit_micros`` from the ledger entries, for a NULL value."""
+        amounts = (
+            ManagedCreditEntry.objects.filter(organization_id=self.organization_id)
+            .order_by("-created_at", "-id")
+            .values_list("amount_micros", flat=True)
+        )
+        return (
+            amounts.filter(kind=ManagedCreditEntry.Kind.TOPUP).first()
+            or amounts.filter(kind=ManagedCreditEntry.Kind.GRANT).first()
+            or 0
+        )
 
     def __str__(self):
         return (

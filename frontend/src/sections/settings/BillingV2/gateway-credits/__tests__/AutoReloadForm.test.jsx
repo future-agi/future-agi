@@ -506,7 +506,7 @@ describe("AutoReloadForm low-balance email", () => {
     });
   });
 
-  it("says that the default sends nothing while auto-reload can add credit", async () => {
+  it("says when the default sends an email while auto-reload is on", async () => {
     const user = userEvent.setup();
     render(
       <AutoReloadForm
@@ -514,7 +514,8 @@ describe("AutoReloadForm low-balance email", () => {
         canBuy
       />,
     );
-    const paused = /Sends no email while auto-reload can add credit\./;
+    const paused =
+      /With auto-reload on, this email is sent only if the reload doesn't come in time\./;
     expect(screen.getByText(paused)).toBeInTheDocument();
     await user.click(autoReload());
     expect(screen.queryByText(paused)).toBeNull();

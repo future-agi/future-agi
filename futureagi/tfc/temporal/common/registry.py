@@ -117,6 +117,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.services.ask_engine",
     # voice tasks
     "ee.voice.tasks.call_log_tasks",
+    # Low credit balance emails
+    "ee.usage.services.low_balance_alerts",
     # integration tasks
     "integrations.temporal.activities",
     "integrations.services.langfuse_service",

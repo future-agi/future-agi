@@ -20,7 +20,7 @@ const isSet = (value: Usd) =>
 export const DEFAULT_LEVEL_TEXT =
   "20% of your last top-up, or of your last credit grant if you never topped up. The level changes with your next top-up.";
 export const DEFAULT_PAUSED_TEXT =
-  "Sends no email while auto-reload can add credit.";
+  "With auto-reload on, this email is sent only if the reload doesn't come in time.";
 export const LEVEL_REQUIRED_ERROR =
   "Enter your own alert level, or choose another option.";
 
@@ -47,7 +47,7 @@ export function lowBalanceStatus(summary: LowBalanceSummary): string {
     summary.auto_reload?.enabled === true &&
     !summary.auto_reload.disabled_reason
   ) {
-    return "No low-balance alert while auto-reload can add credit";
+    return "Low-balance alert only if auto-reload does not come in time";
   }
   return isSet(summary.low_balance_default_usd)
     ? `Low-balance alert below ${formatAmount(summary.low_balance_default_usd)} (default)`
