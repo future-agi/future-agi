@@ -922,6 +922,10 @@ Why `/readyz` stays 200 while the budgets are held: the hold is not a reason to 
 
 To recover, fix the cause, then run the seed at once instead of waiting for the next retry: `curl -X POST -H "Authorization: Bearer $AGENTCC_ADMIN_TOKEN" http://<gateway>/-/admin/budgets/reseed` on each replica that reports the hold (202 `reseed_started`; 200 `not_held` when nothing is held). The hold lifts only when the summary has been read; a re-seed that fails again keeps it and logs why. The gateway reads the summary in pages (`page_size`, then `cursor` while the answer's `result.next_cursor` is not empty), so an install whose summary is over 10 MiB needs a control plane that pages it. A control plane that does not page and rejects `page_size` (400, as after a control-plane rollback) gets the unpaged request instead: the gateway logs one WARN `spend summary: control plane does not page (400 to page_size); using the unpaged summary until restart` and asks unpaged until it restarts. Any other refusal (401/403, 5xx, a timeout, a 400 to a later page) is not retried unpaged.
 
+#### Size limit of the organizations' settings
+
+One load of the organizations' settings may read `control_plane.org_sync_max_bytes` (`AGENTCC_ORG_SYNC_MAX_BYTES`; 500 MiB by default, also at 0 or less), all organizations together. Above it the gateway logs the ERROR `the org configs are too large to load` and keeps the settings it has; one that has just started answers 503 on `/readyz` with `waiting for the first org config load from the control plane`. A WARN line comes first, at 100 MiB. A load needs several times its size in memory, so raise the gateway's memory with the limit.
+
 ### 📡 Observability
 
 Prometheus scraping is self-hosted only: enable `prometheus.enabled` and send the admin token to `/-/metrics` (or the configured `prometheus.path`). The hosted gateway exposes no Prometheus scrape endpoint. Duration is measured in milliseconds, and cost counters in microdollars.

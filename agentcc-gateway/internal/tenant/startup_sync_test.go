@@ -363,6 +363,93 @@ func TestSyncOnStartup_WarningNamesWhatIsMissing(t *testing.T) {
 	}
 }
 
+// tickClock ticks the periodic sync only when the test says so.
+type tickClock struct{ ticks, done chan time.Time }
+
+func (c tickClock) NewTicker(time.Duration) (<-chan time.Time, func()) { return c.ticks, func() {} }
+func (c tickClock) After(time.Duration) <-chan time.Time               { return nil }
+func (c tickClock) IterationDone()                                     { c.done <- time.Time{} }
+func (c tickClock) tick()                                              { c.ticks <- time.Time{}; <-c.done }
+
+func useTickClock(t *testing.T) tickClock {
+	t.Helper()
+	c := tickClock{ticks: make(chan time.Time), done: make(chan time.Time)}
+	saved := periodicClock
+	periodicClock = c
+	t.Cleanup(func() { periodicClock = saved })
+	return c
+}
+
+// Both syncs see each other's org config load: a periodic tick during the
+// startup sync's load starts no second one, and the startup sync does not load
+// again what the periodic sync loaded.
+func TestRunControlPlaneSync_LoadsTheOrgConfigsOnce(t *testing.T) {
+	const succeeded = "control plane startup sync succeeded"
+	run := func(t *testing.T, cp *fakeControlPlane) *Store {
+		t.Helper()
+		store, ctx := NewStore(), t.Context()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			RunControlPlaneSync(ctx, true, time.Hour, cp.URL, "token", store, auth.NewKeyStore(config.AuthConfig{}))
+		}()
+		t.Cleanup(func() { <-done })
+		return store
+	}
+	requireRequests := func(t *testing.T, cp *fakeControlPlane, want int32) {
+		t.Helper()
+		time.Sleep(200 * time.Millisecond) // time for a load that waited for the first one
+		if n := cp.orgRequests.Load(); n != want {
+			t.Errorf("the org configs were asked for %d times, want %d", n, want)
+		}
+	}
+
+	t.Run("ticks during the startup load", func(t *testing.T) {
+		logs, clock := recordLogs(t), useTickClock(t)
+		shortenStartupSync(t, time.Hour, time.Hour, time.Hour, time.Hour)
+		cp := newFakeControlPlane(t, func() bool { return false })
+		release := make(chan struct{})
+		inner := cp.Config.Handler
+		cp.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/agentcc/org-configs/bulk/" {
+				cp.orgsHanging.Add(1)
+				<-release
+			}
+			inner.ServeHTTP(w, r)
+		})
+		run(t, cp)
+		waitFor(t, "the startup load", func() bool { return cp.orgsHanging.Load() == 1 })
+		clock.tick()
+		clock.tick()
+		close(release)
+		waitFor(t, "the startup sync", func() bool { return logs.count(slog.LevelInfo, succeeded) == 1 })
+		requireRequests(t, cp, 1)
+		clock.tick() // the next tick syncs as usual
+		waitFor(t, "the periodic load", func() bool { return cp.orgRequests.Load() == 2 })
+	})
+
+	t.Run("the periodic sync loads first", func(t *testing.T) {
+		recordLogs(t)
+		clock := useTickClock(t)
+		cp := newFakeControlPlane(t, func() bool { return false })
+		ctx, cancel := context.WithCancel(t.Context())
+		store, keys, loaded := NewStore(), auth.NewKeyStore(config.AuthConfig{}), &syncLoaded{}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runPeriodicSync(ctx, time.Hour, cp.URL, "token", store, keys, loaded)
+		}()
+		defer func() { cancel(); <-done }()
+		clock.tick() // its load runs or has ended: the startup sync waits for it
+		if !syncOnStartup(ctx, cp.URL, "token", store, keys, loaded) || !store.OrgConfigsLoaded() {
+			t.Fatal("the startup sync did not complete")
+		}
+		if n := cp.orgRequests.Load(); n != 1 {
+			t.Errorf("the org configs were asked for %d times, want once", n)
+		}
+	})
+}
+
 // Replicas started together must not retry the control plane in lockstep.
 func TestStartupSyncBackoffIsJittered(t *testing.T) {
 	const wait = 10 * time.Second
