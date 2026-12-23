@@ -1011,8 +1011,9 @@ func TestSplitDropsTextThatOnlyLooksLikeJSON(t *testing.T) {
 
 // Text that looks like JSON and does not read as an object or a list is kept
 // as sent when its files_read sits under no container: the key is the
-// sender's own. The same text under a key path that leads into the containers
-// is dropped.
+// sender's own. An ordinary key stays in the string map, and input.value goes
+// to the overflow as any input does. The same text under a key path that leads
+// into the containers is dropped.
 func TestSplitKeepsUnreadTextWithAFilesReadKeyOfItsOwn(t *testing.T) {
 	for name, text := range map[string]string{
 		"a Python repr":            `{'files_read': ['a.py'], 'query': 'x'}`,
@@ -1025,13 +1026,17 @@ func TestSplitKeepsUnreadTextWithAFilesReadKeyOfItsOwn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			attrsString, overflow := splitAttrs(func(m pcommon.Map) {
+				m.PutStr("custom.note", text)
 				m.PutStr("input.value", text)
 				m.PutEmptySlice("custom.items").AppendEmpty().SetStr(text)
 				m.PutStr("x.fi.skill", text)
 				m.PutEmptyMap("x.fi").PutStr("skill", text)
 			})
-			assertScaleJSON(t, attrsString, map[string]string{"input.value": text})
-			assertScaleJSON(t, overflow, map[string]any{"custom.items": []any{text}})
+			assertScaleJSON(t, attrsString, map[string]string{"custom.note": text})
+			assertScaleJSON(t, overflow, map[string]any{
+				"custom.items": []any{text},
+				"input.value":  text,
+			})
 		})
 	}
 }
