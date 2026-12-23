@@ -659,6 +659,32 @@ class TestOME1595MeteringV2AdmissionAndZeroAllowance:
         assert published["ai_credits"] == 0.0
         assert published["eval_judge_runs"] == -1.0
 
+    def test_publish_quotas_for_org_sends_no_limit_for_included_usage(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = self._build_billing_config(
+            {"free_ai_credits": {"free": 0}, "free_eval_judge_runs": {"free": 0}}
+        )
+        _install_fake_cloud_module(
+            monkeypatch,
+            "ee.cloud.billing.pricing_v2",
+            {"V2_INFORMATIONAL_DIMENSIONS": frozenset({"eval_judge_runs"})},
+        )
+        published: dict[str, float] = {}
+
+        with (
+            patch.object(metering.BillingConfig, "get", return_value=cfg),
+            patch.object(metering, "get_cached_plan", return_value="free"),
+            patch.object(
+                metering,
+                "publish_quota",
+                side_effect=lambda _org, dim, lim: published.__setitem__(dim, lim),
+            ),
+        ):
+            metering.publish_quotas_for_org("org-free")
+
+        assert published == {"ai_credits": 0.0, "eval_judge_runs": -1.0}
+
     def test_check_quota_lua_enforces_zero_cap_and_allows_negative_unlimited(
         self,
     ) -> None:
