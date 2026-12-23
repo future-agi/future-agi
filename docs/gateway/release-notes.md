@@ -1040,10 +1040,15 @@ many times the hold and take the balance below zero.
   million tokens, 39 calls could run together before and 18 can now.
 - A call with a document, audio or video gets at most 16,384 tokens, because the
   gateway does not know the size of that part.
+- A model whose maximum the gateway does not know gets 4,096 tokens, unless the
+  caller sets `max_tokens`. This can happen on a self-hosted gateway with a
+  `vercel` or `openai_compatible` source. The gateway logs the name of such a
+  model once.
+- A free model gets no limit from the gateway, as before.
 - An organization's `default_max_tokens_estimate` was only the size of the
   hold. It is now also the limit that is sent.
-- The header `x-agentcc-max-tokens-clamped` names the limit when one of these
-  three rules made it lower. An answer that ends at the gateway's limit is not
+- The header `x-agentcc-max-tokens-clamped` names the limit when the balance or
+  one of these rules made it lower. An answer that ends at the gateway's limit is not
   stored in the response cache.
 - A run budget or a cost cap sets its own limit of 4,096 tokens on such a call.
   That limit stays.

@@ -95,20 +95,24 @@ func clearOutputLimit(rc *models.RequestContext) {
 // largest first, or nil when the gateway sends none and the hold is as large
 // as managed.reserve_default_output_tokens makes it: the caller set a limit;
 // the request is not a chat; managed.default_max_output_tokens is 0; the
-// ledger owes a call with no answer its whole hold (an owned request); or the
-// prompt leaves no room for the smallest one. The last entry is 0, a hold
+// ledger owes a call with no answer its whole hold (an owned request); the
+// model is listed as free; or the prompt leaves no room for the smallest one. The last entry is 0, a hold
 // without a limit, when only the smallest one is too small for the caller's
 // thinking budget.
 //
 // Every limit is at most the model's maximum, the lowest maximum of the
 // endpoints the call is pinned to, and what the prompt leaves of the context.
+// A model without a known maximum gets only the smallest one: a provider refuses
+// a limit above its maximum.
+//
 // An org's default_max_tokens_estimate is the only limit when it is set. full
 // is the limit without that estimate, the balance and an unsized part; a lower
 // one is named in the response header.
 func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model string) (limits []int, full int) {
 	req, b := rc.Request, &rc.Billing
 	if req == nil || req.MaxTokens != nil || req.MaxCompletionTokens != nil || p.settings.DefaultMaxOutputTokens <= 0 ||
-		b.OwnedRequired || b.OwnedRequest || (b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) {
+		b.OwnedRequired || b.OwnedRequest || (b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) ||
+		p.listedFree(rc, providerID, model) {
 		return nil, 0
 	}
 	most := math.MaxInt
@@ -132,6 +136,13 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	want := []int{p.settings.DefaultMaxOutputTokens, middleOutputTokens, p.settings.ReserveDefaultOutputTokens}
 	if n := p.orgEstimate(rc); n > 0 {
 		want = []int{n}
+	}
+	if most == math.MaxInt {
+		want = []int{min(want[len(want)-1], p.settings.ReserveDefaultOutputTokens)}
+		if _, logged := p.unknownMax.LoadOrStore(providerID+"/"+model, true); !logged {
+			slog.Warn("managed credits: a model has no known maximum output; calls without a limit get the smallest one",
+				"provider", providerID, "model", model, "output_limit", want[0])
+		}
 	}
 	least := min(want[len(want)-1], most)
 	thinking := thinkingBudget(req)
@@ -171,6 +182,19 @@ func hasUnsizedPart(req *models.ChatCompletionRequest) bool {
 		}
 	}
 	return false
+}
+
+// listedFree reports whether the card the hold is taken at is the catalogue's
+// for a free model. A card that only lacks a token price is not.
+func (p *Plugin) listedFree(rc *models.RequestContext, providerID, model string) bool {
+	if card := rc.Billing.ReservePrice; card != nil {
+		return card.ExplicitFree
+	}
+	if p.prices == nil {
+		return false
+	}
+	card, ok := p.prices(providerID, model, rc.Billing.EndpointID)
+	return ok && card.ExplicitFree
 }
 
 // orgEstimate is the org's default_max_tokens_estimate, 0 when unset.

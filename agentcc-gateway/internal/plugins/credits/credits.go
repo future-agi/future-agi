@@ -51,6 +51,8 @@ type Plugin struct {
 	// contextLength is a model's context in tokens, for a request with no
 	// endpoint set; nil or 0 is unknown.
 	contextLength func(providerID, model string) int
+	// unknownMax is the models whose missing maximum output was logged.
+	unknownMax sync.Map
 }
 
 // New creates a new credits plugin.

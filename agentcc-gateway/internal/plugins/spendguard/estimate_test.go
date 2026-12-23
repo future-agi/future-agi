@@ -179,6 +179,7 @@ func TestSpendGuardDoesNotCountTheLargerDefaultLimit(t *testing.T) {
 		credits.SetOrgLedger(ledger, true)
 		credits.SetSettings(s)
 		credits.SetPrices(prices)
+		credits.SetMaxOutput(func(string, string) int { return 128_000 })
 		rc := managedRC("org-e", "key_a", "hold", 380)
 		defer rc.Release()
 		rc.Request.MaxTokens = nil

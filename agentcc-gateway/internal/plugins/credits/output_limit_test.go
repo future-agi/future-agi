@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -12,10 +13,12 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// chatWithoutLimit is managedRequest with no max_tokens.
+// chatWithoutLimit is managedRequest with no max_tokens, for a model with a
+// known maximum above every default.
 func chatWithoutLimit(id string) *models.RequestContext {
 	rc := managedRequest(id, 0)
 	rc.Request.MaxTokens = nil
+	rc.Billing.EndpointMaxOutput = 128_000
 	return rc
 }
 
@@ -26,7 +29,27 @@ func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
 		setup func(p *Plugin, rc *models.RequestContext)
 		want  []int
 	}{
-		{"nothing known", func(*Plugin, *models.RequestContext) {}, []int{65_536, 16_384, 4_096}},
+		{"a large maximum", func(*Plugin, *models.RequestContext) {}, []int{65_536, 16_384, 4_096}},
+		{"no known maximum", func(_ *Plugin, rc *models.RequestContext) { rc.Billing.EndpointMaxOutput = 0 }, []int{4_096}},
+		{"no known maximum and a smaller org estimate", func(p *Plugin, rc *models.RequestContext) {
+			rc.Billing.EndpointMaxOutput = 0
+			p.SetOrgMaxTokens(func(string) int { return 2_000 })
+		}, []int{2_000}},
+		{"no known maximum and a larger org estimate", func(p *Plugin, rc *models.RequestContext) {
+			rc.Billing.EndpointMaxOutput = 0
+			p.SetOrgMaxTokens(func(string) int { return 100_000 })
+		}, []int{4_096}},
+		{"listed as free", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Billing.ReservePrice = &models.PriceCard{ExplicitFree: true}
+		}, nil},
+		{"listed as free, found by lookup", func(p *Plugin, _ *models.RequestContext) {
+			p.SetPrices(func(string, string, string) (models.PriceCard, bool) {
+				return models.PriceCard{ExplicitFree: true}, true
+			})
+		}, nil},
+		{"no token price, but not free", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Billing.ReservePrice = &models.PriceCard{CacheRead: 1e-6}
+		}, []int{65_536, 16_384, 4_096}},
 		{"the model's maximum", func(p *Plugin, _ *models.RequestContext) {
 			p.SetMaxOutput(func(string, string) int { return 32_000 })
 		}, []int{32_000, 16_384, 4_096}},
@@ -173,5 +196,28 @@ func TestUnansweredAttemptSettlesBelowItsHoldOnBothLedgers(t *testing.T) {
 				t.Fatalf("account %+v, %v; want nothing held and %d spent", acct, err, charge)
 			}
 		})
+	}
+}
+
+// A model without a known maximum is named in the log once per process.
+func TestModelWithoutAKnownMaximumIsLoggedOnce(t *testing.T) {
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+	g := newManagedGateway(t, 100_000_000)
+	for i := range 3 {
+		rc := chatWithoutLimit(fmt.Sprintf("req-%d", i))
+		rc.Billing.EndpointMaxOutput = 0
+		if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
+			t.Fatal(res.Error)
+		}
+		if rc.Billing.OutputLimit != 4_096 {
+			t.Errorf("limit %d, want 4096", rc.Billing.OutputLimit)
+		}
+		rc.Release()
+	}
+	if n := strings.Count(logs.String(), "no known maximum output"); n != 1 || !strings.Contains(logs.String(), `"model":"anthropic/claude-sonnet-5.5"`) {
+		t.Errorf("%d log lines, want 1 with the model: %s", n, &logs)
 	}
 }

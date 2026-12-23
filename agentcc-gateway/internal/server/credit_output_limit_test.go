@@ -591,3 +591,35 @@ func TestSpendGuardAdmitsADearCallHeldAboveItsCap(t *testing.T) {
 		t.Fatalf("the same limit from the caller: HTTP %d, want the guard's 429: %s", w.Code, w.Body)
 	}
 }
+
+// Two models get no larger default. A free one gets no limit at all: a limit
+// protects no credits there. A priced one whose maximum nobody publishes gets
+// the smallest limit, because a host with a lower maximum refuses a larger one.
+func TestFreeModelAndModelWithoutAMaximum(t *testing.T) {
+	bundled, _, err := catalog.BundledOpenRouter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := *bundled[limitModel]
+	unknown.ID, unknown.MaxOutputTokens, unknown.Endpoints = "acme/new", 0, nil
+	for _, tc := range []struct {
+		name    string
+		model   *catalog.Model
+		sent    int
+		clamped string
+	}{
+		{"free router", bundled["openrouter/free"], 0, ""},
+		{"no published maximum", &unknown, 4_096, "4096"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newLimitGateway(t, managedOptIn())
+			g.grant(t, "org-m", plentyMicros)
+			installBillabilityModels(map[string]*catalog.Model{tc.model.ID: tc.model})(t, g)
+			w := g.chat(t, limitBody(tc.model.ID, "", false), nil)
+			if w.Code != http.StatusOK || w.Header().Get(clampedHeader) != tc.clamped {
+				t.Fatalf("HTTP %d, clamped %q, want %q: %s", w.Code, w.Header().Get(clampedHeader), tc.clamped, w.Body)
+			}
+			wantLimits(t, g.managed, tc.sent)
+		})
+	}
+}
