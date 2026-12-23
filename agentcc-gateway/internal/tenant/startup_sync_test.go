@@ -404,24 +404,28 @@ func TestRunControlPlaneSync_LoadsTheOrgConfigsOnce(t *testing.T) {
 		}
 	}
 
+	holdOrgLoads := func(cp *fakeControlPlane) (release func()) {
+		held, inner := make(chan struct{}), cp.Config.Handler
+		cp.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/agentcc/org-configs/bulk/" {
+				cp.orgsHanging.Add(1)
+				<-held
+			}
+			inner.ServeHTTP(w, r)
+		})
+		return sync.OnceFunc(func() { close(held) })
+	}
+
 	t.Run("ticks during the startup load", func(t *testing.T) {
 		logs, clock := recordLogs(t), useTickClock(t)
 		shortenStartupSync(t, time.Hour, time.Hour, time.Hour, time.Hour)
 		cp := newFakeControlPlane(t, func() bool { return false })
-		release := make(chan struct{})
-		inner := cp.Config.Handler
-		cp.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/agentcc/org-configs/bulk/" {
-				cp.orgsHanging.Add(1)
-				<-release
-			}
-			inner.ServeHTTP(w, r)
-		})
+		release := holdOrgLoads(cp)
 		run(t, cp)
 		waitFor(t, "the startup load", func() bool { return cp.orgsHanging.Load() == 1 })
 		clock.tick()
 		clock.tick()
-		close(release)
+		release()
 		waitFor(t, "the startup sync", func() bool { return logs.count(slog.LevelInfo, succeeded) == 1 })
 		requireRequests(t, cp, 1)
 		clock.tick() // the next tick syncs as usual
@@ -432,6 +436,7 @@ func TestRunControlPlaneSync_LoadsTheOrgConfigsOnce(t *testing.T) {
 		recordLogs(t)
 		clock := useTickClock(t)
 		cp := newFakeControlPlane(t, func() bool { return false })
+		release := holdOrgLoads(cp)
 		ctx, cancel := context.WithCancel(t.Context())
 		store, keys, loaded := NewStore(), auth.NewKeyStore(config.AuthConfig{}), &syncLoaded{}
 		done := make(chan struct{})
@@ -439,8 +444,12 @@ func TestRunControlPlaneSync_LoadsTheOrgConfigsOnce(t *testing.T) {
 			defer close(done)
 			runPeriodicSync(ctx, time.Hour, cp.URL, "token", store, keys, loaded)
 		}()
-		defer func() { cancel(); <-done }()
-		clock.tick() // its load runs or has ended: the startup sync waits for it
+		defer func() { release(); cancel(); <-done }()
+		clock.tick()
+		waitFor(t, "the periodic load", func() bool { return cp.orgsHanging.Load() == 1 })
+		// The periodic load ends while the startup sync waits for it. Should the
+		// startup sync begin only after that, it must not load either.
+		time.AfterFunc(100*time.Millisecond, release)
 		if !syncOnStartup(ctx, cp.URL, "token", store, keys, loaded) || !store.OrgConfigsLoaded() {
 			t.Fatal("the startup sync did not complete")
 		}
