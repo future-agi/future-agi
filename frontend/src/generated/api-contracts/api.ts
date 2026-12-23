@@ -21194,9 +21194,29 @@ export type agentccGatewaysTestMcpToolResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysTestMcpToolResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccGatewaysTestMcpToolResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccGatewaysTestMcpToolResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccGatewaysTestMcpToolResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
 export type agentccGatewaysTestMcpToolResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
 };
 
 export type agentccGatewaysTestMcpToolResponseSuccess =
@@ -21205,6 +21225,10 @@ export type agentccGatewaysTestMcpToolResponseSuccess =
   };
 export type agentccGatewaysTestMcpToolResponseError = (
   | agentccGatewaysTestMcpToolResponse400
+  | agentccGatewaysTestMcpToolResponse403
+  | agentccGatewaysTestMcpToolResponse404
+  | agentccGatewaysTestMcpToolResponse409
+  | agentccGatewaysTestMcpToolResponse503
   | agentccGatewaysTestMcpToolResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -21219,7 +21243,10 @@ export const getAgentccGatewaysTestMcpToolUrl = (id: string) => {
 };
 
 /**
- * Org-saved servers have no runtime connection for tool testing yet.
+ * A run is a real call. A 4xx or 503 answer with a ``code`` means that
+the tool did not run; a 200 means that it ran, or may have (see the
+result's ``code``).
+ * @summary Run one of the organization's MCP tools, once.
  */
 export const agentccGatewaysTestMcpTool = async (
   id: string,

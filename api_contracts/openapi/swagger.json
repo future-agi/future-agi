@@ -15594,7 +15594,8 @@
         "/agentcc/gateways/{id}/test-mcp-tool/": {
             "post": {
                 "operationId": "agentcc_gateways_test_mcp_tool",
-                "description": "Org-saved servers have no runtime connection for tool testing yet.",
+                "summary": "Run one of the organization's MCP tools, once.",
+                "description": "A run is a real call. A 4xx or 503 answer with a ``code`` means that\nthe tool did not run; a 200 means that it ran, or may have (see the\nresult's ``code``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -15613,6 +15614,30 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -190128,6 +190153,15 @@
                 "error": {
                     "title": "Error",
                     "type": "string"
+                },
+                "code": {
+                    "title": "Code",
+                    "description": "Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld).",
+                    "type": "string",
+                    "enum": [
+                        "mcp_run_unconfirmed",
+                        "mcp_result_withheld"
+                    ]
                 },
                 "server": {
                     "title": "Server",

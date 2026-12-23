@@ -9541,7 +9541,10 @@ export const AgentccGatewaysTestAlertChannelResponse = zod.object({
 });
 
 /**
- * Org-saved servers have no runtime connection for tool testing yet.
+ * A run is a real call. A 4xx or 503 answer with a ``code`` means that
+the tool did not run; a 200 means that it ran, or may have (see the
+result's ``code``).
+ * @summary Run one of the organization's MCP tools, once.
  */
 export const AgentccGatewaysTestMcpToolParams = zod.object({
   id: zod.string(),
@@ -9574,6 +9577,12 @@ export const AgentccGatewaysTestMcpToolResponse = zod.object({
     guardrail_pre: zod.enum(["pass", "blocked", "skipped"]).optional(),
     guardrail_post: zod.enum(["pass", "blocked", "skipped"]).optional(),
     error: zod.string().optional(),
+    code: zod
+      .enum(["mcp_run_unconfirmed", "mcp_result_withheld"])
+      .optional()
+      .describe(
+        "Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld).",
+      ),
     server: zod.string().optional(),
   }),
 });

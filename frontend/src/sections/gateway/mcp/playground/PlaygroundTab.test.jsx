@@ -43,8 +43,10 @@ vi.mock("../hooks/useMCPConfig", () => ({
     useTools(...args);
     return query;
   },
-  useTestMCPTool: () => ({ mutate: testMutate, isPending: false }),
+  useTestMCPTool: () => ({ mutate: testMutate, isPending: open.run }),
 }));
+// Whether a run waits for its answer.
+const { open } = vi.hoisted(() => ({ open: { run: false } }));
 
 // Running a tool is Owner or Admin only (useGatewayAdmin); these cases act
 // as an Admin unless they set another level.
@@ -58,6 +60,7 @@ vi.mock("src/contexts/OrganizationContext", () => ({
 
 // A block body: a function returned from beforeEach runs as its teardown.
 beforeEach(() => {
+  open.run = false;
   testMutate.mockReset();
   refetch.mockReset();
   useTools.mockClear();
@@ -246,7 +249,12 @@ describe("PlaygroundTab", () => {
           callbacks.onSuccess({
             content: [{ type: "text", text: "Original answer" }],
           });
-        else callbacks.onError(new Error("Original failure"));
+        else
+          callbacks.onError({
+            message: "Original failure",
+            code: "mcp_run_refused",
+            statusCode: 409,
+          });
       });
       expect(screen.getByRole("combobox", { name: "Tool" })).toHaveValue(
         "support-tools__search_docs",
@@ -266,6 +274,20 @@ describe("PlaygroundTab", () => {
       expect(testMutate).toHaveBeenCalledOnce();
     },
   );
+
+  it("sends no second run while one waits for its answer", () => {
+    testMutate.mockImplementation(() => {
+      open.run = true;
+    });
+    renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
+      route: "/?tool=crm-tools__find_account",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    const busy = screen.getByRole("button", { name: /^Run/ });
+    expect(busy).toBeDisabled();
+    fireEvent.click(busy);
+    expect(testMutate).toHaveBeenCalledOnce();
+  });
 
   it("ignores a callback superseded by another explicit run", () => {
     renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
@@ -339,15 +361,9 @@ describe("PlaygroundTab", () => {
   it("shows a failed request's error object as its text", () => {
     testMutate.mockImplementation((_vars, { onError }) =>
       onError({
-        message: "Request failed with status code 404",
-        response: {
-          data: {
-            result: {
-              message: "That tool is not on this organization's servers.",
-              code: "mcp_tool_not_found",
-            },
-          },
-        },
+        message: "That tool is not on this organization's servers.",
+        code: "mcp_tool_not_found",
+        statusCode: 404,
       }),
     );
     renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
@@ -358,6 +374,35 @@ describe("PlaygroundTab", () => {
       "That tool is not on this organization's servers.",
     );
     expect(document.body.textContent).not.toContain("[object Object]");
+  });
+
+  it.each([
+    [
+      "a lost connection",
+      ({ onError }) =>
+        onError({ message: "Network Error", transportCode: "ERR_NETWORK" }),
+    ],
+    [
+      "an outcome the API could not confirm",
+      ({ onSuccess }) =>
+        onSuccess({
+          is_error: true,
+          code: "mcp_run_unconfirmed",
+          error: "The tool may still have run. Check before you try again.",
+        }),
+    ],
+  ])("says that the tool may still have run after %s", (_, answer) => {
+    testMutate.mockImplementation((_vars, callbacks) => answer(callbacks));
+    renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
+      route: "/?tool=crm-tools__find_account",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(screen.getByText("Run not confirmed")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The tool may still have run. Check before you try again.",
+    );
+    expect(screen.queryByText("Error")).toBeNull();
+    expect(document.body.textContent).not.toContain("Network Error");
   });
 
   it("does not promise arguments from a schema the tools API does not send", () => {

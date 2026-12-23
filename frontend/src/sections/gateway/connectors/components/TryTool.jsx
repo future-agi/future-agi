@@ -25,6 +25,7 @@ import { useMCPTools, useTestMCPTool } from "../../mcp/hooks/useMCPConfig";
 import { useMCPReleaseFeatures } from "../../mcp/hooks/useMCPReleaseFeatures";
 import { isMcpTabHidden } from "../../shell/page-status";
 import { toolSchema } from "../../mcp/playground/toolFacts";
+import { didNotRun, RUN_UNCONFIRMED } from "../../mcp/playground/toolRun";
 import {
   carriedRunLinkState,
   carryRun,
@@ -248,7 +249,18 @@ const runnerLink = {
 const approvalReason =
   "An agent's call needs approval. You can't run this tool in this test.";
 
-function runOutcome({ args, response, error, label, appName }) {
+const RUN_CHIPS = {
+  ran: { tone: "healthy", label: "Ran" },
+  failed: { tone: "error", label: "Ran and returned an error" },
+  withheld: { tone: "warning", label: "Ran, no result" },
+  refused: { tone: "error", label: "Did not run" },
+  notRun: { tone: "error", label: "Did not run" },
+  unknown: { tone: "warning", label: "Run not confirmed" },
+};
+
+// "refused" holds for every run of this tool; after "notRun" another run may
+// work, for example with other arguments or when the gateway is back.
+function runOutcome({ args, response, error, label }) {
   const answer = toolAnswer(response);
   if (answer) {
     const duration = Number.isFinite(response.duration_ms)
@@ -266,6 +278,13 @@ function runOutcome({ args, response, error, label, appName }) {
       },
     };
   }
+  // The tool's own error: no code of the gateway's beside it.
+  if (response?.is_error === true && !response.code) {
+    const failure = toolAnswer({ ...response, is_error: false });
+    if (failure) return { args, kind: "failed", answer: failure };
+  }
+  if (response?.code === "mcp_result_withheld")
+    return { args, kind: "withheld", reason: response.error };
   const refusal = error?.response?.data ?? error ?? response?.error;
   const code = refusal?.code ?? refusal?.error?.code;
   let reason;
@@ -274,13 +293,12 @@ function runOutcome({ args, response, error, label, appName }) {
   else if (code === "mcp_approval_required") reason = approvalReason;
   else if (code === "mcp_tool_not_found")
     reason = `The gateway no longer lists ${label}. Choose another tool.`;
-  return reason
-    ? { args, kind: "refused", reason }
-    : {
-        args,
-        kind: "unknown",
-        reason: `The gateway didn't confirm whether ${label} finished. Check ${appName} before running it again.`,
-      };
+  else if (code === "mcp_access_denied" || code === "mcp_tool_ambiguous")
+    reason = refusal.message;
+  if (reason) return { args, kind: "refused", reason };
+  return didNotRun(refusal)
+    ? { args, kind: "notRun", reason: refusal.message }
+    : { args, kind: "unknown", reason: RUN_UNCONFIRMED.error };
 }
 
 function CopyAnswer({ raw }) {
@@ -333,20 +351,8 @@ function RunResult({ run, toolLabel, active }) {
       </Typography>
       <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
         <GatewayStatusChip
-          tone={
-            kind === "ran"
-              ? "healthy"
-              : kind === "refused"
-                ? "error"
-                : "warning"
-          }
-          label={
-            kind === "ran"
-              ? "Ran"
-              : kind === "refused"
-                ? "Did not run"
-                : "Run not confirmed"
-          }
+          tone={RUN_CHIPS[kind].tone}
+          label={RUN_CHIPS[kind].label}
         />
         {duration != null && (
           <Typography typography="s3" color="text.secondary">
@@ -354,11 +360,7 @@ function RunResult({ run, toolLabel, active }) {
           </Typography>
         )}
       </Box>
-      {reason && (
-        <Alert severity={kind === "refused" ? "error" : "warning"}>
-          {reason}
-        </Alert>
-      )}
+      {reason && <Alert severity={RUN_CHIPS[kind].tone}>{reason}</Alert>}
       {answer && (
         <>
           {answer.raw === "[]" ? (
@@ -610,7 +612,7 @@ function TryToolPanel({
       setPendingTool(null);
       setRuns((current) => ({
         ...current,
-        [name]: runOutcome({ args, label, appName: app.name, ...outcome }),
+        [name]: runOutcome({ args, label, ...outcome }),
       }));
     };
     test.mutate(
@@ -898,7 +900,7 @@ function TryToolPanel({
               >
                 {pending
                   ? "Running…"
-                  : run?.kind === "ran"
+                  : ["ran", "failed", "withheld"].includes(run?.kind)
                     ? "Run again"
                     : "Run"}
               </Button>

@@ -316,6 +316,20 @@ describe("Try a tool in an app's drawer", () => {
         },
       },
     ],
+    [
+      "an outcome the API could not confirm",
+      {
+        response: {
+          is_error: true,
+          code: "mcp_run_unconfirmed",
+          error: "The tool may still have run. Check before you try again.",
+        },
+      },
+    ],
+    [
+      "a proxy's timeout",
+      { error: { statusCode: 504, message: "transport detail" } },
+    ],
     ["no answer", {}],
     ["empty object", { response: {} }],
     ["missing content", { response: { is_error: false } }],
@@ -380,7 +394,7 @@ describe("Try a tool in an app's drawer", () => {
       const result = await screen.findByRole("status", { name: "Result" });
       expect(result).toHaveTextContent("Run not confirmed");
       expect(result).toHaveTextContent(
-        "The gateway didn't confirm whether echo finished. Check E2E Echo before running it again.",
+        "The tool may still have run. Check before you try again.",
       );
       expect(result).not.toHaveTextContent(
         /returned nothing|reported a problem|not trusted|vendor detail|transport detail|nothing changed/,
@@ -846,6 +860,116 @@ describe("Try a tool's safety", () => {
     expect(screen.getByRole("combobox", { name: /Tool/ })).toHaveFocus();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(testMutate).not.toHaveBeenCalled();
+  });
+
+  // The API's refusals, as its client hands them over: an error with a code.
+  it.each([
+    [
+      "mcp_access_default_deny",
+      403,
+      "The organization's access rules don't allow this test to run.",
+    ],
+    ["mcp_access_denied", 403, "An access rule refused this tool."],
+    [
+      "mcp_approval_required",
+      403,
+      "An agent's call needs approval. You can't run this tool in this test.",
+    ],
+    [
+      "mcp_tool_not_found",
+      404,
+      "The gateway no longer lists get_weather. Choose another tool.",
+    ],
+    ["mcp_tool_ambiguous", 409, "Two tools have this name."],
+  ])(
+    "words the refusal %s and withholds Run",
+    async (code, statusCode, text) => {
+      const message = {
+        mcp_access_denied: "An access rule refused this tool.",
+        mcp_tool_ambiguous: "Two tools have this name.",
+      }[code];
+      testMutate.mockImplementation((_, { onError }) =>
+        onError({ code, statusCode, message: message ?? "internal detail" }),
+      );
+      showFixture();
+      await open();
+      await pick("get_weather");
+      await userEvent.click(screen.getByRole("button", { name: "Run" }));
+      const result = await screen.findByRole("status", { name: "Result" });
+      expect(result).toHaveTextContent("Did not run");
+      expect(result).toHaveTextContent(text);
+      expect(result).not.toHaveTextContent("internal detail");
+      expect(screen.queryByRole("button", { name: /^Run/ })).toBeNull();
+    },
+  );
+
+  it("offers Run again after a call that did not run but may later", async () => {
+    testMutate.mockImplementation((_, { onError }) =>
+      onError({
+        code: "gateway_unreachable",
+        statusCode: 503,
+        message: "The gateway is away, so the tool did not run.",
+      }),
+    );
+    showFixture();
+    await open();
+    await pick("get_weather");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    const result = await screen.findByRole("status", { name: "Result" });
+    expect(result).toHaveTextContent("Did not run");
+    expect(result).toHaveTextContent(
+      "The gateway is away, so the tool did not run.",
+    );
+    expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+  });
+
+  it("shows a tool's own error as its answer, not as a refusal", async () => {
+    testMutate.mockImplementation((_, { onSuccess }) =>
+      onSuccess({
+        is_error: true,
+        content: [{ type: "text", text: "No such city" }],
+      }),
+    );
+    showFixture();
+    await open();
+    await pick("get_weather");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    const result = await screen.findByRole("status", { name: "Result" });
+    expect(result).toHaveTextContent("Ran and returned an error");
+    expect(result).toHaveTextContent("No such city");
+    expect(result).not.toHaveTextContent(/Did not run|not confirmed/);
+    expect(screen.getByRole("button", { name: "Run again" })).toBeEnabled();
+  });
+
+  it("says that a tool ran when its result is withheld", async () => {
+    testMutate.mockImplementation((_, { onSuccess }) =>
+      onSuccess({
+        is_error: true,
+        code: "mcp_result_withheld",
+        error: "The tool ran, but the gateway withheld its result.",
+      }),
+    );
+    showFixture();
+    await open();
+    await pick("get_weather");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    const result = await screen.findByRole("status", { name: "Result" });
+    expect(result).toHaveTextContent("Ran, no result");
+    expect(result).toHaveTextContent(
+      "The tool ran, but the gateway withheld its result.",
+    );
+  });
+
+  it("sends one request for two clicks that land before a render", async () => {
+    showFixture();
+    await open();
+    await pick("get_weather");
+    const run = screen.getByRole("button", { name: "Run" });
+    act(() => {
+      run.click();
+      run.click();
+    });
+    expect(testMutate).toHaveBeenCalledTimes(1);
   });
 
   it("does not offer a repeat Run after a newly typed approval refusal", async () => {

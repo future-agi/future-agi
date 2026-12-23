@@ -64,6 +64,7 @@ import { GATEWAY_MONO } from "../../utils/fonts";
 import RuntimeNotice from "../runtimeNotice";
 import { MCP_PREVIOUS_RESULT } from "../runtimeStrings";
 import { startingArguments, toolFacts, toolSchema } from "./toolFacts";
+import { didNotRun, RUN_UNCONFIRMED } from "./toolRun";
 import { forgetCarriedRun, hasCarriedRun, readCarriedRun } from "./carriedRun";
 import {
   connectorHref,
@@ -570,14 +571,14 @@ const PlaygroundRunner = ({
     testMutation.mutate(request, {
       onSuccess: complete,
       onError: (err) =>
-        complete({
-          error:
-            err?.response?.data?.result ||
-            err?.response?.data?.message ||
-            err?.message ||
-            "Request failed",
-          is_error: true,
-        }),
+        complete(
+          didNotRun(err)
+            ? {
+                error: { message: err.message, code: err.code },
+                is_error: true,
+              }
+            : RUN_UNCONFIRMED,
+        ),
     });
   };
 
@@ -839,10 +840,16 @@ const PlaygroundRunner = ({
           {result && (
             <>
               <Box>
-                <GatewayStatusChip
-                  tone={result.is_error || result.error ? "error" : "healthy"}
-                  label={result.is_error || result.error ? "Error" : "Success"}
-                />
+                {result.code === RUN_UNCONFIRMED.code ? (
+                  <GatewayStatusChip tone="warning" label="Run not confirmed" />
+                ) : (
+                  <GatewayStatusChip
+                    tone={result.is_error || result.error ? "error" : "healthy"}
+                    label={
+                      result.is_error || result.error ? "Error" : "Success"
+                    }
+                  />
+                )}
               </Box>
               <KeyValueList
                 rows={[
