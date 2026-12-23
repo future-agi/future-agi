@@ -4,11 +4,13 @@
 // count follows the event stream). This store holds the last report, in
 // memory only, and the product switcher shows it in both navs. It is honest
 // about its limits: the count moves only while the Console page is open,
-// because only the frame reports it. While the Console is connected, its last
-// report is the current count: it reports changes only, so a request that
-// waits for an hour is one report. Back on a Future AGI page the switcher
-// shows the last report from this tab, and drops it STALE_AFTER_MS after the
-// Console was left rather than show a number nobody is keeping current.
+// because only the frame reports it. A connected Console reports changes only,
+// so a request that waits for an hour is one report, and its last report stands
+// until the next one. (A Console that cannot read its count reports nothing, and
+// an older one reads none while its tab is hidden.) Back on a Future AGI page
+// the switcher shows the last report from this tab, and drops it STALE_AFTER_MS
+// after the Console was left rather than show a number nobody is keeping
+// current. The count ends with the session (utils/auth/clearStores.js).
 import { useSyncExternalStore } from "react";
 
 export const STALE_AFTER_MS = 10 * 60 * 1000;
@@ -57,11 +59,16 @@ export function reportConsoleInbox(inbox, now = Date.now()) {
   if (previous !== inbox) notify();
 }
 
-export function resetConsoleInboxForTests() {
+/** The session ended: no number until a Console reports one again. */
+export function forgetConsoleInbox() {
   clearStaleTimer();
-  keepers.clear();
   current = null;
   notify();
+}
+
+export function resetConsoleInboxForTests() {
+  keepers.clear();
+  forgetConsoleInbox();
 }
 
 const subscribe = (listener) => {
