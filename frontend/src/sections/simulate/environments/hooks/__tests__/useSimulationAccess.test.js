@@ -4,9 +4,16 @@ import { ROLES } from "src/utils/rolePermissionMapping";
 
 vi.unmock("src/sections/simulate/environments/hooks/useSimulationAccess");
 
-const auth = vi.hoisted(() => ({ role: null, workspaceRole: null }));
+const auth = vi.hoisted(() => ({
+  role: null,
+  workspaceRole: null,
+  organizationRole: null,
+}));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: auth.role }),
+}));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ currentOrganizationRole: auth.organizationRole }),
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceRole: auth.workspaceRole }),
@@ -14,9 +21,8 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
 
 const { default: useSimulationAccess } = await import("../useSimulationAccess");
 
-const accessFor = (role, workspaceRole = null) => {
-  auth.role = role;
-  auth.workspaceRole = workspaceRole;
+const accessFor = (role, workspaceRole = null, organizationRole = null) => {
+  Object.assign(auth, { role, workspaceRole, organizationRole });
   return renderHook(() => useSimulationAccess()).result.current;
 };
 
@@ -69,6 +75,36 @@ describe("useSimulationAccess", () => {
       accessFor(ROLES.WORKSPACE_VIEWER, ROLES.WORKSPACE_ADMIN),
     ).toMatchObject({ canEdit: true, canRun: true, canUnlockVersion: true });
   });
+
+  it.each([ROLES.OWNER, ROLES.ADMIN])(
+    "lets the organization's %s do everything in a workspace that lists them as a viewer",
+    (organizationRole) => {
+      expect(
+        accessFor(
+          ROLES.WORKSPACE_VIEWER,
+          ROLES.WORKSPACE_VIEWER,
+          organizationRole,
+        ),
+      ).toEqual({
+        canCreate: true,
+        canEdit: true,
+        canRun: true,
+        canUnlockVersion: true,
+      });
+    },
+  );
+
+  it.each([ROLES.MEMBER, ROLES.VIEWER])(
+    "goes by the workspace role for the organization's %s",
+    (organizationRole) => {
+      expect(
+        accessFor(organizationRole, ROLES.WORKSPACE_VIEWER, organizationRole),
+      ).toMatchObject({ canEdit: false, canRun: false });
+      expect(
+        accessFor(organizationRole, ROLES.WORKSPACE_ADMIN, organizationRole),
+      ).toMatchObject({ canEdit: true, canUnlockVersion: true });
+    },
+  );
 
   it("gives an unknown role nothing", () => {
     expect(accessFor(undefined)).toEqual({
