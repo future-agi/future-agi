@@ -1,4 +1,5 @@
 import {
+  omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
   openOmegaStream as sharedOpenOmegaStream,
   requireList,
@@ -6,7 +7,13 @@ import {
 
 import { toBase64 } from "../lib/bundle";
 import { autoInjectedOtlpVars, normalizeTracing } from "../lib/scalingTracing";
+import {
+  createDeploymentSettingsApi,
+  deploymentSettingsRoutes,
+} from "./deploymentSettingsApi";
 import { newIdempotencyKey } from "./idempotency";
+
+export { deploymentSettingsRoutes };
 
 /**
  * Client for EE's customer project deployments
@@ -145,13 +152,17 @@ function serializeObserve(observe, tracing) {
  *   (no `tracing` root key) so revision 1 starts with the setting shown in Review.
  *   When tracing is enabled it also sets the `FI_*` OTLP env vars the relay leaves
  *   to the deployment (omitting `FI_PROJECT_NAME`, which the relay injects).
+ * - `keepEnv` names variables of an existing deployment that keep their value;
+ *   sent only to an engine that offers it (lib/redeploy.js), as is `size`.
  */
 export function createBody({
   name,
   bundle,
   env = {},
+  keepEnv,
   secretRefs = [],
   studio,
+  size,
   scale,
   scaling,
   observe,
@@ -181,10 +192,12 @@ export function createBody({
       data: toBase64(bundle.archive),
     },
     env: mergedEnv,
+    ...(keepEnv ? { keepEnv: [...keepEnv].sort() } : {}),
     secretRefs: [...secretRefs].sort(),
     serve: { studio: studio !== false },
     ...(normalizedObserve ? { observe: normalizedObserve } : {}),
     ...(normalizedScale ? { scale: normalizedScale } : {}),
+    ...(size ? { size } : {}),
   };
 }
 
@@ -204,9 +217,12 @@ const reasonBody = (reason) => {
  */
 export function createDeploymentsApi({
   omegaJson = sharedOmegaJson,
+  omegaFetch = sharedOmegaFetch,
   openOmegaStream = sharedOpenOmegaStream,
 } = {}) {
+  const settingsApi = createDeploymentSettingsApi({ omegaJson, omegaFetch });
   return {
+    ...settingsApi,
     /** -> [summary] (newest first as EE lists them) */
     list: () =>
       omegaJson(deploymentRoutes.list()).then((body) =>

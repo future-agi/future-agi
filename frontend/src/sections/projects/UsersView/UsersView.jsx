@@ -28,6 +28,11 @@ const USERS_TAB_TYPE = "users";
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
 import FilterChips from "../LLMTracing/FilterChips";
 import CustomColumnDialog from "../LLMTracing/CustomColumnDialog";
+import {
+  filterSupportedUsersAttributes,
+  filterSupportedUsersCustomColumns,
+  isUnsupportedUsersAttributeKey,
+} from "./userAttributeFilter";
 import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
 import { isCreatedAtFilter } from "../LLMTracing/GraphSection/graphFilterUtils";
 import {
@@ -156,7 +161,7 @@ const UsersView = ({
       (columns || [])
         .filter((column) => column?.groupBy === "Custom Columns")
         .map((column) => column.id)
-        .filter(Boolean),
+        .filter((key) => Boolean(key) && !isUnsupportedUsersAttributeKey(key)),
     [columns],
   );
   const { attributes, inventoryControlProps } = useCursorAttributeInventory({
@@ -168,6 +173,10 @@ const UsersView = ({
     preservedKeys: preservedCustomAttributeKeys,
     enabled: openCustomColumnDialog && Boolean(observeId || currentWorkspaceId),
   });
+  const selectableAttributes = useMemo(
+    () => filterSupportedUsersAttributes(attributes),
+    [attributes],
+  );
 
   // --- Observe header refresh wiring (TH-4023) ---
   // Expose a refresh callback to the shared ObserveHeader so the refresh
@@ -381,11 +390,11 @@ const UsersView = ({
       if (saved.visibleColumns && typeof saved.visibleColumns === "object") {
         updateColumnVisibility(saved.visibleColumns);
       }
-      if (
-        Array.isArray(saved.customColumns) &&
-        saved.customColumns.length > 0
-      ) {
-        addCustomColumns(saved.customColumns);
+      const supportedSavedCustomColumns = filterSupportedUsersCustomColumns(
+        saved.customColumns,
+      );
+      if (supportedSavedCustomColumns.length > 0) {
+        addCustomColumns(supportedSavedCustomColumns);
       }
     } catch {
       /* ignore corrupted localStorage */
@@ -483,11 +492,10 @@ const UsersView = ({
             ) {
               updateColumnVisibility(saved.visibleColumns);
             }
-            if (
-              Array.isArray(saved.customColumns) &&
-              saved.customColumns.length > 0
-            ) {
-              addCustomColumns(saved.customColumns);
+            const supportedSavedCustomColumns =
+              filterSupportedUsersCustomColumns(saved.customColumns);
+            if (supportedSavedCustomColumns.length > 0) {
+              addCustomColumns(supportedSavedCustomColumns);
             }
           }
         } catch {
@@ -511,9 +519,9 @@ const UsersView = ({
       if (existingCustomIds.length > 0) {
         removeCustomColumns(existingCustomIds);
       }
-      const savedCustomCols = Array.isArray(display.customColumns)
-        ? display.customColumns
-        : [];
+      const savedCustomCols = filterSupportedUsersCustomColumns(
+        display.customColumns,
+      );
       if (savedCustomCols.length > 0) {
         addCustomColumns(savedCustomCols);
       }
@@ -1023,7 +1031,7 @@ const UsersView = ({
       <CustomColumnDialog
         open={openCustomColumnDialog}
         onClose={() => setOpenCustomColumnDialog(false)}
-        attributes={attributes}
+        attributes={selectableAttributes}
         existingColumns={columns}
         onAddColumns={addCustomColumns}
         onRemoveColumns={removeCustomColumns}
