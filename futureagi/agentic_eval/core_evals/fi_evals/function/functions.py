@@ -50,6 +50,31 @@ from tfc.utils.api_call_policy import (
 from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked, safe_fetch
 
 
+def tool_call_loop_repetition(
+    output,
+    window_size=100,
+    min_repeats=3,
+    max_cycle_length=4,
+    near_duplicate_threshold=0.92,
+    also_compare_results=True,
+    **kwargs,
+):
+    """Score completed tool calls without changing their execution."""
+    from agentic_eval.metrics.tool_call_loop_repetition import (
+        evaluate_tool_call_loop_repetition,
+    )
+
+    result = evaluate_tool_call_loop_repetition(
+        output,
+        window_size=window_size,
+        min_repeats=min_repeats,
+        max_cycle_length=max_cycle_length,
+        near_duplicate_threshold=near_duplicate_threshold,
+        also_compare_results=also_compare_results,
+    )
+    return {"result": result["score"], "reason": result["reason"]}
+
+
 def _standardize_url(url):
     """
     Generate a standardized URL by adding 'http://' if it's missing.
@@ -5390,6 +5415,7 @@ operations = {
     "ReadabilityScore": calculate_readability_score,
     "SentenceCount": sentence_count,
     "ToolCallAccuracy": tool_call_accuracy,
+    "ToolCallLoopRepetition": tool_call_loop_repetition,
     "Ssim": calculate_ssim,
     "Psnr": calculate_psnr,
     "ImageProperties": image_properties,

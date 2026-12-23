@@ -110,6 +110,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 				p.recordKeyOutcome(result, rc, pol, c, outcomes[i], monitor)
 			}
 		}
+		if stage == StagePost {
+			sanitizePostDiagnostics(rc, result)
+		}
 		if monitor {
 			if len(result.Triggered) > 0 {
 				rc.Flags.GuardrailMonitored = true

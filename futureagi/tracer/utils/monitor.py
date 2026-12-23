@@ -8,8 +8,10 @@ if TYPE_CHECKING:
     )
 
 import structlog
+from clickhouse_driver.errors import ErrorCodes
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import DurationField, ExpressionWrapper, F, Q
 from django.db.models.functions import Now
 from django.utils import timezone
@@ -34,6 +36,11 @@ from tracer.models.monitor import (
     UserAlertMonitorLog,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
+from tracer.services.clickhouse.read_budget import (
+    clickhouse_error_code,
+    clickhouse_read_error_cause,
+    is_read_budget_error,
+)
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryHydrationUnavailable,
 )
@@ -41,10 +48,18 @@ from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
-# Pruned monitor queries scale with the window, not table size; 30s covers the
-# historical window crossing the hot/cold TTL boundary.
-MONITOR_QUERY_TIMEOUT_MS = 30_000
-MONITOR_CH_SETTINGS = {"max_threads": 4, "max_bytes_in_set": 500_000_000}
+# How long ClickHouse may spend on one statement of a check: the statement's
+# ``max_execution_time``, sent as ``server_execution_cap_ms`` because application
+# reads carry no other server deadline. It is shorter than the 60 s between two
+# ``check_alerts`` runs.
+MONITOR_QUERY_TIMEOUT_MS = 50_000
+# Memory for one monitor statement. The application read policy lowers it to its
+# own ceiling when that is smaller, and turns the other per-statement caps off.
+MONITOR_CH_SETTINGS = {"max_threads": 4, "max_memory_usage": 8 * 1024**3}
+
+# A check stopped at its time limit waits for the monitor's next check when that
+# is at most this far away, and is retried within the task otherwise.
+_NEXT_CHECK_SOON_MINUTES = 60
 
 # The eval template stores the EvalOutputType value ("score"/"Pass/Fail"/
 # "choices"); the CH builder branches on these normalized keys.
@@ -362,6 +377,109 @@ def _send_webhook_notification(
         logger.error("monitor_webhook_failed", monitor_id=str(monitor.id))
 
 
+def _send_pagerduty_notification(
+    monitor: UserAlertMonitor,
+    message: str,
+    alert_type: str,
+) -> None:
+    """Sends a PagerDuty Events API v2 trigger notification for an alert."""
+    routing_key = monitor.pagerduty_routing_key
+    if not routing_key:
+        return
+
+    severity = {"critical": "critical", "warning": "warning"}.get(
+        str(alert_type), "info"
+    )
+    payload = {
+        "routing_key": routing_key,
+        "event_action": "trigger",
+        "dedup_key": f"futureagi-observe:{monitor.id}:{alert_type}",
+        "payload": {
+            "summary": message[:1024],
+            "severity": severity,
+            "source": "futureagi-observe",
+            "custom_details": {
+                "monitor_id": str(monitor.id),
+                "monitor_name": monitor.name,
+                "metric": monitor.metric or monitor.metric_type,
+            },
+        },
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "FutureAGI-Alerts/1.0",
+    }
+
+    try:
+        with (
+            suppress_http_instrumentation(),
+            http_client_span_url_scope(redact_path=True),
+        ):
+            post_webhook(
+                "https://events.pagerduty.com/v2/enqueue",
+                json=payload,
+                headers=headers,
+                timeout=10,
+            )
+        logger.info("monitor_pagerduty_sent", monitor_id=str(monitor.id))
+    except Exception:  # noqa: BLE001 - best-effort delivery; never log routing key or payload
+        logger.error("monitor_pagerduty_failed", monitor_id=str(monitor.id))
+
+
+def _send_dynatrace_notification(
+    monitor: UserAlertMonitor,
+    message: str,
+    alert_type: str,
+    current_value: float | None = None,
+    threshold_value: float | None = None,
+) -> None:
+    """Sends a Dynatrace Events API v2 notification for an alert."""
+    environment_url = (monitor.dynatrace_environment_url or "").strip().rstrip("/")
+    api_token = monitor.dynatrace_api_token
+    if not environment_url or not api_token:
+        return
+
+    properties = {
+        "dt.event.description": message[:4000],
+        "futureagi.monitor_id": str(monitor.id),
+        "futureagi.monitor_name": str(monitor.name),
+        "futureagi.metric": str(monitor.metric or monitor.metric_type),
+        "futureagi.alert_type": str(alert_type),
+    }
+    if current_value is not None:
+        properties["futureagi.current_value"] = str(current_value)
+    if threshold_value is not None:
+        properties["futureagi.threshold_value"] = str(threshold_value)
+
+    payload = {
+        "eventType": (
+            "ERROR_EVENT" if str(alert_type) == "critical" else "CUSTOM_ALERT"
+        ),
+        "title": f"[{str(alert_type).upper()}] {monitor.name}"[:1000],
+        "properties": properties,
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Api-Token {api_token}",
+        "User-Agent": "FutureAGI-Alerts/1.0",
+    }
+
+    try:
+        with (
+            suppress_http_instrumentation(),
+            http_client_span_url_scope(redact_path=True),
+        ):
+            post_webhook(
+                f"{environment_url}/api/v2/events/ingest",
+                json=payload,
+                headers=headers,
+                timeout=10,
+            )
+        logger.info("monitor_dynatrace_sent", monitor_id=str(monitor.id))
+    except Exception:  # noqa: BLE001 - best-effort delivery; never log URL, token, or payload
+        logger.error("monitor_dynatrace_failed", monitor_id=str(monitor.id))
+
+
 def _handle_alert_trigger(
     monitor: UserAlertMonitor,
     message: str,
@@ -372,13 +490,41 @@ def _handle_alert_trigger(
     threshold_value: float | None = None,
 ) -> None:
     """Handles the actions when an alert is triggered."""
-    UserAlertMonitorLog.objects.create(
-        alert=monitor,
-        type=alert_type,
-        message=message,
-        time_window_start=time_window_start,
-        time_window_end=now,
-    )
+    # Re-check mute status and window uniqueness under a row lock so a
+    # concurrent mute or duplicate tick cannot fire twice for the same window.
+    with transaction.atomic():
+        if (
+            UserAlertMonitor.objects.select_for_update(of=("self",))
+            .filter(pk=monitor.pk, is_mute=False)
+            .values_list("pk", flat=True)
+            .first()
+            is None
+        ):
+            logger.info(
+                "monitor_alert_suppressed_muted",
+                monitor_id=str(monitor.id),
+            )
+            return
+        if (
+            now is not None
+            and UserAlertMonitorLog.all_objects.filter(
+                alert=monitor,
+                time_window_start=time_window_start,
+                time_window_end=now,
+            ).exists()
+        ):
+            logger.info(
+                "monitor_alert_window_already_fired",
+                monitor_id=str(monitor.id),
+            )
+            return
+        UserAlertMonitorLog.objects.create(
+            alert=monitor,
+            type=alert_type,
+            message=message,
+            time_window_start=time_window_start,
+            time_window_end=now,
+        )
     logger.info(
         "monitor_alert_fired",
         monitor_id=str(monitor.id),
@@ -388,6 +534,10 @@ def _handle_alert_trigger(
     _send_alert_email(monitor, message, alert_type)
     _send_slack_notification(monitor, message, alert_type)
     _send_webhook_notification(
+        monitor, message, alert_type, current_value, threshold_value
+    )
+    _send_pagerduty_notification(monitor, message, alert_type)
+    _send_dynatrace_notification(
         monitor, message, alert_type, current_value, threshold_value
     )
 
@@ -437,7 +587,15 @@ def _record_skipped_check(monitor: UserAlertMonitor, code: str) -> None:
 def check_alerts() -> None:
     """
     Periodically checks all active monitors for alert conditions.
+
+    A monitor has one check at a time: its task id is fixed, so a start is
+    refused while an earlier check is queued, running or being retried. The
+    refused monitor stays due, and the next run starts its check.
     """
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    from tfc.temporal.drop_in.runner import is_workflow_already_started
+
     now = timezone.now()
     logger.info(f"Starting alert check job at {now}")
 
@@ -452,15 +610,29 @@ def check_alerts() -> None:
         )
     )
 
-    monitor_ids = list(monitors_to_check.values_list("id", flat=True))
-    UserAlertMonitor.objects.filter(id__in=monitor_ids).update(last_checked_at=now)
+    previous_checks = dict(monitors_to_check.values_list("id", "last_checked_at"))
+    UserAlertMonitor.objects.filter(id__in=list(previous_checks)).update(
+        last_checked_at=now
+    )
 
-    for monitor_id in monitor_ids:
-        # Isolate dispatch failures so one bad delay() doesn't drop the rest of
+    for monitor_id, previous_check in previous_checks.items():
+        # Isolate dispatch failures so one bad start doesn't drop the rest of
         # the batch (they're already stamped and won't re-dispatch this cycle).
         try:
-            process_monitor_task.delay(monitor_id, now.isoformat())
+            process_monitor_task.apply_async(
+                args=(monitor_id, now.isoformat()),
+                task_id=f"process_monitor_task-{monitor_id}",
+                id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+            )
         except Exception as e:
+            if is_workflow_already_started(e):
+                UserAlertMonitor.objects.filter(
+                    id=monitor_id, last_checked_at=now
+                ).update(last_checked_at=previous_check)
+                logger.warning(
+                    "monitor_check_still_running", monitor_id=str(monitor_id)
+                )
+                continue
             logger.error(
                 "monitor_dispatch_failed", monitor_id=str(monitor_id), error=str(e)
             )
@@ -470,7 +642,9 @@ def check_alerts() -> None:
 
 @temporal_activity(
     max_retries=3,
-    time_limit=3600,
+    # At most two statements and the notifications. The monitor's next check
+    # cannot start before this one closes, so a hung attempt is given up here.
+    time_limit=600,
     queue="tasks_l",
 )
 def process_monitor_task(monitor_id: str, now_iso: str) -> None:
@@ -519,6 +693,28 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
         _record_skipped_check(monitor, e.code)
         return
     except Exception as e:
+        if is_read_budget_error(e):
+            # ClickHouse gave no value, so nothing is compared: no alert fires
+            # and the alert log stays as it is (an open entry would show the
+            # monitor as triggered). A statement stopped at its time limit is
+            # likely to need as long again; other refusals, such as memory
+            # pressure, can pass within the task's retries.
+            error_code = clickhouse_error_code(clickhouse_read_error_cause(e))
+            retry = (
+                error_code != ErrorCodes.TIMEOUT_EXCEEDED
+                or monitor.alert_frequency > _NEXT_CHECK_SOON_MINUTES
+            )
+            logger.warning(
+                "monitor_check_not_evaluated",
+                monitor_id=str(monitor.id),
+                metric_type=monitor.metric_type,
+                error_type=type(e).__name__,
+                error_code=error_code,
+                retry=retry,
+            )
+            if retry:
+                raise
+            return
         logger.error(
             "monitor_check_failed",
             monitor_id=str(monitor.id),
@@ -628,6 +824,7 @@ def _get_metric_value(
         query,
         params,
         timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
+        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
         settings=MONITOR_CH_SETTINGS,
     )
     if hasattr(builder, "validate_result"):
@@ -657,6 +854,7 @@ def _get_historical_stats(
         query,
         params,
         timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
+        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
         settings=MONITOR_CH_SETTINGS,
     )
     if result.data:

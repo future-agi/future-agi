@@ -4,8 +4,11 @@ from rest_framework import serializers
 
 from agentcc.models import AgentccAPIKey
 from agentcc.services.key_metadata import (
+    PLATFORM_ALLOWED_IPS,
     RESERVED_KEY_METADATA_MESSAGE,
+    key_allowed_ips,
     reserved_key_metadata_names,
+    validate_allowed_ips,
 )
 from agentcc.validators import validate_safe_agentcc_name
 from tfc.utils.api_serializers import StrictInputSerializer
@@ -20,15 +23,29 @@ def _validate_key_metadata(value):
     return value
 
 
+def _validate_allowed_ips(value):
+    try:
+        return validate_allowed_ips(value)
+    except ValueError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
+
+
 class AgentccAPIKeySerializer(serializers.ModelSerializer):
     # Whether the secret the last rotation replaced still authenticates. The
     # previous secret's hash is never returned.
     previous_secret_active = serializers.SerializerMethodField()
+    allowed_ips = serializers.SerializerMethodField()
 
     def get_previous_secret_active(self, instance):
         return instance.status == AgentccAPIKey.ACTIVE and (
             instance.previous_secret_active()
         )
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.ListField(child=serializers.CharField())
+    )
+    def get_allowed_ips(self, instance):
+        return key_allowed_ips(instance.metadata)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -38,6 +55,13 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
             and instance.expires_at <= timezone.now()
         ):
             data["status"] = "expired"
+        if (
+            isinstance(data.get("metadata"), dict)
+            and PLATFORM_ALLOWED_IPS in data["metadata"]
+        ):
+            meta = dict(data["metadata"])
+            meta.pop(PLATFORM_ALLOWED_IPS, None)
+            data["metadata"] = meta
         return data
 
     class Meta:
@@ -53,6 +77,7 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
             "status",
             "allowed_models",
             "allowed_providers",
+            "allowed_ips",
             "metadata",
             "metadata_enforcement",
             "last_used_at",
@@ -94,6 +119,7 @@ class AgentccAPIKeyListItemSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=AgentccAPIKey.STATUS_CHOICES)
     allowed_models = serializers.ListField(child=serializers.CharField())
     allowed_providers = serializers.ListField(child=serializers.CharField())
+    allowed_ips = serializers.ListField(child=serializers.CharField())
     metadata = serializers.JSONField()
     metadata_enforcement = serializers.ChoiceField(
         choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES
@@ -126,6 +152,7 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
     allowed_providers = serializers.ListField(
         child=serializers.CharField(), required=False
     )
+    allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
     metadata = serializers.DictField(required=False)
     metadata_enforcement = serializers.ChoiceField(
         choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES, required=False
@@ -142,13 +169,19 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
     def validate_metadata(self, value):
         return _validate_key_metadata(value)
 
+    def validate_allowed_ips(self, value):
+        return _validate_allowed_ips(value)
+
     def validate_expires_at(self, value):
         if value is not None and value <= timezone.now():
             raise serializers.ValidationError("Expiry must be in the future.")
         return value
 
 
-class AgentccAPIKeyCreateSerializer(serializers.Serializer):
+class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
+    gateway_id = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True
+    )
     project_id = serializers.UUIDField(required=False, allow_null=True)
     name = serializers.CharField(max_length=255)
     owner = serializers.CharField(
@@ -166,6 +199,21 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
         required=False,
         default="off",
     )
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
+    log_content = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    rate_limit_rpm = serializers.IntegerField(
+        required=False, min_value=1, allow_null=True
+    )
+    rate_limit_tpm = serializers.IntegerField(
+        required=False, min_value=1, allow_null=True
+    )
+    allowed_ips = serializers.ListField(
+        child=serializers.CharField(), required=False, allow_null=True
+    )
+    rotates_key_id = serializers.UUIDField(required=False, allow_null=True)
+    revoke_rotated_key = serializers.BooleanField(required=False, default=False)
 
     def validate_name(self, value):
         try:
@@ -175,6 +223,21 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         return _validate_key_metadata(value)
+
+    def validate_allowed_ips(self, value):
+        return _validate_allowed_ips(value)
+
+    def validate_expires_at(self, value):
+        if value is not None and value <= timezone.now():
+            raise serializers.ValidationError("expires_at must be in the future.")
+        return value
+
+    def validate(self, attrs):
+        if attrs.get("revoke_rotated_key") and not attrs.get("rotates_key_id"):
+            raise serializers.ValidationError(
+                {"revoke_rotated_key": "revoke_rotated_key requires rotates_key_id."}
+            )
+        return attrs
 
 
 class AgentccAPIKeyRotateSecretSerializer(StrictInputSerializer):

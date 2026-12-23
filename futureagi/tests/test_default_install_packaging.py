@@ -957,12 +957,24 @@ STANDALONE_OWN_BACKEND_ENV = {
     "FUTURE_AGI_VERSION": (
         "Standalone pins its default tag to the release manifest version"
     ),
+    "SECRET_KEY": (
+        "Standalone uses its local default; Distributed leaves SECRET_KEY "
+        "unset and generates a persistent key on secrets-data via SECRET_KEY_FILE"
+    ),
 }
 
 
 # Keys of Distributed's backends that the Standalone app does without, and why.
 DISTRIBUTED_OWN_BACKEND_ENV = {
     "FAST_STARTUP": "only futureagi/entrypoint.sh reads it; the app starts through bin/start",
+    "FI_TRAJECTORY_SEEN_REDIS_URL": (
+        "the seen store's own Redis; Standalone's one collector keeps its seen store "
+        "in memory (FI_TRAJECTORY_SEEN_REDIS=off in supervisord.conf)"
+    ),
+    "SECRET_KEY_FILE": (
+        "Distributed shares a generated SECRET_KEY across backend/worker "
+        "containers via the secrets-data volume"
+    ),
 }
 
 
@@ -1015,7 +1027,8 @@ def test_every_distributed_backend_probes_the_collector_on_the_network() -> None
         for name, service in services.items()
         if "env_file" in service and "PG_HOST" in (service.get("environment") or {})
     ]
-    assert {"backend", "worker", "worker-default", "serving"} <= set(backends)
+    assert {"backend", "worker", "worker-default"} <= set(backends)
+    assert "serving" not in backends
     for name in backends:
         env = services[name]["environment"]
         assert env["FI_COLLECTOR_HOST"] == "fi-collector", name

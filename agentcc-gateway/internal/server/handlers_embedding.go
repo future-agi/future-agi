@@ -117,7 +117,6 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 				provider = orgP
 				rc.Provider = providerID
 				rc.Metadata["org_provider"] = "true"
-				rc.Metadata["billing_mode"] = billingBYOK // the org's own key: free to it, still metered
 				req.Model = upstream
 				err = nil
 			}
@@ -129,11 +128,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	} else {
 		req.Model = upstreamModel
 		if shouldApplyOrgProviderOverride(rc) {
-			resolved := provider
-			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
-			if provider != resolved {
-				rc.Metadata["billing_mode"] = billingBYOK
-			}
+			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 		}
 	}
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {

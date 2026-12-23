@@ -114,7 +114,7 @@ export default function SpendLimitCard() {
   };
 
   return (
-    <Section variant="panel" sx={{ p: 3 }} data-testid="spend-limit-card">
+    <Section variant="panel" data-testid="spend-limit-card">
       <Stack spacing={2}>
         <Box>
           <Typography variant="subtitle1" fontWeight={600}>
@@ -142,7 +142,7 @@ export default function SpendLimitCard() {
         <Stack
           direction={{ xs: "column", sm: "row" }}
           spacing={1.5}
-          alignItems={{ xs: "stretch", sm: "flex-start" }}
+          alignItems={{ xs: "stretch", sm: "center" }}
         >
           <TextField
             label="Monthly hard cap (USD)"
@@ -159,11 +159,12 @@ export default function SpendLimitCard() {
           />
           <Button
             variant="contained"
-            size="medium"
+            size="small"
             onClick={handleSave}
             disabled={
               saveMutation.isPending || (!trimmedInput && !canClearViaSave)
             }
+            sx={{ whiteSpace: "nowrap" }}
           >
             {saveMutation.isPending ? "Saving..." : "Save spend limit"}
           </Button>
@@ -171,9 +172,10 @@ export default function SpendLimitCard() {
             <Button
               variant="outlined"
               color="inherit"
-              size="medium"
+              size="small"
               onClick={handleRemove}
               disabled={saveMutation.isPending}
+              sx={{ whiteSpace: "nowrap" }}
             >
               Remove limit
             </Button>

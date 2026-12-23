@@ -10,7 +10,6 @@ from math import isfinite
 from numbers import Real
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic
-from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -213,6 +212,7 @@ from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_k
 from tracer.utils.workspace_scope import (
     get_request_organization,
     project_queryset_for_request,
+    project_queryset_for_stored_workspace,
     project_workspace_scope_q,
 )
 from tracer.views.span_attributes import (
@@ -425,13 +425,7 @@ class DashboardBoundedReadError(RuntimeError):
 def _project_queryset_for_dashboard_scope(workspace):
     """Return the canonical project scope used by dashboard cache and worker reads."""
 
-    organization = workspace.organization
-    scope_request = SimpleNamespace(
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization, workspace=workspace),
-    )
-    return project_queryset_for_request(scope_request)
+    return project_queryset_for_stored_workspace(workspace)
 
 
 def _materialize_dashboard_query_scope(
@@ -3636,7 +3630,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             # This is a successful page of observed suggestions, not a claim
             # that every historical value or current source type was indexed.
             # A page that left out a value holding a URL whose verdict was not
-            # reached reads as degraded; a value its verdict withholds is left
+            # reached, or a deleted span's value not proven to have no live
+            # span, reads as degraded; a value its verdict withholds is left
             # out with no mark.
             complete = catalog_page.complete is True
             return self._gm.success_response(
@@ -4063,10 +4058,14 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
                 def system_value_options(raw_values):
                     if metric_name == "session":
+                        from tracer.services.attachments import session_deletion
                         from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                             resolve_session_fields,
                         )
 
+                        deleted_ids = session_deletion.deleted_survivor_ids(
+                            project_ids, raw_values, deadline=filter_value_deadline
+                        )
                         session_fields = resolve_session_fields(
                             raw_values,
                             project_ids=project_ids,
@@ -4074,6 +4073,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         )
                         options = []
                         for value in raw_values:
+                            if value in deleted_ids:
+                                continue
                             fields = session_fields.get(value, {})
                             display_name = fields.get("display_name")
                             external_id = fields.get("external_session_id")
@@ -6907,6 +6908,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             deepcopy(cache_identity_override)
             if cache_identity_override is not None
             else {
+                "organization_id": str(workspace.organization_id),
                 "workspace_id": str(workspace.id),
                 "query_config": deepcopy(query_config),
             }
@@ -7251,6 +7253,9 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     trace_results,
                     organization=getattr(workspace, "organization", None),
                     deadline=read_deadline,
+                    # Only the snapshot worker fails on an errored URL lookup,
+                    # so a transient failure is retried, not cached complete.
+                    degrade_on_lookup_error=_exact_worker,
                 )
                 for idx, gated_result in zip(
                     present_trace_indices, gated_trace_results, strict=True
