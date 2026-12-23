@@ -17,6 +17,7 @@ import {
   isRouteRefusedByGateway,
   isSandboxRouteEnabled,
 } from "../lib/routeCapabilities";
+import CodeResult from "./CodeResult";
 
 function shellSingleQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
@@ -119,28 +120,6 @@ function runViaExecStream(api, sandboxId, command) {
   });
 }
 
-function formatRichResult(item) {
-  if (item == null) return "";
-  if (typeof item === "string") return item;
-  if (typeof item !== "object") return String(item);
-  if (typeof item.text === "string" && item.text.length > 0) return item.text;
-  if (item.json !== undefined) {
-    try {
-      return typeof item.json === "string"
-        ? item.json
-        : JSON.stringify(item.json, null, 2);
-    } catch {
-      return String(item.json);
-    }
-  }
-  if (typeof item.markdown === "string" && item.markdown.length > 0)
-    return item.markdown;
-  if (typeof item.latex === "string" && item.latex.length > 0)
-    return item.latex;
-  if (typeof item.html === "string" && item.html.length > 0) return item.html;
-  return "";
-}
-
 function formatErrorObject(err) {
   if (!err) return "";
   if (typeof err === "string") return err;
@@ -168,7 +147,7 @@ function normalizeCodeResponse(res, fallbackDurationMs) {
     : res?.result !== undefined
       ? [res.result]
       : [];
-  const results = rawResults.map(formatRichResult).filter(Boolean);
+  const results = rawResults.filter((result) => result != null);
   const errorText = formatErrorObject(res?.error);
   const failure = typeof res?.failure === "string" ? res.failure : "";
   const timedOut = Boolean(res?.timedOut);
@@ -462,21 +441,12 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
                   {cell.stdout}
                 </Box>
               )}
-              {cell.results.map((resultText, idx) => (
-                <Box
+              {cell.results.map((result, idx) => (
+                <CodeResult
                   key={idx}
-                  component="pre"
-                  data-testid="code-cell-result"
-                  sx={{
-                    m: 0,
-                    fontFamily: "monospace",
-                    fontSize: 11,
-                    whiteSpace: "pre-wrap",
-                    color: "text.primary",
-                  }}
-                >
-                  {resultText}
-                </Box>
+                  result={result}
+                  name={`chart-${cell.executionCount ?? "new"}-${idx + 1}`}
+                />
               ))}
               {cell.stderr && (
                 <Box
