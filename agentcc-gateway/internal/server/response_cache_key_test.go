@@ -99,6 +99,7 @@ func TestResponseCacheKeyCoversEverySetting(t *testing.T) {
 		{"presence_penalty", `,"presence_penalty":0`, `,"presence_penalty":2`, "miss"},
 		{"frequency_penalty", `,"frequency_penalty":0`, `,"frequency_penalty":2`, "miss"},
 		{"logit_bias", `,"logit_bias":{"50":-100}`, `,"logit_bias":{"50":100}`, "miss"},
+		{"web_search_options", `,"web_search_options":{"search_context_size":"low"}`, `,"web_search_options":{"search_context_size":"high"}`, "miss"},
 		{"a setting the gateway does not know", `,"new_setting":1`, `,"new_setting":2`, "miss"},
 		{"a setting only one request sends", ``, `,"top_k":50`, "miss"},
 		{"provider", `,"provider":{"order":["a"]}`, `,"provider":{"order":["b"]}`, "miss"},

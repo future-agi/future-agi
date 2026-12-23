@@ -553,9 +553,10 @@ rolling back to such a release, set it and run
 
 - The exact cache compares the whole request. It had left out some settings,
   such as `reasoning_effort`, `top_k`, `stop`, `presence_penalty`,
-  `frequency_penalty` and `logit_bias`, so a request could get the answer to one
-  that differed only in those. A field the gateway does not know counts too, and
-  so do a provider named in the model (`a/gpt-5.5` and `b/gpt-5.5`), `provider`,
+  `frequency_penalty`, `logit_bias`, `functions`, `function_call`,
+  `web_search_options` and any field that the gateway does not know, so a request
+  could get the answer to one that differed only in those. All of them count now,
+  and so do a provider named in the model (`a/gpt-5.5` and `b/gpt-5.5`), `provider`,
   `models`, `route`, `plugins`, `transforms`, a provider lock
   (`x-agentcc-provider-lock`), the provider that a conditional route chose and
   the `fallback` section of `x-agentcc-config`.

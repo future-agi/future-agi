@@ -117,18 +117,19 @@ func TestCacheKeyKeepsTheNamespaceApart(t *testing.T) {
 	}
 }
 
-// A request that does not marshal has no key, and is not cached.
+// A request that does not marshal has no key, and is not cached: two such
+// requests must not meet under one empty key.
 func TestRequestWithoutAKeyIsNotCached(t *testing.T) {
 	p, store, sem := newTestSemanticPlugin()
-	for range 2 {
+	for _, question := range []string{"hello", "goodbye"} {
 		rc := models.AcquireRequestContext()
 		t.Cleanup(rc.Release)
-		rc.Request = makeReq("gpt-4o", "hello")
+		rc.Request = makeReq("gpt-4o", question)
 		rc.Request.Stop = json.RawMessage(`{not json`)
 		rc.Model = "gpt-4o"
 		p.ProcessRequest(t.Context(), rc)
 		if rc.Flags.CacheHit || rc.Metadata["cache_status"] != "skip" {
-			t.Fatalf("hit %t, status %q, want a skip", rc.Flags.CacheHit, rc.Metadata["cache_status"])
+			t.Fatalf("%s: hit %t, status %q, want a skip", question, rc.Flags.CacheHit, rc.Metadata["cache_status"])
 		}
 		rc.Response = makeResp("r")
 		p.ProcessResponse(t.Context(), rc)
