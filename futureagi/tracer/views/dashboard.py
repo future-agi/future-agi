@@ -3630,7 +3630,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             # This is a successful page of observed suggestions, not a claim
             # that every historical value or current source type was indexed.
             # A page that left out a value holding a URL whose verdict was not
-            # reached reads as degraded; a value its verdict withholds is left
+            # reached, or a deleted span's value not proven to have no live
+            # span, reads as degraded; a value its verdict withholds is left
             # out with no mark.
             complete = catalog_page.complete is True
             return self._gm.success_response(
