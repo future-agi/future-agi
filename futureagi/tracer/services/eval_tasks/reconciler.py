@@ -9,18 +9,21 @@ import hashlib
 import json
 import time
 from collections import defaultdict
-from contextlib import nullcontext
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager, nullcontext
 from copy import copy
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import chain
+from uuid import UUID
 
 import structlog
 from django.db import transaction
-from django.db.models import Case, CharField, Value, When
+from django.db.models import Case, CharField, Q, Value, When
 from django.utils import timezone
 
-from tfc.routers import primary_required
+from model_hub.models.evals_metric import EvalTemplate
+from tfc.routers import force_primary, primary_required
 from tracer.models.eval_task import EvalTask, RowType, RunType
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 from tracer.selectors.eval_tasks.row_resolver import (
@@ -238,6 +241,64 @@ def _stamp_reclassified_revision(task: EvalTask) -> None:
         return
     task.reclassified_evals_revision = revision
     EvalTask.objects.filter(id=task.id).update(reclassified_evals_revision=revision)
+
+
+@contextmanager
+def carry_revisions_over_template_refresh(
+    template_ids: Collection[UUID],
+) -> Iterator[None]:
+    """Keep a refresh of the built-in templates from re-running task history.
+
+    Rewriting a built-in template changes the revision of every task that uses
+    it, so each stamped continuous task would run a full pass and re-evaluate,
+    and bill, its whole history although nobody edited it. Around the write in
+    the body, a task whose marker matched its evals before is stamped with its
+    revision after, so its next poll stays a delta. Only the template change is
+    carried: an edit saved during or after the write still forces a full pass.
+    A marker that did not match holds an edit no pass has covered yet: it is
+    left alone, and that full pass still runs.
+
+    Call it inside the transaction that writes the templates: workers keep
+    polling meanwhile, and must see the new definitions and markers together.
+    """
+    uses_template = EvalTask.evals.through.objects.filter(
+        Q(customevalconfig__eval_template_id__in=template_ids)
+        # A composite's hash covers its unpinned children, nested ones too.
+        | Q(customevalconfig__eval_template__template_type="composite")
+    )
+    tasks = (
+        EvalTask.no_workspace_objects.filter(
+            id__in=uses_template.values("evaltask_id"),
+            run_type=RunType.CONTINUOUS,
+            reclassified_evals_revision__isnull=False,
+        )
+        .only("id", "reclassified_evals_revision")
+        .prefetch_related("evals__eval_template")
+        .order_by("id")
+    )
+    with force_primary():
+        covered = [
+            task
+            for task in tasks
+            if task.reclassified_evals_revision == _evals_revision(task)
+        ]
+    yield
+    if not covered:
+        return
+    with force_primary():
+        refreshed = EvalTemplate.no_workspace_objects.in_bulk(template_ids)
+        for task in covered:
+            # The prefetched evals, as they were before the write: reading them
+            # again would count an edit saved meanwhile as already covered.
+            for config in task.evals.all():
+                config.eval_template = refreshed.get(
+                    config.eval_template_id, config.eval_template
+                )
+            # Conditional: a pass that stamped the task meanwhile wins.
+            EvalTask.no_workspace_objects.filter(
+                id=task.id,
+                reclassified_evals_revision=task.reclassified_evals_revision,
+            ).update(reclassified_evals_revision=_evals_revision(task))
 
 
 def _advance_continuous_cursor(task: EvalTask, now: datetime) -> None:

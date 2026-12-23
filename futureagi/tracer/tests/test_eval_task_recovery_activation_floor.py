@@ -80,7 +80,8 @@ def test_sweep_floors_pre_deploy_conversion_at_the_conversion(
     # stamped, historical start_time kept; the post-commit start failed (or,
     # for FAILED, the workflow died before its RUNNING transition).
     settings.EVAL_TASK_SWEEP_RECOVER_FAILED = status == EvalTaskStatus.FAILED
-    conversion = clock["value"] - timedelta(days=2)
+    # Recent enough for the sweep to restart a task with no cursor.
+    conversion = clock["value"] - timedelta(hours=2)
     task = stored_task(
         project,
         custom_eval_config,

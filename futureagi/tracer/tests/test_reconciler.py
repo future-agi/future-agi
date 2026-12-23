@@ -10,6 +10,8 @@ from structlog.testing import capture_logs
 
 import tracer.services.eval_tasks.reconciler as reconciler_module
 import tracer.services.eval_tasks.run_entry as run_entry_module
+from model_hub.management.commands import seed_system_evals as seeder
+from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
 from tracer.models.observation_span import (
@@ -733,6 +735,123 @@ class TestContinuousReclassification:
         _apply_resolved(task, resolved=ResolvedRowSet((), (), True), now=now)
         task.refresh_from_db()
         assert task.reclassified_evals_revision == _evals_revision(task)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestBuiltInTemplateRefresh:
+    """An upgrade rewrites the built-in templates in place. Nobody edited the
+    continuous tasks that use them, so none may re-run, and re-bill, its
+    history; an edit its owner did make still does."""
+
+    @pytest.fixture
+    def seed(self, monkeypatch, settings):
+        # The seeder keeps its version in the cache; do not touch the shared one.
+        settings.CACHES = {
+            **settings.CACHES,
+            "default": {
+                "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                "LOCATION": __name__,
+            },
+        }
+
+        def _seed(criteria):
+            definition = {
+                "eval_id": 900101,
+                "name": "refreshed_built_in",
+                "criteria": criteria,
+                "config": {"output": "Pass/Fail"},
+            }
+            monkeypatch.setattr(seeder, "load_yaml_evals", lambda: [definition])
+            seeder.seed_evals(force=True)
+            return EvalTemplate.no_workspace_objects.get(eval_id=900101)
+
+        return _seed
+
+    def _composite_of(self, project, child):
+        parent = EvalTemplate.objects.create(
+            name="Composite Over Built-in",
+            organization=project.organization,
+            workspace=project.workspace,
+            template_type="composite",
+            config={},
+        )
+        CompositeEvalChild.objects.create(parent=parent, child=child, order=0)
+        return parent
+
+    def _completed_task(self, project, template):
+        """A task whose three results are older than the cursor overlap."""
+        start = timezone.now() - timedelta(hours=1)
+        _make_spans_at(project, 3, start + timedelta(minutes=5))
+        config = _config(project, template, "built-in")
+        task = _task(project, evals=[config], run_type=RunType.CONTINUOUS)
+        EvalTask.objects.filter(id=task.id).update(start_time=start)
+        assert reconcile(task).created == 3
+        _mark(task, EvalEntryStatus.COMPLETED)
+        task.refresh_from_db()
+        assert task.reclassified_evals_revision == _evals_revision(task)
+        return task, config
+
+    @pytest.mark.parametrize("nested", [False, True], ids=["direct", "composite"])
+    def test_refresh_does_not_rerun_completed_history(self, project, seed, nested):
+        template = seed("first prompt")
+        if nested:
+            template = self._composite_of(project, template)
+        task, _ = self._completed_task(project, template)
+        before = task.reclassified_evals_revision
+
+        seed("second prompt")
+
+        task.refresh_from_db()
+        assert task.reclassified_evals_revision != before
+        assert task.reclassified_evals_revision == _evals_revision(task)
+        result = reconcile(task)
+        assert (result.created, result.requeued) == (0, 0)
+        assert _live(task, status=EvalEntryStatus.COMPLETED).count() == 3
+
+    @pytest.mark.parametrize("edited", ["before_refresh", "after_refresh"])
+    def test_an_edit_made_while_paused_still_gets_its_full_pass(
+        self, project, seed, edited
+    ):
+        task, config = self._completed_task(project, seed("first prompt"))
+        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.PAUSED)
+        edit = CustomEvalConfig.objects.filter(id=config.id)
+
+        if edited == "before_refresh":
+            edit.update(config={"threshold": 0.9})
+        seed("second prompt")
+        if edited == "after_refresh":
+            edit.update(config={"threshold": 0.9})
+
+        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.RUNNING)
+        assert reconcile(task).requeued == 3
+        assert _live(task, status=EvalEntryStatus.PENDING).count() == 3
+
+    def test_an_edit_saved_during_the_refresh_still_gets_its_full_pass(
+        self, project, seed
+    ):
+        template = seed("first prompt")
+        task, config = self._completed_task(project, template)
+
+        refresh = reconciler_module.carry_revisions_over_template_refresh
+        with refresh([template.id]):
+            EvalTemplate.no_workspace_objects.filter(id=template.id).update(
+                criteria="second prompt"
+            )
+            CustomEvalConfig.objects.filter(id=config.id).update(
+                config={"threshold": 0.9}
+            )
+
+        assert reconcile(task).requeued == 3
+
+    def test_an_unstamped_task_is_left_unstamped(self, project, seed):
+        config = _config(project, seed("first prompt"), "built-in")
+        task = _task(project, evals=[config], run_type=RunType.CONTINUOUS)
+
+        seed("second prompt")
+
+        task.refresh_from_db()
+        assert task.reclassified_evals_revision is None
 
 
 @pytest.mark.integration
