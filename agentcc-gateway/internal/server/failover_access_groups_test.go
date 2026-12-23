@@ -375,8 +375,8 @@ func TestFailoverRefusalIsNotTheAnswerWhileAnAllowedTargetIsDown(t *testing.T) {
 }
 
 // A target that names the requested model with or without its provider's
-// prefix sends the same model: a group that holds the name in the request
-// holds the target.
+// prefix sends the same model: a group, or a key's model list, that holds the
+// name in the request holds the target.
 func TestFailoverServesTheRequestedModelUnderItsOtherName(t *testing.T) {
 	const bare, prefixed = "same-model", "alpha/same-model"
 	for _, tc := range []struct{ name, asked, sent string }{
@@ -384,8 +384,9 @@ func TestFailoverServesTheRequestedModelUnderItsOtherName(t *testing.T) {
 		{"bare_request", bare, prefixed},
 	} {
 		for _, route := range failoverRoutes {
-			for _, stream := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/%s/stream=%t", tc.name, route.name, stream), func(t *testing.T) {
+			for i := range 4 {
+				stream, byList := i%2 == 1, i >= 2
+				t.Run(fmt.Sprintf("%s/%s/stream=%t/model list=%t", tc.name, route.name, stream, byList), func(t *testing.T) {
 					host := startFailoverHost(t, http.StatusOK)
 					other := startFailoverHost(t, http.StatusOK)
 					off := false
@@ -399,6 +400,9 @@ func TestFailoverServesTheRequestedModelUnderItsOtherName(t *testing.T) {
 					cfg.Routing.AccessGroups = config.AccessGroupsConfig{"team": {Models: []string{tc.asked}}}
 					cfg.Auth.Enabled = true
 					cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "team", Key: groupsKey, Owner: "fixture", KeyType: "internal", Metadata: map[string]string{"access_groups": "team"}}}
+					if byList {
+						cfg.Auth.Keys[0].Metadata, cfg.Auth.Keys[0].Models = nil, []string{tc.asked}
+					}
 					if err := cfg.Validate(); err != nil {
 						t.Fatalf("config load refuses this setup: %v", err)
 					}
@@ -422,6 +426,59 @@ func TestFailoverServesTheRequestedModelUnderItsOtherName(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// refuseModel is a role or a budget that refuses one model name.
+type refuseModel string
+
+func (refuseModel) Name() string  { return "refuse-model" }
+func (refuseModel) Priority() int { return 500 }
+func (refuseModel) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+func (refuseModel) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+func (m refuseModel) CheckHop(_ context.Context, _ *models.RequestContext, _, model string) *models.APIError {
+	if model == string(m) {
+		return models.ErrForbidden("refused by name")
+	}
+	return nil
+}
+
+// Role permissions and budgets still judge the other name.
+func TestFailoverHoldsTheOtherNameToRolesAndBudgets(t *testing.T) {
+	const bare, prefixed = "same-model", "alpha/same-model"
+	for _, refused := range []string{"", bare} {
+		for _, route := range failoverRoutes {
+			t.Run(fmt.Sprintf("refused=%q/%s", refused, route.name), func(t *testing.T) {
+				host, other := startFailoverHost(t, http.StatusOK), startFailoverHost(t, http.StatusOK)
+				off := false
+				cfg := config.DefaultConfig()
+				cfg.Providers["alpha"] = config.ProviderConfig{APIFormat: "openai", BaseURL: host.URL, APIKey: "fixture-alpha", Models: []string{"alpha-model"}, AutoDiscover: &off, Local: &off}
+				cfg.Providers["beta"] = config.ProviderConfig{APIFormat: "openai", BaseURL: other.URL, APIKey: "fixture-beta", Models: []string{"beta-model"}, AutoDiscover: &off, Local: &off}
+				cfg.Routing.DefaultStrategy = "least-latency"
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{prefixed: {{Provider: "alpha", ModelOverride: bare}, {Provider: "beta"}}}
+				cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2}
+				cfg.Auth.Enabled = true
+				cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "list", Key: groupsKey, Owner: "fixture", KeyType: "internal", Models: []string{prefixed}}}
+				registry, err := providers.NewRegistry(cfg)
+				if err != nil {
+					t.Fatalf("registry: %v", err)
+				}
+				t.Cleanup(func() { registry.Close() })
+				keyStore := auth.NewKeyStore(cfg.Auth)
+				srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keyStore, true), refuseModel(refused)), keyStore, nil, nil, nil, testModelDBPtr(), tenant.NewStore(), nil)
+				releaseTestServer(t, srv)
+				srv.ready.Store(true)
+				seedLatencies(srv, []string{"alpha", "beta"})
+				w := orgPolicyPost(srv, groupsKey, route.path, fmt.Sprintf(route.body, prefixed, false))
+				if n := len(host.calls()); (n == 1) != (refused == "") {
+					t.Errorf("answer %s after %d calls to the target, want one only when its name is not refused", failoverAnswer(w), n)
+				}
+			})
 		}
 	}
 }

@@ -21,7 +21,7 @@ func (h *Handlers) resolveFallbackProvider(ctx context.Context, orgID string, or
 	}
 	// The org's own provider is sent the id it registered (orgModelFor), as
 	// the primary is; the request's own metadata stays the primary's.
-	if orgProvider, orgProviderID, upstream, _, _ := h.orgRouteFor(orgID, orgCfg, fallbackModel); orgProvider != nil {
+	if orgProvider, orgProviderID, upstream, _, _ := h.orgRouteFor(rc, orgID, orgCfg, fallbackModel); orgProvider != nil {
 		rc.Metadata["billing_mode"] = billingBYOK
 		return orgProvider, orgProviderID, upstream, "", true
 	}
@@ -216,7 +216,7 @@ func (h *Handlers) resolveFallbackProviderWithExclusion(ctx context.Context, org
 	}
 	if len(excluded) > 0 {
 		if !(rc.ProviderLocked && rc.LockedProvider != "") {
-			if orgProvider, orgProviderID, upstream, _, _ := h.orgRouteForExcluding(orgID, orgCfg, model, excluded); orgProvider != nil && providerAllowedByLock(rc, orgProviderID) {
+			if orgProvider, orgProviderID, upstream, _, _ := h.orgRouteForExcluding(rc, orgID, orgCfg, model, excluded); orgProvider != nil && providerAllowedByLock(rc, orgProviderID) {
 				rc.Metadata["billing_mode"] = billingBYOK
 				return orgProvider, orgProviderID, upstream, "", true
 			}

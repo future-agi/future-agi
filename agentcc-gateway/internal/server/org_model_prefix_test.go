@@ -57,7 +57,7 @@ func TestOrgProviderForPrefersTheNamedProvider(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for range 50 {
-				p, providerID, upstream, err := h.orgProviderFor("org-1", tc.org, tc.model)
+				p, providerID, upstream, err := h.orgProviderFor(nil, "org-1", tc.org, tc.model)
 				if err != nil || p == nil {
 					t.Fatalf("orgProviderFor(%q) = %v, %v", tc.model, p, err)
 				}
