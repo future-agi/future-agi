@@ -144,8 +144,47 @@ def test_nothing_is_new_in_a_project_that_only_just_began(project, days):
     late = topic(project, "Gift cards", first_seen_at=NOW)
     sessions(project, late, [1, 0], each=15)
     assert "new" not in rows(project)["Gift cards"]["chips"]
-    out, _ = trends_of(project)
+    out, items = trends_of(project)
     assert out["extra"]["counts"]["new"] == 0
+    # Nor is it back: its first session is of this week.
+    item = items["Gift cards"]
+    assert (item["last_week"], item["this_week"]) == (0, 30)
+    assert item["kind"] == "steady" and item["pct_change"] is None
+    assert not item["is_new"] and not item["rising_bad"]
+    assert out["extra"]["counts"]["growing"] == 0
+    assert out["answer"]["text"] == {
+        6: "No earlier week to compare with",
+        10: "Too little of last week to compare with",
+    }[days]
+
+
+@pytest.mark.parametrize(
+    "first_seen, kind, said",
+    [
+        (at(days=40), "grow", "Gift cards is back"),
+        (at(days=2), "steady", "Too little of last week to compare with"),
+        (None, "steady", "Too little of last week to compare with"),
+    ],
+)
+def test_a_topic_is_back_only_when_it_was_there_before(first_seen, kind, said):
+    """With too little of last week held, a topic with no session in it is back
+    when it was first seen before this week, and nothing is said of one that
+    was not, or whose first session is not known."""
+    out = trends.shape_trends(
+        {"gift": [0] * 12 + [15, 15], "refunds": [0] * 4 + [1] * 10},
+        {
+            "gift": {"name": "Gift cards", "first_seen_at": first_seen},
+            "refunds": {"name": "Refunds", "first_seen_at": at(days=10)},
+        },
+        [],
+        "short",
+        "Where AI falls short",
+        new_since=WINDOW[0],
+        comparable=False,
+    )
+    item = next(i for i in out["items"] if i["topic_id"] == "gift")
+    assert item["kind"] == kind and item["rising_bad"] is (kind == "grow")
+    assert out["answer"]["text"] == said
 
 
 def test_two_weeks_of_whole_days_are_enough_to_call_something_new(project):

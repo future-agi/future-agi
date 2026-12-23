@@ -407,7 +407,8 @@ def shape_trends(
     not known is new when it has none last week. With no volume at all in the
     first 7 days (a report sample of one week) there is no last week to
     compare, so no topic is called new or moving; with too little of that week
-    (``comparable`` False), none is called new."""
+    (``comparable`` False), none is called new, nor back when its first session
+    is of this week, or not known."""
     short = row_lens_id == SHORT
     has_before = any(sum((d or [])[:WEEK]) for d in per_topic_daily.values())
     items: list[dict[str, Any]] = []
@@ -418,10 +419,15 @@ def shape_trends(
         if not last_week and not this_week:
             continue
         first_seen = as_utc(topic.get("first_seen_at"))
-        if has_before:
-            is_new = first_seen >= new_since if new_since and first_seen else None
-            kind = trend_kind(this_week, last_week, is_new if comparable else False)
+        is_new = first_seen >= new_since if new_since and first_seen else None
+        if not has_before:
+            kind = "steady"
+        elif comparable:
+            kind = trend_kind(this_week, last_week, is_new)
+        elif last_week or is_new is False:
+            kind = trend_kind(this_week, last_week, False)
         else:
+            # Nothing last week, of which too little is held to say why.
             kind = "steady"
         items.append(
             {
@@ -515,7 +521,13 @@ def shape_trends(
         )
         state = "ok"
     else:
-        answer_ = answer(["Every topic about as busy as last week"])
+        answer_ = answer(
+            [
+                "Every topic about as busy as last week"
+                if comparable
+                else "Too little of last week to compare with"
+            ]
+        )
         state = "weak"
     return result(
         title=TITLE,
