@@ -65,6 +65,7 @@ class TestNamedModelListPrices:
             ("claude-mythos-5-2", 8.00, 40.00),
             ("gemini/gemini-4-carbon", 1.25, 10.00),
             ("gemini/gemini-4-hydrogen", 0.50, 3.00),
+            ("mistral/mistral-large-latest", 0.70, 2.10),
         ],
     )
     def test_list_price(self, model_name, input_rate, output_rate):
@@ -82,6 +83,14 @@ class TestNamedModelListPrices:
 
         assert result["pricing_source"] == "available_models"
         assert result["total_cost"] == pytest.approx(0.75)
+
+    def test_mistral_large_latest_cached_input_uses_its_own_price(self):
+        result = calculate_total_cost(
+            "mistral/mistral-large-latest",
+            {"prompt_tokens": 1_000_000, "cached_input_tokens": 1_000_000},
+        )
+
+        assert result["total_cost"] == pytest.approx(0.07)
 
 
 @pytest.mark.unit
