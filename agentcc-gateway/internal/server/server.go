@@ -1902,7 +1902,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"storage":                 s.batchStorage(),
 			"default_max_concurrency": 10,
 			"max_body_bytes":          10485760,
-			"result_retention_s":      int(cfg.Batches.Retention(s.batchProcessor.Shared()).Seconds()),
+			"result_retention_s":      int(s.batchProcessor.Retention().Seconds()),
 		},
 		// The node's defaults for an organization's guardrail checks: without
 		// guardrails.enabled no org check runs; fail_open is the node's
