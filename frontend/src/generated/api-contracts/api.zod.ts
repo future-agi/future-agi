@@ -175531,6 +175531,19 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
     .enum(["pending", "running", "completed", "failed", "paused", "deleted"])
     .optional(),
   evals: zod.array(zod.guid()).optional(),
+  eval_config_updates: zod
+    .array(
+      zod.object({
+        id: zod.guid(),
+        eval_template: zod.guid().optional(),
+        name: zod.string().min(1).optional(),
+        model: zod.string().optional(),
+        mapping: zod.record(zod.string(), zod.string()).optional(),
+        config: zod.record(zod.string(), zod.string()).optional(),
+        error_localizer: zod.boolean().optional(),
+      }),
+    )
+    .optional(),
   edit_type: zod.enum(["edit_rerun", "fresh_run"]),
   eval_task_id: zod.guid(),
 });
