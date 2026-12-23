@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from rest_framework.exceptions import ValidationError
@@ -112,6 +113,70 @@ class TestExperimentRunnerInternals:
             assert hasattr(er, name), f"Missing {name} in experiment_runner"
         assert hasattr(er.ExperimentRunner, "process_http_row")
         assert hasattr(er.ExperimentRunner, "_carried_rows_by_eval_column")
+
+    @pytest.mark.parametrize(
+        ("effect", "expected_status"),
+        [([{"response": "hi"}], "SUCCESS"), (RuntimeError("boom"), "FAILED")],
+    )
+    def test_graph_step_calls_no_sink_named_in_the_node_config(
+        self, effect, expected_status
+    ):
+        """Members write a node's config; only the server chooses output sinks."""
+        from agent_playground.models import NodeExecution
+        from model_hub.views.experiment_runner import _NativeGraphRecorder
+
+        engine = "agent_playground.services.engine"
+        execution_id, node_id = uuid.uuid4(), uuid.uuid4()
+        config = {"_output_sinks": [{"name": "recording", "config": {}}]}
+        node = SimpleNamespace(
+            name="Answer",
+            config=config,
+            ref_graph_version_id=None,
+            node_template_id=uuid.uuid4(),
+            node_template=SimpleNamespace(name="llm_prompt"),
+            graph_version=SimpleNamespace(graph=SimpleNamespace(workspace_id=None)),
+        )
+        recorder = _NativeGraphRecorder("exp", "ds", "row", {"execution_id": "run"})
+        recorder.dataset = SimpleNamespace(organization_id=uuid.uuid4())
+        recorder.item = SimpleNamespace(status="running")
+        recorder.state = {"graph_execution_id": str(execution_id), "node_results": {}}
+        sink = MagicMock()
+
+        with (
+            patch.object(recorder, "locked", nullcontext),
+            patch.object(recorder, "save"),
+            patch.object(
+                NodeExecution.no_workspace_objects,
+                "get_or_create",
+                return_value=(MagicMock(), True),
+            ),
+            patch(
+                f"{engine}.readiness.check_node_readiness",
+                return_value=SimpleNamespace(is_ready=True),
+            ),
+            patch(f"{engine}.collect_node_inputs", return_value={"question": "hey"}),
+            patch(f"{engine}.store_node_inputs"),
+            patch(f"{engine}.get_runner"),
+            patch(
+                f"{engine}.route_node_outputs",
+                return_value=SimpleNamespace(all_valid=True),
+            ),
+            patch(
+                "tfc.temporal.experiments.provider_policy.run_graph_node",
+                side_effect=effect,
+            ) as run_node,
+            patch.dict(f"{engine}.output_sink._SINK_REGISTRY", {"recording": sink}),
+        ):
+            result = recorder.execute_node(
+                execution_id, SimpleNamespace(nodes={node_id: node}), node_id
+            )
+
+        # The step did run with that config, so the sink was there to be called.
+        run_node.assert_called_once()
+        assert run_node.call_args.args[1] == config
+        assert result["status"] == expected_status
+        assert recorder.state["node_results"][str(node_id)] == result
+        sink.store.assert_not_called()
 
 
 class TestExperimentSerializersSplit:

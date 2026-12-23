@@ -2922,23 +2922,8 @@ class _NativeGraphRecorder:
                         AGENT_STEP_FAILED_MESSAGE,
                         AGENT_STEP_FAILED,
                     )
-        if not node.ref_graph_version_id and not interrupted and status != "SKIPPED":
-            self.guard()
-            from tfc.temporal.agent_playground.activities import _call_sinks_safe
-
-            _call_sinks_safe(
-                (node.config or {}).get("_output_sinks", []),
-                node_id=str(node_id),
-                node_name=node.name,
-                template_name=node.node_template.name if node.node_template_id else "",
-                inputs=inputs,
-                outputs=outputs,
-                status=status,
-                metadata={
-                    "graph_execution_id": str(execution_id),
-                    **({"error": error} if error else {}),
-                },
-            )
+        # Members write a node's config, so a sink named there is never called.
+        # seal() writes the output cells, to the columns pinned in the plan.
         with self.locked():
             if status == "SUCCESS":
                 routed = route_node_outputs(
