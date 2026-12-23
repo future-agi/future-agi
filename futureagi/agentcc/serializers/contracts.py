@@ -484,6 +484,9 @@ class GatewayConfigPatchRequestSerializer(serializers.Serializer):
     managed_models = serializers.DictField(
         child=JsonValueField(allow_null=True), required=False
     )
+    # The config version the patch was made from. When a section in the patch
+    # has changed since that version, the save is refused with 409.
+    expected_version = serializers.IntegerField(required=False, min_value=1)
     change_description = serializers.CharField(
         required=False, allow_blank=True, max_length=500
     )

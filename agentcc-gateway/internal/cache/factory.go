@@ -12,8 +12,9 @@ import (
 func NewBackend(cfg config.CacheConfig) (Backend, error) {
 	switch cfg.Backend {
 	case "", "memory":
-		store := NewStore(cfg.MaxEntries)
-		slog.Info("cache backend: memory", "max_entries", cfg.MaxEntries)
+		maxBytes := storeLimit("cache.max_size_bytes", cfg.MaxSizeBytes)
+		store := NewStoreWithMaxBytes(cfg.MaxEntries, maxBytes)
+		slog.Info("cache backend: memory", "max_entries", cfg.MaxEntries, "max_size_bytes", maxBytes)
 		return NewMemoryBackend(store), nil
 
 	case "disk":
@@ -72,8 +73,9 @@ func NewSemanticBackend(cfg config.SemanticCacheConfig) (SemanticBackend, error)
 
 	switch cfg.Backend {
 	case "", "memory":
-		store := NewSemanticStore(cfg.MaxEntries)
-		slog.Info("semantic cache backend: memory", "max_entries", cfg.MaxEntries)
+		maxBytes := storeLimit("cache.semantic.max_size_bytes", cfg.MaxSizeBytes)
+		store := NewSemanticStoreWithMaxBytes(cfg.MaxEntries, maxBytes)
+		slog.Info("semantic cache backend: memory", "max_entries", cfg.MaxEntries, "max_size_bytes", maxBytes)
 		return NewMemorySemanticBackend(store), nil
 
 	case "qdrant":

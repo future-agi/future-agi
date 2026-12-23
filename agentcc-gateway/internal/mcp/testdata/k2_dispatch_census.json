@@ -1183,13 +1183,13 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved by 79a88acd: paged control-plane spend read; same single sender)"
   },
-  "internal/tenant/sync.go|SyncFromControlPlane|AuthorizationSet": {
+  "internal/tenant/sync.go|fetchOrgConfigPage|AuthorizationSet": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved from SyncFromControlPlane: paged org config read; same single sender)"
   },
-  "internal/tenant/sync.go|SyncFromControlPlane|Do": {
+  "internal/tenant/sync.go|fetchOrgConfigPage|Do": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved from SyncFromControlPlane: paged org config read; same single sender)"
   },
   "internal/video/artifacts/s3.go|*S3.do|Do": {
     "count": 1,

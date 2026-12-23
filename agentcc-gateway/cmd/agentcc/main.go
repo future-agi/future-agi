@@ -594,18 +594,8 @@ func main() {
 	if budgetPlugin != nil {
 		orgInvalidators = append(orgInvalidators, budgetPlugin.InvalidateOrg)
 		if cfg.ControlPlane.URL != "" {
-			orgInvalidators = append(orgInvalidators, func(orgID string) {
-				go budgetPlugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
-					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					defer cancel()
-					summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
-					if err != nil {
-						slog.Warn("org budget reseed failed", "org_id", orgID, "period", period, "error", err)
-						return nil
-					}
-					return summary
-				})
-			})
+			orgInvalidators = append(orgInvalidators,
+				newOrgReseeder(syncCtxBg, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, budgetPlugin).orgChanged)
 		}
 	}
 	if ipaclPlugin != nil {
@@ -725,16 +715,17 @@ func main() {
 			func(providerID, model, endpointID string) (models.PriceCard, bool) {
 				return h.Deps().Prices(providerID, model, endpointID)
 			},
-			func(providerID, model string) int {
+			costPlugin.AdmissionPrice,
+			func(providerID, model string) (maxIn, maxOut int) {
 				db := h.ModelDB()
 				if db == nil {
-					return 0
+					return 0, 0
 				}
-				if _, out, ok := db.GetLimits(providerID + "/" + model); ok {
-					return out
+				if in, out, ok := db.GetLimits(providerID + "/" + model); ok {
+					return in, out
 				}
-				_, out, _ := db.GetLimits(model)
-				return out
+				in, out, _ := db.GetLimits(model)
+				return in, out
 			},
 			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens))
 	}
@@ -1062,6 +1053,8 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 	}
 	pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
 	p := budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
+	p.SetMaxCallTime(cfg.Server.MaxRequestTimeout)
+	p.SetDefaultHold(cfg.Budgets.DefaultHoldUSD)
 	sharedGlobal := false
 	if redisBudgetStore != nil {
 		p.SetRedisBudget(redisBudgetStore)
