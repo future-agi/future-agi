@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"math"
 	"sync"
 	"testing"
@@ -105,7 +106,7 @@ func TestOrgAdmissionEstimatorUsesOrgCustomPricing(t *testing.T) {
 			Request: &models.ChatCompletionRequest{
 				Model:     model,
 				MaxTokens: &max,
-				Messages:  []models.Message{{Role: "user", Content: "hello world"}},
+				Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"hello world"`)}},
 			},
 			Metadata: meta,
 		}
