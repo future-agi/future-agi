@@ -171,6 +171,18 @@ def test_another_failed_query_keeps_the_answer_of_the_page():
     assert _limit() == before
 
 
+def test_a_page_that_goes_on_after_a_slow_query_answers_with_the_timeout():
+    def read():
+        try:
+            _sleep()
+        except OperationalError:
+            return _query("SELECT 1")
+
+    resp = _Page(read).get(None)
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert resp.data["code"] == READ_TIMEOUT_CODE
+
+
 def test_another_database_error_is_not_a_timeout():
     def read():
         raise OperationalError("the connection is lost")
