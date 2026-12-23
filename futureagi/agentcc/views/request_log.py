@@ -706,7 +706,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
                     stream_while_member(
                         export_json(queryset, property_names), request, organization
                     ),
-                    content_type="application/x-ndjson",
+                    content_type="application/json",
                 )
                 response["Content-Disposition"] = (
                     'attachment; filename="agentcc-logs.json"'

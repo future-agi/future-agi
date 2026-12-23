@@ -83,8 +83,8 @@ custom properties: their columns move by one. **What to do:** read those by name
   `agent_step`, `agent_run_id`, `api_key_id`, `api_key_name`, `billing_mode`,
   `credential_type` and `attempt_count` after the columns it had.
 - Each custom property your organization declared is a `metadata.<name>` column
-  at the end of the CSV file, and a field of the `metadata` object on each JSON
-  line. Metadata you did not declare as a custom property is not in the file.
+  at the end of the CSV file, and a field of the `metadata` object of each JSON
+  row. Metadata you did not declare as a custom property is not in the file.
 - `api_key_name` is the name the key had when the request was made. It is empty
   where the gateway recorded none, as for a refused tool call; `api_key_id` is
   still there.
@@ -138,6 +138,64 @@ flow `GW-E2E-073`.
 **Who notices:** two people who change the same settings at the same time.
 **What to do:** after the message, open the settings again and make the change
 again.
+
+### Failover and fallback models follow the provider's own status
+
+- With no status list set, a request now also moves to the next provider or
+  fallback model when the provider itself answers 401, 402, 403 or 404: it
+  refused the key, the credit, the access or the model. 429, 500, 502, 503,
+  504 and timeouts move it as before.
+- A provider's 4xx is judged by that status alone, whatever its error body
+  looks like. Before, a 4xx counted as the 502 it was answered with when the
+  gateway could not read its body or, for Anthropic and Gemini, did not know
+  its error type. So a 400 could move a request to another model, for example
+  Gemini's `FAILED_PRECONDITION`, and now does not. A list that names only 5xx
+  codes no longer matches such a 4xx.
+- The gateway's own 401, 402, 403 and 404, and a provider's 403 for content
+  moderation, never move a request, even when the list names the code. The
+  moderation mark in OpenRouter's `error.metadata` counts as one when the
+  provider's API format is `openai`. A request that sent `models` still moves
+  past a model that no provider serves, or that the key or the organization's
+  rules do not allow.
+- `models`, `fallbacks` and the fallback `on_status_codes` of
+  `x-agentcc-config` follow the same rule. Retry and circuit-breaker lists do
+  not change.
+- A request on the organization's own key never moves to Future AGI credits,
+  unless the operator turned on `managed.mixed_billing_chains`. A provider
+  that the organization's rules refuse is never tried.
+- A Responses request that every provider refused names the provider that
+  refused last, not the one it was routed to first.
+
+Chat and Messages move to the next provider and then down the chain.
+`/v1/responses` moves only to the next provider of the same model. A queued
+chat job and the other endpoints make one call and answer the provider's
+error, as before.
+
+This replaces the default list in C49 and, for failover, the matching in F38.
+
+Proof: `internal/routing` `TestShouldFailoverJudgesTheProvidersOwnStatus`,
+`internal/server` `TestModelFallbackFollowsTheProvidersOwnStatus`,
+`TestARefusedOwnKeyNeverMovesTheRequestToCredits`,
+`TestAProvidersRefusalMovesOnlyWhereTheOrgRulesAllow`,
+`TestOrgFailoverMovesPastARejectedOwnKey`,
+`TestOnlyChatAndMessagesMoveToAnotherModelAfterARefusal`,
+`TestOwnModelsAreHeldToTheCallersStatusList`,
+`TestResponsesFailoverKeepsWhoPays`.
+
+**Who notices:** an organization that has failover on, or a fallback chain, and
+set no status codes of its own. It gets the new default: more of its requests
+move, which can change their cost. A key that a provider refuses no longer
+shows as failed requests when another provider or model answers. An alert on
+the error rate counts only the final answer, so it can stay silent. The
+request log shows the refused attempt. An organization that pressed "Reset
+defaults" on the Fallbacks page before holds the old codes as its own list. It
+does not get 401 to 404, and a 401, 403 or 404 with a body that the gateway
+could not read no longer moves its requests. **What to do:** in that case,
+press "Reset defaults" again to get the new list. To keep the old triggers,
+set the failover status codes to 429, 500, 502, 503 and 504. That list does
+not apply to a request that sends its own `models`: such a caller sets
+`on_status_codes` in `x-agentcc-config`. Check the request log for refused
+keys.
 
 ### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
@@ -686,6 +744,25 @@ one query. **What to do:** choose a shorter time range, or set
 `AGENTCC_READ_QUERY_TIMEOUT_SECONDS` on the backend. `0` switches the limit off.
 
 Proof: `futureagi/agentcc/tests/test_read_time_limit.py`.
+
+### Logs: Export > JSON is one JSON array, and a cut tool error shows that it is cut
+
+- `GET /agentcc/request-logs/export/?export_format=json` answers one JSON array,
+  as `application/json`. Before, `agentcc-logs.json` held one object on each
+  line, which a JSON reader refuses. This does not change the fields of a
+  row. The rows are still streamed. If the export stops before the end, the array stays open,
+  so a JSON reader refuses the file.
+- The export of MCP tool calls keeps one object on each line, and its file name
+  now says so: `mcp-tool-calls.ndjson`, before `mcp-tool-calls.json`.
+- A tool call's error message longer than 512 characters now ends with "…". It
+  still fits in 512 characters. Before, the cut had no sign. Calls that are
+  already stored keep their text.
+
+**Who notices:** a script that reads the JSON export line by line. **What to
+do:** parse the whole answer as one array. With `jq`, read `.[]`.
+
+Proof: `test_export_json`, `test_agentcc_export_json_streams_one_array`,
+`TestErrorMessageScrubbedAndCut`, `test_oversized_fields_clamp_or_drop_and_model_str`.
 
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
@@ -1352,6 +1429,23 @@ Proof: `TestProviderPresetLoadBeforeValidation`,
 `TestHostedProfileProviderPresetKeepsExplicitInsecureRefusals` in the
 gateway's config and providers packages. Upstream request checks use synthetic local servers, not
 vendor APIs.
+
+### The console can tell whether SIEM export is on
+
+The MCP status answer (`GET /agentcc/gateways/{id}/mcp-status/`) now includes
+`features.siem_export`, the value of the platform's
+`AGENTCC_SIEM_EXPORT_ENABLED` switch. Before, the answer left it out, so the
+SIEM export card under Settings > General always said that the status could not
+be checked. The card now shows On or Off. The switch and its default (off) do not
+change.
+
+Proof: `test_mcp_status_reports_siem_export_feature_from_the_deployment_switch`
+covers the switch on, off and unset, with the gateway reachable and
+unreachable. It calls the view with a stubbed gateway probe.
+
+**Who notices:** anyone who opens Settings > General.
+**What to do:** nothing. On an install with the switch on, note that no schedule
+sends the queue: run `python manage.py agentcc_siem_deliver` regularly.
 
 ### Decision routes and checks on the request
 
@@ -4298,6 +4392,12 @@ always wins. A virtual server that names no key, agent or user is open to
 every key of its organization. The MCP tools page's Virtual servers tab
 edits them.
 
+An MCP client can sign in to a virtual server for a person, who approves it
+on the console's consent page (`/gateway/mcp/authorize`).
+Approving gives the client new access, so the page needs the person's own
+password or OAuth sign-in: an API key, a SAML session and a session that
+support started get 403. The platform's own MCP server has the same rule.
+
 **N16. One record for every tool call.** Every `tools/call` through
 `/mcp` or a virtual server is recorded once, whatever its outcome:
 `success`, `is_error`, `denied` (with its code, such as `tool_denied` or
@@ -4309,12 +4409,16 @@ result only under content mode `full`, and never a key, a bearer or the
 session id. Every result a call returns carries
 `_meta["io.futureagi/tool_call"]` with that record's `tool_call_id`.
 
-- `GET /agentcc/mcp/tool-calls/` lists the organization's calls, newest
-  first, 50 to a page (`limit` up to 100), filtered by `run_id`,
-  `agent_id`, `api_key_id`, `server_id`, `tool` or `outcome` (each a comma
-  list), `billing_mode`, and `from` and `to` (ISO 8601).
-  `GET /agentcc/mcp/tool-calls/{id}/` is one call. The MCP tools page's
-  Tool calls tab shows them.
+- `GET /agentcc/mcp/tool-calls/` lists calls, newest first, 50 to a page
+  (`limit` up to 100), filtered by `run_id`, `agent_id`, `api_key_id`,
+  `server_id`, `tool` or `outcome` (each a comma list), `billing_mode`,
+  and `from` and `to` (ISO 8601). An organization Owner or Admin reads the
+  whole organization's calls; anyone else, and a workspace-bound API key,
+  reads only the calls made as that user. The same rule covers one call
+  (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
+  and the arguments and result shown on an approval
+  (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls tab
+  shows them.
 
 **N17. Apps from the connector catalogue.** The gateway ships a catalogue
 of apps (`agentcc-gateway/catalog/connectors`), and the Integrations page

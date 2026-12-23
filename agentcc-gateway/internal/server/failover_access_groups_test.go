@@ -532,6 +532,10 @@ func TestResponsesFailoverKeepsWhoPays(t *testing.T) {
 	}{
 		{"own_key_fails", []string{"operator", "openrouter"}, http.StatusServiceUnavailable, false,
 			`502 provider_503 Provider "operator" returned HTTP 503: fixture upstream failure`, map[string][]string{"operator": {ownKey}}},
+		{"own_key_refused", []string{"operator", "openrouter"}, http.StatusUnauthorized, false,
+			`502 provider_auth_failed Your provider "operator" rejected the API key saved for it (HTTP 401). Update that key on the Gateway Providers page; your gateway API key is valid.`, map[string][]string{"operator": {ownKey}}},
+		{"own_key_refused_on_the_first", []string{"operator", "openrouter"}, http.StatusUnauthorized, true,
+			"200", map[string][]string{"operator": {ownKey}, "openrouter": {ownSecondKey}}},
 		{"credits_listed_first", []string{"openrouter", "operator"}, http.StatusOK, false,
 			"200", map[string][]string{"operator": {ownKey}}},
 		{"own_key_on_both", []string{"operator", "openrouter"}, http.StatusServiceUnavailable, true,
