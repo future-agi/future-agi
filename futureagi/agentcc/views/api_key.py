@@ -30,7 +30,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyUpdateSerializer,
     AgentccAPIKeyWithWarningSerializer,
 )
-from agentcc.services import auth_bridge, ee_agent_key_policy
+from agentcc.services import auth_bridge, deployment_grants, ee_agent_key_policy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
@@ -275,6 +275,7 @@ class AgentccAPIKeyViewSet(
             if source_key is not None and revoke_rotated_key:
                 already_revoked = False
                 with transaction.atomic():
+                    deployment_grants.lock_grant_of(source_key)
                     locked_source = (
                         AgentccAPIKey.no_workspace_objects.select_for_update().get(
                             pk=source_key.pk
@@ -288,6 +289,7 @@ class AgentccAPIKeyViewSet(
                     else:
                         locked_source.status = AgentccAPIKey.REVOKED
                         locked_source.save(update_fields=["status", "updated_at"])
+                        deployment_grants.key_revoked(locked_source)
                         source_key = locked_source
                 if already_revoked:
                     try:
@@ -298,7 +300,18 @@ class AgentccAPIKeyViewSet(
                         )
                     return self._gm.bad_request("Cannot rotate a revoked API key.")
 
-                source_key, gateway_failed = auth_bridge.revoke_key(source_key)
+                # The old key is revoked and the new secret is only in this
+                # response: any failure here is the gateway missing the revoke,
+                # never an error that loses the secret.
+                try:
+                    source_key, gateway_failed = auth_bridge.revoke_key(source_key)
+                except Exception as exc:  # noqa: BLE001 - after the commit: logged, reported as gateway_failed
+                    logger.exception(
+                        "gateway_unreachable_on_key_rotation",
+                        key_id=source_key.gateway_key_id,
+                        error_class=type(exc).__name__,
+                    )
+                    gateway_failed = True
                 gateway_revocation_confirmed = not gateway_failed
                 if gateway_failed:
                     revoke_warning = (
@@ -362,11 +375,25 @@ class AgentccAPIKeyViewSet(
         except AgentccProject.DoesNotExist:
             return self._gm.not_found("Project not found")
         except GatewayClientError as e:
-            logger.exception("api_key_create_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_create_gateway_error", e)
         except Exception as e:
             logger.exception("api_key_create_error", error=str(e))
             return self._gm.bad_request(str(e))
+
+    def _gateway_failed(self, event, error):
+        """The answer when the gateway did not make a change.
+
+        A gateway that is down or not ready yet is a 503: the same request works
+        later. Any other refusal is a 400 with the reason of the gateway.
+        """
+        logger.exception(event, error=str(error))
+        if error.status_code in (None, status.HTTP_503_SERVICE_UNAVAILABLE):
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "The gateway is not available right now. Try again in a moment.",
+                code="gateway_unavailable",
+            )
+        return self._gm.bad_request(f"Gateway error: {error}")
 
     def _refuse_key_change(self, request, api_key, updated_fields=()):
         """Return a 403 response when the caller may not change ``api_key``.
@@ -458,8 +485,7 @@ class AgentccAPIKeyViewSet(
         except Http404:
             return self._gm.not_found("API key not found")
         except GatewayClientError as e:
-            logger.exception("api_key_update_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_update_gateway_error", e)
         except Exception as e:
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -474,8 +500,7 @@ class AgentccAPIKeyViewSet(
         except Http404:
             return self._gm.not_found("API key not found")
         except GatewayClientError as e:
-            logger.exception("api_key_destroy_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_destroy_gateway_error", e)
 
         from accounts.models.audit_log import AuditAction, AuditScope
         from tfc.utils.audit import log_audit
@@ -691,8 +716,7 @@ class AgentccAPIKeyViewSet(
             count = auth_bridge.sync_keys(org=org)
             return self._gm.success_response({"synced": count})
         except GatewayClientError as e:
-            logger.exception("api_key_sync_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_sync_error", e)
         except Exception as e:
             logger.exception("api_key_sync_error", error=str(e))
             return self._gm.bad_request(str(e))

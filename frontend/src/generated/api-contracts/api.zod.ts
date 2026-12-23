@@ -9798,6 +9798,7 @@ export const AgentccGatewaysUpdateConfigBody = zod.object({
   managed_models: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
     .optional(),
+  expected_version: zod.number().min(1).optional(),
   change_description: zod
     .string()
     .max(agentccGatewaysUpdateConfigBodyChangeDescriptionMax)
@@ -13842,24 +13843,33 @@ export const AgentccMcpVendorConnectionsConnectCreateResponse = zod.object({
 });
 
 /**
- * Per-org gateway configuration management. Configs are versioned and immutable.
+ * With ``limit`` the versions come in pages. While older versions remain,
+``next_before_version`` is the ``before_version`` of the next page.
+ * @summary List the organization's config versions, newest first.
  */
+export const agentccOrgConfigsListQueryLimitMax = 100;
+
 export const AgentccOrgConfigsListQueryParams = zod.object({
-  page: zod
-    .number()
-    .optional()
-    .describe("A page number within the paginated result set."),
   limit: zod
     .number()
+    .min(1)
+    .max(agentccOrgConfigsListQueryLimitMax)
     .optional()
-    .describe("Number of results to return per page."),
+    .describe(
+      "Most versions to return in one page, newest first. Without it, every version is returned in one answer.",
+    ),
+  before_version: zod
+    .number()
+    .min(1)
+    .optional()
+    .describe(
+      "Return the versions older than this one: the next_before_version of the page before. Needs limit.",
+    ),
 });
 
 export const AgentccOrgConfigsListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
       id: zod.guid().optional(),
       organization: zod.guid().optional(),
@@ -13889,6 +13899,12 @@ export const AgentccOrgConfigsListResponse = zod.object({
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
   ),
+  next_before_version: zod
+    .number()
+    .optional()
+    .describe(
+      "The before_version of the next page. Sent only with limit, while older versions remain.",
+    ),
 });
 
 /**
@@ -138961,6 +138977,15 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
   named_count: zod
     .number()
     .describe("The named runs only: ``count`` without the untagged bucket."),
+  environment_name: zod
+    .union([
+      zod
+        .string()
+        .min(1)
+        .describe("Display name of the target environment or ready release."),
+      zod.null(),
+    ])
+    .optional(),
   page: zod.number(),
   page_size: zod.number(),
   results: zod.array(
@@ -139267,7 +139292,8 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
   page_size: zod.number(),
   results: zod.array(
     zod.object({
-      environment_id: zod.guid(),
+      environment_id: zod.union([zod.guid(), zod.null()]),
+      suite_release_id: zod.union([zod.guid(), zod.null()]).optional(),
       environment_name: zod.string().min(1),
       active_lock: zod.union([
         zod
@@ -139919,6 +139945,15 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
   named_count: zod
     .number()
     .describe("The named runs only: ``count`` without the untagged bucket."),
+  environment_name: zod
+    .union([
+      zod
+        .string()
+        .min(1)
+        .describe("Display name of the target environment or ready release."),
+      zod.null(),
+    ])
+    .optional(),
   page: zod.number(),
   page_size: zod.number(),
   results: zod.array(

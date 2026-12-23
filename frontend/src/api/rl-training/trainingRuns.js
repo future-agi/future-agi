@@ -3,6 +3,16 @@ import axios, { endpoints } from "src/utils/axios";
 import { rlTrainingKeys } from "./keys";
 import { useRlAccess } from "./rlAccess";
 
+export const READY_RL_PREFIX = "ready:";
+export const isReadyEnvId = (id) =>
+  typeof id === "string" && id.startsWith(READY_RL_PREFIX);
+export const readyReleaseId = (id) =>
+  isReadyEnvId(id) ? id.slice(READY_RL_PREFIX.length) : null;
+export const rlTrainingUrl = (key, id, ...rest) =>
+  isReadyEnvId(id)
+    ? endpoints.rlTrainingReady[key](readyReleaseId(id), ...rest)
+    : endpoints.rlTraining[key](id, ...rest);
+
 // runs/, runs/<run_ref>/ and compare/ (rl_ui_runs.py). Rates are
 // 0-1. A run_ref (tr_, hr_, or "untagged") is opaque here: it is only sent back.
 
@@ -82,6 +92,7 @@ export const runFromApi = (row) =>
 export const runsFromApi = (data = {}) => ({
   count: data.count ?? 0,
   namedCount: data.named_count ?? 0,
+  environmentName: data.environment_name ?? null,
   results: (data.results ?? []).map(runFromApi),
 });
 
@@ -145,13 +156,15 @@ export const compareFromApi = (data = {}) => {
 };
 
 // workspace/runs/ (rl_ui_runs.list_workspace_runs) sends one row per run, newest first
-// across environments, plus a row with run null for an environment with none. The page's
-// rows are grouped by environment here, in the order each first shows.
+// across environments and ready releases, plus a row with run null for an environment with
+// none. The page's rows are grouped by target here, in the order each first shows.
 /** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiWorkspaceRunListApi>} [data] */
 export const workspaceRunsFromApi = (data = {}) => {
   /**
    * @type {Map<string, {
-   *   environmentId: string,
+   *   environmentId: string | null,
+   *   suiteReleaseId: string | null,
+   *   isReady: boolean,
    *   environmentName: string,
    *   lock: ReturnType<typeof lockRefFromApi>,
    *   runs: ReturnType<typeof runFromApi>[],
@@ -159,16 +172,22 @@ export const workspaceRunsFromApi = (data = {}) => {
    */
   const groups = new Map();
   (data.results ?? []).forEach((row) => {
-    if (!groups.has(row.environment_id)) {
-      groups.set(row.environment_id, {
-        environmentId: row.environment_id,
+    const isReady = Boolean(row.suite_release_id) && !row.environment_id;
+    const environmentId = isReady
+      ? `${READY_RL_PREFIX}${row.suite_release_id}`
+      : row.environment_id;
+    if (!groups.has(environmentId)) {
+      groups.set(environmentId, {
+        environmentId,
+        suiteReleaseId: row.suite_release_id ?? null,
+        isReady,
         environmentName: row.environment_name,
         // The environment's active lock, or null when it isn't locked.
         lock: lockRefFromApi(row.active_lock),
         runs: [],
       });
     }
-    if (row.run) groups.get(row.environment_id).runs.push(runFromApi(row.run));
+    if (row.run) groups.get(environmentId).runs.push(runFromApi(row.run));
   });
   return { count: data.count ?? 0, groups: [...groups.values()] };
 };
@@ -201,22 +220,27 @@ export const useTrainingRuns = (
     keepPage = false,
   } = {},
 ) => {
-  const access = useRlAccess(envId, { enabled: enabled && !lockId });
+  const isReady = isReadyEnvId(envId);
+  const access = useRlAccess(envId, {
+    enabled: enabled && !lockId && !isReady,
+  });
   // undefined while rl-access loads, null when not locked; a lock with no id (an older
-  // backend) lists unfiltered.
-  const activeLock = access.data
-    ? access.data.locked
-      ? access.data.lock?.id ?? ""
-      : null
-    : undefined;
-  const lock = lockId ?? activeLock;
+  // backend) lists unfiltered. Ready releases have no lock filter.
+  const activeLock = isReady
+    ? ""
+    : access.data
+      ? access.data.locked
+        ? access.data.lock?.id ?? ""
+        : null
+      : undefined;
+  const lock = isReady ? "" : lockId ?? activeLock;
   return useQuery({
     queryKey: rlTrainingKeys.runs(envId, page, lock, pageSize),
     queryFn: async ({ signal }) =>
       lock === null
         ? NO_RUNS
         : (
-            await axios.get(endpoints.rlTraining.runs(envId), {
+            await axios.get(rlTrainingUrl("runs", envId), {
               signal,
               params: {
                 page,
@@ -249,8 +273,7 @@ export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.run(envId, runRef),
     queryFn: async ({ signal }) =>
-      (await axios.get(endpoints.rlTraining.run(envId, runRef), { signal }))
-        .data,
+      (await axios.get(rlTrainingUrl("run", envId, runRef), { signal })).data,
     select: runDetailFromApi,
     enabled: Boolean(envId && runRef) && enabled,
     meta: { errorHandled: true },
@@ -285,7 +308,7 @@ export const useCompare = (envId, refs = [], { enabled = true } = {}) =>
     queryKey: rlTrainingKeys.compare(envId, refs),
     queryFn: async ({ signal }) =>
       (
-        await axios.get(endpoints.rlTraining.compare(envId), {
+        await axios.get(rlTrainingUrl("compare", envId), {
           signal,
           params: { runs: refs.join(",") },
         })

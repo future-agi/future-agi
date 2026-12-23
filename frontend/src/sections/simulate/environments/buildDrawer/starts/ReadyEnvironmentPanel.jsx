@@ -2,6 +2,9 @@ import PropTypes from "prop-types";
 import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Box, Stack, Tab, Tabs } from "@mui/material";
+import { useReadyRlAccess } from "src/api/rl-training/rlAccess";
+import { RL_COPY } from "../../workspace/rl/rl.constants";
+import RlTrainingGuide from "../../workspace/rl/RlTrainingGuide";
 import { READY_CONNECT_PARAM } from "./ReadyAgentConnectSidebar";
 import CustomizeTab from "./readyEnvironment/CustomizeTab";
 import UseTab from "./readyEnvironment/UseTab";
@@ -9,8 +12,8 @@ import WorldTab from "./readyEnvironment/WorldTab";
 import { isLockedBenchmark } from "./readyEnvironment/readyWorldText";
 
 /**
- * A ready environment, opened from its card: World, Use with my agent and Customize.
- * Published locks expose verified splits; RL endpoints are a separate capability.
+ * A ready environment, opened from its card: World, Use with my agent, Customize,
+ * and RL training when the ready RL access endpoint reports it trainable.
  */
 export default function ReadyEnvironmentPanel({
   item,
@@ -18,6 +21,10 @@ export default function ReadyEnvironmentPanel({
   onOtherWorld,
 }) {
   const { world } = item;
+  const readyAccess = useReadyRlAccess(world.suite?.id);
+  const hasRlTraining = Boolean(
+    readyAccess.data?.ready && (readyAccess.data.lock?.trainTasks ?? 0) > 0,
+  );
   const [params] = useSearchParams();
   const connecting = Boolean(params.get(READY_CONNECT_PARAM));
   const [tab, setTab] = useState(
@@ -66,6 +73,7 @@ export default function ReadyEnvironmentPanel({
           label={isLockedBenchmark(world) ? "Copy to edit" : "Customize"}
           {...tabProps("customize")}
         />
+        {hasRlTraining && <Tab label={RL_COPY.title} {...tabProps("rl")} />}
       </Tabs>
       {panel(
         "world",
@@ -84,6 +92,15 @@ export default function ReadyEnvironmentPanel({
         />,
       )}
       {panel("customize", <CustomizeTab world={world} />)}
+      {hasRlTraining &&
+        panel(
+          "rl",
+          <RlTrainingGuide
+            env={{ id: "", name: world.name }}
+            access={readyAccess.data}
+            ready
+          />,
+        )}
     </Stack>
   );
 }

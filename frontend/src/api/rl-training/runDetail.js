@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
-import { creditsFromApi } from "./trainingRuns";
+import axios from "src/utils/axios";
+import { creditsFromApi, rlTrainingUrl } from "./trainingRuns";
 import { rlTrainingKeys } from "./keys";
 
 // One run's tabs (rl_ui.py): scenarios/, pass-rules/ and attempts/ filtered by ?run=<run_ref>,
@@ -185,7 +185,7 @@ export const useRunScenarios = (
     envId,
     runRef,
     "scenarios",
-    envId && endpoints.rlTraining.scenarios(envId),
+    envId && rlTrainingUrl("scenarios", envId),
     { run: runRef, page, page_size: pageSize },
     scenariosFromApi,
     enabled,
@@ -201,7 +201,7 @@ export const useRunPassRules = (envId, runRef, { enabled = true } = {}) =>
     envId,
     runRef,
     "pass-rules",
-    envId && endpoints.rlTraining.passRules(envId),
+    envId && rlTrainingUrl("passRules", envId),
     { run: runRef },
     passRulesFromApi,
     enabled,
@@ -231,7 +231,7 @@ export const useRunAttempts = (
     envId,
     runRef,
     "attempts",
-    envId && endpoints.rlTraining.attempts(envId),
+    envId && rlTrainingUrl("attempts", envId),
     {
       run: runRef,
       page,
@@ -257,7 +257,7 @@ export const useRunLogs = (
     envId,
     runRef,
     "logs",
-    envId && runRef && endpoints.rlTraining.runLogs(envId, runRef),
+    envId && runRef && rlTrainingUrl("runLogs", envId, runRef),
     { page, page_size: pageSize },
     runLogsFromApi,
     enabled,
@@ -272,8 +272,7 @@ export const useAttempt = (envId, ref, { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.attempt(envId, ref),
     queryFn: async ({ signal }) =>
-      (await axios.get(endpoints.rlTraining.attempt(envId, ref), { signal }))
-        .data,
+      (await axios.get(rlTrainingUrl("attempt", envId, ref), { signal })).data,
     select: attemptFromApi,
     enabled: Boolean(envId && ref) && enabled,
     meta: { errorHandled: true },
@@ -296,9 +295,7 @@ export const useAttemptLog = (envId, ref, { enabled = true } = {}) =>
     queryFn: async ({ signal }) => {
       try {
         return (
-          await axios.get(endpoints.rlTraining.attemptLog(envId, ref), {
-            signal,
-          })
+          await axios.get(rlTrainingUrl("attemptLog", envId, ref), { signal })
         ).data;
       } catch (error) {
         if (isLogNotKept(error)) return null;

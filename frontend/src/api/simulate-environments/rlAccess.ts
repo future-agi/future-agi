@@ -1,4 +1,4 @@
-import { apiPath } from "src/api/contracts/api-surface";
+import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 import type { RlAccessResponseApi } from "src/generated/api-contracts/api.schemas";
 import axiosInstance, { endpoints } from "src/utils/axios";
 
@@ -16,6 +16,21 @@ export interface MintedRlTrainerKey {
   type?: string;
 }
 
+export interface ReadyRlAccessResponse {
+  suite_release_id: string;
+  ready: boolean;
+  release?: {
+    environment?: { name: string; digest: string };
+    suite?: { name: string; digest: string };
+  };
+  train_tasks: number;
+  test_tasks: number;
+  env_name: string;
+  base_url: string;
+  reward_version?: string | null;
+  sessions: unknown[];
+}
+
 export async function getRlAccess(
   environmentId: string,
   { signal }: { signal?: AbortSignal } = {},
@@ -25,6 +40,17 @@ export async function getRlAccess(
       environment_id: environmentId,
     }),
     { signal },
+  );
+  return data;
+}
+
+export async function getReadyRlAccess(
+  suiteReleaseId: string,
+): Promise<ReadyRlAccessResponse> {
+  const { data } = await axiosInstance.get<ReadyRlAccessResponse>(
+    uncontractedApiPath("/simulate/api/rl-access/ready/{suite_release_id}/", {
+      suite_release_id: suiteReleaseId,
+    }),
   );
   return data;
 }
