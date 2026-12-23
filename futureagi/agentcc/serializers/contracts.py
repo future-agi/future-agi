@@ -484,6 +484,9 @@ class GatewayConfigPatchRequestSerializer(serializers.Serializer):
     managed_models = serializers.DictField(
         child=JsonValueField(allow_null=True), required=False
     )
+    # The config version the patch was made from. When a section in the patch
+    # has changed since that version, the save is refused with 409.
+    expected_version = serializers.IntegerField(required=False, min_value=1)
     change_description = serializers.CharField(
         required=False, allow_blank=True, max_length=500
     )
@@ -904,6 +907,25 @@ class SpendSummaryQuerySerializer(serializers.Serializer):
     period = serializers.ChoiceField(
         choices=("daily", "weekly", "monthly", "total"), required=False
     )
+    org_id = serializers.UUIDField(
+        required=False,
+        help_text="Answer for this organization only. orgs is empty when it has no spend.",
+    )
+    page_size = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=1000,
+        help_text="The most organizations in one answer. Without it, one answer has all of them.",
+    )
+    cursor = serializers.UUIDField(
+        required=False,
+        help_text="next_cursor of the previous page. Needs page_size.",
+    )
+
+    def validate(self, attrs):
+        if "cursor" in attrs and "page_size" not in attrs:
+            raise serializers.ValidationError({"cursor": "Needs page_size."})
+        return attrs
 
 
 class SpendSummaryOrgSerializer(serializers.Serializer):
@@ -917,6 +939,11 @@ class SpendSummaryResultSerializer(serializers.Serializer):
     period = serializers.ChoiceField(choices=("daily", "weekly", "monthly", "total"))
     period_start = serializers.DateTimeField()
     orgs = serializers.DictField(child=SpendSummaryOrgSerializer())
+    next_cursor = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Sent when page_size is set. Empty on the last page.",
+    )
 
 
 class SpendSummaryResponseSerializer(serializers.Serializer):

@@ -67,7 +67,18 @@ const STATUS_CONFIG = {
     label: "Failed",
   },
   void: { color: "default", icon: "solar:danger-circle-linear", label: "Void" },
+  // Stripe's own statuses, on invoices read from Stripe: issued and not paid
+  // yet, and given up on after the retries.
+  open: { color: "warning", icon: "solar:danger-circle-linear", label: "Due" },
+  uncollectible: {
+    color: "error",
+    icon: "solar:danger-circle-linear",
+    label: "Uncollectible",
+  },
 };
+
+// Invoices nobody can or needs to pay.
+const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
 
 export function formatBillingPeriod(period) {
   if (typeof period !== "string") return period ?? "";
@@ -340,6 +351,9 @@ function formatInvoicePlans(inv, detail = null) {
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
   const status = STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
+  // Paid invoices keep their Stripe page too (it is the receipt), so the
+  // status decides, not the address.
+  const payUrl = NOT_PAYABLE.has(inv.status) ? null : inv.hosted_invoice_url;
 
   const { data: detail, isFetching } = useQuery({
     queryKey: ["v2-invoice-detail", inv.id],
@@ -404,8 +418,22 @@ function InvoiceRow({ inv }) {
           />
         </TableCell>
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
-          {/* The link holds the invoice's own address, so replay records it
+          {/* Each link holds the invoice's own address, so replay records it
               as a blocked box. */}
+          {payUrl && (
+            <Button
+              {...replayBlockProps()}
+              size="small"
+              variant="outlined"
+              href={payUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              sx={{ whiteSpace: "nowrap" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              Pay invoice
+            </Button>
+          )}
           {inv.stripe_pdf_url && (
             <IconButton
               {...replayBlockProps("row-hover-action")}
@@ -536,6 +564,7 @@ InvoiceRow.propTypes = {
     plans: PropTypes.arrayOf(PropTypes.string),
     total: PropTypes.number,
     status: PropTypes.string,
+    hosted_invoice_url: PropTypes.string,
     stripe_pdf_url: PropTypes.string,
   }).isRequired,
 };
@@ -809,7 +838,13 @@ export default function BillingPageV2() {
       </Box>
 
       {/* Invoice history */}
-      <Typography variant="subtitle1" fontWeight={600} mt={4} mb={2}>
+      <Typography
+        id="billing-invoices"
+        variant="subtitle1"
+        fontWeight={600}
+        mt={4}
+        mb={2}
+      >
         Invoice History
       </Typography>
       <InvoiceHistory />

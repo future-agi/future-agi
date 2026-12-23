@@ -6,8 +6,6 @@
         "SECRET_KEY",
         "PG_PASSWORD",
         "MINIO_ROOT_PASSWORD",
-        "AGENTCC_INTERNAL_API_KEY",
-        "AGENTCC_ADMIN_TOKEN",
         "CH_PASSWORD"
       ],
       "path": "bin/lib/secrets.sh",
@@ -27,6 +25,18 @@
       "entrypoint": "write_secrets",
       "availability": "every_install",
       "reason": "The installer fills an absent Fernet key without replacing an existing key."
+    },
+    {
+      "variables": [
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_ADMIN_TOKEN"
+      ],
+      "path": "bin/lib/secrets.sh",
+      "language": "shell",
+      "symbol": "replace_published_gateway_tokens",
+      "entrypoint": "write_secrets",
+      "availability": "every_install",
+      "reason": "The installer generates both on fresh installs; on any install the installer and bin/update apply (deploy/update/gateway_tokens.py) replace a value the LLM gateway refuses (a CHANGEME- placeholder, one containing a default published in this repository, or empty on Distributed, where Compose falls back to the published default) with 64 hex characters. Nothing but .env keeps either value, so the app and the gateway take the new one at their next start; operator values are preserved."
     },
     {
       "variables": [

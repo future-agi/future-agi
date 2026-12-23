@@ -3,8 +3,10 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"runtime"
 	"strings"
 	"sync"
+	"unsafe"
 )
 
 // ContentKind classifies a Message.Content JSON value.
@@ -40,35 +42,47 @@ type ParsedMessageContent struct {
 
 type parsedContentCache struct {
 	once   sync.Once
-	raw    json.RawMessage
 	parsed *ParsedMessageContent
+}
+
+type contentCacheKey struct {
+	addr uintptr
+	len  int
+}
+
+var contentCacheRegistry sync.Map // map[contentCacheKey]*parsedContentCache
+
+func registerContentCache(raw json.RawMessage) {
+	if len(raw) == 0 {
+		return
+	}
+	base := &raw[0]
+	key := contentCacheKey{addr: uintptr(unsafe.Pointer(base)), len: len(raw)}
+	entry := &parsedContentCache{}
+	if _, loaded := contentCacheRegistry.LoadOrStore(key, entry); !loaded {
+		runtime.AddCleanup(base, func(k contentCacheKey) {
+			contentCacheRegistry.CompareAndDelete(k, entry)
+		}, key)
+	}
 }
 
 // ParsedContent returns a cached single-pass summary of m.Content.
 // Messages decoded through ChatCompletionRequest.UnmarshalJSON share one cache
-// across value copies so repeated checks do not re-parse large content arrays.
+// across value copies (keyed by the backing Content slice) without adding
+// hidden fields to Message, so reflect.DeepEqual on Message values stays exact.
 // If m.Content is replaced with a different slice, the new slice is parsed.
 func (m Message) ParsedContent() *ParsedMessageContent {
-	if c := m.contentCache; c != nil {
-		c.once.Do(func() {
-			c.raw = m.Content
-			c.parsed = parseMessageContent(m.Content)
-		})
-		if sameRawSlice(c.raw, m.Content) {
+	if len(m.Content) > 0 {
+		key := contentCacheKey{addr: uintptr(unsafe.Pointer(&m.Content[0])), len: len(m.Content)}
+		if v, ok := contentCacheRegistry.Load(key); ok {
+			c := v.(*parsedContentCache)
+			c.once.Do(func() {
+				c.parsed = parseMessageContent(m.Content)
+			})
 			return c.parsed
 		}
 	}
 	return parseMessageContent(m.Content)
-}
-
-func sameRawSlice(a, b json.RawMessage) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	if len(a) == 0 {
-		return true
-	}
-	return &a[0] == &b[0]
 }
 
 func isStrictJSONStringRaw(raw json.RawMessage) (string, bool) {

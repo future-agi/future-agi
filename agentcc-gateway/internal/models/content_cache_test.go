@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,19 @@ func TestParsedContentCachedAcrossValueCopies(t *testing.T) {
 	}
 	if p3.Kind != ContentKindString || p3.Text != "plain text now" || !p3.StrictText || p3.HasImage {
 		t.Fatalf("unexpected replaced ParsedContent: %+v", p3)
+	}
+
+	// Unmarshaled messages must remain reflect.DeepEqual to literal Message values
+	// with the same fields (no hidden cache pointer field on Message).
+	var roundTripped ChatCompletionRequest
+	if err := json.Unmarshal([]byte(`{"messages":[{"role":"user","content":"passed through"}]}`), &roundTripped); err != nil {
+		t.Fatalf("unmarshal error: %v", err)
+	}
+	wantLiteral := &ChatCompletionRequest{
+		Messages: []Message{{Role: "user", Content: json.RawMessage(`"passed through"`)}},
+	}
+	if !reflect.DeepEqual(&roundTripped, wantLiteral) {
+		t.Fatalf("round-tripped request = %+v, want reflect.DeepEqual to %+v", &roundTripped, wantLiteral)
 	}
 }
 

@@ -21,7 +21,7 @@ var (
 	startupSyncMaxRetry   = 30 * time.Second
 	startupSyncWarnAfter  = 2 * time.Minute
 	startupSyncWarnEvery  = 5 * time.Minute
-	startupSyncTimeout    = 10 * time.Second // per request
+	startupSyncTimeout    = 10 * time.Second // the key list; orgSyncLoadTimeout bounds the org configs
 )
 
 // syncOnStartup loads org configs and API keys from the control plane,
@@ -39,14 +39,12 @@ func syncOnStartup(ctx context.Context, baseURL, adminToken string, store *Store
 	for attempt := 1; ; attempt++ {
 		var errs []error
 		if !orgsSynced {
-			reqCtx, cancel := context.WithTimeout(ctx, startupSyncTimeout)
-			if err := SyncFromControlPlane(reqCtx, baseURL, adminToken, store); err != nil {
+			if err := SyncFromControlPlane(ctx, baseURL, adminToken, store); err != nil {
 				errs = append(errs, err)
 			} else {
 				orgsSynced = true
 				loaded.orgs.Store(true)
 			}
-			cancel()
 		}
 		if !keysSynced {
 			reqCtx, cancel := context.WithTimeout(ctx, startupSyncTimeout)

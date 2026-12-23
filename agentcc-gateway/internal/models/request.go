@@ -301,7 +301,7 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 			}
 		}
 		if len(msg.Content) > 0 {
-			msg.contentCache = &parsedContentCache{}
+			registerContentCache(msg.Content)
 		}
 		msgs[i] = msg
 	}
@@ -399,10 +399,6 @@ type Message struct {
 	// on OpenAI-compatible responses. Managed requests refuse this response-only
 	// field: priced input images must use the bounded content-part shape.
 	Images json.RawMessage `json:"images,omitempty"`
-
-	// contentCache caches the single-pass summary of Content across value copies
-	// for messages decoded via ChatCompletionRequest.UnmarshalJSON.
-	contentCache *parsedContentCache
 }
 
 // MessageAudio is generated chat audio (or an ID-only reference to prior audio).
