@@ -18,6 +18,8 @@ interface ProviderStatus {
   status: string;
   request_count: number;
   error_rate: number;
+  recent_calls: number;
+  recent_failures: number;
 }
 
 test(
@@ -30,16 +32,16 @@ test(
       userGoal:
         "A platform engineer sees on Providers which provider fails the organization's requests",
       steps: [
-        "add three providers in an organization of its own",
-        "deliver eleven requests for each on the logs webhook: none, five and eight of them failed",
+        "add four providers in an organization of its own",
+        "deliver eleven requests for each on the logs webhook: none, five and eight of them failed; for the fourth all failed and a fallback to another provider answered",
         "open Providers",
       ],
       backendChecks: [
-        "the providers read answers healthy, degraded and unhealthy for the three",
-        "each has its eleven requests and its own error rate",
+        "the providers read answers healthy, degraded and unhealthy, the last one also for the provider that a fallback replaced",
+        "each has its eleven requests, its own error rate and its failures of the last five minutes",
       ],
       browserChecks: [
-        "the three rows read Healthy, Degraded and Unhealthy",
+        "the rows read Healthy, Degraded, Unhealthy and Unhealthy",
       ],
     }),
   },
@@ -50,6 +52,7 @@ test(
       { name: `e2e-steady-${suffix}`, failed: 0, status: "healthy", label: "Healthy", rate: 0 },
       { name: `e2e-shaky-${suffix}`, failed: 5, status: "degraded", label: "Degraded", rate: 45.45 },
       { name: `e2e-broken-${suffix}`, failed: 8, status: "unhealthy", label: "Unhealthy", rate: 72.73 },
+      { name: `e2e-replaced-${suffix}`, failed: 11, status: "unhealthy", label: "Unhealthy", rate: 100, answeredBy: `e2e-spare-${suffix}` },
     ];
     for (const { name } of cases) {
       // A name that never resolves: nothing leaves the stack.
@@ -71,14 +74,27 @@ test(
       const res = await req.post(`${E2E.apiUrl}${LOGS_WEBHOOK}`, {
         headers: { "X-Webhook-Secret": WEBHOOK_SECRET },
         data: {
-          logs: cases.flatMap(({ name, failed }) =>
+          logs: cases.flatMap(({ name, failed, answeredBy }) =>
             Array.from({ length: 11 }, (_, index) => ({
               request_id: `${name}-${index}`,
               auth_key_id: key.result.gateway_key_id,
               model: "e2e-model",
-              provider: name,
-              status_code: index < failed ? 502 : 200,
-              is_error: index < failed,
+              provider: answeredBy ?? name,
+              status_code: index < failed && !answeredBy ? 502 : 200,
+              is_error: index < failed && !answeredBy,
+              ...(answeredBy && {
+                fallback_used: true,
+                attempts: [
+                  { provider: name, kind: "primary", outcome: "error", error_class: "network", status_code: 502 },
+                  { provider: answeredBy, kind: "model_fallback", outcome: "success", status_code: 200 },
+                ].map((attempt, tried) => ({
+                  attempt_id: `${name}-${index}.${tried + 1}`,
+                  index: tried + 1,
+                  model: "e2e-model",
+                  latency_ms: 60,
+                  ...attempt,
+                })),
+              }),
               latency_ms: 120,
               total_tokens: 42,
               cost: "0.000420",
@@ -100,10 +116,18 @@ test(
         }>(PROVIDERS);
         return cases.map(({ name }) => {
           const row = result.providers.find((p) => p.name === name);
-          return [row?.request_count, row?.error_rate, row?.status];
+          return [
+            row?.request_count,
+            row?.error_rate,
+            row?.status,
+            row?.recent_calls,
+            row?.recent_failures,
+          ];
         });
       }, POLL.ASYNC_JOB)
-      .toEqual(cases.map(({ rate, status }) => [11, rate, status]));
+      .toEqual(
+        cases.map(({ rate, status, failed }) => [11, rate, status, 11, failed]),
+      );
 
     await page.goto("/dashboard/gateway/providers", {
       waitUntil: "domcontentloaded",
