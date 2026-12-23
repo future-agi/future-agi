@@ -724,7 +724,7 @@ EE-linked contract checking remain release gates.
 
 Shared bearer/API-key grants now carry a push-only `revision`. **Deploy the
 matching gateway and Django/backend-worker versions as one coordinated change,
-not independent rolling upgrades.** Complete the `agentcc` migration
+not independent rolling upgrades.** Complete the `prism` migration
 `0042_agentcc_mcp_credential` before new Django writers run. It creates the
 credential table with the revision column, so there is no backfill; zero is not
 a valid distributed grant revision. Verify no active shared-static
