@@ -306,10 +306,11 @@ clickhouse_running_password() { # project
 # nothing but .env keeps, and the API secret pepper. Five keys hold no state and
 # are filled on any install: without INTEGRATION_ENCRYPTION_KEY every process,
 # and without GATEWAY_POOL_MASTER_KEY the LLM gateway, starts with a random key
-# of its own, so nothing encrypted before survives a restart anyway, the standalone install's Redis keeps nothing across
-# restarts (the distributed stack's Redis takes no password), and the gateway
-# and the app read AGENTCC_WEBHOOK_SECRET, and code-executor and the app
-# CODE_EXECUTOR_API_TOKEN, afresh on every start.
+# of its own, so nothing encrypted before survives a restart anyway, the
+# standalone install's Redis keeps nothing across restarts (the distributed
+# stack's Redis takes no password), and the gateway and the app read
+# AGENTCC_WEBHOOK_SECRET, and code-executor and the app CODE_EXECUTOR_API_TOKEN,
+# afresh on every start.
 write_secrets() { # fresh (0|1), distributed (0|1), project
   local fresh="$1" distributed="$2" project="$3" var minio_pwd mcp_state_key
   local _CLICKHOUSE_RUNNING_PASSWORD _ENV_RESOLVED
