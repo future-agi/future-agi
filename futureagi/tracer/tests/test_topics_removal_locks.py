@@ -26,7 +26,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
-from mcp_server.api_executor import ensure_urlconf_loaded
+from mcp_server.api_executor import load_urlconf_outside_workspace
 from tfc.temporal.topics import resort
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
@@ -69,7 +69,7 @@ VECTOR = [1.0, 0.0]
 def topics_on(_keep_service_state, settings, monkeypatch):
     # The first request of a process imports every view. Made by the second
     # side, that would take longer than ``blocked_query`` waits for it.
-    ensure_urlconf_loaded()
+    load_urlconf_outside_workspace()
     switch_on(settings, monkeypatch, "insights", "turing_models")
     # Without the starters module a decision starts no sorting.
     monkeypatch.setitem(sys.modules, "tfc.temporal.topics.starters", None)
