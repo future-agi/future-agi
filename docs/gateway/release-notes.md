@@ -351,14 +351,20 @@ When the gateway closed or reset the connection in the middle of its answer,
 for example during a restart, Revoke in the console answered an error and the
 key stayed active on the platform. The key is now revoked on the platform at
 once, the answer carries the warning that the gateway could not be reached, and
-the platform sends the revoke again until the gateway confirms it. The
-platform's other reads, updates and deletes on the gateway now also treat such
-a break as a gateway that does not answer. Calls that create something keep
-their old answer, because the gateway may have done the work.
+the platform sends the revoke again until the gateway confirms it. A rotation
+that revokes the old key now returns the new secret with that warning; it
+answered an error and the new secret was lost.
+
+The platform's other calls to the gateway treat such a break as a gateway that
+does not answer. The calls that do something new each time keep their old
+answer, because the gateway may have done the work: creating a key, submitting
+a batch, calling an MCP tool and testing an alert channel.
 
 Proof: `agentcc/tests/test_gateway_client_broken_connection.py`.
 
-**Who notices:** a person who revokes a key while the gateway restarts.
+**Who notices:** a person who revokes or rotates a key while the gateway
+restarts; a person who deletes a key then, who gets 400 instead of 500; a
+reader of the list of decision models, who gets 503 instead of 500.
 **What to do:** nothing.
 
 ### Guardrail checks fail closed by default

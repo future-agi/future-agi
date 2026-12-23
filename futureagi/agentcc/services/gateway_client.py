@@ -124,7 +124,13 @@ class GatewayClient:
         json_body=None,
         extra_headers=None,
         timeout=DEFAULT_TIMEOUT,
+        repeatable=True,
     ):
+        """``repeatable`` is False for a call that does something new each time
+        it is sent. When the connection breaks during the answer, the gateway
+        may have done the work, and the callers of such a call read
+        GatewayClientError as "nothing was made": it raises the transport
+        error instead."""
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
         try:
@@ -165,10 +171,7 @@ class GatewayClient:
         except httpx.TimeoutException as e:
             raise GatewayClientError(f"Gateway request timed out: {e}") from e
         except (httpx.NetworkError, httpx.RemoteProtocolError) as e:
-            # The gateway may have done the work before the connection broke. A
-            # POST may have made something, and callers read GatewayClientError
-            # as "nothing was made"; the other methods are safe to repeat.
-            if method == "POST":
+            if not repeatable:
                 raise
             raise GatewayClientError(f"Gateway connection failed: {e}") from e
 
@@ -220,7 +223,7 @@ class GatewayClient:
             metadata_enforcement=metadata_enforcement,
             expires_at=_expires_at_for_gateway(expires_at),
         ).model_dump(exclude_none=True)
-        return self._request("POST", "/-/keys", json_body=body)
+        return self._request("POST", "/-/keys", json_body=body, repeatable=False)
 
     def get_key(self, key_id):
         return self._request("GET", f"/-/keys/{key_id}")
@@ -452,6 +455,7 @@ class GatewayClient:
             "/-/batches",
             json_body={"requests": requests, "max_concurrency": max_concurrency},
             extra_headers=self._batch_owner_headers(owner),
+            repeatable=False,
         )
 
     @staticmethod
@@ -508,6 +512,7 @@ class GatewayClient:
             "POST",
             "/-/mcp/test",
             json_body={"name": name, "arguments": arguments or {}},
+            repeatable=False,
         )
 
     def mcp_call_tool(
@@ -533,7 +538,13 @@ class GatewayClient:
         }
         if vs:
             body["vs"] = vs
-        result = self._request("POST", "/-/mcp/test", json_body=body, timeout=timeout)
+        result = self._request(
+            "POST",
+            "/-/mcp/test",
+            json_body=body,
+            timeout=timeout,
+            repeatable=False,
+        )
         return result if isinstance(result, dict) else {}
 
     def mcp_resources(self):
@@ -693,6 +704,7 @@ class GatewayClient:
             f"/-/orgs/{encoded_org}/alerting/channels/test",
             json_body={"channel": channel},
             timeout=ALERT_CHANNEL_TEST_TIMEOUT,
+            repeatable=False,
         )
 
     def get_org_credits(self, org_id):
