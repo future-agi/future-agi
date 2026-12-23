@@ -32,10 +32,14 @@ function createSecondTicker() {
     get: () => now,
     subscribe: (onTick: () => void) => {
       listeners.add(onTick);
-      timer ??= setInterval(() => {
+      if (!timer) {
+        // Nothing listened until now, so the last tick may be long past.
         now = Date.now();
-        listeners.forEach((listener) => listener());
-      }, LIVE_CLOCK_TICK_INTERVAL_MS);
+        timer = setInterval(() => {
+          now = Date.now();
+          listeners.forEach((listener) => listener());
+        }, LIVE_CLOCK_TICK_INTERVAL_MS);
+      }
       return () => {
         listeners.delete(onTick);
         if (listeners.size) return;
