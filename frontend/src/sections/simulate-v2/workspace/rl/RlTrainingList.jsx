@@ -151,8 +151,10 @@ FilterSelect.propTypes = {
 */
 /* Dev's EmptyState (simulate/environments/components/EmptyState), as its
    RL training page shows it with no environments: a muted icon tile, title
-   and body, no action. */
-function NoEnvironments() {
+   and body. Ours adds Build environment, which opens the builder:
+   Environments' ?tab=build (the page itself is the builder until there's an
+   environment, then it's the drawer). */
+function NoEnvironments({ onBuild }) {
   return (
     <Stack
       alignItems="center"
@@ -188,9 +190,20 @@ function NoEnvironments() {
           RL training runs on chat environments. Build one in Environment.
         </Typography>
       </Box>
+      <Button
+        size="small"
+        variant="contained"
+        color="primary"
+        onClick={onBuild}
+        startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+      >
+        Build environment
+      </Button>
     </Stack>
   );
 }
+
+NoEnvironments.propTypes = { onBuild: PropTypes.func.isRequired };
 
 export default function RlTrainingList() {
   const { state, dispatch } = useSimStore();
@@ -486,7 +499,11 @@ export default function RlTrainingList() {
       {!envs.length ? (
         // Dev's frame: the skeleton's height, right under the header.
         <Box sx={{ height: 340, display: "grid" }}>
-          <NoEnvironments />
+          <NoEnvironments
+            onBuild={() =>
+              navigate(`${paths.dashboard.simulate.environments}?tab=build`)
+            }
+          />
         </Box>
       ) : (
         <>
