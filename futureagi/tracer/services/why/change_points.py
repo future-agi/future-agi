@@ -363,11 +363,29 @@ def _band(points, before, same_weekday=True) -> dict:
     return {"lo": mean - 2 * sd, "hi": mean + 2 * sd, "method": method}
 
 
-def detect(points, min_effect=0.0, max_breaks=3, same_weekday=True) -> dict:
+def _largest(values, breaks: list[int]) -> int:
+    """Which break moved the number most, by the means of the segments on
+    either side of it; the earliest of equals."""
+    bounds = [0, *breaks, len(values)]
+    moves = [
+        abs(float(values[k:hi].mean() - values[lo:k].mean()))
+        for lo, k, hi in zip(bounds, bounds[1:], bounds[2:], strict=False)
+    ]
+    return moves.index(max(moves))
+
+
+def detect(
+    points, min_effect=0.0, max_breaks=3, same_weekday=True, *, largest=False
+) -> dict:
     """``{onset, segments, normal_band, is_noise}``. The onset is the earliest
     break, compared with the segment before it and the one after it, which is
     the test every kept break passes. Without ``same_weekday`` the normal
-    band is read from every point before the onset."""
+    band is read from every point before the onset.
+
+    With ``largest``, for a question about what moved the number, the onset is
+    the break that moved it most. ``segments`` then starts at the segment just
+    before it, the level it moved from, the band is read from that segment on,
+    and the segments before that are kept apart, as ``earlier``."""
     if not points:
         return {"onset": None, "segments": [], "normal_band": NO_BAND, "is_noise": True}
     values = np.array([float(p["value"]) for p in points])
@@ -375,34 +393,39 @@ def detect(points, min_effect=0.0, max_breaks=3, same_weekday=True) -> dict:
     # not a break.
     times = [p["t"] for p in points]
     breaks = _breaks(values, min_effect, max_breaks, times)
+    at = _largest(values, breaks) if largest and breaks else 0
     if breaks:
-        # A first break that landed on the weekend before a step starts at
-        # the step, when the break still passes there.
-        hi = breaks[1] if len(breaks) > 1 else len(values)
-        k = _refined(values, 0, breaks[0], hi, times)
-        if k != breaks[0] and _test(values, 0, k, hi, min_effect, times)[2]:
-            breaks = [k, *breaks[1:]]
+        # A break that landed on the weekend before a step starts at the
+        # step, when the break still passes there.
+        lo = breaks[at - 1] if at else 0
+        hi = breaks[at + 1] if len(breaks) > at + 1 else len(values)
+        k = _refined(values, lo, breaks[at], hi, times)
+        if k != breaks[at] and _test(values, lo, k, hi, min_effect, times)[2]:
+            breaks = [*breaks[:at], k, *breaks[at + 1 :]]
     bounds = [0, *breaks, len(values)]
     segments = [_segment(points, values, lo, hi) for lo, hi in pairwise(bounds)]
     onset = None
     if breaks:
-        k = breaks[0]
+        k = breaks[at]
         # Read as the break was kept, so a break that stands only with the
         # rhythm set aside keeps that test's p-value.
-        delta, p, _ = _test(values, 0, k, bounds[2], min_effect, times)
+        delta, p, _ = _test(values, bounds[at], k, bounds[at + 2], min_effect, times)
         onset = {
             "t": points[k]["t"],
             "direction": "up" if delta > 0 else "down",
             "delta": delta,
             "p": p,
         }
-    before = points[breaks[0]]["t"] if breaks else None
-    return {
+    before = points[breaks[at]]["t"] if breaks else None
+    found = {
         "onset": onset,
-        "segments": segments,
-        "normal_band": _band(points, before, same_weekday),
+        "segments": segments[at:],
+        "normal_band": _band(points[bounds[at] :], before, same_weekday),
         "is_noise": not breaks,
     }
+    if at:
+        found["earlier"] = segments[:at]
+    return found
 
 
 def split_at(points, at, min_effect=0.0, same_weekday=True) -> dict:

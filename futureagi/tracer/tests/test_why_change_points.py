@@ -150,6 +150,33 @@ def test_the_onset_of_two_steps_is_the_first_against_the_middle_segment():
     assert len(single["segments"]) == 2
 
 
+def test_the_largest_step_leads_when_what_moved_the_number_is_asked():
+    # A small rise, then the large drop: the drop is what moved it.
+    values = steps(70, 74, 30)
+    first = change_points.detect(hourly(values), min_effect=2)
+    assert first["onset"]["t"] == T0 + timedelta(hours=24)
+    assert "earlier" not in first
+
+    result = change_points.detect(hourly(values), min_effect=2, largest=True)
+
+    onset = result["onset"]
+    assert onset["t"] == T0 + timedelta(hours=48)
+    assert onset["direction"] == "down"
+    assert onset["delta"] == pytest.approx(-44, abs=0.01)
+    # The segments start at the level it moved from; the one before is apart.
+    near = {"abs": 0.05}
+    assert [s["mean"] for s in result["segments"]] == pytest.approx([74, 30], **near)
+    assert [s["mean"] for s in result["earlier"]] == pytest.approx([70], **near)
+    # The band is what was normal just before it, not the level before that.
+    assert result["normal_band"]["lo"] > 70
+
+
+def test_the_first_step_still_leads_when_it_is_the_largest():
+    values = steps(90, 40, 45)
+    result = change_points.detect(hourly(values), min_effect=2, largest=True)
+    assert result == change_points.detect(hourly(values), min_effect=2)
+
+
 def test_noise_without_a_step_is_noise():
     noise = hourly([90 + w for w in WIGGLE * 6])
     result = change_points.detect(noise, min_effect=5)

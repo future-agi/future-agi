@@ -703,7 +703,8 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
         timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
         change = change_points.split_at(timed, _at(split_at), same_weekday=same_weekday)
     else:
-        change = change_points.detect(closed, same_weekday=same_weekday)
+        # What moved the number most, not the first small move of the window.
+        change = change_points.detect(closed, same_weekday=same_weekday, largest=True)
         onset = change.get("onset")
         if (
             onset
