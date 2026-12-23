@@ -288,6 +288,44 @@ describe("the sandbox terminal", () => {
     expect(last().input.command).toBe("ls");
   });
 
+  it("ends the wait of the Single command runner in the same way", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { api, last, runs } = shell({ cancelExec: vi.fn(async () => ({})) });
+    await openTerminal(api);
+    const start = async () => {
+      const before = runs.length;
+      const field = screen.getByTestId("run-command");
+      fireEvent.change(field, { target: { value: "make test" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      await waitFor(() => expect(runs).toHaveLength(before + 1));
+      await last().print("12 passed");
+    };
+    await start();
+    await last().alive();
+    await pass(38);
+    expect(last().close).not.toHaveBeenCalled();
+    await pass(12);
+    expect(screen.getByText(/was lost without a word/)).toBeVisible();
+    expect(screen.getByText("12 passed")).toBeVisible();
+    await start();
+    fireEvent.click(screen.getByTestId("run-cancel"));
+    await pass(31);
+    expect(screen.getByText(/did not say that this command has/)).toBeVisible();
+    api.cancelExec.mockRejectedValue(
+      Object.assign(new Error("No running command with that id."), {
+        status: 404,
+      }),
+    );
+    await start();
+    fireEvent.click(screen.getByTestId("run-cancel"));
+    await pass(4);
+    expect(screen.getByText(/does not run any more/)).toBeVisible();
+    expect(screen.queryByText(/No running command/)).toBeNull();
+    await start();
+    await last().end();
+    expect(screen.getByText(/exit 0/)).toBeVisible();
+  });
+
   it("stops waiting when nothing says that Ctrl+C has ended the command", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { api, last } = shell({ cancelExec: vi.fn(async () => ({})) });

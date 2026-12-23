@@ -18,6 +18,7 @@ import { sandboxKeys } from "../api/queries";
 import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
 import SandboxIcon from "../components/SandboxIcon";
 import { openSandboxPtySession } from "../lib/channelClient";
+import { END_WAIT_MS, GAVE_UP } from "../lib/execOutput";
 import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
@@ -66,15 +67,6 @@ const QUICK_COMMANDS = [
   },
 ];
 
-/** Why the page stopped waiting for the end of a command. */
-const GAVE_UP = {
-  silent:
-    "The connection to the sandbox was lost without a word, so this page stopped waiting. The command may still run.",
-  stop: "The sandbox did not say that this command has ended, so this page stopped waiting. The command may still run.",
-  over: "The command does not run any more, but how it ended did not arrive here.",
-};
-/** The end of a command that is over may still be on its way. */
-const END_WAIT_MS = 3000;
 /** Rows of the field; with more lines than that it scrolls. */
 const MAX_ROWS = 8;
 
