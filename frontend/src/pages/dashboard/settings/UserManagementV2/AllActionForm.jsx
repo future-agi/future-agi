@@ -35,6 +35,10 @@ import { useAuthContext } from "src/auth/hooks";
 import ChipsInput from "src/components/ChipsInput/ChipsInput";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useUserManagementStore } from "./UserManagementStore";
+import {
+  MEMBER_GATEWAY_KEYS_WARNING,
+  notifyMemberRemoved,
+} from "./memberGatewayKeys";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 const formatItem = (email) => email.trim().toLowerCase();
@@ -477,10 +481,8 @@ const AllActionForm = ({
     useMutation({
       meta: { errorHandled: true },
       mutationFn: (data) => axios.delete(endpoints.rbac.memberRemove, { data }),
-      onSuccess: () => {
-        enqueueSnackbar("Member removed from organization", {
-          variant: "success",
-        });
+      onSuccess: (response) => {
+        notifyMemberRemoved(response);
         refetchData();
         handleOnClose();
       },
@@ -1274,6 +1276,13 @@ const AllActionForm = ({
           showUserData
           showRole
           title="Are you sure you want to remove this member?"
+          formSection={
+            canRemoveFromOrganization && userData?.type !== "invite" ? (
+              <Typography variant="body2" color="text.primary">
+                {MEMBER_GATEWAY_KEYS_WARNING}
+              </Typography>
+            ) : undefined
+          }
           actionButton={
             <Box display="flex" gap={2}>
               <Button variant="outlined" onClick={handleOnClose}>
@@ -1542,6 +1551,11 @@ const AllActionForm = ({
             showUserData
             showRole
             title="This is the user's only workspace. Removing them will also remove them from the organization entirely."
+            formSection={
+              <Typography variant="body2" color="text.primary">
+                {MEMBER_GATEWAY_KEYS_WARNING}
+              </Typography>
+            }
             actionButton={
               <Box display="flex" gap={2}>
                 <Button

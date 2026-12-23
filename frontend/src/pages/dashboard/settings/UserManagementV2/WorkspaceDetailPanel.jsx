@@ -14,6 +14,10 @@ import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { wsRoleCellStyles, LEVELS } from "./constant";
+import {
+  MEMBER_GATEWAY_KEYS_WARNING,
+  notifyMemberRemoved,
+} from "./memberGatewayKeys";
 import { useAuthContext } from "src/auth/hooks";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -125,10 +129,14 @@ WorkspaceRoleSelect.propTypes = {
   onUpdate: PropTypes.func,
 };
 
+const ORG_REMOVAL_NOTICE =
+  "This is the user's only workspace. Removing them will also remove them from the organization entirely.";
+
 const RemoveFromWorkspaceButton = ({
   userId,
   workspaceId,
   isLastWorkspace,
+  revokesGatewayKeys,
   onRemoved,
 }) => {
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -157,11 +165,9 @@ const RemoveFromWorkspaceButton = ({
       axios.delete(endpoints.rbac.memberRemove, {
         data: { user_id: userId },
       }),
-    onSuccess: () => {
+    onSuccess: (response) => {
       setConfirmOpen(false);
-      enqueueSnackbar("Member removed from organization", {
-        variant: "success",
-      });
+      notifyMemberRemoved(response);
       onRemoved?.();
     },
     onError: (error) => {
@@ -203,7 +209,11 @@ const RemoveFromWorkspaceButton = ({
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         title="Remove from organization?"
-        content="This is the user's only workspace. Removing them will also remove them from the organization entirely."
+        content={
+          revokesGatewayKeys
+            ? `${ORG_REMOVAL_NOTICE} ${MEMBER_GATEWAY_KEYS_WARNING}`
+            : ORG_REMOVAL_NOTICE
+        }
         action={
           <LoadingButton
             variant="contained"
@@ -225,6 +235,7 @@ RemoveFromWorkspaceButton.propTypes = {
   userId: PropTypes.string.isRequired,
   workspaceId: PropTypes.string.isRequired,
   isLastWorkspace: PropTypes.bool,
+  revokesGatewayKeys: PropTypes.bool,
   onRemoved: PropTypes.func,
 };
 
@@ -363,6 +374,7 @@ const WorkspaceDetailPanel = (props) => {
                       userId={data.id}
                       workspaceId={wsId}
                       isLastWorkspace={workspaces.length === 1}
+                      revokesGatewayKeys={actorOrgLevel >= LEVELS.ADMIN}
                       onRemoved={handleUpdate}
                     />
                   ) : null}
