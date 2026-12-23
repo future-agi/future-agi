@@ -233,7 +233,7 @@ export default function ConnectedAgentsView({ onConnect }) {
         search,
         filters,
       },
-      { staleTime: AGENT_LIST_STALE_MS },
+      { staleTime: AGENT_LIST_STALE_MS, refetchOnMount: "always" },
     );
   const { canDelete } = useCanEditAgent();
   const items = useMemo(() => data?.items ?? [], [data]);

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -58,11 +59,13 @@ const LocationProbe = () => {
   return null;
 };
 
-const renderView = (props = {}) => {
-  const queryClient = new QueryClient({
+const renderView = ({
+  queryClient = new QueryClient({
     mutationCache: new MutationCache({ onError: handleError }),
     defaultOptions: { queries: { retry: false } },
-  });
+  }),
+  ...props
+} = {}) => {
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={["/dashboard/agents/connected"]}>
@@ -114,6 +117,17 @@ describe("ConnectedAgentsView", () => {
     await waitFor(() =>
       expect(axios.get.mock.calls.length).toBeGreaterThan(reads),
     );
+  });
+
+  it("asks again when opened within 30s, so a new build is counted", async () => {
+    const queryClient = renderView();
+    await screen.findByText("Clinic receptionist");
+    const reads = axios.get.mock.calls.length;
+
+    cleanup();
+    renderView({ queryClient });
+    expect(screen.getByText("Clinic receptionist")).toBeInTheDocument();
+    await waitFor(() => expect(axios.get.mock.calls.length).toBe(reads + 1));
   });
 
   it("shows the ticket's columns in order and none of the hidden ones", async () => {

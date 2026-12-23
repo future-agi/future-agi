@@ -127,7 +127,7 @@ export const fetchAllConnectedAgents = async ({
 
 export function useConnectedAgents(
   { page, pageSize, search, filters, optionsOnly = false },
-  { refetchOnWindowFocus, enabled, staleTime } = {},
+  { refetchOnMount, refetchOnWindowFocus, enabled, staleTime } = {},
 ) {
   const view = optionsOnly ? AGENT_OPTIONS_VIEW : undefined;
   return useQuery({
@@ -150,6 +150,7 @@ export function useConnectedAgents(
       total: d.count ?? 0,
     }),
     placeholderData: keepPreviousData,
+    ...(refetchOnMount !== undefined && { refetchOnMount }),
     ...(refetchOnWindowFocus !== undefined && { refetchOnWindowFocus }),
     ...(enabled !== undefined && { enabled }),
     ...(staleTime !== undefined && { staleTime }),
