@@ -386,6 +386,14 @@ def test_failure_and_recovery_starts_from_the_levels_of_the_title(
         assert step[side]["n"] == level["n"]
         assert step[side]["start"] == level["start"]
     assert step["before"]["end"] == step["after"]["start"] == row.request["split_at"]
+    # The versions come from the whole days either side of the split day, and
+    # from the window's own part of its first and last one.
+    assert step["quality"] == "observed"
+    assert step["read"] == {"before": 80, "after": 80}
+    models = [change for change in step["changes"] if change["key"] == "model"]
+    assert [(m["before"]["label"], m["after"]["label"]) for m in models] == [
+        ("old", "new")
+    ]
 
 
 def test_too_few_sessions_say_so_with_both_levels(

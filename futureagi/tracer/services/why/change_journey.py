@@ -318,11 +318,25 @@ def _nearest(left, right):
     return (before, after) if before and after else None
 
 
-def _evidence(explanation, periods):
+def _asked(explanation, period, follow_up):
+    """``period`` inside the window asked about, for a topic: its series counts
+    only the sessions of that window, which need not start or end at a midnight,
+    so its first and last day hold part of a day. A later check reads on past
+    the window's end."""
+    if explanation.request["metric"]["type"] != topic_series.TYPE:
+        return period
+    window = explanation.request["window"]
+    start = max(period["start"], _utc(window["start"]))
+    end = period["end"] if follow_up else min(period["end"], _utc(window["end"]))
+    return {**period, "start": start, "end": end}
+
+
+def _evidence(explanation, periods, follow_up=False):
     """One bounded projection, cut into the periods given."""
     metric = explanation.request["metric"]
     if metric["type"] == series.ASK_ANSWER:
         return [], "no_exposure"
+    periods = [_asked(explanation, period, follow_up) for period in periods]
     try:
         # Optional evidence must not invalidate the saved chart. A SQL error
         # is isolated from the caller's enclosing transaction as well.
@@ -342,7 +356,7 @@ def _evidence(explanation, periods):
         return [], "unavailable"
 
 
-def _sections(explanation, sides, bucket):
+def _sections(explanation, sides, bucket, follow_up=False):
     """What each transition compares, ``(before rows, after rows, quality)``
     for each pair of ``sides`` (their buckets). One read serves them all when
     it can; else each reads the buckets nearest its own boundary."""
@@ -351,7 +365,7 @@ def _sections(explanation, sides, bucket):
     buckets = {_utc(p["t"]): p for block in whole.values() for p in block}
     if _rows_in(buckets.values()) <= ROW_LIMIT:
         periods = {key: _period(block, bucket) for key, block in whole.items()}
-        found, quality = _evidence(explanation, list(periods.values()))
+        found, quality = _evidence(explanation, list(periods.values()), follow_up)
         rows = dict(zip(periods, found, strict=False))
         return [
             (rows.get(id(left), []), rows.get(id(right), []), quality)
@@ -363,7 +377,8 @@ def _sections(explanation, sides, bucket):
         if near is None:
             out.append(([], [], "too_large"))
             continue
-        found, quality = _evidence(explanation, [_period(b, bucket) for b in near])
+        spans = [_period(block, bucket) for block in near]
+        found, quality = _evidence(explanation, spans, follow_up)
         old, new = found or ([], [])
         out.append((old, new, quality))
     return out
@@ -407,7 +422,7 @@ def build(explanation, points, recovered_at=None, *, follow_up=False):
         sides.append((since, returned))
     kind = _direction(request["metric"], float(onset["delta"]))
     transitions = []
-    read = _sections(explanation, sides, bucket)
+    read = _sections(explanation, sides, bucket, follow_up)
     for i, ((left, right), (old, new, quality)) in enumerate(
         zip(sides, read, strict=True)
     ):

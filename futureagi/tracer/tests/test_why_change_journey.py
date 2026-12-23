@@ -45,7 +45,7 @@ def _issue(project, metric=None, *, delta=40, filters=None):
         metric or ERROR,
         "Booking",
         START,
-        RECOVERY,
+        RECOVERY + HOUR,
         "hour",
         filters=filters,
     )
