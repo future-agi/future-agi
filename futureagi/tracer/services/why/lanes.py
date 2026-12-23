@@ -33,6 +33,10 @@ HOUR = timedelta(hours=1)
 # A key has stopped when it names nothing for this long while the rest went
 # on: a day, so one that only runs by day never reads as stopped each night.
 QUIET = timedelta(hours=24)
+# For a key used on weekdays only, the hours of a Saturday or a Sunday (UTC)
+# are not counted in that day: it is silent then each week, Friday evening to
+# Monday morning, and has stopped only once a working day went by as well.
+WEEKEND = timedelta(days=2)
 # Those hours without it must be no accident: at the share it held in its last
 # day, the chance that none of the rows after it named it is under this. A
 # model that answers one call in fifty is not stopped by thirty calls.
@@ -148,12 +152,28 @@ def appeared(rows, key_of, start) -> list[tuple]:
     return found
 
 
+def _quiet(per_hour: dict, at, until) -> bool:
+    """Whether the hours after ``at`` and before ``until``, which name nothing
+    of a key, are QUIET or longer. A silence that a WEEKEND can make so long
+    counts without its hours, unless the key is used at weekends too: it then
+    names something between a Saturday's noon and the Sunday's, hours that
+    are weekend in every time zone."""
+    silence = until - at - HOUR
+    if not QUIET <= silence < QUIET + WEEKEND:
+        return bool(silence >= QUIET)
+    if any((hour + 12 * HOUR).weekday() == 6 for hour in per_hour):
+        return True
+    hours = (at + n * HOUR for n in range(1, silence // HOUR + 1))
+    return sum(hour.weekday() < 5 for hour in hours) * HOUR >= QUIET
+
+
 def _runs(totals: dict, counts: dict) -> dict[str, list[tuple]]:
     """Each key's runs, ``[(first hour, last hour, stopped)]`` in time order.
-    A run ends where the key then names nothing for QUIET or longer while
-    enough other rows went by that this is no accident (``QUIET_ODDS``), at
-    the share it held in the day before; a key under MIN_SHARE of that day
-    never stops. The last run has stopped when the hours after it say so."""
+    A run ends where the key then names nothing for QUIET or longer
+    (``_quiet``) while enough other rows went by that this is no accident
+    (``QUIET_ODDS``), at the share it held in the day before; a key under
+    MIN_SHARE of that day never stops. The last run has stopped when the
+    hours after it say so."""
     hours = sorted(totals)
     upto: list[int] = [0, *accumulate(totals[hour] for hour in hours)]
 
@@ -162,7 +182,7 @@ def _runs(totals: dict, counts: dict) -> dict[str, list[tuple]]:
         return upto[bisect_left(hours, until)] - upto[bisect_right(hours, after)]
 
     def stops(per_hour: dict, at, until) -> bool:
-        if until - at - HOUR < QUIET:
+        if not _quiet(per_hour, at, until):
             return False
         since = at - QUIET
         own = sum(n for hour, n in per_hour.items() if since < hour <= at)

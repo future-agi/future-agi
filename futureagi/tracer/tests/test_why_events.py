@@ -577,10 +577,15 @@ def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
     assert "gen_ai.voice" not in query
 
 
+# Whether a model has stopped depends on the weekday it was last used, so its
+# rows start on the same one whenever the tests run.
+SATURDAY = datetime(2026, 10, 31)
+
+
 def _served(days, *runs, base=20):
-    """Hourly rows over ``days`` before H0's day: ``base`` calls an hour of
-    one model throughout, and each ``(model, n, from hour, to hour)`` run."""
-    first = H0 - timedelta(days=days)
+    """Hourly rows over ``days`` from SATURDAY: ``base`` calls an hour of one
+    model throughout, and each ``(model, n, from hour, to hour)`` run."""
+    first = SATURDAY
     rows = [
         mrow(first + timedelta(hours=hour), "gpt-3.5", "openai", base)
         for hour in range(24 * days)
@@ -638,6 +643,53 @@ def test_a_quiet_or_a_regular_model_never_stops():
     assert events_of(12, *by_day) == []
     batches = [("batch", 5, 72 * d, 72 * d + 6) for d in range(4)]
     assert events_of(12, *batches) == []
+
+
+def _work_days(until, since=8):
+    """A model's runs on the weekdays of the first ``until`` days, ten hours a
+    day from ``since`` (UTC)."""
+    return [
+        ("work", 5, 24 * day + since, 24 * day + since + 10)
+        for day in range(until)
+        if (SATURDAY + day * DAY).weekday() < 5
+    ]
+
+
+# Office hours in Europe, on the American west coast and in East Asia, where
+# Monday morning is still Sunday in UTC.
+@pytest.mark.parametrize("since", [8, 16, -1])
+@pytest.mark.parametrize("days", [1, 7])
+def test_a_model_used_on_weekdays_only_has_not_stopped_at_the_weekend(days, since):
+    first, rows = _served(28, *_work_days(28, since))
+
+    # Whatever day the window starts, also with two of its weeks read, or one.
+    for day in range(7, 29 - days):
+        start, end = first + day * DAY, first + (day + days) * DAY
+        read = [
+            row
+            for row in rows
+            if start - lanes.LOOKBACK <= row["hour"].replace(tzinfo=UTC) < end
+        ]
+        assert _model_events(read, start, end) == [], start
+
+
+def test_a_model_that_stops_on_a_friday_is_named_by_how_it_was_used():
+    friday = SATURDAY + timedelta(days=13, hours=17)
+
+    def events_on(end, *runs):
+        first, rows = _served(17, *runs)
+        rows = [row for row in rows if row["hour"] < end]
+        start = first + 7 * DAY
+        return _model_events(rows, start, end.replace(tzinfo=UTC))
+
+    gone = [("Switch away from openai/work", friday.replace(tzinfo=UTC), "", False)]
+    # One used every day is missed the day after.
+    every_day = ("work", 5, 0, 24 * 13 + 18)
+    assert events_on(friday + timedelta(hours=25), every_day) == gone
+    # One used on weekdays once Monday went by without it.
+    monday = SATURDAY + 16 * DAY
+    assert events_on(monday + timedelta(hours=8), *_work_days(14)) == []
+    assert events_on(monday + timedelta(hours=18), *_work_days(14)) == gone
 
 
 @pytest.mark.parametrize("calls, stopped", [(30, False), (60, True)])
