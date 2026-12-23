@@ -373,20 +373,32 @@ test("browser guard covers http, https, ws, wss, redirects, and blocks service w
   assert.equal(routeHandlers.length, 1);
   assert.equal(wsHandlers.length, 1);
 
-  const runHttpRoute = async (url, { status = 200, location = null } = {}) => {
+  const runHttpRoute = async (url, hops, { method = "GET" } = {}) => {
+    const responses = Array.isArray(hops) ? hops : [hops];
     const actions = [];
-    const fakeResp = {
-      status: () => status,
-      headers: () => (location ? { location } : {}),
-    };
+    let idx = 0;
+    let disposedCount = 0;
+    let lastResp = null;
     await routeHandlers[0].handler({
-      request: () => ({ url: () => url }),
+      request: () => ({ url: () => url, method: () => method }),
       async fetch(opts) {
         actions.push(["fetch", opts]);
+        const spec = responses[Math.min(idx++, responses.length - 1)];
+        if (spec.throwErr) {
+          throw new Error(spec.throwErr);
+        }
+        const fakeResp = {
+          status: () => spec.status ?? 200,
+          headers: () => (spec.location ? { location: spec.location } : {}),
+          async dispose() {
+            disposedCount += 1;
+          },
+        };
+        lastResp = fakeResp;
         return fakeResp;
       },
       async fulfill(opts) {
-        actions.push(["fulfill", opts.response === fakeResp]);
+        actions.push(["fulfill", opts.response === lastResp]);
       },
       async continue() {
         actions.push(["continue"]);
@@ -395,42 +407,85 @@ test("browser guard covers http, https, ws, wss, redirects, and blocks service w
         actions.push(["abort", reason]);
       },
     });
-    return actions;
+    return { actions, disposedCount };
   };
 
   // Safe HTTP URL -> fetched with maxRedirects:0 and fulfilled.
-  assert.deepEqual(await runHttpRoute("http://frontend:8080/dashboard"), [
-    ["fetch", { maxRedirects: 0 }],
-    ["fulfill", true],
-  ]);
-  // Unsafe direct URL -> aborted before fetch.
-  assert.deepEqual(await runHttpRoute("https://app.futureagi.com/api"), [
-    ["abort", "blockedbyclient"],
-  ]);
-  // Safe URL 302-redirecting to external host -> aborted before following.
   assert.deepEqual(
-    await runHttpRoute("http://frontend:8080/go", {
-      status: 302,
-      location: "https://app.futureagi.com/login",
-    }),
-    [
-      ["fetch", { maxRedirects: 0 }],
-      ["abort", "blockedbyclient"],
-    ],
-  );
-  // Safe URL 302-redirecting to same local host -> fulfilled.
-  assert.deepEqual(
-    await runHttpRoute("http://frontend:8080/go", {
-      status: 302,
-      location: "/dashboard",
-    }),
+    (await runHttpRoute("http://frontend:8080/dashboard", { status: 200 })).actions,
     [
       ["fetch", { maxRedirects: 0 }],
       ["fulfill", true],
     ],
   );
+  // Unsafe direct URL -> aborted before fetch.
+  assert.deepEqual(
+    (await runHttpRoute("https://app.futureagi.com/api", { status: 200 })).actions,
+    [["abort", "blockedbyclient"]],
+  );
+  // Safe URL 302-redirecting to external host -> disposed and aborted before following.
+  const singleBad = await runHttpRoute("http://frontend:8080/go", {
+    status: 302,
+    location: "https://app.futureagi.com/login",
+  });
+  assert.deepEqual(singleBad.actions, [
+    ["fetch", { maxRedirects: 0 }],
+    ["abort", "blockedbyclient"],
+  ]);
+  assert.equal(singleBad.disposedCount, 1);
 
-  // Pre-connect WebSocket guard: safe connects, unsafe closes without closing page.
+  // 2-hop redirect chain local -> local -> external -> intermediate disposed and aborted.
+  const multiHopBad = await runHttpRoute("http://frontend:8080/hop1", [
+    { status: 302, location: "/hop2" },
+    { status: 302, location: "https://app.futureagi.com/leak" },
+  ]);
+  assert.deepEqual(multiHopBad.actions, [
+    ["fetch", { maxRedirects: 0 }],
+    ["fetch", { url: "http://frontend:8080/hop2", method: "GET", maxRedirects: 0 }],
+    ["abort", "blockedbyclient"],
+  ]);
+  assert.equal(multiHopBad.disposedCount, 2);
+
+  // 2-hop safe redirect local -> local -> 200 -> intermediate disposed, final 200 fulfilled.
+  const multiHopOk = await runHttpRoute("http://frontend:8080/hop1", [
+    { status: 302, location: "/dashboard" },
+    { status: 200 },
+  ]);
+  assert.deepEqual(multiHopOk.actions, [
+    ["fetch", { maxRedirects: 0 }],
+    ["fetch", { url: "http://frontend:8080/dashboard", method: "GET", maxRedirects: 0 }],
+    ["fulfill", true],
+  ]);
+  assert.equal(multiHopOk.disposedCount, 1);
+
+  // Redirect loop exceeding hop limit -> disposed and aborted.
+  const hopOverflow = await runHttpRoute(
+    "http://frontend:8080/loop",
+    Array.from({ length: 8 }, (_, i) => ({ status: 302, location: `/loop?n=${i}` })),
+  );
+  assert.equal(hopOverflow.actions.at(-1)[0], "abort");
+  assert.equal(hopOverflow.actions.at(-1)[1], "blockedbyclient");
+
+  // Closed-context / navigation-cancel rejections in fetch, abort, fulfill, and ws.close resolve cleanly.
+  await assert.doesNotReject(async () => {
+    await routeHandlers[0].handler({
+      request: () => ({ url: () => "http://frontend:8080/in-flight", method: () => "GET" }),
+      async fetch() {
+        throw new Error("Request context disposed");
+      },
+      async abort() {
+        throw new Error("Target page, context or browser has been closed");
+      },
+      async fulfill() {
+        throw new Error("Target closed");
+      },
+      async continue() {
+        throw new Error("Target closed");
+      },
+    });
+  });
+
+  // Pre-connect WebSocket guard: safe connects, unsafe closes (even if close rejects) without closing page.
   const safeWsEvents = [];
   wsHandlers[0].handler({
     url: () => "ws://frontend:8080/ws",
@@ -443,7 +498,10 @@ test("browser guard covers http, https, ws, wss, redirects, and blocks service w
   wsHandlers[0].handler({
     url: () => "wss://app.futureagi.com/ws",
     connectToServer: () => badWsEvents.push("connect"),
-    close: () => badWsEvents.push("close"),
+    close: () => {
+      badWsEvents.push("close");
+      return Promise.reject(new Error("Target closed"));
+    },
   });
   assert.deepEqual(badWsEvents, ["close"]);
 });

@@ -409,46 +409,92 @@ export function buildInitObserverScript(sessionSeed) {
   };
 }
 
+const MAX_SAFE_REDIRECT_HOPS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
 export async function installBrowserGuards(context) {
+  const safeDispose = (resp) => Promise.resolve(resp?.dispose?.()).catch(() => {});
+  const safeAbort = (route, reason) => Promise.resolve(route.abort(reason)).catch(() => {});
+
   await context.route("**/*", async (route) => {
-    const req = route.request();
-    const url = req.url();
-    if (!isAllowedBrowserUrl(url)) {
-      return route.abort("blockedbyclient");
-    }
-    if (!url.startsWith("http://") && !url.startsWith("https://")) {
-      return route.continue();
-    }
-    let response;
     try {
-      response = await route.fetch({ maxRedirects: 0 });
-    } catch {
-      return route.abort("failed");
-    }
-    const status = response.status();
-    if (status >= 300 && status < 400) {
-      const headers = response.headers();
-      const location = headers.location || headers.Location;
-      if (location) {
+      const req = route.request();
+      let currentUrl = req.url();
+      let currentMethod = typeof req.method === "function" ? req.method().toUpperCase() : "GET";
+      if (!isAllowedBrowserUrl(currentUrl)) {
+        return safeAbort(route, "blockedbyclient");
+      }
+      if (!currentUrl.startsWith("http://") && !currentUrl.startsWith("https://")) {
+        return Promise.resolve(route.continue()).catch(() => {});
+      }
+
+      for (let hops = 0; ; hops++) {
+        let response;
+        try {
+          const fetchOpts =
+            hops === 0
+              ? { maxRedirects: 0 }
+              : { url: currentUrl, method: currentMethod, maxRedirects: 0 };
+          response = await route.fetch(fetchOpts);
+        } catch {
+          return safeAbort(route, "failed");
+        }
+        const status = response.status();
+        const headers = response.headers() || {};
+        const location = headers.location || headers.Location;
+        if (!REDIRECT_STATUSES.has(status) || !location) {
+          return Promise.resolve(route.fulfill({ response })).catch(async () => {
+            await safeDispose(response);
+          });
+        }
+        if (hops >= MAX_SAFE_REDIRECT_HOPS) {
+          await safeDispose(response);
+          return safeAbort(route, "blockedbyclient");
+        }
         let resolved;
         try {
-          resolved = new URL(location, url).href;
+          resolved = new URL(location, currentUrl).href;
         } catch {
-          return route.abort("blockedbyclient");
+          await safeDispose(response);
+          return safeAbort(route, "blockedbyclient");
         }
-        if (!isAllowedBrowserUrl(resolved)) {
-          return route.abort("blockedbyclient");
+        if (
+          !isAllowedBrowserUrl(resolved) ||
+          (!resolved.startsWith("http://") && !resolved.startsWith("https://"))
+        ) {
+          await safeDispose(response);
+          return safeAbort(route, "blockedbyclient");
         }
+        if ((status === 307 || status === 308) && currentMethod !== "GET" && currentMethod !== "HEAD") {
+          await safeDispose(response);
+          return safeAbort(route, "blockedbyclient");
+        }
+        const nextMethod =
+          status === 303
+            ? "GET"
+            : status === 301 || status === 302
+              ? currentMethod === "HEAD"
+                ? "HEAD"
+                : "GET"
+              : currentMethod;
+        await safeDispose(response);
+        currentUrl = resolved;
+        currentMethod = nextMethod;
       }
+    } catch {
+      // Swallow closed-context/navigation-cancel races during SPA teardown.
     }
-    return route.fulfill({ response });
   });
   await context.routeWebSocket("**/*", (ws) => {
-    if (!isAllowedBrowserUrl(ws.url())) {
-      ws.close();
-      return;
+    try {
+      if (!isAllowedBrowserUrl(ws.url())) {
+        Promise.resolve(ws.close()).catch(() => {});
+        return;
+      }
+      ws.connectToServer();
+    } catch {
+      // Swallow teardown races when context closes mid-handshake.
     }
-    ws.connectToServer();
   });
 }
 
@@ -560,8 +606,9 @@ async function createPlaywrightDriver({
       }
     },
     async close() {
-      await context.close();
-      await browser.close();
+      await context.unrouteAll?.({ behavior: "ignoreErrors" }).catch(() => {});
+      await context.close().catch(() => {});
+      await browser.close().catch(() => {});
     },
   };
 }
