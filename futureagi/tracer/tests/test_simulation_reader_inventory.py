@@ -1086,6 +1086,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "simulate.services.run_results_v3_scan": {
+        "_HOSTED_LINKS_FP_SQL": filed(
+            NO_SPAN_TABLE,
+            why="fingerprints hosted harness scenario and execution rows for incremental polling",
+            table="HostedHarnessScenario and HostedHarnessExecution",
+        ),
         "_SCAN_SQL": filed(
             NO_SPAN_TABLE,
             why="run results scan reads call execution and scenario rows",
@@ -1095,6 +1100,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why="run verdicts scan reads call execution and hosted harness rows",
             table="CallExecution, HostedHarnessScenario, HostedHarnessExecution, HostedHarnessJob",
+        ),
+        "_VERSION_SCAN_SQL": filed(
+            NO_SPAN_TABLE,
+            why="reads call execution and scenario MVCC version tokens for incremental polling",
+            table="CallExecution and Scenarios",
+        ),
+        "_cell_fingerprint": filed(
+            NO_SPAN_TABLE,
+            why="fingerprints dataset cell rows for incremental polling",
+            table="Cell",
         ),
     },
     "simulate.services.run_traces_v3": {

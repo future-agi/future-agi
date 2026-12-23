@@ -23,7 +23,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	opened, err := h.openRoutedChatStream(ctx, rc, provider, orgCfg)
 	if err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		h.failChat(w, rc, h.attemptLimitError(w, rc, err))
 		return
 	}
@@ -220,7 +220,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		capture.applyTo(rc.Response)
 		heldErr = refuseUnreadHeldChat(rc, held, capture)
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
-		h.recordAccountPoolOutcome(rc, upstreamErr)
+		h.recordAccountPoolOutcome(ctx, rc, upstreamErr)
 		h.recordGenerationFor(rc)
 		if detach {
 			return nil, billedUsage(rc, metered)

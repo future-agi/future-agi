@@ -1,8 +1,6 @@
 package modeldb
 
 import (
-	"encoding/json"
-
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -56,17 +54,8 @@ func hasImageContent(messages []models.Message) bool {
 		if msg.Content == nil {
 			continue
 		}
-		// Content can be a string or an array of content parts.
-		// If it's an array, check for image_url type parts.
-		var parts []struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(msg.Content, &parts); err == nil {
-			for _, p := range parts {
-				if p.Type == "image_url" || p.Type == "image" {
-					return true
-				}
-			}
+		if msg.ParsedContent().HasImage {
+			return true
 		}
 	}
 	return false
