@@ -857,15 +857,38 @@ def _checked_suite(
                 f"{suite['name']} has no passing benchmark grader parity proof",
             )
     else:
-        runtime = proofs_doc.get("runtime") or {}
-        proved = runtime.get("scenarios") or {}
-        if runtime.get("engine") != RUNTIME_ENGINE or not all(
-            (proved.get(entry["key"]) or {}).get("holds")
-            for entry in suite["scenarios"]
-        ):
-            raise _error(
-                "suite_runtime_unproved", f"{suite['name']} has no PostgreSQL proof"
+        is_materialized = (suite_dir / "materialization_config.json").is_file()
+        scenarios_proof = proofs_doc.get("scenarios") or {}
+        materialized_proved = bool(
+            is_materialized
+            and suite["scenarios"]
+            and all(
+                isinstance(scenarios_proof.get(entry["key"]), dict)
+                and scenarios_proof[entry["key"]].get("holds") is True
+                and isinstance(scenarios_proof[entry["key"]].get("gates"), dict)
+                and all(
+                    scenarios_proof[entry["key"]]["gates"].get(g) is True
+                    for g in (
+                        "materialized",
+                        "ground_truth_digest",
+                        "inv2_isolated",
+                        "media_digest",
+                        "quality_passed",
+                    )
+                )
+                for entry in suite["scenarios"]
             )
+        )
+        if not materialized_proved:
+            runtime = proofs_doc.get("runtime") or {}
+            proved = runtime.get("scenarios") or {}
+            if runtime.get("engine") != RUNTIME_ENGINE or not all(
+                (proved.get(entry["key"]) or {}).get("holds")
+                for entry in suite["scenarios"]
+            ):
+                raise _error(
+                    "suite_runtime_unproved", f"{suite['name']} has no PostgreSQL proof"
+                )
     if is_bench:
         _extract_bench_splits(suite_dir, suite)
     provision_path = suite_dir / "provision.json"
@@ -908,6 +931,10 @@ def _store_suite(
         splits_payload = {"blind": blind_handles}
     elif _has_bench_world_runtime(suite, environment.manifest):
         splits_payload = _extract_bench_splits(suite_dir, suite)
+    elif (suite_dir / "materialization_config.json").is_file() and (
+        suite_dir / "splits.json"
+    ).is_file():
+        splits_payload = _read_object(suite_dir, "splits.json")
     object_key = _key(organization, "suite", suite["digest"])
     _upload(object_key, _archive(suite_dir))
     return HarnessSuiteRelease.no_workspace_objects.create(

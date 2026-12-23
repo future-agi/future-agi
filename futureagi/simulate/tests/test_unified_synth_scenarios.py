@@ -845,3 +845,94 @@ def test_prebuilt_rl_corpora_contracts_preserved() -> None:
         }
     )
     assert not bad_byo.is_valid()
+
+
+def test_checked_suite_accepts_verified_materialized_proofs_and_rejects_failed_gate(
+    tmp_path: Path,
+) -> None:
+    suite_dir = tmp_path / "suite"
+    scen_dir = suite_dir / "scenarios" / "void_gst"
+    scen_dir.mkdir(parents=True)
+    scen_bytes = json.dumps({"key": "void_gst", "name": "Void GST"}).encode("utf-8")
+    (scen_dir / "scenario.json").write_bytes(scen_bytes)
+    (suite_dir / "materialization_config.json").write_text(
+        json.dumps({"modality": "ocr_document", "domain": "invoice"}), encoding="utf-8"
+    )
+    (suite_dir / "provision.json").write_text(
+        json.dumps({"personas": [{"scenario_key": "void_gst", "name": "AP Extractor"}]}),
+        encoding="utf-8",
+    )
+    (suite_dir / "splits.json").write_text(
+        json.dumps({"train": ["void_gst"], "test": []}), encoding="utf-8"
+    )
+    env_digest = "sha256:" + "a" * 64
+    base_gates = {
+        "materialized": True,
+        "ground_truth_digest": True,
+        "inv2_isolated": True,
+        "media_digest": True,
+        "quality_passed": True,
+    }
+    proofs = {
+        "environment": env_digest,
+        "runtime": None,
+        "scenarios": {"void_gst": {"holds": True, "gates": dict(base_gates)}},
+    }
+    def _seal_manifest(proofs_obj: dict) -> None:
+        (suite_dir / "proofs.json").write_text(json.dumps(proofs_obj), encoding="utf-8")
+        file_records = []
+        for fp in sorted(p for p in suite_dir.rglob("*") if p.is_file() and p.name != "suite.json"):
+            raw = fp.read_bytes()
+            file_records.append(
+                {
+                    "path": fp.relative_to(suite_dir).as_posix(),
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "size": len(raw),
+                }
+            )
+        suite_manifest = {
+            "schema_version": harness_releases.SUITE_RELEASE_SCHEMA,
+            "name": "gst_unified",
+            "environment": {"digest": env_digest},
+            "scenarios": [
+                {
+                    "key": "void_gst",
+                    "origin": "authored",
+                    "path": "scenarios/void_gst/scenario.json",
+                    "sha256": hashlib.sha256(scen_bytes).hexdigest(),
+                }
+            ],
+            "files": file_records,
+        }
+        suite_manifest["digest"] = harness_releases._release_digest(suite_manifest)
+        (suite_dir / "suite.json").write_text(json.dumps(suite_manifest), encoding="utf-8")
+
+    _seal_manifest(proofs)
+
+    # 1. All 5 materialized gates true -> accepted without PostgreSQL runtime proof.
+    suite, personas = harness_releases._checked_suite(
+        suite_dir,
+        env_digest,
+        environment_manifest={"name": "gst_unified"},
+    )
+    assert suite["name"] == "gst_unified"
+    assert len(personas) == 1
+
+    # 2. Fail-closed: if any materialized gate (e.g. inv2_isolated) is False -> rejected.
+    bad_proofs = {
+        "environment": env_digest,
+        "runtime": None,
+        "scenarios": {
+            "void_gst": {
+                "holds": True,
+                "gates": {**base_gates, "inv2_isolated": False},
+            }
+        },
+    }
+    _seal_manifest(bad_proofs)
+    with pytest.raises(HostedHarnessError, match="no PostgreSQL proof"):
+        harness_releases._checked_suite(
+            suite_dir,
+            env_digest,
+            environment_manifest={"name": "gst_unified"},
+        )
