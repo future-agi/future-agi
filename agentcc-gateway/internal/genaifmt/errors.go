@@ -118,7 +118,11 @@ func WriteAPIError(w http.ResponseWriter, apiErr *models.APIError) {
 	resp.Error.Code = apiErr.Status
 	resp.Error.Message = models.RedactForCaller(apiErr.Message)
 	resp.Error.Status = status
-	resp.Error.Details = []map[string]any{ErrorInfo(apiErr.Code)}
+	info := ErrorInfo(apiErr.Code)
+	if meta, ok := apiErr.Metadata.(map[string]string); ok && meta["reason"] != "" {
+		info["metadata"] = map[string]string{"reason": models.RedactForCaller(meta["reason"])}
+	}
+	resp.Error.Details = []map[string]any{info}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(apiErr.Status)
 	json.NewEncoder(w).Encode(resp)
