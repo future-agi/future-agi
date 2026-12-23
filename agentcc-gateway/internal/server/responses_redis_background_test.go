@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
@@ -322,4 +323,34 @@ func TestStoredResponse_ContinuesOnAnyReplicaUntilDeleted(t *testing.T) {
 	}
 	g.want("continue on A after the delete", g.a, "POST", "/v1/responses", next, 404, "response_not_found", "")
 	g.want("continue on B after the delete", g.b, "POST", "/v1/responses", next, 404, "response_not_found", "")
+}
+
+// A continuation that Redis cannot confirm is refused with a 503 of the
+// gateway: it asks no other target and does not open their circuits, for a
+// plain and for a streamed request.
+func TestStoredResponse_StoreOutageIsNotAProviderFailure(t *testing.T) {
+	for _, stream := range []string{"false", "true"} {
+		t.Run("stream="+stream, func(t *testing.T) {
+			upstream := newBackgroundUpstream(t)
+			cfg := timeLimitConfig(&slowProvider{Server: upstream.Server})
+			p := cfg.Providers["p"]
+			p.APIKey = "fixture-provider-key-0001"
+			cfg.Providers = map[string]config.ProviderConfig{"p": p, "q": p}
+			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"m": {{Provider: "p", Weight: 1}, {Provider: "q", Weight: 1}}}
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{http.StatusServiceUnavailable}}
+			srv, gateway := adaptiveServer(t, cfg)
+			srv.handlers.responsesStore = responses.NewRedisStore(nil, "", time.Minute) // every call fails
+			for range timeLimitThreshold {
+				if got := timeLimitSend(t, gateway, "/v1/responses", `{"model":"m","input":"hi","previous_response_id":"resp_done","stream":`+stream+`}`, "", ""); got != http.StatusServiceUnavailable {
+					t.Fatalf("continue during the outage: %d, want 503", got)
+				}
+			}
+			if got := timeLimitSend(t, gateway, "/v1/responses", `{"model":"m","input":"hi"}`, "", ""); got != http.StatusOK {
+				t.Errorf("the next request: %d, want 200", got)
+			}
+			if _, posts := upstream.counts(); posts != 1 {
+				t.Errorf("the provider got %d requests, want 1", posts)
+			}
+		})
+	}
 }
