@@ -100,6 +100,7 @@ from tracer.serializers.eval_task import (
 )
 from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.eval_tasks.dataset_source import SOURCE_TYPE_DATASET
 from tracer.services.eval_tasks.edit_options import validate_edit_action
 from tracer.services.eval_tasks.entries import (
     soft_delete_eval_results,
@@ -245,6 +246,7 @@ class _BoundedEvalTaskListQuerySerializer(EvalTaskListQuerySerializer):
         min_value=1,
         max_value=_EVAL_TASK_ROOT_MAX_PAGE_SIZE,
     )
+    source_type = serializers.ChoiceField(choices=[SOURCE_TYPE_DATASET], required=False)
 
 
 class _BoundedEvalTaskListWithProjectNameQuerySerializer(
@@ -2566,6 +2568,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             )
 
             queryset = self.get_queryset()
+            if query_data.get("source_type") == SOURCE_TYPE_DATASET:
+                queryset = queryset.filter(
+                    filters__source_type=SOURCE_TYPE_DATASET
+                ).exclude(run_type=RunType.CONTINUOUS)
             orm_page = self._eval_task_orm_page(
                 queryset, query_data, include_project_name=False
             )
