@@ -898,6 +898,25 @@ describe("Watch after release", () => {
     );
   });
 
+  it("watches a topic doing well for a drop, though its goal is ahead", async () => {
+    mount({
+      // 85% resolved, goal 90%: a step on for a healthy topic.
+      topic: { ...topic, outcomes: { resolved: 102, unresolved: 18 } },
+      behind: false,
+    });
+    fireEvent.click(tile("Watch after release"));
+    const panel = await drawer("Watch after release");
+    expect(
+      within(panel).getByLabelText("Resolution drops below (%)"),
+    ).toHaveValue(80);
+    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][0].body).toMatchObject({
+      kind: "measure_below",
+      threshold: 0.8,
+    });
+  });
+
   it("watches a route's guard from its goal", async () => {
     mount({
       // Well served: 86% resolved.

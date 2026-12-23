@@ -115,6 +115,7 @@ def test_a_goal_up_to_the_average_says_so(observe_project, config):
 
     assert result["goal"] == pytest.approx(0.7)
     assert result["goal_why"] == "the average across all sessions: 70%"
+    assert result["goal_behind"] is True
 
 
 def test_a_healthy_topic_gets_a_goal_a_step_on_from_today(observe_project, config):
@@ -140,6 +141,8 @@ def test_a_healthy_topic_gets_a_goal_a_step_on_from_today(observe_project, confi
     assert result["goal_why"] == (
         "a step up from today's 60%, already no worse than the 42% across all sessions"
     )
+    # Under its goal, and doing well: the page watches it for a drop.
+    assert result["goal_behind"] is False
 
 
 def test_a_topic_that_always_resolves_has_no_goal_to_suggest(observe_project, config):
@@ -150,6 +153,7 @@ def test_a_topic_that_always_resolves_has_no_goal_to_suggest(observe_project, co
 
     assert result["goal"] is None
     assert result["goal_why"] is None
+    assert result["goal_behind"] is None
 
 
 def test_the_reason_rounds_down_to_the_goal_from_the_level_before():

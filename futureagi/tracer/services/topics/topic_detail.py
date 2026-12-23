@@ -1414,6 +1414,7 @@ def _envelope(ctx, topic_row: dict) -> dict:
         "alert": None,
         "goal": None,
         "goal_why": None,
+        "goal_behind": None,
         "count_goal": None,
         "measure_average": None,
         "errors": None,
@@ -1944,20 +1945,23 @@ def _count_goal(ctx, changes) -> dict | None:
 
 
 def _goal(ctx) -> dict:
-    """``{"goal", "goal_why", "count_goal", "measure_average"}`` for this
-    window and these filters.
+    """``{"goal", "goal_why", "goal_behind", "count_goal",
+    "measure_average"}`` for this window and these filters.
 
     The average is the selected measure over every unit in scope (the
     project, narrowed as the page is). The goal is the one the change cards
     suggest for a rate (``changes.rate_goal``): back to the level before a
     drop of 5 points or more, else up to that average, else 5 points better
-    than now, with the reason its tooltip gives (``goal_why``). No goal for
-    any other measure, on the falls-short lens (its cards set their goal on
-    the units a day: ``count_goal``), or without the changes module.
+    than now, with the reason its tooltip gives (``goal_why``) and whether the
+    topic is behind where it was or the project (``goal_behind``): a goal is
+    always ahead of today, so being under it says nothing by itself. No goal
+    for any other measure, on the falls-short lens (its cards set their goal
+    on the units a day: ``count_goal``), or without the changes module.
     """
     out: dict[str, Any] = {
         "goal": None,
         "goal_why": None,
+        "goal_behind": None,
         "count_goal": None,
         "measure_average": None,
     }
@@ -1984,6 +1988,8 @@ def _goal(ctx) -> dict:
         many=ctx.unit_label["many"],
         before=_goal_before(ctx, changes),
     )
+    if out["goal"] is not None:
+        out["goal_behind"] = changes.behind(ctx.measure_now, previous, average, higher)
     return out
 
 
@@ -3265,6 +3271,7 @@ def _detail_body(ctx) -> dict:
     result.update(
         goal=goal.get("goal"),
         goal_why=goal.get("goal_why"),
+        goal_behind=goal.get("goal_behind"),
         count_goal=goal.get("count_goal"),
         measure_average=goal.get("measure_average"),
         errors=_safe("errors", None, _errors, ctx, late["silent_failure"]),

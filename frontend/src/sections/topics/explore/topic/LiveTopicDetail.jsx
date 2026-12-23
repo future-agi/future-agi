@@ -1008,6 +1008,11 @@ function ScopedTopic({
     rateGoal != null && Number.isFinite(data.goal)
       ? data.goal_why || null
       : null;
+  // Whether the topic is behind (worse than where it was or the project), as
+  // the server says with its goal; undefined when it did not say.
+  const goalBehind = Number.isFinite(data.goal)
+    ? data.goal_behind ?? undefined
+    : undefined;
   // The window the changes are measured against, as the server names it
   // ("Previous 7 days", "Same day last week").
   const comparedWith =
@@ -1430,6 +1435,7 @@ function ScopedTopic({
           higherIsBetter: value?.higher_is_better !== false,
           now: value?.value,
           goal: Number.isFinite(goal) ? goal : undefined,
+          behind: goalBehind,
           series: dailyResolution,
           marker,
         }
@@ -1524,6 +1530,7 @@ function ScopedTopic({
         key={basic ? "errors" : "resolution"}
         goal={rateGoal}
         goalWhy={rateWhy}
+        behind={rateGoal != null ? goalBehind : undefined}
         countGoal={data.count_goal ?? null}
         route={data.route ?? null}
         errors={Number.isFinite(data.errors) ? data.errors : null}
