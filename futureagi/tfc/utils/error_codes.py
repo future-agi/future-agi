@@ -3118,7 +3118,6 @@ class UsageLimitDeclined(ValueError):
 #
 # Code                    | HTTP | Trigger
 # FREE_TIER_LIMIT         | 403  | Free plan allowance exhausted
-# DEVELOPER_CREDITS_EXHAUSTED | 402/403 | Developer plan's credits used up
 # RATE_LIMITED             | 429  | API rate limit exceeded
 # ENTITLEMENT_LIMIT       | 403  | Resource count limit reached (monitors, KBs, etc.)
 # ENTITLEMENT_DENIED      | 403  | Boolean feature not on current plan
@@ -3130,9 +3129,6 @@ class UsageLimitDeclined(ValueError):
 BILLING_ERROR_CODES = {
     "FREE_TIER_LIMIT": [
         "Free tier allowance exhausted. Upgrade to Pay-as-you-go to continue."
-    ],
-    "DEVELOPER_CREDITS_EXHAUSTED": [
-        "Your credits are used up. Add credits or upgrade your plan to continue."
     ],
     "RATE_LIMITED": ["Too many requests. Please wait and retry."],
     "ENTITLEMENT_LIMIT": [

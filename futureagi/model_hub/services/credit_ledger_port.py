@@ -3657,6 +3657,9 @@ def refusal_message(exc: BaseException) -> str:
         return str(item)
     if code == "RESOURCE_LIMIT":
         code = "ENTITLEMENT_LIMIT"
+    if code == "DEVELOPER_CREDITS_EXHAUSTED":
+        # The shared table has no copy for the Developer plan's refusal.
+        return "Your credits are used up. Add credits or upgrade your plan to continue."
     if code in err_dict and code not in ("RATE_LIMITED", "INSUFFICIENT_CREDITS"):
         # UsageLimitExceeded / "allowed=False" codes and resource limits use
         # the billing copy (FREE_TIER_LIMIT, ENTITLEMENT_LIMIT, ...).
