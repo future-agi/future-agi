@@ -143,12 +143,17 @@ type RequestContext struct {
 	FallbackModel           string
 	FallbackCandidates      []string
 	FallbackRefusal         error
+	BudgetHopRefusal        *APIError // why the org budget had no room for a hop
 	FallbackUnbound         bool
 	RefusedFallbackProvider string
 
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
 	logSecrets []string
+	// removedSecretFingerprints holds per-process HMAC-SHA256 digests of the
+	// adapter's own keys removed from a native non-streaming error body,
+	// guarded by mu.
+	removedSecretFingerprints [][32]byte
 
 	// TranslationDrops holds only the translator's own notes, separate from
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
@@ -586,10 +591,13 @@ func (rc *RequestContext) Release() {
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
+	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
+	clear(rc.removedSecretFingerprints)
+	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
@@ -635,6 +643,7 @@ func (rc *RequestContext) Release() {
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
+	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]

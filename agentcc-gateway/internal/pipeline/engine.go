@@ -810,6 +810,30 @@ type ProviderAdmission interface {
 	AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError
 }
 
+// AttemptHold is an optional interface implemented by plugins that hold a
+// request's cost while it is in flight, to hold that of the attempt about to be
+// sent, which can cost more than the one before it.
+type AttemptHold interface {
+	HoldAttempt(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, provider, model string) *models.APIError
+}
+
+// HoldAttempt runs the AttemptHold plugins for an attempt of kind, for model
+// on provider (an empty model is the one the request names), and returns the
+// first refusal.
+func (e *Engine) HoldAttempt(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, provider, model string) *models.APIError {
+	if e == nil {
+		return nil
+	}
+	for _, p := range e.plugins {
+		if hold, ok := p.(AttemptHold); ok {
+			if err := hold.HoldAttempt(ctx, rc, kind, provider, model); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // AdmitModel runs the ModelAdmission checks for model, in priority order, and
 // returns the first refusal.
 func (e *Engine) AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
