@@ -9,6 +9,7 @@ import Iconify from "src/components/iconify";
 import { useSelectedVersion } from "./useSelectedVersion";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import { useAgentDetail } from "src/api/agents/agentDetail";
+import ErrorState from "src/components/error-state";
 import SvgColor from "src/components/svg-color";
 import CreateAgentScenarioHelp from "./CreateAgentScenarioHelp";
 
@@ -19,8 +20,15 @@ const AgentDetailsView = () => {
   const [openScenarioHelp, setOpenScenarioHelp] = useState(false);
   const isNewAgentRef = useRef(state?.newAgent);
 
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
-    useAgentDefinitionVersions({ selectedAgentId: agentDefinitionId });
+  const {
+    data,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    isLoading,
+    isError,
+    refetch,
+  } = useAgentDefinitionVersions({ selectedAgentId: agentDefinitionId });
   const agent = useAgentDetail(agentDefinitionId);
 
   // To access the flattened results:
@@ -130,11 +138,19 @@ const AgentDetailsView = () => {
           )}
         </Box>
         <Box bgcolor={"background.paper"} flex={4} overflow="auto">
-          <VersionDetails
-            key={agentDefinitionId}
-            versionId={selectedVersion}
-            onVersionChange={setSelectedVersion}
-          />
+          {isError && !selectedVersion ? (
+            <ErrorState
+              title="Could not load this agent's versions"
+              detail="Try again in a moment."
+              onRetry={refetch}
+            />
+          ) : (
+            <VersionDetails
+              key={agentDefinitionId}
+              versionId={selectedVersion}
+              onVersionChange={setSelectedVersion}
+            />
+          )}
         </Box>
       </Box>
       <CreateAgentScenarioHelp

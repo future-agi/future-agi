@@ -1,4 +1,5 @@
 import { Box, Divider, useTheme, Tab, Tabs } from "@mui/material";
+import ErrorState from "src/components/error-state";
 import { LoadingScreen } from "src/components/loading-screen";
 import PropTypes from "prop-types";
 import React from "react";
@@ -19,14 +20,29 @@ const VersionDetails = ({ versionId, onVersionChange }) => {
     "activeTab",
     AGENT_TAB_IDS.AGENT_CONFIGURATION,
   );
-  const { data: versionDetails } = useAgentVersionDetail(
-    agentDefinitionId,
-    versionId,
-  );
+  const {
+    data: versionDetails,
+    isError,
+    refetch,
+  } = useAgentVersionDetail(agentDefinitionId, versionId);
   const agentType =
     versionDetails?.configuration_snapshot?.agent_type ?? AGENT_TYPES.VOICE;
 
   const renderContent = (activeTab) => {
+    if (!versionDetails) {
+      return isError ? (
+        <ErrorState
+          title="Could not load this version"
+          detail="Try again, or pick another version."
+          onRetry={refetch}
+        />
+      ) : (
+        <LoadingScreen
+          variant="orbit"
+          sx={{ height: "100%", minHeight: "50vh" }}
+        />
+      );
+    }
     switch (activeTab) {
       case AGENT_TAB_IDS.PERFORMANCE_ANALYTICS:
         return <PerformanceAnalyticsView versionId={versionId} />;
@@ -91,7 +107,8 @@ const VersionDetails = ({ versionId, onVersionChange }) => {
           value={activeTab || agentDetailsTabData[0].id}
           onChange={handleTabChange}
           textColor="primary"
-          sx={{ boxShadow: "none",
+          sx={{
+            boxShadow: "none",
             borderBottom: 1,
             borderColor: "divider",
             "& .MuiTabs-flexContainer": { gap: 0 },
@@ -124,14 +141,7 @@ const VersionDetails = ({ versionId, onVersionChange }) => {
 
         {/* Scrollable content */}
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", mt: 2 }}>
-          {!versionDetails ? (
-            <LoadingScreen
-              variant="orbit"
-              sx={{ height: "100%", minHeight: "50vh" }}
-            />
-          ) : (
-            renderContent(activeTab)
-          )}
+          {renderContent(activeTab)}
         </Box>
       </Box>
     </Box>
