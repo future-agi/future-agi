@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import inspect
 import random
 import re
@@ -7,7 +8,7 @@ import shlex
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -70,6 +71,165 @@ _MIN_PAUSED_RETENTION_SECONDS = 3600
 _DEFAULT_E2B_LEASE_TTL_SECONDS = 1800
 _SANDBOX_LEASE_CACHE_PREFIX = "hosted_sandbox:lease_expires_at:"
 _SANDBOX_LEASE_CACHE_BUFFER_SECONDS = 300
+_OCI_TEMPLATE_CACHE_LOCK = threading.Lock()
+_OCI_TEMPLATE_CACHE: dict[str, str] = {}
+_OCI_TEMPLATE_CACHE_PREFIX = "hosted_sandbox:e2b:oci_template:"
+_OCI_TEMPLATE_CACHE_TTL_SECONDS = 86400 * 7
+_OCI_DIGEST_RE = re.compile(r"@(sha256:[0-9a-f]{64})$")
+
+
+def _derive_oci_template_name(image_reference: str) -> str:
+    """Derive a deterministic E2B template name from a pinned digest or image reference."""
+    normalized = image_reference.strip()
+    match = _OCI_DIGEST_RE.search(normalized.lower())
+    if match:
+        digest_hex = match.group(1).split(":", 1)[1]
+        return f"alk-agent-{digest_hex[:16]}"
+    ref_hash = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    return f"alk-agent-{ref_hash[:16]}"
+
+
+def _oci_template_cache_key(
+    image_reference: str,
+    *,
+    template_name: str,
+    cpu_count: int,
+    memory_mb: int,
+    envs: Mapping[str, str] | None,
+) -> str:
+    normalized = image_reference.strip()
+    match = _OCI_DIGEST_RE.search(normalized.lower())
+    identity = match.group(1) if match else normalized
+    env_items = (
+        sorted((str(k), str(v)) for k, v in envs.items()) if envs else []
+    )
+    material = f"{identity}|{template_name}|{cpu_count}|{memory_mb}|{env_items!r}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def clear_oci_image_template_cache() -> None:
+    """Clear cached E2B OCI template references (in-process and Django cache)."""
+    with _OCI_TEMPLATE_CACHE_LOCK:
+        keys = list(_OCI_TEMPLATE_CACHE.keys())
+        _OCI_TEMPLATE_CACHE.clear()
+    if keys:
+        try:
+            from django.core.cache import cache
+
+            for key in keys:
+                cache.delete(f"{_OCI_TEMPLATE_CACHE_PREFIX}{key}")
+        except Exception:  # noqa: BLE001 - cache cleanup is best-effort
+            pass
+
+
+def import_oci_image_template(
+    image_reference: str,
+    *,
+    template_name: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    cpu_count: int = 2,
+    memory_mb: int = 2048,
+    envs: Mapping[str, str] | None = None,
+    api_key: str | None = None,
+) -> str:
+    """Import an OCI container image into an E2B template and return ``<name>:<build_id>``.
+
+    Results are cached by pinned digest (or canonical reference), template name,
+    resource shape, and static environment variables so repeated runs reuse the
+    built template without rebuilding it.
+    """
+    normalized_ref = str(image_reference or "").strip()
+    if not normalized_ref:
+        raise SandboxProviderConfigurationError(
+            "image_reference is required to import an OCI image template"
+        )
+    resolved_name = (
+        str(template_name).strip()
+        if template_name is not None and str(template_name).strip()
+        else _derive_oci_template_name(normalized_ref)
+    )
+    resolved_cpu = int(cpu_count)
+    resolved_memory = int(memory_mb)
+    if resolved_cpu <= 0 or resolved_memory <= 0:
+        raise SandboxProviderConfigurationError(
+            "cpu_count and memory_mb must be positive integers"
+        )
+
+    cache_key = _oci_template_cache_key(
+        normalized_ref,
+        template_name=resolved_name,
+        cpu_count=resolved_cpu,
+        memory_mb=resolved_memory,
+        envs=envs,
+    )
+    with _OCI_TEMPLATE_CACHE_LOCK:
+        cached = _OCI_TEMPLATE_CACHE.get(cache_key)
+    if cached:
+        return cached
+    try:
+        from django.core.cache import cache
+
+        shared_cached = cache.get(f"{_OCI_TEMPLATE_CACHE_PREFIX}{cache_key}")
+    except Exception:  # noqa: BLE001 - cache lookup is fail-open
+        shared_cached = None
+    if isinstance(shared_cached, str) and shared_cached.strip():
+        with _OCI_TEMPLATE_CACHE_LOCK:
+            _OCI_TEMPLATE_CACHE[cache_key] = shared_cached
+        return shared_cached
+
+    try:
+        from e2b import Template
+    except ImportError as exc:
+        raise SandboxProviderUnavailableError("E2B", "e2b") from exc
+
+    resolved_api_key = str(
+        api_key if api_key is not None else (getattr(settings, "E2B_API_KEY", "") or "")
+    ).strip()
+    if not resolved_api_key:
+        raise SandboxProviderConfigurationError(
+            "E2B_API_KEY is required to import an OCI image template"
+        )
+
+    image_kwargs: dict[str, Any] = {}
+    if username is not None:
+        image_kwargs["username"] = username
+    if password is not None:
+        image_kwargs["password"] = password
+
+    template = Template().from_image(normalized_ref, **image_kwargs)
+    if envs:
+        template = template.set_envs({str(k): str(v) for k, v in envs.items()})
+
+    build = _call(
+        Template.build,
+        template,
+        name=resolved_name,
+        cpu_count=resolved_cpu,
+        memory_mb=resolved_memory,
+        api_key=resolved_api_key,
+    )
+    build_name = str(getattr(build, "name", "") or "").strip()
+    build_id = str(getattr(build, "build_id", "") or "").strip()
+    if not build_name or not build_id:
+        raise SandboxProviderError(
+            "E2B returned an incomplete template build result",
+            status_code=502,
+        )
+    template_ref = f"{build_name}:{build_id}"
+    with _OCI_TEMPLATE_CACHE_LOCK:
+        _OCI_TEMPLATE_CACHE[cache_key] = template_ref
+    try:
+        from django.core.cache import cache
+
+        cache.set(
+            f"{_OCI_TEMPLATE_CACHE_PREFIX}{cache_key}",
+            template_ref,
+            timeout=_OCI_TEMPLATE_CACHE_TTL_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - cache write is fail-open
+        pass
+    return template_ref
 
 
 def configured_e2b_lease_ttl() -> int:
@@ -1074,6 +1234,9 @@ class E2BSandbox:
         self.fs = E2BFilesystem(sandbox, os_user)
         self.process = E2BProcess(sandbox, os_user)
 
+    def get_host(self, port: int) -> str:
+        return str(_call_sandbox(self.id, self._sandbox.get_host, int(port)) or "").strip()
+
     def delete(self) -> None:
         try:
             _call_sandbox(self.id, self._sandbox.kill)
@@ -1219,7 +1382,15 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             return self.coding_agent_template_reference
         return self.template_reference
 
-    def create(self, spec: SandboxLaunchSpec, *, timeout: int) -> E2BSandbox:
+    def create(
+        self,
+        spec: SandboxLaunchSpec,
+        *,
+        timeout: int,
+        skip_alk_bootstrap: bool = False,
+        custom_template: str | None = None,
+        envs: Mapping[str, str] | None = None,
+    ) -> E2BSandbox:
         from e2b import Sandbox
 
         self.validate_requested_resources(
@@ -1234,14 +1405,17 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             network["deny_out"] = ["0.0.0.0/0"]
             if allow_out:
                 network["allow_out"] = allow_out
-        needs_template = self.template_reference_for_needs(
-            (spec.labels or {}).get("environment_needs")
-        )
-        template = (
-            spec.runtime_name
-            if spec.runtime_name and spec.runtime_name != self.template_reference
-            else needs_template
-        )
+        if custom_template:
+            template = str(custom_template).strip()
+        else:
+            needs_template = self.template_reference_for_needs(
+                (spec.labels or {}).get("environment_needs")
+            )
+            template = (
+                spec.runtime_name
+                if spec.runtime_name and spec.runtime_name != self.template_reference
+                else needs_template
+            )
         pending_slot = f"pending-{uuid.uuid4().hex}"
         pending_lease = max(
             int(timeout or 0) + _SLOT_TTL_BUFFER_SECONDS,
@@ -1263,6 +1437,8 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             "api_key": self.api_key,
             "request_timeout": timeout,
         }
+        if envs:
+            create_kwargs["envs"] = {str(k): str(v) for k, v in envs.items()}
         if _supports_kwarg(Sandbox.create, "idempotency_key"):
             create_kwargs["idempotency_key"] = pending_slot
         try:
@@ -1286,54 +1462,155 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             record_sandbox_lease_expiry(
                 sandbox_id, datetime.now(UTC) + timedelta(seconds=lease_ttl)
             )
-        try:
-            initialized = _call(
-                sandbox.commands.run,
-                "install -d -o svc-control -g svc-control -m 0700 "
-                "/run/futureagi /run/user/2000 && "
-                "rm -f /usr/local/bin/python && "
-                "printf '#!/bin/sh\\nexec /opt/alk-venv/bin/python \"$@\"\\n' "
-                "> /usr/local/bin/python && chmod 0755 /usr/local/bin/python && "
-                "ln -sfn /opt/alk-venv/bin/pip /usr/local/bin/pip && "
-                "if [ -x /opt/alk-venv/bin/uv ]; then "
-                "ln -sfn /opt/alk-venv/bin/uv /usr/local/bin/uv; fi && "
-                "if [ -x /opt/alk-venv/bin/uvx ]; then "
-                "ln -sfn /opt/alk-venv/bin/uvx /usr/local/bin/uvx; fi && "
-                "test -x /usr/local/bin/uv && test -x /usr/local/bin/uvx",
-                timeout=min(timeout, 60),
-                envs=hosted_command_env(),
-                user="root",
+        effective_skip_bootstrap = bool(
+            skip_alk_bootstrap or getattr(spec, "skip_alk_bootstrap", False)
+        )
+        if not effective_skip_bootstrap:
+            try:
+                initialized = _call(
+                    sandbox.commands.run,
+                    "install -d -o svc-control -g svc-control -m 0700 "
+                    "/run/futureagi /run/user/2000 && "
+                    "rm -f /usr/local/bin/python && "
+                    "printf '#!/bin/sh\\nexec /opt/alk-venv/bin/python \"$@\"\\n' "
+                    "> /usr/local/bin/python && chmod 0755 /usr/local/bin/python && "
+                    "ln -sfn /opt/alk-venv/bin/pip /usr/local/bin/pip && "
+                    "if [ -x /opt/alk-venv/bin/uv ]; then "
+                    "ln -sfn /opt/alk-venv/bin/uv /usr/local/bin/uv; fi && "
+                    "if [ -x /opt/alk-venv/bin/uvx ]; then "
+                    "ln -sfn /opt/alk-venv/bin/uvx /usr/local/bin/uvx; fi && "
+                    "test -x /usr/local/bin/uv && test -x /usr/local/bin/uvx",
+                    timeout=min(timeout, 60),
+                    envs=hosted_command_env(),
+                    user="root",
+                )
+                if getattr(initialized, "exit_code", None) != 0:
+                    raise SandboxProviderError(
+                        "E2B sandbox runtime initialization failed",
+                        status_code=502,
+                    )
+            except Exception as exc:
+                try:
+                    _call_sandbox(sandbox_id, sandbox.kill)
+                except SandboxNotFoundError:
+                    if reserved:
+                        _release_platform_slot(sandbox_id)
+                        _release_platform_slot(pending_slot)
+                except Exception:
+                    logger.warning(
+                        "e2b_init_cleanup_kill_failed",
+                        sandbox_id=sandbox_id,
+                        exc_info=True,
+                    )
+                    if sandbox_id and isinstance(exc, SandboxProviderError):
+                        exc.unverified_sandbox_id = sandbox_id
+                    elif sandbox_id:
+                        raise SandboxProviderError(
+                            str(exc), unverified_sandbox_id=sandbox_id
+                        ) from exc
+                else:
+                    if reserved:
+                        _release_platform_slot(sandbox_id)
+                        _release_platform_slot(pending_slot)
+                raise
+        return E2BSandbox(sandbox, spec.os_user)
+
+    def create_customer_agent_sandbox(
+        self,
+        template_ref: str,
+        *,
+        port: int,
+        lease_ttl: int,
+        allowed_domains: Sequence[str] = (),
+        envs: Mapping[str, str] | None = None,
+        cpu_units: int | None = None,
+        memory_mb: int | None = None,
+        disk_gb: int | None = None,
+        labels: Mapping[str, str] | None = None,
+        timeout: int | None = None,
+    ) -> tuple[E2BSandbox, str, str]:
+        """Boot an isolated non-ALK customer OCI agent sandbox on E2B.
+
+        Enforces ``allow_public_traffic=False``, ``secure=True``, and deny-by-default
+        egress (``deny_out=["0.0.0.0/0"]`` with ``allow_out=list(allowed_domains)``),
+        skips ALK bootstrap, and returns ``(sandbox_handle, agent_host, traffic_access_token)``.
+        """
+        resolved_template = str(template_ref or "").strip()
+        if not resolved_template:
+            raise SandboxProviderConfigurationError(
+                "template_ref is required to boot a customer agent sandbox"
             )
-            if getattr(initialized, "exit_code", None) != 0:
+        if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
+            raise SandboxProviderConfigurationError(
+                f"customer agent port must be an integer between 1 and 65535, got {port!r}"
+            )
+        if isinstance(lease_ttl, bool) or not isinstance(lease_ttl, int) or lease_ttl <= 0:
+            raise SandboxProviderConfigurationError(
+                f"lease_ttl must be a positive integer, got {lease_ttl!r}"
+            )
+        normalized_domains = tuple(
+            cleaned
+            for item in allowed_domains
+            if (cleaned := str(item or "").strip().lower().rstrip("."))
+        )
+        resolved_cpu = (
+            int(cpu_units)
+            if cpu_units is not None
+            else min(2, self.template_cpu_units)
+        )
+        resolved_mem = (
+            int(memory_mb)
+            if memory_mb is not None
+            else min(2048, self.template_memory_mb)
+        )
+        resolved_disk = (
+            int(disk_gb)
+            if disk_gb is not None
+            else min(4, self.template_disk_gb)
+        )
+        merged_labels = {
+            "futureagi.role": "container-agent",
+            **{str(k): str(v) for k, v in (labels or {}).items()},
+        }
+        spec = SandboxLaunchSpec(
+            cpu_units=resolved_cpu,
+            memory_mb=resolved_mem,
+            disk_gb=resolved_disk,
+            ttl_seconds=lease_ttl,
+            os_user="root",
+            labels=merged_labels,
+            allowed_domains=normalized_domains,
+            allowed_cidrs=(),
+            unrestricted_egress=False,
+            runtime_name=resolved_template,
+            bounded_lease=True,
+        )
+        sandbox = self.create(
+            spec,
+            timeout=timeout or self.create_timeout_seconds,
+            skip_alk_bootstrap=True,
+            custom_template=resolved_template,
+            envs=envs,
+        )
+        try:
+            agent_host = sandbox.get_host(port)
+            traffic_token = sandbox.traffic_access_token
+            if not agent_host or not traffic_token:
                 raise SandboxProviderError(
-                    "E2B sandbox runtime initialization failed",
+                    "E2B customer agent sandbox did not return a host and traffic access token",
                     status_code=502,
                 )
-        except Exception as exc:
+        except Exception:
             try:
-                _call_sandbox(sandbox_id, sandbox.kill)
-            except SandboxNotFoundError:
-                if reserved:
-                    _release_platform_slot(sandbox_id)
-                    _release_platform_slot(pending_slot)
-            except Exception:
+                self.delete(sandbox, timeout=60, wait=True)
+            except Exception:  # noqa: BLE001 - best-effort cleanup of partially ready sandbox
                 logger.warning(
-                    "e2b_init_cleanup_kill_failed",
-                    sandbox_id=sandbox_id,
+                    "e2b_customer_agent_cleanup_failed",
+                    sandbox_id=sandbox.id,
                     exc_info=True,
                 )
-                if sandbox_id and isinstance(exc, SandboxProviderError):
-                    exc.unverified_sandbox_id = sandbox_id
-                elif sandbox_id:
-                    raise SandboxProviderError(
-                        str(exc), unverified_sandbox_id=sandbox_id
-                    ) from exc
-            else:
-                if reserved:
-                    _release_platform_slot(sandbox_id)
-                    _release_platform_slot(pending_slot)
             raise
-        return E2BSandbox(sandbox, spec.os_user)
+        return sandbox, agent_host, traffic_token
 
     def _is_sandbox_running(
         self,

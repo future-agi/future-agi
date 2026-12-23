@@ -4,6 +4,21 @@ import axios from "src/utils/axios";
 export const ACTIVE_IMAGE_WORLD_STORAGE_KEY =
   "futureagi.containerImageWorld.activeId";
 
+export const CONTAINER_IMAGE_PURPOSES = Object.freeze([
+  {
+    id: "world",
+    label: "Simulate the world this image serves",
+    description:
+      "Inspect tables, tools, and personal data to build a repeatable world environment.",
+  },
+  {
+    id: "agent",
+    label: "Test the agent in this image",
+    description:
+      "Detect the agent's HTTP or CLI invocation contract and input modality so scenarios run against it.",
+  },
+]);
+
 export const CONTAINER_IMAGE_RUNTIMES = Object.freeze([
   {
     id: "auto",
@@ -173,6 +188,8 @@ export const inspectImageWorld = async ({
   image_ref,
   runtime,
   name,
+  purpose,
+  input_modality,
   registry_auth,
   openapi_spec,
   mcp_tools,
@@ -180,6 +197,8 @@ export const inspectImageWorld = async ({
 }) => {
   const payload = { image_ref, runtime };
   if (name) payload.name = name;
+  if (purpose) payload.purpose = purpose;
+  if (input_modality) payload.input_modality = input_modality;
   const token = registry_auth?.token?.trim();
   if (token) {
     payload.registry_auth = {
@@ -233,8 +252,15 @@ export const reviewImageWorld = async (
 };
 
 /** Start a hosted environment design build from a reviewed container image inspection. */
-export const buildImageWorld = async (id, { name } = {}) => {
-  const payload = name ? { name } : {};
+export const buildImageWorld = async (
+  id,
+  { name, purpose, agent_contract, input_modality } = {},
+) => {
+  const payload = {};
+  if (name) payload.name = name;
+  if (purpose) payload.purpose = purpose;
+  if (agent_contract) payload.agent_contract = agent_contract;
+  if (input_modality) payload.input_modality = input_modality;
   return (
     await axios.post(
       apiPath("/simulate/api/harness-image-worlds/{id}/build/", { id }),

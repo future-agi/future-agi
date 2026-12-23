@@ -8,7 +8,10 @@ import {
   Button,
   CircularProgress,
   Collapse,
+  FormControlLabel,
   MenuItem,
+  Radio,
+  RadioGroup,
   Select,
   Stack,
   Typography,
@@ -19,6 +22,7 @@ import { paths } from "src/routes/paths";
 import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import {
   ACTIVE_IMAGE_WORLD_STORAGE_KEY,
+  CONTAINER_IMAGE_PURPOSES,
   CONTAINER_IMAGE_RUNTIMES,
   PII_ACTION_OPTIONS,
   buildImageWorld,
@@ -26,6 +30,7 @@ import {
   inspectImageWorld,
   reviewImageWorld,
 } from "src/api/simulate-environments/containerImageWorlds";
+import { MODALITY } from "../../agentTypes";
 import { BTN_SX, OUTLINED_BTN_SX, T12 } from "../drawerStyles";
 import { Field, MONO } from "../forms/formBits";
 import { QuietTag, StartCard, StartFooter } from "./startBits";
@@ -50,6 +55,57 @@ const TAGGED_IMAGE_RE =
 const WORLD_SLUG_RE = /^[a-z][a-z0-9_]*$/;
 
 const RUNTIME_LABEL_ID = "container-image-runtime-label";
+const INPUT_MODALITY_LABEL_ID = "container-image-input-modality-label";
+
+const AGENT_INPUT_MODALITY_OPTIONS = [
+  { id: "auto", label: "Auto (detected)" },
+  { id: "text", label: "Text / Chat" },
+  { id: "ocr_document", label: MODALITY.ocr_document.label },
+  { id: "speech_asr", label: MODALITY.speech_asr.label },
+  { id: "multimodal_vqa", label: MODALITY.multimodal_vqa.label },
+  { id: "procedural_sim", label: MODALITY.procedural_sim.label },
+];
+
+const AGENT_INPUT_MODALITY_IDS = new Set(
+  AGENT_INPUT_MODALITY_OPTIONS.map((opt) => opt.id),
+);
+
+function pickTopCandidateIndex(candidates) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return -1;
+  let bestIdx = 0;
+  let bestConf = Number(candidates[0]?.confidence ?? -1);
+  for (let i = 1; i < candidates.length; i += 1) {
+    const conf = Number(candidates[i]?.confidence ?? -1);
+    if (conf > bestConf) {
+      bestConf = conf;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function formatContractHeadline(candidate) {
+  if (!candidate || typeof candidate !== "object") return "Detected contract";
+  if (
+    candidate.protocol === "cli_subprocess" ||
+    candidate.protocol === "subprocess"
+  ) {
+    if (Array.isArray(candidate.command) && candidate.command.length > 0) {
+      return candidate.command.join(" ");
+    }
+    return "CLI entrypoint";
+  }
+  const method = candidate.method || "POST";
+  const portPart = candidate.port ? `:${candidate.port}` : "";
+  const pathPart = candidate.path || "/";
+  return `${method} ${portPart}${pathPart}`;
+}
+
+function formatModalityLabel(modalityId) {
+  if (!modalityId) return null;
+  if (modalityId === "text") return "Text / Chat";
+  return MODALITY[modalityId]?.label || modalityId;
+}
 
 const REVIEW_SECTION_META = [
   { key: "tables", label: "Tables" },
@@ -122,6 +178,9 @@ export default function ContainerImageForm({
   const navigate = useNavigate();
   const publishedBannerRef = useRef(null);
   const [imageRef, setImageRef] = useState("");
+  const [purpose, setPurpose] = useState("world");
+  const [inputModality, setInputModality] = useState("auto");
+  const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(0);
   const [runtime, setRuntime] = useState(presetRuntime);
   const [worldName, setWorldName] = useState(presetName);
   const [showCredentials, setShowCredentials] = useState(false);
@@ -162,6 +221,27 @@ export default function ContainerImageForm({
         setImageRef(data.image_ref || "");
         setRuntime(resolveInitialRuntime(data.runtime));
         setWorldName(data.name || "");
+        const resumedPurpose = data.purpose === "agent" ? "agent" : "world";
+        setPurpose(resumedPurpose);
+        if (resumedPurpose === "agent") {
+          const candidates = Array.isArray(data.agent_contract_candidates)
+            ? data.agent_contract_candidates
+            : [];
+          const topIdx = pickTopCandidateIndex(candidates);
+          setSelectedCandidateIndex(topIdx >= 0 ? topIdx : 0);
+          const detected =
+            topIdx >= 0 ? candidates[topIdx]?.detected_input_modality : null;
+          if (
+            data.input_modality &&
+            AGENT_INPUT_MODALITY_IDS.has(data.input_modality)
+          ) {
+            setInputModality(data.input_modality);
+          } else if (detected && AGENT_INPUT_MODALITY_IDS.has(detected)) {
+            setInputModality(detected);
+          } else {
+            setInputModality("auto");
+          }
+        }
         if (data.status === "published") {
           clearActiveWorldId();
         }
@@ -192,6 +272,7 @@ export default function ContainerImageForm({
       setWorld(null);
       clearActiveWorldId();
     }
+    setSelectedCandidateIndex(0);
     setInspectFailure(null);
     setReviewError(null);
     setBuildError(null);
@@ -218,6 +299,15 @@ export default function ContainerImageForm({
   const nameInvalid = Boolean(trimmedName) && !WORLD_SLUG_RE.test(trimmedName);
   const canInspect =
     Boolean(trimmedImage) && !imageInvalid && !nameInvalid && !busy;
+
+  const isAgentMode = purpose === "agent";
+  const agentCandidates = Array.isArray(world?.agent_contract_candidates)
+    ? world.agent_contract_candidates
+    : [];
+  const selectedAgentContract =
+    isAgentMode && agentCandidates.length > 0
+      ? agentCandidates[selectedCandidateIndex] || agentCandidates[0]
+      : null;
 
   const missingReviewLabels = world
     ? REVIEW_SECTION_META.filter((s) => !world.reviews?.[s.key]).map(
@@ -256,6 +346,12 @@ export default function ContainerImageForm({
         runtime,
         name: trimmedName || undefined,
       };
+      if (isAgentMode) {
+        requestPayload.purpose = "agent";
+        if (inputModality !== "auto") {
+          requestPayload.input_modality = inputModality;
+        }
+      }
       if (auth) {
         requestPayload.registry_auth = auth;
       }
@@ -272,6 +368,19 @@ export default function ContainerImageForm({
       setWorld(response);
       if (response?.image_ref) {
         setImageRef(response.image_ref);
+      }
+      if (isAgentMode || response?.purpose === "agent") {
+        const candidates = Array.isArray(response?.agent_contract_candidates)
+          ? response.agent_contract_candidates
+          : [];
+        const topIdx = pickTopCandidateIndex(candidates);
+        setSelectedCandidateIndex(topIdx >= 0 ? topIdx : 0);
+        if (inputModality === "auto" && topIdx >= 0) {
+          const detected = candidates[topIdx]?.detected_input_modality;
+          if (detected && AGENT_INPUT_MODALITY_IDS.has(detected)) {
+            setInputModality(detected);
+          }
+        }
       }
       writeActiveWorldId(response.id);
       setShowCredentials(false);
@@ -326,14 +435,27 @@ export default function ContainerImageForm({
   };
 
   const handleBuild = async () => {
-    if (!world?.id || !allReviewed || nameInvalid || busy || isLocked) return;
+    const reviewReady = isAgentMode || allReviewed;
+    if (!world?.id || !reviewReady || nameInvalid || busy || isLocked) return;
     setBuilding(true);
     setBuildError(null);
     try {
-      const created = await buildImageWorld(
-        world.id,
-        trimmedName ? { name: trimmedName } : {},
-      );
+      let buildPayload;
+      if (isAgentMode) {
+        buildPayload = {
+          purpose: "agent",
+          input_modality: inputModality,
+        };
+        if (trimmedName) {
+          buildPayload.name = trimmedName;
+        }
+        if (selectedAgentContract) {
+          buildPayload.agent_contract = selectedAgentContract;
+        }
+      } else {
+        buildPayload = trimmedName ? { name: trimmedName } : {};
+      }
+      const created = await buildImageWorld(world.id, buildPayload);
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
       navigate(
         paths.dashboard.simulate.environments.detail(created.job.job_id),
@@ -379,10 +501,11 @@ export default function ContainerImageForm({
   };
 
   const footerDisabled =
-    !world || !allReviewed || nameInvalid || busy || isLocked;
+    !world || (!isAgentMode && !allReviewed) || nameInvalid || busy || isLocked;
 
-  let footerHint =
-    "The image is never started; unsupported or empty images are refused, not guessed at.";
+  let footerHint = isAgentMode
+    ? "The image is never started during inspection; confirm the detected agent contract and input modality before building."
+    : "The image is never started; unsupported or empty images are refused, not guessed at.";
   if (isPublished) {
     footerHint =
       "Published as a private environment release in your organization.";
@@ -391,6 +514,9 @@ export default function ContainerImageForm({
   } else if (nameInvalid) {
     footerHint =
       "Fix the world name format before building (lowercase letters, numbers, and underscores).";
+  } else if (isAgentMode && world) {
+    footerHint =
+      "Ready to build an evaluation environment targeting the agent in this image.";
   } else if (world && !allReviewed) {
     footerHint = `Next: ${remainingReviewLine.charAt(0).toLowerCase()}${remainingReviewLine.slice(1)}`;
   } else if (world && allReviewed) {
@@ -465,6 +591,67 @@ export default function ContainerImageForm({
           subtitle="Read-only metadata inspection: only table schemas and tool definitions are stored — no row values or secrets."
         >
           <Stack spacing={1.75} sx={{ p: 2 }}>
+            <Box data-testid="container-image-purpose-toggle">
+              <Typography
+                sx={{ ...T12, fontWeight: 600, display: "block", mb: 0.75 }}
+              >
+                How should we use this container image?
+              </Typography>
+              <RadioGroup
+                aria-label="Container image purpose"
+                name="container-image-purpose"
+                value={purpose}
+                onChange={(e) => {
+                  const next = e.target.value === "agent" ? "agent" : "world";
+                  setPurpose(next);
+                  setInputModality("auto");
+                  clearInspectedWorld();
+                }}
+              >
+                <Stack spacing={1}>
+                  {CONTAINER_IMAGE_PURPOSES.map((opt) => {
+                    const selected = purpose === opt.id;
+                    return (
+                      <Box
+                        key={opt.id}
+                        sx={{
+                          px: 1.25,
+                          py: 0.75,
+                          borderRadius: "6px",
+                          border: "1px solid",
+                          borderColor: selected ? "primary.main" : "divider",
+                          bgcolor: selected ? "action.selected" : "transparent",
+                        }}
+                      >
+                        <FormControlLabel
+                          value={opt.id}
+                          disabled={busy}
+                          control={<Radio size="small" sx={{ py: 0.25 }} />}
+                          label={
+                            <Box sx={{ ml: 0.25 }}>
+                              <Typography sx={{ ...T12, fontWeight: 600 }}>
+                                {opt.label}
+                              </Typography>
+                              <Typography
+                                sx={{ ...T12, color: "text.secondary" }}
+                              >
+                                {opt.description}
+                              </Typography>
+                            </Box>
+                          }
+                          sx={{
+                            m: 0,
+                            alignItems: "flex-start",
+                            width: "100%",
+                          }}
+                        />
+                      </Box>
+                    );
+                  })}
+                </Stack>
+              </RadioGroup>
+            </Box>
+
             <Field
               label="Image"
               required
@@ -518,7 +705,11 @@ export default function ContainerImageForm({
               </Select>
             </Box>
             <Field
-              label="World name (optional)"
+              label={
+                isAgentMode
+                  ? "Environment name (optional)"
+                  : "World name (optional)"
+              }
               disabled={busy}
               value={worldName}
               onChange={(val) => {
@@ -532,6 +723,46 @@ export default function ContainerImageForm({
               }
               helper="Defaults to the image repository name if left blank."
             />
+
+            {isAgentMode && (
+              <Box data-testid="container-image-input-modality-section">
+                <Typography
+                  component="label"
+                  id={INPUT_MODALITY_LABEL_ID}
+                  sx={{ ...T12, fontWeight: 600, display: "block", mb: 0.5 }}
+                >
+                  Input modality
+                </Typography>
+                <Select
+                  size="small"
+                  fullWidth
+                  labelId={INPUT_MODALITY_LABEL_ID}
+                  value={inputModality}
+                  disabled={busy || isLocked}
+                  onChange={(e) => setInputModality(e.target.value)}
+                  sx={{
+                    "& .MuiSelect-select": {
+                      py: 0.75,
+                      px: 1,
+                      minHeight: "unset",
+                      ...T12,
+                    },
+                  }}
+                >
+                  {AGENT_INPUT_MODALITY_OPTIONS.map((opt) => (
+                    <MenuItem key={opt.id} value={opt.id} sx={T12}>
+                      {opt.label}
+                    </MenuItem>
+                  ))}
+                </Select>
+                <Typography
+                  sx={{ ...T12, color: "text.secondary", mt: 0.5 }}
+                >
+                  Auto pre-selects the modality detected from the agent&apos;s
+                  contract; choose an override if needed.
+                </Typography>
+              </Box>
+            )}
 
             {/* Optional collapsible read-only registry credentials */}
             {!inspectFailure?.needsRegistryAuth && (
@@ -825,7 +1056,115 @@ export default function ContainerImageForm({
 
         {reviewError && <Alert severity="error">{reviewError}</Alert>}
 
-        {world && (
+        {world && isAgentMode && (
+          <>
+            {/* Step 2 (Agent mode): Detected agent contract candidates */}
+            <StartCard
+              title={`2. Detected agent contract (${agentCandidates.length})`}
+              subtitle="Select the invocation contract the harness will use to call the agent inside this image."
+            >
+              <Box data-testid="agent-contract-candidates-card">
+                {agentCandidates.length === 0 ? (
+                  <Typography
+                    sx={{ ...T12, color: "text.secondary", px: 2, py: 1.5 }}
+                  >
+                    No invocation contract candidates were automatically
+                    detected. You can still build or supply an OpenAPI spec
+                    above and re-inspect.
+                  </Typography>
+                ) : (
+                  <RadioGroup
+                    aria-label="Detected agent contract"
+                    name="agent-contract-candidate"
+                    value={String(selectedCandidateIndex)}
+                    onChange={(e) => {
+                      const nextIdx = Number(e.target.value);
+                      if (!Number.isNaN(nextIdx)) {
+                        setSelectedCandidateIndex(nextIdx);
+                      }
+                    }}
+                  >
+                    {agentCandidates.map((candidate, idx) => {
+                      const headline = formatContractHeadline(candidate);
+                      const confPct = Math.round(
+                        Number(candidate.confidence || 0) * 100,
+                      );
+                      const modalityLabel = formatModalityLabel(
+                        candidate.detected_input_modality,
+                      );
+                      return (
+                        <Box
+                          key={`${candidate.protocol}-${candidate.path || ""}-${candidate.port || ""}-${idx}`}
+                          data-testid={`agent-contract-candidate-${idx}`}
+                          sx={{
+                            px: 2,
+                            py: 1,
+                            borderTop: idx ? "1px solid" : "none",
+                            borderColor: "divider",
+                          }}
+                        >
+                          <FormControlLabel
+                            value={String(idx)}
+                            disabled={busy || isLocked}
+                            control={<Radio size="small" sx={{ py: 0.25 }} />}
+                            label={
+                              <Stack spacing={0.5} sx={{ ml: 0.25 }}>
+                                <Stack
+                                  direction="row"
+                                  alignItems="center"
+                                  spacing={0.75}
+                                  flexWrap="wrap"
+                                >
+                                  <Typography
+                                    sx={{
+                                      ...T12,
+                                      fontFamily: MONO,
+                                      fontWeight: 600,
+                                      overflowWrap: "anywhere",
+                                    }}
+                                  >
+                                    {headline}
+                                  </Typography>
+                                  <QuietTag>{candidate.protocol}</QuietTag>
+                                  {candidate.field_name && (
+                                    <QuietTag>
+                                      {`field: ${candidate.field_name}`}
+                                    </QuietTag>
+                                  )}
+                                  {modalityLabel && (
+                                    <QuietTag>{modalityLabel}</QuietTag>
+                                  )}
+                                  <Typography
+                                    sx={{
+                                      ...T12,
+                                      color: "text.secondary",
+                                      fontVariantNumeric: "tabular-nums",
+                                    }}
+                                  >
+                                    {`${confPct}% confidence`}
+                                  </Typography>
+                                </Stack>
+                              </Stack>
+                            }
+                            sx={{
+                              m: 0,
+                              alignItems: "flex-start",
+                              width: "100%",
+                            }}
+                          />
+                        </Box>
+                      );
+                    })}
+                  </RadioGroup>
+                )}
+              </Box>
+            </StartCard>
+
+            <WhatWeDidntReadCard items={world.not_read} />
+          </>
+        )}
+
+        {world && !isAgentMode && (
           <>
             {/* Step 2: Tables */}
             <StartCard

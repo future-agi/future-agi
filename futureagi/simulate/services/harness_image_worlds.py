@@ -10,12 +10,15 @@ ALK-proved companion starter `HarnessSuiteRelease`).
 from __future__ import annotations
 
 import hashlib
+import inspect
 import ipaddress
 import json
 import re
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict, cast
@@ -54,6 +57,61 @@ from tfc.utils.ssrf_guard import (
 logger = structlog.get_logger(__name__)
 
 AUTO_RUNTIME = "auto"
+
+CONTAINER_IMAGE_PURPOSES: tuple[str, ...] = ("world", "agent")
+DEFAULT_PURPOSE = "world"
+
+CONTAINER_IMAGE_INPUT_MODALITIES: tuple[str, ...] = (
+    "auto",
+    "text",
+    "ocr_document",
+    "speech_asr",
+    "multimodal_vqa",
+    "procedural_sim",
+)
+
+AGENT_CONTRACT_PROTOCOLS: tuple[str, ...] = (
+    "http_multipart",
+    "http_json",
+    "http_alk_invoke",
+    "cli_subprocess",
+    "subprocess",
+)
+
+_PLATFORM_AGENT_MODE_KEY = "_platform_agent_mode"
+
+
+@dataclass(frozen=True)
+class _BuildOptions:
+    purpose: str | None = None
+    agent_contract: Mapping[str, Any] | None = None
+    input_modality: str | None = None
+
+
+_BUILD_OPTIONS_VAR: ContextVar[_BuildOptions | None] = ContextVar(
+    "harness_image_world_build_options", default=None
+)
+
+
+@contextmanager
+def build_options_scope(
+    *,
+    purpose: str | None = None,
+    agent_contract: Mapping[str, Any] | None = None,
+    input_modality: str | None = None,
+):
+    """Carry request-scoped agent-mode build options into `claim_image_world_build`."""
+    token = _BUILD_OPTIONS_VAR.set(
+        _BuildOptions(
+            purpose=purpose,
+            agent_contract=agent_contract,
+            input_modality=input_modality,
+        )
+    )
+    try:
+        yield
+    finally:
+        _BUILD_OPTIONS_VAR.reset(token)
 
 TRUSTED_PROBE_SOURCES: frozenset[str] = frozenset({"docker", "oci_registry"})
 _VALID_CONTAINER_IMAGE_EXECUTORS: frozenset[str] = frozenset({"sandbox", "in_process"})
@@ -773,6 +831,199 @@ def validate_release_name(name: str) -> str:
     return name
 
 
+def validate_purpose(purpose: str | None) -> str:
+    """Validate container image inspection/build purpose ('world' or 'agent')."""
+    if purpose is None:
+        return DEFAULT_PURPOSE
+    if isinstance(purpose, str) and purpose in CONTAINER_IMAGE_PURPOSES:
+        return purpose
+    raise _stage_refusal(
+        "purpose_invalid",
+        f"Unsupported container image purpose {purpose!r}. Expected one of: {', '.join(CONTAINER_IMAGE_PURPOSES)}.",
+        status_code=400,
+        failed_stage="resolve_digest",
+    )
+
+
+def validate_input_modality(input_modality: str | None) -> str | None:
+    """Validate optional agent input modality override."""
+    if input_modality is None:
+        return None
+    if (
+        isinstance(input_modality, str)
+        and input_modality in CONTAINER_IMAGE_INPUT_MODALITIES
+    ):
+        return input_modality
+    raise HostedHarnessError(
+        "input_modality_invalid",
+        f"Unsupported input_modality {input_modality!r}. Expected one of: {', '.join(CONTAINER_IMAGE_INPUT_MODALITIES)}.",
+        status_code=400,
+    )
+
+
+def _strip_platform_alk_keys(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Strip platform-only metadata keys before passing alk_inspection to strict ALK models."""
+    return {k: v for k, v in raw.items() if k != _PLATFORM_AGENT_MODE_KEY}
+
+
+def _extract_agent_contract_candidate(raw: Any) -> dict[str, Any] | None:
+    """Strict allowlist extraction for a single agent contract candidate."""
+    if raw is None:
+        return None
+    protocol = str(_get(raw, "protocol", "") or "").strip()
+    if not protocol or protocol not in AGENT_CONTRACT_PROTOCOLS:
+        return None
+
+    raw_method = _get(raw, "method", "POST")
+    method = str(raw_method).strip().upper() if raw_method else "POST"
+
+    raw_path = _get(raw, "path", None)
+    path = (
+        str(raw_path).strip()
+        if isinstance(raw_path, str) and raw_path.strip()
+        else None
+    )
+
+    raw_port = _get(raw, "port", None)
+    port: int | None = None
+    if (
+        isinstance(raw_port, int)
+        and not isinstance(raw_port, bool)
+        and 1 <= raw_port <= 65535
+    ):
+        port = raw_port
+
+    raw_field = _get(raw, "field_name", None)
+    field_name = (
+        str(raw_field).strip()
+        if isinstance(raw_field, str) and raw_field.strip()
+        else None
+    )
+
+    raw_ct = _get(raw, "content_type", None)
+    content_type = (
+        str(raw_ct).strip() if isinstance(raw_ct, str) and raw_ct.strip() else None
+    )
+
+    raw_mod = _get(raw, "detected_input_modality", None)
+    detected_input_modality = (
+        str(raw_mod).strip() if isinstance(raw_mod, str) and raw_mod.strip() else None
+    )
+
+    raw_cmd = _get(raw, "command", None)
+    command = (
+        [str(item) for item in raw_cmd if item is not None]
+        if isinstance(raw_cmd, (list, tuple))
+        else []
+    )
+
+    raw_conf = _get(raw, "confidence", 0.0)
+    try:
+        confidence = float(raw_conf)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    confidence = max(0.0, min(1.0, confidence))
+
+    raw_evidence = _get(raw, "evidence", None)
+    evidence = (
+        [str(item) for item in raw_evidence if item is not None]
+        if isinstance(raw_evidence, (list, tuple))
+        else []
+    )
+
+    return {
+        "protocol": protocol,
+        "method": method,
+        "path": path,
+        "port": port,
+        "field_name": field_name,
+        "content_type": content_type,
+        "detected_input_modality": detected_input_modality,
+        "command": command,
+        "confidence": confidence,
+        "evidence": evidence,
+    }
+
+
+def _extract_agent_contract_candidates(raw_items: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_items, (list, tuple)):
+        return []
+    extracted: list[dict[str, Any]] = []
+    for item in raw_items:
+        candidate = _extract_agent_contract_candidate(item)
+        if candidate is not None:
+            extracted.append(candidate)
+    return extracted
+
+
+def extract_inspection_purpose(inspection: HarnessImageWorldInspection) -> str:
+    """Return the persisted purpose ('world' or 'agent') for an inspection row."""
+    raw_alk = getattr(inspection, "alk_inspection", None)
+    if isinstance(raw_alk, Mapping):
+        platform_meta = raw_alk.get(_PLATFORM_AGENT_MODE_KEY)
+        if isinstance(platform_meta, Mapping):
+            meta_purpose = platform_meta.get("purpose")
+            if (
+                isinstance(meta_purpose, str)
+                and meta_purpose in CONTAINER_IMAGE_PURPOSES
+            ):
+                return meta_purpose
+        alk_purpose = raw_alk.get("purpose")
+        if isinstance(alk_purpose, str) and alk_purpose in CONTAINER_IMAGE_PURPOSES:
+            return alk_purpose
+    return DEFAULT_PURPOSE
+
+
+def extract_agent_contract_candidates(
+    inspection: HarnessImageWorldInspection,
+) -> list[dict[str, Any]]:
+    """Return allowlisted `agent_contract_candidates` persisted on an inspection row."""
+    raw_alk = getattr(inspection, "alk_inspection", None)
+    if isinstance(raw_alk, Mapping):
+        return _extract_agent_contract_candidates(
+            raw_alk.get("agent_contract_candidates")
+        )
+    return []
+
+
+def extract_selected_agent_contract(
+    inspection: HarnessImageWorldInspection,
+) -> dict[str, Any] | None:
+    """Return the user-selected agent contract persisted on an inspection row, if any."""
+    raw_alk = getattr(inspection, "alk_inspection", None)
+    if isinstance(raw_alk, Mapping):
+        platform_meta = raw_alk.get(_PLATFORM_AGENT_MODE_KEY)
+        if isinstance(platform_meta, Mapping):
+            return _extract_agent_contract_candidate(
+                platform_meta.get("agent_contract")
+            )
+    return None
+
+
+def extract_input_modality(inspection: HarnessImageWorldInspection) -> str | None:
+    """Return the persisted agent input modality on an inspection row, if any."""
+    raw_alk = getattr(inspection, "alk_inspection", None)
+    if isinstance(raw_alk, Mapping):
+        platform_meta = raw_alk.get(_PLATFORM_AGENT_MODE_KEY)
+        if isinstance(platform_meta, Mapping):
+            raw_mod = platform_meta.get("input_modality")
+            if (
+                isinstance(raw_mod, str)
+                and raw_mod in CONTAINER_IMAGE_INPUT_MODALITIES
+            ):
+                return raw_mod
+    return None
+
+
+def _select_top_contract_candidate(
+    candidates: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda item: float(item.get("confidence", 0.0) or 0.0))
+    return dict(best)
+
+
 def _default_name_for_image(image_ref: str) -> str:
     repo = image_ref.split("@", 1)[0]
     last_segment = repo.rsplit("/", 1)[-1]
@@ -1167,7 +1418,7 @@ def _build_alk_inspection(
     """
     if isinstance(snapshot.alk_inspection, Mapping):
         doc = {
-            **dict(snapshot.alk_inspection),
+            **_strip_platform_alk_keys(snapshot.alk_inspection),
             "personal_data": _personal_data_overlay(snapshot.personal_data),
         }
         return alk_inspection_cls.model_validate(doc)
@@ -1341,6 +1592,7 @@ def _alk_inspect(
     image_ref: str,
     runtime: str,
     *,
+    purpose: str = DEFAULT_PURPOSE,
     registry_auth: Mapping[str, str] | None = None,
     openapi_spec: Any = None,
     mcp_tools: Any = None,
@@ -1353,13 +1605,23 @@ def _alk_inspect(
         from simulate.services.harness_image_world_sandbox import inspect_in_sandbox
 
         _assert_registry_host_public(image_ref)
+        sandbox_kwargs: dict[str, Any] = {
+            "registry_auth": registry_auth,
+            "openapi_spec": openapi_spec,
+            "mcp_tools": mcp_tools,
+            "schema_sql": schema_sql,
+        }
+        if purpose != DEFAULT_PURPOSE:
+            sig = inspect.signature(inspect_in_sandbox)
+            if "purpose" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in sig.parameters.values()
+            ):
+                sandbox_kwargs["purpose"] = purpose
         return inspect_in_sandbox(
             image_ref,
             runtime,
-            registry_auth=registry_auth,
-            openapi_spec=openapi_spec,
-            mcp_tools=mcp_tools,
-            schema_sql=schema_sql,
+            **sandbox_kwargs,
         )
 
     secret_values = _registry_secret_values(registry_auth)
@@ -1381,6 +1643,8 @@ def _alk_inspect(
     _assert_registry_host_public(image_ref)
 
     kwargs: dict[str, Any] = {"image_ref": image_ref, "runtime": runtime}
+    if purpose != DEFAULT_PURPOSE:
+        kwargs["purpose"] = purpose
     if registry_auth is not None:
         try:
             kwargs["registry_auth"] = RegistryAuth(
@@ -1685,18 +1949,22 @@ def inspect_image_world(
     user,
     *,
     image_ref: str,
-    runtime: str,
+    runtime: str = AUTO_RUNTIME,
     name: str | None = None,
+    purpose: str = DEFAULT_PURPOSE,
+    input_modality: str | None = None,
     registry_auth: Mapping[str, str] | None = None,
     openapi_spec: Any = None,
     mcp_tools: Any = None,
     schema_sql: str | None = None,
 ) -> HarnessImageWorldInspection:
-    """Validate and inspect a container image, persisting its reviewable world state.
+    """Validate and inspect a container image, persisting its reviewable world or agent state.
 
     Ephemeral `registry_auth` credentials are forwarded only to the inspector runtime and
     are never persisted in the database, logged, or echoed in any response or error.
     """
+    validated_purpose = validate_purpose(purpose)
+    validated_input_modality = validate_input_modality(input_modality)
     validated_ref = validate_pinned_image_ref(image_ref, allow_tag=True)
     validated_runtime = validate_runtime(runtime, allow_auto=True)
     resolved_name = validate_release_name(
@@ -1706,6 +1974,8 @@ def inspect_image_world(
     secret_values = _registry_secret_values(registry_auth)
 
     inspect_kwargs: dict[str, Any] = {}
+    if validated_purpose != DEFAULT_PURPOSE:
+        inspect_kwargs["purpose"] = validated_purpose
     if registry_auth is not None:
         inspect_kwargs["registry_auth"] = registry_auth
     if openapi_spec is not None:
@@ -1731,9 +2001,11 @@ def inspect_image_world(
         if hasattr(raw_resolved_runtime, "value")
         else str(raw_resolved_runtime or "")
     )
-    persisted_runtime = validate_runtime(
-        resolved_runtime_str or validated_runtime, allow_auto=False
-    )
+    runtime_candidate = resolved_runtime_str or validated_runtime
+    if validated_purpose == "agent" and runtime_candidate == AUTO_RUNTIME:
+        persisted_runtime = HarnessImageWorldInspection.Runtime.SQLITE_REST
+    else:
+        persisted_runtime = validate_runtime(runtime_candidate, allow_auto=False)
 
     probe_source = str(_get(result, "probe_source") or "")
     resolved_image_digest = str(_get(result, "resolved_image_digest") or "")
@@ -1741,6 +2013,20 @@ def inspect_image_world(
     table_row_counts = _get(result, "table_row_counts")
     tool_definitions = _get(result, "tool_definitions")
     artifact_sources = normalize_artifact_sources(_get(result, "artifact_sources"))
+
+    alk_payload = _serialize_alk_inspection(result)
+    candidates = _extract_agent_contract_candidates(
+        _get(result, "agent_contract_candidates")
+    )
+    if validated_purpose != DEFAULT_PURPOSE or "purpose" in alk_payload:
+        alk_payload["purpose"] = validated_purpose
+    if candidates or validated_purpose == "agent":
+        alk_payload["agent_contract_candidates"] = candidates
+    if validated_purpose == "agent" and validated_input_modality is not None:
+        alk_payload[_PLATFORM_AGENT_MODE_KEY] = {
+            "purpose": validated_purpose,
+            "input_modality": validated_input_modality,
+        }
 
     return HarnessImageWorldInspection.no_workspace_objects.create(
         organization=organization,
@@ -1764,7 +2050,7 @@ def inspect_image_world(
         check_details={},
         inspected_at=timezone.now(),
         schema_sql=str(_get(result, "schema_sql") or ""),
-        alk_inspection=_serialize_alk_inspection(result),
+        alk_inspection=alk_payload,
         scenario_count=0,
     )
 
@@ -2206,7 +2492,7 @@ def staged_inspection_bytes(row: HarnessImageWorldInspection) -> bytes:
             status_code=409,
         )
     doc = {
-        **dict(row.alk_inspection),
+        **_strip_platform_alk_keys(row.alk_inspection),
         "personal_data": _personal_data_overlay(row.personal_data),
     }
     return json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -2260,6 +2546,9 @@ def claim_image_world_build(
     inspection: HarnessImageWorldInspection,
     *,
     name: str | None = None,
+    purpose: str | None = None,
+    agent_contract: Mapping[str, Any] | None = None,
+    input_modality: str | None = None,
 ) -> ImageWorldBuild:
     """Atomically claim a reviewed inspection for a hosted design job.
 
@@ -2269,6 +2558,36 @@ def claim_image_world_build(
     before committing the `BUILDING` transition.
     """
     from simulate.services.harness_designs import design_payload
+
+    scoped = _BUILD_OPTIONS_VAR.get()
+    raw_purpose = (
+        purpose if purpose is not None else (scoped.purpose if scoped else None)
+    )
+    raw_contract = (
+        agent_contract
+        if agent_contract is not None
+        else (scoped.agent_contract if scoped else None)
+    )
+    raw_modality = (
+        input_modality
+        if input_modality is not None
+        else (scoped.input_modality if scoped else None)
+    )
+    validated_override_purpose = (
+        validate_purpose(raw_purpose) if raw_purpose is not None else None
+    )
+    validated_override_modality = validate_input_modality(raw_modality)
+    normalized_override_contract = (
+        _extract_agent_contract_candidate(raw_contract)
+        if raw_contract is not None
+        else None
+    )
+    if raw_contract is not None and normalized_override_contract is None:
+        raise HostedHarnessError(
+            "agent_contract_invalid",
+            "Selected agent contract is invalid or specifies an unsupported protocol.",
+            status_code=400,
+        )
 
     with transaction.atomic():
         locked = (
@@ -2296,7 +2615,10 @@ def claim_image_world_build(
                         "This container image world build has already completed.",
                         status_code=409,
                     )
-        if not _all_reviews_approved(locked):
+        effective_purpose = (
+            validated_override_purpose or extract_inspection_purpose(locked)
+        )
+        if effective_purpose == DEFAULT_PURPOSE and not _all_reviews_approved(locked):
             raise HostedHarnessError(
                 "review_incomplete",
                 "Tick Looks right on Tables, Tools, Personal data and Relationships first.",
@@ -2355,7 +2677,10 @@ def claim_image_world_build(
                         "This container image world build has already completed.",
                         status_code=409,
                     )
-        if not _all_reviews_approved(locked):
+        effective_purpose = (
+            validated_override_purpose or extract_inspection_purpose(locked)
+        )
+        if effective_purpose == DEFAULT_PURPOSE and not _all_reviews_approved(locked):
             raise HostedHarnessError(
                 "review_incomplete",
                 "Tick Looks right on Tables, Tools, Personal data and Relationships first.",
@@ -2399,19 +2724,75 @@ def claim_image_world_build(
                 status_code=409,
             )
 
+        selected_contract: dict[str, Any] | None = None
+        effective_input_modality: str | None = None
+        if effective_purpose == "agent":
+            selected_contract = (
+                normalized_override_contract
+                or extract_selected_agent_contract(locked)
+                or _select_top_contract_candidate(
+                    extract_agent_contract_candidates(locked)
+                )
+            )
+            effective_input_modality = (
+                validated_override_modality
+                or extract_input_modality(locked)
+                or "auto"
+            )
+
         # Include prior design_job_id before writing status so rebuilding after a failed/canceled
         # job creates a fresh job while concurrent double-clicks before bind share one key.
-        idempotency_key = (
-            f"image-world-build:{locked.id}:{sha[:32]}:"
-            f"{locked.design_job_id or 'first'}"
-        )
+        if effective_purpose == "agent":
+            agent_sig = hashlib.sha256(
+                json.dumps(
+                    {
+                        "purpose": effective_purpose,
+                        "agent_contract": selected_contract,
+                        "input_modality": effective_input_modality,
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()[:12]
+            idempotency_key = (
+                f"image-world-build:{locked.id}:{sha[:32]}:"
+                f"{locked.design_job_id or 'first'}:agent:{agent_sig}"
+            )
+        else:
+            idempotency_key = (
+                f"image-world-build:{locked.id}:{sha[:32]}:"
+                f"{locked.design_job_id or 'first'}"
+            )
 
+        update_fields: list[str] = []
         if not (concurrent_unbound_claim and locked.name == release_name):
-            update_fields = ["status", "updated_at"]
             locked.status = HarnessImageWorldInspection.Status.BUILDING
+            update_fields.extend(["status", "updated_at"])
             if locked.name != release_name:
                 locked.name = release_name
                 update_fields.append("name")
+
+        if effective_purpose == "agent":
+            updated_alk = dict(locked.alk_inspection)
+            existing_platform_meta = updated_alk.get(_PLATFORM_AGENT_MODE_KEY)
+            next_platform_meta: dict[str, Any] = (
+                dict(existing_platform_meta)
+                if isinstance(existing_platform_meta, Mapping)
+                else {}
+            )
+            next_platform_meta["purpose"] = "agent"
+            if selected_contract is not None:
+                next_platform_meta["agent_contract"] = selected_contract
+            next_platform_meta["input_modality"] = effective_input_modality
+            if existing_platform_meta != next_platform_meta:
+                updated_alk[_PLATFORM_AGENT_MODE_KEY] = next_platform_meta
+                locked.alk_inspection = updated_alk
+                if "alk_inspection" not in update_fields:
+                    update_fields.append("alk_inspection")
+                if "updated_at" not in update_fields:
+                    update_fields.append("updated_at")
+
+        if update_fields:
             locked.save(update_fields=update_fields)
 
         inspected_at = locked.inspected_at or locked.created_at
@@ -2422,11 +2803,18 @@ def claim_image_world_build(
             locked.alk_inspection.get("resolved_image_digest")
             or locked.resolved_image_digest
         )
+        design_modality = (
+            effective_input_modality
+            if effective_purpose == "agent"
+            and effective_input_modality
+            in ("ocr_document", "speech_asr", "multimodal_vqa", "procedural_sim")
+            else "chat"
+        )
         payload = design_payload(
             locked.organization,
             name=release_name,
             requirements="",
-            modality="chat",
+            modality=design_modality,
             workspace_id=locked.workspace_id,
         )
         container_ref: ContainerImageDesignRef = {
@@ -2439,6 +2827,10 @@ def claim_image_world_build(
             "source_model_fingerprint": effective_fingerprint,
         }
         payload["metadata"]["design"]["container_image"] = container_ref
+        if effective_purpose == "agent":
+            payload["metadata"]["container_image_purpose"] = "agent"
+            payload["metadata"]["agent_contract"] = selected_contract
+            payload["metadata"]["input_modality"] = effective_input_modality
         return ImageWorldBuild(
             existing_job=None,
             payload=payload,

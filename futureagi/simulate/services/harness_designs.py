@@ -612,7 +612,7 @@ def design_payload(
     }
     if synthesis is not None:
         payload["metadata"]["design"]["synthesis"] = synthesis
-    if personal_data_mode and source_selection:
+    if personal_data_mode and (source_selection or document_ids):
         payload["metadata"]["design"]["personal_data_mode"] = personal_data_mode
     if source_selection:
         payload["metadata"]["design_source_selection"] = {
@@ -658,6 +658,10 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
         resume_from=job,
     )
     payload["metadata"]["design"]["documents"] = design.get("documents") or []
+    if design.get("personal_data_mode"):
+        payload["metadata"]["design"]["personal_data_mode"] = design[
+            "personal_data_mode"
+        ]
     if design.get("container_image"):
         payload["metadata"]["design"]["container_image"] = design["container_image"]
     if _was_approved(job):
@@ -1037,11 +1041,22 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
         uploads += template_uploads
         prepare.append(extract)
     root = shlex.quote(DOCUMENTS_ROOT)
-    if design.get("documents") and receipt is None:
+    raw_docs = list(design.get("documents") or ())
+    if receipt is None:
+        staged_docs = raw_docs
+    else:
+        # Reviewed text/PDF/CSV/DOCX documents remain exclusively inside PRIVATE_SNAPSHOT (0600);
+        # raw sample media (audio/* and image/*) are staged read-only into /work/documents.
+        staged_docs = [
+            doc
+            for doc in raw_docs
+            if str(doc.get("content_type") or "").startswith(("audio/", "image/"))
+        ]
+    if staged_docs:
         uploads.append(
             (
                 DOCUMENTS_ARCHIVE,
-                _documents_archive(job, design["documents"]),
+                _documents_archive(job, staged_docs),
             )
         )
         prepare.append(

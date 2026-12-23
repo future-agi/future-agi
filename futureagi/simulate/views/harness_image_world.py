@@ -105,10 +105,14 @@ class HarnessImageWorldViewSet(viewsets.ViewSet):
         data = request.validated_data
         inspect_kwargs = {
             "image_ref": data["image_ref"],
-            "runtime": data["runtime"],
+            "runtime": data.get("runtime", harness_image_worlds.AUTO_RUNTIME),
             "name": data.get("name"),
             "registry_auth": data.get("registry_auth"),
         }
+        if data.get("purpose") is not None:
+            inspect_kwargs["purpose"] = data["purpose"]
+        if data.get("input_modality") is not None:
+            inspect_kwargs["input_modality"] = data["input_modality"]
         if data.get("openapi_spec") is not None:
             inspect_kwargs["openapi_spec"] = data["openapi_spec"]
         if data.get("mcp_tools") is not None:
@@ -193,7 +197,15 @@ class HarnessImageWorldViewSet(viewsets.ViewSet):
         inspection = harness_image_worlds.get_inspection_for_scope(
             organization, request_workspace(request), pk
         )
-        return HostedHarnessProvider().create_image_world_design(request, inspection)
+        data = request.validated_data
+        with harness_image_worlds.build_options_scope(
+            purpose=data.get("purpose"),
+            agent_contract=data.get("agent_contract"),
+            input_modality=data.get("input_modality"),
+        ):
+            return HostedHarnessProvider().create_image_world_design(
+                request, inspection
+            )
 
     @viewer_denied("prove a container image world")
     @validated_request(

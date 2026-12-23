@@ -2164,6 +2164,7 @@ class _SourceAnalysis(tuple):
     gate_required_envs: list[str]
     gate_optional_envs: list[str]
     gate_either_or_groups: list[list[str]]
+    detected_input_modality: str | None
 
     def __new__(
         cls,
@@ -2173,12 +2174,14 @@ class _SourceAnalysis(tuple):
         gate_required_envs: Iterable[str] = (),
         gate_optional_envs: Iterable[str] = (),
         gate_either_or_groups: Iterable[Iterable[str]] = (),
+        detected_input_modality: str | None = None,
     ):
         obj = super().__new__(cls, parts)
         obj.prebuild_gate = prebuild_gate
         obj.gate_required_envs = list(gate_required_envs)
         obj.gate_optional_envs = list(gate_optional_envs)
         obj.gate_either_or_groups = [list(grp) for grp in gate_either_or_groups]
+        obj.detected_input_modality = detected_input_modality
         return obj
 
 
@@ -2693,6 +2696,7 @@ def _analyze_source_archive(
     from simulate.services.hosted_harness_gateway import (
         detect_source_api_key_reads,
         detect_source_credentials,
+        detect_source_input_modality,
         detect_source_prebuild_gate,
     )
 
@@ -2728,6 +2732,9 @@ def _analyze_source_archive(
     gate_groups = [
         list(grp) for grp in (gate_env.get("either_or_groups") or []) if len(grp) >= 2
     ]
+    detected_input_modality = detect_source_input_modality(
+        archive, subfolder=subfolder
+    )
     if payload["agent"]["connector"] != "auto":
         detected = []
     return _SourceAnalysis(
@@ -2743,6 +2750,7 @@ def _analyze_source_archive(
         gate_required_envs=gate_req,
         gate_optional_envs=gate_opt,
         gate_either_or_groups=gate_groups,
+        detected_input_modality=detected_input_modality,
     )
 
 
@@ -4116,6 +4124,9 @@ def run_preflight_checks(
     secret_readiness["blocks"] = blocks
     secret_readiness["info_notes"] = info_notes
     secret_readiness["prebuild_gate"] = prebuild_gate
+    secret_readiness["detected_input_modality"] = getattr(
+        analysis, "detected_input_modality", None
+    )
     secret_readiness["report"]["verdict"] = verdict
     return (
         secret_checks,
@@ -4196,6 +4207,7 @@ def _sandbox_preflight_body(payload, report):
             "engines": HOSTED_ENGINE_CATALOG,
             "runtimes": HOSTED_RUNTIME_CATALOG,
         },
+        "detected_input_modality": report.get("detected_input_modality"),
     }
 
 
@@ -6604,6 +6616,7 @@ class HostedHarnessProvider:
             "info_notes": info_notes,
             "missing_env_prompt": missing_env_prompt,
             "prebuild_gate": _public_prebuild_gate(prebuild_gate),
+            "detected_input_modality": credentials.get("detected_input_modality"),
             **(
                 {"agent_definition_id": connected_agent_id}
                 if connected_agent_id

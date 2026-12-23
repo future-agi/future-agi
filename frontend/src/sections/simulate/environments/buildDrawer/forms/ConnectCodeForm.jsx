@@ -1,7 +1,17 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
 import { Link as RouterLink, useLocation } from "react-router-dom";
-import { Link, Typography } from "@mui/material";
+import {
+  Box,
+  Chip,
+  Link,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
+import { MODALITY } from "../../agentTypes";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
 import {
@@ -38,7 +48,7 @@ import {
   splitEnvDraftValues,
 } from "../buildDraft";
 import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
-import { T12 } from "../drawerStyles";
+import { INPUT_SX, T12 } from "../drawerStyles";
 import CodeEnvValues from "./CodeEnvValues";
 import { VALUE_KIND, VALUE_REASON } from "./refusedValues";
 import { NAME_FIRST_REASON } from "../../panels/preflightCopy";
@@ -49,6 +59,22 @@ import {
   DEFAULT_BUNDLE_PATH,
   alkRepoPath,
 } from "./shared/runWithAlk.constants";
+
+const INPUT_MODALITY_OPTIONS = [
+  { value: "auto", label: "Auto (detected)" },
+  { value: "text", label: "Text / Chat" },
+  { value: "ocr_document", label: MODALITY.ocr_document.label },
+  { value: "speech_asr", label: MODALITY.speech_asr.label },
+  { value: "multimodal_vqa", label: MODALITY.multimodal_vqa.label },
+  { value: "procedural_sim", label: MODALITY.procedural_sim.label },
+];
+
+const detectedModalityMeta = (modality) => {
+  if (!modality) return null;
+  const meta = MODALITY[modality];
+  if (meta) return meta;
+  return { id: modality, label: modality, icon: "solar:cpu-bolt-linear" };
+};
 
 const entryOf = (picked, form) => pickedEntry(form?.entry, picked?.entry);
 
@@ -86,6 +112,7 @@ const draftFor = (
     scenarioCount: Number(form.scenarioCount) || undefined,
     observabilityEnabled: form.observabilityEnabled,
     browserSurface: form.browserSurface,
+    inputModality: form.inputModality || "auto",
   };
   if (kind === "upload") {
     return {
@@ -137,6 +164,7 @@ const formFor = (picked) => {
     secretFiles: [],
     scenarioCount: DEFAULT_SCENARIOS,
     observabilityEnabled: false,
+    inputModality: "auto",
     browserSurface: {
       enabled: isVisual,
       worksBy: isScreen ? "screen" : "page",
@@ -186,6 +214,7 @@ export default function ConnectCodeForm({
     missingFiles: [],
     rejected: [],
   });
+  const [detectedInputModality, setDetectedInputModality] = useState(null);
   const build = usePanelBuild();
   const { search } = useLocation();
   const outcome = new URLSearchParams(search).get("github") || undefined;
@@ -201,6 +230,9 @@ export default function ConnectCodeForm({
       missingFiles: preflightMissingFileNames(build.result),
       rejected: preflightRejectedNames(build.result),
     });
+    if (build.result.detected_input_modality !== undefined) {
+      setDetectedInputModality(build.result.detected_input_modality || null);
+    }
   }, [build.result]);
 
   useEffect(() => {
@@ -232,6 +264,7 @@ export default function ConnectCodeForm({
       resetPreflight();
       setPicked(null);
       setForm(null);
+      setDetectedInputModality(null);
       setDroppedSecrets([]);
     });
     return () => onBackStep(layerAt, null);
@@ -265,6 +298,7 @@ export default function ConnectCodeForm({
             missingFiles: [],
             rejected: [],
           });
+          setDetectedInputModality(null);
           setPicked(next);
           setForm(formFor(next));
           setDroppedSecrets([]);
@@ -368,6 +402,7 @@ export default function ConnectCodeForm({
         kind === "github"
           ? (folder) => {
               build.resetPreflight();
+              setDetectedInputModality(null);
               setPicked((prev) =>
                 prev
                   ? {
@@ -393,6 +428,7 @@ export default function ConnectCodeForm({
             missingFiles: [],
             rejected: [],
           });
+          setDetectedInputModality(null);
           setPicked(null);
           setForm(null);
         }}
@@ -411,6 +447,66 @@ export default function ConnectCodeForm({
         onChange={set("name")}
         placeholder="Support agent"
       />
+      <Box data-testid="agent-input-modality-section">
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1}
+          sx={{ mb: 0.5 }}
+        >
+          <Typography
+            sx={{
+              ...T12,
+              fontWeight: 600,
+              color: "text.secondary",
+              letterSpacing: 0.4,
+            }}
+          >
+            Agent input
+          </Typography>
+          {(() => {
+            const activeDetected =
+              build.result?.detected_input_modality ?? detectedInputModality;
+            const meta = detectedModalityMeta(activeDetected);
+            const label = meta
+              ? `Agent input: ${meta.label}`
+              : "Agent input: Auto";
+            return (
+              <Chip
+                size="small"
+                variant="outlined"
+                data-testid="agent-input-detected-chip"
+                icon={
+                  meta?.icon ? (
+                    <Iconify icon={meta.icon} width={13} />
+                  ) : undefined
+                }
+                label={label}
+                sx={{ height: 22, "& .MuiChip-label": { fontSize: 11, px: 0.75 } }}
+              />
+            );
+          })()}
+        </Stack>
+        <TextField
+          select
+          fullWidth
+          size="small"
+          value={form.inputModality || "auto"}
+          onChange={(e) => set("inputModality")(e.target.value)}
+          inputProps={{
+            "aria-label": "Agent input modality",
+            "data-testid": "agent-input-modality-select",
+          }}
+          sx={INPUT_SX}
+        >
+          {INPUT_MODALITY_OPTIONS.map((opt) => (
+            <MenuItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </MenuItem>
+          ))}
+        </TextField>
+      </Box>
       {connectedAgentId ? (
         <Typography
           data-testid="connected-agent-keys"

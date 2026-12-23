@@ -72,6 +72,19 @@ export default function DesignForm({
   );
   const [requirements, setRequirements] = useState("");
   const [modality, setModality] = useState(() => (scratch ? "" : "chat"));
+  const isSyntheticModality = SPECIALIZED_DESIGN_MODALITIES.some(
+    (item) => item.value === modality,
+  );
+  const sampleUploadHint = isSyntheticModality ? (
+    <Typography
+      variant="caption"
+      color="text.secondary"
+      data-testid="synthetic-sample-upload-hint"
+    >
+      Upload 3–10 sample invoices, charts, or recordings to match layout and
+      noise.
+    </Typography>
+  ) : null;
   const sources = useBuildSources();
   const [privacy, setPrivacy] = useState("synthetic_replace");
   const { canEdit } = useSimulationAccess();
@@ -225,6 +238,7 @@ export default function DesignForm({
           preparing={submitting}
           filesFooter={
             <>
+              {sampleUploadHint}
               {canEdit && (
                 <BuildSourceFields
                   sources={sources}
@@ -343,6 +357,7 @@ export default function DesignForm({
         </TextField>
       )}
       {canEdit && <BuildSourceFields sources={sources} disabled={submitting} />}
+      {sampleUploadHint}
       <Typography variant="caption" color="text.secondary">
         The harness asks what it still needs, one question at a time, and
         proposes the design for your approval before it builds anything. The

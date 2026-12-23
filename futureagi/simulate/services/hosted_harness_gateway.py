@@ -31,9 +31,9 @@ import tokenize
 import uuid
 import zlib
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -200,6 +200,7 @@ from simulate.services.hosted_sandbox import (
     renew_active_sandbox_lease,
 )
 from simulate.services.hosted_sandbox.base import SandboxProviderRetryableError
+from simulate.services.hosted_sandbox.e2b import import_oci_image_template
 from simulate.services.hosted_sandbox.guest_files import (
     AUTHORING_ARCHIVE_MAX_BYTES,
     capped_file_head,
@@ -2928,6 +2929,277 @@ def detect_source_credentials(
     except (tarfile.TarError, OSError, EOFError, zlib.error):
         return [], [], scanned
     return sorted(found), sorted(required_files), scanned
+
+
+_INPUT_MODALITY_CODE_EXTS: frozenset[str] = frozenset(
+    {".py", ".ts", ".tsx", ".js", ".jsx"}
+)
+_INPUT_MODALITY_DEP_FILES: frozenset[str] = frozenset(
+    {"requirements.txt", "pyproject.toml", "setup.cfg", "setup.py"}
+)
+_CAMEL_BOUNDARY_RE = re.compile(r"([a-z0-9])([A-Z])")
+_OCR_STRONG_PATTERNS: tuple[tuple[re.Pattern[str], float], ...] = (
+    (re.compile(r"\bpytesseract\b", re.IGNORECASE), 3.5),
+    (re.compile(r"\bpaddleocr\b|\bPaddleOCR\b"), 3.5),
+    (re.compile(r"\beasyocr\b", re.IGNORECASE), 3.5),
+    (re.compile(r"\bdoctr\b|\bpython-doctr\b"), 3.5),
+    (re.compile(r"\bTrOCR\w*|\btrocr\b"), 3.5),
+    (
+        re.compile(
+            r"\bDonutProcessor\b|\bdonut[-_]?base\b|\bnaver-clova-ix/donut\b",
+            re.IGNORECASE,
+        ),
+        3.5,
+    ),
+    (re.compile(r"\bLayoutLM\w*|\blayoutlm\w*", re.IGNORECASE), 3.5),
+    (
+        re.compile(
+            r"\bpdf2image\b|\bconvert_from_path\b|\bconvert_from_bytes\b"
+        ),
+        3.0,
+    ),
+    (
+        re.compile(
+            r"\bpymupdf\b|\b(?:import|from)\s+fitz\b|\bfitz\.open\b",
+            re.IGNORECASE,
+        ),
+        3.0,
+    ),
+    (re.compile(r"\btesseract\b", re.IGNORECASE), 2.5),
+    (
+        re.compile(
+            r"\b(?:ocr_cer|document_fields|latex_ocr_cer|multilingual_ocr)\b"
+        ),
+        3.0,
+    ),
+)
+_IMAGE_INPUT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"""["']image_url["']|\bimage_url\b"""),
+    re.compile(r"""["']input_image["']|\binput_image\b"""),
+)
+_OCR_DOMAIN_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\binvoices?\b", re.IGNORECASE),
+    re.compile(r"\breceipts?\b", re.IGNORECASE),
+    re.compile(r"\bkyc(?:_form)?\b|\bclaims?_form\b", re.IGNORECASE),
+    re.compile(r"\bbank[_\s]+statements?\b", re.IGNORECASE),
+    re.compile(r"\blatex\b|\bkatex\b|\bmath_ocr\b", re.IGNORECASE),
+    re.compile(r"\bindic(?:_ocr|_letter)?\b|\bdevanagari\b", re.IGNORECASE),
+)
+_ASR_STRONG_PATTERNS: tuple[tuple[re.Pattern[str], float], ...] = (
+    (
+        re.compile(
+            r"\b(?:openai[-_])?whisper\b|\bwhisper[-_](?:1|large|medium|small|tiny|turbo)\b",
+            re.IGNORECASE,
+        ),
+        3.5,
+    ),
+    (re.compile(r"\bfaster[-_]whisper\b|\bWhisperModel\b", re.IGNORECASE), 3.5),
+    (re.compile(r"\bdeepgram\b", re.IGNORECASE), 3.5),
+    (re.compile(r"\bassemblyai\b", re.IGNORECASE), 3.5),
+    (re.compile(r"audio/transcriptions|\baudio\.transcriptions\b"), 3.5),
+    (re.compile(r"\bnemo\.collections\.asr\b"), 3.5),
+    (re.compile(r"\bspeech_to_text\b|\bspeech-to-text\b", re.IGNORECASE), 3.0),
+    (re.compile(r"\bgoogle\.cloud\.speech\b|\bSpeechClient\b"), 3.5),
+    (re.compile(r"\basr_error_rate\b|\btranscribe_audio\b"), 3.0),
+)
+_VQA_STRONG_PATTERNS: tuple[tuple[re.Pattern[str], float], ...] = (
+    (
+        re.compile(
+            r"\bvqa\b|\bvisual_qa\b|\bvisual[-_\s]question[-_\s]answering\b",
+            re.IGNORECASE,
+        ),
+        3.5,
+    ),
+    (
+        re.compile(
+            r"\bui_grounding\b|\bgui_grounding\b|\bscreen_parse\b|\bomniparser\b",
+            re.IGNORECASE,
+        ),
+        3.5,
+    ),
+    (
+        re.compile(
+            r"\bchart_?qa\b|\bplot_?qa\b|\bdashboard_?vqa\b|\bmcq_vqa\b",
+            re.IGNORECASE,
+        ),
+        3.5,
+    ),
+)
+_VQA_CHART_PATTERN = re.compile(
+    r"\b(?:bar_?chart|line_?chart|pie_?chart|scatter_?plot|chart|plot|dashboard|histogram|graph)\b",
+    re.IGNORECASE,
+)
+_VQA_QA_CONTEXT_PATTERN = re.compile(
+    r"\b(?:question|answer|vlm|vision|image_url|input_image|analyze_chart|read_chart|chart_image)\b",
+    re.IGNORECASE,
+)
+_VQA_UI_PATTERN = re.compile(
+    r"\b(?:ui_grounding|gui_grounding|screen_parse|screenshot|ui_screen|click_element|bounding_box)\b",
+    re.IGNORECASE,
+)
+_PROCEDURAL_STRONG_PATTERNS: tuple[tuple[re.Pattern[str], float, bool], ...] = (
+    (
+        re.compile(
+            r"\bgymnasium\b|\b(?:import|from)\s+gym\b|\bgym\.Env\b|\bgym\.make\b"
+        ),
+        3.0,
+        False,
+    ),
+    (re.compile(r"\bortools\b|\bcp_model\b|\bCpSolver\b"), 3.5, False),
+    (re.compile(r"\bhighspy\b|\bHighs\b"), 3.5, False),
+    (
+        re.compile(r"\b(?:import|from)\s+pulp\b|\bpulp\.LpProblem\b"),
+        3.0,
+        False,
+    ),
+    (
+        re.compile(
+            r"\bportsim\b|\bberth(?:_?plan|_?task|_?solver|_?schedule)?\b",
+            re.IGNORECASE,
+        ),
+        3.5,
+        True,
+    ),
+    (
+        re.compile(
+            r"\bairops\b|\bstorm_day\b|\bairline_recovery\b", re.IGNORECASE
+        ),
+        3.5,
+        True,
+    ),
+    (re.compile(r"\bwordle\b", re.IGNORECASE), 3.5, True),
+    (
+        re.compile(r"\bcard_arithmetic\b|\bcountdown_cards\b", re.IGNORECASE),
+        3.5,
+        True,
+    ),
+)
+_DEP_STRONG_MODALITY_PATTERNS: tuple[tuple[str, re.Pattern[str], float], ...] = (
+    (
+        "ocr_document",
+        re.compile(
+            r"\b(?:pytesseract|paddleocr|easyocr|python-doctr|pdf2image|pymupdf)\b",
+            re.IGNORECASE,
+        ),
+        3.0,
+    ),
+    (
+        "speech_asr",
+        re.compile(
+            r"\b(?:openai-whisper|faster[-_]whisper|deepgram-sdk|assemblyai|google-cloud-speech)\b",
+            re.IGNORECASE,
+        ),
+        3.0,
+    ),
+    (
+        "procedural_sim",
+        re.compile(r"\b(?:ortools|highspy|gymnasium)\b", re.IGNORECASE),
+        3.0,
+    ),
+)
+
+
+def _normalize_identifier_text(text: str) -> str:
+    return _CAMEL_BOUNDARY_RE.sub(r"\1 \2", text).replace("_", " ")
+
+
+def detect_source_input_modality(
+    archive: bytes, *, subfolder: str | None = None
+) -> str | None:
+    """Fast static input-modality heuristic over a source archive, mirroring ALK ``synth/detect.py``.
+
+    Returns one of ``ocr_document``, ``speech_asr``, ``multimodal_vqa``, ``procedural_sim``
+    when synthetic modality signals match, ``"text"`` when source files were scanned with no
+    synthetic signals, or ``None`` if no scannable source files were found.
+    """
+    scores: dict[str, float] = {
+        "ocr_document": 0.0,
+        "speech_asr": 0.0,
+        "multimodal_vqa": 0.0,
+        "procedural_sim": 0.0,
+    }
+    code_files_scanned = 0
+    try:
+        for name, text in _source_texts(archive, subfolder):
+            if not text.strip():
+                continue
+            base = Path(name).name.lower()
+            ext = Path(name).suffix.lower()
+            if base in _INPUT_MODALITY_DEP_FILES or (
+                base.startswith("requirements") and ext == ".txt"
+            ):
+                for modality, pat, weight in _DEP_STRONG_MODALITY_PATTERNS:
+                    if pat.search(text):
+                        scores[modality] += weight
+                continue
+            if ext not in _INPUT_MODALITY_CODE_EXTS:
+                continue
+            code_files_scanned += 1
+            norm_text = _normalize_identifier_text(text)
+
+            file_ocr_hit = False
+            file_vqa_hit = False
+            file_has_image_input = False
+
+            for pat, weight in _OCR_STRONG_PATTERNS:
+                if pat.search(text):
+                    scores["ocr_document"] += weight
+                    file_ocr_hit = True
+
+            for pat in _IMAGE_INPUT_PATTERNS:
+                if pat.search(text):
+                    file_has_image_input = True
+
+            for pat in _OCR_DOMAIN_PATTERNS:
+                if pat.search(text) or pat.search(norm_text):
+                    if file_ocr_hit or file_has_image_input:
+                        scores["ocr_document"] += 2.0
+                        file_ocr_hit = True
+                    else:
+                        scores["ocr_document"] += 0.5
+
+            for pat, weight in _ASR_STRONG_PATTERNS:
+                if pat.search(text):
+                    scores["speech_asr"] += weight
+
+            for pat, weight in _VQA_STRONG_PATTERNS:
+                if pat.search(text) or pat.search(norm_text):
+                    scores["multimodal_vqa"] += weight
+                    file_vqa_hit = True
+
+            if (
+                _VQA_CHART_PATTERN.search(text)
+                or _VQA_CHART_PATTERN.search(norm_text)
+            ) and (
+                _VQA_QA_CONTEXT_PATTERN.search(text)
+                or _VQA_QA_CONTEXT_PATTERN.search(norm_text)
+                or file_has_image_input
+                or file_vqa_hit
+            ):
+                scores["multimodal_vqa"] += 2.5
+                file_vqa_hit = True
+
+            if (
+                _VQA_UI_PATTERN.search(text)
+                or _VQA_UI_PATTERN.search(norm_text)
+            ) and (file_has_image_input or file_vqa_hit):
+                scores["multimodal_vqa"] += 2.0
+                file_vqa_hit = True
+
+            for pat, weight, check_norm in _PROCEDURAL_STRONG_PATTERNS:
+                if pat.search(text) or (check_norm and pat.search(norm_text)):
+                    scores["procedural_sim"] += weight
+
+            if file_has_image_input and not file_vqa_hit:
+                scores["ocr_document"] += 1.0
+    except (tarfile.TarError, OSError, EOFError, zlib.error):
+        return None
+
+    ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+    top_modality, top_score = ranked[0]
+    if top_score >= 1.0:
+        return top_modality
+    return "text" if code_files_scanned > 0 else None
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
@@ -6538,6 +6810,353 @@ _KNOWN_SIMULATOR_CONFIG_NAMES = (
 # Sources that are code the sandbox installs and starts, as opposed to a provider, phone or remote
 # agent reached where it already runs.
 _CODE_SOURCE_KINDS = frozenset({"archive", "github"})
+_UNTRUSTED_CODE_SOURCE_KINDS = _CODE_SOURCE_KINDS | frozenset(
+    {"upload", "source_upload", "code"}
+)
+_CODE_AGENT_METADATA_KEY = "code_agent"
+_SYNTHETIC_MODALITY_NAMES = frozenset(
+    {"ocr_document", "speech_asr", "multimodal_vqa", "procedural_sim"}
+)
+_DEFAULT_CONTAINER_AGENT_PORT = 8080
+_CONTAINER_AGENT_COMPANION_CACHE_PREFIX = "hosted_sandbox:container_agent_companion:"
+_CONTAINER_AGENT_COMPANION_TTL_SECONDS = 86400
+
+
+def _requires_strict_process_isolation(
+    job: Any, steps: Sequence[SandboxCommandStep]
+) -> bool:
+    """Return True when the sandbox MUST enforce OS-level PER_USER isolation (fail closed).
+
+    Enforced whenever:
+    - ``settings.RL_SESSION_REQUIRE_ISOLATION`` is enabled and any step is a harness step, OR
+    - any step is a harness step AND the job executes untrusted customer code (``code_agent``,
+      source archive/upload, or GitHub repo) against a materialized / private-ground-truth /
+      synthetic-modality bundle.
+    """
+    if not any(step.harness for step in steps):
+        return False
+    if bool(getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)):
+        return True
+
+    payload = getattr(job, "payload", None)
+    if not isinstance(payload, Mapping):
+        payload = job if isinstance(job, Mapping) else {}
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, Mapping):
+        metadata = {}
+    source = payload.get("source")
+    if not isinstance(source, Mapping):
+        source = {}
+    agent = payload.get("agent")
+    if not isinstance(agent, Mapping):
+        agent = {}
+
+    source_kind = str(source.get("kind") or "").strip().lower()
+    connector = str(agent.get("connector") or "").strip().lower()
+    runs_untrusted_code = (
+        isinstance(metadata.get(_CODE_AGENT_METADATA_KEY), Mapping)
+        or source_kind in _UNTRUSTED_CODE_SOURCE_KINDS
+        or connector == _CODE_AGENT_METADATA_KEY
+    )
+    if not runs_untrusted_code:
+        return False
+
+    candidate_maps: list[Mapping[str, Any]] = [metadata]
+    for nested_key in ("design", "release", "suite", "run_manifest", "release_composition"):
+        nested = metadata.get(nested_key)
+        if isinstance(nested, Mapping):
+            candidate_maps.append(nested)
+            suites = nested.get("suites")
+            if isinstance(suites, list):
+                candidate_maps.extend(
+                    item for item in suites if isinstance(item, Mapping)
+                )
+
+    for scope in candidate_maps:
+        if (
+            bool(scope.get("materialized_suite"))
+            or bool(scope.get("has_private_ground_truth"))
+            or bool(scope.get("private_ground_truth"))
+            or bool(scope.get("synthetic_modality"))
+            or bool(scope.get("is_synthetic_modality"))
+            or bool(scope.get("is_synthetic"))
+        ):
+            return True
+        for modality_key in ("input_modality", "modality", "detected_input_modality"):
+            raw_mod = scope.get(modality_key)
+            if (
+                isinstance(raw_mod, str)
+                and raw_mod.strip().lower() in _SYNTHETIC_MODALITY_NAMES
+            ):
+                return True
+
+    return False
+
+
+@dataclass(frozen=True)
+class ContainerAgentConnection:
+    """Connection details for an isolated customer container agent (Sandbox B)."""
+
+    url: str
+    host: str
+    traffic_access_token: str
+    contract: Mapping[str, Any]
+    sandbox: Any
+    template_ref: str = ""
+
+    def harness_env(self) -> dict[str, str]:
+        """Controller-only harness env vars pointing Sandbox A at Sandbox B."""
+        return {
+            "ALK_CONTAINER_AGENT_URL": self.url,
+            "ALK_CONTAINER_AGENT_TRAFFIC_TOKEN": self.traffic_access_token,
+            "ALK_CONTAINER_AGENT_CONTRACT_JSON": json.dumps(
+                dict(self.contract), sort_keys=True, separators=(",", ":")
+            ),
+        }
+
+
+def _destroy_container_agent_sandbox(provider: Any, sandbox: Any) -> None:
+    """Best-effort teardown of a customer container-agent sandbox (Sandbox B)."""
+    if sandbox is None:
+        return
+    try:
+        delete_fn = getattr(provider, "delete", None)
+        if callable(delete_fn):
+            delete_fn(sandbox, timeout=60, wait=True)
+            return
+        sandbox_delete = getattr(sandbox, "delete", None)
+        if callable(sandbox_delete):
+            sandbox_delete()
+    except SandboxNotFoundError:
+        return
+    except Exception:  # noqa: BLE001 - teardown must never mask caller exceptions
+        logger.warning(
+            "container_agent_sandbox_cleanup_failed sandbox_id=%s",
+            getattr(sandbox, "id", None),
+            exc_info=True,
+        )
+
+
+def _record_container_agent_companion(attempt_id: Any, sandbox_id: str) -> None:
+    if not attempt_id or not sandbox_id:
+        return
+    try:
+        cache.set(
+            f"{_CONTAINER_AGENT_COMPANION_CACHE_PREFIX}{attempt_id}",
+            str(sandbox_id),
+            timeout=_CONTAINER_AGENT_COMPANION_TTL_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - companion tracking is fail-open
+        return
+
+
+def _cleanup_container_agent_companion(provider: Any, attempt_id: Any) -> None:
+    if not attempt_id:
+        return
+    cache_key = f"{_CONTAINER_AGENT_COMPANION_CACHE_PREFIX}{attempt_id}"
+    try:
+        companion_ref = cache.get(cache_key)
+    except Exception:  # noqa: BLE001
+        companion_ref = None
+    if not isinstance(companion_ref, str) or not companion_ref.strip():
+        return
+    try:
+        cache.delete(cache_key)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        companion_sandbox = provider.get(
+            companion_ref.strip(),
+            request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+        )
+    except SandboxNotFoundError:
+        return
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "container_agent_companion_lookup_failed attempt=%s provider_ref=%s",
+            attempt_id,
+            companion_ref,
+            exc_info=True,
+        )
+        return
+    _destroy_container_agent_sandbox(provider, companion_sandbox)
+
+
+def _extract_container_agent_launch_config(
+    payload: Mapping[str, Any],
+) -> tuple[str, dict[str, Any], Mapping[str, str] | None] | None:
+    """Return ``(image_digest_ref, agent_contract, registry_creds)`` for agent container jobs."""
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return None
+    if metadata.get("container_image_purpose") != "agent":
+        return None
+
+    design_meta = metadata.get("design")
+    design_ci = (
+        design_meta.get("container_image")
+        if isinstance(design_meta, Mapping)
+        and isinstance(design_meta.get("container_image"), Mapping)
+        else {}
+    )
+    top_ci = (
+        metadata.get("container_image")
+        if isinstance(metadata.get("container_image"), Mapping)
+        else {}
+    )
+    source = (
+        payload.get("source") if isinstance(payload.get("source"), Mapping) else {}
+    )
+    image_digest_ref = ""
+    for candidate in (
+        design_ci.get("resolved_image_digest"),
+        design_ci.get("image_ref"),
+        top_ci.get("resolved_image_digest"),
+        top_ci.get("image_ref"),
+        source.get("image_digest_ref"),
+        source.get("image_ref"),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            image_digest_ref = candidate.strip()
+            break
+    if not image_digest_ref:
+        raise HostedHarnessError(
+            "container_agent_image_missing",
+            "Container agent job is missing its pinned image reference.",
+            status_code=422,
+        )
+
+    raw_contract = metadata.get("agent_contract")
+    agent_contract = dict(raw_contract) if isinstance(raw_contract, Mapping) else {}
+    raw_creds = metadata.get("container_image_registry_auth")
+    registry_creds = raw_creds if isinstance(raw_creds, Mapping) else None
+    return image_digest_ref, agent_contract, registry_creds
+
+
+@contextmanager
+def provision_container_agent_sandbox(
+    provider: Any,
+    *,
+    image_digest_ref: str,
+    agent_contract: Mapping[str, Any],
+    model_proxy_domains: Sequence[str] = (),
+    registry_creds: Mapping[str, str] | None = None,
+    lease_ttl: int = 1800,
+    envs: Mapping[str, str] | None = None,
+    template_name: str | None = None,
+    cpu_count: int = 2,
+    memory_mb: int = 2048,
+    destroy_on_exit: bool = True,
+) -> Iterator[ContainerAgentConnection]:
+    """Orchestrate Sandbox B (isolated customer OCI agent) ahead of controller Sandbox A.
+
+    1. Imports (or reuses cached) E2B template for ``image_digest_ref``.
+    2. Boots Sandbox B with ``skip_alk_bootstrap=True``, ``allow_public_traffic=False``,
+       and egress strictly limited to ``model_proxy_domains`` (zero open egress).
+    3. Captures and validates ``agent_host`` via ``_validate_egress_host`` and
+       captures ``traffic_access_token``.
+    4. Yields ``ContainerAgentConnection`` so Sandbox A adds ``agent_host`` to its
+       egress allowlist and injects ``ALK_CONTAINER_AGENT_*`` into controller-only env.
+    5. Destroys Sandbox B in ``finally:`` so zero orphaned sandboxes leak on failure.
+    """
+    resolved_ref = str(image_digest_ref or "").strip()
+    if not resolved_ref:
+        raise HostedHarnessError(
+            "container_agent_image_missing",
+            "image_digest_ref is required to provision a container agent sandbox.",
+            status_code=422,
+        )
+    if not isinstance(agent_contract, Mapping):
+        raise HostedHarnessError(
+            "agent_contract_invalid",
+            "agent_contract must be a mapping.",
+            status_code=400,
+        )
+
+    raw_port = agent_contract.get("port")
+    if raw_port is None:
+        port = _DEFAULT_CONTAINER_AGENT_PORT
+    elif isinstance(raw_port, bool) or not isinstance(raw_port, int) or not (1 <= raw_port <= 65535):
+        raise HostedHarnessError(
+            "container_agent_port_invalid",
+            f"Invalid container agent port {raw_port!r}.",
+            status_code=400,
+        )
+    else:
+        port = raw_port
+
+    normalized_proxy_domains: list[str] = []
+    seen_domains: set[str] = set()
+    for raw_domain in model_proxy_domains:
+        if not isinstance(raw_domain, str):
+            continue
+        cleaned = raw_domain.strip().lower().rstrip(".")
+        if not cleaned or cleaned in seen_domains:
+            continue
+        _validate_egress_host(cleaned)
+        seen_domains.add(cleaned)
+        normalized_proxy_domains.append(cleaned)
+
+    create_agent_sandbox = getattr(provider, "create_customer_agent_sandbox", None)
+    if not callable(create_agent_sandbox):
+        raise HostedHarnessError(
+            "container_agent_provider_unsupported",
+            "The active sandbox provider does not support isolated customer container agent sandboxes.",
+            status_code=503,
+        )
+
+    username: str | None = None
+    password: str | None = None
+    if isinstance(registry_creds, Mapping):
+        raw_user = registry_creds.get("username")
+        raw_pass = registry_creds.get("password") or registry_creds.get("token")
+        if isinstance(raw_user, str) and raw_user:
+            username = raw_user
+        if isinstance(raw_pass, str) and raw_pass:
+            password = raw_pass
+
+    template_ref = import_oci_image_template(
+        resolved_ref,
+        template_name=template_name,
+        username=username,
+        password=password,
+        cpu_count=cpu_count,
+        memory_mb=memory_mb,
+        api_key=getattr(provider, "api_key", None),
+    )
+
+    sandbox_b, raw_agent_host, raw_traffic_token = create_agent_sandbox(
+        template_ref,
+        port=port,
+        lease_ttl=int(lease_ttl),
+        allowed_domains=tuple(normalized_proxy_domains),
+        envs=envs,
+    )
+    failed = False
+    try:
+        agent_host = str(raw_agent_host or "").strip().lower().rstrip(".")
+        _validate_egress_host(agent_host)
+        traffic_token = str(raw_traffic_token or "").strip()
+        if not traffic_token:
+            raise HostedHarnessError(
+                "container_agent_token_missing",
+                "Customer agent sandbox did not return a traffic access token.",
+                status_code=502,
+            )
+        yield ContainerAgentConnection(
+            url=f"https://{agent_host}",
+            host=agent_host,
+            traffic_access_token=traffic_token,
+            contract=dict(agent_contract),
+            sandbox=sandbox_b,
+            template_ref=template_ref,
+        )
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        if destroy_on_exit or failed:
+            _destroy_container_agent_sandbox(provider, sandbox_b)
 
 
 _PYTHON_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
@@ -7964,6 +8583,30 @@ class HostedHarnessGateway:
         abort_event: threading.Event | None = None,
         cancel_event: threading.Event | None = None,
     ) -> tuple[HostedHarnessAttempt, bool]:
+        with ExitStack() as container_agent_stack:
+            return self._launch_with_slot_impl(
+                job,
+                endpoint_base_url=endpoint_base_url,
+                slot_id=slot_id,
+                supports_capacity_deferral=supports_capacity_deferral,
+                slot_state=slot_state,
+                abort_event=abort_event,
+                cancel_event=cancel_event,
+                container_agent_stack=container_agent_stack,
+            )
+
+    def _launch_with_slot_impl(
+        self,
+        job: HostedHarnessJob,
+        *,
+        endpoint_base_url: str,
+        slot_id: str | None = None,
+        supports_capacity_deferral: bool = False,
+        slot_state: dict[str, Any] | None = None,
+        abort_event: threading.Event | None = None,
+        cancel_event: threading.Event | None = None,
+        container_agent_stack: ExitStack | None = None,
+    ) -> tuple[HostedHarnessAttempt, bool]:
         if slot_state is None:
             slot_state = {"slot_id": slot_id, "handled": False}
         effective_abort = abort_event if abort_event is not None else threading.Event()
@@ -8791,6 +9434,42 @@ class HostedHarnessGateway:
                     )
 
             # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
+            container_agent_conn: ContainerAgentConnection | None = None
+            container_agent_cfg = _extract_container_agent_launch_config(payload)
+            if container_agent_cfg is not None:
+                (
+                    agent_image_digest_ref,
+                    agent_contract_payload,
+                    agent_registry_creds,
+                ) = container_agent_cfg
+                agent_proxy_domains = tuple(
+                    host
+                    for host in (
+                        _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
+                        _hostname_from_url(simulator_env.get("ALK_CLAUDE_GATEWAY_URL")),
+                    )
+                    if host
+                )
+                with provision_container_agent_sandbox(
+                    self.client,
+                    image_digest_ref=agent_image_digest_ref,
+                    agent_contract=agent_contract_payload,
+                    model_proxy_domains=agent_proxy_domains,
+                    registry_creds=agent_registry_creds,
+                    lease_ttl=ttl_seconds,
+                    destroy_on_exit=False,
+                ) as provisioned_agent_conn:
+                    container_agent_conn = provisioned_agent_conn
+                if container_agent_stack is not None:
+                    container_agent_stack.callback(
+                        _destroy_container_agent_sandbox,
+                        self.client,
+                        container_agent_conn.sandbox,
+                    )
+                launch_spec = _with_allowed_domain(
+                    launch_spec, container_agent_conn.host
+                )
+
             sandbox = None
             inline_rate_limit_retries = 0 if supports_capacity_deferral else 3
             while True:
@@ -9245,6 +9924,11 @@ class HostedHarnessGateway:
         design_redaction = (
             dict(design.env) if (design is not None and design.env) else {}
         )
+        container_agent_redaction = (
+            (container_agent_conn.traffic_access_token,)
+            if container_agent_conn is not None
+            else ()
+        )
         cache_attempt_redaction_values(
             attempt.id,
             redaction_values(
@@ -9252,7 +9936,7 @@ class HostedHarnessGateway:
                 secrets_map,
                 simulator_env,
                 design_redaction,
-                extra=export_plan.redaction_values,
+                extra=(*export_plan.redaction_values, *container_agent_redaction),
             ),
         )
         if commit_sha:
@@ -9282,7 +9966,7 @@ class HostedHarnessGateway:
                     secrets_map,
                     simulator_env,
                     design_redaction,
-                    extra=export_plan.redaction_values,
+                    extra=(*export_plan.redaction_values, *container_agent_redaction),
                 ),
             )
             conversation = ensure_conversation(job)
@@ -9520,6 +10204,9 @@ class HostedHarnessGateway:
                 # and is dropped on non-isolated sessions.
                 for env_key, env_val in design.env:
                     authoring_exports[str(env_key)] = str(env_val)
+            if container_agent_conn is not None:
+                # Controller-only harness env for reaching isolated customer agent Sandbox B.
+                authoring_exports.update(container_agent_conn.harness_env())
             user_inputs_args = (
                 f"--user-inputs {USER_INPUTS_SANDBOX_PATH} "
                 if user_inputs_uploaded
@@ -9842,9 +10529,7 @@ class HostedHarnessGateway:
             # reviewed end with the entrypoint.
             if runs_entrypoint:
                 steps.append(entrypoint)
-            require_isolation = bool(
-                getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
-            ) and any(step.harness for step in steps)
+            require_isolation = _requires_strict_process_isolation(job, steps)
             request = SandboxCommandRequest(
                 command=" && ".join(step.command for step in steps),
                 env=authoring_exports,
@@ -9974,9 +10659,18 @@ class HostedHarnessGateway:
                     state=str(attempt.state),
                 )
                 return attempt, True
+            def _handoff_container_agent() -> None:
+                if container_agent_conn is not None:
+                    _record_container_agent_companion(
+                        attempt.id, str(container_agent_conn.sandbox.id)
+                    )
+                    if container_agent_stack is not None:
+                        container_agent_stack.pop_all()
+
             if command is None:
                 # Not confirmed: the poll finds the command, or loses the attempt,
                 # before anything the guest waits for is sent.
+                _handoff_container_agent()
                 return attempt, True
             if seeded_build:
                 seed_wait, seed_receipt = _await_seed_accepted(
@@ -10004,6 +10698,7 @@ class HostedHarnessGateway:
                         job_id=str(job.id),
                         exception_type=type(exc).__name__,
                     )
+                    _handoff_container_agent()
                     return attempt, True
             elif follow_up is not None:
                 attempt.refresh_from_db()
@@ -10018,6 +10713,7 @@ class HostedHarnessGateway:
                 )
             if certify and not provided_bundle:
                 bundle_cache.renew_certify_claim(job)
+            _handoff_container_agent()
             return attempt, True
         except LaunchStopped:
             # A Stop landed (or the job settled) during the uploads, before the guest
@@ -15372,6 +16068,7 @@ class HostedHarnessGateway:
                     absent = True
         if after_provider_cleanup is not None:
             after_provider_cleanup()
+        _cleanup_container_agent_companion(self.client, attempt.id)
         _revoke_sandbox_credentials(f"job-{attempt.job_id}")
         job = record_cleanup(
             attempt.id,

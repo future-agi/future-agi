@@ -264,10 +264,28 @@ function envelope(draft, name) {
   return payload;
 }
 
+const VALID_INPUT_MODALITIES = new Set([
+  "text",
+  "ocr_document",
+  "speech_asr",
+  "multimodal_vqa",
+  "procedural_sim",
+]);
+
 function codeEnvelope(draft, name) {
   const base = envelope(draft, name);
   const entry = String(draft.entry || "").trim();
   if (entry) base.metadata.agent_entry = entry;
+  const inputModality = String(
+    draft.inputModality ?? draft.input_modality ?? "",
+  ).trim();
+  if (
+    inputModality &&
+    inputModality !== "auto" &&
+    VALID_INPUT_MODALITIES.has(inputModality)
+  ) {
+    base.metadata.input_modality = inputModality;
+  }
   return base;
 }
 

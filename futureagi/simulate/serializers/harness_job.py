@@ -1017,6 +1017,24 @@ class HarnessArtifactSerializer(serializers.Serializer):
 CREDENTIAL_VALUE_MAX_CHARS = 65_536
 
 
+# Valid ``input_modality`` overrides accepted on harness job create & preflight payloads.
+INPUT_MODALITY_CHOICES: tuple[str, ...] = (
+    "auto",
+    "text",
+    "ocr_document",
+    "speech_asr",
+    "multimodal_vqa",
+    "procedural_sim",
+)
+DETECTED_INPUT_MODALITY_CHOICES: tuple[str, ...] = (
+    "text",
+    "ocr_document",
+    "speech_asr",
+    "multimodal_vqa",
+    "procedural_sim",
+)
+
+
 class HarnessJobCreateSerializer(serializers.Serializer):
     test_focus = serializers.CharField(required=False, max_length=4000)
     source_selection = HarnessDesignSourceSelectionSerializer(required=False)
@@ -1055,6 +1073,15 @@ class HarnessJobCreateSerializer(serializers.Serializer):
     artifacts = HarnessArtifactSerializer()
     platform_run_id = serializers.CharField(
         max_length=255, required=False, allow_null=True
+    )
+    input_modality = serializers.ChoiceField(
+        choices=INPUT_MODALITY_CHOICES,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Optional agent input modality override. 'auto' (or omitted) lets preflight and "
+            "authoring detect the input modality from the source repository."
+        ),
     )
     metadata = serializers.DictField(
         child=JsonValueField(allow_null=True), default=dict
@@ -1207,6 +1234,17 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             validate_surface_metadata(value)
         except SurfaceValidationError as exc:
             raise serializers.ValidationError(exc.errors) from exc
+        if "input_modality" in value and value["input_modality"] is not None:
+            raw_mod = value["input_modality"]
+            if not isinstance(raw_mod, str) or raw_mod not in INPUT_MODALITY_CHOICES:
+                raise serializers.ValidationError(
+                    {
+                        "input_modality": (
+                            f"Unsupported input_modality {raw_mod!r}; expected one of "
+                            f"{', '.join(INPUT_MODALITY_CHOICES)}."
+                        )
+                    }
+                )
         return value
 
     def validate(self, attrs):
@@ -1361,6 +1399,22 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                 **(attrs.get("metadata") or {}),
                 "rl_blocked_reason": "live_site",
             }
+        top_input_modality = attrs.pop("input_modality", None)
+        if top_input_modality is not None or (
+            isinstance(attrs.get("metadata"), Mapping)
+            and "input_modality" in attrs["metadata"]
+        ):
+            metadata_block = dict(attrs.get("metadata") or {})
+            chosen_modality = (
+                top_input_modality
+                if top_input_modality is not None
+                else metadata_block.get("input_modality")
+            )
+            if chosen_modality in (None, "auto"):
+                metadata_block.pop("input_modality", None)
+            else:
+                metadata_block["input_modality"] = chosen_modality
+            attrs["metadata"] = metadata_block
         if self.reject_missing_credentials and attrs["source"]["kind"] != "remote":
             connector = agent["connector"]
             missing = missing_provider_credentials(agent)
@@ -2219,6 +2273,11 @@ class HarnessPreflightResponseSerializer(serializers.Serializer):
     )
     prebuild_gate = HarnessPreflightPrebuildGateSerializer(
         required=False, allow_null=True
+    )
+    detected_input_modality = serializers.ChoiceField(
+        choices=DETECTED_INPUT_MODALITY_CHOICES,
+        required=False,
+        allow_null=True,
     )
     checks = HarnessPreflightCheckSerializer(many=True)
     credentials = HarnessPreflightCredentialsSerializer()

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shlex
 from collections.abc import Mapping, Sequence
 from types import SimpleNamespace
 from typing import Any
@@ -17,12 +18,14 @@ from typing import Any
 from django.conf import settings
 
 from simulate.services.harness_image_worlds import (
+    DEFAULT_PURPOSE,
     TRUSTED_PROBE_SOURCES,
     _extract_registry_host,
     _map_container_image_error,
     _registry_secret_values,
     _scrub_secrets,
     _stage_refusal,
+    validate_purpose,
 )
 from simulate.services.helper_sandbox import helper_sandbox
 from simulate.services.hosted_harness import HostedHarnessError
@@ -427,6 +430,7 @@ def _run_container_image_cli(
     memory_mb: int = 1024,
     disk_gb: int = 2,
     secret_values: Sequence[str] = (),
+    extra_cli_args: Sequence[str] = (),
 ) -> dict[str, Any]:
     request_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(
         "utf-8"
@@ -460,11 +464,17 @@ def _run_container_image_cli(
         ) as helper:
             sandbox = helper.sandbox
             sandbox.fs.upload_file(request_bytes, REQUEST_PATH)
+            extra_cli_suffix = (
+                " " + " ".join(shlex.quote(str(arg)) for arg in extra_cli_args)
+                if extra_cli_args
+                else ""
+            )
             command = (
                 f"{helper.command_prefix}"
                 f"timeout -k 5 {timeout_wrapper_seconds} "
                 "python -m fi.alk.harness.container_image "
                 f"--request {REQUEST_PATH} --output {RESPONSE_PATH}"
+                f"{extra_cli_suffix}"
             )
             try:
                 run = sandbox.process.exec(
@@ -600,12 +610,14 @@ def inspect_in_sandbox(
     image_ref: str,
     runtime: str,
     *,
+    purpose: str = DEFAULT_PURPOSE,
     registry_auth: Mapping[str, str] | None = None,
     openapi_spec: Any = None,
     mcp_tools: Any = None,
     schema_sql: str | None = None,
 ) -> dict[str, Any]:
     """Inspect a container image via pure-Python OCI pull inside an isolated sandbox."""
+    validated_purpose = validate_purpose(purpose)
     secret_values = _registry_secret_values(registry_auth)
 
     payload: dict[str, Any] = {
@@ -616,6 +628,10 @@ def inspect_in_sandbox(
         "backend": "oci",
         "deadline_seconds": INSPECT_DEADLINE_SECONDS,
     }
+    extra_cli_args: tuple[str, ...] = ()
+    if validated_purpose != DEFAULT_PURPOSE:
+        payload["purpose"] = validated_purpose
+        extra_cli_args = ("--purpose", validated_purpose)
     if registry_auth is not None:
         payload["registry_auth"] = _validate_registry_auth(registry_auth)
     if openapi_spec is not None:
@@ -639,6 +655,7 @@ def inspect_in_sandbox(
         memory_mb=INSPECT_SANDBOX_MEMORY_MB,
         disk_gb=INSPECT_SANDBOX_DISK_GB,
         secret_values=secret_values,
+        extra_cli_args=extra_cli_args,
     )
     _verify_inspected_identity(image_ref, result)
     return result

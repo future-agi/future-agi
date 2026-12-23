@@ -14,6 +14,90 @@ from simulate.models.harness_image_world import (
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 _MAX_SUPPLIED_ARTIFACT_BYTES = 5 * 1024 * 1024  # 5 MiB
 
+CONTAINER_IMAGE_PURPOSES: tuple[str, ...] = ("world", "agent")
+DEFAULT_CONTAINER_IMAGE_PURPOSE: str = "world"
+
+CONTAINER_IMAGE_INPUT_MODALITIES: tuple[str, ...] = (
+    "auto",
+    "text",
+    "ocr_document",
+    "speech_asr",
+    "multimodal_vqa",
+    "procedural_sim",
+)
+
+AGENT_CONTRACT_PROTOCOLS: tuple[str, ...] = (
+    "http_multipart",
+    "http_json",
+    "http_alk_invoke",
+    "cli_subprocess",
+    "subprocess",
+)
+
+
+class HarnessImageAgentContractSerializer(serializers.Serializer):
+    """Detected or selected invocation contract for an agent container image."""
+
+    protocol = serializers.ChoiceField(choices=AGENT_CONTRACT_PROTOCOLS)
+    method = serializers.CharField(
+        max_length=16,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="POST",
+    )
+    path = serializers.CharField(
+        max_length=512,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+    )
+    port = serializers.IntegerField(
+        min_value=1,
+        max_value=65535,
+        required=False,
+        allow_null=True,
+        default=None,
+    )
+    field_name = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+    )
+    content_type = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+    )
+    detected_input_modality = serializers.CharField(
+        max_length=64,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+    )
+    command = serializers.ListField(
+        child=serializers.CharField(max_length=512),
+        required=False,
+        default=list,
+    )
+    confidence = serializers.FloatField(
+        min_value=0.0,
+        max_value=1.0,
+        required=False,
+        default=0.0,
+    )
+    evidence = serializers.ListField(
+        child=serializers.CharField(max_length=512),
+        required=False,
+        default=list,
+    )
+
 
 class HarnessImageWorldRegistryAuthSerializer(serializers.Serializer):
     """Ephemeral read-only private registry credentials (never persisted or returned)."""
@@ -61,11 +145,12 @@ class HarnessImageWorldInspectRequestSerializer(serializers.Serializer):
     )
     runtime = serializers.CharField(
         max_length=64,
+        required=False,
         trim_whitespace=True,
         allow_blank=True,
         help_text=(
             "Container world runtime (auto, postgres_rest, postgres_mcp, "
-            "mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp)."
+            "mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp). Optional when purpose='agent'."
         ),
     )
     name = serializers.RegexField(
@@ -75,6 +160,24 @@ class HarnessImageWorldInspectRequestSerializer(serializers.Serializer):
         allow_blank=False,
         allow_null=True,
         help_text="Optional release slug matching ^[a-z][a-z0-9_]*$.",
+    )
+    purpose = serializers.ChoiceField(
+        choices=CONTAINER_IMAGE_PURPOSES,
+        required=False,
+        default=DEFAULT_CONTAINER_IMAGE_PURPOSE,
+        help_text=(
+            "Container image purpose: 'world' (default, simulate the world this image serves) "
+            "or 'agent' (test the agent in this image)."
+        ),
+    )
+    input_modality = serializers.ChoiceField(
+        choices=CONTAINER_IMAGE_INPUT_MODALITIES,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Optional agent input modality hint/override when purpose is 'agent' "
+            "(auto, text, ocr_document, speech_asr, multimodal_vqa, procedural_sim)."
+        ),
     )
     registry_auth = HarnessImageWorldRegistryAuthSerializer(
         required=False,
@@ -128,6 +231,17 @@ class HarnessImageWorldInspectRequestSerializer(serializers.Serializer):
     def validate_schema_sql(self, value):
         return self._check_supplied_size(value, "schema_sql")
 
+    def validate(self, attrs):
+        purpose = attrs.get("purpose", DEFAULT_CONTAINER_IMAGE_PURPOSE)
+        if "runtime" not in attrs:
+            if purpose == "agent":
+                attrs["runtime"] = "auto"
+            else:
+                raise serializers.ValidationError(
+                    {"runtime": ["This field is required."]}
+                )
+        return attrs
+
 
 class HarnessImageWorldReviewRequestSerializer(serializers.Serializer):
     section = serializers.ChoiceField(choices=REVIEW_SECTIONS)
@@ -159,6 +273,28 @@ class HarnessImageWorldBuildRequestSerializer(serializers.Serializer):
         allow_null=True,
         help_text="Optional release slug matching ^[a-z][a-z0-9_]*$.",
     )
+    purpose = serializers.ChoiceField(
+        choices=CONTAINER_IMAGE_PURPOSES,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Optional build purpose ('world' or 'agent'). Defaults to the inspected image's purpose."
+        ),
+    )
+    agent_contract = HarnessImageAgentContractSerializer(
+        required=False,
+        allow_null=True,
+        help_text="Selected invocation contract candidate when purpose is 'agent'.",
+    )
+    input_modality = serializers.ChoiceField(
+        choices=CONTAINER_IMAGE_INPUT_MODALITIES,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Optional agent input modality ('auto', 'text', 'ocr_document', "
+            "'speech_asr', 'multimodal_vqa', 'procedural_sim')."
+        ),
+    )
 
 
 class HarnessImageWorldResponseSerializer(serializers.Serializer):
@@ -166,6 +302,10 @@ class HarnessImageWorldResponseSerializer(serializers.Serializer):
     name = serializers.CharField()
     image_ref = serializers.CharField()
     runtime = serializers.CharField()
+    purpose = serializers.SerializerMethodField()
+    agent_contract_candidates = serializers.SerializerMethodField()
+    agent_contract = serializers.SerializerMethodField()
+    input_modality = serializers.SerializerMethodField()
     probe_source = serializers.CharField(allow_blank=True)
     resolved_image_digest = serializers.CharField(allow_blank=True)
     status = serializers.SerializerMethodField()
@@ -196,6 +336,30 @@ class HarnessImageWorldResponseSerializer(serializers.Serializer):
         from simulate.services.harness_image_worlds import normalize_artifact_sources
 
         return normalize_artifact_sources(getattr(obj, "artifact_sources", None))
+
+    def get_purpose(self, obj) -> str:
+        from simulate.services.harness_image_worlds import extract_inspection_purpose
+
+        return extract_inspection_purpose(obj)
+
+    def get_agent_contract_candidates(self, obj) -> list[dict]:
+        from simulate.services.harness_image_worlds import (
+            extract_agent_contract_candidates,
+        )
+
+        return extract_agent_contract_candidates(obj)
+
+    def get_agent_contract(self, obj) -> dict | None:
+        from simulate.services.harness_image_worlds import (
+            extract_selected_agent_contract,
+        )
+
+        return extract_selected_agent_contract(obj)
+
+    def get_input_modality(self, obj) -> str | None:
+        from simulate.services.harness_image_worlds import extract_input_modality
+
+        return extract_input_modality(obj)
 
 
 class HarnessImageWorldListResponseSerializer(serializers.Serializer):

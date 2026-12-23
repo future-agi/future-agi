@@ -50,6 +50,10 @@ import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
+  continueHarnessDesign,
+  uploadHarnessDesignDocument,
+} from "src/api/harness/releases";
+import {
   getRunByIdempotencyKey,
   runHarnessEnvironment,
 } from "src/api/simulate-environments/harnessEnvironments";
@@ -156,6 +160,7 @@ import {
   REPLACES_PARAM,
 } from "../buildDrawer/buildDraft";
 import { hostedWayFor } from "../hostedPlatforms";
+import { SPECIALIZED_DESIGN_MODALITIES } from "../agentTypes";
 import ReplacedEnvPrompt from "./ReplacedEnvPrompt";
 import {
   HELD_FOR_CHECK_STAGE,
@@ -183,6 +188,9 @@ const EXECUTION_PATTERN = {
   path: `${paths.dashboard.simulate.environments.root}/:envId/runs/:testId/:executionId`,
   end: false,
 };
+const SYNTHETIC_DESIGN_MODALITIES = new Set(
+  SPECIALIZED_DESIGN_MODALITIES.map((item) => item.value),
+);
 const IMPROVEMENT_PATTERN = {
   path: `${paths.dashboard.simulate.environments.root}/:envId/improvements/:fixId`,
   end: false,
@@ -1676,6 +1684,9 @@ export default function EnvironmentWorkspace() {
   const selectionActive = (selection.count ?? selection.ids.length) > 0;
 
   const envLive = env.buildStatus === BUILD_STATUS.READY;
+  const syntheticDesign = Boolean(
+    design && SYNTHETIC_DESIGN_MODALITIES.has(design.modality),
+  );
   const attachable =
     backed &&
     jobQuery.data &&
@@ -1685,7 +1696,61 @@ export default function EnvironmentWorkspace() {
     envLive &&
     canEdit &&
     !locked;
+  const syntheticDesignAttachable =
+    backed &&
+    Boolean(jobQuery.data) &&
+    syntheticDesign &&
+    !metadata.adaptation &&
+    !benchmarkLocked &&
+    (envLive || designBuilds) &&
+    canEdit &&
+    !locked;
   const WorkspaceConsole = attachable ? SourceBuilderConsole : BuilderConsole;
+  const handleSyntheticDesignSend = async (text, files = []) => {
+    if (!files?.length) return chat.send(text);
+    try {
+      const uploaded = await Promise.all(
+        files.map((file) => uploadHarnessDesignDocument(file)),
+      );
+      const documentIds = uploaded.map((doc) => doc?.id).filter(Boolean);
+      const names = files.map((file) => file.name).join(", ");
+      let continued = null;
+      if (documentIds.length) {
+        try {
+          continued = await continueHarnessDesign(envId, {
+            idempotency_key: harnessIdempotencyKey(),
+            document_ids: documentIds,
+          });
+        } catch (continueErr) {
+          const status =
+            continueErr?.statusCode ?? continueErr?.response?.status;
+          const code =
+            continueErr?.code ||
+            continueErr?.error ||
+            continueErr?.response?.data?.code;
+          if (status !== 409 && code !== "design_not_continuable") {
+            throw continueErr;
+          }
+        }
+      }
+      if (continued?.job?.job_id && continued.job.job_id !== envId) {
+        queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+        navigate(
+          paths.dashboard.simulate.environments.detail(continued.job.job_id),
+        );
+        return undefined;
+      }
+      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      const message = [text, names ? `Attached samples: ${names}` : ""]
+        .filter(Boolean)
+        .join("\n");
+      if (message) return chat.send(message);
+      return undefined;
+    } catch (uploadErr) {
+      enqueueSnackbar(errorMessage(uploadErr), { variant: "error" });
+      return undefined;
+    }
+  };
 
   // The tab count, the "no evals" gap and the Runs summary read the
   // applied eval set. For a backed env that set is the detail's
@@ -2104,9 +2169,14 @@ export default function EnvironmentWorkspace() {
               <WorkspaceConsole
                 key={envId}
                 {...(attachable ? { envId } : {})}
+                {...(syntheticDesignAttachable ? { canAttach: true } : {})}
                 turns={fixChat.turns}
                 running={chat.running}
-                onSend={chat.send}
+                onSend={
+                  syntheticDesignAttachable
+                    ? handleSyntheticDesignSend
+                    : chat.send
+                }
                 onStop={chat.stop}
                 canStop={chat.canStop}
                 working={chat.working}
