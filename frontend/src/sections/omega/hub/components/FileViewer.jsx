@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import React, {
   useCallback,
   useEffect,
@@ -7,11 +8,20 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+
+// Whether a file is shown as a picture rather than as text.
+export const isPicture = (path) => IMAGE.test(path || "");
+
+// How many lines the pane draws at once. A longer file says how many of its
+// lines are shown and adds as many again on each press, so it opens fast and
+// its end is never left out in silence.
+export const LINES_AT_ONCE = 5000;
 
 const CODE_SX = {
   m: 0,
@@ -146,21 +156,8 @@ export default function FileViewer({
       </Typography>
     );
   }
-  if (IMAGE.test(path)) {
-    return imageUrl ? (
-      <Box sx={{ p: 2 }}>
-        <Box
-          component="img"
-          src={imageUrl}
-          alt={path}
-          sx={{ maxWidth: "100%" }}
-        />
-      </Box>
-    ) : (
-      <Typography typography="s2" color="text.secondary" sx={{ p: 2 }}>
-        An image file. It is not shown here.
-      </Typography>
-    );
+  if (isPicture(path) && imageUrl) {
+    return <Picture key={imageUrl} path={path} url={imageUrl} />;
   }
   if (isLoading) return <Skeleton variant="rounded" height={240} />;
   if (error) {
@@ -170,24 +167,68 @@ export default function FileViewer({
       </Typography>
     );
   }
-  return <CodePane path={path} text={text} marks={marks} />;
+  if (isPicture(path)) {
+    return (
+      <Typography typography="s2" color="text.secondary" sx={{ p: 2 }}>
+        An image file. It is not shown here.
+      </Typography>
+    );
+  }
+  return <CodePane key={path} path={path} text={text} marks={marks} />;
 }
+
+// A picture, or a sentence when its bytes do not open as one.
+function Picture({ path, url }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) {
+    return (
+      <Typography typography="s2" color="error.main" sx={{ p: 2 }}>
+        This file is named like a picture but does not open as one.
+      </Typography>
+    );
+  }
+  return (
+    <Box sx={{ p: 2 }}>
+      <Box
+        component="img"
+        src={url}
+        alt={path}
+        onError={() => setBroken(true)}
+        sx={{ maxWidth: "100%" }}
+      />
+    </Box>
+  );
+}
+
+Picture.propTypes = {
+  path: PropTypes.string.isRequired,
+  url: PropTypes.string.isRequired,
+};
+
+const count = (value) => value.toLocaleString("en-GB");
+
+// The last line that has a mark: the pane always draws as far as this, so
+// each finding shows with its line.
+const lastMarked = (marks) =>
+  marks.reduce((last, mark) => Math.max(last, Number(mark.line) || 0), 0);
 
 // The file's lines in their pane, with the fade at its right edge while a
 // line is cut there. The edges are measured after each render that can
 // change the lines, on each scroll, and whenever the pane's box changes
 // size. While the pane scrolls, sideways or down, it is a named region that
-// takes keyboard focus, so it can be scrolled without a pointer.
+// takes keyboard focus, so it can be scrolled without a pointer. A file longer
+// than LINES_AT_ONCE says above the pane how many of its lines are drawn.
 function CodePane({ path, text, marks }) {
   const pane = useRef(null);
   const [edge, setEdge] = useState(FITS);
+  const [drawn, setDrawn] = useState(LINES_AT_ONCE);
   const measure = useCallback(() => {
     const node = pane.current;
     if (!node) return;
     const next = edgeOf(node);
     setEdge((now) => (sameEdge(now, next) ? now : next));
   }, []);
-  useLayoutEffect(() => measure(), [measure, text, marks]);
+  useLayoutEffect(() => measure(), [measure, text, marks, drawn]);
   useEffect(() => {
     const node = pane.current;
     if (!node || typeof ResizeObserver !== "function") return undefined;
@@ -204,8 +245,15 @@ function CodePane({ path, text, marks }) {
   const lines = String(text ?? "")
     .replace(/\n$/, "")
     .split("\n");
+  const shown = Math.min(lines.length, Math.max(drawn, lastMarked(marks)));
+  const rest = lines.length - shown;
   const reachable = edge.wide || edge.tall;
-  return (
+  const showMore = () => {
+    setDrawn(shown + LINES_AT_ONCE);
+    // The last press takes its button away; the lines keep the focus.
+    if (rest <= LINES_AT_ONCE) pane.current?.focus({ preventScroll: true });
+  };
+  const viewer = (
     <Box data-testid="hub-file-viewer" data-path={path} sx={FRAME_SX}>
       <Box
         ref={pane}
@@ -221,7 +269,7 @@ function CodePane({ path, text, marks }) {
           <MarkRow key={`0-${i}`} mark={mark} />
         ))}
         <Box component="pre" sx={CODE_SX}>
-          {lines.map((line, index) => {
+          {lines.slice(0, shown).map((line, index) => {
             const number = index + 1;
             const lineMarks = byLine[number] || [];
             const marked = lineMarks.length > 0;
@@ -256,6 +304,30 @@ function CodePane({ path, text, marks }) {
           sx={{ ...FADE_SX, right: edge.right, bottom: edge.bottom }}
         />
       )}
+    </Box>
+  );
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+      {rest > 0 && (
+        <Box
+          data-testid="hub-file-more-lines"
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            columnGap: 1.5,
+            rowGap: 0.5,
+          }}
+        >
+          <Typography typography="s2" color="text.primary" role="status">
+            {`Showing the first ${count(shown)} of ${count(lines.length)} lines.`}
+          </Typography>
+          <Button size="small" variant="outlined" onClick={showMore}>
+            {`Show ${count(Math.min(rest, LINES_AT_ONCE))} more`}
+          </Button>
+        </Box>
+      )}
+      {viewer}
     </Box>
   );
 }

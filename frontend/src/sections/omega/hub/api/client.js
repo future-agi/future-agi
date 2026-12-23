@@ -27,7 +27,8 @@ export class HubApiError extends Error {
 export function toHubError(raw) {
   if (raw instanceof HubApiError) return raw;
   const status = raw?.statusCode ?? raw?.response?.status ?? null;
-  const envelope = raw?.error && typeof raw.error === "object" ? raw.error : null;
+  const envelope =
+    raw?.error && typeof raw.error === "object" ? raw.error : null;
   const body = raw && typeof raw === "object" ? { ...raw } : null;
   if (body) delete body.statusCode;
   return new HubApiError({
@@ -69,6 +70,11 @@ export const hubGetText = (url) =>
       transformResponse: [(data) => data],
     }),
   );
+
+// A file's own bytes with their type (a Blob), for a picture that needs the
+// signed-in session to load.
+export const hubGetBlob = (url) =>
+  run(() => axios.get(url, { responseType: "blob" }));
 
 export const hubPost = (url, data) => run(() => axios.post(url, data ?? {}));
 export const hubPatch = (url, data) => run(() => axios.patch(url, data ?? {}));
