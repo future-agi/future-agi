@@ -209,6 +209,7 @@ def test_load_gateway_mcp_tools_handles_gateway_error_without_leaking_message(ca
     assert "sensitive-fixture-value" not in caplog.text
 
 
+@pytest.mark.django_db
 @pytest.mark.asyncio
 async def test_gateway_wrapper_executes_sync_and_async_and_enforces_live_org_scope(
     caplog,
