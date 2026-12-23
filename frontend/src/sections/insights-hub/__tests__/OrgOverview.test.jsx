@@ -601,6 +601,36 @@ describe("All projects", () => {
     });
   });
 
+  it("gives a mover's name the line in a narrow list, its numbers under it", () => {
+    setup();
+    const mover = screen.getByRole("button", {
+      name: "Open “Refund status” in support-agent",
+    });
+    const list = screen.getByRole("region", { name: "Biggest movers" });
+    // jsdom lays nothing out, so this reads the rules the list is given.
+    const css = Array.from(document.querySelectorAll("style[data-emotion]"))
+      .map((style) => style.textContent)
+      .join("\n");
+    const own = (el) =>
+      [...el.classList]
+        .filter((name) => name.startsWith("css-"))
+        .map((name) => name.replace(/[^\w-]/g, "\\$&"))
+        .join("|");
+    const base = (el) =>
+      css.match(new RegExp(`(^|[}\\s])\\.(${own(el)})\\{[^}]*\\}`))?.[0];
+    expect(base(list)).toMatch(/container-type:inline-size/);
+    expect(base(mover)).toMatch(
+      /grid-template-columns:28px minmax\(0, ?1fr\) auto/,
+    );
+    expect(base(within(mover).getByText("71% → 64%"))).toMatch(/grid-row:2/);
+    // The six columns come once the list has room for them.
+    expect(css).toMatch(
+      new RegExp(
+        `@container \\(min-width: ?760px\\)\\{\\.(${own(mover)})\\{([^}]*;)?grid-template-columns:28px minmax\\(160px, ?1\\.4fr\\) 130px`,
+      ),
+    );
+  });
+
   it("opens a topic live even without the page's window", () => {
     setup(null);
     fireEvent.click(
