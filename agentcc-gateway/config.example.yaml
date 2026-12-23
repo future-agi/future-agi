@@ -739,8 +739,7 @@ routing:
 # not speak that API; its native pass-through path bypasses the cache.
 # Streams (both tiers), embeddings and the Responses API are never cached.
 # Native pass-through /v1/messages and generateContent requests report
-# x-agentcc-cache: skip. A /v1/completions cache hit through an
-# OpenAI-compatible provider is answered 500 (README, Response cache).
+# x-agentcc-cache: skip.
 # Pre-stage guardrails run before it. A cache hit is not charged and has no
 # x-agentcc-cost header (not 0). Organizations opt in with their own
 # cache.enabled, on every deployment: off, or a request with no org config
