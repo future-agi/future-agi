@@ -283,6 +283,7 @@ function DetailBody({ id, tab }) {
     >
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
+          sx={{ boxShadow: "none" }}
           value={activeTab}
           onChange={(_, value) => navigate(sandboxPath(sandbox.id, value))}
           variant="scrollable"
