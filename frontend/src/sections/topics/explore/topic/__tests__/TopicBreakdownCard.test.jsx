@@ -106,7 +106,7 @@ describe("Which groups", () => {
     mount();
     const card = screen.getByRole("group", { name: "Prompt version" });
     expect(within(card).getByTestId("group-answer")).toHaveTextContent(
-      "v2.4 61% vs 88%",
+      "v2.4: 61% vs 88%",
     );
     const worse = within(card).getByText("61%").closest("[data-bar]");
     expect(worse).toHaveAttribute("data-bar", "worse");

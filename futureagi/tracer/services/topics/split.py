@@ -705,11 +705,32 @@ def _quartiles(numbers: list[float]) -> list[float]:
     return [float(c) for c in cuts]
 
 
-def _segments(cuts: list[float]) -> list[dict]:
+def range_label(lo, hi, shown: Callable[[float], str], whole: bool = False) -> str:
+    """A range's name, from ``lo`` up to but not with ``hi`` (None: open):
+    "< 2.5", "2.5–4", "≥ 4". Whole numbers are named by the ones it holds, so
+    two ranges never name the same one: "< 2", "2–4", "≥ 5", and "3" alone."""
+    if whole:
+        lo = None if lo is None else math.ceil(lo)
+        hi = None if hi is None else math.ceil(hi)
+        if lo is not None and hi is not None and hi > lo:
+            return shown(lo) if hi == lo + 1 else f"{shown(lo)}–{shown(hi - 1)}"
+    if lo is None:
+        return f"< {shown(hi)}"
+    if hi is None:
+        return f"≥ {shown(lo)}"
+    return f"{shown(lo)}–{shown(hi)}"
+
+
+def all_whole(numbers) -> bool:
+    return all(float(number).is_integer() for number in numbers)
+
+
+def _segments(cuts: list[float], whole: bool = False) -> list[dict]:
     """Quartile ranges. A lower quartile at the minimum is a point mass: one
     group for exactly the minimum ("None" for zero), and zero-width quartiles
     merge into the next range, so no group reads "< 0" or "0–0". Ids name
-    the quartile a range ends at (q1…q4; q0 is the minimum)."""
+    the quartile a range ends at (q1…q4; q0 is the minimum). ``whole``: every
+    number is one (``range_label``)."""
     segments = []
     k0 = 0
     while k0 < 4 and cuts[k0 + 1] <= cuts[0]:
@@ -742,20 +763,18 @@ def _segments(cuts: list[float]) -> list[dict]:
         if i == 0 and segments:
             # Just above the minimum, which the point-mass group holds.
             step = 1.0 if float(lo).is_integer() and float(hi).is_integer() else 0.01
-            shown = lo + step if lo + step < hi else (lo + hi) / 2
-            if last:
-                segment.update(label=f"≥ {_fmt_num(shown)}", lo=lo, hi=None)
-            else:
-                segment.update(label=f"{_fmt_num(shown)}–{_fmt_num(hi)}", lo=lo, hi=hi)
-        elif i == 0:
-            if last:
-                segment.update(label="All", lo=None, hi=None)
-            else:
-                segment.update(label=f"< {_fmt_num(hi)}", lo=None, hi=hi)
-        elif last:
-            segment.update(label=f"≥ {_fmt_num(lo)}", lo=lo, hi=None)
+            above = lo + 1 if whole else lo + step
+            above = above if above < hi or (whole and last) else (lo + hi) / 2
+            end = None if last else hi
+            label = range_label(above, end, _fmt_num, whole)
+            segment.update(label=label, lo=lo, hi=end)
+        elif i == 0 and last:
+            segment.update(label="All", lo=None, hi=None)
         else:
-            segment.update(label=f"{_fmt_num(lo)}–{_fmt_num(hi)}", lo=lo, hi=hi)
+            # The first range is open below, the last one above.
+            start, end = None if i == 0 else lo, None if last else hi
+            label = range_label(start, end, _fmt_num, whole)
+            segment.update(label=label, lo=start, hi=end)
         segments.append(segment)
     return segments
 
@@ -801,7 +820,7 @@ def _value_groups(units: list[dict]) -> dict:
         for u in units:
             if u["raw"] is not None:
                 numbers.extend([float(u["raw"])] * _weight(u))
-        segments = _segments(_quartiles(numbers))
+        segments = _segments(_quartiles(numbers), all_whole(numbers))
         for u in units:
             u["g"] = (
                 UNSET if u["raw"] is None else _segment_of(segments, float(u["raw"]))

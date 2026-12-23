@@ -2607,6 +2607,7 @@ def _fmt_cut(value: float) -> str:
 def _number_groups(ctx, expr):
     """Quartile buckets: ``(groups, scope_total, topic_total)`` with each
     group ``(v, label, n, all, is_other, is_unset, cut)``."""
+    from tracer.services.topics.split import all_whole, range_label
 
     def numbers(qs):
         raw = (
@@ -2637,18 +2638,14 @@ def _number_groups(ctx, expr):
     for x in topic_numbers:
         topic_hist[bisect.bisect_right(cuts, x)] += 1
     groups: list[tuple[str, str, int, int, bool, bool, dict[str, Any] | None]] = []
+    whole = all_whole(scope_numbers)
     for index in range(bucket_count):
         lo = cuts[index - 1] if index > 0 else None
         hi = cuts[index] if index < len(cuts) else None
         if lo is None and hi is None:
             label = "All values"
-        elif lo is None:
-            assert hi is not None
-            label = f"< {_fmt_cut(hi)}"
-        elif hi is None:
-            label = f"≥ {_fmt_cut(lo)}"
         else:
-            label = f"{_fmt_cut(lo)}–{_fmt_cut(hi)}"
+            label = range_label(lo, hi, _fmt_cut, whole)
         if scope_hist[index]:
             groups.append(
                 (

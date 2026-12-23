@@ -168,8 +168,9 @@ BarRow.propTypes = {
   onOpen: PropTypes.func,
 };
 
-// The card's answer, top right: "v2.4 61% vs 88%", the worse part in red,
-// else "No clear gap".
+// The card's answer, top right: "v2.4: 61% vs 88%", the worse part in red,
+// else "No clear gap". The colon keeps a value that is a number apart from
+// its rate ("1: 56%", not "1 56%").
 function Answer({ group, unit, units }) {
   const incidence = group.kind === "incidence";
   const worst = group.worst;
@@ -193,7 +194,7 @@ function Answer({ group, unit, units }) {
           sx={{ whiteSpace: "nowrap" }}
         >
           <Box component="span" sx={{ color: "error.main", fontWeight: 600 }}>
-            {worst.label} {value}
+            {`${worst.label}: ${value}`}
           </Box>
           {rest ? ` vs ${rest}` : ""}
         </Typography>

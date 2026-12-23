@@ -412,6 +412,42 @@ def test_numbers_without_a_point_mass_start_below_the_first_quartile(
     assert result["values"][0]["cut"]["lo"] is None
 
 
+def test_whole_number_ranges_never_name_the_same_number_twice(
+    observe_project, monkeypatch
+):
+    # Turn number: 1 for most sessions, then 2 to 9. The range that ends
+    # before 5 reads "2–4" beside "≥ 5", not "2–5".
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    for turns, n in ((1, 70), (2, 8), (3, 8), (4, 3), (5, 15), (9, 16)):
+        bridge.add(REFUND, n, n, {"turns": turns})
+
+    result = bridge_split(observe_project, run, "turns")
+
+    assert [(v["label"], v["sessions"]) for v in result["values"]] == [
+        ("1", 70),
+        ("2–4", 19),
+        ("≥ 5", 31),
+    ]
+
+
+@pytest.mark.parametrize(
+    "lo, hi, whole, label",
+    [
+        (2, 5, True, "2–4"),
+        (2, 3, True, "2"),
+        (None, 2.75, True, "< 3"),
+        (2.75, 4.5, True, "3–4"),
+        (6.25, None, True, "≥ 7"),
+        (2, 5, False, "2–5"),
+        (None, 0.5, False, "< 0.5"),
+        (0.5, None, False, "≥ 0.5"),
+    ],
+)
+def test_a_range_is_named_by_what_it_holds(lo, hi, whole, label):
+    assert split_service.range_label(lo, hi, split_service._fmt_num, whole) == label
+
+
 def test_quartile_labels_shorten_big_numbers():
     assert split_service._fmt_num(1_250_000) == "1.2M"
     assert split_service._fmt_num(12_340) == "12.3k"

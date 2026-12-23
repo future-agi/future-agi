@@ -187,12 +187,17 @@ def test_few_text_values_need_no_other():
 def test_numbers_split_at_quartiles_with_labels_and_cuts():
     values = {f"u{i}": float(i) for i in range(1, 9)}
     buckets, unit_to = grid_service.buckets_for(values)
-    assert [b["label"] for b in buckets] == ["< 2.75", "2.75–4.5", "4.5–6.25", "≥ 6.25"]
+    # Whole numbers are named by the ones a range holds.
+    assert [b["label"] for b in buckets] == ["< 3", "3–4", "5–6", "≥ 7"]
     assert [b["sessions"] for b in buckets] == [2, 2, 2, 2]
     assert buckets[0]["cut"] == {"lo": None, "hi": 2.75}
     assert buckets[1]["cut"] == {"lo": 2.75, "hi": 4.5}
     assert buckets[-1]["cut"] == {"lo": 6.25, "hi": None}
     assert unit_to["u1"] == buckets[0]["v"] and unit_to["u8"] == buckets[-1]["v"]
+
+    halves, _ = grid_service.buckets_for({f"u{i}": i / 2 for i in range(1, 9)})
+    labels = [b["label"] for b in halves]
+    assert labels == ["< 1.38", "1.38–2.25", "2.25–3.12", "≥ 3.12"]
 
 
 def test_duplicate_quartile_cuts_collapse():

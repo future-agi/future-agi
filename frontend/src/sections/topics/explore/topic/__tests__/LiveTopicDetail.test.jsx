@@ -2356,7 +2356,7 @@ describe("live topic breakdown", () => {
       ),
     ).toBeVisible();
     expect(within(card).getByTestId("group-answer")).toHaveTextContent(
-      "v2.4 12% vs 4%",
+      "v2.4: 12% vs 4%",
     );
     const group = within(card).getByRole("group", { name: "Prompt version" });
     expect(within(group).getByText("v2.4")).toBeVisible();

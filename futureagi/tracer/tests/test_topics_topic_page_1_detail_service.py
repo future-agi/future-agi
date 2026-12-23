@@ -986,6 +986,10 @@ def test_numbers_split_into_quartile_buckets(observe_project, config):
     assert buckets[-1]["cut"]["hi"] is None
     assert buckets[-1]["label"].startswith("≥ ")
     assert sum(b["all"] for b in buckets) == 100
+    # Whole seconds: each range starts after the one before it ends.
+    ends = [b["label"].split("–") for b in buckets[1:-1]]
+    assert all(int(b[0]) == int(a[1]) + 1 for a, b in zip(ends, ends[1:], strict=False))
+    assert buckets[-1]["label"] == f"≥ {int(ends[-1][1]) + 1}"
 
 
 def test_many_values_draw_the_topics_own_top_ones(observe_project, config):
