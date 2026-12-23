@@ -45,9 +45,6 @@ class AuditAction:
     GATEWAY_KEY_SECRET_ROTATED = "gateway_api_key.secret_rotated"
     GATEWAY_KEY_SECRET_GRACE_ENDED = "gateway_api_key.secret_grace_ended"
     GATEWAY_KEY_SECRET_GRACE_EXPIRED = "gateway_api_key.secret_grace_expired"
-    # Try a tool (agentcc/services/mcp_admin.py). Not in CHOICES: `action` has
-    # no DB constraint, so no migration is needed.
-    MCP_TOOL_RUN_STARTED = "mcp_tool.run_started"
     USER_PRIVILEGED_CREATED = "user.privileged_created"
     USER_PASSWORD_RESET = "user.password_reset"
     TRACES_DELETED = "traces.deleted"
@@ -57,6 +54,9 @@ class AuditAction:
     EXPORT_REQUESTED = "export.requested"
     OBSERVE_COMMENT_CREATED = "observe_comment.created"
     OTLP_FORWARDING_CHANGED = "otlp_forwarding.changed"
+    # Try a tool (agentcc/services/mcp_admin.py). Not in CHOICES: `action` has
+    # no DB constraint, so no migration is needed.
+    MCP_TOOL_RUN_STARTED = "mcp_tool.run_started"
     DATASET_VERSION_SAVED = "dataset.version_saved"
     DATASET_LABEL_MOVED = "dataset.label_moved"
     # Read by the dataset audit history (model_hub/services/dataset_audit.py).
