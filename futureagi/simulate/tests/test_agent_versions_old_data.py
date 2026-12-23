@@ -351,8 +351,9 @@ class TestBuildCheckForAVersionMadeBeforeChecks:
         ids=["livekit-bridge", "others-phone", "vapi", "retell", "bland"],
     )
     def test_the_advice_matches_what_the_agent_can_do(
-        self, auth_client, organization, workspace, fields, advice
+        self, auth_client, organization, workspace, settings, fields, advice
     ):
+        settings.HARNESS_RECORD_VERSION_AT_BUILD = False
         definition = _definition(organization, workspace, **fields)
         version = definition.create_version(
             description="p", commit_message="before versions", status="active"

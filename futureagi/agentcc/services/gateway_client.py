@@ -195,6 +195,7 @@ class GatewayClient:
         owner="",
         models=None,
         providers=None,
+        allowed_ips=None,
         metadata=None,
         metadata_enforcement="off",
         expires_at=None,
@@ -207,6 +208,7 @@ class GatewayClient:
             owner=owner or None,
             models=models or None,
             providers=providers or None,
+            allowed_ips=allowed_ips or None,
             metadata=_stringify_metadata(metadata) if metadata else None,
             metadata_enforcement=metadata_enforcement,
             expires_at=_expires_at_for_gateway(expires_at),
@@ -257,6 +259,7 @@ class GatewayClient:
             "owner",
             "models",
             "providers",
+            "allowed_ips",
             "metadata",
             "metadata_enforcement",
         ):

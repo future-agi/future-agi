@@ -510,6 +510,47 @@ export const AccountsConfigListResponse = zod.object({
   }),
 });
 
+/**
+ * GET /accounts/credentials-since-invite/
+ */
+
+export const AccountsCredentialsSinceInviteListResponse = zod.object({
+  since: zod.iso.datetime({ offset: true }),
+  mailbox_confirmed: zod.boolean(),
+  items: zod.array(
+    zod.object({
+      id: zod.guid(),
+      kind: zod.enum(["api_key", "mcp_grant"]),
+      name: zod.string().min(1),
+      label: zod.string().min(1),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+/**
+ * POST /accounts/credentials-since-invite/revoke-all/
+ */
+export const AccountsCredentialsSinceInviteRevokeAllCreateBody = zod.object({});
+
+export const AccountsCredentialsSinceInviteRevokeAllCreateResponse = zod.object(
+  {
+    revoked: zod.number(),
+  },
+);
+
+/**
+ * POST /accounts/credentials-since-invite/revoke/
+ */
+export const AccountsCredentialsSinceInviteRevokeCreateBody = zod.object({
+  kind: zod.enum(["api_key", "mcp_grant"]),
+  id: zod.guid(),
+});
+
+export const AccountsCredentialsSinceInviteRevokeCreateResponse = zod.object({
+  revoked: zod.number(),
+});
+
 export const AccountsDeleteUsersDeleteBody = zod.object({
   user_ids: zod.array(zod.guid()),
 });
@@ -6444,6 +6485,7 @@ export const AgentccApiKeysListResponse = zod.object({
       status: zod.enum(["active", "revoked", "expired"]),
       allowed_models: zod.array(zod.string().min(1)),
       allowed_providers: zod.array(zod.string().min(1)),
+      allowed_ips: zod.array(zod.string().min(1)),
       metadata: zod.looseObject({}),
       metadata_enforcement: zod.enum(["off", "log_only", "reject"]),
       last_used_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
@@ -6530,6 +6572,7 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       key_prefix: zod.string(),
       models: zod.array(zod.string().min(1)),
       providers: zod.array(zod.string().min(1)),
+      allowed_ips: zod.array(zod.string().min(1)).optional(),
       metadata: zod.record(zod.string(), zod.string()),
       metadata_enforcement: zod
         .enum(["off", "log_only", "reject"])
@@ -6603,6 +6646,7 @@ export const AgentccApiKeysReadResponse = zod.object({
     status: zod.enum(["active", "revoked", "expired"]).optional(),
     allowed_models: zod.looseObject({}).optional(),
     allowed_providers: zod.looseObject({}).optional(),
+    allowed_ips: zod.array(zod.string().min(1)).optional(),
     metadata: zod.looseObject({}).optional(),
     metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
     last_used_at: zod.iso.datetime({ offset: true }).optional(),
@@ -6656,6 +6700,7 @@ export const AgentccApiKeysUpdateResponse = zod.object({
   status: zod.enum(["active", "revoked", "expired"]).optional(),
   allowed_models: zod.looseObject({}).optional(),
   allowed_providers: zod.looseObject({}).optional(),
+  allowed_ips: zod.array(zod.string().min(1)).optional(),
   metadata: zod.looseObject({}).optional(),
   metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.iso.datetime({ offset: true }).optional(),
@@ -6709,6 +6754,7 @@ export const AgentccApiKeysPartialUpdateResponse = zod.object({
   status: zod.enum(["active", "revoked", "expired"]).optional(),
   allowed_models: zod.looseObject({}).optional(),
   allowed_providers: zod.looseObject({}).optional(),
+  allowed_ips: zod.array(zod.string().min(1)).optional(),
   metadata: zod.looseObject({}).optional(),
   metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.iso.datetime({ offset: true }).optional(),
@@ -6759,6 +6805,7 @@ export const AgentccApiKeysEndGracePeriodResponse = zod.object({
     status: zod.enum(["active", "revoked", "expired"]).optional(),
     allowed_models: zod.looseObject({}).optional(),
     allowed_providers: zod.looseObject({}).optional(),
+    allowed_ips: zod.array(zod.string().min(1)).optional(),
     metadata: zod.looseObject({}).optional(),
     metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
     last_used_at: zod.iso.datetime({ offset: true }).optional(),
@@ -6837,6 +6884,7 @@ export const AgentccApiKeysRotateSecretResponse = zod.object({
     status: zod.enum(["active", "revoked", "expired"]).optional(),
     allowed_models: zod.looseObject({}).optional(),
     allowed_providers: zod.looseObject({}).optional(),
+    allowed_ips: zod.array(zod.string().min(1)).optional(),
     metadata: zod.looseObject({}).optional(),
     metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
     last_used_at: zod.iso.datetime({ offset: true }).optional(),
@@ -202654,6 +202702,15 @@ export const TracerTraceListTracesResponse = zod.object({
       query_exact: zod.boolean().optional(),
       ordering_exact: zod.boolean().optional(),
     }),
+    aggregates: zod
+      .object({
+        total_traces: zod.number(),
+        total_cost: zod.number(),
+        avg_cost: zod.number(),
+        avg_tokens: zod.number(),
+        avg_latency: zod.number(),
+      })
+      .optional(),
     table: zod.array(
       zod.record(
         zod.string(),

@@ -44,6 +44,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
+from accounts.permissions import RefusesMcpKey
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
@@ -1972,6 +1973,9 @@ class InstantEvalRowsView(_InstantEvalSelectionView):
 
 
 class InstantEvalExportView(_InstantEvalSelectionView):
+    # Streams traced inputs and outputs, which can be simulation transcripts.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
+
     @validated_request(
         read_post=True,
         query_serializer=InstantEvalExportQuerySerializer,

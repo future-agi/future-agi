@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -86,10 +88,14 @@ func (a *enkryptAdapter) parseResponse(body []byte) *guardrails.CheckResult {
 	for detector, val := range resp.Summary {
 		switch v := val.(type) {
 		case float64:
-			if v > 0 {
+			if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
 				flagged = append(flagged, detector)
-				if v > maxScore {
-					maxScore = v
+				score := v
+				if score > 1.0 {
+					score = 1.0
+				}
+				if score > maxScore {
+					maxScore = score
 				}
 			}
 		case []interface{}:
@@ -110,6 +116,7 @@ func (a *enkryptAdapter) parseResponse(body []byte) *guardrails.CheckResult {
 	}
 
 	if len(flagged) > 0 {
+		sort.Strings(flagged)
 		extractDetailScores(resp.Details, &maxScore)
 	}
 
@@ -117,9 +124,11 @@ func (a *enkryptAdapter) parseResponse(body []byte) *guardrails.CheckResult {
 		return &guardrails.CheckResult{Pass: true, Score: 0.0, Message: "content is safe"}
 	}
 
-	msg := fmt.Sprintf("enkrypt flagged: %s", strings.Join(flagged, ", "))
-	if resp.ResultMessage != nil && *resp.ResultMessage != "" {
-		msg = *resp.ResultMessage
+	msg := boundExternalDetail(fmt.Sprintf("enkrypt flagged: %s", strings.Join(flagged, ", ")), maxExternalDetailBytes)
+	if resp.ResultMessage != nil {
+		if bounded := boundExternalDetail(*resp.ResultMessage, maxExternalDetailBytes); bounded != "" {
+			msg = bounded
+		}
 	}
 
 	return &guardrails.CheckResult{
@@ -143,7 +152,7 @@ func extractDetailScores(details map[string]interface{}, maxScore *float64) {
 			if key == "compliance_mapping" || key == "detected_keywords" || key == "detected_counts" || key == "redacted_text" {
 				continue
 			}
-			if score, ok := val.(float64); ok && score > *maxScore {
+			if score, ok := val.(float64); ok && !math.IsNaN(score) && !math.IsInf(score, 0) && score >= 0 && score <= 1.0 && score > *maxScore {
 				*maxScore = score
 			}
 		}
