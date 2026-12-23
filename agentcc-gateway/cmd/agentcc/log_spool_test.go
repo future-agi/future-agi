@@ -115,7 +115,8 @@ func (c *lateControlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if settings {
-		fmt.Fprint(w, `{"status":true,"result":{}}`)
+		// Without its settings the gateway would hold the organization's logs longer.
+		fmt.Fprintf(w, `{"status":true,"result":{%q:{}}}`, seedOrg)
 		return
 	}
 	if summary {
