@@ -27,10 +27,11 @@ import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import KeyValueList from "../components/KeyValueList";
 import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
-import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
+import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { plural } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isGatewayControlHidden } from "../../shell/page-status";
 import ServedToolsPanel from "./ServedToolsPanel";
 import RuntimeNotice from "../runtimeNotice";
@@ -207,6 +208,7 @@ export default function ServerDrawer({
   toolsError = false,
   onRetryTools,
 }) {
+  const { canEdit: readsAllCalls } = useGatewayAdmin();
   const navigate = useNavigate();
   const { explorer } = useMCPToolCallFeatures(gatewayId);
   const features = useMCPReleaseFeatures(gatewayId);
@@ -434,7 +436,9 @@ export default function ServerDrawer({
                 </Alert>
               ) : calls.length === 0 ? (
                 <Typography typography="s2" color="text.secondary">
-                  No tool calls recorded for this server.
+                  {readsAllCalls
+                    ? "No tool calls recorded for this server."
+                    : `You made no tool call on this server. ${OWN_CALLS_ONLY}`}
                 </Typography>
               ) : (
                 <Rows>

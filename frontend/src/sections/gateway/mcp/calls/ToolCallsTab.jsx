@@ -22,6 +22,7 @@ import {
 } from "../../components/frame";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useApiKeys } from "../../keys/hooks/useApiKeys";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import EventTime from "../../components/EventTime";
 import CopyReference from "../../logs/CopyReference";
 import { formatEventTime } from "../../utils/eventTime";
@@ -46,6 +47,7 @@ import {
   EMPTY_FILTERS,
   LATENCIES,
   OUTCOMES,
+  OWN_CALLS_ONLY,
   RANGES,
   billingLabel,
   callOutcomeOf,
@@ -190,6 +192,7 @@ export default function ToolCallsTab({ gatewayId }) {
 }
 
 function EnabledToolCallsTab({ gatewayId, download }) {
+  const { canEdit: readsAllCalls } = useGatewayAdmin();
   const features = useMCPReleaseFeatures(gatewayId);
   // Recorded virtual servers stay readable while the status loads or fails,
   // and after the switch is turned off.
@@ -507,7 +510,11 @@ function EnabledToolCallsTab({ gatewayId, download }) {
       <GatewayEmptyState
         variant="no-results"
         title="No tool calls match"
-        description="No recorded call matches these filters."
+        description={
+          readsAllCalls
+            ? "No recorded call matches these filters."
+            : `None of your own calls match these filters. ${OWN_CALLS_ONLY}`
+        }
         actionLabel="Clear filters"
         onAction={() => setFilters(EMPTY_FILTERS)}
       />
@@ -515,7 +522,11 @@ function EnabledToolCallsTab({ gatewayId, download }) {
       <GatewayEmptyState
         icon="mcp"
         title="No tool calls yet"
-        description="Every call an agent or MCP client makes through the gateway's MCP endpoint is recorded here, allowed or denied."
+        description={
+          readsAllCalls
+            ? "Every call an agent or MCP client makes through the gateway's MCP endpoint is recorded here, allowed or denied."
+            : `The calls you make through the gateway's MCP endpoint are listed here. ${OWN_CALLS_ONLY}`
+        }
       />
     );
   } else {
