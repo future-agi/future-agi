@@ -2874,7 +2874,7 @@
         "terminationGracePeriodSeconds": {
           "type": "integer",
           "minimum": 1,
-          "description": "Seconds a stopping gateway gets. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for in-flight streams) + 5 s (the gateway then sends its buffered request logs): 10 + 30 + 5 = 45. With `config.otel.exporter: otlp`, add up to 15 s for the exporter's last flush."
+          "description": "Seconds a stopping gateway gets, at most: the pod ends as soon as the gateway is done. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for open requests) + 45 s: 10 + 30 + 45 = 85. The 45 s are up to 7 s to end the requests that are still open, up to 28 s to settle credits and send logs and traces, and 10 s of room."
         },
         "existingConfigMap": {
           "type": "string",

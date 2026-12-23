@@ -348,6 +348,23 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
 
+### Helm: a stopping gateway pod gets up to 85 seconds
+
+`agentccGateway.terminationGracePeriodSeconds` is now 85, not 45. With 45, a
+gateway with slow requests, a slow Redis or a slow app could be killed before it
+had settled credits and sent its request logs. The value is the preStop wait
+(10 s), plus `server.shutdown_timeout` (30 s), plus 45 s: up to 7 s to end the
+requests that are still open, up to 28 s for credits, logs and traces, and 10 s
+of room. It is only an upper limit: the pod ends as soon as the gateway is done.
+
+Proof: `gateway_grace_failures` in
+`deploy/helm/futureagi/hack/rendered_checks.py`, on each rendered value set.
+
+**Who notices:** whoever runs the gateway with the Helm chart. In the worst case
+a rollout or the drain of a node waits 40 seconds longer for a gateway pod.
+**What to do:** nothing with the default. If you set your own value, it stays:
+keep it at least the preStop wait plus `server.shutdown_timeout` plus 45 s.
+
 ### MCP analytics: a good tool call is not shown as "Blocked"
 
 The analytics of Connectors & MCP counted every tool call as a guardrail block,
