@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -102,6 +103,7 @@ type lateControlPlane struct {
 func (c *lateControlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	summary := strings.Contains(r.URL.Path, "spend-summary")
+	settings := strings.Contains(r.URL.Path, "org-configs")
 	c.mu.Lock()
 	up := c.up
 	if !up && summary {
@@ -110,6 +112,10 @@ func (c *lateControlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	if !up {
 		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	if settings {
+		fmt.Fprint(w, `{"status":true,"result":{}}`)
 		return
 	}
 	if summary {
@@ -169,7 +175,7 @@ func TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate(t *testing.T) {
 	seeder := newSpendSeeder(cfg, tenants, plugin, tracker, nil, spool, key)
 	flusher := logging.NewLogFlusher(logging.FormatLogsWebhookURL(srv.URL), "", 5*time.Millisecond, 100)
 	flusher.SetSpool(spool, key)
-	flusher.HoldDrain(seeder.seeded)
+	flusher.HoldDrain(seeder.logsMayGo, &seeder.waiting.drains)
 	go flusher.Run(context.Background())
 	t.Cleanup(func() { flusher.Close(context.Background()) })
 	go seeder.run()
@@ -190,6 +196,9 @@ func TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate(t *testing.T) {
 	})
 	put("req-during", 1)
 	cp.read(func() { cp.up = true })
+	if err := tenant.SyncFromControlPlane(context.Background(), srv.URL, "", tenants); err != nil {
+		t.Fatal(err)
+	}
 	wait("the counters are seeded", func() bool {
 		held, _ := plugin.SpendSeedHold()
 		return !held
@@ -206,4 +215,79 @@ func TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate(t *testing.T) {
 			t.Errorf("the control plane got %v and recorded %v, want each log once and 13.5", cp.got, cp.recorded)
 		}
 	})
+}
+
+// The control plane has recorded a batch and its answer is still on the way: the
+// batch waits as before, and the recorded spend has it already.
+func TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce(t *testing.T) {
+	spool, _, key := newLogSpool(spoolConfig("http://127.0.0.1:1"), nil, "", openRoot(t, t.TempDir()))
+	entry, _ := json.Marshal(map[string]any{"request_id": "req-1", "timestamp": time.Now().UTC(), "cost": 4,
+		"metadata": map[string]string{"key_org_id": seedOrg}})
+	batch, _, err := logspool.NewBatch(key, time.Now(), []json.RawMessage{entry}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, _, err := spool.Put(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	waiting := &waitingLogs{spool: spool, key: key}
+	reads := 0
+	summary, err := waiting.addTo(ctx, "monthly", func() (*tenant.SpendSummary, error) {
+		if reads++; reads == 1 {
+			waiting.drains.Add(1)
+			time.AfterFunc(2*firstRereadWait, func() { // a look in between must wait, too
+				defer waiting.drains.Add(1)
+				lease, err := spool.Acquire(ctx)
+				if err == nil {
+					err = lease.Delivered(ctx, batch.ID)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		return &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
+			Orgs: map[string]tenant.OrgSpendSummary{seedOrg: {TotalSpend: 4}}}, nil
+	})
+	if err != nil || summary.Orgs[seedOrg].TotalSpend != 4 || reads != 2 {
+		t.Fatalf("spend = %+v, %v after %d reads; want 4 after the second", summary, err, reads)
+	}
+}
+
+func TestWhenTheWaitingLogsMayGo(t *testing.T) {
+	refused := &tenant.SpendSyncStatusError{StatusCode: http.StatusInternalServerError}
+	away := &tenant.SpendSyncStatusError{StatusCode: http.StatusServiceUnavailable}
+	for name, tc := range map[string]struct {
+		does  func(*spendSeeder)
+		after time.Duration // -1 is not in a day
+	}{
+		"the seed is over":                       {(*spendSeeder).letLogsGo, 0},
+		"a period is seeded, another is not":     {func(s *spendSeeder) { s.periodSeeded("monthly", nil, nil) }, holdLogsFor},
+		"the control plane refuses to tell it":   {func(s *spendSeeder) { s.failed(newSeedRetryLog(time.Now), 1, time.Second, refused) }, holdLogsFor},
+		"the control plane is not there":         {func(s *spendSeeder) { s.failed(newSeedRetryLog(time.Now), 1, time.Second, away) }, -1},
+		"the control plane cannot be reached":    {func(s *spendSeeder) { s.failed(newSeedRetryLog(time.Now), 1, time.Second, io.EOF) }, -1},
+		"there is no control plane to read from": {func(s *spendSeeder) { s.cfg.ControlPlane.URL = ""; s.run() }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := spoolConfig("http://127.0.0.1:1")
+				tenants := tenant.NewStore()
+				plugin, tracker := buildBudgetPlugin(cfg, tenants, nil)
+				seeder := newSpendSeeder(cfg, tenants, plugin, tracker, nil, nil, nil)
+				start := time.Now()
+				tc.does(seeder)
+				select {
+				case <-seeder.logsMayGo:
+					if got := time.Since(start); got != tc.after {
+						t.Errorf("after %v, want %v", got, tc.after)
+					}
+				case <-time.After(24 * time.Hour):
+					if tc.after >= 0 {
+						t.Error("never")
+					}
+				}
+			})
+		})
+	}
 }

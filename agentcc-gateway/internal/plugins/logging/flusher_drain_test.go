@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -284,7 +285,8 @@ func TestTheDrainWaitsForTheSeed(t *testing.T) {
 	f := NewLogFlusher(wh.URL, spoolTestSecret, 5*time.Millisecond, 100)
 	f.SetSpool(store, spoolTestKey)
 	seeded := make(chan struct{})
-	f.HoldDrain(seeded)
+	var drains atomic.Uint64
+	f.HoldDrain(seeded, &drains)
 	spoolLogs(t, f, "spooled")
 	go f.Run(context.Background())
 	t.Cleanup(func() { f.Close(context.Background()) })
@@ -296,6 +298,7 @@ func TestTheDrainWaitsForTheSeed(t *testing.T) {
 	}
 	close(seeded)
 	waitUntil(t, "the spooled log is delivered", func() bool { _, taken := wh.got(); return slices.Contains(taken, "spooled") })
+	waitUntil(t, "its delivery has a start and an end", func() bool { return drains.Load() == 2 })
 }
 
 func waitUntil(t *testing.T, what string, ok func() bool) {

@@ -7,6 +7,79 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### After a restart, budgets of every period wait for their recorded spend
+
+- At start the gateway reads what was already spent, so that a used-up budget
+  stays used up. It did so with retries for its default budget period only. The
+  spend of another period, such as a daily budget next to a monthly default, was
+  read once. When that failed, the gateway's own budgets of that period counted
+  from zero until the period ended. An organization's did so when the read of its
+  own spend failed too, until a later one worked.
+- Each period is now read until its spend is known, side by side with the others.
+  Until then a call held to a blocking budget of that period answers 503
+  `budget_state_unavailable` ("Retry shortly"), as one of the default period does.
+  A period that cannot be read does not hold the others, and an organization's
+  budgets stop waiting as soon as its own spend is read.
+- The reason in the metadata of that answer is now `spend_not_read`. It was
+  `redis_unavailable`, which still means that the gateway has lost its Redis.
+- With Redis, request logs that wait to be sent to the control plane count as
+  spent. They were counted twice when they were sent while the gateway was still
+  reading the spend. That is cured for every period, the default one too.
+- A spend summary of the day, week or month before, as when the period ends
+  during the read, is read again and not counted in the new period. This too
+  holds for every period.
+- An organization with `budgets.fail_mode: open` and budgets that only warn or
+  throttle are not held, as before. A period that only they use is not reported
+  as held, and its failed reads are not logged as errors.
+- The app no longer sends its own model calls (prompt runs, evaluations) to the
+  provider directly when a budget holds them for this reason: they fail, and can
+  be run again.
+- `/readyz`, `/-/health` and the log name the periods that are held. `/readyz`
+  stays 200.
+- Not changed: the control plane sends no spend by team or tag. Such a budget
+  waits like the others, and then counts from zero after a restart without Redis.
+
+Proof: `TestUsedUpDailyBudgetIsHeldAfterARestartUntilItsSpendIsRead`,
+`TestAPeriodWhoseReadFailsTwiceIsReadByTheThirdTry`,
+`TestAPeriodThatCannotBeReadDoesNotHoldTheOthers`,
+`TestAHangingReadDelaysNoOtherPeriod`,
+`TestAnOrgsOwnReadEndsTheHoldForItAlone`,
+`TestLateOrgWithABudgetOfAnotherPeriodIsHeldUntilItsSpendIsRead`,
+`TestTheSeedDoesNotEndBeforeTheFullListOfSettings`,
+`TestNodeBudgetOfAnotherPeriodIsHeldUntilRead`,
+`TestWaitingLogsAreCountedOnceInEveryPeriod`,
+`TestSpendOfThePeriodBeforeIsReadAgain`,
+`TestAPeriodOfBudgetsThatOnlyWarnIsNotReportedAsHeld`,
+`test_fail_closed_gateway_policy_refusals_do_not_fall_back`.
+
+**Who notices:** callers with a blocking daily, weekly or total budget, in the
+first moments after a gateway starts, and for as long as the control plane does
+not answer. A budget with room left waits too, as the gateway cannot know that it
+has. So does one on a gateway with Redis: its counters survive the restart, and
+the budgets still wait for the read. Also a client that matches the reason
+`redis_unavailable` for such a call. **What to do:** nothing in the usual case.
+Match `spend_not_read` where you matched the old reason. Alert on
+`agentcc_budget_held_seconds`, and see the "Budget spend seed runbook" in the
+gateway README when it stays above zero.
+
+### A webhook says when the cost of a request is not known
+
+- `cost` in the payload of a gateway webhook is now `null` when no price is
+  known for the model. Before, it was `0.0`, the same as for a request that cost
+  nothing.
+- When the gateway had no price and the backend's own catalogue has one, the
+  payload now has the cost that the request log shows. Before, it was `0.0`.
+- A request that cost nothing, such as a refused one or one answered from the
+  cache, still has `0.0`.
+
+Proof: `test_an_unknown_cost_is_null`,
+`test_a_request_that_cost_nothing_is_zero`,
+`test_a_known_cost_is_the_one_of_the_request_log`.
+
+**Who notices:** receivers that calculate with `cost`, when a model has no
+price. **What to do:** treat `null` as "not known", or set a price for the model
+in the gateway's settings.
+
 ### Some refusals change their status and code
 
 - A model id in another letter case than the one your provider lists answers 404
@@ -49,8 +122,10 @@ match the new ones.
   that waited, with their spend.
 - After a restart the gateway reads the recorded spend, adds that of the logs
   that wait to the budgets, and only then sends them, also when the control
-  plane comes back late. The control plane keeps one log for each request, also
-  when one is sent twice.
+  plane comes back late. When some of the spend still cannot be read a minute
+  after the control plane answers, the logs are sent, and that spend is read
+  while no log is on its way. The control plane keeps one log for each request,
+  also when one is sent twice.
 - The copy has no request or answer body and no headers, so a log that comes
   back this way shows none, as with Redis. It does hold the client's address,
   the user id, the key's name, metadata, and the text of errors and guardrail
@@ -76,6 +151,8 @@ Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
 `TestFullFolderSpoolDropsTheOldestAndKeepsItsSpend`,
 `TestSeedCountsWhatWaitedInAKilledGateway`,
 `TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate`,
+`TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce`,
+`TestWhenTheWaitingLogsMayGo`,
 `TestALogTheWebhookRefusesDoesNotHoldTheOthersUp`,
 `TestTheStopSpoolsBatchesThatTheWebhookTakes`,
 `TestTheJournalDoesNotHoldCallsUp`.
@@ -212,6 +289,33 @@ Proof: `TestFailoverRefusesAnAliasTheKeyMayNotUse`,
 a `model_override`. **What to do:** if the key may use a target, add the
 target's model to one of the key's groups.
 
+### Connected accounts: a failed test names the provider's reason
+
+- `POST /v1/account-pools/test` answers an `upstream_error` with the provider's
+  own status in `upstream_status`, and with `provider_error_type` and
+  `retry_after_seconds` when they are known. `error.message` says the same, for
+  example "The provider answered 429 (rate_limit_error). Try again in 40
+  seconds."
+- `retry_after_seconds` is the provider's time, or the account's own rest after
+  the failed test when that is longer. When several accounts were tried, the
+  answer is that of the last one.
+- The error type is one of a fixed list. The provider's own text is still never
+  in the answer.
+- `upstream_status` was 502 for some answers of Anthropic and Gemini, such as a
+  529 or a 503.
+- The log line `accountpool.test_probe` of a failed test has `upstream_status`,
+  `provider_error_type` and `retry_after_seconds`. There, the last one is the
+  provider's time only.
+
+Proof: `TestAccountPoolTestNamesTheProvidersReason`,
+`TestAccountPoolTestReadsAnErrorWithNoProviderType`,
+`TestAccountPoolTestGivesTheTimeOfTheLastAccountTried`,
+`TestAccountPoolTestLogsNoFailureWhenAnotherAccountAnswers`,
+`TestAccountPoolTestDoesNotRestTheAccountForTheProvidersTime`.
+
+**Who notices:** people who test a connected account, and a client that matches
+the text of `error.message`. **What to do:** match `upstream_status` instead.
+
 ### Responses: background on Groq, the `store` field, and own-key labels
 
 - A `/v1/responses` request with `background: true` to Groq answers 400
@@ -296,6 +400,24 @@ stays not ready while the control plane cannot answer
 `/agentcc/org-configs/bulk/`. **What to do:** nothing. The gateway and the
 backend can be updated in either order; the pages need both.
 
+### `/readyz` shows a status and a reason, and no settings
+
+`GET /readyz` needs no token. Its answer no longer has `state_store`, the
+settings of the gateway's Redis, or `detail`, the text of a connected accounts
+error. Both are on `GET /-/health`, which needs the admin token: `state_store`
+and `account_pool_error`. `/-/health` answers on the gateway's serving port,
+also when `admin.listen_addr` is set. The status codes of `/readyz`, its
+`reason` and its other fields do not change.
+
+Proof: `TestReadyz_ShowsNoSettingsAndNoErrorText`,
+`TestHealthShowsTheRedisSettingsToAnAdmin`,
+`TestHealthShowsTheAccountPoolErrorToAnAdmin`.
+
+**Who notices:** a monitor that reads `state_store` or `detail` from `/readyz`.
+**What to do:** read `state_store` from `/-/health` with the admin token, or use
+the metric `agentcc_state_store_durable`. For an account pool error, read the
+start-up log: the error stops the start, so a running gateway does not show it.
+
 ### Settings that cannot work are refused when you save them
 
 - A cache lifetime must be a number of seconds or one number with a unit
@@ -313,6 +435,46 @@ Proof: `agentcc/tests/test_control_plane_values.py`.
 
 **Who notices:** a script that saves one of these values. **What to do:**
 correct the value that the message names.
+
+### Provider lock and data policy: a call goes to a provider they allow
+
+- When several providers list a model and the organization's rules refuse one
+  of them, the call goes to one that they allow. Before, it got a 403 when
+  the refused provider came first. This holds on chat and on each endpoint
+  that chooses the provider from the model, and for a fallback to a model of
+  the organization's own providers. It does not hold on the gateway's own
+  providers for a scheduled replay, a conditional route, an `auto` candidate
+  or a model fallback: there the call keeps its 403, or `auto` or the fallback
+  leaves the candidate out. A routing target that sends another model than the
+  requested one also keeps its 403 when the data policy refuses that model.
+- When the rules refuse every provider of the model, the answer stays the 403
+  `model_not_permitted` with the rule in `metadata.reason`.
+- A provider that the caller names, in a header or as `<provider>/<model>`, is
+  still refused and never replaced.
+- Refused providers leave before the routing strategy runs. Round robin gives
+  the allowed targets equal turns, and weights share the traffic among them.
+- A call never moves from the organization's own key to Future AGI credits
+  because of this.
+- A key with a model list can use a failover target that sends the requested
+  model under its other name (`<model>` or `<provider>/<model>`), on chat and
+  Responses. Before, the target was refused. Roles and budgets still judge it.
+
+Proof: `internal/server` `TestACallGoesToTheProviderTheOrgRulesAllow`,
+`TestAProviderTheCallerNamesIsNotReplaced`,
+`TestARuleGivesAnInternalKeyNoOtherProvider`,
+`TestAFallbackFromCreditsGoesToTheOwnProviderTheRulesAllow`,
+`TestARefusalOutlivesAProviderThatCannotBeBuilt`,
+`TestAStickySessionStaysOnlyOnAProviderTheRulesAllow`,
+`TestAModelFallbackGoesToTheProviderTheOrgRulesAllow`,
+`TestTheRoutingStrategyRunsAmongTheAllowedProviders`,
+`TestARefusedOwnProviderIsNotReplacedByCredits`,
+`TestFailoverServesTheRequestedModelUnderItsOtherName`,
+`TestFailoverHoldsTheOtherNameToRolesAndBudgets`.
+
+**Who notices:** an organization with a provider lock or a data policy that
+has a model on more than one provider. Calls that got a 403 are now served,
+and paid, at the allowed provider. **What to do:** nothing. To keep a model
+off a provider that the rules allow, remove it from that provider's list.
 
 ### Provider lock and data policy: they hold on every endpoint that calls a provider
 
@@ -426,8 +588,7 @@ and other runs of the platform are held to the rules too. A key with its
 own provider list, in chat over the organization's own providers with a
 strategy or failover, gets fewer 503 answers. **What to do:** before the
 upgrade, check that the lock allows each provider these calls use.
-Remove a model from the providers that the lock denies, so that routing picks
-an allowed one. Before a rule refuses `openai`, note the ids of the
+Before a rule refuses `openai`, note the ids of the
 assistants, threads and vector stores you have there: you need them to delete
 these later.
 For `zdr` and `data_collection: deny` on your own keys, mark the provider as
@@ -764,6 +925,38 @@ replies take more than the default: it keeps fewer of them, so it has fewer
 hits. **What to do:** nothing, or set the limits to the memory you want to
 give the cache.
 
+### A limit refusal says which limit it is, also with a guardrail
+
+- With an enforced guardrail on a key, a request that a gateway limit refused
+  answered the generic `request_failed` "Request failed before inspected content
+  could be released". It now answers the limit's own code, type and message:
+  organization, team, user, key and tag budgets, the daily model-spend cap, rate
+  limits, the request quota and a paused organization, key credits, Future AGI
+  credits, the spend guard, and an agent key's budget. The HTTP status does not
+  change.
+- A budget refusal carries `error.refusal`, `error.cause` and `error.next` in the
+  OpenAI format, as it does without a guardrail. Its message is the cause and the
+  next step, with the reset time when it is known. It does not name the budget
+  level or the model.
+- A rate limit carries `Retry-After` and its `x-ratelimit-*` headers again. The
+  `x-agentcc-ratelimit-scope` header and `error.metadata` stay left out, because
+  they can name the user or the model of the request.
+- `/v1beta` `generateContent` on a model of another provider follows the same
+  rule as every other endpoint. With an output guardrail, a limit refusal
+  answered 403 `output_guardrail_unsupported`. With an input guardrail, an error
+  message could name the requested model.
+- An error that comes from a provider stays generic, whatever code it carries.
+
+Proof: `TestGatewayLimitIsNamedUnderAnEnforcedGuardrail`,
+`TestInspectedLimitRefusalRequiresTheGatewaysMark`,
+`TestProviderErrorThatLooksLikeAGatewayLimitStaysHidden`,
+`TestRateLimitRefusalIsReleasedWithoutTheRequestsNames`.
+
+**Who notices:** a client of a key with an enforced guardrail that matches
+`request_failed` on a 402 or 429. **What to do:** match the limit's code, such as
+`org_budget_exceeded` or `rate_limit_exceeded`, and wait for `Retry-After` when
+it is there.
+
 ### A budget block answers 429 insufficient_quota, not rate_limit_error
 
 A request refused because a budget is exhausted still answers HTTP 429, but
@@ -783,6 +976,47 @@ waiting does not help until the period resets or the limit is raised; the
 that backed off and retried on 429 `rate_limit_error` for a budget block must
 stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
 and the console say "Budget exceeded" for these refusals.
+
+### OpenAI prices: GPT-6.2 Astra, and long prompts to GPT-5.6 Sol and GPT-6.2 Sol
+
+- Input and output of `gpt-6.2-astra` cost what OpenAI lists, twice as much as
+  before. A prompt over 272,000 tokens to it, to `gpt-5.6-sol` or to
+  `gpt-6.2-sol` has OpenAI's long-prompt price. In USD per million tokens, for
+  calls with your own OpenAI key:
+
+  | Model and prompt                     | Old input, output | New input, output |
+  | ------------------------------------ | ----------------- | ----------------- |
+  | `gpt-6.2-astra`                      | 4, 20             | 8, 40             |
+  | `gpt-6.2-astra`, over 272,000 tokens | 4, 20             | 16, 60            |
+  | `gpt-5.6-sol`, over 272,000 tokens   | 8, 30             | 10, 45            |
+  | `gpt-6.2-sol`, over 272,000 tokens   | 2, 10             | 4, 15             |
+
+  The daily price fetch did not correct these.
+
+- The platform's own price of `gpt-6.2-astra` changes too, from $4 and $20 to
+  $8 and $40. Platform features that use this model, such as evaluations, cost
+  more from now on.
+- The gateway's bundled price of `gpt-5.6`, the alias of `gpt-5.6-sol`, changes
+  from $4 and $20 to $5 and $30. The default daily fetch already gave the right
+  price, so this matters only when the fetch is off, fails or reads another
+  list.
+- The trace collector's bundled prices for `gpt-5.6-sol` and `gpt-5.6` change
+  from $4 and $20 to $5 and $30. The collector does not read prices for
+  prompts over 272,000 tokens, so their cost on a trace stays too low.
+- Costs that the gateway already recorded, and past charges, do not change. A
+  dataset calculates the cost of a run prompt each time it shows it, so past
+  runs on `gpt-6.2-astra` show the new price. That is display only.
+
+Proof: `TestOpenAIModelsCostTheListedPrice`,
+`TestBundledOpenAIRatesKeepTheirRatios`,
+`TestBundledOpenAINamesHaveOnePrice`, `TestEmbeddedPriceOfGPT56Sol`.
+
+**Who notices:** an organization that calls `gpt-6.2-astra`, or sends such long
+prompts, with its own OpenAI key. Its recorded cost goes up, and that cost
+counts toward its budgets. Platform features that bill from the cost the
+gateway reports, such as the agent evaluator and Falcon chat, follow the new
+price. An organization that uses `gpt-6.2-astra` in the platform also pays more.
+**What to do:** check the limit of a budget that covers these models.
 
 ### An organization's budget holds what each call in flight can cost
 
@@ -5174,17 +5408,14 @@ neither served nor named is dropped, as before.
 - **The gateway checks a budget against its own count of the spend.** The
   Budgets page's bars read the request logs; the gateway counts spend as it
   answers, and when it starts it reads this period's spend from the request
-  logs for its default budget period (monthly unless the gateway's config
-  sets another). Its count can be lower than the bar in these cases (the
-  page says it can be lower after a restart or a change of period):
-  - After a restart, a budget over another period (a daily or weekly
-    budget on a monthly gateway, or a monthly budget on a daily one)
-    counts from the restart. The logs count
-    spend by key id and by the body's user or the key's owner; key budgets
-    count by key name and user budgets by the request's user (C54), so a
-    key budget, and a user budget for a user named only in
-    `x-agentcc-user-id`, is not seeded either. The organization level is
-    seeded for every organization, its budgets on or off.
+  logs for each period that a budget uses. Its count can be lower than the bar
+  in these cases (the page says it can be lower after a restart or a change of
+  period):
+  - After a restart: the logs count spend by key id and by the body's user or
+    the key's owner; key budgets count by key name and user budgets by the
+    request's user (C54), so a key budget, and a user budget for a user named
+    only in `x-agentcc-user-id`, is not seeded. Nor is a team or tag budget. The
+    organization level is seeded for every organization, its budgets on or off.
   - A budget whose period changes can count less than the new period's
     spend until that period next starts: the gateway counts the
     organization level in its current period only.

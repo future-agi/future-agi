@@ -16,8 +16,12 @@ type Spool interface {
 	Acquire(ctx context.Context) (Lease, error)
 	Oldest(ctx context.Context, n int) ([]Stored, error)
 	Stats(ctx context.Context) (Stats, error)
-	// Snapshot is the spend of the undelivered batches, for the budget seed.
+	// Waiting names the batches that wait to be delivered, each as it is now:
+	// one that was delivered in part gets another name. Snapshot is the spend
+	// of the undelivered batches, in periods of Period, for the budget seed.
+	Waiting(ctx context.Context) ([]string, error)
 	Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error)
+	Period() string
 	// KeepRefused puts log entries aside that the webhook refuses one by one,
 	// for the operator to look at. It returns where they are, "" when the
 	// spool has no place for them.

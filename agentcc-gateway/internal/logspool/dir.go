@@ -32,8 +32,11 @@ type DirStore struct {
 	batches []dirBatch // oldest first
 	notes   spendNotes
 	// lines are the spend of the batches that a Snapshot has read, for the
-	// next one. The first delivery drops them: the seeds are done then.
+	// next one.
 	lines map[string][]SpendLine
+	// evicted are the batches that were dropped with their spend kept, as
+	// Waiting named them, and when.
+	evicted map[string]time.Time
 }
 
 // dirBatch is a batch's header line in the folder. The batch itself follows.
@@ -46,6 +49,9 @@ type dirBatch struct {
 	// on the disk only.
 	Tomb []tombLine `json:"tomb,omitempty"`
 }
+
+// name is what Waiting calls the batch. A part that was delivered changes it.
+func (b dirBatch) name() string { return b.ID + "@" + strconv.Itoa(b.Records) }
 
 // spendNotes is the spend of the batches that were evicted.
 type spendNotes struct {
@@ -67,7 +73,8 @@ func NewDirStore(dir, refused *statedir.Dir, period string) *DirStore {
 	if period == "" {
 		period = "monthly"
 	}
-	s := &DirStore{dir: dir, refused: refused, period: period, now: time.Now, turn: make(chan struct{}, 1)}
+	s := &DirStore{dir: dir, refused: refused, period: period, now: time.Now, turn: make(chan struct{}, 1),
+		lines: map[string][]SpendLine{}, evicted: map[string]time.Time{}}
 	dir.Load(func(name string, header []byte) (owner string, err error) {
 		if name == notesRecord {
 			_, body, err := dir.Get(name)
@@ -190,6 +197,10 @@ func (s *DirStore) evict(id string) error {
 			return unsaved
 		}
 	}
+	if i := slices.IndexFunc(s.batches, func(b dirBatch) bool { return b.ID == id }); i >= 0 {
+		maps.DeleteFunc(s.evicted, func(_ string, at time.Time) bool { return s.now().Sub(at) > time.Hour })
+		s.evicted[s.batches[i].name()] = s.now()
+	}
 	if err := s.remove(id); err != nil {
 		return err
 	}
@@ -225,8 +236,12 @@ func (s *DirStore) remove(id string) error {
 }
 
 func (s *DirStore) forget(id string) {
-	s.batches = slices.DeleteFunc(s.batches, func(b dirBatch) bool { return b.ID == id })
-	delete(s.lines, id)
+	s.batches = slices.DeleteFunc(s.batches, func(b dirBatch) bool {
+		if b.ID == id {
+			delete(s.lines, b.name())
+		}
+		return b.ID == id
+	})
 }
 
 func (s *DirStore) bury(lines []tombLine) {
@@ -304,7 +319,27 @@ func (s *DirStore) Stats(ctx context.Context) (Stats, error) {
 	})
 }
 
-// Snapshot is the spend of the undelivered batches and of the evicted ones.
+// Period is the budget period the spool counts for.
+func (s *DirStore) Period() string { return s.period }
+
+// Waiting names the batches that wait to be delivered.
+func (s *DirStore) Waiting(ctx context.Context) ([]string, error) {
+	return run(ctx, s, func() ([]string, error) {
+		names := make([]string, len(s.batches))
+		for i, b := range s.batches {
+			names[i] = b.name()
+		}
+		return names, nil
+	})
+}
+
+// snapshotReads is how many batches Snapshot reads before it keeps what it has:
+// a disk too slow for all of them in one time limit gets on at each try.
+const snapshotReads = 64
+
+// Snapshot is the spend of the undelivered batches and of the evicted ones. A
+// batch that cannot be read or is not sealed with one of keys has none, but it
+// waits like the others (Waiting).
 func (s *DirStore) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 	var read map[string][]SpendLine
 	for {
@@ -313,13 +348,10 @@ func (s *DirStore) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 			raw    *Raw
 		}
 		next, err := run(ctx, s, func() (step, error) {
-			if s.lines == nil {
-				s.lines = map[string][]SpendLine{}
-			}
 			maps.Copy(s.lines, read)
 			var next step
 			for _, b := range s.batches {
-				if _, ok := s.lines[b.ID]; !ok {
+				if _, ok := s.lines[b.name()]; !ok && len(next.unread) < snapshotReads {
 					next.unread = append(next.unread, b)
 				}
 			}
@@ -341,9 +373,9 @@ func (s *DirStore) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 			if err != nil {
 				slog.Warn("log spool: a batch cannot be read, and its spend does not count", "records", b.Records, "error", err)
 			}
-			read[b.ID] = nil
+			read[b.name()] = nil
 			if st.Batch != nil && st.Batch.Verify(keys...) {
-				read[b.ID] = st.Batch.Spend
+				read[b.name()] = st.Batch.Spend
 			}
 		}
 	}
@@ -351,7 +383,10 @@ func (s *DirStore) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 
 // spend is the Raw of the batches that are here now, all of which are read.
 func (s *DirStore) spend() *Raw {
-	raw := &Raw{Tombs: map[string]float64{}, TombStart: PeriodStart(s.period, s.now())}
+	raw := &Raw{Tombs: map[string]float64{}, TombStart: PeriodStart(s.period, s.now()), waiting: map[string]bool{}, evicted: map[string]bool{}}
+	for name := range s.evicted {
+		raw.evicted[name] = true
+	}
 	suffix := "total"
 	if s.period != "total" {
 		suffix = strconv.FormatInt(raw.TombStart.Unix(), 10)
@@ -361,10 +396,13 @@ func (s *DirStore) spend() *Raw {
 	}
 	seen := map[seenKey]bool{}
 	for _, b := range s.batches {
+		raw.waiting[b.name()] = true
 		if !slices.Contains(s.notes.Batches, b.ID) {
-			raw.add(s.lines[b.ID], seen)
+			raw.add(s.lines[b.name()], seen)
 		}
 	}
+	// Of batches that changed while a Snapshot read them.
+	maps.DeleteFunc(s.lines, func(name string, _ []SpendLine) bool { return !raw.waiting[name] })
 	return raw
 }
 
@@ -401,10 +439,7 @@ func (l dirLease) do(ctx context.Context, work func(s *DirStore) error) error {
 
 // Delivered removes a batch that the webhook took.
 func (l dirLease) Delivered(ctx context.Context, id string) error {
-	return l.do(ctx, func(s *DirStore) error {
-		s.lines = nil
-		return s.remove(id)
-	})
+	return l.do(ctx, func(s *DirStore) error { return s.remove(id) })
 }
 
 // Remove removes a batch without its spend.
@@ -434,8 +469,8 @@ func (l dirLease) Update(ctx context.Context, b *Batch) error {
 		if err := s.dir.Put(statedir.Name(b.ID), header, body); err != nil {
 			return err
 		}
+		delete(s.lines, s.batches[i].name())
 		s.batches[i] = entry
-		delete(s.lines, b.ID)
 		return nil
 	})
 }

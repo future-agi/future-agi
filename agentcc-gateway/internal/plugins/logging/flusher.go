@@ -104,6 +104,7 @@ type LogFlusher struct {
 	spill     []TraceRecord
 	journal   *logspool.Journal // SetJournal; nil keeps no copy
 	drainGate <-chan struct{}   // HoldDrain; nil never holds
+	drains    *atomic.Uint64    // HoldDrain; nil counts nothing
 	drainKick chan struct{}
 	// accepted is when the webhook last took log records, in unix ns, and
 	// refusedAt, for the drain only, when it first refused a spooled batch in
@@ -327,8 +328,12 @@ func (f *LogFlusher) Spool() logspool.Spool { return f.spool }
 // HoldDrain makes the flusher deliver nothing from the spool until open is
 // closed: the budgets are first seeded from the recorded spend plus the
 // spooled one, and a batch that moves from one to the other meanwhile would
-// count twice, or not at all. Call before Run.
-func (f *LogFlusher) HoldDrain(open <-chan struct{}) { f.drainGate = open }
+// count twice, or not at all. drains goes up when the delivery of a spooled
+// batch starts and when it ends, so that it is odd in between: for the reads of
+// the recorded spend after that. Call before Run.
+func (f *LogFlusher) HoldDrain(open <-chan struct{}, drains *atomic.Uint64) {
+	f.drainGate, f.drains = open, drains
+}
 
 // SetJournal makes the flusher keep a copy on disk of the records that wait
 // in memory, so that a killed gateway does not lose them. Call before Run.
@@ -1837,6 +1842,10 @@ const (
 
 // drainOne handles one spooled batch.
 func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logspool.Stored) drainNext {
+	if f.drains != nil {
+		f.drains.Add(1)
+		defer f.drains.Add(1)
+	}
 	onUnless := func(err error) drainNext {
 		if err != nil {
 			return drainStop

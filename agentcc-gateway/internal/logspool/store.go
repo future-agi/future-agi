@@ -131,6 +131,8 @@ func metaOf(period string, b *Batch) meta {
 
 // evictLua removes one batch, folding its spend into the tombstones first
 // unless it was delivered or is dropped without spend (keepSpend 0).
+// A batch whose spend is kept so is named for an hour (Evicted): it has left the
+// spool without being delivered.
 // Shared by the put, evict and remove scripts.
 const evictLua = `
 local function evict(id, keepSpend)
@@ -147,6 +149,10 @@ local function evict(id, keepSpend)
         if want > 0 and (ttl < 0 or ttl < want) then redis.call('PEXPIRE', k, want) end
       end
     end
+    local gone = ARGV[1] .. 'ids'
+    redis.call('ZADD', gone, ARGV[2], id .. '@' .. (redis.call('ZSCORE', KEYS[2], id) or ''))
+    redis.call('ZREMRANGEBYSCORE', gone, '-inf', tonumber(ARGV[2]) - 3600000)
+    redis.call('PEXPIRE', gone, 3600000)
   end
   redis.call('ZREM', KEYS[2], id)
   redis.call('SREM', KEYS[3], id)
@@ -202,7 +208,9 @@ if n == 0 then redis.call('SREM', KEYS[3], id) end
 return n
 `)
 
-// KEYS: b, bytes, lease, s. ARGV: id, token, batch, meta.
+// KEYS: b, bytes, lease, s, t. ARGV: id, token, batch, meta.
+// A part of the batch can have been delivered, so it waits under another name
+// from now on (Waiting): that of a spool time one millisecond later.
 var updateScript = redis.NewScript(`
 if redis.call('GET', KEYS[3]) ~= ARGV[2] then return -1 end
 local old = redis.call('HGET', KEYS[1], ARGV[1])
@@ -210,6 +218,7 @@ if not old then return 0 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
 redis.call('HSET', KEYS[4], ARGV[1], ARGV[4])
 redis.call('INCRBY', KEYS[2], string.len(ARGV[3]) - string.len(old))
+redis.call('ZINCRBY', KEYS[5], 1, ARGV[1])
 return 1
 `)
 
@@ -366,7 +375,7 @@ func (l *redisLease) Update(ctx context.Context, b *Batch) error {
 	var n int
 	err = s.do(ctx, func(rdb redis.UniversalClient) error {
 		var err error
-		n, err = updateScript.Run(ctx, rdb, []string{s.bKey(), s.bytesKey(), s.leaseKey(), s.sKey()}, b.ID, l.token, raw, m).Int()
+		n, err = updateScript.Run(ctx, rdb, []string{s.bKey(), s.bytesKey(), s.leaseKey(), s.sKey(), s.tKey()}, b.ID, l.token, raw, m).Int()
 		return err
 	})
 	if err == nil && n < 0 {
@@ -385,6 +394,8 @@ type Stored struct {
 	// dropped like one whose MAC fails.
 	Corrupt bool
 	ID      string
+
+	name string // what Waiting calls it; "" when it does not wait any more
 }
 
 // Oldest returns up to n batches, oldest first.
@@ -401,6 +412,43 @@ func (s *Store) Oldest(ctx context.Context, n int) ([]Stored, error) {
 	return out, err
 }
 
+// Waiting names the batches that wait to be delivered, by id and spool time.
+func (s *Store) Waiting(ctx context.Context) ([]string, error) {
+	var out []string
+	err := s.do(ctx, func(rdb redis.UniversalClient) error {
+		spooled, err := rdb.ZRangeWithScores(ctx, s.tKey(), 0, -1).Result()
+		if err != nil || len(spooled) == 0 {
+			return err
+		}
+		done, err := rdb.SMembersMap(ctx, s.dKey()).Result()
+		if err != nil {
+			return err
+		}
+		for _, z := range spooled {
+			if _, delivered := done[z.Member.(string)]; !delivered {
+				out = append(out, waitingName(z))
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+func waitingName(z redis.Z) string {
+	return z.Member.(string) + "@" + strconv.FormatInt(int64(z.Score), 10)
+}
+
+// Evicted returns the batches that were dropped undelivered in the last hour
+// with their spend kept as tombstones, as Waiting named them.
+func (s *Store) Evicted(ctx context.Context) ([]string, error) {
+	var ids []string
+	err := s.do(ctx, func(rdb redis.UniversalClient) (err error) {
+		ids, err = rdb.ZRange(ctx, s.tombPrefix()+"ids", 0, -1).Result()
+		return err
+	})
+	return ids, err
+}
+
 // All returns every spooled batch.
 func (s *Store) All(ctx context.Context) ([]Stored, error) {
 	var out []Stored
@@ -409,7 +457,19 @@ func (s *Store) All(ctx context.Context) ([]Stored, error) {
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		out, err = s.read(ctx, rdb, ids)
+		if out, err = s.read(ctx, rdb, ids); err != nil {
+			return err
+		}
+		// The names after the batches: one that was delivered between the two,
+		// wholly or in part, then does not have the name it waited under.
+		spooled, err := rdb.ZRangeWithScores(ctx, s.tKey(), 0, -1).Result()
+		names := make(map[string]string, len(spooled))
+		for _, z := range spooled {
+			names[z.Member.(string)] = waitingName(z)
+		}
+		for i := range out {
+			out[i].name = names[out[i].ID]
+		}
 		return err
 	})
 	return out, err

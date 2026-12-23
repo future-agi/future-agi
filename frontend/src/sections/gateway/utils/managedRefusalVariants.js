@@ -59,7 +59,9 @@ export function readSpendRefusal(detail) {
 }
 
 export function readBudgetStateRefusal(detail) {
-  if (detail.reason === "redis_unavailable" && detail.remedy_hint === "retry") {
+  // "spend_not_read": the gateway has just started and still reads the spend.
+  const transient = ["redis_unavailable", "spend_not_read"];
+  if (transient.includes(detail.reason) && detail.remedy_hint === "retry") {
     return remedy(
       "billing_unavailable",
       "Budget state is unavailable",

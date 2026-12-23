@@ -2,6 +2,7 @@ package logspool
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,12 +84,19 @@ type Raw struct {
 	Lines     []SpendLine
 	Tombs     map[string]float64
 	TombStart time.Time
+	// waiting and evicted are the batches that waited at that moment, and those
+	// dropped before it with their spend kept in Tombs (Delivered).
+	waiting, evicted map[string]bool
 }
 
-// Snapshot reads the spool's spend. Taken before the spend summary is read, a
-// batch delivered meanwhile is counted in both, never in neither.
+// Snapshot reads the spool's spend. A batch that is delivered while the spend
+// summary is read may be in the summary or not: see Delivered.
 func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 	batches, err := s.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	evicted, err := s.Evicted(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +105,30 @@ func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 	if err != nil {
 		return nil, err
 	}
-	return rawOf(batches, tombs, start, keys...), nil
+	r := rawOf(batches, tombs, start, keys...)
+	r.waiting, r.evicted = map[string]bool{}, map[string]bool{}
+	for _, st := range batches {
+		if !st.Delivered && st.name != "" {
+			r.waiting[st.name] = true
+		}
+	}
+	for _, id := range evicted {
+		r.evicted[id] = true
+	}
+	return r, nil
+}
+
+// Delivered reports whether a batch that waited before r was read (Waiting) has
+// been delivered since: it waits no more, and its spend is not kept in Tombs.
+func (r *Raw) Delivered(before []string) bool {
+	return slices.ContainsFunc(before, func(id string) bool { return !r.waiting[id] && !r.evicted[id] })
+}
+
+// SameAs reports whether r still is the spool's spend when ids wait (Waiting)
+// and the spool's budget period starts at tombStart.
+func (r *Raw) SameAs(ids []string, tombStart time.Time) bool {
+	return len(ids) == len(r.waiting) && r.TombStart.Equal(tombStart) &&
+		!slices.ContainsFunc(ids, func(id string) bool { return !r.waiting[id] })
 }
 
 func rawOf(batches []Stored, tombs map[string]float64, tombStart time.Time, keys ...[]byte) *Raw {

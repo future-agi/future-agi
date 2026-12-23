@@ -407,3 +407,141 @@ func TestSplitKeepsPartsWithinABatch(t *testing.T) {
 		}
 	}
 }
+
+// What a read of the recorded spend asks the spool: did a batch that waited
+// before it get delivered, and did anything change since the last look.
+func TestWhatWaitsAfterEachChange(t *testing.T) {
+	ctx := context.Background()
+	type spool struct {
+		Spool
+		path string // of the folder
+	}
+	stores := map[string]func(t *testing.T) spool{
+		"folder": func(t *testing.T) spool {
+			path := t.TempDir()
+			s, _ := openSpool(t, path, 1<<20)
+			return spool{s, path}
+		},
+		"redis": func(t *testing.T) spool { s, _ := testStore(t, "daily", 1<<20); return spool{s, ""} },
+	}
+	under := func(change func(t *testing.T, l Lease, b *Batch) error) func(*testing.T, spool, *Batch) {
+		return func(t *testing.T, s spool, b *Batch) {
+			l := lease(t, s)
+			defer l.Release(ctx)
+			if err := change(t, l, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		change          func(*testing.T, spool, *Batch)
+		delivered, same bool
+		spend           float64
+		folderOnly      bool
+	}{
+		"nothing": {change: func(*testing.T, spool, *Batch) {}, same: true, spend: 7},
+		"another batch": {change: func(t *testing.T, s spool, _ *Batch) {
+			putBatch(t, s, batch(t, entry("org-a", "req-9", 1, time.Now())))
+		}, spend: 8},
+		"delivered":               {change: under(func(_ *testing.T, l Lease, b *Batch) error { return l.Delivered(ctx, b.ID) }), delivered: true, spend: 4},
+		"dropped, its spend kept": {change: under(func(_ *testing.T, l Lease, b *Batch) error { return l.Evict(ctx, b.ID) }), spend: 7},
+		"delivered in part": {change: under(func(_ *testing.T, l Lease, b *Batch) error {
+			b.Fill(testKey, b.Entries[1:], nil)
+			return l.Update(ctx, b)
+		}), delivered: true, spend: 6},
+		"the disk does not give it": {change: func(t *testing.T, s spool, b *Batch) {
+			file := filepath.Join(s.path, "logs", statedir.Name(b.ID)+".rec")
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(file, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, same: true, spend: 4, folderOnly: true},
+	} {
+		for kind, open := range stores {
+			if tc.folderOnly && kind != "folder" {
+				continue
+			}
+			t.Run(kind+", "+name, func(t *testing.T) {
+				s := open(t)
+				first := batch(t, entry("org-a", "req-1", 1, time.Now()), entry("org-a", "req-2", 2, time.Now()))
+				putBatch(t, s, first)
+				putBatch(t, s, batch(t, entry("org-a", "req-3", 4, time.Now())))
+				before, err := s.Waiting(ctx)
+				if err != nil || len(before) != 2 {
+					t.Fatalf("waiting: %v, %v", before, err)
+				}
+				look := func(key []byte) *Raw {
+					t.Helper()
+					raw, err := s.Snapshot(ctx, key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return raw
+				}
+				tc.change(t, s, first)
+				raw := look(testKey)
+				if got := raw.Delivered(before); got != tc.delivered {
+					t.Errorf("Delivered() = %v, want %v", got, tc.delivered)
+				}
+				if got := raw.SameAs(before, raw.TombStart); got != tc.same {
+					t.Errorf("SameAs() = %v, want %v", got, tc.same)
+				}
+				if got := total(raw.Spend("daily", raw.TombStart), "org-a"); got != tc.spend {
+					t.Errorf("spend = %v, want %v", got, tc.spend)
+				}
+				now, err := s.Waiting(ctx)
+				if err != nil || !raw.SameAs(now, raw.TombStart) || raw.Delivered(now) {
+					t.Errorf("a look does not agree with what waits: %v, %v", now, err)
+				}
+			})
+		}
+	}
+	t.Run("sealed with another key", func(t *testing.T) {
+		s := stores["folder"](t)
+		putBatch(t, s, batch(t, entry("org-a", "req-1", 1, time.Now())))
+		before, _ := s.Waiting(ctx)
+		raw, err := s.Snapshot(ctx, []byte("another key"))
+		if err != nil || len(before) != 1 || raw.Delivered(before) || total(raw.Spend("daily", raw.TombStart), "org-a") != 0 {
+			t.Errorf("it counts as delivered, or in the spend: %v, %+v, %v", before, raw, err)
+		}
+	})
+}
+
+// endingContext ends after its error was asked for a number of times.
+type endingContext struct {
+	context.Context
+	left int
+}
+
+func (c *endingContext) Err() error {
+	if c.left--; c.left < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestASnapshotGoesOnWhereTheLastOneStopped(t *testing.T) {
+	s, _ := openSpool(t, t.TempDir(), 64<<20)
+	const batches = 2*snapshotReads + 10
+	for i := range batches {
+		putBatch(t, s, batch(t, entry("org-a", fmt.Sprint("req-", i), 1, time.Now())))
+	}
+	tries := 0
+	for {
+		raw, err := s.Snapshot(&endingContext{Context: context.Background(), left: snapshotReads + 20}, testKey)
+		if tries++; err == nil {
+			if got := total(raw.Spend("daily", raw.TombStart), "org-a"); got != batches {
+				t.Fatalf("spend = %v, want %v", got, batches)
+			}
+			break
+		}
+		if tries > 5 {
+			t.Fatalf("no end after %d tries: %v", tries, err)
+		}
+	}
+	if tries < 2 {
+		t.Fatal("the first try was not cut off")
+	}
+}
