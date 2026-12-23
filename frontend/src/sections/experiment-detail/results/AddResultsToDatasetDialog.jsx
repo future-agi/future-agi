@@ -176,7 +176,7 @@ function CopyColumns({
               >
                 {l.label}
               </Typography>
-              <Iconify icon="solar:arrow-right-linear" width={14} />
+              <Iconify icon="solar:arrow-right-linear" width={13} />
               {target === "new" ? (
                 <Typography
                   typography="s2"
@@ -704,7 +704,7 @@ const AddResultsToDatasetDialog = ({
                     onClose(false);
                     navigate(partial.link);
                   }}
-                  startIcon={<Iconify icon="solar:square-top-down-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:square-top-down-linear" width={14} />}
                 >
                   {`Open ${partial.datasetName ?? "the dataset"}`}
                 </Button>
@@ -715,7 +715,7 @@ const AddResultsToDatasetDialog = ({
                   variant="text"
                   disabled={add.isPending}
                   onClick={retryFailed}
-                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                 >
                   {retryLabel}
                 </Button>

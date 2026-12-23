@@ -94,7 +94,7 @@ export default function ActorFormHeader({
             {typedName.trim() ? (
               initialsOf(typedName)
             ) : (
-              <Iconify icon="solar:user-linear" width={18} />
+              <Iconify icon="solar:user-linear" width={16} />
             )}
           </Box>
           <Box flex={1} minWidth={0}>
@@ -197,7 +197,7 @@ export default function ActorFormHeader({
                     px: 0.75,
                     borderRadius: 0.75,
                     typography: "s2",
-                    lineHeight: "28px",
+                    lineHeight: "25px",
                     display: "block",
                     whiteSpace: "nowrap",
                     overflow: "hidden",

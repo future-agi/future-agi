@@ -323,7 +323,7 @@ function CompareGrid({
                   >
                     <Iconify
                       icon="solar:alt-arrow-right-linear"
-                      width={14}
+                      width={13}
                       sx={chevronSx(open)}
                     />
                   </ButtonBase>
@@ -555,7 +555,7 @@ function CompareGrid({
                     >
                       <Iconify
                         icon="solar:alt-arrow-right-linear"
-                        width={13}
+                        width={12}
                         sx={chevronSx(!collapsed.has(g.key))}
                       />
                       <Typography

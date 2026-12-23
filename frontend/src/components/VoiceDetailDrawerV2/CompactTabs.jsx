@@ -53,7 +53,7 @@ const CompactTabs = ({ value, onChange, tabs }) => {
         <Tab
           key={tab.value}
           value={tab.value}
-          icon={tab.icon ? <Iconify icon={tab.icon} width={14} /> : undefined}
+          icon={tab.icon ? <Iconify icon={tab.icon} width={13} /> : undefined}
           iconPosition="start"
           label={tab.label}
         />

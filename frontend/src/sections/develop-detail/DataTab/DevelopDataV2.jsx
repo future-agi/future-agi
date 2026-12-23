@@ -112,10 +112,8 @@ import DatasetLoader from "../../develop/loaders/DatasetLoader";
 import { useEditSyntheticDataStore } from "src/sections/develop/AddRowDrawer/EditSyntheticData/state";
 import RunningSkeletonRenderer from "src/sections/common/DevelopCellRenderer/CellRenderers/RunningSkeletonRenderer";
 import { APP_CONSTANTS } from "src/utils/constants";
-import {
-  OutputTypes,
-  RefreshStatus,
-} from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
+import { OutputTypes } from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
+import { syncAndCheckRefresh } from "./runningColumnStatus";
 import { useAuthContext } from "src/auth/hooks";
 import { ROLES } from "src/utils/rolePermissionMapping";
 import { enqueueSnackbar } from "notistack";
@@ -205,64 +203,6 @@ const getColumnSourceId = (column) =>
   column?.source_id !== undefined ? column.source_id : column?.sourceId;
 const getColumnOriginType = (column) =>
   column?.origin_type !== undefined ? column.origin_type : column?.originType;
-const needsColumnRefresh = (column) =>
-  RefreshStatus.includes(column?.status) ||
-  (column?.status === "Queued" && getColumnOriginType(column) === "run_prompt");
-
-// Headers read the unfiltered first page even when a search, sort or scroll
-// makes the grid read a different page. Only copy job status, never its rows.
-function syncPromptStatuses(page, columns) {
-  const result = page?.data?.result;
-  const cached = result?.column_config;
-  const statuses = new Map(
-    columns
-      .filter((c) => getColumnOriginType(c) === "run_prompt")
-      .map((c) => [c.id, c.status]),
-  );
-  let changed = false;
-  const next = cached.map((c) => {
-    if (!statuses.has(c.id) || c.status === statuses.get(c.id)) return c;
-    changed = true;
-    return { ...c, status: statuses.get(c.id) };
-  });
-  if (!changed) return;
-  return {
-    ...page,
-    data: { ...page.data, result: { ...result, column_config: next } },
-  };
-}
-
-// Both getRows and the poll can be the first read to see a terminal run.
-// Cached pages and responses overtaken by a rerun cannot decide its status.
-function syncAndCheckRefresh(client, key, before, columns, cached = false) {
-  const current = client.getQueryState(key);
-  const headers = getResultColumnConfig(current?.data?.data?.result);
-  const isPrompt = (c) => getColumnOriginType(c) === "run_prompt";
-  if (!headers.some(isPrompt)) return columns.some(needsColumnRefresh);
-
-  if (cached || current.dataUpdateCount !== before?.dataUpdateCount) {
-    return (
-      headers.some((c) => isPrompt(c) && needsColumnRefresh(c)) ||
-      columns.some((c) => !isPrompt(c) && needsColumnRefresh(c))
-    );
-  }
-  const updated = client.setQueryData(
-    key,
-    (page) => syncPromptStatuses(page, columns),
-    {
-      updatedAt: current.dataUpdatedAt,
-    },
-  );
-  // setQueryData marks the page fresh, but we didn't refresh its rows.
-  if (updated && current.isInvalidated) {
-    client.invalidateQueries({
-      queryKey: key,
-      exact: true,
-      refetchType: "none",
-    });
-  }
-  return columns.some(needsColumnRefresh);
-}
 
 const getColumnIsFrozen = (column) =>
   column?.is_frozen !== undefined ? column.is_frozen : column?.isFrozen;
@@ -927,8 +867,8 @@ export const getAverageColumnConfig = (columns, tableRows) => {
                 display: "flex",
                 gap: 0.5,
                 alignItems: "center",
-                width: 12,
-                height: 12,
+                width: 11,
+                height: 11,
                 marginRight: "2px",
               }}
             />
@@ -936,8 +876,8 @@ export const getAverageColumnConfig = (columns, tableRows) => {
             <SvgColor
               src="/assets/icons/components/ic_coin.svg"
               sx={{
-                width: 15,
-                height: 15,
+                width: 14,
+                height: 14,
                 marginLeft: "16px",
                 marginRight: "2px",
                 color: "text.primary",
@@ -949,8 +889,8 @@ export const getAverageColumnConfig = (columns, tableRows) => {
               sx={{
                 display: "flex",
                 alignItems: "center",
-                width: 12,
-                height: 12,
+                width: 11,
+                height: 11,
                 marginLeft: "16px",
                 marginRight: "-2px",
               }}

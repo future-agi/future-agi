@@ -101,7 +101,7 @@ const StatusBadge = ({ status }) => {
       icon={
         <Iconify
           icon={info.icon}
-          width={14}
+          width={13}
           sx={
             status === "processing"
               ? {
@@ -726,7 +726,7 @@ export const UploadDrawer = ({
                 : "Configure Dataset"}
           </Typography>
           <IconButton size="small" aria-label="Close" onClick={handleClose}>
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Box>
 
@@ -734,7 +734,7 @@ export const UploadDrawer = ({
         <Stepper
           activeStep={step === 2 ? 0 : isConfigStep ? 1 : 0}
           alternativeLabel
-          sx={{ mb: 3, "& .MuiStepLabel-label": { fontSize: "12px" } }}
+          sx={{ mb: 3, "& .MuiStepLabel-label": { fontSize: "11px" } }}
         >
           <Step>
             <StepLabel>Choose Source</StepLabel>
@@ -789,7 +789,7 @@ export const UploadDrawer = ({
               >
                 <Iconify
                   icon="solar:cloud-upload-linear"
-                  width={24}
+                  width={22}
                   sx={{ color: "primary.main" }}
                 />
               </Box>
@@ -869,7 +869,7 @@ export const UploadDrawer = ({
               >
                 <Iconify
                   icon="solar:database-linear"
-                  width={20}
+                  width={18}
                   sx={{ color: "text.secondary" }}
                 />
               </Box>
@@ -883,7 +883,7 @@ export const UploadDrawer = ({
               </Box>
               <Iconify
                 icon="solar:alt-arrow-right-linear"
-                width={20}
+                width={18}
                 sx={{ color: "text.disabled" }}
               />
             </ButtonBase>
@@ -910,12 +910,12 @@ export const UploadDrawer = ({
                 startAdornment: (
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ mr: 0.5, color: "text.disabled" }}
                   />
                 ),
               }}
-              sx={{ "& .MuiInputBase-input": { fontSize: "12px" } }}
+              sx={{ "& .MuiInputBase-input": { fontSize: "11px" } }}
             />
 
             <Box
@@ -966,7 +966,7 @@ export const UploadDrawer = ({
                 >
                   <Iconify
                     icon="solar:table-linear"
-                    width={20}
+                    width={18}
                     sx={{ color: "primary.main", flexShrink: 0 }}
                   />
                   <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -981,7 +981,7 @@ export const UploadDrawer = ({
                   </Box>
                   <Iconify
                     icon="solar:alt-arrow-right-linear"
-                    width={20}
+                    width={18}
                     sx={{ color: "text.disabled", flexShrink: 0 }}
                   />
                 </ButtonBase>
@@ -1036,7 +1036,7 @@ export const UploadDrawer = ({
                         ? "solar:code-linear"
                         : "solar:file-text-linear"
                   }
-                  width={20}
+                  width={18}
                   sx={{ color: "primary.main", flexShrink: 0 }}
                 />
                 <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -1058,7 +1058,7 @@ export const UploadDrawer = ({
                     setJsonError("");
                   }}
                 >
-                  <Iconify icon="solar:close-linear" width={16} />
+                  <Iconify icon="solar:close-linear" width={14} />
                 </IconButton>
               </Box>
             )}
@@ -1086,7 +1086,7 @@ export const UploadDrawer = ({
               >
                 <Iconify
                   icon="solar:table-linear"
-                  width={20}
+                  width={18}
                   sx={{ color: "primary.main", flexShrink: 0 }}
                 />
                 <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -1111,7 +1111,7 @@ export const UploadDrawer = ({
                     setStep(2);
                   }}
                 >
-                  <Iconify icon="solar:close-linear" width={16} />
+                  <Iconify icon="solar:close-linear" width={14} />
                 </IconButton>
               </Box>
             )}
@@ -1200,7 +1200,7 @@ export const UploadDrawer = ({
               onChange={(e) => setName(e.target.value)}
               disabled={step === 3 && loadingDatasetData}
               fullWidth
-              sx={{ "& .MuiInputBase-input": { fontSize: "12px" } }}
+              sx={{ "& .MuiInputBase-input": { fontSize: "11px" } }}
             />
 
             {/* Variable mapping */}
@@ -1243,7 +1243,7 @@ export const UploadDrawer = ({
                       </Tooltip>
                       <Iconify
                         icon="solar:arrow-right-linear"
-                        width={14}
+                        width={13}
                         sx={{ color: "text.disabled", flexShrink: 0 }}
                       />
                       <TextField
@@ -1258,7 +1258,7 @@ export const UploadDrawer = ({
                             [varName]: e.target.value,
                           }))
                         }
-                        sx={{ "& .MuiInputBase-input": { fontSize: "12px" } }}
+                        sx={{ "& .MuiInputBase-input": { fontSize: "11px" } }}
                       >
                         <MenuItem value="">
                           <em>Skip</em>
@@ -1396,7 +1396,7 @@ const EmptyState = ({ onUpload, canEdit = true }) => (
     >
       <Iconify
         icon="solar:add-folder-linear"
-        width={28}
+        width={25}
         sx={{ color: "text.disabled" }}
       />
     </Box>
@@ -1638,7 +1638,7 @@ const GroundTruthSetupForm = ({
     bgcolor: "background.paper",
   };
   const sectionTitleSx = {
-    fontSize: "12px",
+    fontSize: "11px",
     fontWeight: 600,
     color: "text.primary",
   };
@@ -1646,9 +1646,9 @@ const GroundTruthSetupForm = ({
     width: 130,
     flexShrink: 0,
     color: "text.secondary",
-    fontSize: "12px",
+    fontSize: "11px",
   };
-  const fieldFontSx = { "& .MuiInputBase-input": { fontSize: "12px" } };
+  const fieldFontSx = { "& .MuiInputBase-input": { fontSize: "11px" } };
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
@@ -1682,7 +1682,7 @@ const GroundTruthSetupForm = ({
             variant="body2"
             sx={{
               fontWeight: 600,
-              fontSize: "12px",
+              fontSize: "11px",
               lineHeight: 1.3,
               wordBreak: "break-word",
             }}
@@ -1693,7 +1693,7 @@ const GroundTruthSetupForm = ({
             variant="caption"
             sx={{
               color: "text.secondary",
-              fontSize: "12px",
+              fontSize: "11px",
               lineHeight: 1.3,
               wordBreak: "break-word",
             }}
@@ -1719,14 +1719,14 @@ const GroundTruthSetupForm = ({
         <Typography sx={sectionTitleSx}>Inputs</Typography>
         <Typography
           variant="caption"
-          sx={{ color: "text.secondary", fontSize: "12px", mt: -0.5 }}
+          sx={{ color: "text.secondary", fontSize: "11px", mt: -0.5 }}
         >
           Map each template variable to a ground truth column.
         </Typography>
         {enabled && !hasMapping && liveVariables.length > 0 ? (
           <Typography
             variant="caption"
-            sx={{ color: "status.danger.fg", fontSize: "12px", mt: 0.25 }}
+            sx={{ color: "status.danger.fg", fontSize: "11px", mt: 0.25 }}
           >
             Map at least one input variable before saving with ground truth
             enabled.
@@ -1756,7 +1756,7 @@ const GroundTruthSetupForm = ({
               />
               <Iconify
                 icon="solar:arrow-right-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.disabled", flexShrink: 0 }}
               />
               <TextField
@@ -1791,7 +1791,7 @@ const GroundTruthSetupForm = ({
         <Typography sx={sectionTitleSx}>Reference output</Typography>
         <Typography
           variant="caption"
-          sx={{ color: "text.secondary", fontSize: "12px", mt: -0.5 }}
+          sx={{ color: "text.secondary", fontSize: "11px", mt: -0.5 }}
         >
           The expected answer the evaluator should converge toward for each
           example.
@@ -1799,7 +1799,7 @@ const GroundTruthSetupForm = ({
         {referenceHint && (
           <Typography
             variant="caption"
-            sx={{ color: "status.warning.fg", fontSize: "12px", mt: -0.25 }}
+            sx={{ color: "status.warning.fg", fontSize: "11px", mt: -0.25 }}
           >
             Values in this column must match the eval&apos;s output type.{" "}
             {referenceHint}
@@ -1811,7 +1811,7 @@ const GroundTruthSetupForm = ({
           </Typography>
           <Iconify
             icon="solar:arrow-right-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
           <TextField
@@ -1840,7 +1840,7 @@ const GroundTruthSetupForm = ({
           </Typography>
           <Iconify
             icon="solar:arrow-right-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
           <TextField
@@ -1868,7 +1868,7 @@ const GroundTruthSetupForm = ({
         <Typography sx={sectionTitleSx}>Retrieval</Typography>
         <Typography
           variant="caption"
-          sx={{ color: "text.secondary", fontSize: "12px", mt: -0.5 }}
+          sx={{ color: "text.secondary", fontSize: "11px", mt: -0.5 }}
         >
           On each eval run, the rows most similar to the input are attached to
           the judge prompt as calibration examples.
@@ -1916,7 +1916,7 @@ const GroundTruthSetupForm = ({
               gap: 0.5,
             }}
           >
-            <Iconify icon="solar:danger-circle-linear" width={14} />
+            <Iconify icon="solar:danger-circle-linear" width={13} />
             Pick the column that holds the reference output.
           </Typography>
         )}
@@ -1929,9 +1929,9 @@ const GroundTruthSetupForm = ({
               ctaPending ? (
                 <CircularProgress size={14} />
               ) : hasWork ? (
-                <Iconify icon="solar:diskette-linear" width={16} />
+                <Iconify icon="solar:diskette-linear" width={14} />
               ) : (
-                <Iconify icon="solar:check-linear" width={16} />
+                <Iconify icon="solar:check-linear" width={14} />
               )
             }
             sx={{ flex: 1, minWidth: 0 }}
@@ -1951,7 +1951,7 @@ const GroundTruthSetupForm = ({
               <Button
                 variant="text"
                 onClick={onTest}
-                endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+                endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
                 disabled={!onTest || (isJevModel && persistedEnabled)}
                 sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
               >
@@ -2091,7 +2091,7 @@ const EvalGroundTruthTab = ({
       sortable: true,
       filter: true,
       editable: false,
-      cellStyle: { fontSize: "12px" },
+      cellStyle: { fontSize: "11px" },
     }));
   }, [activeDataset?.columns, previewData?.columns]);
 
@@ -2178,7 +2178,7 @@ const EvalGroundTruthTab = ({
           >
             <Iconify
               icon="solar:database-linear"
-              width={20}
+              width={18}
               sx={{ color: "primary.main" }}
             />
             <Typography variant="body2" fontWeight={600}>
@@ -2237,7 +2237,7 @@ const EvalGroundTruthTab = ({
                   onClick={() => setDrawerOpen(true)}
                   disabled={!canEdit}
                 >
-                  <Iconify icon="solar:upload-minimalistic-linear" width={16} />
+                  <Iconify icon="solar:upload-minimalistic-linear" width={14} />
                 </IconButton>
               </span>
             </Tooltip>
@@ -2250,7 +2250,7 @@ const EvalGroundTruthTab = ({
                   onClick={() => setDeleteTarget(activeDataset)}
                   disabled={deleteGt.isPending || !canEdit}
                 >
-                  <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                  <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                 </IconButton>
               </span>
             </Tooltip>
@@ -2308,7 +2308,7 @@ const EvalGroundTruthTab = ({
                 <Typography
                   variant="body2"
                   fontWeight={600}
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   Data Preview
                 </Typography>
@@ -2333,7 +2333,7 @@ const EvalGroundTruthTab = ({
                   suppressCellFocus
                   enableCellTextSelection
                   ensureDomOrder
-                  overlayNoRowsTemplate="<span style='font-size:12px;opacity:0.5'>No data</span>"
+                  overlayNoRowsTemplate="<span style='font-size:11px;opacity:0.5'>No data</span>"
                   overlayLoadingTemplate="<span style='font-size:12px;opacity:0.5'>Loading...</span>"
                   loading={!previewData}
                 />

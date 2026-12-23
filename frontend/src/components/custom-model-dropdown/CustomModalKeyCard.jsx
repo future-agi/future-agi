@@ -290,8 +290,8 @@ const CustomModalKeyCard = ({ data, onDeleteClick }) => {
         {hasConfigJson ? (
           <Icon
             icon="gg-check-o"
-            width={16}
-            height={16}
+            width={14}
+            height={14}
             style={{
               color: theme.palette.green[400],
               marginRight: "2px",

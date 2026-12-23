@@ -224,7 +224,7 @@ export default function CredentialsForm({
                 size="small"
                 sx={{ mt: 0.5 }}
               >
-                <Iconify icon="solar:close-linear" width={16} />
+                <Iconify icon="solar:close-linear" width={14} />
               </IconButton>
             )}
           </Stack>
@@ -236,7 +236,7 @@ export default function CredentialsForm({
             size="small"
             color="inherit"
             onClick={() => setRows((current) => [...current, newRow()])}
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             sx={{ mt: 1 }}
           >
             {COPY.addVariable}

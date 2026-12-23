@@ -212,6 +212,7 @@ func TestRedisStoreFailureErrorsCarryNoContent(t *testing.T) {
 				"SetResult":   func() error { return s.SetResult(ctx, l, 0, res, time.Hour) },
 				"Cancel":      func() error { _, err := s.Cancel(ctx, keyMarker); return err },
 				"Finish":      func() error { return s.Finish(ctx, l, time.Now(), time.Hour) },
+				"List":        func() error { _, err := s.List(ctx, "org-SECRET"); return err },
 			}
 			for name, call := range calls {
 				err := call()

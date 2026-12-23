@@ -115,7 +115,7 @@ const JobStatusView = () => {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>

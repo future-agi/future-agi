@@ -124,7 +124,7 @@ export default function SlashCommandPicker({
               sx={{
                 color: "text.disabled",
                 fontWeight: 600,
-                fontSize: 12,
+                fontSize: 11,
                 textTransform: "none",
                 letterSpacing: 0,
               }}
@@ -154,7 +154,7 @@ export default function SlashCommandPicker({
               sx={{
                 color: "text.disabled",
                 fontWeight: 600,
-                fontSize: 12,
+                fontSize: 11,
                 textTransform: "none",
                 letterSpacing: 0,
               }}
@@ -202,13 +202,13 @@ function CommandRow({ cmd, isSelected, onSelect }) {
     >
       <Iconify
         icon={cmd.icon}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Typography
         sx={{
           fontFamily: "'SF Mono', 'Fira Code', monospace",
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 600,
           color: "text.primary",
           minWidth: 90,
@@ -219,7 +219,7 @@ function CommandRow({ cmd, isSelected, onSelect }) {
       </Typography>
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.secondary",
           whiteSpace: "nowrap",
           overflow: "hidden",

@@ -103,7 +103,7 @@ function RunStatusBadge({ run }) {
         px: 0.75,
         borderRadius: 0.5,
         typography: "s3",
-        lineHeight: "18px",
+        lineHeight: "16px",
         whiteSpace: "nowrap",
         bgcolor: "action.hover",
         color: "text.secondary",
@@ -200,7 +200,7 @@ function RunCard({ run, context, best, onOpenRow, selected, onToggleSelect }) {
                   px: 0.75,
                   borderRadius: 0.5,
                   typography: "s3",
-                  lineHeight: "18px",
+                  lineHeight: "16px",
                   bgcolor: "action.hover",
                   color: "text.secondary",
                 }}

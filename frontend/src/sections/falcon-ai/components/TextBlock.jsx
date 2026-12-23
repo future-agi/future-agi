@@ -98,7 +98,7 @@ function FalconLink({ node, href, children, ...rest }) {
           data-external-link-cue=""
           sx={{ display: "inline-flex", ml: 0.25, verticalAlign: "-0.1em" }}
         >
-          <Iconify icon="solar:arrow-right-up-linear" width={12} />
+          <Iconify icon="solar:arrow-right-up-linear" width={11} />
         </Box>
       </SafeLink>
     );
@@ -184,7 +184,7 @@ function CodeBlockWrapper({ children, className }) {
         <Box
           component="span"
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontFamily: "'SF Mono', 'Fira Code', Menlo, Consolas, monospace",
             color: "text.disabled",
             textTransform: "none",
@@ -204,7 +204,7 @@ function CodeBlockWrapper({ children, className }) {
         >
           <Iconify
             icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-            width={14}
+            width={13}
           />
         </IconButton>
       </Box>
@@ -214,7 +214,7 @@ function CodeBlockWrapper({ children, className }) {
           m: 0,
           p: 1.5,
           overflow: "auto",
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.6,
           fontFamily: "'SF Mono', 'Fira Code', Menlo, Consolas, monospace",
           bgcolor: "background.paper",
@@ -238,7 +238,7 @@ export default function TextBlock({ content }) {
   return (
     <Box
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         lineHeight: 1.7,
         color: "text.primary",
         wordBreak: "break-word",
@@ -256,15 +256,15 @@ export default function TextBlock({ content }) {
           lineHeight: 1.3,
           color: "text.primary",
         },
-        "& h1": { fontSize: 20 },
-        "& h2": { fontSize: 16 },
-        "& h3": { fontSize: 12 },
+        "& h1": { fontSize: 18 },
+        "& h2": { fontSize: 14 },
+        "& h3": { fontSize: 11 },
         // Tables
         "& table": {
           borderCollapse: "collapse",
           width: "100%",
           my: 1.5,
-          fontSize: 12,
+          fontSize: 11,
           borderRadius: "8px",
           overflow: "hidden",
           border: 1,
@@ -276,7 +276,7 @@ export default function TextBlock({ content }) {
           px: 1.5,
           py: 1,
           textAlign: "left",
-          fontSize: 12,
+          fontSize: 11,
           color: "text.secondary",
           borderBottom: 1,
           borderColor: "border.default",
@@ -286,7 +286,7 @@ export default function TextBlock({ content }) {
           py: 0.75,
           borderBottom: 1,
           borderColor: "divider",
-          fontSize: 12,
+          fontSize: 11,
           color: "text.primary",
         },
         "& tr:last-child td": {

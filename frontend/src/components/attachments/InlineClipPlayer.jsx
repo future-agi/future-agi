@@ -131,7 +131,7 @@ export default function InlineClipPlayer({
         aria-disabled={busy}
         startIcon={
           <Iconify
-            width={14}
+            width={13}
             icon={playing ? "solar:pause-linear" : "solar:play-linear"}
           />
         }

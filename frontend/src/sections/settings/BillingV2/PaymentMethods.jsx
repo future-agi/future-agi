@@ -387,6 +387,11 @@ export default function PaymentMethods({ showBillingProfile = false }) {
         </Section>
       ) : (
         <Stack spacing={1.5}>
+          {!methods.some((pm) => pm.is_default) && (
+            <Alert severity="warning" data-testid="no-default-card-notice">
+              No default card. Choose one to use for payments.
+            </Alert>
+          )}
           {methods.map((pm) => {
             const brandIcon =
               BRAND_ICONS[pm.brand?.toLowerCase()] || "solar:card-linear";
@@ -424,15 +429,15 @@ export default function PaymentMethods({ showBillingProfile = false }) {
                           flexShrink: 0,
                         }}
                       >
-                        <Iconify icon={brandIcon} width={28} />
+                        <Iconify icon={brandIcon} width={25} />
                       </Box>
                     ) : (
-                      <Iconify icon={brandIcon} width={28} />
+                      <Iconify icon={brandIcon} width={25} />
                     )}
                     <Box minWidth={0}>
                       <Typography
                         sx={{
-                          fontSize: 13,
+                          fontSize: 12,
                           fontWeight: 600,
                           fontVariantNumeric: "tabular-nums",
                         }}
@@ -479,7 +484,7 @@ export default function PaymentMethods({ showBillingProfile = false }) {
                       disabled={!canEdit}
                       aria-describedby={describedBy}
                     >
-                      <Iconify icon="solar:trash-bin-trash-linear" width={20} />
+                      <Iconify icon="solar:trash-bin-trash-linear" width={18} />
                     </IconButton>
                   </Stack>
                 </Stack>
@@ -708,7 +713,11 @@ export default function PaymentMethods({ showBillingProfile = false }) {
         }}
         closeDisabled={deleteMutation.isPending}
         title="Remove Payment Method?"
-        content={`Remove ${brandName(deleteTarget?.brand)} •••• ${deleteTarget?.last4 ?? ""}? This cannot be undone.`}
+        content={
+          deleteTarget?.is_default
+            ? `Remove ${brandName(deleteTarget?.brand)} •••• ${deleteTarget?.last4 ?? ""}? This is your default card. Choose another default, or future payments may fail. This cannot be undone.`
+            : `Remove ${brandName(deleteTarget?.brand)} •••• ${deleteTarget?.last4 ?? ""}? This cannot be undone.`
+        }
         action={
           <LoadingButton
             size="small"

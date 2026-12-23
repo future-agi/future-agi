@@ -29,7 +29,7 @@ const EditButton = ({ label, onClick }) => (
       onClick={onClick}
       sx={{ p: 0.5, color: "text.secondary" }}
     >
-      <Iconify icon="solar:pen-linear" width={15} />
+      <Iconify icon="solar:pen-linear" width={14} />
     </IconButton>
   </CustomTooltip>
 );
@@ -171,12 +171,12 @@ const MetadataSection = ({
                   ? "solar:alt-arrow-down-bold"
                   : "solar:alt-arrow-right-bold"
               }
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
             />
             <Iconify
               icon="solar:code-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary" }}
             />
             {/* IT-R2 G5 P6: one Metadata section; the row's own JSON reads

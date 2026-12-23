@@ -38,7 +38,7 @@ describe("Analytics KPIs with no requests", () => {
         <AnalyticsKpis overview={NO_TRAFFIC} />
       </ThemeProvider>,
     );
-    const kpis = within(screen.getByRole("list", { name: "Key metrics" }));
+    const kpis = within(screen.getByRole("group", { name: "Key metrics" }));
     expect(figure(kpis, "Requests")).toHaveTextContent(/^0/);
     expect(figure(kpis, "Tokens")).toHaveTextContent(/^0/);
     expect(figure(kpis, "Cost")).toHaveTextContent(/^\$0\.00/);
@@ -67,7 +67,7 @@ function renderKpis(overview, period = "24 hours") {
       <AnalyticsKpis overview={overview} period={period} />
     </ThemeProvider>,
   );
-  return within(screen.getByRole("list", { name: "Key metrics" }));
+  return within(screen.getByRole("group", { name: "Key metrics" }));
 }
 
 const DELTA = /^[+-]\d+(\.\d)?%$/;
@@ -113,16 +113,16 @@ describe("Analytics KPI deltas", () => {
     expect(kpis.getByText("+20.0%")).toHaveStyle({ color: secondary });
     expect(kpis.getByText("+15.0%")).toHaveStyle({ color: secondary });
     expect(kpis.getByText("+33.3%")).toHaveStyle({ color: secondary });
-    // Up is bad for cost (error.dark), down is good for latency and errors
-    // (green.700): both clear 4.5:1 on white, unlike error.main / success.main.
+    // Up is bad for cost, down is good for latency and errors: the
+    // design-system status text colours.
     expect(kpis.getByText("+10.0%")).toHaveStyle({
-      color: LIGHT.palette.error.dark,
+      color: LIGHT.palette.status.danger.fg,
     });
     expect(kpis.getByText("-5.0%")).toHaveStyle({
-      color: LIGHT.palette.green[700],
+      color: LIGHT.palette.status.success.fg,
     });
     expect(kpis.getByText("-50.0%")).toHaveStyle({
-      color: LIGHT.palette.green[700],
+      color: LIGHT.palette.status.success.fg,
     });
   });
 
@@ -137,13 +137,12 @@ describe("Analytics KPI deltas", () => {
     );
   });
 
-  it("lets a long value wrap instead of cutting it off", () => {
+  it("keeps a long value whole in the figure", () => {
     const kpis = renderKpis({
       total_requests: { value: 500, trend: 25 },
       total_cost: { value: "0.0000390", trend: 10 },
     });
-    const cost = figure(kpis, "Cost");
-    expect(cost.className).not.toMatch(/noWrap/);
+    expect(figure(kpis, "Cost")).toHaveTextContent(/^\$0\.000039/);
   });
 });
 
@@ -168,7 +167,7 @@ describe("Analytics KPIs over requests with no price", () => {
 
   it("every request unpriced: the Cost reads an em dash titled No price found, never $0.00", () => {
     renderKpis(busy({ value: "0", trend: 0, unpriced_requests: 600 }));
-    const kpis = within(screen.getByRole("list", { name: "Key metrics" }));
+    const kpis = within(screen.getByRole("group", { name: "Key metrics" }));
     const cost = figure(kpis, "Cost");
     expect(cost).toHaveTextContent(/^—$/);
     expect(within(cost).getByTitle("No price found")).toBeVisible();
@@ -176,7 +175,7 @@ describe("Analytics KPIs over requests with no price", () => {
 
   it("some requests unpriced: the Cost reads the priced part as a floor, with no change shown", () => {
     renderKpis(busy({ value: "0.035", trend: 40, unpriced_requests: 3 }));
-    const kpis = within(screen.getByRole("list", { name: "Key metrics" }));
+    const kpis = within(screen.getByRole("group", { name: "Key metrics" }));
     const cost = figure(kpis, "Cost");
     // A lower bound must not round $0.035 up.
     expect(cost).toHaveTextContent(/^≥\s\$0\.035$/);

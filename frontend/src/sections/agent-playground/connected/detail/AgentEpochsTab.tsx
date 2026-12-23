@@ -183,7 +183,7 @@ export default function AgentEpochsTab() {
       variant="contained"
       color="primary"
       disabled={!presetAgent}
-      startIcon={<Iconify icon="solar:add-linear" width={16} />}
+      startIcon={<Iconify icon="solar:add-linear" width={14} />}
       onClick={() => setCreating(true)}
       data-testid="agent-epochs-new-button"
     >
@@ -236,7 +236,7 @@ export default function AgentEpochsTab() {
                   <InputAdornment position="start">
                     <Iconify
                       icon="solar:magnifer-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.subtitle" }}
                     />
                   </InputAdornment>

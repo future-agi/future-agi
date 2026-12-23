@@ -159,7 +159,7 @@ export default function FieldCollabMenu({
         onClick={(e) => setAnchor(e.currentTarget)}
         sx={{ p: 0.5, color: "text.secondary" }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -171,7 +171,7 @@ export default function FieldCollabMenu({
           ? [
               <ListSubheader
                 key="h"
-                sx={{ typography: "s3", lineHeight: "28px" }}
+                sx={{ typography: "s3", lineHeight: "25px" }}
               >
                 {`Translate ${name} to`}
               </ListSubheader>,
@@ -208,7 +208,7 @@ export default function FieldCollabMenu({
                   }}
                 >
                   <ListItemIcon sx={{ mt: 0.25, opacity: 0.6 }}>
-                    <Iconify icon="solar:globe-linear" width={16} />
+                    <Iconify icon="solar:globe-linear" width={14} />
                   </ListItemIcon>
                   <ListItemText
                     sx={{ my: 0 }}
@@ -230,7 +230,7 @@ export default function FieldCollabMenu({
                   onClick={() => setLevel("targets")}
                 >
                   <ListItemIcon>
-                    <Iconify icon="solar:globe-linear" width={16} />
+                    <Iconify icon="solar:globe-linear" width={14} />
                   </ListItemIcon>
                   Translate to…
                 </MenuItem>
@@ -249,7 +249,7 @@ export default function FieldCollabMenu({
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="solar:chat-round-line-linear" width={16} />
+                    <Iconify icon="solar:chat-round-line-linear" width={14} />
                   </ListItemIcon>
                   Comment on this field
                 </MenuItem>

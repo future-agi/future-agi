@@ -68,7 +68,7 @@ export function clearBuildDrafts(way, keep = []) {
 }
 
 export const SECRET_ENV_NAME =
-  /(KEY|SECRET|TOKEN|PASSWORD|PASS|PWD|DSN|CREDENTIAL|AUTH|URL|URI|CONN|PAT|JWT|COOKIE|SESSION|WEBHOOK)/i;
+  /(KEY|SECRET|TOKEN|PASSWORD|PASS|PWD|DSN|CREDENTIAL|AUTH|DATABASE_URL|CONN|PAT|JWT|COOKIE|SESSION|WEBHOOK)/i;
 
 // Strict allowlist of non-secret configuration variable names/suffixes that
 // are safe to keep in sessionStorage across a page reload.

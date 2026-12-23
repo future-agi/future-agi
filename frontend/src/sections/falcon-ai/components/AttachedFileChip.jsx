@@ -83,7 +83,7 @@ export default function AttachedFileChip({ file, onRemove, readOnly }) {
             ? "solar:danger-triangle-linear"
             : getFileIcon(file.content_type)
         }
-        width={16}
+        width={14}
         sx={{
           color: hasLoadError
             ? "error.main"
@@ -95,7 +95,7 @@ export default function AttachedFileChip({ file, onRemove, readOnly }) {
       />
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.4,
           color: "text.primary",
           overflow: "hidden",
@@ -107,7 +107,7 @@ export default function AttachedFileChip({ file, onRemove, readOnly }) {
       </Typography>
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.disabled",
           flexShrink: 0,
         }}
@@ -118,7 +118,7 @@ export default function AttachedFileChip({ file, onRemove, readOnly }) {
         <Typography
           component="span"
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: hasLoadError ? "error.main" : "warning.main",
             flexShrink: 0,
@@ -140,7 +140,7 @@ export default function AttachedFileChip({ file, onRemove, readOnly }) {
             "&:hover": { color: "text.secondary" },
           }}
         >
-          <Iconify icon="solar:close-linear" width={14} />
+          <Iconify icon="solar:close-linear" width={13} />
         </IconButton>
       )}
     </Box>

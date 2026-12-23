@@ -23,6 +23,7 @@ from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
+from accounts.permissions import RefusesMcpKey
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
@@ -30,6 +31,7 @@ from accounts.stream_access import (
 from accounts.utils import get_request_organization
 from agentcc.models import AgentccCustomPropertySchema, AgentccRequestLog
 from agentcc.models.request_log import RequestLogTag
+from agentcc.request_log_scope import OrganizationRequestLogScopeMixin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.serializers.request_log import (
     AgentccRequestLogDetailSerializer,
@@ -59,9 +61,9 @@ from agentcc.services.cost_pricing import (
     effective_cost_expression,
 )
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
+from agentcc.services.read_time_limit import limit_read_time
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -109,6 +111,35 @@ def _metadata_matches_any(key, values):
     return match
 
 
+# Query param: column of the log entry v2 list filters.
+V2_LIST_FILTERS = {
+    "credential_type": "credential_type",
+    "agent_id": "agent_id",
+    "run_id": "agent_run_id",
+    "step": "agent_step",
+    "policy_variant": "policy_variant",
+    "env": "agent_env",
+}
+
+
+def _error_category_q(categories):
+    """Rows in any of the categories: the column, or for a row without one the
+    metadata key that rows stored before the column existed carry. The volume
+    strip (get_request_volume) reads a row's category the same way."""
+    return Q(error_category__in=categories) | Q(
+        error_category__isnull=True, metadata__error_category__in=categories
+    )
+
+
+def _error_class_q(error_classes):
+    """Rows whose metadata or any recorded attempt carries one of the error classes."""
+    match = Q()
+    for error_class in error_classes:
+        match |= Q(metadata__contains={"error_class": error_class})
+        match |= Q(metadata__contains={"attempts": [{"error_class": error_class}]})
+    return match
+
+
 def _apply_search(queryset, raw_query):
     """Apply request-log search semantics shared by list/search/export paths."""
     q = (raw_query or "").strip()
@@ -125,7 +156,7 @@ def _apply_search(queryset, raw_query):
     )
 
 
-class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelViewSet):
+class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccRequestLogSerializer
     queryset = AgentccRequestLog.no_workspace_objects.all()
@@ -200,9 +231,26 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
 
         billing_modes = _parse_csv(params.get("billing_mode"))
         if billing_modes:
+            # A log entry v2 stores the mode in its column; an older row
+            # carries it only in metadata.
             queryset = queryset.filter(
-                _metadata_matches_any("billing_mode", billing_modes)
+                Q(billing_mode__in=billing_modes)
+                | _metadata_matches_any("billing_mode", billing_modes)
             )
+
+        error_categories = _parse_csv(params.get("error_category"))
+        if error_categories:
+            queryset = queryset.filter(_error_category_q(error_categories))
+
+        error_classes = _parse_csv(params.get("error_class"))
+        if error_classes:
+            queryset = queryset.filter(_error_class_q(error_classes))
+
+        # Log entry v2 filters: any listed value matches.
+        for param, column in V2_LIST_FILTERS.items():
+            values = _parse_csv(params.get(param))
+            if values:
+                queryset = queryset.filter(**{f"{column}__in": values})
 
         if self._status_codes is not None:
             queryset = queryset.filter(status_code__in=self._status_codes)
@@ -355,15 +403,23 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 if ordering == "cost":
                     queryset = queryset.annotate(
                         _effective_cost=effective_cost_expression()
-                    ).order_by(F("_effective_cost").asc(nulls_last=True), "-started_at")
+                    ).order_by(
+                        F("_effective_cost").asc(nulls_last=True),
+                        "-started_at",
+                        "id",
+                    )
                 elif ordering == "-cost":
                     queryset = queryset.annotate(
                         _effective_cost=effective_cost_expression()
                     ).order_by(
-                        F("_effective_cost").desc(nulls_last=True), "-started_at"
+                        F("_effective_cost").desc(nulls_last=True),
+                        "-started_at",
+                        "id",
                     )
+                elif ordering in ("started_at", "-started_at"):
+                    queryset = queryset.order_by(ordering, "id")
                 else:
-                    queryset = queryset.order_by(ordering)
+                    queryset = queryset.order_by(ordering, "-started_at", "id")
 
         return queryset
 
@@ -371,6 +427,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         query_serializer=GatewayRequestLogQuerySerializer,
         auto_schema=ExplicitQueryAutoSchema,
     )
+    @limit_read_time
     def list(self, request, *args, **kwargs):
         self._status_codes = request.validated_query_data.get("status_code")
         try:
@@ -392,7 +449,9 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         try:
             instance = self.get_object()
             return self._gm.success_response(
-                AgentccRequestLogDetailSerializer(instance).data
+                AgentccRequestLogDetailSerializer(
+                    instance, context=self.get_serializer_context()
+                ).data
             )
         except (Http404, NotFound):
             return self._gm.not_found("Request log not found")
@@ -401,6 +460,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             return self._gm.not_found("Request log not found")
 
     @action(detail=False, methods=["get"])
+    @limit_read_time
     def search(self, request):
         """Full-text search across model, provider, error_message, request_id."""
         self._status_codes = self._validated_status_codes(request.query_params)
@@ -437,6 +497,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         url_path="metadata-values",
         pagination_class=None,
     )
+    @limit_read_time
     def metadata_values(self, request):
         """Provider, model, application, service and custom tags seen in recent requests."""
         try:
@@ -465,6 +526,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         },
     )
     @action(detail=False, methods=["get"], pagination_class=None)
+    @limit_read_time
     def volume(self, request):
         """Requests, errors and refusals per time bucket, under the list's own filters."""
         self._status_codes = self._validated_status_codes(request.query_params)
@@ -473,20 +535,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 request.query_params
             )
             queryset = self.get_queryset()
-            raw_categories = request.query_params.get("error_category")
-            if raw_categories:
-                categories = [c.strip() for c in raw_categories.split(",") if c.strip()]
-                if categories:
-                    has_col = any(
-                        f.name == "error_category"
-                        for f in queryset.model._meta.get_fields()
-                    )
-                    if has_col:
-                        queryset = queryset.filter(error_category__in=categories)
-                    else:
-                        queryset = queryset.filter(
-                            metadata__error_category__in=categories
-                        )
+            # get_queryset applied the error_category filter.
             result = get_request_volume(
                 queryset,
                 period_start,
@@ -504,6 +553,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             return self._gm.bad_request("Could not count requests over time")
 
     @action(detail=False, methods=["get"])
+    @limit_read_time
     def sessions(self, request):
         """Aggregate request logs by session_id."""
         self._status_codes = self._validated_status_codes(request.query_params)
@@ -541,18 +591,26 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             )
             if ordering == "total_cost":
                 sessions = sessions_qs.order_by(
-                    F("total_cost").asc(nulls_last=True), "-last_request_at"
+                    F("total_cost").asc(nulls_last=True),
+                    "-last_request_at",
+                    "session_id",
                 )
             elif ordering == "-total_cost":
                 sessions = sessions_qs.order_by(
-                    F("total_cost").desc(nulls_last=True), "-last_request_at"
+                    F("total_cost").desc(nulls_last=True),
+                    "-last_request_at",
+                    "session_id",
                 )
             else:
-                sessions = sessions_qs.order_by(ordering)
+                sessions = sessions_qs.order_by(ordering, "session_id")
 
-            page = self.paginate_queryset(list(sessions))
+            # Page on the ids, so only the sort key is computed for every session
+            # and the other columns only for the sessions of the page.
+            page = self.paginate_queryset(sessions.values_list("session_id", flat=True))
             if page is not None:
-                serializer = AgentccSessionSerializer(page, many=True)
+                serializer = AgentccSessionSerializer(
+                    sessions.filter(session_id__in=page), many=True
+                )
                 return self.get_paginated_response(serializer.data)
 
             result = list(sessions)
@@ -569,6 +627,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         methods=["get"],
         url_path=r"sessions/(?P<session_id>[^/.]+)",
     )
+    @limit_read_time
     def session_detail(self, request, session_id=None):
         """Get all logs for a specific session."""
         self._status_codes = self._validated_status_codes(request.query_params)
@@ -589,7 +648,13 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_session_detail_error", error=str(e))
             return self._gm.bad_request(str(e))
 
-    @action(detail=False, methods=["get"])
+    # Reads rows while streaming, after an MCP key's closing mark, and a row's
+    # error_message is upstream free text that can quote a simulation's prompt.
+    @action(
+        detail=False,
+        methods=["get"],
+        permission_classes=[IsAuthenticated, RefusesMcpKey],
+    )
     def export(self, request):
         """Export filtered request logs as CSV or JSON."""
         self._status_codes = self._validated_status_codes(request.query_params)
@@ -600,7 +665,18 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             if count == 0:
                 return self._gm.bad_request("No data to export")
 
-            if count > MAX_EXPORT_ROWS:
+            raw_max_rows = request.query_params.get("max_rows", "")
+            if raw_max_rows:
+                if (
+                    not (raw_max_rows.isascii() and raw_max_rows.isdigit())
+                    or int(raw_max_rows) < 1
+                ):
+                    return self._gm.bad_request(
+                        "max_rows must be a positive whole number"
+                    )
+                limit = min(int(raw_max_rows), MAX_EXPORT_ROWS)
+                queryset = queryset[:limit]
+            elif count > MAX_EXPORT_ROWS:
                 return self._gm.bad_request(
                     f"Export limited to {MAX_EXPORT_ROWS:,} rows. "
                     f"Current filter returns {count:,} rows. Please narrow your filters."

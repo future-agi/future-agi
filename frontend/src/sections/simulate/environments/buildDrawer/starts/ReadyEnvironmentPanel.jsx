@@ -37,6 +37,7 @@ import {
   shortImageDigest,
 } from "src/api/simulate-environments/containerImageWorlds";
 import { useAgentDetail } from "src/api/agents/agentDetail";
+import { useReadyRlAccess } from "src/api/rl-training/rlAccess";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { HostedAgentDialog } from "src/pages/dashboard/harness/ReleaseGallery";
 import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
@@ -47,6 +48,8 @@ import {
   graderLabelOf,
 } from "../../benchmarks/benchmarkCopy";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
+import { RL_COPY } from "../../workspace/rl/rl.constants";
+import RlTrainingGuide from "../../workspace/rl/RlTrainingGuide";
 import { BTN_SX, INPUT_SX, T12, T13 } from "../drawerStyles";
 import { MONO } from "../forms/formBits";
 import { modalityOfWorld } from "../worlds";
@@ -133,7 +136,7 @@ function WorldTab({ world, onUse, onCustomize }) {
       {world.lock && (
         <Alert
           severity="info"
-          icon={<Iconify icon="solar:lock-keyhole-linear" width={18} />}
+          icon={<Iconify icon="solar:lock-keyhole-linear" width={16} />}
         >
           Locked release · Train {world.lock.train} · Test {world.lock.test}{" "}
           tasks. The source tasks and scoring checks are fixed.
@@ -229,7 +232,7 @@ function WorldTab({ world, onUse, onCustomize }) {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={14}
+              width={13}
             />
           }
           sx={{ ...BTN_SX, alignSelf: "flex-start", color: "text.secondary" }}
@@ -316,7 +319,7 @@ function WorldTab({ world, onUse, onCustomize }) {
           variant="contained"
           color="primary"
           onClick={onUse}
-          endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+          endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
           sx={BTN_SX}
         >
           Use with my agent
@@ -716,7 +719,8 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 severity="error"
                 sx={{ ...T12 }}
                 action={
-                  <Button variant="outlined"
+                  <Button
+                    variant="outlined"
                     size="small"
                     color="inherit"
                     onClick={() => blocked.retry()}
@@ -751,7 +755,8 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                     isLockedBenchmark ? "task" : "scenario",
                   ),
                   `release ${world.releaseName}`,
-                  world.versionNumber != null && `version ${world.versionNumber}`,
+                  world.versionNumber != null &&
+                    `version ${world.versionNumber}`,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -779,7 +784,8 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 sx={{ ...T12 }}
                 action={
                   error.compositionId && (
-                    <Button variant="outlined"
+                    <Button
+                      variant="outlined"
                       size="small"
                       color="inherit"
                       onClick={() =>
@@ -899,7 +905,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                       !canRun
                     }
                     onClick={() => start("run")}
-                    startIcon={<Iconify icon="solar:play-bold" width={14} />}
+                    startIcon={<Iconify icon="solar:play-bold" width={13} />}
                     sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
                   >
                     {isLockedBenchmark
@@ -1049,7 +1055,7 @@ function CustomizeTab({ world }) {
             disabled={!ready}
             onClick={build}
             startIcon={
-              <Iconify icon="solar:pen-new-square-linear" width={14} />
+              <Iconify icon="solar:pen-new-square-linear" width={13} />
             }
             sx={BTN_SX}
           >
@@ -1068,8 +1074,8 @@ function CustomizeTab({ world }) {
 CustomizeTab.propTypes = { world: PropTypes.object.isRequired };
 
 /**
- * A ready environment, opened from its card: World, Use with my agent and Customize.
- * Published locks expose verified splits; RL endpoints are a separate capability.
+ * A ready environment, opened from its card: World, Use with my agent, Customize,
+ * and RL training when the ready RL access endpoint reports it trainable.
  */
 export default function ReadyEnvironmentPanel({
   item,
@@ -1078,6 +1084,10 @@ export default function ReadyEnvironmentPanel({
 }) {
   const { world } = item;
   const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
+  const readyAccess = useReadyRlAccess(world.suite?.id);
+  const hasRlTraining = Boolean(
+    readyAccess.data?.ready && (readyAccess.data.lock?.trainTasks ?? 0) > 0,
+  );
   const [params] = useSearchParams();
   const connecting = Boolean(params.get(READY_CONNECT_PARAM));
   const [tab, setTab] = useState(
@@ -1126,6 +1136,7 @@ export default function ReadyEnvironmentPanel({
           label={isLockedBenchmark ? "Copy to edit" : "Customize"}
           {...tabProps("customize")}
         />
+        {hasRlTraining && <Tab label={RL_COPY.title} {...tabProps("rl")} />}
       </Tabs>
       {panel(
         "world",
@@ -1144,6 +1155,15 @@ export default function ReadyEnvironmentPanel({
         />,
       )}
       {panel("customize", <CustomizeTab world={world} />)}
+      {hasRlTraining &&
+        panel(
+          "rl",
+          <RlTrainingGuide
+            env={{ id: "", name: world.name }}
+            access={readyAccess.data}
+            ready
+          />,
+        )}
     </Stack>
   );
 }

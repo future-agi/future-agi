@@ -71,7 +71,7 @@ export default function SurfaceTaskChips({
   const chipHeight = compact ? 20 : 22;
   const baseSx = {
     height: chipHeight,
-    fontSize: 11,
+    fontSize: 10,
     "& .MuiChip-label": { px: 0.75 },
   };
 
@@ -113,7 +113,7 @@ export default function SurfaceTaskChips({
           <Chip
             size="small"
             variant="outlined"
-            icon={<Iconify icon="solar:user-circle-linear" width={12} />}
+            icon={<Iconify icon="solar:user-circle-linear" width={11} />}
             label={operatorRole}
             sx={{ ...baseSx, maxWidth: compact ? 180 : 320 }}
           />
@@ -125,7 +125,7 @@ export default function SurfaceTaskChips({
           size="small"
           variant="soft"
           color={perturbationColor(item)}
-          icon={<Iconify icon="solar:shield-warning-linear" width={12} />}
+          icon={<Iconify icon="solar:shield-warning-linear" width={11} />}
           label={item}
           sx={baseSx}
         />

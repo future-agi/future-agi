@@ -352,7 +352,7 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
                     />
                     <Icon
                       icon="solar:download-minimalistic-linear"
-                      width="22"
+                      width="20"
                       color="var(--primary-main)"
                     />
                     <Box
@@ -372,7 +372,7 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
                           ? "Drop the audio file here..."
                           : "Choose a file or drag & drop it here"}
                       </Typography>
-                      <Typography sx={{ fontSize: "12px", color: grey[500] }}>
+                      <Typography sx={{ fontSize: "11px", color: grey[500] }}>
                         MP3, WAV, MPEG format
                       </Typography>
                       <Button
@@ -520,12 +520,12 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
                         maxWidth: "400px",
                       }}
                       fontWeight={500}
-                      fontSize="12px"
+                      fontSize="11px"
                     >
                       {audioData?.fileName}
                     </Typography>
                     {audioData?.size && (
-                      <Typography fontSize="12px" color="text.disabled">
+                      <Typography fontSize="11px" color="text.disabled">
                         {audioData.size} of {audioData.size}
                       </Typography>
                     )}
@@ -543,7 +543,7 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
                       <Icon
                         icon="solar:close-linear"
                         color="black"
-                        width={16}
+                        width={14}
                       />
                     ) : (
                       <SvgColor
@@ -622,7 +622,7 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
           </ShowComponent>
 
           <ShowComponent condition={error}>
-            <Typography sx={{ fontSize: "12px", mt: 1 }}>
+            <Typography sx={{ fontSize: "11px", mt: 1 }}>
               {errorMessage}{" "}
               <ButtonBase
                 component="span"
@@ -674,8 +674,8 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
                 <SvgColor
                   src={`/assets/icons/components/ic_save.svg`}
                   sx={{
-                    width: 20,
-                    height: 20,
+                    width: 18,
+                    height: 18,
                     mr: 1,
                     color: isDisabled
                       ? theme.palette.divider

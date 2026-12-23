@@ -236,7 +236,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => setAddLabelDrawerOpen(true)}
               sx={{ mt: 1 }}
             >
@@ -276,7 +276,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
               <Button
                 size="small"
                 variant="outlined"
-                startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={13} />}
                 onClick={() => setAddLabelDrawerOpen(true)}
               >
                 Add Label
@@ -287,7 +287,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
                 size="small"
                 variant="outlined"
                 data-inline-annotator-edit
-                startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+                startIcon={<Iconify icon="solar:pen-linear" width={13} />}
                 onClick={() => setEditing(true)}
               >
                 {hasScores ? "Edit" : "Annotate"}
@@ -373,7 +373,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
           Annotate
         </Typography>
         <IconButton size="small" onClick={handleCancel}>
-          <Iconify icon="solar:close-linear" width={20} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </Stack>
 

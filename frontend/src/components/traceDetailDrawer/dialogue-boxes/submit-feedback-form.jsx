@@ -48,7 +48,7 @@ const RADIO_STYLES = {
 };
 
 const CANCEL_BUTTON_STYLES = {
-  fontSize: "12px",
+  fontSize: "11px",
   height: "30px",
   borderColor: palette("light").whiteScale["500"],
   color: "text.primary",
@@ -58,7 +58,7 @@ const CANCEL_BUTTON_STYLES = {
 };
 
 const APPLY_BUTTON_STYLES = {
-  fontSize: "12px",
+  fontSize: "11px",
   bgcolor: "primary.main",
   color: "primary.contrastText",
   "&:hover": {
@@ -214,12 +214,12 @@ const FeedbackSubmissionModal = memo(
           >
             <Iconify
               icon="solar:close-linear"
-              width={24}
+              width={22}
               color="text.primary"
             />
           </IconButton>
 
-          <Typography sx={{ fontWeight: 600, fontSize: "16px", mb: 2, px: 2 }}>
+          <Typography sx={{ fontWeight: 600, fontSize: "14px", mb: 2, px: 2 }}>
             Your feedback is submitted
           </Typography>
 

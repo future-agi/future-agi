@@ -1,7 +1,7 @@
 .streaming-text {
   position: relative;
-  font-size: 12px;
-  line-height: 20px;
+  font-size: 11px;
+  line-height: 18px;
   font-family: "Inter", sans-serif;
 }
 
@@ -11,7 +11,7 @@
 .streaming-text h4,
 .streaming-text h5,
 .streaming-text h6 {
-  line-height: 32px;
+  line-height: 29px;
 }
 
 .streaming-text table {

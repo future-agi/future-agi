@@ -242,7 +242,7 @@ function memberRoleChipSx(role) {
     const tone = statusColors(theme, rolePaletteKey(role));
     return {
       height: 20,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       borderRadius: "4px",
       color: tone.fg,
@@ -414,7 +414,7 @@ function MembersCellRenderer({ data }) {
             "& .MuiAvatar-root": {
               width: 28,
               height: 28,
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
             },
           }}
@@ -743,7 +743,7 @@ export default function AnnotationQueueTable({
         <Box sx={{ py: 0.5 }}>
           {archivedView ? (
             <MenuItem onClick={() => handleAction("restore")}>
-              <Iconify icon="solar:archive-up-bold" width={16} sx={{ mr: 1 }} />
+              <Iconify icon="solar:archive-up-bold" width={14} sx={{ mr: 1 }} />
               Restore
             </MenuItem>
           ) : (
@@ -751,14 +751,14 @@ export default function AnnotationQueueTable({
               <MenuItem onClick={() => handleAction("edit")}>
                 <SvgColor
                   src="/assets/icons/ic_edit.svg"
-                  sx={{ width: 18, height: 18, mr: 1 }}
+                  sx={{ width: 16, height: 16, mr: 1 }}
                 />
                 Edit
               </MenuItem>
               <MenuItem onClick={() => handleAction("duplicate")}>
                 <SvgColor
                   src="/assets/icons/ic_duplicate.svg"
-                  sx={{ width: 18, height: 18, mr: 1 }}
+                  sx={{ width: 16, height: 16, mr: 1 }}
                 />
                 Duplicate
               </MenuItem>
@@ -772,7 +772,7 @@ export default function AnnotationQueueTable({
                     onStatusChange?.(queue, sa.value);
                   }}
                 >
-                  <Iconify icon={sa.icon} width={16} sx={{ mr: 1 }} />
+                  <Iconify icon={sa.icon} width={14} sx={{ mr: 1 }} />
                   {sa.label}
                 </MenuItem>
               ))}
@@ -780,7 +780,7 @@ export default function AnnotationQueueTable({
               <MenuItem onClick={() => handleAction("archive")}>
                 <Iconify
                   icon="solar:archive-down-bold"
-                  width={16}
+                  width={14}
                   sx={{ mr: 1 }}
                 />
                 Archive

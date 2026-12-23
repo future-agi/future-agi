@@ -110,8 +110,8 @@ const LeftMenu = ({
           <IconButton size="small" onClick={() => handleAction(action)}>
             <Iconify
               sx={{ cursor: "pointer" }}
-              height={24}
-              width={24}
+              height={22}
+              width={22}
               icon={icon}
               color="text.disabled"
             />
@@ -133,7 +133,7 @@ const LeftMenu = ({
         sx={{
           // width: "120px",
           flexGrow: 1,
-          fontSize: "16px",
+          fontSize: "14px",
           "& .MuiInputBase-input": {
             padding: 0,
           },

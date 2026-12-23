@@ -882,7 +882,7 @@ describe("ShareDialog verifier follow-ups (V2–V5)", () => {
     );
     render(dialog());
     expect(copyButton()).toBeDisabled();
-    expect(await screen.findByText(/no longer active/i)).toBeInTheDocument();
+    expect(await screen.findByText(/has expired/i)).toBeInTheDocument();
     expect(copyButton()).toBeDisabled();
     expect(createMutate).not.toHaveBeenCalled();
   });

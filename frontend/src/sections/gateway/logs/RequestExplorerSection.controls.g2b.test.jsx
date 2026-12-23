@@ -15,7 +15,7 @@ import { BUILTIN_COLUMNS } from "./columns/columnModel";
 import RequestExplorerSection from "./RequestExplorerSection";
 import { GatewayContext } from "../context/GatewayContext";
 
-// Controls ruling A3/A4: the Logs page's toolbar buttons are 32px high with a
+// Controls ruling A3/A4: the Logs page's toolbar buttons are 28px high with a
 // 6px radius; compact 28px is for dense table cells only.
 
 const columnsState = {
@@ -76,7 +76,7 @@ beforeEach(() => {
   window.history.pushState({}, "", "/dashboard/gateway/logs?status=error");
 });
 
-describe("Logs toolbar buttons are 32px, radius 6 (G2b)", () => {
+describe("Logs toolbar buttons are 28px, radius 6 (G2b)", () => {
   it.each([
     "Saved filters",
     "Filters",
@@ -103,7 +103,7 @@ describe("Logs toolbar buttons are 32px, radius 6 (G2b)", () => {
     );
     await screen.findByTestId("ag-grid");
     const style = getComputedStyle(screen.getByRole("button", { name }));
-    expect([name, style.height]).toEqual([name, "32px"]);
+    expect([name, style.height]).toEqual([name, "28px"]);
     expect([name, style.borderRadius]).toEqual([name, "6px"]);
   });
 });

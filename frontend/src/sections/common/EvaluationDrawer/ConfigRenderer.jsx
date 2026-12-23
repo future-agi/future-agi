@@ -126,8 +126,8 @@ const ListConfigRenderer = ({
                   <SvgColor
                     src="/assets/icons/ic_close.svg"
                     sx={{
-                      height: 12,
-                      width: 12,
+                      height: 11,
+                      width: 11,
                       color: "common.white",
                     }}
                   />
@@ -151,7 +151,7 @@ const ListConfigRenderer = ({
         }}
         startIcon={
           <SvgColor
-            width={20}
+            width={18}
             src="/assets/icons/action_buttons/ic_add.svg"
             sx={{
               color: "primary.main",

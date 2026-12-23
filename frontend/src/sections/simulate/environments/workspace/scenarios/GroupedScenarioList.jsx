@@ -101,7 +101,7 @@ function CollapsibleGroup({ group, env, onEdit, onRemove, onHideGroup, selection
         )}
         <Iconify
           icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-          width={15}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography sx={{ typography: "m3", fontWeight: "fontWeightMedium", color: "text.primary", flex: 1, minWidth: 0 }}>
@@ -130,7 +130,7 @@ function CollapsibleGroup({ group, env, onEdit, onRemove, onHideGroup, selection
               onKeyDown={(e) => e.stopPropagation()}
               sx={{ flexShrink: 0, color: "text.subtitle", "&:hover": { color: "text.primary" } }}
             >
-              <Iconify icon="solar:eye-closed-linear" width={15} />
+              <Iconify icon="solar:eye-closed-linear" width={14} />
             </IconButton>
           </Tooltip>
         )}
@@ -181,7 +181,7 @@ function CollapsibleGroup({ group, env, onEdit, onRemove, onHideGroup, selection
                       aria-label={SCENARIOS_COPY.editNamed(s.name || s.title)}
                       onClick={() => onEdit?.(s)}
                     >
-                      <Iconify icon="solar:pen-new-square-linear" width={15} sx={{ color: "text.subtitle" }} />
+                      <Iconify icon="solar:pen-new-square-linear" width={14} sx={{ color: "text.subtitle" }} />
                     </IconButton>
                   </Box>
                 </Tooltip>
@@ -193,7 +193,7 @@ function CollapsibleGroup({ group, env, onEdit, onRemove, onHideGroup, selection
                       aria-label={SCENARIOS_COPY.removeNamed(s.name || s.title)}
                       onClick={() => onRemove(s.id)}
                     >
-                      <Iconify icon="solar:trash-bin-trash-linear" width={15} sx={{ color: isArchived(s) ? "action.disabled" : "text.subtitle" }} />
+                      <Iconify icon="solar:trash-bin-trash-linear" width={14} sx={{ color: isArchived(s) ? "action.disabled" : "text.subtitle" }} />
                     </IconButton>
                   </Box>
                 </Tooltip>

@@ -183,7 +183,7 @@ export default function MetricFirstCalculation({
             color: "text.secondary",
           }}
         >
-          <Iconify icon="solar:clock-circle-linear" width={18} />
+          <Iconify icon="solar:clock-circle-linear" width={16} />
         </Box>
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography component="h2" variant="subtitle1" fontWeight={600}>
@@ -201,7 +201,7 @@ export default function MetricFirstCalculation({
           color="inherit"
           variant="outlined"
           size="small"
-          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
           disabled={checking}
           onClick={() => {
             void status.refetch();

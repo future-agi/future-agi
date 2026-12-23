@@ -28,7 +28,7 @@ const FilterTrigger = React.forwardRef(function FilterTrigger(
   ref,
 ) {
   if (appearance === "pill") {
-    const icon = <Iconify icon="solar:filter-linear" width={16} />;
+    const icon = <Iconify icon="solar:filter-linear" width={14} />;
     // Like Tracing's pill (ObserveToolbar), this sets no colour. Every Button
     // defaults to color="inherit" (theme default props), so the theme's
     // !important outlined border and hover border apply here exactly as on
@@ -73,7 +73,7 @@ const FilterTrigger = React.forwardRef(function FilterTrigger(
       onClick={onClick}
       aria-haspopup="dialog"
       aria-expanded={open}
-      startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+      startIcon={<Iconify icon="solar:filter-linear" width={14} />}
       sx={{
         flexShrink: 0,
         borderColor: "divider",

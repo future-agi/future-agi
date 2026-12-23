@@ -113,6 +113,7 @@ class WorkspaceAutoAssignMixin:
         current_workspace = get_current_workspace()
         if (
             current_workspace
+            and not getattr(self, "disable_auto_workspace_assignment", False)
             and hasattr(self, "workspace")
             and not self.pk  # Only for new instances
             and (not hasattr(self, "workspace_id") or not self.workspace_id)
@@ -219,6 +220,7 @@ class BaseModel(models.Model):
         current_workspace = get_current_workspace()
         if (
             current_workspace
+            and not getattr(self, "disable_auto_workspace_assignment", False)
             and hasattr(self, "workspace")
             and not self.pk  # Only for new instances
             and (not hasattr(self, "workspace_id") or not self.workspace_id)
@@ -244,6 +246,7 @@ class BaseModel(models.Model):
         current_organization = get_current_organization()
         if (
             current_organization
+            and not getattr(self, "disable_auto_organization_assignment", False)
             and hasattr(self, "organization")
             and not self.pk  # Only for new instances
             and (not hasattr(self, "organization_id") or not self.organization_id)
@@ -255,7 +258,17 @@ class BaseModel(models.Model):
     def delete(self, using=None, keep_parents=False):
         self.deleted = True
         self.deleted_at = timezone.now()
-        self.save()
+        had_opt_out = "disable_auto_workspace_assignment" in self.__dict__
+        prev_opt_out = self.__dict__.get("disable_auto_workspace_assignment")
+        if hasattr(self, "workspace_id") and not self.workspace_id:
+            self.disable_auto_workspace_assignment = True
+        try:
+            self.save()
+        finally:
+            if had_opt_out:
+                self.disable_auto_workspace_assignment = bool(prev_opt_out)
+            else:
+                self.__dict__.pop("disable_auto_workspace_assignment", None)
 
     @classmethod
     def get_current_context(cls):
@@ -336,13 +349,19 @@ class BaseModel(models.Model):
         """Ensure workspace and organization are set on this instance"""
         # Auto-assign workspace if workspace context is set and model has workspace field
         current_workspace = get_current_workspace()
-        if current_workspace and hasattr(self, "workspace") and not self.workspace_id:
+        if (
+            current_workspace
+            and not getattr(self, "disable_auto_workspace_assignment", False)
+            and hasattr(self, "workspace")
+            and not self.workspace_id
+        ):
             self.workspace = current_workspace
 
         # Auto-assign organization if organization context is set and model has organization field
         current_organization = get_current_organization()
         if (
             current_organization
+            and not getattr(self, "disable_auto_organization_assignment", False)
             and hasattr(self, "organization")
             and not self.organization_id
         ):

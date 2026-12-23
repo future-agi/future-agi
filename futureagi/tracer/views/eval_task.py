@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from itertools import islice
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -18,9 +19,11 @@ from django.db.models import (
     OuterRef,
     Prefetch,
     Q,
+    Subquery,
     Sum,
     Value,
 )
+from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce, Left, Length, NullIf
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -36,10 +39,12 @@ from rest_framework.response import Response
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.organization_membership import (
     OrganizationMembership,
     org_admin_q,
 )
+from evaluations.ran_on import ran_on_label
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import (
     PARTIAL_INPUT_MESSAGE,
@@ -95,6 +100,7 @@ from tracer.serializers.eval_task import (
 )
 from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.eval_tasks.dataset_source import SOURCE_TYPE_DATASET
 from tracer.services.eval_tasks.edit_options import validate_edit_action
 from tracer.services.eval_tasks.entries import (
     soft_delete_eval_results,
@@ -240,6 +246,7 @@ class _BoundedEvalTaskListQuerySerializer(EvalTaskListQuerySerializer):
         min_value=1,
         max_value=_EVAL_TASK_ROOT_MAX_PAGE_SIZE,
     )
+    source_type = serializers.ChoiceField(choices=[SOURCE_TYPE_DATASET], required=False)
 
 
 class _BoundedEvalTaskListWithProjectNameQuerySerializer(
@@ -533,7 +540,7 @@ def _build_usage_chart(aggregate_rows, start_date, end_date, bucket_delta):
     last_bucket = _floor_usage_bucket(
         end_date - timedelta(microseconds=1), bucket_delta
     )
-    chart_data = []
+    chart_data: list[dict[str, Any]] = []
     while current_bucket <= last_bucket:
         if len(chart_data) >= _USAGE_MAX_CHART_POINTS:
             raise ValueError("Evaluation usage chart exceeds its bounded point limit")
@@ -575,7 +582,7 @@ def _bounded_usage_aggregation_candidates_queryset(base_qs):
 def _bounded_usage_aggregation_rows(base_qs):
     """Read a deterministic, finite newest-first aggregation candidate page.
 
-    Candidate IDs are materialized before any ObservationSpan join. Date
+    Candidate IDs are materialized before any ObservationSpan read. Date
     filters applied by the caller can therefore inspect at most 5,000 point
     identities rather than scanning an eval task's entire history.
     """
@@ -618,10 +625,22 @@ def _hydrate_usage_aggregation_rows(candidate_ids, *, span_start=None, span_end=
         deleted=False,
         observation_span_id__isnull=False,
     )
+    if span_start is not None or span_end is not None:
+        # The collector stores spans in ClickHouse only, so most results have no
+        # Postgres span. Those are placed by their own creation time, the clock
+        # the rest of this endpoint uses. The span is read in a subquery because
+        # the null check above makes Django inner join it, which drops them.
+        span_created_at = ObservationSpan._base_manager.filter(
+            pk=OuterRef("observation_span_id")
+        ).values("created_at")
+        rows_qs = rows_qs.alias(
+            usage_row_time=Coalesce(Subquery(span_created_at), "created_at")
+        )
+    # In a Q, because mypy's Django plugin rejects an alias as a filter keyword.
     if span_start is not None:
-        rows_qs = rows_qs.filter(observation_span__created_at__gte=span_start)
+        rows_qs = rows_qs.filter(Q(usage_row_time__gte=span_start))
     if span_end is not None:
-        rows_qs = rows_qs.filter(observation_span__created_at__lte=span_end)
+        rows_qs = rows_qs.filter(Q(usage_row_time__lte=span_end))
     _ensure_usage_aggregation_json_bounded(rows_qs)
     return list(
         rows_qs.order_by("-created_at", "-id").values(
@@ -689,7 +708,6 @@ def _successful_usage_queryset(queryset):
 
 def _usage_logs_page_metadata(
     *,
-    include_summary,
     runs_period,
     period_sampled,
     page_number,
@@ -698,27 +716,22 @@ def _usage_logs_page_metadata(
     more_rows_exist,
     page_limit_reached=False,
 ):
-    """Publish internally consistent page-plus-one count metadata.
+    """Publish internally consistent period count and pagination metadata.
 
-    Summary reads know the selected-period count exactly unless their finite
-    5,000-row sample filled. Log-only reads deliberately skip that count, so
-    the current page plus its lookahead is the proven lower bound.
+    Both summary and log-only reads compute the capped selected-period count,
+    so ``runs_period`` is exact unless the shared 5,000-row sample cap filled.
     """
 
-    if include_summary and not period_sampled:
-        logs_count = runs_period
-        total_pages = max(1, (logs_count + page_size - 1) // page_size)
-        return logs_count, total_pages, False
-
-    if page_number > 1 and page_row_count == 0:
-        raise ValueError("Evaluation usage page is out of range.")
+    if not period_sampled:
+        total_pages = max(1, (runs_period + page_size - 1) // page_size)
+        if page_limit_reached:
+            total_pages = page_number
+        return runs_period, total_pages, False
 
     offset = (page_number - 1) * page_size if page_row_count else 0
     known_page_count = offset + page_row_count + int(more_rows_exist)
-    logs_count = max(runs_period if include_summary else 0, known_page_count)
-    count_is_lower_bound = (
-        period_sampled if include_summary else more_rows_exist
-    ) or page_limit_reached
+    logs_count = max(runs_period, known_page_count)
+    count_is_lower_bound = True
     lower_bound_pages = (logs_count + page_size - 1) // page_size
     total_pages = max(
         1,
@@ -955,7 +968,7 @@ def _bounded_usage_logs_queryset(queryset):
 def _bounded_usage_span_projection(span_ids, mapping_paths, *, project_id=None):
     """Fetch finite span identity plus only the JSON paths this page needs."""
 
-    annotations = {}
+    annotations: dict[str, Any] = {}
     input_preview, input_length = _usage_json_text_annotation(
         "span_attributes", "input"
     )
@@ -1043,7 +1056,7 @@ def _bounded_usage_span_context(logs_page, *, project_id=None):
     config_mappings = _bounded_usage_config_mappings(config_ids)
     bounded_entries_by_config = {}
     invalid_entries_by_config = {}
-    ordered_paths = []
+    ordered_paths: list[str] = []
     for config_id in sorted(config_ids):
         mapping_record = config_mappings.get(config_id, {})
         mapping = mapping_record.get("mapping") or {}
@@ -1102,7 +1115,7 @@ def _bounded_usage_span_context(logs_page, *, project_id=None):
             )
             if resolved is not None:
                 mappings[str(variable)] = resolved
-        omitted_fields = []
+        omitted_fields: list[str] = []
         if config_record.get("oversized"):
             _append_usage_omission(omitted_fields, "input_variables.mapping_oversized")
         elif len(config_mapping) > _USAGE_MAPPING_ENTRY_LIMIT:
@@ -1139,7 +1152,7 @@ def _bounded_usage_span_context(logs_page, *, project_id=None):
 def _aggregate_usage_chart_rows(rows, bucket_delta):
     """Aggregate one finite usage page into chart buckets in memory."""
 
-    buckets = defaultdict(
+    buckets: defaultdict[datetime, dict[str, float]] = defaultdict(
         lambda: {
             "calls": 0,
             "pass_count": 0,
@@ -1279,7 +1292,7 @@ def _compute_span_aggregation(rows):
     When the same ``(span, eval_config)`` has multiple rows (re-runs),
     the latest by ``created_at`` wins via the ORDER BY + first-seen set.
     """
-    result = defaultdict(dict)
+    result: defaultdict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     seen = set()
     for row in rows:
         if row.get("status") != EvalEntryStatus.COMPLETED or row.get("error") is True:
@@ -1650,7 +1663,7 @@ def _eval_task_progress_by_id(tasks):
     if not historical_ids:
         return {}
 
-    counts_by_task = defaultdict(Counter)
+    counts_by_task: defaultdict[str, Counter[str]] = defaultdict(Counter)
     rows = (
         EvalLogger.objects.filter(eval_task_id__in=historical_ids)
         .values("eval_task_id", "status")
@@ -2325,10 +2338,44 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 {"evals": "Evaluators must belong to the task project."}
             )
 
+    def _record_sampling_audit(self, eval_task, before_rate, before_policy):
+        if (
+            before_rate == eval_task.sampling_rate
+            and before_policy == eval_task.sampling_policy
+        ):
+            return
+        project = getattr(eval_task, "project", None)
+        org_id = getattr(project, "organization_id", None)
+        if not org_id:
+            return
+        user = getattr(self.request, "user", None)
+        actor = user if getattr(user, "is_authenticated", False) else None
+        AuditLog.objects.create(
+            organization_id=org_id,
+            actor=actor,
+            action=AuditAction.EVAL_TASK_SAMPLING_UPDATED,
+            scope=AuditScope.WORKSPACE,
+            target_id=eval_task.id,
+            metadata={
+                "task_id": str(eval_task.id),
+                "task_name": eval_task.name,
+                "project_id": (
+                    str(eval_task.project_id) if eval_task.project_id else None
+                ),
+                "old_sampling_rate": before_rate,
+                "new_sampling_rate": eval_task.sampling_rate,
+                "old_sampling_policy": before_policy,
+                "new_sampling_policy": eval_task.sampling_policy,
+            },
+        )
+
     def perform_update(self, serializer):
         # Runs under the task row lock taken by _locked_detail_edit.
         self._require_evals_in_task_project(serializer)
+        before_rate = serializer.instance.sampling_rate
+        before_policy = serializer.instance.sampling_policy
         super().perform_update(serializer)
+        self._record_sampling_audit(serializer.instance, before_rate, before_policy)
         # The detail edit answers with the evaluators the detail read shows:
         # those visible in the caller's workspace. An edit that does not send
         # evaluators keeps every stored link, including links to evaluators of
@@ -2349,15 +2396,16 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     @transaction.atomic
     def perform_destroy(self, instance):
         # Cascade soft-delete to the task's loggers and eval results so they
-        # don't outlive the deleted task (mirrors mark_eval_tasks_deleted).
-        # Its Instant eval run ends with it; the workflow pauses on commit.
+        # don't outlive the deleted task (mirrors bulk_delete and
+        # mark_eval_tasks_deleted). Lock order: InstantEvalRun -> EvalTask ->
+        # EvalLogger.
         end_instant_runs([instance.id])
+        instance.delete()
         now = timezone.now()
         EvalTaskLogger.objects.filter(eval_task_id=instance.id).update(
             deleted=True, deleted_at=now
         )
         soft_delete_eval_results(EvalLogger.objects.filter(eval_task_id=instance.id))
-        instance.delete()
 
     @primary_required
     @validated_request(
@@ -2387,7 +2435,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     filters["project_id"] = project_id
                 data["filters"] = filters
 
-                data["last_run"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+                data["last_run"] = timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
                 serializer = self.get_serializer(data=data)
                 serializer.is_valid(raise_exception=True)
                 reuse_existing = serializer.validated_data.pop("reuse_existing", False)
@@ -2514,6 +2562,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             )
 
             queryset = self.get_queryset()
+            if query_data.get("source_type") == SOURCE_TYPE_DATASET:
+                queryset = queryset.filter(
+                    filters__source_type=SOURCE_TYPE_DATASET
+                ).exclude(run_type=RunType.CONTINUOUS)
             orm_page = self._eval_task_orm_page(
                 queryset, query_data, include_project_name=False
             )
@@ -2628,6 +2680,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 .only(
                     "id",
                     "project_id",
+                    "created_at",
+                    "updated_at",
                     "start_time",
                     "end_time",
                     "status",
@@ -2734,9 +2788,26 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 group_limit=self._WARNING_GROUPS_LIMIT,
             )
 
+            start_time = eval_task.start_time
+            end_time = eval_task.end_time
+            if eval_task.run_type != RunType.CONTINUOUS and eval_task.status in (
+                EvalTaskStatus.COMPLETED,
+                EvalTaskStatus.FAILED,
+            ):
+                if start_time is None:
+                    start_time = eval_task.created_at
+                if end_time is None:
+                    end_time = eval_task.updated_at
+                if (
+                    start_time is not None
+                    and end_time is not None
+                    and end_time < start_time
+                ):
+                    end_time = start_time
+
             result = {
-                "start_time": eval_task.start_time,
-                "end_time": eval_task.end_time,
+                "start_time": start_time,
+                "end_time": end_time,
                 # Task status travels with the counts (same response) so the
                 # frontend can keep polling until it observes a terminal status,
                 # and the fetch that first sees "completed" already carries the
@@ -2859,8 +2930,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             # Soft-deleted rows are excluded (intentional departure from the
             # legacy path) so rollups reflect the user's current view of
             # the data. For compatibility, optional explicit bounds apply
-            # inclusively to the linked span's created_at. With no explicit
-            # bounds this stays task-wide and avoids a span join entirely.
+            # inclusively to the linked span's created_at, or to the result's
+            # own when the span has no Postgres row. With no explicit bounds
+            # this stays task-wide and reads no span at all.
             #
             # Spans-only semantics: session-target rows (``observation_span_id
             # IS NULL``) are excluded from both aggregations so the row set
@@ -2964,7 +3036,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             if include_summary:
                 total_runs, total_runs_is_lower_bound = _bounded_usage_count(base_qs)
                 period_rows, period_sampled = _bounded_period_usage_rows(period_qs)
-            runs_period = len(period_rows)
+                runs_period = len(period_rows)
+            else:
+                runs_period, period_sampled = _bounded_usage_count(period_qs)
 
             # ── Chart data — bucket by period and aggregate ──
             chart_data = []
@@ -2988,6 +3062,19 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             # JSON is deliberately projected in one separate PK-IN query below,
             # so a page never transfers each span's unrestricted attribute map.
             logs_qs = _bounded_usage_logs_queryset(period_qs)
+            show_ran_on = getattr(settings, "EVAL_RAN_ON_LABEL_ENABLED", True) is True
+            if show_ran_on:
+                logs_qs = logs_qs.annotate(
+                    usage_ran_on_model=Left(
+                        KT("output_metadata__ran_on_model"),
+                        _USAGE_DETAIL_TEXT_MAX_CHARS,
+                    ),
+                    # The model an agent evaluator was given for this run.
+                    usage_agent_model=Left(
+                        KT("output_metadata__agent_metadata__model_used"),
+                        _USAGE_DETAIL_TEXT_MAX_CHARS,
+                    ),
+                )
 
             page_number = query_data["page"]
             offset = (page_number - 1) * page_size
@@ -3000,7 +3087,11 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             )
             has_more = more_rows_exist and not page_limit_reached
 
-            if not include_summary and page_number > 1 and not logs_page:
+            if (
+                page_number > 1
+                and not logs_page
+                and (not include_summary or period_sampled)
+            ):
                 return self._gm.bad_request("Evaluation usage page is out of range.")
 
             span_context_by_log = _bounded_usage_span_context(
@@ -3196,6 +3287,14 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         },
                     }
                 )
+                if show_ran_on:
+                    run_detail = log_items[-1]["detail"]
+                    # An agent run's own record wins: the eval's model may
+                    # have been edited since the run.
+                    run_detail["model"] = log.usage_agent_model or run_detail["model"]
+                    run_detail["ran_on_label"] = ran_on_label(
+                        log.usage_ran_on_model, run_detail["model"]
+                    )
 
             next_url = (
                 replace_query_param(
@@ -3213,7 +3312,6 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             )
             logs_count, logs_total_pages, logs_count_is_lower_bound = (
                 _usage_logs_page_metadata(
-                    include_summary=include_summary,
                     runs_period=runs_period,
                     period_sampled=period_sampled,
                     page_number=page_number,
@@ -3234,7 +3332,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "count_is_lower_bound": logs_count_is_lower_bound,
                 "page_limit_reached": page_limit_reached,
             }
-            response = {
+            response: dict[str, Any] = {
                 "eval_task_id": str(eval_task_id),
                 "logs": logs_result,
                 # The selected window is never silently widened to all task
@@ -3768,7 +3866,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     # Keep the legacy action/row-limit errors ahead of model
                     # validation on percentage-only tasks, as before.
                     task_serializer.is_valid(raise_exception=True)
+                before_rate = eval_task.sampling_rate
+                before_policy = eval_task.sampling_policy
                 eval_task = task_serializer.save()
+                self._record_sampling_audit(eval_task, before_rate, before_policy)
                 if requested_evals is not None:
                     if preserved_hidden_evals and eval_task.sampling_policy:
                         # A sampling task may link only its own project's
@@ -3871,6 +3972,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             "filters",
             "sampling_rate",
             "sampling_policy",
+            "weekly_spend_limit_usd",
             "spans_limit",
             "evals",
             "run_type",
@@ -3879,7 +3981,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         for field in allowed_fields:
             value = validated_data.get(field)
             if value is not None or (
-                field == "sampling_policy" and field in validated_data
+                field in ("sampling_policy", "weekly_spend_limit_usd")
+                and field in validated_data
             ):
                 update_fields[field] = value
 

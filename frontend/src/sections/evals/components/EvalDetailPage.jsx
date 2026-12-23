@@ -66,6 +66,7 @@ import FewShotExamplesEditor, {
   partitionFewShotItems,
 } from "./FewShotExamplesEditor";
 import CodeEvalEditor from "./CodeEvalEditor";
+import { isEvalTemplateReadOnly } from "src/sections/common/EvalPicker/evalReadOnly";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
 import {
@@ -79,6 +80,7 @@ import {
 } from "../Helpers/compositeRuntimeConfig";
 import EvalFeedbackTab from "./EvalFeedbackTab";
 import EvalGroundTruthTab from "./EvalGroundTruthTab";
+import EvalAlertsTab, { buildEvalAlertCreateUrl } from "./EvalAlertsTab";
 import EvalUsageTab from "./EvalUsageTab";
 import VersionBadge from "./VersionBadge";
 import { isTypedEvalType } from "src/sections/common/EvalTypes/typedEvalTypes";
@@ -105,6 +107,7 @@ import {
   resolveVersionEvalType,
 } from "../utils/evalUpdatePayload";
 import { resolveTestMappingSeed } from "../utils/evalTestMapping";
+import { compactDefinition } from "../utils/unsavedDefinition";
 import { FAGI_MODEL_VALUES } from "./ModelSelector";
 import { getEvalTags } from "./evalTags";
 import useDecisionModels from "src/api/evaluations/decision-models";
@@ -939,6 +942,77 @@ const EvalDetailPage = () => {
   const jevError = jevErrors[0];
   const jevTestBlocked = Boolean(jevError || decisionLocked);
 
+  // What Test runs: the unsaved definition on screen, carried in the
+  // playground request's config.unsaved_definition so unsaved edits are
+  // scored directly without waiting on a saved version.
+  const unsavedDefinition = useMemo(() => {
+    if (!evalData || isSystemEval || isComposite || isViewingNonDefaultVersion)
+      return null;
+    const effectiveFewShot =
+      evalType === "llm"
+        ? mergeFewShotPayload(fewShotExamples, inlineFewShotExamples)
+        : fewShotExamples;
+    const payload = buildEvalUpdatePayload(
+      {
+        evalType,
+        templateFormat,
+        instructions,
+        code,
+        codeLanguage,
+        model: evalType === "code" ? undefined : model,
+        jevMapping,
+        outputType,
+        passThreshold,
+        choiceScores,
+        multiChoice,
+        checkInternet,
+        agentMode,
+        summaryType,
+        connectorIds,
+        knowledgeBaseIds,
+        contextOptions,
+        errorLocalizerEnabled,
+        messages,
+        fewShotExamples: effectiveFewShot,
+      },
+      { errorLocalizerAvailable, agentEvalLocked },
+    );
+    if (allowNaShown) {
+      payload.allow_na = allowNa;
+    }
+    return compactDefinition(payload);
+  }, [
+    evalData,
+    isSystemEval,
+    isComposite,
+    isViewingNonDefaultVersion,
+    evalType,
+    templateFormat,
+    instructions,
+    code,
+    codeLanguage,
+    model,
+    jevMapping,
+    outputType,
+    passThreshold,
+    choiceScores,
+    multiChoice,
+    checkInternet,
+    agentMode,
+    summaryType,
+    connectorIds,
+    knowledgeBaseIds,
+    contextOptions,
+    errorLocalizerEnabled,
+    errorLocalizerAvailable,
+    agentEvalLocked,
+    messages,
+    fewShotExamples,
+    inlineFewShotExamples,
+    allowNaShown,
+    allowNa,
+  ]);
+
   // Save version
   const handleSaveVersion = useCallback(async () => {
     if (jevError) {
@@ -1445,7 +1519,7 @@ const EvalDetailPage = () => {
                 px: 1,
                 py: 0.25,
                 borderRadius: "4px",
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 600,
                 backgroundColor: "status.warning.bg",
                 color: "status.warning.fg",
@@ -1459,7 +1533,7 @@ const EvalDetailPage = () => {
               px: 1,
               py: 0.25,
               borderRadius: "4px",
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               backgroundColor: `status.${typeRole}.bg`,
               color: `status.${typeRole}.fg`,
@@ -1492,6 +1566,17 @@ const EvalDetailPage = () => {
           </Box>
         </Box>
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+          {evalData?.name && (
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              startIcon={<Iconify icon="solar:bell-bing-linear" width={16} />}
+              onClick={() => navigate(buildEvalAlertCreateUrl(evalData.name))}
+            >
+              Create alert
+            </Button>
+          )}
           {isSystemEval ? (
             <Typography variant="caption" color="text.disabled">
               Read-only (system eval)
@@ -1503,7 +1588,7 @@ const EvalDetailPage = () => {
                 aria-label="More actions"
                 onClick={(e) => setMenuAnchor(e.currentTarget)}
               >
-                <Iconify icon="solar:menu-dots-bold" width={20} />
+                <Iconify icon="solar:menu-dots-bold" width={18} />
               </IconButton>
               <Menu
                 anchorEl={menuAnchor}
@@ -1543,7 +1628,7 @@ const EvalDetailPage = () => {
                       });
                     }}
                   >
-                    <Iconify icon="solar:copy-bold" width={16} sx={{ mr: 1 }} />{" "}
+                    <Iconify icon="solar:copy-bold" width={14} sx={{ mr: 1 }} />{" "}
                     Duplicate
                   </MenuItem>
                 </CustomTooltip>
@@ -1561,7 +1646,7 @@ const EvalDetailPage = () => {
                   >
                     <Iconify
                       icon="solar:trash-bin-trash-bold"
-                      width={16}
+                      width={14}
                       sx={{ mr: 1 }}
                     />{" "}
                     Delete
@@ -1588,12 +1673,20 @@ const EvalDetailPage = () => {
         sx={{ mb: 1.5, flexShrink: 0, width: "fit-content" }}
       >
         {(evalType === "code" || isComposite || isTypedEvalType(evalType)
-          ? ["details", "usage", ...agreementTabs]
-          : ["details", "usage", "feedback", "ground_truth", ...agreementTabs]
+          ? ["details", "usage", "alerts", ...agreementTabs]
+          : [
+              "details",
+              "usage",
+              "alerts",
+              "feedback",
+              "ground_truth",
+              ...agreementTabs,
+            ]
         ).map((tab) => {
           const labels = {
             details: "Eval Details",
             usage: "Usage",
+            alerts: "Alerts",
             feedback: "Feedback",
             ground_truth: "Ground Truth",
             agreement: "Agreement",
@@ -1662,12 +1755,12 @@ const EvalDetailPage = () => {
                     >
                       <Iconify
                         icon="solar:eye-bold"
-                        width={16}
+                        width={14}
                         sx={{ color: "primary.main", flexShrink: 0 }}
                       />
                       <Typography
                         variant="caption"
-                        sx={{ flex: 1, fontSize: "12px" }}
+                        sx={{ flex: 1, fontSize: "11px" }}
                       >
                         Viewing{" "}
                         <strong>V{viewingVersion.version_number}</strong>{" "}
@@ -1871,7 +1964,7 @@ const EvalDetailPage = () => {
                       markDirty();
                     }}
                     datasetColumns={datasetColumns}
-                    disabled={isSystemEval}
+                    disabled={isEvalTemplateReadOnly(evalData)}
                   />
                 )}
 
@@ -2102,7 +2195,7 @@ const EvalDetailPage = () => {
                         }) => (
                           <Chip
                             key={key}
-                            icon={<Iconify icon={icon} width={14} />}
+                            icon={<Iconify icon={icon} width={13} />}
                             label={label}
                             size="small"
                             variant={selected ? "filled" : "outlined"}
@@ -2214,6 +2307,7 @@ const EvalDetailPage = () => {
                     onColumnsLoaded={handleColumnsLoaded}
                     onVersionSelect={handleVersionSelect}
                     unsavedChanges={isDirty}
+                    unsavedDefinition={unsavedDefinition}
                     isComposite={isComposite}
                     templateFormat={templateFormat}
                     functionParamsSchema={
@@ -2260,7 +2354,7 @@ const EvalDetailPage = () => {
                     <Typography
                       variant="caption"
                       color="status.danger.fg"
-                      sx={{ mr: "auto", fontSize: "12px", maxWidth: 300 }}
+                      sx={{ mr: "auto", fontSize: "11px", maxWidth: 300 }}
                       noWrap
                     >
                       {testError}
@@ -2277,13 +2371,13 @@ const EvalDetailPage = () => {
                     >
                       <Iconify
                         icon="solar:check-circle-bold"
-                        width={16}
+                        width={14}
                         sx={{ color: "status.success.fg" }}
                       />
                       <Typography
                         variant="caption"
                         color="status.success.fg"
-                        sx={{ fontSize: "12px" }}
+                        sx={{ fontSize: "11px" }}
                       >
                         {testRanWorkingCopy
                           ? "Test completed (working copy)"
@@ -2322,7 +2416,7 @@ const EvalDetailPage = () => {
                           ) : (
                             <Iconify
                               icon="solar:play-circle-linear"
-                              width={16}
+                              width={14}
                             />
                           )
                         }
@@ -2362,7 +2456,7 @@ const EvalDetailPage = () => {
                             ) : (
                               <Iconify
                                 icon="solar:diskette-linear"
-                                width={16}
+                                width={14}
                               />
                             )
                           }
@@ -2398,7 +2492,7 @@ const EvalDetailPage = () => {
                             ) : (
                               <Iconify
                                 icon="solar:diskette-linear"
-                                width={16}
+                                width={14}
                               />
                             )
                           }
@@ -2423,6 +2517,13 @@ const EvalDetailPage = () => {
             outputType={outputType}
             evalType={evalType}
           />
+        </Box>
+      )}
+
+      {/* ═══ Alerts Tab ═══ */}
+      {activeTab === "alerts" && (
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <EvalAlertsTab evalName={evalData?.name || ""} />
         </Box>
       )}
 

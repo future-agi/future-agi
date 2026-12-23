@@ -102,7 +102,7 @@ function PlanRow({ label, count, note, children }) {
               ? "solar:alt-arrow-down-linear"
               : "solar:alt-arrow-right-linear"
           }
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
         <Typography sx={{ typography: "m3" }}>{label}</Typography>
@@ -215,7 +215,7 @@ function Design({
                   disabled={!approvable || approving || !canEdit}
                   onClick={onApprove}
                   startIcon={
-                    <Iconify icon="solar:check-circle-linear" width={16} />
+                    <Iconify icon="solar:check-circle-linear" width={14} />
                   }
                 >
                   {design.state === "building" || approving
@@ -375,7 +375,7 @@ function Design({
                 >
                   <Iconify
                     icon="solar:danger-triangle-linear"
-                    width={14}
+                    width={13}
                     sx={{
                       color: "status.warning.fg",
                       flexShrink: 0,
@@ -554,7 +554,7 @@ export default function ReviewTheDesign({
           aria-label={automatic ? "Back to run" : "Back to environments"}
           onClick={() => navigate(backPath)}
         >
-          <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={14} />
         </IconButton>
         <Typography noWrap sx={{ typography: "m1", minWidth: 0 }}>
           {design
@@ -589,7 +589,7 @@ export default function ReviewTheDesign({
               size="small"
               disabled={finished || cancel.isPending || !canEdit}
               onClick={() => setConfirmingCancel(true)}
-              startIcon={<Iconify icon="solar:stop-circle-linear" width={16} />}
+              startIcon={<Iconify icon="solar:stop-circle-linear" width={14} />}
             >
               Cancel
             </Button>

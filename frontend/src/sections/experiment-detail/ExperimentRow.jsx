@@ -1102,8 +1102,8 @@ const ExperimentRow = () => {
                 variant="outlined"
                 color="inherit"
                 size="medium"
-                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
-                endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
+                endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
                 aria-haspopup="menu"
                 aria-expanded={Boolean(compareAnchor) || undefined}
                 onClick={(e) => setCompareAnchor(e.currentTarget)}
@@ -1131,7 +1131,7 @@ const ExperimentRow = () => {
                   data-testid="exp-compare-baseline"
                 >
                   <ListItemIcon>
-                    <Iconify icon="solar:flag-linear" width={18} />
+                    <Iconify icon="solar:flag-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={`to baseline ${pinned.label}`}
@@ -1149,7 +1149,7 @@ const ExperimentRow = () => {
                 data-testid="exp-compare-with"
               >
                 <ListItemIcon>
-                  <Iconify icon="solar:add-circle-linear" width={18} />
+                  <Iconify icon="solar:add-circle-linear" width={16} />
                 </ListItemIcon>
                 <ListItemText
                   primary="with…"
@@ -1206,7 +1206,7 @@ const ExperimentRow = () => {
               width: 38,
             }}
           >
-            <Iconify icon="solar:history-linear" width={18} />
+            <Iconify icon="solar:history-linear" width={16} />
           </IconButton>
         </CustomTooltip>
         {auditOpen && (
@@ -1260,7 +1260,7 @@ const ExperimentRow = () => {
               variant="outlined"
               color="error"
               size="medium"
-              startIcon={<Iconify icon="solar:stop-circle-linear" width={18} />}
+              startIcon={<Iconify icon="solar:stop-circle-linear" width={16} />}
               onClick={() => {
                 // options-truth L7b G4 (action:stop-resume): the confirm
                 // reads the runs' progress now, not the last poll.
@@ -1287,7 +1287,7 @@ const ExperimentRow = () => {
               variant="contained"
               color="primary"
               size="medium"
-              startIcon={<Iconify icon="solar:play-circle-linear" width={18} />}
+              startIcon={<Iconify icon="solar:play-circle-linear" width={16} />}
               data-testid="exp-resume"
             >
               {`Resume ${stoppedProgress.left} left`}
@@ -1304,7 +1304,7 @@ const ExperimentRow = () => {
                 color="primary"
                 size="medium"
                 startIcon={
-                  <Iconify icon="solar:play-circle-linear" width={18} />
+                  <Iconify icon="solar:play-circle-linear" width={16} />
                 }
                 onClick={() => resume()}
                 data-testid="exp-resume"
@@ -1350,7 +1350,7 @@ const ExperimentRow = () => {
                       color: "primary.main",
                     }}
                   >
-                    <Iconify icon="solar:restart-linear" width={18} />
+                    <Iconify icon="solar:restart-linear" width={16} />
                   </IconButton>
                 </span>
               ) : (
@@ -1359,8 +1359,8 @@ const ExperimentRow = () => {
                     variant="outlined"
                     color="primary"
                     size="medium"
-                    startIcon={<Iconify icon="solar:restart-linear" width={18} />}
-                    endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+                    startIcon={<Iconify icon="solar:restart-linear" width={16} />}
+                    endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
                     onClick={() => !rerunBlocked && setRerunOpen(true)}
                     aria-describedby={rerunBlocked ? rerunReasonId : undefined}
                     disabled={
@@ -1390,7 +1390,7 @@ const ExperimentRow = () => {
                   width: 38,
                 }}
               >
-                <Iconify icon="solar:menu-dots-linear" width={18} />
+                <Iconify icon="solar:menu-dots-linear" width={16} />
               </IconButton>
             </CustomTooltip>
             <Menu
@@ -1409,7 +1409,7 @@ const ExperimentRow = () => {
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="solar:flag-linear" width={18} />
+                    <Iconify icon="solar:flag-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={`Compare with dataset baseline ${pinned.label}`}
@@ -1425,7 +1425,7 @@ const ExperimentRow = () => {
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="solar:branching-paths-up-linear" width={18} />
+                    <Iconify icon="solar:branching-paths-up-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={`Open dataset v${version.number}`}
@@ -1475,7 +1475,7 @@ const ExperimentRow = () => {
               data-testid="exp-rerun-test-fix"
             >
               <ListItemIcon>
-                <Iconify icon="solar:branching-paths-up-linear" width={18} />
+                <Iconify icon="solar:branching-paths-up-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary={
@@ -1500,7 +1500,7 @@ const ExperimentRow = () => {
               disabled={Boolean(rerunBlocked)}
             >
               <ListItemIcon>
-                <Iconify icon="solar:restart-linear" width={18} />
+                <Iconify icon="solar:restart-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary={allLabel}
@@ -1528,7 +1528,7 @@ const ExperimentRow = () => {
               <ListItemIcon
                 sx={{ opacity: failedItem.enabled || heldHttpFailed ? 1 : 0.5 }}
               >
-                <Iconify icon="solar:danger-circle-linear" width={18} />
+                <Iconify icon="solar:danger-circle-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary={
@@ -1571,7 +1571,7 @@ const ExperimentRow = () => {
               data-testid="exp-rerun-changes"
             >
               <ListItemIcon>
-                <Iconify icon="solar:refresh-linear" width={18} />
+                <Iconify icon="solar:refresh-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary="Rerun with changes…"
@@ -1593,7 +1593,7 @@ const ExperimentRow = () => {
               data-testid="exp-rerun-changed-configs"
             >
               <ListItemIcon sx={{ opacity: changedItem.enabled ? 1 : 0.5 }}>
-                <Iconify icon="solar:tuning-2-linear" width={18} />
+                <Iconify icon="solar:tuning-2-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary={changedItem.primary}

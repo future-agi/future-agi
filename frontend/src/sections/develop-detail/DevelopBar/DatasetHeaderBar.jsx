@@ -553,7 +553,7 @@ export default function DatasetHeaderBar({
               onClick={a.run}
               sx={OUTLINED_ICON_SX}
             >
-              <Iconify icon={a.icon} width={18} />
+              <Iconify icon={a.icon} width={16} />
             </IconButton>
           </span>
         </KeyHintTooltip>
@@ -566,7 +566,7 @@ export default function DatasetHeaderBar({
             onClick={share.run}
             sx={OUTLINED_ICON_SX}
           >
-            <Iconify icon={share.icon} width={18} />
+            <Iconify icon={share.icon} width={16} />
           </IconButton>
         </KeyHintTooltip>
       ) : null}
@@ -586,7 +586,7 @@ export default function DatasetHeaderBar({
             onClick={(e) => setMenuAnchor(e.currentTarget)}
             sx={OUTLINED_ICON_SX}
           >
-            <Iconify icon="solar:menu-dots-linear" width={18} />
+            <Iconify icon="solar:menu-dots-linear" width={16} />
           </IconButton>
         </CustomTooltip>
       )}
@@ -620,12 +620,12 @@ export default function DatasetHeaderBar({
     <>
       <Box
         sx={{
-          pt: 2,
+          pt: 1,
           px: 2,
           display: "flex",
           alignItems: "center",
           gap: 1.5,
-          minHeight: 52,
+          minHeight: 44,
           // Phone: name row, then chips row, then actions row.
           ...(phone && { flexWrap: "wrap", rowGap: 1 }),
           "& .MuiButton-root": { whiteSpace: "nowrap", flexShrink: 0 },
@@ -656,7 +656,7 @@ export default function DatasetHeaderBar({
               flexShrink: 0,
             }}
           >
-            <Iconify icon="solar:arrow-left-linear" width={16} />
+            <Iconify icon="solar:arrow-left-linear" width={14} />
             Datasets
           </Link>
           <Typography typography="s1" color="text.disabled">
@@ -706,7 +706,7 @@ export default function DatasetHeaderBar({
           {copied && (
             <Iconify
               icon="solar:check-linear"
-              width={16}
+              width={14}
               sx={{ color: "success.main", flexShrink: 0 }}
             />
           )}
@@ -717,7 +717,7 @@ export default function DatasetHeaderBar({
               aria-label="Switch dataset"
               onClick={() => setPickerOpen(true)}
             >
-              <Iconify icon="solar:alt-arrow-down-linear" width={18} />
+              <Iconify icon="solar:alt-arrow-down-linear" width={16} />
             </IconButton>
           </CustomTooltip>
           <DatasetSelectDropDown

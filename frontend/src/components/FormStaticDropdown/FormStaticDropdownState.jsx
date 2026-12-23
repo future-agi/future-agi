@@ -72,8 +72,8 @@ const FormStaticDropdownState = React.forwardRef(
               <Iconify
                 // @ts-ignore
                 icon="solar:alt-arrow-down-linear"
-                width={20}
-                height={20}
+                width={18}
+                height={18}
                 sx={{ color: "text.disabled" }}
               />
             </Box>
@@ -81,7 +81,7 @@ const FormStaticDropdownState = React.forwardRef(
           sx={{
             borderRadius: "8px !important",
             "& .MuiSelect-select .MuiTypography-root": {
-              lineHeight: "22px",
+              lineHeight: "20px",
               typography: "s1",
               fontWeight: "fontWeightMedium",
               color: "text.secondary",

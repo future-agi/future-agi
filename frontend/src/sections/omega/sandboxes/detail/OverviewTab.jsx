@@ -36,7 +36,7 @@ import LivePreviewPanel from "./LivePreviewPanel";
 import LiveResizePanel from "./LiveResizePanel";
 import PortsPanel from "./PortsPanel";
 
-const mono = { fontFamily: "monospace", fontSize: 13 };
+const mono = { fontFamily: "monospace", fontSize: 12 };
 
 /** A template's display name from the caps (its id when the caps do not list it). */
 function templateName(caps, id) {
@@ -336,7 +336,7 @@ export default function OverviewTab({ sandbox, caps }) {
                                 borderColor: "divider",
                                 bgcolor: "background.neutral",
                                 fontFamily: "monospace",
-                                fontSize: 12,
+                                fontSize: 11,
                               }}
                             >
                               {entry.tag}

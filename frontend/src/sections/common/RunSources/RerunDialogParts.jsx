@@ -107,7 +107,7 @@ export function WherePicker({ value, options, onChange, currentBlock }) {
       <Stack direction="row" alignItems="center" gap={1}>
         <Iconify
           icon="solar:map-point-wave-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
         <Typography typography="s2" color="text.secondary">
@@ -221,7 +221,7 @@ export function SourceChanges({ config, value, onChange }) {
           onChange={set("body_template")}
           multiline
           minRows={2}
-          inputProps={{ style: { fontFamily: "monospace", fontSize: 12 } }}
+          inputProps={{ style: { fontFamily: "monospace", fontSize: 11 } }}
         />
       </Stack>
     );

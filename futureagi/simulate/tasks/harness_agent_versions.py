@@ -493,6 +493,13 @@ def _read_contract(
         retryable = bool(getattr(exc, "retryable", True))
         if retryable and _retries_left(info):
             raise
+        if (
+            context.get("environment_id")
+            and getattr(exc, "code", None) == "source_archive_too_large"
+            and (getattr(exc, "details", None) or {}).get("source_ref_kind") == "branch"
+        ):
+            # Finish this reading now, but let the user read the branch after a push.
+            retryable = True
         logger.warning(
             "design_reading_crashed",
             agent_version_id=version_id,

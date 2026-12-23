@@ -875,7 +875,7 @@ export default function FilesTab({ sandbox }) {
                       flex: 1,
                       minWidth: 0,
                       fontFamily: "monospace",
-                      fontSize: 13,
+                      fontSize: 12,
                     }}
                     noWrap
                   >

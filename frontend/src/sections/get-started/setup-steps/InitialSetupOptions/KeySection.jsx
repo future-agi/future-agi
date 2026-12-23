@@ -18,6 +18,8 @@ import { LoadingButton } from "@mui/lab";
 import SvgColor from "src/components/svg-color";
 import ModelRoutes from "../../ModelRoutes";
 import { useCustomModels } from "../../useModelRoutes";
+import { getNextStepLabel } from "../../constant";
+import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import ErrorState from "src/sections/common/ux/ErrorState";
 
 const KeySection = ({ setCurrentLabel }) => {
@@ -47,8 +49,8 @@ const KeySection = ({ setCurrentLabel }) => {
     <Box>
       <Box sx={{ display: "flex", justifyContent: "space-between" }}>
         <HeaderContent
-          title="Add Keys"
-          description="Connect your AI provider keys here or manage unified BYOK credentials in AI Gateway."
+          title="Add model provider keys"
+          description="Optional. Lets you run prompts, evals and experiments in Future AGI with your own OpenAI, Anthropic or other keys."
         />
         <Stack direction="row" spacing={1} alignItems="center">
           <Button
@@ -67,7 +69,13 @@ const KeySection = ({ setCurrentLabel }) => {
             variant="text"
             size="small"
             sx={{ color: "text.secondary" }}
-            onClick={() => setCurrentLabel("createFirstDataset")}
+            onClick={() => {
+              trackPostHogEvent("get_started_cta_clicked", {
+                step: "keys",
+                cta: "skip",
+              });
+              setCurrentLabel(getNextStepLabel("addKeys"));
+            }}
           >
             Skip
           </Button>
@@ -171,7 +179,7 @@ const KeySection = ({ setCurrentLabel }) => {
             sx={{ color: "common.white" }}
             startIcon={
               <SvgColor
-                width={16}
+                width={14}
                 sx={{ mt: -0.5 }}
                 src={"/assets/icons/ic_delete.svg"}
               />

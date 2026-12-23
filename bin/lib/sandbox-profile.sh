@@ -5,7 +5,13 @@
 # sandbox_apparmor_profile. Also runs on its own, from the repo root, as the
 # command to load the profile by hand:
 #
-#   sudo bash bin/lib/sandbox-profile.sh [-y]
+#   sudo bash bin/lib/sandbox-profile.sh [-y] [--no-recreate]
+#
+# --no-recreate (before ./bin/update apply or deploy/setup.sh) loads the
+# profile and leaves a running code-executor as it is: the update starts the
+# release's code-executor under the profile, and recreating the running one
+# from the release's compose files before that would pair them with the old
+# image.
 #
 # The step checks that deploy/apparmor/fa-code-executor and
 # deploy/seccomp/fa-code-executor.json are regular files whose raw bytes are
@@ -34,6 +40,9 @@ SANDBOX_SECCOMP_FILE=deploy/seccomp/fa-code-executor.json
 # The checksums a release ships for deploy/seccomp; required in a git checkout
 # too.
 SANDBOX_SECCOMP_SUMS=deploy/seccomp/SHA256SUMS
+# 1 only from --no-recreate when run on its own (never from the environment):
+# a running code-executor is left as it is after the load.
+SANDBOX_PROFILE_NO_RECREATE=0
 
 # Where AppArmor keeps the profiles it loads at boot.
 sandbox_profile_target() {
@@ -251,6 +260,10 @@ sandbox_profile_container_profile() { # ID
 sandbox_profile_recreate_executor() {
   local ids id current="" profile unconfined=0 compose command rc=0 after="" seccomp_verified
   local -a compose_cmd=()
+  if [[ "$SANDBOX_PROFILE_NO_RECREATE" == 1 ]]; then
+    say "  Left any running code-executor as it is (--no-recreate): the next start of the stack, such as ./bin/update apply, starts it under fa-code-executor"
+    return 0
+  fi
   if [[ -z "$(type -P docker 2>/dev/null || true)" ]]; then
     say "  Docker is not available here, so no running code-executor was checked"
     return 0
@@ -642,7 +655,8 @@ os.execvp(cmd[0], cmd)
 }
 
 # Run on its own (sudo bash bin/lib/sandbox-profile.sh [-y]
-# [--skip-sandbox-profile]): the same step bin/install runs, from the repo root.
+# [--skip-sandbox-profile] [--no-recreate]): the same step bin/install runs,
+# from the repo root.
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   set -euo pipefail
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
@@ -660,8 +674,9 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     case "$sandbox_profile_arg" in
       -y | --non-interactive) sandbox_profile_yes=1 ;;
       --skip-sandbox-profile) sandbox_profile_skip=1 ;;
+      --no-recreate) SANDBOX_PROFILE_NO_RECREATE=1 ;;
       -h | --help)
-        printf '%s\n' "Usage: sudo bash bin/lib/sandbox-profile.sh [-y] [--skip-sandbox-profile]"
+        printf '%s\n' "Usage: sudo bash bin/lib/sandbox-profile.sh [-y] [--skip-sandbox-profile] [--no-recreate]"
         exit 0
         ;;
       *)

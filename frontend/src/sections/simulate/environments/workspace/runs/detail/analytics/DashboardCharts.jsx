@@ -154,14 +154,14 @@ export const chartTooltipProps = (theme) => ({
     backgroundColor: theme.palette.background.paper,
     borderColor: theme.palette.divider,
     borderRadius: 8,
-    fontSize: 11,
+    fontSize: 10,
     boxShadow: theme.customShadows?.z8 ?? theme.shadows[8],
   },
   itemStyle: { color: theme.palette.text.primary },
   labelStyle: { color: theme.palette.text.secondary },
   wrapperStyle: { zIndex: 1 },
 });
-const tickOf = (theme) => ({ fontSize: 11, fill: theme.palette.text.secondary });
+const tickOf = (theme) => ({ fontSize: 10, fill: theme.palette.text.secondary });
 const pieLabel = (label) =>
   ({
     true: "Successful",
@@ -351,7 +351,7 @@ export function Bars({
                       position: "bottom",
                       offset: 10,
                       fill: tick.fill,
-                      fontSize: 11,
+                      fontSize: 10,
                     }
                   : undefined
               }
@@ -382,7 +382,7 @@ export function Bars({
               cursor={{ fill: theme.palette.action.hover }}
             />
             {legend && (
-              <Legend wrapperStyle={{ fontSize: 11, paddingTop: 8 }} />
+              <Legend wrapperStyle={{ fontSize: 10, paddingTop: 8 }} />
             )}
             {threshold != null && (
               <ReferenceLine
@@ -435,7 +435,7 @@ export function Bars({
                         ? theme.palette.text.primary
                         : theme.palette.common.white
                     }
-                    fontSize={11}
+                    fontSize={10}
                     formatter={(value) =>
                       labelKey ? value : value ? format(value, unit) : ""
                     }
@@ -537,14 +537,14 @@ export function TrendLine({
             strokeWidth={2}
             dot={percentile ? false : { r: 2 }}
             isAnimationActive={false}
-            connectNulls={false}
+            connectNulls
           />
           {percentile &&
             [50, 90, 99].map((p) => (
               <ReferenceLine
                 key={p}
                 x={p}
-                label={{ value: `p${p}`, fill: tick.fill, fontSize: 11 }}
+                label={{ value: `p${p}`, fill: tick.fill, fontSize: 10 }}
                 stroke={theme.palette.text.disabled}
                 strokeDasharray="3 3"
               />

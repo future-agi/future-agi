@@ -82,7 +82,7 @@ export default function CardsView({
       >
         <Iconify
           icon="solar:widget-4-linear"
-          width={18}
+          width={16}
           sx={{ color: "text.secondary" }}
         />
         <Typography typography="s1">
@@ -103,7 +103,7 @@ export default function CardsView({
                 onClick={() => onPromote(defaultIds)}
                 disabled={defaultIds.length < 2}
                 aria-label={ctaLabel}
-                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
               >
                 {`Compare the ${defaultIds.length} most different`}
               </Button>
@@ -115,7 +115,7 @@ export default function CardsView({
                 onClick={() => onPromote(defaultIds)}
                 disabled={defaultIds.length < 2}
                 aria-label={ctaLabel}
-                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
               >
                 {`Compare the ${defaultIds.length} most different`}
               </Button>

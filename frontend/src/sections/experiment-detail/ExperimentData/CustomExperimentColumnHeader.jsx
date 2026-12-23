@@ -1,3 +1,4 @@
+import { letterBadgeSx } from "src/sections/experiment-detail-classic/ExperimentData/letterBadgeSx";
 import {
   Box,
   Button,
@@ -12,7 +13,6 @@ import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import SvgColor from "src/components/svg-color";
 import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
-import { getUniqueColorPalette } from "src/utils/utils";
 import { useRerunColumnInExperimentStoreShallow } from "./states";
 import { EXPERIMENT_COLUMN_STATUS } from "./constants";
 import MetricHeader from "src/sections/common/Metrics/MetricHeader";
@@ -42,31 +42,37 @@ export const CustomExperimentColumnHeader = (props) => {
   );
   const renderIcon = () => {
     if (props?.isGrouped) {
-      const color = getUniqueColorPalette(index ? index - 1 : 0);
+      if (!head) return null;
+      // The column's letter: an 18px tinted square with the letter in the
+      // column colour (was a ~28px solid block with white text, louder
+      // than the column name beside it).
       return (
         <Box
+          data-testid="experiment-column-letter"
           sx={{
-            px: head ? "9px" : "0",
-            py: head ? "3px" : "0",
-            borderRadius: "4px",
-            marginRight: head ? "9px" : "0",
-            backgroundColor: color?.tagBackground,
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            minWidth: 18,
+            height: 18,
+            px: head.length > 1 ? 0.5 : 0,
+            borderRadius: 0.5,
+            mr: 1,
+            ...letterBadgeSx(index ? index - 1 : 0),
+            typography: "s3",
+            fontWeight: "fontWeightSemiBold",
+            lineHeight: 1,
           }}
         >
-          <Typography
-            variant="s2_1"
-            color={color?.tagForeground}
-            fontWeight={"fontWeightMedium"}
-          >
-            {head}
-          </Typography>
+          {head}
         </Box>
       );
     } else if (originType === "run_prompt") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: 20, height: 20, color: "info.main" }}
+          sx={{ width: 18, height: 18, color: "info.main" }}
         />
       );
     } else if (originType === "evaluation") {
@@ -83,7 +89,7 @@ export const CustomExperimentColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_optimize.svg`}
-          sx={{ width: 20, height: 20, color: "primary.main" }}
+          sx={{ width: 18, height: 18, color: "primary.main" }}
         />
       );
     } else if (originType === "annotation_label") {
@@ -97,9 +103,7 @@ export const CustomExperimentColumnHeader = (props) => {
     } else if (dataType === "float") {
       return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (dataType === "boolean") {
-      return (
-        <Iconify icon="solar:tuning-2-linear" sx={iconStyle} />
-      );
+      return <Iconify icon="solar:tuning-2-linear" sx={iconStyle} />;
     } else if (dataType === "datetime") {
       return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;
     } else if (dataType === "json") {
@@ -108,14 +112,14 @@ export const CustomExperimentColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_image.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (dataType === "audio") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_audio.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -146,7 +150,7 @@ export const CustomExperimentColumnHeader = (props) => {
         {renderIcon()}
         <Typography
           fontWeight={600}
-          fontSize="12px"
+          fontSize="11px"
           color={"text.secondary"}
           sx={{
             textOverflow: "ellipsis",
@@ -417,7 +421,7 @@ export const ResultPreferenceColumnHeader = ({
           icon={
             source === "judge" ? "solar:cpu-bolt-linear" : "solar:user-linear"
           }
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
         <Typography typography="s1" fontWeight="fontWeightSemiBold" noWrap>

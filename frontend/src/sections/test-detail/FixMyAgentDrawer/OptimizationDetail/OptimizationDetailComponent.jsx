@@ -67,7 +67,7 @@ const OptimizationDetailComponent = ({
           </Button>
           <SvgColor
             src="/assets/icons/custom/lucide--chevron-right.svg"
-            sx={{ width: "20px", height: "20px" }}
+            sx={{ width: "18px", height: "18px" }}
             color="text.primary"
           />
           <Typography typography="s1" fontWeight="fontWeightMedium">
@@ -131,7 +131,7 @@ const OptimizationDetailComponent = ({
             >
               <SvgColor
                 src="/assets/icons/ic_info.svg"
-                sx={{ width: 16, height: 16 }}
+                sx={{ width: 14, height: 14 }}
               />
             </CustomTooltip>
           </Box>

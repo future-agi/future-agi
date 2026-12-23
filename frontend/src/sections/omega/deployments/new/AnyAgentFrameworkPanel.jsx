@@ -333,7 +333,7 @@ export default function AnyAgentFrameworkPanel({
                       alignItems: "center",
                       justifyContent: "center",
                       fontFamily: "monospace",
-                      fontSize: 11,
+                      fontSize: 10,
                       fontWeight: 600,
                       color: "text.primary",
                       bgcolor: "background.paper",

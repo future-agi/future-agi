@@ -414,7 +414,7 @@ LastDeliveryCell.propTypes = {
 };
 
 const Glyph = ({ src }) => (
-  <SvgColor src={src} aria-hidden sx={{ width: 16, height: 16 }} />
+  <SvgColor src={src} aria-hidden sx={{ width: 14, height: 14 }} />
 );
 Glyph.propTypes = { src: PropTypes.string.isRequired };
 
@@ -514,10 +514,7 @@ function CardActions({ data, context }) {
         <MenuItem disabled={!allowed} onClick={pick(allowed, context.onEdit)}>
           Edit
         </MenuItem>
-        <MenuItem
-          disabled={!allowed}
-          onClick={pick(allowed, context.onDelete)}
-        >
+        <MenuItem disabled={!allowed} onClick={pick(allowed, context.onDelete)}>
           Delete
         </MenuItem>
       </Menu>
@@ -1440,7 +1437,7 @@ export default function WebhookManagementSection() {
               View deliveries
             </Button>
             <Button
-              variant="text"
+              variant="outlined"
               onClick={dismissTestAttempt}
               sx={{ flexShrink: 0 }}
             >

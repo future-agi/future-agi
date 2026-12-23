@@ -197,6 +197,16 @@ describe("canRetry", () => {
       ).toBe(false);
     },
   );
+
+  it("offers Retry for a passed version only when its connector can be settled", () => {
+    expect(canRetry({ check: "passed", canSettleConnector: true }, now)).toBe(
+      true,
+    );
+    expect(canRetry({ check: "passed", canSettleConnector: false }, now)).toBe(
+      false,
+    );
+    expect(canRetry({ check: "passed" }, now)).toBe(false);
+  });
 });
 
 describe("missingCredentials", () => {

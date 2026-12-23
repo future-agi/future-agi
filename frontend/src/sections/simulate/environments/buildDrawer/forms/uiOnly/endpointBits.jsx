@@ -108,7 +108,7 @@ export function HowWeTestIt({ webhook }) {
             fontWeight: 500,
           }}
         >
-          <Iconify icon="solar:bolt-linear" width={12} />
+          <Iconify icon="solar:bolt-linear" width={11} />
           <span>Live</span>
         </Stack>
       </Stack>
@@ -188,7 +188,7 @@ export function EndpointConsent({ value, onChange, webhookUrl }) {
               ? "solar:check-circle-linear"
               : "solar:danger-triangle-linear"
           }
-          width={16}
+          width={14}
           sx={{
             color: acknowledged ? "text.secondary" : "error.main",
             mt: 0.25,
@@ -253,7 +253,7 @@ export function EndpointConsent({ value, onChange, webhookUrl }) {
             >
               <Iconify
                 icon="solar:check-read-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
               <Typography component="div" sx={{ ...T12, flex: 1, minWidth: 0 }}>
@@ -374,7 +374,7 @@ export function EndpointConsent({ value, onChange, webhookUrl }) {
                 >
                   <Iconify
                     icon="solar:eye-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
                   />
                   <Typography

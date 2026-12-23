@@ -16,7 +16,7 @@ const formatSeconds = (responseTime, unit) => {
 const OutputMetaItem = ({ icon, value }) => {
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: "2px" }}>
-      <Iconify icon={icon} width="12px" height="12px" color="text.disabled" />
+      <Iconify icon={icon} width="11px" height="11px" color="text.disabled" />
       <Typography
         fontWeight={"fontWeightRegular"}
         color={"text.primary"}

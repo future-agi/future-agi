@@ -14,6 +14,7 @@
 // the client. A page reload starts fresh (the synthesis is cached server-side on
 // the cluster, so the headline still shows the last result).
 
+import { notifyAccountSwitchedClose } from "src/components/websocket/socket-auth";
 import { requestWebSocketUrl } from "src/components/websocket/use-socket";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import { useErrorFeedStore } from "./store";
@@ -113,7 +114,7 @@ function ensureSocket(token, workspaceId) {
           resolve(ws);
         };
         ws.onerror = () => reject(new Error("Connection error"));
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           clearInterval(pingTimer);
           if (socket === ws) {
             socket = null;
@@ -124,7 +125,10 @@ function ensureSocket(token, workspaceId) {
           // dies mid-run left the thread STREAMING forever with Re-run disabled,
           // the only escape being a reload. The backend survives the disconnect
           // and finishes the run, but its frames go to a closed connection.
-          if (!ws._deliberateClose) failAllRuns();
+          if (!ws._deliberateClose) {
+            notifyAccountSwitchedClose(event);
+            failAllRuns();
+          }
         };
         ws.onmessage = (event) => {
           let parsed;
@@ -373,7 +377,39 @@ export function hydrateFromCache({ clusterId, rca }) {
     conversationId: null,
     runState: RUN_STATE.DONE,
     cachedOnly: true,
+    trailHydrated: trail.length > 0,
     startedAt: analyzedAtIso ? new Date(analyzedAtIso).getTime() : null,
+    messages,
+  });
+}
+
+// Upgrade a cached synthesis-only thread once the lazy rca-trace endpoint
+// returns the persisted investigation trail. Never overwrites a live/running
+// thread, a follow-up conversation, or a thread whose trail is already loaded.
+export function hydrateTrailFromCache({ clusterId, rca, trace }) {
+  if (!clusterId || !Array.isArray(trace) || trace.length === 0) return;
+  const store = useErrorFeedStore.getState();
+  const existing = store.analyzeThreadsByCluster[clusterId];
+  if (!existing) {
+    if (!rca?.synthesis) return;
+    hydrateFromCache({ clusterId, rca: { ...rca, trace } });
+    return;
+  }
+  if (
+    !existing.cachedOnly ||
+    existing.runState !== RUN_STATE.DONE ||
+    existing.conversationId ||
+    existing.trailHydrated ||
+    existing.followUpRunState === RUN_STATE.STREAMING ||
+    existing.messages?.some((m) => m.type === MESSAGE_TYPE.USER_QUESTION)
+  ) {
+    return;
+  }
+  const messages = buildMessagesFromFrames(trace, clusterId);
+  if (messages.length === 0) return;
+  store.setAnalyzeThread(clusterId, {
+    ...existing,
+    trailHydrated: true,
     messages,
   });
 }

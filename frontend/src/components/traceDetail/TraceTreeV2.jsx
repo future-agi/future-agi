@@ -170,7 +170,7 @@ const TreeToolbar = ({
         ) : (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.disabled",
               letterSpacing: "0.03em",
@@ -193,7 +193,7 @@ const TreeToolbar = ({
               <IconButton size="small" onClick={onRefresh}>
                 <Iconify
                   icon="solar:refresh-linear"
-                  width={14}
+                  width={13}
                   color="text.disabled"
                 />
               </IconButton>
@@ -219,7 +219,7 @@ const TreeToolbar = ({
                         ? "solar:chevrons-up-down-linear"
                         : "solar:chevrons-down-up-linear"
                     }
-                    width={14}
+                    width={13}
                     color="text.disabled"
                   />
                 </IconButton>
@@ -237,7 +237,7 @@ const TreeToolbar = ({
                     icon={
                       showMetrics ? "solar:eye-linear" : "solar:eye-closed-linear"
                     }
-                    width={14}
+                    width={13}
                     color="text.disabled"
                   />
                 </IconButton>
@@ -259,7 +259,7 @@ const TreeToolbar = ({
             borderRadius: "6px",
           }}
         >
-          <Iconify icon="solar:magnifier-linear" width={12} color="text.disabled" />
+          <Iconify icon="solar:magnifier-linear" width={11} color="text.disabled" />
           <Box
             component="input"
             placeholder="Search"
@@ -269,7 +269,7 @@ const TreeToolbar = ({
               border: "none",
               outline: "none",
               flex: 1,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               bgcolor: "transparent",
               fontFamily: "inherit",
@@ -454,8 +454,8 @@ const TreeNodeRow = ({
         <SvgColor
           src={cfg.icon}
           sx={{
-            width: 13,
-            height: 13,
+            width: 12,
+            height: 12,
             color: cfg.color,
             flexShrink: 0,
             mt: "2px",
@@ -482,9 +482,9 @@ const TreeNodeRow = ({
             <Typography
               noWrap
               sx={{
-                fontSize: 13,
+                fontSize: 12,
                 fontWeight: isSelected ? 600 : 500,
-                lineHeight: "16px",
+                lineHeight: "14px",
                 color: "text.primary",
               }}
             >
@@ -497,7 +497,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: getLatencyColor(latency, rootLatency),
                     display: "inline-flex",
                     alignItems: "center",
@@ -512,7 +512,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.disabled",
                     display: "inline-flex",
                     alignItems: "center",
@@ -527,7 +527,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.disabled",
                     display: "inline-flex",
                     alignItems: "center",
@@ -542,7 +542,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "accent.fail",
                     fontWeight: 600,
                     display: "inline-flex",
@@ -559,7 +559,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: evalFailCount > 0 ? "accent.fail" : "accent.pass",
                     fontWeight: 500,
                     display: "inline-flex",
@@ -614,7 +614,7 @@ const TreeNodeRow = ({
                         <Box sx={{ p: 0.25, minWidth: 120 }}>
                           <Typography
                             sx={{
-                              fontSize: 12,
+                              fontSize: 11,
                               color: "rgba(255,255,255,0.5)",
                               mb: 0.25,
                             }}
@@ -646,7 +646,7 @@ const TreeNodeRow = ({
                                       ? "solar:check-circle-linear"
                                       : "solar:danger-circle-linear"
                                   }
-                                  width={12}
+                                  width={11}
                                   sx={{
                                     color: pass
                                       ? "status.success.solid"
@@ -655,7 +655,7 @@ const TreeNodeRow = ({
                                 />
                                 <Typography
                                   sx={{
-                                    fontSize: 12,
+                                    fontSize: 11,
                                     color: "text.primary",
                                     flex: 1,
                                   }}
@@ -664,7 +664,7 @@ const TreeNodeRow = ({
                                 </Typography>
                                 <Typography
                                   sx={{
-                                    fontSize: 12,
+                                    fontSize: 11,
                                     color: pass
                                       ? "status.success.solid"
                                       : "status.danger.solid",
@@ -682,7 +682,7 @@ const TreeNodeRow = ({
                       <Typography
                         component="span"
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           fontWeight: 600,
                           color: ownFail > 0 ? "accent.fail" : "accent.pass",
                           display: "inline-flex",
@@ -720,7 +720,7 @@ const TreeNodeRow = ({
           >
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={14}
+              width={13}
               color="text.disabled"
               sx={{
                 transform: isExpanded ? "rotate(0deg)" : "rotate(-90deg)",
@@ -908,7 +908,7 @@ const TraceTreeV2 = ({
   if (!spans?.length) {
     return (
       <Box sx={{ p: 2, textAlign: "center" }}>
-        <Typography color="text.disabled" sx={{ fontSize: 12 }}>
+        <Typography color="text.disabled" sx={{ fontSize: 11 }}>
           No spans in this trace
         </Typography>
       </Box>
@@ -1020,7 +1020,7 @@ const TraceTreeV2 = ({
             {traceIssues.length > 1 && (
               <Iconify
                 icon="solar:alt-arrow-down-linear"
-                width={12}
+                width={11}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
             )}
@@ -1040,7 +1040,7 @@ const TraceTreeV2 = ({
                 onClick={() => onOpenIssue(activeIssue.cluster_id)}
                 sx={{ p: 0.25, color: "text.secondary" }}
               >
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                <Iconify icon="solar:arrow-right-up-linear" width={13} />
               </IconButton>
             </CustomTooltip>
           )}
@@ -1096,7 +1096,7 @@ const TraceTreeV2 = ({
           color="inherit"
           aria-pressed={showTimingSpans}
           onClick={() => setShowTimingSpans(!showTimingSpans)}
-          startIcon={<Iconify icon="solar:clock-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:clock-circle-linear" width={13} />}
           sx={{
             alignSelf: "flex-start",
             mx: 1,

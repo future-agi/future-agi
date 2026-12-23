@@ -35,7 +35,7 @@ const SectionHeader = ({ children }) => (
   <Typography
     variant="overline"
     sx={{
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       color: "text.disabled",
       letterSpacing: 0,
@@ -59,17 +59,17 @@ const PanelRow = ({ label, value, onClick, hasMenu = false }) => (
   <ListItemButton onClick={onClick} dense sx={{ px: 2, py: 0.5 }}>
     <ListItemText
       primary={label}
-      primaryTypographyProps={{ variant: "body2", fontSize: 12 }}
+      primaryTypographyProps={{ variant: "body2", fontSize: 11 }}
     />
     {value && (
-      <Typography variant="body2" sx={{ fontSize: 12, color: "text.disabled" }}>
+      <Typography variant="body2" sx={{ fontSize: 11, color: "text.disabled" }}>
         {value}
       </Typography>
     )}
     {hasMenu && (
       <Iconify
         icon="solar:alt-arrow-right-linear"
-        width={16}
+        width={14}
         color="text.disabled"
         sx={{ ml: 0.5 }}
       />
@@ -120,7 +120,7 @@ const PanelCheck = ({ label, checked, onChange, disabledReason }) => {
           <Typography
             variant="body2"
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               ...(disabledReason && { color: "text.disabled" }),
             }}
           >
@@ -212,6 +212,7 @@ const DisplayPanel = ({
   setDefaultDisabledReason,
   // The action's label, for a caller whose action saves without sharing.
   setDefaultLabel = "Share with project",
+  onSaveAsNewView,
   // Voice / Simulator
   isSimulator,
   excludeSimulationCalls,
@@ -335,7 +336,7 @@ const DisplayPanel = ({
               }}
             >
               {isSelected ? (
-                <Iconify icon="solar:check-linear" width={14} />
+                <Iconify icon="solar:check-linear" width={13} />
               ) : (
                 <Box sx={{ width: 14 }} />
               )}
@@ -452,7 +453,7 @@ const DisplayPanel = ({
                   }}
                 >
                   {isSelected ? (
-                    <Iconify icon="solar:check-linear" width={14} />
+                    <Iconify icon="solar:check-linear" width={13} />
                   ) : (
                     <Box sx={{ width: 14 }} />
                   )}
@@ -503,22 +504,38 @@ const DisplayPanel = ({
             onClose();
           }}
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontFamily: "'IBM Plex Sans', sans-serif",
             color: "text.primary",
             py: 0.5,
           }}
         >
-          Reset
+          Reset view
         </ButtonBase>
-        {onSetDefaultView && (
+        {onSaveAsNewView && (
+          <ButtonBase
+            onClick={() => {
+              onSaveAsNewView();
+              onClose();
+            }}
+            sx={{
+              fontSize: 11,
+              fontFamily: "'IBM Plex Sans', sans-serif",
+              color: "text.link",
+              py: 0.5,
+            }}
+          >
+            Save as new view…
+          </ButtonBase>
+        )}
+        {!onSaveAsNewView && onSetDefaultView && (
           <ButtonBase
             onClick={() => {
               onSetDefaultView?.();
               onClose();
             }}
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.link",
               py: 0.5,
@@ -531,30 +548,32 @@ const DisplayPanel = ({
             page, the standalone users page) is kept visible but disabled,
             with its reason and no click path. Traces shows it only with a
             reason: its other mounts without a handler offer no sharing. */}
-        {!onSetDefaultView && (!isTraces || setDefaultDisabledReason) && (
-          <CustomTooltip
-            show
-            describeChild
-            title={setDefaultDisabledReason || NOT_IN_RELEASE}
-            size="small"
-            arrow
-            placement="top"
-          >
-            <ButtonBase
-              aria-disabled
-              disableRipple
-              sx={{
-                fontSize: 12,
-                fontFamily: "'IBM Plex Sans', sans-serif",
-                color: "text.disabled",
-                py: 0.5,
-                cursor: "not-allowed",
-              }}
+        {!onSaveAsNewView &&
+          !onSetDefaultView &&
+          (!isTraces || setDefaultDisabledReason) && (
+            <CustomTooltip
+              show
+              describeChild
+              title={setDefaultDisabledReason || NOT_IN_RELEASE}
+              size="small"
+              arrow
+              placement="top"
             >
-              {setDefaultLabel}
-            </ButtonBase>
-          </CustomTooltip>
-        )}
+              <ButtonBase
+                aria-disabled
+                disableRipple
+                sx={{
+                  fontSize: 11,
+                  fontFamily: "'IBM Plex Sans', sans-serif",
+                  color: "text.disabled",
+                  py: 0.5,
+                  cursor: "not-allowed",
+                }}
+              >
+                {setDefaultLabel}
+              </ButtonBase>
+            </CustomTooltip>
+          )}
       </Box>
     </Popover>
   );
@@ -592,6 +611,7 @@ DisplayPanel.propTypes = {
   onSetDefaultView: PropTypes.func,
   setDefaultDisabledReason: PropTypes.string,
   setDefaultLabel: PropTypes.string,
+  onSaveAsNewView: PropTypes.func,
   isSimulator: PropTypes.bool,
   excludeSimulationCalls: PropTypes.bool,
   onToggleSimulationCalls: PropTypes.func,

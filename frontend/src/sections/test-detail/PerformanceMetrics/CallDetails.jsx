@@ -62,8 +62,8 @@ function CallCard({
         {onClick && (
           <SvgColor
             sx={{
-              height: "16px",
-              width: "16px",
+              height: "14px",
+              width: "14px",
               bgcolor: iconColor,
             }}
             src={icon}
@@ -72,8 +72,8 @@ function CallCard({
         <Typography
           sx={{
             fontFamily: "Inter",
-            fontSize: "16px",
-            lineHeight: "32px",
+            fontSize: "14px",
+            lineHeight: "29px",
             color: "text.primary",
           }}
         >

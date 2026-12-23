@@ -34,7 +34,7 @@ import {
 const MinimumTotalCallsForCriticalIssue = 5;
 
 const MemoizedBarsIcon = memo(() => (
-  <Iconify icon="svg-spinners:bars-scale" width={20} height={20} />
+  <Iconify icon="svg-spinners:bars-scale" width={18} height={18} />
 ));
 
 MemoizedBarsIcon.displayName = "MemoizedBarsIcon";
@@ -161,14 +161,14 @@ const IssueRow = ({ issue, first, success = false, onOpen }) => {
             {success ? (
               <Iconify
                 icon="qlementine-icons:success-16"
-                width={16}
+                width={14}
                 sx={{ color: "status.success.fg" }}
               />
             ) : (
               <SvgColor
                 // @ts-ignore
                 src={`/assets/icons/${conf.icon}.svg`}
-                sx={{ color: conf.color, height: "16px", width: "16px" }}
+                sx={{ color: conf.color, height: "14px", width: "14px" }}
               />
             )}
           </Box>
@@ -240,7 +240,7 @@ const IssueRow = ({ issue, first, success = false, onOpen }) => {
                     ? `Failing rows (${issue.link.count})`
                     : "View rows"}
               </Typography>
-              <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-right-linear" width={14} />
             </Stack>
           )}
         </Box>
@@ -427,8 +427,8 @@ const CriticalIssues = ({ mode = "develop", evalLinks }) => {
               // @ts-ignore
               src="/assets/icons/ic_refresh.svg"
               sx={{
-                height: 20,
-                width: 20,
+                height: 18,
+                width: 18,
                 color: "primary.main",
                 animation: isReconfiguring
                   ? `${spin} 1s linear infinite`
@@ -451,8 +451,8 @@ const CriticalIssues = ({ mode = "develop", evalLinks }) => {
             // @ts-ignore
             src="/assets/icons/ic_reload.svg"
             sx={{
-              height: 11,
-              width: 11,
+              height: 10,
+              width: 10,
               color: "text.disabled",
             }}
           />
@@ -565,7 +565,7 @@ const CriticalIssues = ({ mode = "develop", evalLinks }) => {
                       icon={
                         showWorks ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"
                       }
-                      width={16}
+                      width={14}
                     />
                   }
                   sx={{ typography: "s2", px: 0.5 }}

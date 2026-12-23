@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+import jsonschema
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -24,7 +25,7 @@ from agent_playground.models.choices import (
 from agent_playground.models.edge import Edge
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
-from agent_playground.models.node import Node
+from agent_playground.models.node import Node, validate_config_schema
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.node_template import NodeTemplate
 from agent_playground.models.port import Port
@@ -40,6 +41,9 @@ from agent_playground.utils.reference_locks import (
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.routers import primary_required
 from tfc.utils.error_codes import get_error_message
+
+if TYPE_CHECKING:
+    from agent_playground.services.handlers.base import NodePortHandler
 
 logger = structlog.get_logger(__name__)
 
@@ -178,36 +182,108 @@ def _auto_create_edges_for_node(
                         )
 
 
-def _create_ports_from_template(node: Node, skip_validation: bool = True) -> None:
-    """
-    Auto-create ports from the node's template input/output definitions.
+def _merge_template_ports(
+    node: Node,
+    ports_data: list[dict[str, Any]],
+    direction: str | None = None,
+) -> list[dict[str, Any]]:
+    """Validate FE ports and merge them into template-defined ports by key."""
+    fe_ports = (
+        [pd for pd in ports_data if pd.get("direction") == direction]
+        if direction is not None
+        else list(ports_data)
+    )
 
-    For strict/extensible modes: create ports from definition entries.
-    For dynamic mode: no-op (ports come from prompt data or FE).
-    """
+    for pd in fe_ports:
+        Port(
+            node=node,
+            key=pd["key"],
+            display_name=pd["display_name"],
+            direction=pd["direction"],
+        )._validate_key_against_template()
+
+    fe_by_key: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
+    for idx, pd in enumerate(fe_ports):
+        if pd["key"] != "custom":
+            fe_by_key.setdefault((pd["direction"], pd["key"]), (idx, pd))
+
     template = node.node_template
-    if not template:
-        return
+    merged: list[dict[str, Any]] = []
+    used_indices: set[int] = set()
+    direction_specs = (
+        (
+            (PortDirection.INPUT, template.input_mode, template.input_definition),
+            (PortDirection.OUTPUT, template.output_mode, template.output_definition),
+        )
+        if template is not None
+        else ()
+    )
+    for port_dir, mode, definitions in direction_specs:
+        if direction is not None and port_dir != direction:
+            continue
+        if mode not in (PortMode.STRICT, PortMode.EXTENSIBLE):
+            continue
+        for defn in definitions:
+            key = defn["key"]
+            entry = fe_by_key.get((port_dir, key))
+            fe: dict[str, Any] = {}
+            if entry is not None:
+                used_indices.add(entry[0])
+                fe = entry[1]
+            merged.append(
+                {
+                    **fe,
+                    "key": key,
+                    "direction": port_dir,
+                    "display_name": fe.get("display_name")
+                    or defn.get("display_name", key),
+                    "data_schema": defn.get("data_schema", {}),
+                }
+            )
 
-    if template.input_mode in (PortMode.STRICT, PortMode.EXTENSIBLE):
-        for defn in template.input_definition:
-            Port(
-                node=node,
-                key=defn["key"],
-                display_name=defn.get("display_name", defn["key"]),
-                direction=PortDirection.INPUT,
-                data_schema=defn.get("data_schema", {}),
-            ).save(skip_validation=skip_validation)
+    for idx, pd in enumerate(fe_ports):
+        if idx not in used_indices:
+            merged.append(pd)
 
-    if template.output_mode in (PortMode.STRICT, PortMode.EXTENSIBLE):
-        for defn in template.output_definition:
-            Port(
-                node=node,
-                key=defn["key"],
-                display_name=defn.get("display_name", defn["key"]),
-                direction=PortDirection.OUTPUT,
-                data_schema=defn.get("data_schema", {}),
-            ).save(skip_validation=skip_validation)
+    msg = Port.duplicate_port_error(merged)
+    if msg:
+        raise ValidationError(msg)
+
+    return merged
+
+
+def _get_node_handler(node: Node) -> NodePortHandler:
+    from agent_playground.services.handlers import get_handler
+
+    return get_handler(
+        template_name=node.node_template.name if node.node_template else None,
+        node_type=node.type,
+    )
+
+
+def template_config_errors(
+    template: NodeTemplate,
+    handler: NodePortHandler,
+    config: dict[str, Any],
+    organization: Any,
+    workspace: Any,
+) -> list[str]:
+    """Errors of a draft config: partial schema check plus the handler's own.
+
+    Node writes need no call: ``Node.save`` checks the full schema and each
+    handler checks its own config in ``handle``/``handle_update``.
+    """
+    try:
+        validate_config_schema(config, template.config_schema, partial=True)
+    except ValidationError as e:
+        return list(e.messages)
+    except jsonschema.SchemaError:
+        logger.warning("Invalid stored config_schema", template=template.name)
+        return ["This node type has an invalid config schema."]
+    try:
+        return list(handler.config_errors(config, organization, workspace))
+    except ValidationError as e:
+        return list(e.messages)
 
 
 class _RelockNeeded(Exception):
@@ -281,7 +357,7 @@ def create_node_with_ports(
 
     Port creation is delegated to a registered NodePortHandler looked up
     by template name or node type. If no handler is found, the DefaultHandler
-    is used (FE ports passthrough or template-based auto-creation).
+    creates the template's ports and merges FE ports into them by key.
 
     Returns:
         The created Node instance.
@@ -319,13 +395,10 @@ def create_node_with_ports(
     node.save(skip_validation=skip_validation)
 
     # Dispatch to handler for port + side-entity creation
-    from agent_playground.services.handlers import get_handler
-
-    handler = get_handler(
-        template_name=node_template.name if node_template else None,
-        node_type=node_type,
-    )
+    handler = _get_node_handler(node)
     handler.handle(node, data, user, organization, workspace, skip_validation)
+    handler.validate_draft_config(node)
+    node._validate_subgraph_node_config()
 
     return node
 
@@ -389,14 +462,6 @@ def create_node(
         return node, nc
 
 
-def _is_http_request_node(node: Node) -> bool:
-    return (
-        node.type == NodeType.ATOMIC
-        and node.node_template is not None
-        and node.node_template.name == "http_request"
-    )
-
-
 @transaction.atomic
 @primary_required
 def update_node(
@@ -409,8 +474,8 @@ def update_node(
     require_draft_version: bool = False,
 ) -> Node:
     """
-    Partially update a node (name, position, prompt_template, and config
-    for http_request nodes).
+    Partially update a node (name, position, config, ref_graph_version_id,
+    input_mappings, ports, prompt_template).
 
     While the node links to a graph its graph may not use, its link may not
     be changed or removed: its ports carry that graph's names, and they
@@ -418,6 +483,14 @@ def update_node(
     like a missing version. A request repeating the current link goes on as
     before, and the node may still be deleted.
     """
+    handler = _get_node_handler(node)
+    if data.get("prompt_template") is not None and not handler.accepts_prompt_template:
+        raise ValidationError("prompt_template can only be set on llm_prompt nodes")
+    if "ports" in data and handler.derives_ports:
+        from agent_playground.services.handlers.base import DERIVED_PORTS_MESSAGE
+
+        raise ValidationError(DERIVED_PORTS_MESSAGE)
+
     changing_ref = "ref_graph_version_id" in data
     if changing_ref:
         requested_ref_gv_id = data["ref_graph_version_id"] or None
@@ -493,18 +566,10 @@ def update_node(
                 if "position" in data:
                     node.position = data["position"]
                     update_fields.append("position")
-
-                # Config is stored only for http_request nodes; other node
-                # types keep their config elsewhere and ignore this field.
-                http_config = None
-                if "config" in data and _is_http_request_node(node):
-                    from agent_playground.services.http_request_config import (
-                        validate_http_request_config,
-                    )
-
-                    http_config = data["config"] or {}
-                    validate_http_request_config(http_config, complete=False)
-                    node.config = http_config
+                if "config" in data:
+                    node.config = data["config"]
+                    handler.validate_draft_config(node)
+                    node._validate_subgraph_node_config()
                     update_fields.append("config")
 
                 # Handle ref_graph_version_id update (subgraph nodes)
@@ -530,17 +595,7 @@ def update_node(
                 if "input_mappings" in data and node.type == NodeType.SUBGRAPH:
                     _update_subgraph_input_mappings(node, data["input_mappings"])
 
-                # Match http_request input ports to the new config's variables
-                if http_config is not None:
-                    from agent_playground.services.handlers.http_request import (
-                        reconcile_http_input_ports,
-                    )
-
-                    reconcile_http_input_ports(node, http_config)
-
-                # Handle ports update (output ports only)
-                if "ports" in data:
-                    _replace_output_ports(node, data["ports"], organization, workspace)
+                handler.handle_update(node, data, user, organization, workspace)
 
                 # Sync name to linked PromptTemplate (if any)
                 if prompt_template_for_name_sync is not None:
@@ -625,6 +680,28 @@ def cascade_soft_delete_node(node: Node) -> None:
         skip_validation=True,
         update_fields=["deleted", "deleted_at", "updated_at"],
     )
+
+
+def connect_nodes(
+    version: GraphVersion,
+    nc_id: UUID,
+    source_node_id: UUID,
+    target_node_id: UUID,
+) -> NodeConnection:
+    """Save a connection, then link the target inputs saved before it existed."""
+    nc = NodeConnection(
+        id=nc_id,
+        graph_version=version,
+        source_node_id=source_node_id,
+        target_node_id=target_node_id,
+    )
+    nc.save()  # runs clean()
+    _auto_create_edges_for_node(
+        Node.no_workspace_objects.using("default").get(
+            id=target_node_id, graph_version=version
+        )
+    )
+    return nc
 
 
 def cascade_soft_delete_node_connection(nc: NodeConnection) -> None:
@@ -996,6 +1073,21 @@ def _handle_ptv_lifecycle_on_update(
         _auto_create_edges_for_node(node)
 
 
+def _soft_delete_ports(ports: list[Port]) -> None:
+    """Soft-delete ports and every edge that starts or ends on them."""
+    now = timezone.now()
+    for port in ports:
+        Edge.no_workspace_objects.filter(source_port=port).update(
+            deleted=True, deleted_at=now
+        )
+        Edge.no_workspace_objects.filter(target_port=port).update(
+            deleted=True, deleted_at=now
+        )
+        port.deleted = True
+        port.deleted_at = now
+        port.save(skip_validation=True)
+
+
 def _reconcile_prompt_ports(node: Node, prompt_data: dict[str, Any]) -> None:
     """
     Reconcile input ports against {{variables}} in messages,
@@ -1003,7 +1095,6 @@ def _reconcile_prompt_ports(node: Node, prompt_data: dict[str, Any]) -> None:
 
     Uses set operations for efficient diff computation (O(n) instead of O(n²)).
     """
-    now = timezone.now()
     messages = prompt_data.get("messages", [])
     _tf = prompt_data.get("template_format") or prompt_data.get(
         "configuration", {}
@@ -1034,18 +1125,7 @@ def _reconcile_prompt_ports(node: Node, prompt_data: dict[str, Any]) -> None:
         ).save(skip_validation=True)
 
     # Soft-delete ports for removed variables + cascade edges
-    for name in to_remove:
-        port = existing_names[name]
-        # Cascade edges on this port
-        Edge.no_workspace_objects.filter(source_port=port).update(
-            deleted=True, deleted_at=now
-        )
-        Edge.no_workspace_objects.filter(target_port=port).update(
-            deleted=True, deleted_at=now
-        )
-        port.deleted = True
-        port.deleted_at = now
-        port.save(skip_validation=True)
+    _soft_delete_ports([existing_names[name] for name in to_remove])
 
     # Update output port data_schema if response_format provided
     response_format = prompt_data.get("response_format")
@@ -1143,6 +1223,8 @@ def _create_ports_from_fe_array(
         getattr(organization, "id", None), getattr(workspace, "id", None)
     )
     for pd in ports_data:
+        if pd.get("ref_port_id"):
+            Port(node=node, ref_port_id=pd["ref_port_id"])._validate_ref_port_allowed()
         port_kwargs: dict[str, Any] = {
             "node": node,
             "key": pd["key"],

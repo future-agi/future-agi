@@ -600,7 +600,7 @@ export default function PlatformConnectFlow({
               Boolean(projectConflict?.activePoller)
             }
             onClick={() => submit(false)}
-            endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
             sx={ACTION_SX}
           >
             Connect agent

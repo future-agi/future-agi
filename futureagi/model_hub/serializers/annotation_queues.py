@@ -10,6 +10,7 @@ from rest_framework.fields import empty
 
 from accounts.models.user import User
 from model_hub.models.annotation_queues import (
+    PROJECT_SCOPED_QUEUE_FKS,
     SOURCE_TYPE_FK_MAP,
     AnnotationQueue,
     AnnotationQueueAnnotator,
@@ -129,9 +130,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     labels = QueueLabelNestedSerializer(
         source="queue_labels", many=True, read_only=True
     )
-    annotators = QueueAnnotatorNestedSerializer(
-        source="queue_annotators", many=True, read_only=True
-    )
+    annotators = serializers.SerializerMethodField()
     label_count = serializers.IntegerField(read_only=True, required=False)
     annotator_count = serializers.IntegerField(read_only=True, required=False)
     item_count = serializers.IntegerField(read_only=True, required=False)
@@ -350,14 +349,72 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     .values_list("id", flat=True)
                 }
 
-            if requested - visible:
-                raise serializers.ValidationError(
-                    {
-                        "annotator_ids": "One or more annotators are not active members of this workspace."
+            missing = requested - visible
+            if missing:
+                instance = self.instance
+                if instance is not None and getattr(instance, "organization_id", None):
+                    # Previously assigned members who left the workspace or were
+                    # deactivated are dropped on save instead of blocking edits.
+                    existing_assigned = {
+                        str(user_id)
+                        for user_id in instance.queue_annotators.filter(
+                            deleted=False, user_id__in=missing
+                        ).values_list("user_id", flat=True)
                     }
-                )
+                else:
+                    existing_assigned = set()
+
+                if missing - existing_assigned:
+                    raise serializers.ValidationError(
+                        {
+                            "annotator_ids": "One or more annotators are not active members of this workspace."
+                        }
+                    )
+
+                attrs["annotator_ids"] = [
+                    aid for aid in annotator_ids if str(aid) not in existing_assigned
+                ]
+                if "annotator_roles" in attrs and isinstance(
+                    attrs["annotator_roles"], dict
+                ):
+                    attrs["annotator_roles"] = {
+                        uid: roles
+                        for uid, roles in attrs["annotator_roles"].items()
+                        if str(uid) not in existing_assigned
+                    }
 
         return attrs
+
+    @swagger_serializer_method(
+        serializer_or_field=QueueAnnotatorNestedSerializer(many=True)
+    )
+    def get_annotators(self, obj):
+        prefetched = getattr(obj, "_prefetched_objects_cache", {}).get(
+            "queue_annotators"
+        )
+        if prefetched is not None:
+            members = [m for m in prefetched if not m.deleted]
+        else:
+            members = list(
+                obj.queue_annotators.filter(deleted=False).select_related("user")
+            )
+        if not members:
+            return []
+        if getattr(obj, "organization_id", None):
+            scope_key = (obj.organization_id, obj.workspace_id)
+            cache = getattr(self, "_annotator_scope_cache", None)
+            if cache is None:
+                cache = {}
+                self._annotator_scope_cache = cache
+            if scope_key not in cache:
+                cache[scope_key] = set(
+                    annotation_queue_scope_users(obj).values_list("id", flat=True)
+                )
+            in_scope_ids = cache[scope_key]
+            members = [m for m in members if m.user_id in in_scope_ids]
+        return QueueAnnotatorNestedSerializer(
+            members, many=True, context=self.context
+        ).data
 
     def _viewer_membership(self, obj, user):
         if not user:
@@ -610,6 +667,40 @@ class QueueItemSerializer(serializers.ModelSerializer):
         read_only_fields = ["queue", "source_a", "source_b"]
         list_serializer_class = QueueItemListSerializer
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+        scoped_users = self._scoped_user_queryset()
+        if scoped_users is None:
+            return
+        for field_name in ("assigned_to", "reserved_by", "reviewed_by"):
+            field = self.fields.get(field_name)
+            if isinstance(field, serializers.PrimaryKeyRelatedField):
+                field.queryset = scoped_users
+
+    def _scoped_user_queryset(self):
+        instance = self.instance
+        if isinstance(instance, QueueItem) and getattr(instance, "queue", None):
+            return annotation_queue_scope_users(instance.queue)
+        request = self.context.get("request")
+        if request is None:
+            return None
+        user = getattr(request, "user", None)
+        organization = getattr(request, "organization", None) or getattr(
+            user, "organization", None
+        )
+        if organization is None:
+            return User.objects.none()
+        workspace = getattr(request, "workspace", None)
+        scope = SimpleNamespace(
+            organization_id=(
+                workspace.organization_id if workspace else organization.id
+            ),
+            workspace_id=workspace.id if workspace else None,
+        )
+        return annotation_queue_scope_users(scope)
+
     @swagger_serializer_method(
         serializer_or_field=QueueItemAssignedUserSerializer(many=True)
     )
@@ -731,6 +822,17 @@ class QueueItemSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        fk_field = (
+            get_fk_field_name(instance.source_type) if instance.source_type else None
+        )
+        if fk_field:
+            fk_id = getattr(instance, f"{fk_field}_id", None)
+            if fk_id is None:
+                fk_val = getattr(instance, fk_field, None)
+                fk_id = getattr(fk_val, "pk", fk_val)
+            data["source_id"] = str(fk_id) if fk_id is not None else None
+        else:
+            data["source_id"] = None
         # ``get_source_preview`` has already decided ``instance`` on the shared
         # gate; apply the same URL rule to item review notes and metadata.
         gate = self.context.get("preview_recording_gate")
@@ -765,16 +867,28 @@ class QueueItemSerializer(serializers.ModelSerializer):
                         source_obj, "id", None
                     )
                     validated_data[f"{fk_field}_id"] = source_pk
-                    if not validated_data.get("project") and not validated_data.get(
-                        "project_id"
-                    ):
-                        source_project_id = getattr(source_obj, "project_id", None)
-                        if source_project_id:
-                            validated_data["project_id"] = source_project_id
                 else:
                     raise serializers.ValidationError(
                         f"Source object not found: {source_type}={source_id}"
                     )
+
+                # Collector IDs are unique only within a project: stamp the
+                # verified source project and dedup on it, as add-items does.
+                identity = {f"{fk_field}_id": source_pk}
+                if fk_field in PROJECT_SCOPED_QUEUE_FKS:
+                    source_project_id = getattr(source_obj, "project_id", None)
+                    if not source_project_id:
+                        raise serializers.ValidationError(
+                            f"Source object not found: {source_type}={source_id}"
+                        )
+                    validated_data["project_id"] = source_project_id
+                    identity["project_id"] = source_project_id
+                elif not validated_data.get("project") and not validated_data.get(
+                    "project_id"
+                ):
+                    source_project_id = getattr(source_obj, "project_id", None)
+                    if source_project_id:
+                        validated_data["project_id"] = source_project_id
 
                 queue = validated_data.get("queue")
                 if (
@@ -782,7 +896,7 @@ class QueueItemSerializer(serializers.ModelSerializer):
                     and QueueItem.objects.filter(
                         queue=queue,
                         deleted=False,
-                        **{f"{fk_field}_id": source_pk},
+                        **identity,
                     ).exists()
                 ):
                     raise serializers.ValidationError(
@@ -1352,9 +1466,55 @@ class QueueStatusResponseSerializer(serializers.Serializer):
     result = AnnotationQueueSerializer()
 
 
+class QueueExportAnnotationSerializer(serializers.Serializer):
+    """One annotation score entry in an exported annotation queue row."""
+
+    label_id = serializers.CharField()
+    label_name = serializers.CharField(allow_null=True)
+    value = JsonValueField(allow_null=True)
+    notes = serializers.CharField(allow_null=True, allow_blank=True)
+    annotator_id = serializers.CharField(allow_null=True)
+    annotator_name = serializers.CharField(allow_null=True, allow_blank=True)
+    annotator_email = serializers.CharField(allow_null=True, allow_blank=True)
+    score_source = serializers.CharField(allow_null=True, allow_blank=True)
+    created_at = serializers.CharField(allow_null=True)
+    updated_at = serializers.CharField(allow_null=True)
+
+
+class QueueExportReviewSerializer(serializers.Serializer):
+    """Review state for an exported annotation queue item."""
+
+    requires_review = serializers.BooleanField()
+    status = serializers.CharField(allow_null=True, allow_blank=True)
+    notes = serializers.CharField(allow_null=True, allow_blank=True)
+    reviewed_at = serializers.CharField(allow_null=True)
+    reviewed_by_id = serializers.CharField(allow_null=True)
+    reviewed_by_name = serializers.CharField(allow_null=True, allow_blank=True)
+    reviewed_by_email = serializers.CharField(allow_null=True, allow_blank=True)
+
+
+class QueueExportRowSerializer(serializers.Serializer):
+    """Typed row shape returned by ``GET /annotation-queues/{id}/export/``."""
+
+    item_id = serializers.CharField()
+    source_type = serializers.CharField()
+    source_id = serializers.CharField(allow_null=True, allow_blank=True)
+    status = serializers.CharField()
+    order = serializers.IntegerField(allow_null=True)
+    review = QueueExportReviewSerializer()
+    item_notes = serializers.CharField(allow_null=True, allow_blank=True)
+    annotations = QueueExportAnnotationSerializer(many=True)
+    # Keyed by label name -> single annotation entry or list when multiple exist.
+    annotation_metrics = serializers.DictField(child=JsonValueField())
+    # Keyed by eval metric name -> single eval entry or list when multiple exist.
+    evals = serializers.DictField(child=JsonValueField())
+    # Polymorphic across source types and content_unavailable markers.
+    source = JsonValueField(allow_null=True)  # type: ignore[assignment]
+
+
 class QueueExportAnnotationsResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
-    result = serializers.ListField(child=serializers.JSONField())
+    result = QueueExportRowSerializer(many=True)
 
 
 class QueueExportScheduledResponseSerializer(serializers.Serializer):

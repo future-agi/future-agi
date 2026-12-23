@@ -239,6 +239,54 @@ def workspace_filter(workspace, field_name="workspace"):
     return Q(**{field_name: workspace})
 
 
+def _active_workspace(selected, organization_id):
+    from accounts.models.workspace import Workspace
+
+    if selected is None or organization_id is None:
+        return None
+    return (
+        Workspace.no_workspace_objects.select_related("organization")
+        .filter(pk=selected.pk, organization_id=organization_id, is_active=True)
+        .first()
+    )
+
+
+def require_request_workspace(request):
+    """Require an active, authorized, writable workspace on ``request``."""
+    from rest_framework.exceptions import PermissionDenied
+
+    organization = request_organization(request)
+    selected = request_workspace(request)
+    workspace = _active_workspace(selected, getattr(organization, "pk", None))
+    user = getattr(request, "user", None)
+    can_write = getattr(user, "can_write_to_workspace", None)
+    if (
+        workspace is None
+        or not getattr(user, "is_active", False)
+        or not callable(can_write)
+        or not can_write(workspace)
+    ):
+        raise PermissionDenied("An authorized writable workspace is required")
+    return workspace
+
+
+def stored_workspace_filter(workspace, field_name="workspace"):
+    """Constrain an already-authorized stored scope after reloading its owner."""
+    current = _active_workspace(workspace, getattr(workspace, "organization_id", None))
+    if current is None:
+        return Q(pk__in=[])
+    return workspace_filter(current, field_name) & Q(
+        **{_org_lookup_for(field_name): current.organization}
+    )
+
+
+def scoped_dataset_queryset_for_stored_workspace(workspace):
+    """Return active datasets for an already-authorized stored workspace."""
+    return Dataset.no_workspace_objects.filter(
+        stored_workspace_filter(workspace), deleted=False
+    )
+
+
 def legacy_dataset_filter(workspace, field_name="workspace"):
     """Datasets visible in ``workspace``, closed when there is no workspace.
 
@@ -363,43 +411,32 @@ def scoped_optimize_dataset_queryset(request=None):
     # Permission for no-workspace access was decided once in _resolve_scope.
     # Reuse the resolved workspace with the identity-free workspace_filter across
     # all six ownership arms so no additional role lookups occur.
-    scope = Q(organization=organization) & workspace_filter(workspace)
+    direct_scope = Q(organization=organization) & workspace_filter(workspace)
 
-    model_scope = Q(model__organization=organization, model__deleted=False)
-    model_scope &= workspace_filter(workspace, field_name="model__workspace")
-    scope |= model_scope
-
-    optimizer_model_scope = Q(
+    related_scope = Q(
+        model__organization=organization, model__deleted=False
+    ) & workspace_filter(workspace, field_name="model__workspace")
+    related_scope |= Q(
         optimizer_model__organization=organization,
         optimizer_model__deleted=False,
-    )
-    optimizer_model_scope &= workspace_filter(
-        workspace, field_name="optimizer_model__workspace"
-    )
-    scope |= optimizer_model_scope
-
-    column_scope = Q(
+    ) & workspace_filter(workspace, field_name="optimizer_model__workspace")
+    related_scope |= Q(
         column__dataset__organization=organization,
         column__dataset__deleted=False,
         column__deleted=False,
-    )
-    column_scope &= workspace_filter(workspace, field_name="column__dataset__workspace")
-    scope |= column_scope
-
-    develop_scope = Q(develop__organization=organization, develop__deleted=False)
-    develop_scope &= workspace_filter(workspace, field_name="develop__workspace")
-    scope |= develop_scope
-
-    knowledge_base_scope = Q(
+    ) & workspace_filter(workspace, field_name="column__dataset__workspace")
+    related_scope |= Q(
+        develop__organization=organization, develop__deleted=False
+    ) & workspace_filter(workspace, field_name="develop__workspace")
+    related_scope |= Q(
         knowledge_base__organization=organization,
         knowledge_base__deleted=False,
-    )
-    knowledge_base_scope &= workspace_filter(
-        workspace, field_name="knowledge_base__workspace"
-    )
-    scope |= knowledge_base_scope
+    ) & workspace_filter(workspace, field_name="knowledge_base__workspace")
 
-    return queryset.filter(scope).distinct()
+    # Related objects only determine scope for legacy rows without an explicit
+    # organization or workspace, never overriding an existing owner.
+    legacy_unowned = Q(organization__isnull=True, workspace__isnull=True)
+    return queryset.filter(direct_scope | (legacy_unowned & related_scope)).distinct()
 
 
 def scoped_column_config_for_identifier(request, table_name, identifier):

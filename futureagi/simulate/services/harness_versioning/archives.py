@@ -17,6 +17,7 @@ import tarfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import IO
 
 from minio.error import S3Error
 
@@ -62,6 +63,7 @@ SEALED_FILES = frozenset(
         "generic-harness/action-certification.json",
         "generic-harness/repair-history.json",
         "generic-harness/setup-checks-passed.json",
+        "generic-harness/excluded-scenarios.json",
         "rl-serve.json",
     }
 )
@@ -132,7 +134,7 @@ def _member_path(name: str) -> str:
 
 
 def read_archive(
-    body: bytes,
+    body: bytes | IO[bytes],
     *,
     max_inflated_bytes: int | None = None,
     forbidden_roots: tuple[str, ...] = (),
@@ -145,7 +147,12 @@ def read_archive(
     files: dict[str, bytes] = {}
     inflated = 0
     try:
-        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+        stream = (
+            io.BytesIO(body)
+            if isinstance(body, (bytes, bytearray, memoryview))
+            else body
+        )
+        with tarfile.open(fileobj=stream, mode="r:gz") as archive:
             for path, member in _regular_members(
                 archive, forbidden_roots=forbidden_roots
             ):

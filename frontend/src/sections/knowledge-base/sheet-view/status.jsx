@@ -48,8 +48,8 @@ export default function Status({ sx, status }) {
           <Iconify
             sx={{
               color: `status.${tone}.fg`,
-              height: "16px",
-              width: "16px",
+              height: "14px",
+              width: "14px",
             }}
             icon={icon}
           />

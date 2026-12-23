@@ -365,15 +365,15 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
       >
         <Iconify
           icon="solar:stars-minimalistic-linear"
-          width={16}
+          width={14}
           sx={{ color: "primary.main" }}
         />
         <Typography
-          sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+          sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
         >
           Chat
         </Typography>
-        <Typography sx={{ fontSize: 12, color: "text.disabled", ml: "auto" }}>
+        <Typography sx={{ fontSize: 11, color: "text.disabled", ml: "auto" }}>
           Trace context attached
         </Typography>
       </Box>

@@ -67,7 +67,32 @@ const STATUS_CONFIG = {
     label: "Failed",
   },
   void: { color: "default", icon: "solar:danger-circle-linear", label: "Void" },
+  // Stripe's own statuses, on invoices read from Stripe: issued and not paid
+  // yet, and given up on after the retries.
+  open: { color: "warning", icon: "solar:danger-circle-linear", label: "Due" },
+  uncollectible: {
+    color: "error",
+    icon: "solar:danger-circle-linear",
+    label: "Uncollectible",
+  },
 };
+
+// Invoices nobody can or needs to pay.
+const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
+
+export function formatBillingPeriod(period) {
+  if (typeof period !== "string") return period ?? "";
+  const match = /^(\d{4})-(\d{2})$/.exec(period.trim());
+  if (!match) return period;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return period;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, 1)));
+}
 
 // ── Current Period Summary ─────────────────────────────────────────────────
 
@@ -144,7 +169,7 @@ export function billingPlanPriceLabel(data) {
 function CurrentPeriodSummary({ data }) {
   if (!data || data.plan === "free") {
     return (
-      <Section variant="panel" sx={{ p: 3 }}>
+      <Section variant="panel">
         <Typography variant="subtitle1" fontWeight={600} mb={1}>
           Current Period
         </Typography>
@@ -166,7 +191,7 @@ function CurrentPeriodSummary({ data }) {
   const planPrice = billingPlanPriceLabel(data);
 
   return (
-    <Section variant="panel" sx={{ p: 3 }}>
+    <Section variant="panel">
       <Stack
         direction="row"
         justifyContent="space-between"
@@ -177,8 +202,12 @@ function CurrentPeriodSummary({ data }) {
           <Typography variant="subtitle1" fontWeight={600}>
             Current Period
           </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {data.period}
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            data-testid="billing-current-period"
+          >
+            {formatBillingPeriod(data.period)}
           </Typography>
           {planPrice && (
             <Typography
@@ -322,6 +351,9 @@ function formatInvoicePlans(inv, detail = null) {
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
   const status = STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
+  // Paid invoices keep their Stripe page too (it is the receipt), so the
+  // status decides, not the address.
+  const payUrl = NOT_PAYABLE.has(inv.status) ? null : inv.hosted_invoice_url;
 
   const { data: detail, isFetching } = useQuery({
     queryKey: ["v2-invoice-detail", inv.id],
@@ -353,7 +385,7 @@ function InvoiceRow({ inv }) {
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={20}
+              width={18}
             />
           </IconButton>
         </TableCell>
@@ -378,7 +410,7 @@ function InvoiceRow({ inv }) {
         </TableCell>
         <TableCell align="center">
           <Chip
-            icon={<Iconify icon={status.icon} width={16} />}
+            icon={<Iconify icon={status.icon} width={14} />}
             label={status.label}
             size="small"
             color={status.color}
@@ -386,8 +418,22 @@ function InvoiceRow({ inv }) {
           />
         </TableCell>
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
-          {/* The link holds the invoice's own address, so replay records it
+          {/* Each link holds the invoice's own address, so replay records it
               as a blocked box. */}
+          {payUrl && (
+            <Button
+              {...replayBlockProps()}
+              size="small"
+              variant="outlined"
+              href={payUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              sx={{ whiteSpace: "nowrap" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              Pay invoice
+            </Button>
+          )}
           {inv.stripe_pdf_url && (
             <IconButton
               {...replayBlockProps("row-hover-action")}
@@ -397,7 +443,7 @@ function InvoiceRow({ inv }) {
               title="Download PDF"
               onClick={(e) => e.stopPropagation()}
             >
-              <Iconify icon="solar:download-minimalistic-linear" width={20} />
+              <Iconify icon="solar:download-minimalistic-linear" width={18} />
             </IconButton>
           )}
         </TableCell>
@@ -518,6 +564,7 @@ InvoiceRow.propTypes = {
     plans: PropTypes.arrayOf(PropTypes.string),
     total: PropTypes.number,
     status: PropTypes.string,
+    hosted_invoice_url: PropTypes.string,
     stripe_pdf_url: PropTypes.string,
   }).isRequired,
 };
@@ -791,13 +838,19 @@ export default function BillingPageV2() {
       </Box>
 
       {/* Invoice history */}
-      <Typography variant="subtitle1" fontWeight={600} mt={4} mb={2}>
+      <Typography
+        id="billing-invoices"
+        variant="subtitle1"
+        fontWeight={600}
+        mt={4}
+        mb={2}
+      >
         Invoice History
       </Typography>
       <InvoiceHistory />
 
       {/* Payment methods */}
-      <Box mt={4}>
+      <Box id="billing-payment-methods" mt={4}>
         <PaymentMethods />
       </Box>
     </Box>

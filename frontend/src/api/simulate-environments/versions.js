@@ -652,17 +652,31 @@ export const currentLockedVersion = (
   ) || null;
 
 // Whether the default pair can be locked now, why not, and its splits.
-export const lockFromApi = (item = {}) => ({
-  environmentVersionId: item.environment_version_id || null,
-  suiteVersionId: item.suite_version_id || null,
-  proved: Boolean(item.proved),
-  canLock: Boolean(item.can_lock),
-  refusal: item.refusal || null,
-  train: item.train ?? null,
-  test: item.test ?? null,
-  testTarget: item.test_target ?? null,
-  ...readyLine(item),
-});
+// Keep an absent lock preview as null (version skew) rather than fabricating a
+// blocked preview.
+export const lockFromApi = (item) => {
+  if (
+    !item ||
+    typeof item !== "object" ||
+    (!item.environment_version_id &&
+      !item.suite_version_id &&
+      item.can_lock === undefined)
+  ) {
+    return null;
+  }
+  return {
+    environmentVersionId: item.environment_version_id || null,
+    suiteVersionId: item.suite_version_id || null,
+    proved: Boolean(item.proved),
+    referenceStatus: item.reference_status ?? null,
+    canLock: Boolean(item.can_lock),
+    refusal: item.refusal || null,
+    train: item.train ?? null,
+    test: item.test ?? null,
+    testTarget: item.test_target ?? null,
+    ...readyLine(item),
+  };
+};
 
 // A check still pending after this long is stuck: offered again, not polled.
 export const STUCK_AFTER_MS = 15 * 60 * 1000;
@@ -767,6 +781,7 @@ export function useEnvironmentVersions(envId, { enabled = true } = {}) {
   const isEnabled = Boolean(envId) && enabled;
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
+    dedupeKey: environmentVersionsKey(envId),
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
         (!event.environment_id || event.environment_id === String(envId))) ||
@@ -1356,6 +1371,7 @@ export function useDrafts(envId, { enabled = true } = {}) {
   const isEnabled = Boolean(envId) && enabled;
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
+    dedupeKey: draftsKey(envId),
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
         event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||

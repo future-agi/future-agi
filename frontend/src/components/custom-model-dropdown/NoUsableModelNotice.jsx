@@ -45,8 +45,8 @@ const NoUsableModelNotice = ({
       COPY.END
     );
   const textSx = {
-    fontSize: "12px",
-    lineHeight: "16px",
+    fontSize: "11px",
+    lineHeight: "14px",
     color: "text.secondary",
   };
   // Where the key form opens from the menu, say so plainly and offer it.

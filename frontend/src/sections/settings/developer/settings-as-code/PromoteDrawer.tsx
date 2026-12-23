@@ -176,7 +176,7 @@ export default function PromoteDrawer({
             </Typography>
           </Box>
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
 

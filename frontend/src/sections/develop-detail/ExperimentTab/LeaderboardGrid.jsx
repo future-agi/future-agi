@@ -137,8 +137,8 @@ import { canRunOf, deleteTip, editTip, runTip } from "./leaderboardAccess";
 // One view: 10 px cell padding (was 15) so the default columns fit 1280.
 const THEME_PARAMS = {
   ...AG_THEME_OVERRIDES.noHeaderBorder,
-  headerFontSize: "13px",
-  fontSize: "13px",
+  headerFontSize: "12px",
+  fontSize: "12px",
   cellHorizontalPadding: 10,
 };
 const HEADER_HEIGHT = 40;
@@ -1356,7 +1356,7 @@ const LeaderboardGrid = forwardRef(
                   "&:hover": { bgcolor: "action.hover" },
                 }}
               >
-                <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+                <Iconify icon="solar:alt-arrow-right-linear" width={14} />
               </IconButton>
             </CustomTooltip>
           </Box>

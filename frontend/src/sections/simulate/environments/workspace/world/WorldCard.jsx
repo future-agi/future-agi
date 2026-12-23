@@ -73,7 +73,7 @@ function ToolChip({ tool, changes, open, onOpen, removal }) {
               onClick={() => removal.onRemove(tool)}
               sx={{ p: 0.25, mr: -0.5, color: "text.tertiary" }}
             >
-              <Iconify icon="solar:close-circle-linear" width={14} />
+              <Iconify icon="solar:close-circle-linear" width={13} />
             </IconButton>
           </ViewerLock>
         )}
@@ -199,7 +199,7 @@ function TableRow({ table, entries, openTool, onOpenTool, removal }) {
               ? "solar:alt-arrow-down-linear"
               : "solar:alt-arrow-right-linear"
           }
-          width={12}
+          width={11}
           sx={{ color: "text.tertiary", mt: 0.5 }}
         />
         <Box minWidth={0}>
@@ -269,7 +269,7 @@ function TableRow({ table, entries, openTool, onOpenTool, removal }) {
                     <Box component="span" sx={{ display: "inline-flex" }}>
                       <Iconify
                         icon="solar:key-minimalistic-linear"
-                        width={12}
+                        width={11}
                         sx={{ color: "status.warning.fg" }}
                       />
                     </Box>

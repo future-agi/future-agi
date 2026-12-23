@@ -51,7 +51,7 @@ function Row({ label, children }) {
 
 Row.propTypes = { label: PropTypes.node, children: PropTypes.node };
 
-const mono = { fontFamily: "monospace", fontSize: 13 };
+const mono = { fontFamily: "monospace", fontSize: 12 };
 
 /** What will be sent, before it is sent. */
 export function DeployReview({ bundle, settings, env }) {

@@ -75,7 +75,7 @@ function PickMenu({
       size="small"
       aria-label={`${ariaLabel}: ${current?.label ?? ""}`}
       onClick={(e) => setAnchor(e.currentTarget)}
-      endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+      endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
       sx={{ ...menuButtonSx, ...(compact ? { px: 0.75 } : null) }}
     >
       {/* IT-R3 G6 P5 (rule 23): the label keeps its verb at every width
@@ -373,7 +373,7 @@ export function MatrixToolbar({
           deleteIcon={
             <Iconify
               icon="solar:close-linear"
-              width={14}
+              width={13}
               aria-label={`Reset ${c.label}`}
             />
           }
@@ -447,7 +447,7 @@ export function MatrixToolbar({
         aria-haspopup="menu"
         aria-expanded={Boolean(moreShow)}
         onClick={(e) => setMoreShow(e.currentTarget)}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         data-testid="matrix-show-more"
         sx={{
           px: 1,
@@ -503,7 +503,7 @@ export function MatrixToolbar({
             size="small"
             variant="outlined"
             color="primary"
-            startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+            startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
             onClick={() => onReview(showOpt.rail)}
             sx={{ typography: "s2", whiteSpace: "nowrap" }}
             data-testid="matrix-review-side-by-side"
@@ -989,7 +989,7 @@ export function MatrixColumnHeader({
         data-testid="matrix-run-name"
         sx={{
           ...(phone ? NAME_CLAMP_SX : { height: HEADER_LINES.name }),
-          lineHeight: "16px",
+          lineHeight: "14px",
           cursor: "help",
           outline: "none",
           "&:focus-visible": { textDecoration: "underline" },
@@ -1102,7 +1102,7 @@ export function MatrixColumnHeader({
               data-testid="matrix-remove-run"
               sx={{ p: 0.5, color: "text.disabled" }}
             >
-              <Iconify icon="solar:close-linear" width={14} />
+              <Iconify icon="solar:close-linear" width={13} />
             </IconButton>
           ) : null}
         </Stack>
@@ -1209,7 +1209,7 @@ export function MatrixColumnHeader({
                     "aria-label": `Pick ${run?.label ?? "run"} to compare`,
                   }}
                   data-testid="matrix-pick-run"
-                  sx={{ p: 0.25, "& .MuiSvgIcon-root": { fontSize: 16 } }}
+                  sx={{ p: 0.25, "& .MuiSvgIcon-root": { fontSize: 14 } }}
                 />
               </Box>
             </CustomTooltip>
@@ -1232,7 +1232,7 @@ export function MatrixColumnHeader({
                 borderRadius: "50%",
               }}
             >
-              <Iconify icon="solar:check-circle-bold" width={14} />
+              <Iconify icon="solar:check-circle-bold" width={13} />
             </Box>
           ) : null}
           {versionTag ? (
@@ -1284,7 +1284,7 @@ export function MatrixColumnHeader({
                   data-testid="matrix-remove-run"
                   sx={{ p: 0.25, ml: 0.25, color: "text.disabled" }}
                 >
-                  <Iconify icon="solar:close-linear" width={14} />
+                  <Iconify icon="solar:close-linear" width={13} />
                 </IconButton>
               </span>
             </CustomTooltip>
@@ -1424,7 +1424,7 @@ export function MatrixColumnHeader({
               data-testid="matrix-header-note"
               sx={{ display: "inline-flex", color: "warning.main", ml: 0.25 }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </CustomTooltip>
         ) : null}

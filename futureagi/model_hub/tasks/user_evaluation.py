@@ -7,6 +7,7 @@ import structlog
 from accounts.models import workspace
 from accounts.models.workspace import Workspace
 from agentic_eval.core.utils.functions import detect_input_type
+from agentic_eval.core_evals.fi_utils.token_count_helper import usage_cost
 from django.db import (
     InterfaceError,
     OperationalError,
@@ -350,6 +351,44 @@ def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
         )
 
 
+_IN_PROGRESS_RUN_PROMPT_STATUSES = (
+    StatusType.QUEUED.value,
+    StatusType.RUNNING.value,
+    StatusType.PROCESSING.value,
+    StatusType.EDITING.value,
+    StatusType.PARTIAL_RUN.value,
+)
+
+
+def _has_in_progress_run_prompt_dependency(dataset, columns_used, row_ids=None) -> bool:
+    """Return True if any referenced RUN_PROMPT column has an active RunPrompter.
+
+    Checks the RunPrompter lifecycle status (covering queued, running,
+    processing, editing, and partial-run states) in a single batched ``id__in``
+    query. ``NotStarted`` runners and orphan ``CellStatus.RUNNING`` cells on
+    already-settled runners are intentionally excluded so dependent evaluations
+    are never deferred indefinitely.
+    """
+    prompt_columns = [
+        column
+        for column in columns_used
+        if column.source == SourceChoices.RUN_PROMPT.value
+    ]
+    if not prompt_columns:
+        return False
+
+    prompt_source_ids = [
+        column.source_id for column in prompt_columns if column.source_id
+    ]
+    if not prompt_source_ids:
+        return False
+
+    return RunPrompter.objects.filter(
+        id__in=prompt_source_ids,
+        status__in=_IN_PROGRESS_RUN_PROMPT_STATUSES,
+    ).exists()
+
+
 def process_single_evaluation(user_eval_metric):
     """
     Process a single evaluation with distributed locking and state tracking.
@@ -516,20 +555,14 @@ def process_single_evaluation(user_eval_metric):
     )
 
     try:
-        skip_process = False
-        for column in columns_used:
-            if column.source == SourceChoices.RUN_PROMPT.value:
-                if RunPrompter.objects.filter(
-                    id=column.source_id,
-                    status__in=[
-                        StatusType.RUNNING.value,
-                        StatusType.EDITING.value,
-                        StatusType.PARTIAL_RUN.value,
-                    ],
-                ).exists():
-                    logger.info(f"{user_eval_metric.id} depends on a running prompt")
-                    skip_process = True
-                    break
+        skip_process = _has_in_progress_run_prompt_dependency(
+            user_eval_metric.dataset, columns_used
+        )
+        if skip_process:
+            logger.info(
+                "process_single_evaluation_waiting_on_prompt",
+                eval_id=str(user_eval_metric.id),
+            )
 
         if not skip_process:
             # Inject distributed cancel checker into runner if it supports it
@@ -1849,13 +1882,10 @@ def process_single_error_localization(task_id):
             except ImportError:
                 llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(localizer, "cost", {}).get("total_cost") or 0
-            if not actual_cost and hasattr(localizer, "llm"):
-                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost") or 0
-            if not actual_cost:
-                error_agent = getattr(localizer, "error_agent", None)
-                error_llm = getattr(error_agent, "llm", None)
-                actual_cost = getattr(error_llm, "cost", {}).get("total_cost") or 0
+            # An unknown model price bills a model cost of 0 and flags the event.
+            actual_cost, cost_flag = usage_cost(
+                getattr(localizer, "cost", None), source="error_localizer"
+            )
             if BillingConfig is not None:
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 
@@ -1877,6 +1907,7 @@ def process_single_error_localization(task_id):
                             "source": "error_localizer",
                             "source_id": str(task.id),
                             "raw_cost_usd": str(actual_cost),
+                            **cost_flag,
                             **llm_usage_properties(
                                 getattr(localizer, "error_agent", None)
                             ),

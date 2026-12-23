@@ -120,7 +120,7 @@ export default function VoiceInput({ onTranscript, disabled }) {
               bgcolor: live ? "status.info.bg" : "transparent",
             }}
           >
-            <Iconify icon={live ? "solar:stop-circle-bold" : "solar:microphone-3-linear"} width={18} />
+            <Iconify icon={live ? "solar:stop-circle-bold" : "solar:microphone-3-linear"} width={16} />
           </IconButton>
         </span>
       </Tooltip>

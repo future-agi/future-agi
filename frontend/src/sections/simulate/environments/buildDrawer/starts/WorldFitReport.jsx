@@ -157,7 +157,7 @@ function GroupIcon({ group, count }) {
         flexShrink: 0,
       }}
     >
-      <Iconify icon={GROUP[group].icon} width={18} />
+      <Iconify icon={GROUP[group].icon} width={16} />
     </Box>
   );
 }
@@ -243,7 +243,7 @@ function ToolGroup({
               ? "solar:alt-arrow-up-linear"
               : "solar:alt-arrow-down-linear"
           }
-          width={16}
+          width={14}
           sx={{
             ml: "auto",
             color: empty ? "text.disabled" : "text.secondary",
@@ -392,7 +392,7 @@ export default function WorldFitReport({
             <>
               <Iconify
                 icon={VERDICT.ready.icon}
-                width={16}
+                width={14}
                 sx={{ color: VERDICT.ready.tone, flexShrink: 0, mt: "2px" }}
               />
               <Typography sx={T13}>
@@ -447,7 +447,7 @@ export default function WorldFitReport({
           <>
             <Iconify
               icon={VERDICT[verdict].icon}
-              width={16}
+              width={14}
               sx={{ color: VERDICT[verdict].tone, flexShrink: 0, mt: "2px" }}
             />
             <Typography sx={T13}>
@@ -578,7 +578,7 @@ export default function WorldFitReport({
         >
           <Iconify
             icon="solar:info-circle-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary", flexShrink: 0, mt: "1px" }}
           />
           <Typography sx={{ ...T12, color: "text.secondary" }}>

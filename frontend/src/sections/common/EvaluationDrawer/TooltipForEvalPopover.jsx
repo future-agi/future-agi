@@ -23,7 +23,7 @@ const TooltipForEvals = ({
 
   const tooltipContent = Array.isArray(selectedEvalItem) ? (
     <Box sx={{ p: 1.5, maxHeight: 420, overflowY: "auto" }}>
-      <Typography sx={{ fontWeight: 600, fontSize: "12px", marginBottom: 0.5 }}>
+      <Typography sx={{ fontWeight: 600, fontSize: "11px", marginBottom: 0.5 }}>
         {heading}
       </Typography>
       <List
@@ -33,7 +33,7 @@ const TooltipForEvals = ({
           pl: 2,
           m: 0,
           fontWeight: 400,
-          fontSize: "12px",
+          fontSize: "11px",
         }}
       >
         {selectedEvalItem.map((item, index) => (
@@ -41,7 +41,7 @@ const TooltipForEvals = ({
             key={item || index}
             component="li"
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               py: 0.25,
               display: "list-item",
               pl: 0,
@@ -65,7 +65,7 @@ const TooltipForEvals = ({
         <Typography
           sx={{
             fontWeight: 600,
-            fontSize: "12px",
+            fontSize: "11px",
             textTransform: "capitalize",
           }}
         >
@@ -76,7 +76,7 @@ const TooltipForEvals = ({
             href="https://docs.futureagi.com/docs/evaluation/builtin"
             target="_blank"
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               color: "primary.main",
               textDecoration: "underline",
               "&:hover": {
@@ -114,14 +114,14 @@ const TooltipForEvals = ({
       />
 
       <Box sx={{ gap: 0.25 }}>
-        <Typography sx={{ fontWeight: 600, fontSize: "12px", mb: 0.25 }}>
+        <Typography sx={{ fontWeight: 600, fontSize: "11px", mb: 0.25 }}>
           Inputs for evaluations
         </Typography>
 
         <List
           component="ul"
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             m: 0,
             display: "flex",
             flexDirection: "row-reverse",
@@ -145,11 +145,11 @@ const TooltipForEvals = ({
           >
             <ListItemIcon sx={{ minWidth: 20, mr: 0.5 }}>
               <SvgColor
-                sx={{ height: 16, width: 16 }}
+                sx={{ height: 14, width: 14 }}
                 src="/assets/icons/navbar/ic_knowledge_base.svg"
               />
             </ListItemIcon>
-            <Typography sx={{ fontSize: "12px", flexShrink: 0 }}>
+            <Typography sx={{ fontSize: "11px", flexShrink: 0 }}>
               Knowledge Base
             </Typography>
           </ListItem>
@@ -168,11 +168,11 @@ const TooltipForEvals = ({
             >
               <ListItemIcon sx={{ minWidth: 20, mr: 0.5 }}>
                 <SvgColor
-                  sx={{ height: 16, width: 16 }}
+                  sx={{ height: 14, width: 14 }}
                   src="/assets/ic_llm_future_agi.svg"
                 />
               </ListItemIcon>
-              <Typography sx={{ fontSize: "12px", flexShrink: 0 }}>
+              <Typography sx={{ fontSize: "11px", flexShrink: 0 }}>
                 Language Models{" "}
                 <Typography
                   sx={{ color: "status.danger.fg" }}
@@ -190,14 +190,14 @@ const TooltipForEvals = ({
 
       <Box>
         <Typography
-          sx={{ fontWeight: 600, fontSize: "12px", mb: 0.5, paddingTop: 0.125 }}
+          sx={{ fontWeight: 600, fontSize: "11px", mb: 0.5, paddingTop: 0.125 }}
         >
           Inputs for column mapping
         </Typography>
         <List
           component="ul"
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             m: 0,
             display: "flex",
             flexDirection: "row",
@@ -226,8 +226,8 @@ const TooltipForEvals = ({
               <ListItemIcon sx={{ minWidth: 20, mr: 0.5 }}>
                 <SvgColor
                   sx={{
-                    height: "16px",
-                    width: "16px",
+                    height: "14px",
+                    width: "14px",
                     color: "text.primary",
                   }}
                   src={"/assets/icons/ic_column_mapping.svg"}
@@ -271,8 +271,8 @@ const TooltipForEvals = ({
               <ListItemIcon sx={{ minWidth: 20, mr: 0.5 }}>
                 <SvgColor
                   sx={{
-                    height: "16px",
-                    width: "16px",
+                    height: "14px",
+                    width: "14px",
                     color: "text.primary",
                   }}
                   src={"/assets/icons/ic_column_mapping.svg"}
@@ -293,7 +293,7 @@ const TooltipForEvals = ({
       </Box>
       <Typography
         sx={{
-          fontSize: "12px",
+          fontSize: "11px",
           fontWeight: "fontWeightRegular",
           color: "text.primary",
           mt: "10px",
@@ -305,7 +305,7 @@ const TooltipForEvals = ({
           component={"span"}
           sx={{
             color: "red500",
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: "fontWeightRegular",
           }}
         >

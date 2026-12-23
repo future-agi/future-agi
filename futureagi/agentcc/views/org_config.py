@@ -32,6 +32,7 @@ from agentcc.permissions import (
     GatewaySettingsWritePermissionMixin,
     IsOrgGatewayAdmin,
 )
+from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.serializers.guardrail_policy import (
     _ORG_CONFIG_EDITOR_CONTEXT,
     AgentccGuardrailPolicySerializer,
@@ -41,10 +42,16 @@ from agentcc.serializers.org_config import (
     AgentccOrgConfigWriteSerializer,
     InvalidKeyPolicy,
     MissingEvalId,
+    MissingGuardrailCredentials,
+    OrgConfigListQuerySerializer,
+    OrgConfigListResponseSerializer,
     futureagi_checks,
+    ip_acl_error,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    privacy_patterns_error,
+    validate_guardrail_credentials,
     validate_inline_key_policies,
 )
 from agentcc.services.config_push import (
@@ -77,6 +84,7 @@ from agentcc.services.org_config_secrets import (
     credentials_changed,
     mask_mcp_diff_pair,
     mask_org_config_secrets,
+    refuse_ciphertext,
     refuse_control_characters,
     restore_mcp_secrets,
     restore_org_config_secrets,
@@ -95,6 +103,7 @@ from agentcc.services.settings_errors import (
     log_failure,
 )
 from tfc.ee_gating import FeatureUnavailable
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -226,11 +235,33 @@ class AgentccOrgConfigViewSet(
         """
         return failure_response(self._gm, logger, event, error, message, worded)
 
+    @validated_request(
+        query_serializer=OrgConfigListQuerySerializer,
+        responses={
+            200: OrgConfigListResponseSerializer,
+            400: AgentccErrorResponseSerializer,
+        },
+        auto_schema=ExplicitQueryAutoSchema,
+    )
     def list(self, request, *args, **kwargs):
+        """List the organization's config versions, newest first.
+
+        With ``limit`` the versions come in pages. While older versions remain,
+        ``next_before_version`` is the ``before_version`` of the next page.
+        """
         try:
-            queryset = self.get_queryset()
-            serializer = AgentccOrgConfigSerializer(queryset, many=True)
-            return self._gm.success_response(serializer.data)
+            query = request.validated_query_data
+            limit = query.get("limit")
+            versions = self.get_queryset().select_related("organization")
+            if "before_version" in query:
+                versions = versions.filter(version__lt=query["before_version"])
+            # One more than the page, to know whether older versions remain.
+            rows = list(versions[: limit + 1] if limit else versions)
+            serializer = AgentccOrgConfigSerializer(rows[:limit], many=True)
+            response = self._gm.success_response(serializer.data)
+            if limit and len(rows) > limit:
+                response.data["next_before_version"] = rows[limit - 1].version
+            return response
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_list_error", e, READ_FAILED)
 
@@ -279,6 +310,7 @@ class AgentccOrgConfigViewSet(
             # Checked as sent, before stored credentials are put back in.
             for section in MASKED_SECTIONS:
                 refuse_control_characters(section, data.get(section))
+                refuse_ciphertext(section, data.get(section))
 
             # Route guardrail credentials through AgentccGuardrailPolicy for encryption.
             # Keep only the policy links the active config already holds.
@@ -381,6 +413,12 @@ class AgentccOrgConfigViewSet(
                     futureagi_checks(guardrails, attaching_policy=policy is not None),
                 )
                 prepare_inline_policy_eval_ids(previous, guardrails)
+                validate_guardrail_credentials(
+                    previous,
+                    guardrails,
+                    organization_id=org.id,
+                    attaching_policy=policy is not None,
+                )
 
                 if policy is not None and (checks_map or not checks_list_input):
                     policy_id = str(policy.id)
@@ -595,7 +633,7 @@ class AgentccOrgConfigViewSet(
             return self._gm.success_response(data)
         except FeatureUnavailable:
             raise
-        except MissingEvalId as e:
+        except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except (MCPCredentialNotKept, MCPTextRefused, GuardrailSecretNotKept) as e:
             return self._gm.bad_request(str(e))
@@ -660,6 +698,18 @@ class AgentccOrgConfigViewSet(
             # Nor with a remediation the gateway does not support, which would
             # detect matches without redacting them.
             reason = reason or guardrails_remediation_error(instance.guardrails or {})
+            # Nor with a redaction pattern the gateway cannot run, which would
+            # redact all logged content.
+            reason = reason or privacy_patterns_error(
+                instance.privacy,
+                remedy="Activate another version, or save a corrected pattern.",
+            )
+            # Nor with an IP list entry the gateway cannot use: an allow list of
+            # only such entries blocks every call.
+            reason = reason or ip_acl_error(
+                instance.ip_acl,
+                remedy="Activate another version, or save a corrected list.",
+            )
             if reason:
                 return self._gm.bad_request(reason)
             # The key-policy rules a save applies: an older version can hold an
@@ -689,6 +739,11 @@ class AgentccOrgConfigViewSet(
                     rewrite=False,
                 )
                 prepare_inline_policy_eval_ids(previous, selected, rewrite=False)
+                validate_guardrail_credentials(
+                    previous,
+                    selected,
+                    organization_id=org.id,
+                )
 
                 # Deactivate current active config
                 org_config_versions(org).filter(is_active=True).update(is_active=False)
@@ -707,7 +762,7 @@ class AgentccOrgConfigViewSet(
             return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("Org config not found")
-        except MissingEvalId as e:
+        except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_activate_error", e)
@@ -782,6 +837,8 @@ class AgentccOrgConfigViewSet(
                     section, getattr(other, section), getattr(instance, section)
                 )
             return self._gm.success_response(diff)
+        except Http404:
+            return self._gm.not_found("Org config not found")
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_diff_error", e, READ_FAILED)
 

@@ -141,6 +141,7 @@ def _load_real_or_stub_modules():
     _pkg("simulate.utils", [str(sim_dir / "utils")])
     verdicts = _pkg("simulate.utils.verdicts")
     verdicts.has_stored_verdict = lambda *_a, **_kw: False
+    verdicts.is_current_verdict = lambda *_a, **_kw: False
     verdicts.pending_placeholder = lambda existing=None, **_kw: {"status": "pending"}
 
     ss = _pkg("simulate.services.scoring_status")
@@ -288,7 +289,7 @@ def _patch_queue_orm(execution, calls, run_job):
                 HRE, "regrade_mapping", side_effect=lambda _cfg: {"output": "response"}
             )
         )
-        stack.enter_context(patch.object(HRE, "has_stored_verdict", return_value=False))
+        stack.enter_context(patch.object(HRE, "is_current_verdict", return_value=False))
         stack.enter_context(
             patch.object(
                 HRE,

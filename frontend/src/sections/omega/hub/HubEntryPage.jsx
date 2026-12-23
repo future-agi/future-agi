@@ -227,7 +227,7 @@ function TabLabel({ text, count }) {
           bgcolor: "background.neutral",
           color: "text.secondary",
           typography: "s3",
-          lineHeight: "18px",
+          lineHeight: "16px",
         }}
       >
         {count}
@@ -540,7 +540,7 @@ export default function HubEntryPage() {
           onChange={(_, next) => setTab(next)}
           aria-label="More about this entry"
           {...TAB_ROW_PROPS}
-          sx={{ minWidth: 0, ...TAB_ROW_SCROLL_SX }}
+          sx={{ boxShadow: "none", minWidth: 0, ...TAB_ROW_SCROLL_SX }}
         >
           <Tab
             value="card"

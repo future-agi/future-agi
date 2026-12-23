@@ -3,6 +3,7 @@ from rest_framework import serializers
 
 from model_hub.models.prompt_base_template import PromptBaseTemplate
 from model_hub.models.run_prompt import PromptVersion
+from model_hub.utils.workspace_scope import request_organization
 
 
 def _workspace_filter(workspace, field_name):
@@ -93,16 +94,11 @@ class PromptBaseTemplateSerializer(serializers.ModelSerializer):
 
         # Get the organization from the context (should be set in the view)
         request = self.context.get("request")
-        if (
-            not request
-            or not hasattr(request, "user")
-            or not (getattr(request, "organization", None) or request.user.organization)
-        ):
-            raise serializers.ValidationError("User organization not found")
-
         user_organization = (
-            getattr(request, "organization", None) or request.user.organization
+            request_organization(request) if request is not None else None
         )
+        if not request or not hasattr(request, "user") or not user_organization:
+            raise serializers.ValidationError("User organization not found")
         workspace = getattr(request, "workspace", None)
 
         try:

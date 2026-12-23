@@ -239,7 +239,7 @@ const HarnessRunCard = ({
       icon={
         <Iconify
           icon="solar:programming-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
       }
@@ -290,7 +290,7 @@ const HarnessRunCard = ({
                 placeholder="my-agent --prompt-file {task}"
                 value={h.command ?? ""}
                 onChange={(e) => set("command", e.target.value)}
-                inputProps={{ style: { fontFamily: MONO, fontSize: 12 } }}
+                inputProps={{ style: { fontFamily: MONO, fontSize: 11 } }}
                 sx={{ width: 300, bgcolor: "background.paper" }}
               />
             ) : null}
@@ -352,7 +352,7 @@ const HarnessRunCard = ({
                 endIcon={
                   <Iconify
                     icon={showTools ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
-                    width={16}
+                    width={14}
                   />
                 }
                 sx={{ typography: "s2", flexShrink: 0, px: 1 }}
@@ -491,7 +491,7 @@ const HarnessRunCard = ({
               onChange={(e) => set("instructions", e.target.value)}
               inputProps={{
                 "aria-label": harness.file,
-                style: { fontFamily: MONO, fontSize: 12, lineHeight: 1.5 },
+                style: { fontFamily: MONO, fontSize: 11, lineHeight: 1.5 },
               }}
               sx={{ bgcolor: "background.paper" }}
             />
@@ -514,7 +514,7 @@ const HarnessRunCard = ({
                   key={s}
                   size="small"
                   variant="outlined"
-                  icon={<Iconify icon="solar:lock-linear" width={14} />}
+                  icon={<Iconify icon="solar:lock-linear" width={13} />}
                   label={`${s} ••••••`}
                   sx={{ fontFamily: MONO, typography: "s3" }}
                 />
@@ -527,7 +527,7 @@ const HarnessRunCard = ({
           label="Trials"
           tip="Set for the whole experiment on the Review step."
         >
-          <Typography typography="s2" sx={{ lineHeight: "32px" }}>
+          <Typography typography="s2" sx={{ lineHeight: "29px" }}>
             {trials}
           </Typography>
         </Field>
@@ -546,7 +546,7 @@ const HarnessRunCard = ({
           <Box sx={{ flex: 1 }} />
           <Button
             size="small"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={addAnother}
             sx={{ typography: "s2" }}
           >

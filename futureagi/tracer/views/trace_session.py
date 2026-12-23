@@ -156,6 +156,10 @@ from tracer.services.clickhouse.session_graph import (
     SESSION_SYSTEM_METRICS,
     fetch_session_graph_ch,
 )
+from tracer.services.clickhouse.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    is_skill_replay_overflow,
+)
 from tracer.services.clickhouse.v2.query_builders.session_detail import (
     build_session_detail_aggregate_query,
     build_session_detail_traces_query,
@@ -987,10 +991,20 @@ def _resolve_ch_session_fields(request, trace_session_id):
             .exists()
         ):
             return None
-    # Workspace-scoped lookup — the project is discovered from the resolved
-    # fields below, so there's no single project_id to scope the read by here.
+    # The session's project is not known before the read, but the projects the
+    # gate below admits are. Scope the read to them on the ``trace_sessions``
+    # sort-key prefix: a session outside them was denied by that gate anyway.
+    # An empty scope would mean an unscoped read, and the gate admits nothing.
+    request_project_ids = [
+        str(value)
+        for value in _project_queryset_for_request(request).values_list("id", flat=True)
+    ]
+    if not request_project_ids:
+        return None
     session_fields = resolve_session_fields(
-        [trace_session_id], include_canonical_id=True
+        [trace_session_id],
+        project_ids=request_project_ids,
+        include_canonical_id=True,
     ).get(str(trace_session_id))
     if not session_fields:
         return None
@@ -1135,6 +1149,28 @@ def _soft_delete_trace_session_tree(trace_sessions):
 
             span_writer.retire_trace_spans_on_commit(project_id, trace_ids)
 
+            # Mark the already-locked sessions deleted before retiring analysis
+            # sources so deleted_source_ids() sees them and retires every change
+            # explanation holding an example pair.
+            TraceSession.no_workspace_objects.filter(
+                pk__in=session_ids,
+                project_id=project_id,
+            ).update(deleted=True, deleted_at=now)
+
+            # Retire Instant eval runs (InstantEvalRun -> EvalTask) before
+            # locking EvalLogger entries so every path keeps the canonical
+            # InstantEvalRun -> EvalTask -> EvalLogger -> InstantEvalAnswer order.
+            project_trace_ids = list(
+                Trace._base_manager.filter(
+                    project_id=project_id, session_id__in=session_ids
+                ).values_list("id", flat=True)
+            )
+            retire_analysis_sources(
+                project_id=project_id,
+                trace_ids=project_trace_ids,
+                session_ids=session_ids,
+            )
+
             config_scope = Q(custom_eval_config__isnull=True) | Q(
                 custom_eval_config__project_id=project_id,
             )
@@ -1171,18 +1207,6 @@ def _soft_delete_trace_session_tree(trace_sessions):
                     trace__isnull=True,
                     observation_span__isnull=True,
                 ).order_by("pk")
-            )
-            TraceSession.no_workspace_objects.filter(
-                pk__in=session_ids,
-                project_id=project_id,
-            ).update(deleted=True, deleted_at=now)
-            project_trace_ids = Trace._base_manager.filter(
-                project_id=project_id, session_id__in=session_ids
-            ).values_list("id", flat=True)
-            retire_analysis_sources(
-                project_id=project_id,
-                trace_ids=project_trace_ids,
-                session_ids=session_ids,
             )
 
             # The durable PG session marker denies grants even if CH cleanup fails.
@@ -1471,6 +1495,34 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         self.perform_destroy(instance)
         return Response(status=drf_status.HTTP_204_NO_CONTENT)
 
+    @staticmethod
+    def _retire_deleted_session_again(request, trace_session_id) -> bool:
+        """Queue the span tombstones of an already deleted CH-only session.
+
+        The list, count and export show a session while it has live spans. If
+        the task queued by its delete was lost, the session stays there, and
+        deleting it again is what a person does next. Only a deletion marker
+        in the caller's projects counts; ``False`` means there is none. With
+        no live span left, the task has nothing to do.
+        """
+        from tracer.models.trace_session import TraceSessionOverlay
+        from tracer.services.clickhouse.v2 import span_writer
+
+        project_id = (
+            TraceSessionOverlay._base_manager.using("default")
+            .filter(
+                trace_session_id=trace_session_id,
+                deleted=True,
+                project_id__in=_project_queryset_for_request(request).values("id"),
+            )
+            .values_list("project_id", flat=True)
+            .first()
+        )
+        if project_id is None:
+            return False
+        span_writer.retire_session_spans_on_commit(project_id, [trace_session_id])
+        return True
+
     def _destroy_ch_only_session(self, request):
         """Soft-delete a CH-only (collector) session under the same tenant gate."""
         from datetime import UTC, datetime
@@ -1480,6 +1532,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         trace_session_id = self.kwargs.get("pk")
         session_fields = _resolve_ch_session_fields(request, trace_session_id)
         if not session_fields:
+            if self._retire_deleted_session_again(request, trace_session_id):
+                return Response(status=drf_status.HTTP_204_NO_CONTENT)
             raise Http404("Trace session not found")
 
         project_id = session_fields["project_id"]
@@ -2074,6 +2128,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
                 if session_ids:
                     read_deadline.remaining_ms(floor_ms=1)
+                from tracer.services.attachments import session_deletion
+
+                deleted_ids = session_deletion.deleted_survivor_ids(
+                    [project_id], session_ids, deadline=read_deadline
+                )
                 session_fields = resolve_session_fields(
                     session_ids,
                     project_id=project_id,
@@ -2082,6 +2141,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 values = []
                 for row in page_rows:
                     value = str(row["val"])
+                    if value in deleted_ids:
+                        continue
                     fields = session_fields.get(value, {})
                     label = (
                         fields.get("display_name")
@@ -2629,6 +2690,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             except UnsupportedFilterShapeError:
                 raise
             except Exception as e:
+                if is_skill_replay_overflow(e):
+                    raise  # A size refusal, not a failure; answered below.
                 logger.exception(
                     "ClickHouse session-list failed",
                     error_type=type(e).__name__,
@@ -2996,6 +3059,18 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             # retryable hydration refusal); never fold them into a 500.
             raise
         except Exception as exc:
+            if is_skill_replay_overflow(exc):
+                # A SKILL filter over more load keys than one exact replay
+                # admits: a fixed size refusal, so retrying cannot help.
+                session_logger.warning(
+                    "session_list_skill_replay_too_large",
+                    error_type=type(exc).__name__,
+                )
+                return self._gm.custom_error_response(
+                    drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                    SKILL_LIST_TOO_LARGE_MESSAGE,
+                    code="runtime_read_too_large",
+                )
             if is_clickhouse_api_read_unavailable_error(exc):
                 session_logger.warning(
                     "session_list_query_unavailable",
@@ -4476,7 +4551,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         )
 
         # Build: {session_id: {label_id: aggregated_value}}
-        result = defaultdict(dict)
+        result: defaultdict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
         for score in scores:
             sid = str(score.trace_session_id)
             lid = str(score.label_id)
@@ -4586,7 +4661,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
             .distinct()
         )
-        label_annotators_map = {}
+        label_annotators_map: dict[str, dict[str, dict[str, Any]]] = {}
         for row in annotator_rows:
             lid = str(row["label_id"])
             uid = str(row["annotator_id"])

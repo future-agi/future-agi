@@ -15,6 +15,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
+import StatusBadge from "src/components/status-badge";
 import { GatewayIcon } from "../shell/gateway-icons";
 import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
@@ -117,7 +118,7 @@ export function BillingSection({ log }) {
         <Alert severity="warning" data-testid="unpriced-cost-alert">
           {managed
             ? "No price was found for this model, so this request was not billed."
-            : "No price was found for this model (cost_source=unpriced). Spend is not metered against budgets until a model price override is configured."}
+            : "No price was found for this model (cost_source=unpriced). Spend isn't metered against budgets until you set a model price override."}
         </Alert>
       )}
     </DetailSection>
@@ -171,12 +172,7 @@ function RankedCards({ ranked, chosen }) {
         }}
         renderStatus={(r) =>
           ranked.indexOf(r) === 0 && r.model === chosen ? (
-            <Chip
-              label="Chosen"
-              size="small"
-              color="success"
-              variant="outlined"
-            />
+            <StatusBadge role="success" label="Chosen" size="sm" dot={false} />
           ) : null
         }
       />
@@ -193,28 +189,16 @@ function RankedTable({ ranked, chosen }) {
   const narrow = useCardLayout();
   if (narrow) return <RankedCards ranked={ranked} chosen={chosen} />;
   return (
-    <TableContainer
-      sx={{ border: 1, borderColor: "divider", borderRadius: 1, mt: 1 }}
-    >
+    <TableContainer sx={{ mt: 1 }}>
       <Table size="small" aria-label="Auto routing ranking">
         <TableHead>
           <TableRow>
-            <TableCell sx={{ fontWeight: 600 }}>Model</TableCell>
-            <TableCell sx={{ fontWeight: 600 }} align="right">
-              Tier
-            </TableCell>
-            <TableCell sx={{ fontWeight: 600 }} align="right">
-              Score
-            </TableCell>
-            <TableCell sx={{ fontWeight: 600 }} align="right">
-              Est. cost
-            </TableCell>
-            <TableCell sx={{ fontWeight: 600 }} align="right">
-              Latency
-            </TableCell>
-            <TableCell sx={{ fontWeight: 600 }} align="right">
-              Success
-            </TableCell>
+            <TableCell>Model</TableCell>
+            <TableCell align="right">Tier</TableCell>
+            <TableCell align="right">Score</TableCell>
+            <TableCell align="right">Est. cost</TableCell>
+            <TableCell align="right">Latency</TableCell>
+            <TableCell align="right">Success</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
@@ -228,17 +212,17 @@ function RankedTable({ ranked, chosen }) {
                 <TableCell sx={{ wordBreak: "break-all" }}>
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <Typography
-                      variant="body2"
-                      sx={{ fontFamily: GATEWAY_MONO, fontSize: 13 }}
+                      typography="s1"
+                      sx={{ fontFamily: GATEWAY_MONO }}
                     >
                       {asText(r.model) || "—"}
                     </Typography>
                     {isChosen && (
-                      <Chip
+                      <StatusBadge
+                        role="success"
                         label="Chosen"
-                        size="small"
-                        color="success"
-                        variant="outlined"
+                        size="sm"
+                        dot={false}
                       />
                     )}
                   </Stack>
@@ -316,12 +300,7 @@ export function AutoRoutingSection({ log }) {
           <Box component="span" sx={{ fontFamily: GATEWAY_MONO }}>
             {requested}
           </Box>{" "}
-          <GatewayIcon
-            name="arrowRight"
-            size={14}
-            aria-hidden
-            sx={{ verticalAlign: "middle", color: "text.secondary" }}
-          />{" "}
+          routed to{" "}
           <Box component="span" sx={{ fontFamily: GATEWAY_MONO }}>
             {chosen}
           </Box>
@@ -336,7 +315,7 @@ export function AutoRoutingSection({ log }) {
         {preference && <DetailRow label="Preference">{preference}</DetailRow>}
         {(eligible != null || considered != null) && (
           <DetailRow label="Eligible">
-            {eligible ?? "?"} of {considered ?? "?"} models considered
+            {eligible ?? EMPTY} of {considered ?? EMPTY} models considered
           </DetailRow>
         )}
         {needs.length > 0 && (
@@ -381,6 +360,8 @@ export function AutoRoutingSection({ log }) {
       {rejected.length > 0 && (
         <Box mt={1}>
           <Button
+            size="small"
+            variant="outlined"
             color="inherit"
             onClick={() => setShowRejected((v) => !v)}
             endIcon={
@@ -389,7 +370,6 @@ export function AutoRoutingSection({ log }) {
                 size={16}
               />
             }
-            sx={{ px: 0.5, color: "text.secondary" }}
           >
             {showRejected ? "Hide" : "Show"}{" "}
             {rejected.length < setAside

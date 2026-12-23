@@ -308,6 +308,8 @@ async def test_a_first_run_charges_each_evaluation_once(
             "source": "simulate",
             "source_id": template_id,
             "raw_cost_usd": str(cost),
+            "call_execution_id": str(call_execution.id),
+            "test_execution_id": str(call_execution.test_execution_id),
         }
     assert len(charges.log_rows) == 2
 

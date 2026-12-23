@@ -34,6 +34,7 @@ from agentcc.models import (
 from agentcc.services import analytics as analytics_service
 from agentcc.services.config_push import _transform_budgets
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.provider_key_hint import strip_key_hint
 from agentcc.views.request_log import AgentccRequestLogViewSet
 from integrations.services.credentials import CredentialManager
 
@@ -238,7 +239,7 @@ class TestAgentccGatewayAPI:
         assert credential.display_name == "Gateway Action Provider"
         assert credential.models_list == ["gpt-4o-mini"]
         assert credential.default_timeout_seconds == 17
-        assert credential.extra_config == {"api_path_prefix": ""}
+        assert strip_key_hint(credential.extra_config) == {"api_path_prefix": ""}
         assert CredentialManager.decrypt(credential.encrypted_credentials) == {
             "api_key": "sk-gateway-action-secret"
         }
@@ -1207,7 +1208,7 @@ class TestAgentccAPIKeyAPI:
             {"name": "test-key"},
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_create_api_key_uses_active_workspace_project(
@@ -1461,7 +1462,9 @@ class TestAgentccAPIKeyAPI:
 
         response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, (
+            response.content
+        )
         key.refresh_from_db()
         assert key.deleted is False
         assert key.status == AgentccAPIKey.ACTIVE
@@ -2599,9 +2602,13 @@ class TestRequestLogMetadataValues:
         assert result["application"] == ["checkout", "search"]
         assert result["service"] == ["answer", "fraud-check", "recommendations"]
 
-    def test_provider_and_model_values_are_distinct_and_workspace_scoped(
+    def test_provider_and_model_values_are_distinct_and_follow_the_log_scope(
         self, auth_client, organization, user, tagged_logs
     ):
+        # auth_client is the organization Owner: the filter options cover the
+        # logs the Owner's Logs page lists, which are every workspace's. A
+        # workspace member's options stay workspace-scoped
+        # (test_request_log_workspace_visibility).
         other_workspace = Workspace.no_workspace_objects.create(
             name="Other request log workspace",
             organization=organization,
@@ -2617,8 +2624,8 @@ class TestRequestLogMetadataValues:
         response = auth_client.get("/agentcc/request-logs/metadata-values/")
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
-        assert result["provider"] == ["anthropic", "openai"]
-        assert result["model"] == ["claude-3", "gpt-4"]
+        assert result["provider"] == ["anthropic", "openai", "other-provider"]
+        assert result["model"] == ["claude-3", "gpt-4", "other-model"]
 
     @patch("agentcc.services.request_log_metadata.METADATA_VALUES_SAMPLE_SIZE", 2)
     @patch("agentcc.services.request_log_metadata.METADATA_VALUES_LIMIT", 1)
@@ -3310,6 +3317,20 @@ class TestAnalyticsTagGroupBy:
             for name, points in response.json()["result"]["groups"].items()
         }
         assert totals == {"checkout": 2, "Other": 2}
+
+    def test_usage_grouped_by_model_sums_the_tail_into_other(
+        self, auth_client, analytics_logs, monkeypatch
+    ):
+        monkeypatch.setattr(analytics_service, "MAX_USAGE_MODEL_GROUPS", 1)
+        response = auth_client.get(
+            "/agentcc/analytics/usage-timeseries/?group_by=model"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        totals = {
+            name: sum(point["request_count"] for point in points)
+            for name, points in response.json()["result"]["groups"].items()
+        }
+        assert totals == {"gpt-4": 6, "Other": 4}
 
     def test_usage_other_application_never_splits_into_two_series(
         self, auth_client, organization, workspace, tagged_logs, monkeypatch

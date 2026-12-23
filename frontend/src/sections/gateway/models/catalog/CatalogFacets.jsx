@@ -213,15 +213,8 @@ function Group({ group, value, onChange }) {
             component="span"
             aria-hidden
             sx={{
-              minWidth: 18,
-              height: 18,
-              px: 0.5,
-              borderRadius: 9,
-              bgcolor: "primary.main",
-              color: "primary.contrastText",
-              typography: "caption",
-              lineHeight: "18px",
-              textAlign: "center",
+              color: "text.secondary",
+              typography: "s3",
               fontVariantNumeric: "tabular-nums",
             }}
           >
@@ -344,9 +337,9 @@ function Group({ group, value, onChange }) {
         {long && (
           <Button
             size="small"
-            variant="text"
+            variant="outlined"
             onClick={() => setShowAll((v) => !v)}
-            sx={{ px: 0.5, minWidth: 0, typography: "s2" }}
+            sx={{ minWidth: 0, typography: "s2" }}
           >
             {showAll ? "Show fewer" : `Show all ${matchingCount}`}
           </Button>
@@ -413,7 +406,7 @@ export default function CatalogFacets({
         {onClear && (
           <Button
             size="small"
-            variant="text"
+            variant="outlined"
             onClick={onClear}
             sx={{ minWidth: 0, typography: "s2" }}
           >

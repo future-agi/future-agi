@@ -63,7 +63,7 @@ export default function InlineBuildCatalog({
               size="small"
               sx={{ color: "text.secondary", flexShrink: 0 }}
             >
-              <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
             </IconButton>
             <Box flex={1} minWidth={0}>
               <Typography sx={{ ...T14, fontWeight: 600 }}>
@@ -117,7 +117,7 @@ export default function InlineBuildCatalog({
               color="primary"
               onClick={() => pick(SCRATCH_ITEM)}
               startIcon={
-                <Iconify icon="solar:document-add-linear" width={14} />
+                <Iconify icon="solar:document-add-linear" width={13} />
               }
               sx={{ ...BTN_SX, flexShrink: 0 }}
             >

@@ -279,7 +279,7 @@ const TwoRunScatterChart = ({
             <text
               x={sx(v)}
               y={M.top + PH + 16}
-              fontSize={12}
+              fontSize={11}
               fill={t.axis}
               textAnchor="middle"
             >
@@ -288,7 +288,7 @@ const TwoRunScatterChart = ({
             <text
               x={M.left - 6}
               y={sy(v) + 4}
-              fontSize={12}
+              fontSize={11}
               fill={t.axis}
               textAnchor="end"
             >
@@ -307,7 +307,7 @@ const TwoRunScatterChart = ({
         <text
           x={M.left + PW / 2}
           y={H - 4}
-          fontSize={12}
+          fontSize={11}
           fill={t.axis}
           textAnchor="middle"
         >
@@ -316,7 +316,7 @@ const TwoRunScatterChart = ({
         <text
           x={14}
           y={M.top + PH / 2}
-          fontSize={12}
+          fontSize={11}
           fill={t.axis}
           textAnchor="middle"
           transform={`rotate(-90 14 ${M.top + PH / 2})`}

@@ -332,7 +332,7 @@ const FilterMenu = ({ view, onAdd, compact = false }) => {
           size="small"
           aria-label="Filter"
           onClick={() => setOpen(true)}
-          startIcon={<Iconify icon="solar:filter-linear" width={18} />}
+          startIcon={<Iconify icon="solar:filter-linear" width={16} />}
           sx={{
             px: 1.25,
             typography: "s2",
@@ -397,7 +397,7 @@ const FilterMenu = ({ view, onAdd, compact = false }) => {
                 sx={{ typography: "s1", py: 0.75, gap: 1 }}
                 data-testid="filter-expression"
               >
-                <Iconify icon="solar:code-linear" width={16} />
+                <Iconify icon="solar:code-linear" width={14} />
                 Expression…
               </MenuItem>
             )}

@@ -97,7 +97,7 @@ const CustomColCellRenderer = (params) => {
         height: "100%",
       }}
     >
-      <Typography variant="body2" sx={{ fontSize: 12 }} noWrap>
+      <Typography variant="body2" sx={{ fontSize: 11 }} noWrap>
         {String(display)}
       </Typography>
     </Box>
@@ -160,7 +160,7 @@ const AgentSettingsLink = ({ projectId }) => {
           ? agentDetailPath(agent.id, "definition")
           : CONNECTED_AGENTS_PATH
       }
-      sx={{ fontSize: 12, fontWeight: 500 }}
+      sx={{ fontSize: 11, fontWeight: 500 }}
     >
       {CHECK_SETTINGS_COPY}
     </Link>
@@ -266,6 +266,9 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     // its pagination, as the trace and span grids beside it do. Other hosts
     // (agent call logs, the add-items dialog) keep the fixed height.
     fitToWindow = false,
+    // Each page as the server sent it (its count and metadata), for a host
+    // that says above the list what it holds (a list narrowed to a topic).
+    onPageLoaded,
   },
   forwardedRef,
 ) {
@@ -277,7 +280,7 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
       wrapperBorder: { width: 0 },
       wrapperBorderRadius: 0,
       rowBorder: { width: 1, color: theme.palette.divider },
-      headerFontSize: "13px",
+      headerFontSize: "12px",
       headerFontWeight: 500,
       headerBackgroundColor: "transparent",
       headerTextColor: theme.palette.text.primary,
@@ -481,6 +484,9 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     enabled,
   });
   const exactPage = data?.__exactPage || data?.result?.__exactPage || null;
+  useEffect(() => {
+    if (data) onPageLoaded?.(data);
+  }, [data, onPageLoaded]);
   const hasBufferedSameGenerationError =
     module === "project" &&
     Boolean(error) &&
@@ -964,7 +970,7 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
             sx={{
               px: 1.5,
               py: 0.75,
-              fontSize: 12,
+              fontSize: 11,
               color: "status.warning.fg",
               bgcolor: "status.warning.bg",
               borderBottom: "1px solid",
@@ -1131,4 +1137,5 @@ CallLogsGrid.propTypes = {
   showErrors: PropTypes.bool,
   setExtraFilters: PropTypes.func,
   fitToWindow: PropTypes.bool,
+  onPageLoaded: PropTypes.func,
 };

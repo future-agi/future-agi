@@ -191,8 +191,8 @@ const Action = ({
         size="small"
         disabled={disabled}
         onClick={onClick}
-        startIcon={icon ? <Iconify icon={icon} width={16} /> : undefined}
-        endIcon={endIcon ? <Iconify icon={endIcon} width={16} /> : undefined}
+        startIcon={icon ? <Iconify icon={icon} width={14} /> : undefined}
+        endIcon={endIcon ? <Iconify icon={endIcon} width={14} /> : undefined}
         sx={{
           px: 1.25,
           whiteSpace: "nowrap",

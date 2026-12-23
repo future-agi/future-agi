@@ -470,6 +470,7 @@ def as_member(row: HostedHarnessScenario, content: Any) -> HostedHarnessScenario
     shown = copy.copy(row)
     for name, value in scenario_fields(content, row.scenario_key).items():
         setattr(shown, name, value)
+    shown._suite_doc = content  # type: ignore[attr-defined]
     return shown
 
 

@@ -546,7 +546,7 @@ export default function UploadConnectFlow({
         color="primary"
         disabled={actionDisabled}
         onClick={toDetails}
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
         sx={{ ...BTN_SX, ...ACTION_SX }}
       >
         Continue
@@ -680,7 +680,7 @@ export default function UploadConnectFlow({
           color="primary"
           disabled={connectDisabled}
           onClick={() => connectAgent(false)}
-          startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:link-circle-linear" width={13} />}
           sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Connect agent
@@ -701,7 +701,7 @@ export default function UploadConnectFlow({
               color="inherit"
               onClick={backToPick}
               startIcon={
-                <Iconify icon="solar:alt-arrow-left-linear" width={14} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={13} />
               }
               sx={{ flexShrink: 0, color: "text.secondary" }}
             >

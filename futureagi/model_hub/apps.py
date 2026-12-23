@@ -74,6 +74,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        # --apply drops or deletes ClickHouse trace partitions; the plan form
+        # (bare or --check) is admitted by _ch_trace_retention_read_only.
+        "ch_trace_retention",
         # Starts/steers the resumable Vapi recording backfill workflow.
         "backfill_vapi_minimal",
         # Re-stamps the project of trace_session queue items left NULL when
@@ -92,11 +95,18 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
         "encrypt_provider_credentials",
+        # Encrypts gateway org-config secrets stored in clear (dry run without
+        # --apply). No upgrade step runs it: see the command.
+        "agentcc_encrypt_org_config_secrets",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",
         "seal_org_api_keys",
         "retire_organization_keys",
+        # Reversible retirement is a dedicated bootstrap/operator action.
+        "retire_org_keys_733",
+        "retire_gateway_keys_733",
+        "publish_retired_key_revocations",
         "hard_erase_member",
         "hard_erase_organization",
         "offboard_organization_member",
@@ -135,6 +145,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "update_usage_entries",
         "seed_system_personas",
         "seed_ready_environments",
+        "seed_rl_catalog",
         "purge_sql_results",
         "erase_metric_data",
         "topics_erase",
@@ -142,7 +153,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "telemetry_record_act_step",
         # Trajectory store operations on the collectors' Redis: the gate sets or
         # deletes fi:trajectory:dedup_allowed (--status reads it); the seen
-        # reset sets traj:epoch and unlinks every traj:seen:* key.
+        # reset sets traj:epoch and unlinks every traj:seen:* key, on the seen
+        # store's own Redis when FI_TRAJECTORY_SEEN_REDIS_URL names one.
         "trajectory_store_gate",
         "trajectory_seen_reset",
         # Reads ClickHouse with readonly=2, but unless --no-state it keeps the
@@ -307,6 +319,9 @@ def explicit_management_mutation_authorized(argv: list[str]) -> bool:
         return search_attribute_registration_authorized(argv)
 
     command = _management_command(argv)
+    if command == "retire_org_keys_733":
+        # Unlike developer commands, retirement never uses the local-mode bypass.
+        return operator_startup_mutation_authorized(argv)
     explicit_local_mode = (
         os.getenv("NO_STARTUP_DB_MUTATIONS") == "false"
         and not hosted_startup_environment()
@@ -417,6 +432,35 @@ def _ledger_legacy_backfill_repair_read_only(options: list[str]) -> bool:
     return True
 
 
+def _ch_trace_retention_read_only(options: list[str]) -> bool:
+    """Permit the ``ch_trace_retention`` plan (bare or ``--check``), never ``--apply``.
+
+    The plan only reads ClickHouse ``system.parts`` and the trace tables (plus
+    Postgres in policy mode). Only exact tokens pass, so argparse abbreviations
+    (such as ``--ap`` for ``--apply``), ``=`` forms and unknown flags stay
+    blocked unless authorized as an operator mutation.
+    """
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"-h", "--help", "--check", "--oldest-first"}:
+            index += 1
+        elif token == "--org" and _is_uuid(following):
+            index += 2
+        elif token in {"--partition", "--max-gb"} and following.isdigit():
+            index += 2
+        elif (
+            token in {"--table", "--cluster"}
+            and following
+            and not following.startswith("-")
+        ):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def guarded_management_command(argv: list[str]) -> str | None:
     """Return a Django command forbidden during mutation-free startup."""
 
@@ -439,6 +483,17 @@ def guarded_management_command(argv: list[str]) -> str | None:
         and _ledger_legacy_backfill_repair_read_only(argv[argv.index(command) + 1 :])
     ):
         return None
+    if command == "ch_trace_retention" and _ch_trace_retention_read_only(
+        argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if command == "retire_org_keys_733":
+        retire_options = set(argv[argv.index(command) + 1 :])
+        if "--dry-run" in retire_options and retire_options <= {
+            "--dry-run",
+            "--reverse",
+        }:
+            return None
     if command == "replace_unedited_demo_rows":
         # The bare dry run prints counts only: it locks no row and writes nothing.
         if argv[argv.index(command) + 1 :] == ["--dry-run"]:

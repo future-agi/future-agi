@@ -37,7 +37,7 @@ const STANDARD_COLUMNS = [
   "allowed_tools",
 ];
 const MONO = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
-const MONO_INPUT = { ...MONO, fontSize: 13 };
+const MONO_INPUT = { ...MONO, fontSize: 12 };
 
 const START_FROM = [
   {
@@ -267,7 +267,7 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
               </MenuItem>
             ))}
             <MenuItem value="__new" dense>
-              <Iconify icon="solar:add-linear" width={14} sx={{ mr: 0.75 }} />
+              <Iconify icon="solar:add-linear" width={13} sx={{ mr: 0.75 }} />
               New environment…
             </MenuItem>
           </Select>
@@ -353,7 +353,7 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
                     />
                     <Iconify
                       icon={o.icon}
-                      width={18}
+                      width={16}
                       sx={{ color: "text.secondary" }}
                     />
                     <Typography typography="s2" fontWeight={600}>
@@ -379,7 +379,7 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
             gap={0.5}
             sx={{ alignSelf: "flex-start", color: "text.secondary" }}
           >
-            <Iconify icon="solar:columns-2-linear" width={14} />
+            <Iconify icon="solar:columns-2-linear" width={13} />
             <Typography typography="s3">
               {STANDARD_COLUMNS.length} standard columns
             </Typography>

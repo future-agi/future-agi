@@ -85,7 +85,7 @@ function CopyId({ id }) {
       aria-label="Copy agent id"
       onClick={() => navigator.clipboard?.writeText(id)}
     >
-      <Iconify icon="solar:copy-linear" width={16} />
+      <Iconify icon="solar:copy-linear" width={14} />
     </IconButton>
   );
 }
@@ -657,6 +657,7 @@ export default function AgentRecordPage() {
       <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
         <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
           <Tabs
+            sx={{ boxShadow: "none" }}
             value={shownTab}
             onChange={(_, value) => setActiveTab(value)}
             variant="scrollable"

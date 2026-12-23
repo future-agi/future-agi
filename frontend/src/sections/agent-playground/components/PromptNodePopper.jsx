@@ -307,7 +307,7 @@ export default function PromptNodePopper({
             size="small"
             variant="text"
             color="primary"
-            startIcon={<SvgColor src="/assets/icons/ic_add.svg" width={16} />}
+            startIcon={<SvgColor src="/assets/icons/ic_add.svg" width={14} />}
           >
             Add Blank Prompt
           </Button>

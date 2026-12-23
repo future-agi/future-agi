@@ -3,6 +3,7 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
 import Divider from "@mui/material/Divider";
 import Tab from "@mui/material/Tab";
 import Typography from "@mui/material/Typography";
@@ -50,23 +51,23 @@ import McpAnalyticsDashboard from "../mcp/calls/McpAnalyticsDashboard";
 
 export const CALLS_SUB_TABS = [
   { id: "analytics", label: "Analytics" },
-  { id: "log", label: "Call Log" },
+  { id: "log", label: "Call log" },
 ];
 
 export const MCP_SUB_TABS = [
-  { id: "overview", label: "Overview & Connect" },
+  { id: "overview", label: "Overview and connect" },
   { id: "servers", label: "Servers" },
-  { id: "virtual", label: "Virtual Servers" },
+  { id: "virtual", label: "Virtual servers" },
   { id: "registry", label: "Registry" },
-  { id: "resources", label: "Resources & Prompts" },
+  { id: "resources", label: "Resources and prompts" },
 ];
 
 export const SECURITY_SUB_TABS = [
   { id: "guardrails", label: "Guardrails" },
   { id: "approvals", label: "Approvals" },
   { id: "credentials", label: "Credentials" },
-  { id: "clients", label: "MCP Clients" },
-  { id: "trust", label: "Tool Trust" },
+  { id: "clients", label: "MCP clients" },
+  { id: "trust", label: "Tool trust" },
 ];
 
 /** Maps legacy /dashboard/gateway/mcp/:slug or ?tab=<slug> to { hub, sub }. */
@@ -124,24 +125,14 @@ function SubTabLabel({ label, badgeCount }) {
     >
       <span>{label}</span>
       {typeof badgeCount === "number" && badgeCount > 0 && (
-        <Box
+        <Chip
           component="span"
+          size="small"
+          variant="outlined"
+          color="warning"
+          label={badgeCount}
           data-testid="approvals-pending-count"
-          sx={{
-            minWidth: 18,
-            height: 18,
-            px: 0.6,
-            borderRadius: 99,
-            bgcolor: "warning.main",
-            color: "warning.contrastText",
-            fontSize: 11,
-            fontWeight: 600,
-            lineHeight: "18px",
-            textAlign: "center",
-          }}
-        >
-          {badgeCount}
-        </Box>
+        />
       )}
     </Box>
   );
@@ -361,13 +352,16 @@ export default function UnifiedMcpHubPanels({
               <>
                 <OverviewTab {...tabProps} />
                 <Divider />
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+                <Box
+                  sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
+                >
                   <Typography
-                    variant="subtitle1"
+                    component="h3"
+                    typography="m3"
+                    fontWeight="fontWeightMedium"
                     color="text.primary"
-                    sx={{ fontWeight: 600 }}
                   >
-                    Connect MCP Clients
+                    Connect MCP clients
                   </Typography>
                   <ConnectTab {...tabProps} />
                 </Box>
@@ -382,9 +376,10 @@ export default function UnifiedMcpHubPanels({
           <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
               <Typography
-                variant="subtitle1"
+                component="h3"
+                typography="m3"
+                fontWeight="fontWeightMedium"
                 color="text.primary"
-                sx={{ fontWeight: 600 }}
               >
                 Resources
               </Typography>
@@ -393,9 +388,10 @@ export default function UnifiedMcpHubPanels({
             <Divider />
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
               <Typography
-                variant="subtitle1"
+                component="h3"
+                typography="m3"
+                fontWeight="fontWeightMedium"
                 color="text.primary"
-                sx={{ fontWeight: 600 }}
               >
                 Prompts
               </Typography>
@@ -474,7 +470,12 @@ export default function UnifiedMcpHubPanels({
     return (
       <Box
         data-testid="hub-panel-calls"
-        sx={{ display: "flex", flexDirection: "column", gap: 1.75, minWidth: 0 }}
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 1.75,
+          minWidth: 0,
+        }}
       >
         <Box
           sx={{

@@ -548,7 +548,7 @@ const ResultCompareTab = ({
             <Button
               size="small"
               endIcon={
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                <Iconify icon="solar:arrow-right-up-linear" width={13} />
               }
               onClick={() =>
                 navigate(
@@ -660,7 +660,7 @@ const ResultCompareTab = ({
                         ? "solar:alt-arrow-down-linear"
                         : "solar:alt-arrow-right-linear"
                     }
-                    width={16}
+                    width={14}
                   />
                 }
                 sx={{ typography: "s2", px: 0.5 }}
@@ -794,7 +794,7 @@ const ResultCompareTab = ({
           size="small"
           variant="outlined"
           disabled={readOnly}
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => setAddOpen(true)}
         >
           Add to dataset
@@ -803,7 +803,7 @@ const ResultCompareTab = ({
           size="small"
           variant="outlined"
           disabled={readOnly}
-          startIcon={<Iconify icon="solar:pen-new-square-linear" width={14} />}
+          startIcon={<Iconify icon="solar:pen-new-square-linear" width={13} />}
           onClick={(e) => setQueueAnchor(e.currentTarget)}
         >
           Add to annotation queue
@@ -812,8 +812,8 @@ const ResultCompareTab = ({
           size="small"
           variant="outlined"
           disabled={readOnly}
-          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           onClick={(e) => setRerunAnchor(e.currentTarget)}
         >
           Re-run

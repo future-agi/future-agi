@@ -121,7 +121,7 @@ export function PreflightReport({
             variant="outlined"
             color="inherit"
             onClick={() => openLogs(null)}
-            startIcon={<Iconify icon="solar:document-text-linear" width={14} />}
+            startIcon={<Iconify icon="solar:document-text-linear" width={13} />}
           >
             Logs
           </Button>

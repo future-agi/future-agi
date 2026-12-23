@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from common.utils.page_limits import clamp_page_size
+from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
@@ -134,15 +135,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
     def _current_organization(self):
         # Returns None for unauthenticated requests (e.g. drf-yasg's fake view
-        # during OpenAPI generation) instead of raising on AnonymousUser, which
-        # would otherwise silently drop request bodies from the generated schema.
-        org = getattr(self.request, "organization", None)
-        if org is not None:
-            return org
-        user = getattr(self.request, "user", None)
-        if user is None or not user.is_authenticated:
-            return None
-        return getattr(user, "organization", None)
+        # during OpenAPI generation) or requests without a bound organization.
+        return request_organization(self.request)
 
     def _workspace_scope_q(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
@@ -696,7 +690,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         from tfc.ee_gating import EEResource, check_ee_can_create
         from tracer.models.monitor import UserAlertMonitor
 
-        org = getattr(request, "organization", None) or request.user.organization
+        org = request_organization(request)
+        if org is None:
+            return self._gm.forbidden_response("Organization context is required.")
         current_count = UserAlertMonitor.objects.filter(
             organization=org, deleted=False
         ).count()
@@ -708,9 +704,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
         try:
             data = request.data.copy()
-            data["organization"] = (
-                getattr(request, "organization", None) or request.user.organization
-            ).id
+            data["organization"] = org.id
             if getattr(request, "workspace", None):
                 data["workspace"] = request.workspace.id
             data["created_by"] = request.user.id
@@ -769,7 +763,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     @action(detail=False, methods=["post"], url_path="duplicate")
     def duplicate(self, request, *args, **kwargs):
         data = request.validated_data
-        org = getattr(request, "organization", None) or request.user.organization
+        org = request_organization(request)
+        if org is None:
+            return self._gm.forbidden_response("Organization context is required.")
         try:
             monitor = self._base_monitor_queryset().get(
                 id=data["id"],
@@ -827,6 +823,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             warning_threshold_value=monitor.warning_threshold_value,
             alert_frequency=monitor.alert_frequency,
             auto_threshold_time_window=monitor.auto_threshold_time_window,
+            # A copy reads its thresholds in the meaning the original's are in.
+            threshold_rule=monitor.threshold_rule,
             notification_emails=monitor.notification_emails,
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
@@ -862,7 +860,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     @action(detail=False, methods=["get"], url_path="metric-options")
     def metric_options(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             project_id = request.query_params.get("project_id")
             if not project_id:
                 return self._gm.bad_request({"project_id": "This field is required."})
@@ -925,10 +925,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         """
         deadline = start_monitor_graph_deadline()
         try:
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             data = request.data.copy()
-            data["organization"] = (
-                getattr(request, "organization", None) or request.user.organization
-            ).id
+            data["organization"] = org.id
             if getattr(request, "workspace", None):
                 data["workspace"] = request.workspace.id
 
@@ -1103,10 +1104,7 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     serializer_class = UserAlertMonitorLogSerializer
 
     def _current_organization(self):
-        return (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        return request_organization(self.request)
 
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
@@ -1147,9 +1145,12 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
         return Q(workspace=workspace)
 
     def _visible_alert_queryset(self):
+        organization = self._current_organization()
+        if organization is None:
+            return UserAlertMonitor.objects.none()
         return UserAlertMonitor.objects.filter(
             self._alert_workspace_scope_q(),
-            organization=self._current_organization(),
+            organization=organization,
             deleted=False,
         )
 
@@ -1167,13 +1168,16 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
         return serializer
 
     def get_queryset(self):
+        organization = self._current_organization()
+        if organization is None:
+            return super().get_queryset().none()
         queryset = (
             super()
             .get_queryset()
             .select_related("resolved_by", "alert")
             .filter(
                 self._workspace_scope_q(),
-                alert__organization=self._current_organization(),
+                alert__organization=organization,
             )
         )
         return queryset

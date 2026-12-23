@@ -191,7 +191,7 @@ const LinkedTracesCard = ({
       icon={
         <Iconify
           icon="solar:plug-circle-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
       }
@@ -225,7 +225,7 @@ const LinkedTracesCard = ({
                 <Button
                   size="small"
                   data-testid="linked-add-filter"
-                  startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                  startIcon={<Iconify icon="solar:add-linear" width={13} />}
                   sx={{ typography: "s2" }}
                   onClick={() =>
                     setDraftFilter({ key: "", op: "=", value: "" })
@@ -337,7 +337,7 @@ const LinkedTracesCard = ({
                     ? "solar:check-circle-linear"
                     : "solar:danger-circle-linear"
                 }
-                width={16}
+                width={14}
                 sx={{
                   color: line?.matched ? "status.success.fg" : "text.disabled",
                 }}

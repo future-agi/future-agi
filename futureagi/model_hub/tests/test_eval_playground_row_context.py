@@ -242,7 +242,9 @@ def preview(monkeypatch):
         )
         request.organization = org
         request.workspace = workspace
-        force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+        force_authenticate(
+            request, user=SimpleNamespace(is_authenticated=True, pk="user-1")
+        )
         response = playground.EvalPlayGroundAPIView.as_view()(request)
         assert response.status_code == 200, response.data
         run_eval.assert_called_once()

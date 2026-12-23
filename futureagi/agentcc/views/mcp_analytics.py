@@ -18,8 +18,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
+from django.db import transaction
 from django.db.models import (
-    Aggregate,
     BigIntegerField,
     BooleanField,
     Case,
@@ -68,6 +68,8 @@ from agentcc.services.attribution_enrichment import (
     resolve_users,
     user_info_for,
 )
+from agentcc.services.percentile import OrderedPercentile
+from agentcc.services.read_time_limit import limit_read_time
 from tfc.utils.api_contracts import validated_request
 
 _RECENT_CALLS_LIMIT = 50
@@ -87,22 +89,6 @@ _PERSONAL_SCOPE_HINTS = ("personal", "user", "end_user")
 _WORKSPACE_SCOPE_HINTS = ("workspace", "shared")
 
 logger = structlog.get_logger(__name__)
-
-
-class _OrderedPercentile(Aggregate):
-    """PostgreSQL ordered-set percentile aggregate (percentile_cont / percentile_disc)."""
-
-    template = "%(function)s(%(fraction)s) WITHIN GROUP (ORDER BY %(expressions)s)"
-    output_field = FloatField()
-    window_compatible = False
-
-    def __init__(self, function_name: str, fraction: float, expression, **extra):
-        self.function = function_name
-        super().__init__(
-            expression,
-            fraction=float(fraction),
-            **extra,
-        )
 
 
 @dataclass
@@ -280,14 +266,16 @@ def _load_org_mcp_hints(org, filter_gateway_id: str) -> tuple[set[str], set[str]
     match_ids = {filter_gateway_id} if filter_gateway_id else set()
     personal_servers: set[str] = set()
     try:
-        mcp = (
-            AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
+        # A failed query must not break the transaction that the view runs in.
+        with transaction.atomic():
+            mcp = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                .order_by("-version")
+                .values_list("mcp", flat=True)
+                .first()
             )
-            .order_by("-version")
-            .values_list("mcp", flat=True)
-            .first()
-        )
         if isinstance(mcp, dict):
             if filter_gateway_id:
                 vservers = mcp.get("virtual_servers")
@@ -346,9 +334,12 @@ def _credential_scopes_for_org(org_id) -> dict[str, str]:
     otherwise classify servers with user or end_user credentials as personal.
     """
     try:
-        rows = AgentccMCPCredential.objects.filter(organization_id=org_id).values(
-            "server_id", "scope"
-        )
+        with transaction.atomic():
+            rows = list(
+                AgentccMCPCredential.objects.filter(organization_id=org_id).values(
+                    "server_id", "scope"
+                )
+            )
         scopes: dict[str, str] = {}
         for row in rows:
             sid = str(row["server_id"] or "").strip()
@@ -461,13 +452,21 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
         ),
     )
 
+    # The gateway sends the guardrail lists with every call, and leaves them
+    # empty also when it blocked the call: denied_by names what refused it. So
+    # an object with an empty "blocked" says nothing.
     guardrail_flagged_q = (
         Q(_gr_action__in=_GUARDRAIL_BLOCK_ACTIONS)
         | (
             Q(guardrail__has_key="blocked")
-            & ~Q(_gr_blocked_text__in=("", "false", "0"))
+            & ~Q(_gr_blocked_text__in=("", "false", "0", "[]"))
         )
-        | (Q(_outcome="denied") & Q(guardrail__isnull=False) & ~Q(guardrail={}))
+        | (
+            Q(_outcome="denied")
+            & Q(guardrail__isnull=False)
+            & ~Q(guardrail={})
+            & ~Q(guardrail__has_key="blocked")
+        )
     )
     is_block_q = (
         Q(_denied_by__in=_GUARDRAIL_DENIED_BY)
@@ -594,13 +593,13 @@ def _aggregate_buckets_sql(
             success_calls=Count("id", filter=Q(is_success=True)),
             errors=Count("id", filter=Q(is_error_call=True)),
             guardrail_blocks=Count("id", filter=Q(is_block=True)),
-            p50_latency=_OrderedPercentile(
+            p50_latency=OrderedPercentile(
                 "PERCENTILE_CONT",
                 0.5,
                 F("latency_ms"),
                 filter=Q(latency_ms__isnull=False),
             ),
-            p95_latency=_OrderedPercentile(
+            p95_latency=OrderedPercentile(
                 "PERCENTILE_DISC",
                 0.95,
                 F("latency_ms"),
@@ -647,6 +646,7 @@ class MCPAnalyticsView(APIView):
             403: MCPAnalyticsErrorResponseSerializer,
         },
     )
+    @limit_read_time(answer=_error_response)
     def get(self, request, gateway_id: str | None = None):
         org, err_resp = _resolve_verified_org(request)
         if err_resp is not None or org is None:
@@ -717,13 +717,13 @@ class MCPAnalyticsView(APIView):
                 "api_key_trimmed", distinct=True, filter=~Q(api_key_trimmed="")
             ),
             active_connectors=Count("eff_connector_id", distinct=True),
-            p50_latency=_OrderedPercentile(
+            p50_latency=OrderedPercentile(
                 "PERCENTILE_CONT",
                 0.5,
                 F("latency_ms"),
                 filter=Q(latency_ms__isnull=False),
             ),
-            p95_latency=_OrderedPercentile(
+            p95_latency=OrderedPercentile(
                 "PERCENTILE_DISC",
                 0.95,
                 F("latency_ms"),
@@ -756,13 +756,13 @@ class MCPAnalyticsView(APIView):
                     success_calls=Count("id", filter=Q(is_success=True)),
                     guardrail_blocks=Count("id", filter=Q(is_block=True)),
                     errors=Count("id", filter=Q(is_error_call=True)),
-                    p50_latency=_OrderedPercentile(
+                    p50_latency=OrderedPercentile(
                         "PERCENTILE_CONT",
                         0.5,
                         F("latency_ms"),
                         filter=Q(latency_ms__isnull=False),
                     ),
-                    p95_latency=_OrderedPercentile(
+                    p95_latency=OrderedPercentile(
                         "PERCENTILE_DISC",
                         0.95,
                         F("latency_ms"),
@@ -805,13 +805,13 @@ class MCPAnalyticsView(APIView):
                     success_calls=Count("id", filter=Q(is_success=True)),
                     errors=Count("id", filter=Q(is_error_call=True)),
                     guardrail_blocks=Count("id", filter=Q(is_block=True)),
-                    p50_latency=_OrderedPercentile(
+                    p50_latency=OrderedPercentile(
                         "PERCENTILE_CONT",
                         0.5,
                         F("latency_ms"),
                         filter=Q(latency_ms__isnull=False),
                     ),
-                    p95_latency=_OrderedPercentile(
+                    p95_latency=OrderedPercentile(
                         "PERCENTILE_DISC",
                         0.95,
                         F("latency_ms"),

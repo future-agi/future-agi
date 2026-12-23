@@ -54,7 +54,7 @@ const SecretKeyRenderer = ({ value, focusable = true }) => {
         >
           <SvgColor
             src="/assets/icons/ic_copy.svg"
-            sx={{ width: "16px", height: "16px", color: "text.primary" }}
+            sx={{ width: "14px", height: "14px", color: "text.primary" }}
           />
         </IconButton>
       )}

@@ -11,6 +11,7 @@ from agentic_eval.core_evals.fi_utils.custom_code_pause import (
     PAUSED_MESSAGE,
     custom_code_paused,
 )
+from model_hub.services.experiment_source_capabilities import get_experiment_run_sources
 from model_hub.services.huggingface_capability import (
     HUGGINGFACE_IMPORT_UNAVAILABLE,
     huggingface_import_available,
@@ -33,6 +34,23 @@ from tracer.services.collector_ingest import collector_grants_enabled
 from tracer.services.derived_metrics.feature_flag import metrics_enabled
 
 logger = structlog.get_logger(__name__)
+
+
+def apply_grants(features: dict) -> dict:
+    """Reports a feature another entitlement grants as the server enforces
+    it (``tfc.ee_gating.check_ee_feature``): allowed whenever the granting
+    entitlement is (Topics with Insights). A feature its own entitlement
+    allows, or whose granter is denied, keeps its own answer."""
+    from tfc.ee_gating import granted_features
+
+    for feature_id, granter_id in granted_features():
+        entry = features.get(feature_id)
+        granter = features.get(granter_id)
+        if not entry or not granter or entry["allowed"] or not granter["allowed"]:
+            continue
+        entry["allowed"] = True
+        entry["reason_code"] = None
+    return features
 
 
 class CapabilitiesView(APIView):
@@ -78,6 +96,7 @@ class CapabilitiesView(APIView):
                 "requires_network": decision.requires_network,
                 "oss_baseline": feature_def.oss_baseline,
             }
+        apply_grants(features)
 
         # Custom code evaluations follow the deployment's switch, the same one
         # the evaluator reads; when off, the entry carries its sentence. It is a
@@ -127,6 +146,11 @@ class CapabilitiesView(APIView):
                 settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED
             ),
             "voice_provider_import_enabled": collector_grants_enabled(),
+            # A caller with no workspace seat gets the no-workspace answer, so
+            # the report never names a workspace it cannot open.
+            "experiment_run_sources": get_experiment_run_sources(
+                None if has_no_workspace_access(request) else request
+            ),
         }
 
         # A caller marked ``no_workspace_access`` (a member below organization

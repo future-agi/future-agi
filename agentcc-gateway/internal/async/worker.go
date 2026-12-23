@@ -322,6 +322,27 @@ func (w *Worker) jobTimeout(timeoutMs string) time.Duration {
 	return w.maxJobTimeout
 }
 
+// MetaGatewayTimeoutMS is the job metadata key for the timeout the gateway
+// would have given the request had its caller set none, in milliseconds.
+const MetaGatewayTimeoutMS = "gateway_timeout_ms"
+
+// jobContext is the context a job runs on. A job that its caller's own time
+// limit ends, sooner than the gateway would have, ends with that limit as its
+// cause, as a synchronous request does (models.EndedByCaller).
+func (w *Worker) jobContext(metadata map[string]string) (context.Context, context.CancelFunc) {
+	timeout := w.jobTimeout(metadata["timeout_ms"])
+	ctx := models.WithGatewayTimeout(context.Background())
+	var cause error
+	if ms, err := strconv.ParseInt(metadata[MetaGatewayTimeoutMS], 10, 64); err == nil && ms > 0 {
+		own := time.Duration(ms) * time.Millisecond
+		models.SetGatewayTimeout(ctx, own)
+		if timeout < min(own, w.maxJobTimeout) {
+			cause = models.RequestTimeLimit(timeout)
+		}
+	}
+	return context.WithTimeoutCause(ctx, timeout, cause)
+}
+
 func (w *Worker) sharedPollLoop() {
 	ticker := time.NewTicker(w.pollInterval)
 	defer ticker.Stop()
@@ -382,7 +403,7 @@ func (w *Worker) processSharedJob(jobID string) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), w.jobTimeout(snap.Metadata["timeout_ms"]))
+	ctx, cancel := w.jobContext(snap.Metadata)
 	ctx = withSubmitter(ctx, snap.SubmitterKeyID, snap.SubmitterOrgID, snap.SubmitterHash)
 	ctx = models.WithLogSecretBag(ctx)
 	w.store.registerLocalCancel(jobID, cancel)
@@ -482,7 +503,7 @@ func (w *Worker) processJob(jobID string) {
 	if snap.Status == StatusCancelled {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), w.jobTimeout(snap.Metadata["timeout_ms"]))
+	ctx, cancel := w.jobContext(snap.Metadata)
 	ctx = withSubmitter(ctx, snap.SubmitterKeyID, snap.SubmitterOrgID, snap.SubmitterHash)
 	defer cancel()
 	ctx = models.WithLogSecretBag(ctx)
@@ -598,17 +619,22 @@ func GenerateJobID() string {
 }
 
 // redactedJobError is apiErr as GET /v1/async/{id} may return it: its message
-// with credentials removed. The result is encoded as it is, not through
-// models.WriteError, and an APIError a provider builds from an upstream body
-// (not through a redacting constructor) can carry the URL it called, key
-// included. The caller's error is not modified.
+// type and code with credentials removed. The result is encoded as it is, not
+// through models.WriteError, and an APIError a provider builds from an
+// upstream body (not through a redacting constructor) can carry the URL it
+// called, key included, and a type or code the upstream wrote. The caller's
+// error is not modified.
 func redactedJobError(ctx context.Context, apiErr *models.APIError) *models.APIError {
 	message := models.RedactForContext(ctx, apiErr.Message)
-	if message == apiErr.Message {
+	errType := models.RedactForContext(ctx, apiErr.Type)
+	code := models.RedactForContext(ctx, apiErr.Code)
+	if message == apiErr.Message && errType == apiErr.Type && code == apiErr.Code {
 		return apiErr
 	}
 	redacted := *apiErr
 	redacted.Message = message
+	redacted.Type = errType
+	redacted.Code = code
 	return &redacted
 }
 

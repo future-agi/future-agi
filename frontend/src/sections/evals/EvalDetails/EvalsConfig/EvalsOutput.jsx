@@ -168,7 +168,7 @@ const CompositeResultView = ({ compositeResult }) => {
                     "& div, pre": { whiteSpace: "pre-wrap" },
                   }}
                 >
-                  <CellMarkdown fontSize={12} text={child.reason} />
+                  <CellMarkdown fontSize={11} text={child.reason} />
                 </Box>
               )}
               {child.error && (
@@ -204,7 +204,7 @@ const CompositeResultView = ({ compositeResult }) => {
               "& div, pre": { whiteSpace: "pre-wrap" },
             }}
           >
-            <CellMarkdown fontSize={12} text={summary} />
+            <CellMarkdown fontSize={11} text={summary} />
           </Box>
         </Box>
       )} */}
@@ -280,10 +280,10 @@ const EvalsOutput = ({ results }) => {
           }}
         >
           {typeof results?.reason === "string" ? (
-            <CellMarkdown fontSize={12} text={results.reason} />
+            <CellMarkdown fontSize={11} text={results.reason} />
           ) : (
             results?.reason?.map((item, index) => (
-              <CellMarkdown key={index} fontSize={12} text={item} />
+              <CellMarkdown key={index} fontSize={11} text={item} />
             ))
           )}
         </Box>

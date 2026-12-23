@@ -35,7 +35,7 @@ export default function ContactsPopover() {
           }),
         }}
       >
-        <Iconify icon="solar:users-group-rounded-bold-duotone" width={24} />
+        <Iconify icon="solar:users-group-rounded-bold-duotone" width={22} />
       </IconButton>
 
       <CustomPopover

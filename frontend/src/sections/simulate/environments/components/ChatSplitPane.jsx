@@ -359,7 +359,7 @@ export default function ChatSplitPane({
                 >
                   <Iconify
                     icon="solar:double-alt-arrow-right-linear"
-                    width={16}
+                    width={14}
                   />
                 </IconButton>
               </CustomTooltip>
@@ -375,7 +375,7 @@ export default function ChatSplitPane({
                 color: "text.secondary",
               }}
             >
-              <Iconify icon="solar:chat-round-line-linear" width={15} />
+              <Iconify icon="solar:chat-round-line-linear" width={14} />
               {busy && collapsed && (
                 <Box
                   data-testid="chat-split-busy"

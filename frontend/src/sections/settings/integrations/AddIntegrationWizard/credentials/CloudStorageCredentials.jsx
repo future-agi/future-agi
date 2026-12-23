@@ -194,7 +194,7 @@ export default function CloudStorageCredentials({
               borderColor: subPlatform === sp.id ? "text.primary" : "divider",
             }}
           >
-            <Iconify icon={sp.icon} width={28} sx={{ mb: 0.5 }} />
+            <Iconify icon={sp.icon} width={25} sx={{ mb: 0.5 }} />
             <Typography sx={{ typography: "s2", fontWeight: 500 }}>
               {sp.label}
             </Typography>
@@ -391,7 +391,7 @@ export default function CloudStorageCredentials({
           variant="outlined"
           onClick={onBack}
           startIcon={
-            <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+            <Iconify icon="solar:arrow-left-linear" width={14} height={14} />
           }
           sx={backButtonSx}
         >

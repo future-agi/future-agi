@@ -262,7 +262,7 @@ describe("the Test tab", () => {
     expect(within(result).queryByText(/passed/i)).toBeNull();
     // The answer is set in an FA type size, not a hard-coded one.
     const answer = within(result).getByText("I can't share that.");
-    expect(window.getComputedStyle(answer).fontSize).toBe("0.6875rem");
+    expect(window.getComputedStyle(answer).fontSize).toBe("0.625rem");
     expect(window.getComputedStyle(answer).fontFamily).toMatch(
       /Fira Code.*, monospace$/,
     );

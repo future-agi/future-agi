@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 
-import { SEGMENT_SX } from "./segmentStyle";
 import { useToggleGroupKeyboardNav } from "./useToggleGroupKeyboardNav";
 
 // The gateway's one time-range control (Analytics, Guardrails analytics): a
@@ -23,7 +22,6 @@ export default function RangeToggle({ value, options, onChange }) {
       onChange={(_event, next) => next && onChange(next)}
       sx={{
         alignSelf: "flex-start",
-        ...SEGMENT_SX,
       }}
     >
       {options.map((option, index) => (

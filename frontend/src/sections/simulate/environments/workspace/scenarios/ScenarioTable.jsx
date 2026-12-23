@@ -444,7 +444,7 @@ export default function ScenarioTable({
                             >
                               <Iconify
                                 icon="solar:eye-closed-linear"
-                                width={14}
+                                width={13}
                               />
                             </IconButton>
                           </Tooltip>

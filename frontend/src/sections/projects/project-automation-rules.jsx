@@ -400,7 +400,7 @@ function ProjectAutomationDialog({ projectId, onClose }) {
                                 setMenu({ anchor: event.currentTarget, rule })
                               }
                             >
-                              <Iconify icon="solar:menu-dots-bold" width={16} />
+                              <Iconify icon="solar:menu-dots-bold" width={14} />
                             </IconButton>
                           </TableCell>
                         </TableRow>
@@ -444,7 +444,7 @@ function ProjectAutomationDialog({ projectId, onClose }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={16} />
+            <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
           Edit
         </MenuItem>
@@ -456,7 +456,7 @@ function ProjectAutomationDialog({ projectId, onClose }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:play-linear" width={16} />
+            <Iconify icon="solar:play-linear" width={14} />
           </ListItemIcon>
           Run now
         </MenuItem>
@@ -467,7 +467,7 @@ function ProjectAutomationDialog({ projectId, onClose }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
           </ListItemIcon>
           Delete
         </MenuItem>

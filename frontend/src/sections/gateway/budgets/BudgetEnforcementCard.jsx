@@ -145,6 +145,8 @@ const BudgetEnforcementCard = ({ gatewayId, budgets, sectionsEnforced }) => {
       <>
         Deactivate daily admission caps before turning budget enforcement off.{" "}
         <Link
+          color="text.link"
+          underline="hover"
           component={RouterLink}
           href={`${paths.dashboard.gateway.settings}?tab=org-config&section=budgets&focus=admission`}
         >
@@ -194,117 +196,109 @@ const BudgetEnforcementCard = ({ gatewayId, budgets, sectionsEnforced }) => {
   return (
     <Section variant="panel">
       <Stack spacing={1.5}>
-          <GatewayAdminOnly allowed={canEdit}>
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={enabled}
-                  onChange={handleToggle}
-                  inputProps={{
-                    "aria-describedby":
-                      updateError || updateWarning ? errorId : undefined,
-                  }}
-                  disabled={
-                    updateConfig.isPending || !canEdit || admissionActive
-                  }
-                />
-              }
-              label="Enforce budgets"
-            />
-          </GatewayAdminOnly>
-          {(updateError || updateWarning) && (
-            <Alert id={errorId} severity={updateError ? "error" : "warning"}>
-              {updateError || updateWarning}
-            </Alert>
-          )}
-          <Typography variant="body2" color="text.secondary">
-            {caption}
+        <GatewayAdminOnly allowed={canEdit}>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={enabled}
+                onChange={handleToggle}
+                inputProps={{
+                  "aria-describedby":
+                    updateError || updateWarning ? errorId : undefined,
+                }}
+                disabled={updateConfig.isPending || !canEdit || admissionActive}
+              />
+            }
+            label="Enforce budgets"
+          />
+        </GatewayAdminOnly>
+        {(updateError || updateWarning) && (
+          <Alert id={errorId} severity={updateError ? "error" : "warning"}>
+            {updateError || updateWarning}
+          </Alert>
+        )}
+        <Typography variant="body2" color="text.secondary">
+          {caption}
+        </Typography>
+        {notices.length > 0 && (
+          <Alert severity={notices[0].severity}>{notices[0].text}</Alert>
+        )}
+        {notices.slice(1).map((notice) => (
+          <Typography
+            key={notice.severity}
+            variant="body2"
+            color="text.secondary"
+          >
+            {notice.text}
           </Typography>
-          {notices.length > 0 && (
-            <Alert severity={notices[0].severity}>{notices[0].text}</Alert>
-          )}
-          {notices.slice(1).map((notice) => (
-            <Typography
-              key={notice.severity}
-              variant="body2"
-              color="text.secondary"
-            >
-              {notice.text}
-            </Typography>
-          ))}
-          {admissionActive && (
+        ))}
+        {admissionActive && (
+          <Stack spacing={0.75} component="section" aria-label="Admission caps">
             <Stack
-              spacing={0.75}
-              component="section"
-              aria-label="Admission caps"
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={1}
             >
-              <Stack
-                direction="row"
-                alignItems="center"
-                justifyContent="space-between"
-                spacing={1}
-              >
-                <Typography
-                  component="h3"
-                  sx={{ fontSize: 14, fontWeight: 600, lineHeight: "20px" }}
+              <Typography component="h3" typography="m3">
+                Daily admission caps
+              </Typography>
+              {compact && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  aria-expanded={capsOpen}
+                  aria-controls="budget-caps-details"
+                  onClick={() => setCapsOpen((open) => !open)}
+                  sx={{ flexShrink: 0 }}
                 >
-                  Daily admission caps
-                </Typography>
-                {compact && (
-                  <Button
-                    size="small"
-                    aria-expanded={capsOpen}
-                    aria-controls="budget-caps-details"
-                    onClick={() => setCapsOpen((open) => !open)}
-                    sx={{ flexShrink: 0 }}
-                  >
-                    {capsOpen ? "Hide caps" : "Show caps"}
-                  </Button>
-                )}
-              </Stack>
-              {compact && !capsOpen && (
+                  {capsOpen ? "Hide caps" : "Show caps"}
+                </Button>
+              )}
+            </Stack>
+            {compact && !capsOpen && (
+              <Typography
+                variant="body2"
+                color="text.secondary"
+                data-testid="budget-caps-summary"
+              >
+                {capsSummary}
+              </Typography>
+            )}
+            {capsShown && (
+              <Stack spacing={0.75} id="budget-caps-details">
                 <Typography
                   variant="body2"
                   color="text.secondary"
-                  data-testid="budget-caps-summary"
+                  data-testid="budget-caps-on-notice"
                 >
-                  {capsSummary}
+                  {CAPS_ON_MESSAGE}
                 </Typography>
-              )}
-              {capsShown && (
-                <Stack spacing={0.75} id="budget-caps-details">
+                <Typography variant="body2" color="text.secondary">
+                  Daily admission caps use UTC and include BYOK model spend. No
+                  historical spend is imported.
+                </Typography>
+                {/* An agent cap is named by the agent name its requests send. */}
+                {agentCaps.map(([id, cap]) => (
+                  <CapLine key={id} label={`Agent ${id}`} cap={cap} />
+                ))}
+                {keyCaps.length > 0 && (
+                  <KeyCapLines gatewayId={gatewayId} caps={keyCaps} />
+                )}
+                {Object.keys(normalizedBudgets.agents || {}).length > 0 && (
                   <Typography
                     variant="body2"
                     color="text.secondary"
-                    data-testid="budget-caps-on-notice"
+                    data-testid="budget-unbound-key-note"
                   >
-                    {CAPS_ON_MESSAGE}
+                    {UNBOUND_KEY_MESSAGE}
                   </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Daily admission caps use UTC and include BYOK model spend.
-                    No historical spend is imported.
-                  </Typography>
-                  {/* An agent cap is named by the agent name its requests send. */}
-                  {agentCaps.map(([id, cap]) => (
-                    <CapLine key={id} label={`Agent ${id}`} cap={cap} />
-                  ))}
-                  {keyCaps.length > 0 && (
-                    <KeyCapLines gatewayId={gatewayId} caps={keyCaps} />
-                  )}
-                  {Object.keys(normalizedBudgets.agents || {}).length > 0 && (
-                    <Typography
-                      variant="body2"
-                      color="text.secondary"
-                      data-testid="budget-unbound-key-note"
-                    >
-                      {UNBOUND_KEY_MESSAGE}
-                    </Typography>
-                  )}
-                </Stack>
-              )}
-            </Stack>
-          )}
-        </Stack>
+                )}
+              </Stack>
+            )}
+          </Stack>
+        )}
+      </Stack>
     </Section>
   );
 };

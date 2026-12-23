@@ -35,9 +35,9 @@ const MetricChip = ({ label, value }) => (
       borderColor: "divider",
       borderRadius: "4px",
       minWidth: 64,
-      fontSize: 12,
+      fontSize: 11,
       color: "text.primary",
-      lineHeight: "16px",
+      lineHeight: "14px",
       whiteSpace: "nowrap",
     }}
   >
@@ -110,7 +110,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
     >
       <Iconify
         icon="solar:tag-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled" }}
       />
       {normalized.map((tag, idx) => (
@@ -155,7 +155,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           size="small"
           color="inherit"
           onClick={() => setIsAdding(true)}
-          startIcon={<Iconify icon="solar:add-linear" width={12} />}
+          startIcon={<Iconify icon="solar:add-linear" width={11} />}
           sx={{ color: "text.secondary" }}
         >
           tag
@@ -345,9 +345,9 @@ const CallDetailsBar = ({
         <Box
           sx={{
             mt: 0.5,
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
-            lineHeight: "16px",
+            lineHeight: "14px",
           }}
         >
           {`${formatProviderLabel(data?.provider || data?.call_metadata?.provider) || "Provider"}: ${providerEndReason}`}

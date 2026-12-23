@@ -30,7 +30,10 @@ export function ConnectionScopeBadge({
   return (
     <Box
       component="span"
-      data-testid={testId || `connection-scope-badge-${isPersonal ? "personal" : "workspace"}`}
+      data-testid={
+        testId ||
+        `connection-scope-badge-${isPersonal ? "personal" : "workspace"}`
+      }
       sx={{
         display: "inline-flex",
         alignItems: "center",
@@ -43,14 +46,18 @@ export function ConnectionScopeBadge({
         bgcolor: "status.neutral.bg",
         color: "status.neutral.fg",
         typography: size === "medium" ? "s1" : "s3",
-        fontWeight: 600,
+        fontWeight: "fontWeightMedium",
         lineHeight: 1.35,
         whiteSpace: "nowrap",
         maxWidth: "100%",
       }}
     >
       <Iconify
-        icon={isPersonal ? "solar:lock-keyhole-bold" : "solar:users-group-rounded-bold"}
+        icon={
+          isPersonal
+            ? "solar:lock-keyhole-bold"
+            : "solar:users-group-rounded-bold"
+        }
         width={size === "medium" ? 13 : 12}
       />
       <span>{label}</span>
@@ -95,7 +102,7 @@ export default function ConnectionScopePicker({
           id={labelId}
           component="span"
           typography="s2"
-          fontWeight={600}
+          fontWeight="fontWeightMedium"
           color="text.primary"
         >
           Who can use this connection?
@@ -170,13 +177,13 @@ export default function ConnectionScopePicker({
                             ? "solar:lock-keyhole-bold"
                             : "solar:users-group-rounded-bold"
                         }
-                        width={14}
+                        width={13}
                       />
                     </Box>
                     <Typography
                       component="span"
                       typography="s2"
-                      fontWeight={600}
+                      fontWeight="fontWeightMedium"
                       color="text.primary"
                       sx={{ lineHeight: 1.25 }}
                     >
@@ -192,7 +199,7 @@ export default function ConnectionScopePicker({
                         py: 0.15,
                         borderRadius: 0.75,
                         typography: "s3",
-                        fontWeight: 600,
+                        fontWeight: "fontWeightMedium",
                         border: "1px solid",
                         borderColor: "status.neutral.border",
                         bgcolor: "status.neutral.bg",

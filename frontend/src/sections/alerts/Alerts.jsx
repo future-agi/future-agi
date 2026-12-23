@@ -30,7 +30,7 @@ export default function Alerts() {
       <Helmet>
         <title>Alerts</title>
       </Helmet>
-      <AlertsView />
+      <AlertsView isMainPage />
     </>
   );
 }

@@ -31,8 +31,8 @@ const KnowledgeBaseData = React.forwardRef(
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { role } = useAuthContext();
-    const [selected, setSelected] = useState([]);
-    const [rowSelection, setRowSelection] = useState({});
+    const [selectedIds, setSelectedIds] = useState([]);
+    const [deleteTargets, setDeleteTargets] = useState([]);
     const { mutate: retryKnowledgeBase, isPending: isRetryingKb } =
       useRetryKnowledgeBaseFiles({
         onSuccess: (res) => {
@@ -115,15 +115,34 @@ const KnowledgeBaseData = React.forwardRef(
       }
     }, [isEntitlementBlocked, setHasData]);
 
-    const selectedItems = useMemo(
-      () => items.filter((item) => Boolean(rowSelection[item.id])),
-      [rowSelection, items],
-    );
+    // Own stable KB IDs end to end, including DataTable's controlled selection.
+    // The checkboxes, count and delete payload all use these same current rows.
+    const { selectedItems, rowSelection } = useMemo(() => {
+      const ids = new Set(selectedIds);
+      const nextRowSelection = {};
+      const nextSelectedItems = items.filter((item) => {
+        if (!ids.has(item.id)) return false;
+        nextRowSelection[item.id] = true;
+        return true;
+      });
+      return {
+        selectedItems: nextSelectedItems,
+        rowSelection: nextRowSelection,
+      };
+    }, [items, selectedIds]);
+
+    // A refresh can remove selected KBs. Drop their IDs permanently and require
+    // a new confirmation if the set being deleted has changed.
+    useEffect(() => {
+      if (selectedItems.length !== selectedIds.length) {
+        setSelectedIds(selectedItems.map((item) => item.id));
+        setOpenDelete(false);
+      }
+    }, [selectedItems, selectedIds.length]);
 
     const closeModal = useCallback(() => {
       setOpenDelete(false);
-      setRowSelection({});
-      setSelected([]);
+      setSelectedIds([]);
     }, []);
 
     const refreshGrid = useCallback(() => {
@@ -136,12 +155,16 @@ const KnowledgeBaseData = React.forwardRef(
     }));
 
     const handleRowSelectionChange = useCallback(
-      (newSelection) => {
-        setRowSelection(newSelection);
-        const newSelected = items.filter((item) =>
-          Boolean(newSelection[item.id]),
+      (newSelection, selected) => {
+        if (Array.isArray(selected)) {
+          setSelectedIds(selected.map((item) => item.id));
+          return;
+        }
+        setSelectedIds(
+          items
+            .filter((item) => Boolean(newSelection?.[item.id]))
+            .map((item) => item.id),
         );
-        setSelected(newSelected);
       },
       [items],
     );
@@ -167,7 +190,7 @@ const KnowledgeBaseData = React.forwardRef(
           meta: { flex: 1 },
           enableSorting: false,
           cell: ({ getValue }) => (
-            <Typography variant="body2" sx={{ fontSize: 12 }}>
+            <Typography variant="body2" sx={{ fontSize: 11 }}>
               {formatNumberWithCommas(getValue())}
             </Typography>
           ),
@@ -198,7 +221,7 @@ const KnowledgeBaseData = React.forwardRef(
             if (!val) return null;
             try {
               return (
-                <Typography variant="body2" sx={{ fontSize: 12 }}>
+                <Typography variant="body2" sx={{ fontSize: 11 }}>
                   {format(new Date(val), "dd/MM/yyyy, h:mm aaa")}
                 </Typography>
               );
@@ -214,7 +237,7 @@ const KnowledgeBaseData = React.forwardRef(
           meta: { flex: 1 },
           enableSorting: false,
           cell: ({ getValue }) => (
-            <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
               {getValue() || "-"}
             </Typography>
           ),
@@ -259,6 +282,7 @@ const KnowledgeBaseData = React.forwardRef(
             }}
             searchQuery={searchQuery}
             onChange={(e) => {
+              closeModal();
               setSearchQuery(e.target.value);
               setPage(0);
             }}
@@ -290,6 +314,9 @@ const KnowledgeBaseData = React.forwardRef(
                       if (
                         RolePermission.KNOWLEDGE_BASE[PERMISSIONS.DELETE][role]
                       ) {
+                        setDeleteTargets(
+                          selectedItems.map((item) => ({ ...item })),
+                        );
                         setOpenDelete(true);
                       }
                     },
@@ -344,6 +371,7 @@ const KnowledgeBaseData = React.forwardRef(
             isLoading={isLoading}
             rowCount={total}
             rowSelection={rowSelection}
+            selectionScope={[page, pageSize, searchQuery, debouncedSearchQuery]}
             onRowSelectionChange={handleRowSelectionChange}
             onRowClick={handleRowClick}
             getRowId={(row) => row.id}
@@ -360,8 +388,12 @@ const KnowledgeBaseData = React.forwardRef(
           page={page}
           pageSize={pageSize}
           total={total}
-          onPageChange={setPage}
+          onPageChange={(newPage) => {
+            closeModal();
+            setPage(newPage);
+          }}
           onPageSizeChange={(size) => {
+            closeModal();
             setPageSize(size);
             setPage(0);
           }}
@@ -371,7 +403,7 @@ const KnowledgeBaseData = React.forwardRef(
           open={openDelete}
           onClose={closeModal}
           refreshGrid={refreshGrid}
-          selected={selected}
+          selected={deleteTargets}
         />
         <UseInEnvironmentDialog
           open={openEnvironmentChooser}

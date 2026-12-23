@@ -2,6 +2,7 @@ import React, {
   useContext,
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import {
   AlertTitle,
   Chip,
   Autocomplete,
+  createFilterOptions,
   MenuItem,
   Checkbox,
   CircularProgress,
@@ -31,7 +33,15 @@ import { enqueueSnackbar } from "notistack";
 import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClosableDialog } from "src/components/custom-dialog";
+import ConfirmDialog from "../components/ConfirmDialog";
+import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
+import {
+  FIELD_LABEL_OFFSET,
+  atFieldSx,
+  smallFieldSx,
+} from "../components/frame/fieldRow";
+import { maskedKey } from "./maskedKey";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
@@ -138,7 +148,7 @@ const AWS_REGIONS = [
 
 // A custom provider's name is its ID: model IDs are prefixed with it, keys
 // allow it by name, and saving under a name that exists replaces that provider.
-const customNameError = (value, existingNames) => {
+const customNameError = (value, existingNames, existingProviders = EMPTY_PROVIDERS) => {
   if (!value) return "Name is required";
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value)) {
     return "Use lowercase letters, digits, - and _, starting with a letter or digit";
@@ -146,7 +156,14 @@ const customNameError = (value, existingNames) => {
   if (value !== "custom" && Object.hasOwn(PROVIDER_PRESETS, value)) {
     return `"${value}" is a built-in provider. Choose it from the Provider list, or use another name`;
   }
-  if (existingNames.includes(value)) {
+  const lowered = value.toLowerCase();
+  const matchedName = existingNames.find(
+    (entry) => String(entry).toLowerCase() === lowered,
+  );
+  if (matchedName) {
+    if (existingProviders[matchedName]?.enabled === false) {
+      return `A turned-off provider named "${value}" already exists. Use another name to avoid overwriting its saved key`;
+    }
     return `A provider named "${value}" already exists. Use another name, or edit that provider`;
   }
   return "";
@@ -193,6 +210,13 @@ const splitModelTokens = (value) =>
 // server-admitted response via serverModelIds. No second admission regex here.
 const normalizeModels = (list) =>
   Array.isArray(list) ? list.flatMap(splitModelTokens) : [];
+
+const filterModelIds = createFilterOptions();
+
+const VISIBLE_MODEL_CHIPS = 3;
+const MIN_MODEL_LIST_HEIGHT = 160;
+const TWO_MODEL_ROWS_HEIGHT = 72;
+const MODEL_LIST_GAP = 8;
 
 // A message as a sentence: it ends with a full stop unless it already ends
 // with one, a question mark or an exclamation mark.
@@ -249,8 +273,8 @@ const FIELD_LABELS = {
   name: "Provider name",
   customName: "Name",
   awsRegion: "AWS region",
-  awsAccessKeyId: "AWS Access Key ID",
-  awsSecretAccessKey: "AWS Secret Access Key",
+  awsAccessKeyId: "Access key ID",
+  awsSecretAccessKey: "Secret access key",
   baseUrl: "Base URL",
   apiKey: "API key",
   timeout: "Timeout",
@@ -262,13 +286,13 @@ const FIELD_LABELS = {
 const EndpointTag = ({ label }) => (
   <Typography
     component="span"
-    variant="caption"
+    typography="s3"
     sx={{
       ml: 0.75,
       px: 0.5,
       borderRadius: 0.5,
-      bgcolor: "warning.lighter",
-      color: "warning.darker",
+      bgcolor: "status.warning.bg",
+      color: "status.warning.fg",
       whiteSpace: "nowrap",
     }}
   >
@@ -293,6 +317,7 @@ const PresetNote = ({ preset }) => {
         <>
           {" "}
           <Link
+            color="text.link"
             href={preset.docsUrl}
             target="_blank"
             rel="noopener noreferrer"
@@ -316,13 +341,30 @@ PresetNote.propTypes = {
 
 const EMPTY_PROVIDERS = Object.freeze({});
 
-const firstUnconnectedPreset = (connected) =>
-  Object.keys(PROVIDER_PRESETS).find(
-    (key) =>
-      key !== "custom" &&
-      key !== "custom-systemone" &&
-      !connected.includes(key),
-  ) ?? "custom";
+const findExistingProviderKey = (existingProviders, targetName) => {
+  if (!targetName || targetName === "custom") return null;
+  if (Object.hasOwn(existingProviders, targetName)) return targetName;
+  const lowered = String(targetName).trim().toLowerCase();
+  return (
+    Object.keys(existingProviders).find(
+      (key) => String(key).trim().toLowerCase() === lowered,
+    ) ?? null
+  );
+};
+
+const firstUnconnectedPreset = (connected) => {
+  const connectedLower = new Set(
+    connected.map((entry) => String(entry).trim().toLowerCase()),
+  );
+  return (
+    Object.keys(PROVIDER_PRESETS).find(
+      (key) =>
+        key !== "custom" &&
+        key !== "custom-systemone" &&
+        !connectedLower.has(key.toLowerCase()),
+    ) ?? "custom"
+  );
+};
 
 const AddProviderDialog = ({
   open,
@@ -353,23 +395,42 @@ const AddProviderDialog = ({
   const [name, setName] = useState(addDefaultName);
   // Keep the picker available when arriving from Add, but hydrate the actual
   // connection and label its action as an edit. No write occurs on selection.
+  const matchedExistingKey = findExistingProviderKey(existingProviders, name);
+  const disabledExistingProvider =
+    !editTarget &&
+    Boolean(matchedExistingKey) &&
+    existingProviders[matchedExistingKey]?.enabled === false;
   const provider = useMemo(
     () =>
       editTarget ||
-      (name !== "custom" &&
-      Object.hasOwn(existingProviders, name) &&
-      existingProviders[name]
-        ? { name, config: existingProviders[name] }
+      (matchedExistingKey &&
+      existingProviders[matchedExistingKey] &&
+      existingProviders[matchedExistingKey].enabled !== false
+        ? {
+            name: matchedExistingKey,
+            config: existingProviders[matchedExistingKey],
+          }
         : null),
-    [editTarget, existingProviders, name],
+    [editTarget, existingProviders, matchedExistingKey],
   );
   const isEditMode = Boolean(provider);
   const connectedNames = Array.from(
     new Set([...existingNames, ...Object.keys(existingProviders)]),
   );
+  const connectedNamesLower = new Set(
+    connectedNames.map((entry) => String(entry).trim().toLowerCase()),
+  );
   const missingConnectedConfig =
-    !isEditMode && name !== "custom" && connectedNames.includes(name);
+    !isEditMode &&
+    !disabledExistingProvider &&
+    name !== "custom" &&
+    connectedNames.some((entry) => String(entry).toLowerCase() === name.toLowerCase());
   const [modelInput, setModelInput] = useState("");
+  const [pickedDuringInput, setPickedDuringInput] = useState(false);
+  const [showAllModelChips, setShowAllModelChips] = useState(false);
+  const [modelListMaxHeight, setModelListMaxHeight] = useState(null);
+  const [modelListOpen, setModelListOpen] = useState(false);
+  const modelFieldRef = useRef(null);
   // The saved name of a custom provider; `name` holds the preset key.
   const [customName, setCustomName] = useState("custom");
   const [baseUrl, setBaseUrl] = useState(
@@ -379,6 +440,9 @@ const AddProviderDialog = ({
   // Set once the API key field is left, so an empty required key says so
   // under the field without waiting for a save attempt.
   const [apiKeyTouched, setApiKeyTouched] = useState(false);
+  const [isUpdatingKey, setIsUpdatingKey] = useState(false);
+  const [isKeyDeleted, setIsKeyDeleted] = useState(false);
+  const [deleteKeyConfirmOpen, setDeleteKeyConfirmOpen] = useState(false);
   const [apiFormat, setApiFormat] = useState(
     PROVIDER_PRESETS[addDefaultName]?.apiFormat ?? "openai",
   );
@@ -577,6 +641,8 @@ const AddProviderDialog = ({
       // from the previous one. Saved credentials are never put into inputs.
       fetchSeqRef.current += 1;
       setModelInput("");
+      setPickedDuringInput(false);
+      setShowAllModelChips(false);
       setModelOptions([]);
       setFetchError("");
       setKeyFetchError("");
@@ -595,6 +661,9 @@ const AddProviderDialog = ({
       setBaseUrl(c.base_url ?? c.baseUrl ?? "");
       setApiKey("");
       setApiKeyTouched(false);
+      setIsUpdatingKey(false);
+      setIsKeyDeleted(false);
+      setDeleteKeyConfirmOpen(false);
       // "typesafe" is the gateway's alias for System One; the select only
       // offers the canonical name. A decision preset's name only ever means
       // System One, so a credential pushed under it with another format (the
@@ -680,9 +749,41 @@ const AddProviderDialog = ({
   // Reset on close as well as an initial Add. Switching presets resets in its
   // handler, not an isEditMode effect that would put the picker back on OpenAI.
   useEffect(() => {
-    if (!open || !editTarget) resetForm();
+    if (!open || (!editTarget && (!initialPreset || !isEditMode))) resetForm();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialPreset]);
+
+  // Clear a previous mutation error once the user edits any form input.
+  const prevInputKeyRef = useRef(null);
+  const inputSignature = JSON.stringify([
+    name,
+    customName,
+    baseUrl,
+    apiKey,
+    apiFormat,
+    apiPathPrefix,
+    models,
+    timeoutVal,
+    maxConcurrent,
+    awsAccessKeyId,
+    awsSecretAccessKey,
+    awsRegion,
+    awsSessionToken,
+    gcpProject,
+    gcpLocation,
+    serviceAccountJSON,
+  ]);
+  useEffect(() => {
+    if (
+      prevInputKeyRef.current !== null &&
+      prevInputKeyRef.current !== inputSignature &&
+      updateProvider.isError
+    ) {
+      updateProvider.reset?.();
+    }
+    prevInputKeyRef.current = inputSignature;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inputSignature]);
 
   const isAwsAuth = PROVIDER_PRESETS[name]?.authType === "aws";
   const isVertexAuth = PROVIDER_PRESETS[name]?.authType === "gcp";
@@ -690,6 +791,20 @@ const AddProviderDialog = ({
   // Azure lists catalogue models, not the deployment names a call must use.
   const requiresDeploymentIds = apiFormat === "azure";
   const keyIsOptional = allowsKeylessSystemOne(name, apiFormat, baseUrl);
+  const savedKeyMask = useMemo(
+    () => maskedKey(provider?.config?.key_hint),
+    [provider?.config?.key_hint],
+  );
+  const hasSavedApiKey =
+    isEditMode &&
+    !isAwsAuth &&
+    !isVertexAuth &&
+    (!keyIsOptional ||
+      Boolean(
+        savedKeyMask ||
+          provider?.config?.api_key ||
+          provider?.config?.has_api_key,
+      ));
   const savedFor = isEditMode ? savedDestination.current : null;
   // Vertex's endpoint is built from the project and location on save.
   const savedVertex = savedFor ? vertexSettingsFromUrl(savedFor.baseUrl) : null;
@@ -799,7 +914,7 @@ const AddProviderDialog = ({
   useEffect(() => {
     if (!PROVIDER_MODEL_DISCOVERY_ENABLED || !open || !isEditMode || !provider)
       return;
-    if (apiKey.trim()) return;
+    if (apiKey.trim() || movesStoredKey) return;
     if (
       isAwsAuth ||
       isVertexAuth ||
@@ -826,6 +941,7 @@ const AddProviderDialog = ({
     apiPathPrefix,
     apiKey,
     apiFormat,
+    movesStoredKey,
     open,
     isEditMode,
     isAwsAuth,
@@ -836,6 +952,8 @@ const AddProviderDialog = ({
   const resetForm = () => {
     fetchSeqRef.current += 1;
     setModelInput("");
+    setPickedDuringInput(false);
+    setShowAllModelChips(false);
     const defaultPreset = PROVIDER_PRESETS[addDefaultName];
     setName(addDefaultName);
     setCustomName("custom");
@@ -846,6 +964,9 @@ const AddProviderDialog = ({
     );
     setApiKey("");
     setApiKeyTouched(false);
+    setIsUpdatingKey(false);
+    setIsKeyDeleted(false);
+    setDeleteKeyConfirmOpen(false);
     setApiFormat(defaultPreset?.apiFormat ?? "openai");
     setApiPathPrefix(defaultPreset?.apiPathPrefix ?? DEFAULT_API_PATH_PREFIX);
     const builtIn = systemOneModelsFor(addDefaultName);
@@ -873,6 +994,7 @@ const AddProviderDialog = ({
     setServiceAccountJSON("");
     setErrors({});
     setSummaryDismissed(false);
+    updateProvider.reset?.();
     setAdvancedExpanded(false);
     setAdvancedFocus(null);
     offeredModels.current = new Set();
@@ -936,6 +1058,7 @@ const AddProviderDialog = ({
     if (!tokens.length) return;
     setModels((prev) => Array.from(new Set([...prev, ...tokens])));
     setModelInput("");
+    setPickedDuringInput(false);
   };
 
   // What the model rules below match on. The format rides along so the
@@ -999,26 +1122,80 @@ const AddProviderDialog = ({
     [pickerOptions, modelContext],
   );
 
+  const isSearchingModels = modelInput.trim() !== "";
+  const selectScope = useMemo(
+    () =>
+      isSearchingModels
+        ? filterModelIds(bulkSelectable, {
+            inputValue: modelInput,
+            getOptionLabel: (option) => option,
+          })
+        : bulkSelectable,
+    [isSearchingModels, bulkSelectable, modelInput],
+  );
+
   const allSelected =
-    bulkSelectable.length > 0 &&
-    bulkSelectable.every((m) => models.includes(m));
+    selectScope.length > 0 && selectScope.every((m) => models.includes(m));
+
+  const selectButtonLabel = isSearchingModels
+    ? `${allSelected ? "Deselect" : "Select"} ${selectScope.length} matching`
+    : allSelected
+      ? "Deselect all"
+      : `Select all ${selectScope.length}`;
 
   const handleSelectAll = () => {
-    if (allSelected) {
+    if (allSelected && isSearchingModels) {
+      const matching = new Set(selectScope);
+      setModels((prev) => prev.filter((m) => !matching.has(m)));
+    } else if (allSelected) {
       setModels([]);
     } else {
       // Union, not replacement: a tagged model the user picked on purpose, or
       // one restored from the saved config, must survive this.
-      setModels((prev) => Array.from(new Set([...prev, ...bulkSelectable])));
+      setModels((prev) => Array.from(new Set([...prev, ...selectScope])));
     }
+    setModelInput("");
+    setPickedDuringInput(false);
   };
+
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const field = modelFieldRef.current;
+    if (!modelListOpen || !content || !field) return;
+    const spaceBelowField = () =>
+      content.getBoundingClientRect().bottom -
+      field.getBoundingClientRect().bottom -
+      MODEL_LIST_GAP;
+    if (spaceBelowField() < MIN_MODEL_LIST_HEIGHT) {
+      field.scrollIntoView?.({ block: "start" });
+    }
+    setModelListMaxHeight(Math.max(spaceBelowField(), TWO_MODEL_ROWS_HEIGHT));
+  }, [modelListOpen, models]);
+
+  // Pending typed text that is not an exact (case-insensitive) match to any
+  // listed option and was not left over from picking an option during this
+  // search. Using exact match (not substring filtering) ensures unlisted IDs
+  // that are prefixes/substrings of listed IDs (e.g. `gpt-4` alongside
+  // `gpt-4o`) are committed rather than silently dropped.
+  const pendingUnlistedModels = useMemo(() => {
+    const trimmed = modelInput.trim();
+    if (!trimmed || pickedDuringInput) return [];
+    const lowered = trimmed.toLowerCase();
+    const exactMatch = autocompleteOptions.some(
+      (option) => option.toLowerCase() === lowered,
+    );
+    return exactMatch ? [] : splitModelTokens(trimmed);
+  }, [modelInput, pickedDuringInput, autocompleteOptions]);
 
   // A model the provider never offered was typed in by hand, overriding an
   // empty listing: the azure and custom presets are probed with a plain
   // `{base_url}/models` a working endpoint need not serve, so an empty list
   // there is no proof the key is bad. Derived, so removing the chip re-arms
   // the gate.
-  const manualModels = models.some((m) => !offeredModels.current.has(m));
+  const manualModels =
+    models.some((m) => !offeredModels.current.has(m)) ||
+    (PROVIDER_MODEL_DISCOVERY_ENABLED &&
+      pendingUnlistedModels.some((m) => !offeredModels.current.has(m)));
 
   const validate = (timeoutSeconds) => {
     const newErrors = {};
@@ -1027,7 +1204,11 @@ const AddProviderDialog = ({
       newErrors.name = "Provider name is required";
     }
     if (!isEditMode && name === "custom") {
-      const nameError = customNameError(customName.trim(), connectedNames);
+      const nameError = customNameError(
+        customName.trim(),
+        connectedNames,
+        existingProviders,
+      );
       if (nameError) newErrors.customName = nameError;
     }
 
@@ -1065,10 +1246,10 @@ const AddProviderDialog = ({
         newErrors.awsRegion = "Choose the AWS region before saving";
       // AWS-specific validation
       if (!isEditMode && !awsAccessKeyId.trim()) {
-        newErrors.awsAccessKeyId = "AWS Access Key ID is required";
+        newErrors.awsAccessKeyId = "Access key ID is required";
       }
       if (!isEditMode && !awsSecretAccessKey.trim()) {
-        newErrors.awsSecretAccessKey = "AWS Secret Access Key is required";
+        newErrors.awsSecretAccessKey = "Secret access key is required";
       }
       // The saved keys only go to the region and format they were saved for.
       if (movesStoredKey && !awsAccessKeyId.trim()) {
@@ -1151,7 +1332,12 @@ const AddProviderDialog = ({
   };
 
   const handleSave = () => {
-    if (missingConnectedConfig || savedModelsPending || savedModelsFailed)
+    if (
+      disabledExistingProvider ||
+      missingConnectedConfig ||
+      savedModelsPending ||
+      savedModelsFailed
+    )
       return;
     const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
     if (!validate(timeoutSeconds)) {
@@ -1178,7 +1364,7 @@ const AddProviderDialog = ({
       if (awsSessionToken.trim()) config.aws_session_token = awsSessionToken;
     } else if (apiKey.trim()) {
       config.api_key = apiKey.trim();
-    } else if (movesStoredKey) {
+    } else if (isKeyDeleted || movesStoredKey) {
       // Reached only for an endpoint that may be keyless (validate asks for
       // the key otherwise): an empty key clears the saved one, so it is not
       // carried to the new endpoint.
@@ -1196,8 +1382,28 @@ const AddProviderDialog = ({
         savedConnPool > 0
       )
         config.conn_pool_size = saved.conn_pool_size;
+      const savedWeight = Number(saved.weight);
+      if (
+        saved.weight != null &&
+        Number.isFinite(savedWeight) &&
+        savedWeight > 0
+      )
+        config.weight = saved.weight;
     }
-    if (models.length > 0) config.models = models;
+    // Commit a typed unlisted model ID (e.g. a fine-tune or deployment alias)
+    // when the user clicks Save without pressing Enter, while ignoring exact
+    // matches to listed options and leftover search text after picking an option.
+    const pendingManualModels = pendingUnlistedModels;
+    const modelsToSave =
+      pendingManualModels.length > 0
+        ? Array.from(new Set([...models, ...pendingManualModels]))
+        : models;
+    if (pendingManualModels.length > 0) {
+      setModels(modelsToSave);
+      setModelInput("");
+      setPickedDuringInput(false);
+    }
+    if (modelsToSave.length > 0) config.models = modelsToSave;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     const maxConcurrentTrimmed = String(maxConcurrent ?? "").trim();
     if (maxConcurrentTrimmed) {
@@ -1265,6 +1471,19 @@ const AddProviderDialog = ({
     (PROVIDER_MODEL_DISCOVERY_ENABLED &&
       !isSystemOne &&
       (fetchScheduled || fetchModels.isPending));
+
+  // Once models have been entered by hand, a slow or hanging provider lookup
+  // must not keep Save disabled; only initial saved-model hydration still blocks.
+  const saveBlockedByModelLookup =
+    savedModelsPending || (modelsLoading && !manualModels);
+
+  const canRefreshModels =
+    PROVIDER_MODEL_DISCOVERY_ENABLED &&
+    !isAwsAuth &&
+    !isVertexAuth &&
+    !isSystemOne &&
+    !requiresDeploymentIds &&
+    (Boolean(apiKey.trim()) || (isEditMode && Boolean(provider?.name)));
 
   // A typed key answered with an empty list; hand-entered models lift it.
   const typedKeyUnverified = !isSystemOne && !!keyFetchError && !manualModels;
@@ -1386,381 +1605,464 @@ const AddProviderDialog = ({
   const activeBrandSrc = providerBrandSrc(activeBrand, theme.palette.mode);
 
   return (
-    <ClosableDialog
-      open={open}
-      onClose={handleClose}
-      maxWidth={false}
-      PaperProps={{
-        sx: {
-          maxWidth: 720,
-          borderRadius: { xs: 1.5, sm: 2 },
-          border: "1px solid",
-          borderColor: "divider",
-          backgroundImage: "none",
-          maxHeight: "min(760px, 90vh)",
-        },
-      }}
-      fullWidth
-    >
-      {/* MUI names the dialog by this title; the Close button sits outside
-          it so the name stays the title alone. */}
-      <DialogTitle
-        sx={{
-          pr: 7,
-          display: "flex",
-          alignItems: "center",
-          gap: 1.25,
-          pb: 1.5,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-        }}
+    <>
+      <ClosableDialog
+        open={open}
+        onClose={handleClose}
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
+        fullWidth
       >
-        {activeBrandSrc && (
-          <LogoMark
-            name={PROVIDER_PRESETS[name]?.label || name}
-            src={activeBrandSrc}
-            size={28}
-            framed
-            surface={
-              !activeBrand?.darkSrc ? theme.palette.common.white : undefined
-            }
-            initials={activeBrand?.initials}
-          />
-        )}
-        {isEditMode
-          ? editTarget
-            ? "Edit provider"
-            : "Edit existing provider"
-          : "Add provider"}
-      </DialogTitle>
-      <DialogContent ref={contentRef} sx={{ pt: 2 }}>
-        <Stack spacing={2.25} mt={0.5}>
-          {errorList.length > 0 && !summaryDismissed && (
-            <Alert severity="error" onClose={() => setSummaryDismissed(true)}>
-              <AlertTitle>
-                {errorList.length === 1
-                  ? "Fix this before saving"
-                  : `Fix ${errorList.length} issues before saving`}
-              </AlertTitle>
-              <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-                {errorList.map(({ key, label, message }) => (
-                  <li key={key}>
-                    <Typography variant="body2" component="span">
-                      <strong>{label}:</strong> {message}
-                    </Typography>
-                  </li>
-                ))}
-              </Box>
-            </Alert>
-          )}
-
-          {!editTarget && unknownInitialPreset && !name && (
-            <Alert severity="warning" data-testid="unknown-preset-alert">
-              The &ldquo;{initialPreset}&rdquo; provider preset is not available
-              on this deployment. Choose a supported provider below or select
-              Custom / Self-hosted.
-            </Alert>
-          )}
-
-          {!editTarget && (isEditMode || missingConnectedConfig) && (
-            <Alert severity="info">
-              {isEditMode
-                ? "Already connected. You are editing the saved connection. Nothing changes until you save; leave credentials blank to keep them."
-                : "Already connected. Close this dialog and edit the existing provider from the list, or choose another provider."}
-            </Alert>
-          )}
-
-          {/* Direct edits lock the name; Add keeps the picker to choose another provider. */}
-          {editTarget ? (
-            <TextField
-              label="Provider name"
-              fullWidth
-              required
-              value={PROVIDER_PRESETS[name]?.label || name}
-              disabled
-              error={!!errors.name}
-              helperText={errors.name || "Provider name cannot be changed"}
-            />
-          ) : (
-            <TextField
-              label="Provider"
-              select
-              fullWidth
-              required
-              value={name}
-              onChange={(e) => handleProviderChange(e.target.value)}
-              error={!!errors.name}
-              helperText={errors.name || <PresetNote preset={preset} />}
-              SelectProps={{
-                MenuProps: { PaperProps: { sx: { maxHeight: 420 } } },
-              }}
-            >
-              {PROVIDER_GROUPS.flatMap((group) => [
-                <ListSubheader key={`group-${group.label}`}>
-                  {group.label}
-                </ListSubheader>,
-                ...group.ids.map((id) => (
-                  <MenuItem key={id} value={id}>
-                    {PROVIDER_PRESETS[id].label}
-                    {id !== "custom" && connectedNames.includes(id) && (
-                      <Typography
-                        component="span"
-                        variant="caption"
-                        color="text.secondary"
-                        sx={{ ml: 1 }}
-                      >
-                        Already connected
-                      </Typography>
-                    )}
-                  </MenuItem>
-                )),
-              ])}
-            </TextField>
-          )}
-
-          {!isEditMode && name === "custom" && (
-            <TextField
-              label="Name"
-              fullWidth
-              required
-              value={customName}
-              onChange={(e) => {
-                setCustomName(e.target.value);
-                setErrors((prev) => ({ ...prev, customName: undefined }));
-              }}
-              error={!!errors.customName}
-              helperText={
-                errors.customName ||
-                "Model IDs and key permissions use this name. It cannot be changed later."
+        {/* MUI names the dialog by this title; the Close button sits outside
+          it so the name stays the title alone. */}
+        <DialogTitle
+          sx={{
+            pr: 7,
+            display: "flex",
+            alignItems: "center",
+            gap: 1.25,
+            pb: 1.5,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          {activeBrandSrc && (
+            <LogoMark
+              name={PROVIDER_PRESETS[name]?.label || name}
+              src={activeBrandSrc}
+              size={28}
+              framed
+              surface={
+                !activeBrand?.darkSrc ? theme.palette.common.white : undefined
               }
+              initials={activeBrand?.initials}
             />
           )}
+          {isEditMode
+            ? editTarget
+              ? "Edit provider"
+              : "Edit existing provider"
+            : "Add provider"}
+        </DialogTitle>
+        <DialogContent ref={contentRef} sx={{ pt: 2 }}>
+          <Stack spacing={2.25} mt={0.5}>
+            {errorList.length > 0 && !summaryDismissed && (
+              <Alert severity="error" onClose={() => setSummaryDismissed(true)}>
+                <AlertTitle>
+                  {errorList.length === 1
+                    ? "Fix this before saving"
+                    : `Fix ${errorList.length} issues before saving`}
+                </AlertTitle>
+                <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                  {errorList.map(({ key, label, message }) => (
+                    <li key={key}>
+                      <Typography typography="s1" component="span">
+                        <strong>{label}:</strong> {message}
+                      </Typography>
+                    </li>
+                  ))}
+                </Box>
+              </Alert>
+            )}
 
-          {isVertexAuth ? (
-            <>
+            {!editTarget && unknownInitialPreset && !name && (
+              <Alert severity="warning" data-testid="unknown-preset-alert">
+                The &ldquo;{initialPreset}&rdquo; provider preset is not
+                available on this deployment. Choose a supported provider below
+                or select Custom / Self-hosted.
+              </Alert>
+            )}
+
+            {!editTarget && disabledExistingProvider && (
+              <Alert severity="warning" data-testid="disabled-provider-collision-alert">
+                A turned-off provider named &ldquo;{name}&rdquo; already exists
+                with saved settings. Choose another provider or edit the
+                existing entry from the list instead of overwriting its key.
+              </Alert>
+            )}
+
+            {!editTarget && (isEditMode || missingConnectedConfig) && (
+              <Alert severity="info">
+                {isEditMode
+                  ? "Already connected. You are editing the saved connection. Nothing changes until you save; leave credentials blank to keep them."
+                  : "Already connected. Close this dialog and edit the existing provider from the list, or choose another provider."}
+              </Alert>
+            )}
+
+            {/* Direct edits lock the name; Add keeps the picker to choose another provider. */}
+            {editTarget ? (
               <TextField
-                label="Google Cloud project ID"
+                label="Provider name"
                 fullWidth
                 required
-                value={gcpProject}
-                onChange={(e) => {
-                  setGcpProject(e.target.value);
-                  setErrors((prev) => ({ ...prev, gcpProject: undefined }));
-                }}
-                error={!!errors.gcpProject}
-                helperText={errors.gcpProject}
+                value={PROVIDER_PRESETS[name]?.label || name}
+                disabled
+                error={!!errors.name}
+                helperText={errors.name || "Provider name cannot be changed"}
               />
+            ) : (
               <TextField
-                label="Vertex AI location"
-                fullWidth
-                required
-                value={gcpLocation}
-                onChange={(e) => {
-                  setGcpLocation(e.target.value);
-                  setErrors((prev) => ({ ...prev, gcpLocation: undefined }));
-                }}
-                error={!!errors.gcpLocation}
-                helperText={errors.gcpLocation || "For example, us-central1"}
-              />
-              <TextField
-                label="Service-account JSON"
-                fullWidth
-                required={!isEditMode || movesStoredKey}
-                type="password"
-                autoComplete="off"
-                value={serviceAccountJSON}
-                onChange={(e) => {
-                  setServiceAccountJSON(e.target.value);
-                  setErrors((prev) => ({
-                    ...prev,
-                    serviceAccountJSON: undefined,
-                  }));
-                }}
-                placeholder={
-                  isEditMode && !movesStoredKey
-                    ? "Leave blank to keep current key"
-                    : "Paste the entire JSON key"
-                }
-                error={!!errors.serviceAccountJSON}
-                helperText={
-                  errors.serviceAccountJSON ||
-                  "Encrypted at rest. Never returned to the browser after saving."
-                }
-              />
-            </>
-          ) : isAwsAuth ? (
-            <>
-              <TextField
-                label="AWS Region"
+                label="Provider"
                 select
                 fullWidth
                 required
-                value={awsRegion}
-                onChange={(e) => handleAwsRegionChange(e.target.value)}
-                error={!awsRegion || !!errors.awsRegion}
-                helperText={
-                  errors.awsRegion ||
-                  (!awsRegion
-                    ? "Saved region could not be determined. Choose a region before saving; this will update the Bedrock endpoint."
-                    : "Changing the region also changes the Bedrock endpoint.")
-                }
+                value={name}
+                onChange={(e) => handleProviderChange(e.target.value)}
+                error={!!errors.name}
+                helperText={errors.name || <PresetNote preset={preset} />}
+                SelectProps={{
+                  MenuProps: { PaperProps: { sx: { maxHeight: 420, pt: 0 } } },
+                }}
               >
-                {!awsRegion && (
-                  <MenuItem value="" disabled>
-                    Choose a region
-                  </MenuItem>
-                )}
-                {awsRegion &&
-                  !AWS_REGIONS.some((r) => r.value === awsRegion) && (
-                    <MenuItem value={awsRegion}>{awsRegion}</MenuItem>
-                  )}
-                {AWS_REGIONS.map((r) => (
-                  <MenuItem key={r.value} value={r.value}>
-                    {r.label} ({r.value})
-                  </MenuItem>
-                ))}
+                {PROVIDER_GROUPS.flatMap((group) => [
+                  <ListSubheader
+                    key={`group-${group.label}`}
+                    sx={{
+                      typography: "s1",
+                      fontWeight: "fontWeightSemiBold",
+                      lineHeight: "28px",
+                      color: "text.primary",
+                      bgcolor: "background.muted",
+                      mx: "-4px",
+                      px: "12px",
+                    }}
+                  >
+                    {group.label}
+                  </ListSubheader>,
+                  ...group.ids.map((id) => (
+                    <MenuItem key={id} value={id}>
+                      {PROVIDER_PRESETS[id].label}
+                      {id !== "custom" && connectedNamesLower.has(id.toLowerCase()) && (
+                        <Typography
+                          component="span"
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ ml: 1 }}
+                        >
+                          Already connected
+                        </Typography>
+                      )}
+                    </MenuItem>
+                  )),
+                ])}
               </TextField>
+            )}
 
+            {!isEditMode && name === "custom" && (
               <TextField
-                label="AWS Access Key ID"
+                label="Name"
                 fullWidth
-                required={!isEditMode || movesStoredKey}
-                autoComplete="off"
-                className={AUTH_REPLAY_MASK_CLASS}
-                value={awsAccessKeyId}
+                required
+                value={customName}
                 onChange={(e) => {
-                  setAwsAccessKeyId(e.target.value);
-                  setErrors((prev) => ({ ...prev, awsAccessKeyId: undefined }));
+                  setCustomName(e.target.value);
+                  setErrors((prev) => ({ ...prev, customName: undefined }));
                 }}
-                placeholder={
-                  isEditMode && !movesStoredKey
-                    ? "Leave blank to keep current"
-                    : "AKIA..."
-                }
-                error={!!errors.awsAccessKeyId}
-                helperText={errors.awsAccessKeyId}
-              />
-
-              <TextField
-                label="AWS Secret Access Key"
-                fullWidth
-                required={!isEditMode || movesStoredKey}
-                type="password"
-                autoComplete="off"
-                value={awsSecretAccessKey}
-                onChange={(e) => {
-                  setAwsSecretAccessKey(e.target.value);
-                  setErrors((prev) => ({
-                    ...prev,
-                    awsSecretAccessKey: undefined,
-                  }));
-                }}
-                placeholder={
-                  isEditMode && !movesStoredKey
-                    ? "Leave blank to keep current"
-                    : "Enter secret key"
-                }
-                error={!!errors.awsSecretAccessKey}
-                helperText={errors.awsSecretAccessKey}
-              />
-
-              <TextField
-                label="AWS Session Token (optional)"
-                fullWidth
-                type="password"
-                autoComplete="off"
-                value={awsSessionToken}
-                onChange={(e) => setAwsSessionToken(e.target.value)}
-                placeholder="For temporary credentials only"
+                error={!!errors.customName}
                 helperText={
-                  isEditMode
-                    ? "Leave all credential fields blank to keep the saved credentials. Replacing both AWS keys with a blank session token removes the stored token. For temporary credentials (STS), enter the new token too."
-                    : "Only needed for temporary AWS credentials (STS)"
+                  errors.customName ||
+                  "Model IDs and key permissions use this name. It cannot be changed later."
                 }
               />
-            </>
-          ) : (
-            <>
-              {!optionalBaseUrl && baseUrlField}
+            )}
 
-              <TextField
-                label="API key"
-                fullWidth
-                required={(!isEditMode || movesStoredKey) && !keyIsOptional}
-                type="password"
-                value={apiKey}
-                onChange={(e) => {
-                  setApiKey(e.target.value);
-                  setErrors((prev) => ({ ...prev, apiKey: undefined }));
-                  // The refetch is debounced; drop the stale verdict now.
-                  setKeyFetchError("");
-                }}
-                placeholder={
-                  isEditMode && !movesStoredKey
-                    ? "Leave blank to keep current key"
-                    : preset.keyPlaceholder
-                }
-                onBlur={() => setApiKeyTouched(true)}
-                error={
-                  !!errors.apiKey || !!apiKeyBlurError || typedKeyUnverified
-                }
-                helperText={
-                  errors.apiKey ||
-                  apiKeyBlurError ||
-                  keyFetchError ||
-                  (movesStoredKey && !apiKey.trim()
-                    ? keyIsOptional
-                      ? KEYLESS_MOVE_DROPS_KEY
-                      : REENTER_KEY_FOR_DESTINATION
-                    : undefined) ||
-                  (keyIsOptional
-                    ? "Optional for a self-hosted System One endpoint that does not require authentication. Known vendors still require an API key."
-                    : undefined)
-                }
-              />
-            </>
-          )}
-
-          <Box>
-            <Stack
-              direction="row"
-              justifyContent="space-between"
-              alignItems="center"
-              mb={0.5}
-            >
-              <Typography variant="subtitle2" color="text.secondary">
-                Models
-                <Typography
-                  component="span"
-                  variant="caption"
-                  role="status"
-                  sx={{ ml: 1 }}
+            {isVertexAuth ? (
+              <>
+                <TextField
+                  label="Google Cloud project ID"
+                  fullWidth
+                  required
+                  value={gcpProject}
+                  onChange={(e) => {
+                    setGcpProject(e.target.value);
+                    setErrors((prev) => ({ ...prev, gcpProject: undefined }));
+                  }}
+                  error={!!errors.gcpProject}
+                  helperText={errors.gcpProject}
+                />
+                <TextField
+                  label="Vertex AI location"
+                  fullWidth
+                  required
+                  value={gcpLocation}
+                  onChange={(e) => {
+                    setGcpLocation(e.target.value);
+                    setErrors((prev) => ({ ...prev, gcpLocation: undefined }));
+                  }}
+                  error={!!errors.gcpLocation}
+                  helperText={errors.gcpLocation || "For example, us-central1"}
+                />
+                <TextField
+                  label="Service-account JSON"
+                  fullWidth
+                  required={!isEditMode || movesStoredKey}
+                  type="password"
+                  autoComplete="off"
+                  value={serviceAccountJSON}
+                  onChange={(e) => {
+                    setServiceAccountJSON(e.target.value);
+                    setErrors((prev) => ({
+                      ...prev,
+                      serviceAccountJSON: undefined,
+                    }));
+                  }}
+                  placeholder={
+                    isEditMode && !movesStoredKey
+                      ? "Leave blank to keep current key"
+                      : "Paste the entire JSON key"
+                  }
+                  error={!!errors.serviceAccountJSON}
+                  helperText={
+                    errors.serviceAccountJSON ||
+                    "Encrypted at rest. Never returned to the browser after saving."
+                  }
+                />
+              </>
+            ) : isAwsAuth ? (
+              <>
+                <TextField
+                  label="AWS region"
+                  select
+                  fullWidth
+                  required
+                  value={awsRegion}
+                  onChange={(e) => handleAwsRegionChange(e.target.value)}
+                  error={!awsRegion || !!errors.awsRegion}
+                  helperText={
+                    errors.awsRegion ||
+                    (!awsRegion
+                      ? "Saved region could not be determined. Choose a region before saving; this will update the Bedrock endpoint."
+                      : "Changing the region also changes the Bedrock endpoint.")
+                  }
                 >
-                  {models.length} selected
-                </Typography>
-                {modelsLoading && <CircularProgress size={14} sx={{ ml: 1 }} />}
-                {hasFetched && modelOptions.length > 0 && (
+                  {!awsRegion && (
+                    <MenuItem value="" disabled>
+                      Choose a region
+                    </MenuItem>
+                  )}
+                  {awsRegion &&
+                    !AWS_REGIONS.some((r) => r.value === awsRegion) && (
+                      <MenuItem value={awsRegion}>{awsRegion}</MenuItem>
+                    )}
+                  {AWS_REGIONS.map((r) => (
+                    <MenuItem key={r.value} value={r.value}>
+                      {r.label} ({r.value})
+                    </MenuItem>
+                  ))}
+                </TextField>
+
+                <TextField
+                  label="Access key ID"
+                  fullWidth
+                  required={!isEditMode || movesStoredKey}
+                  autoComplete="off"
+                  className={AUTH_REPLAY_MASK_CLASS}
+                  value={awsAccessKeyId}
+                  onChange={(e) => {
+                    setAwsAccessKeyId(e.target.value);
+                    setErrors((prev) => ({
+                      ...prev,
+                      awsAccessKeyId: undefined,
+                    }));
+                  }}
+                  placeholder={
+                    isEditMode && !movesStoredKey
+                      ? "Leave blank to keep current"
+                      : "AKIA..."
+                  }
+                  error={!!errors.awsAccessKeyId}
+                  helperText={errors.awsAccessKeyId}
+                />
+
+                <TextField
+                  label="Secret access key"
+                  fullWidth
+                  required={!isEditMode || movesStoredKey}
+                  type="password"
+                  autoComplete="off"
+                  value={awsSecretAccessKey}
+                  onChange={(e) => {
+                    setAwsSecretAccessKey(e.target.value);
+                    setErrors((prev) => ({
+                      ...prev,
+                      awsSecretAccessKey: undefined,
+                    }));
+                  }}
+                  placeholder={
+                    isEditMode && !movesStoredKey
+                      ? "Leave blank to keep current"
+                      : "Enter secret key"
+                  }
+                  error={!!errors.awsSecretAccessKey}
+                  helperText={errors.awsSecretAccessKey}
+                />
+
+                <TextField
+                  label="Session token (optional)"
+                  fullWidth
+                  type="password"
+                  autoComplete="off"
+                  value={awsSessionToken}
+                  onChange={(e) => setAwsSessionToken(e.target.value)}
+                  placeholder="For temporary credentials only"
+                  helperText={
+                    isEditMode
+                      ? "Leave all credential fields blank to keep the saved credentials. Replacing both AWS keys with a blank session token removes the stored token. For temporary credentials (STS), enter the new token too."
+                      : "Only needed for temporary AWS credentials (STS)"
+                  }
+                />
+              </>
+            ) : (
+              <>
+                {!optionalBaseUrl && baseUrlField}
+
+                {hasSavedApiKey &&
+                !isUpdatingKey &&
+                !isKeyDeleted &&
+                !movesStoredKey ? (
+                  <Stack spacing={1}>
+                    <TextField
+                      label="API key"
+                      fullWidth
+                      type="text"
+                      value={savedKeyMask ?? "••••••••"}
+                      className={AUTH_REPLAY_MASK_CLASS}
+                      InputProps={{
+                        readOnly: true,
+                      }}
+                      inputProps={{
+                        "aria-readonly": "true",
+                        onCopy: (e) => e.preventDefault(),
+                        onCut: (e) => e.preventDefault(),
+                        style: {
+                          userSelect: "none",
+                        },
+                      }}
+                      error={!!keyFetchError}
+                      helperText={
+                        keyFetchError ||
+                        "Saved API key cannot be edited, revealed, or copied."
+                      }
+                    />
+                    <Stack direction="row" spacing={1}>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() => {
+                          setIsUpdatingKey(true);
+                          setIsKeyDeleted(false);
+                          setApiKey("");
+                          setErrors((prev) => ({ ...prev, apiKey: undefined }));
+                          setKeyFetchError("");
+                        }}
+                        data-testid="update-provider-key-btn"
+                      >
+                        Update key
+                      </Button>
+                      {keyIsOptional && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="error"
+                          onClick={() => setDeleteKeyConfirmOpen(true)}
+                          data-testid="delete-provider-key-btn"
+                        >
+                          Delete key
+                        </Button>
+                      )}
+                    </Stack>
+                  </Stack>
+                ) : (
+                  <TextField
+                    label="API key"
+                    fullWidth
+                    required={(!isEditMode || movesStoredKey) && !keyIsOptional}
+                    type="password"
+                    value={apiKey}
+                    onChange={(e) => {
+                      setApiKey(e.target.value);
+                      if (isKeyDeleted && e.target.value.trim()) {
+                        setIsKeyDeleted(false);
+                      }
+                      setErrors((prev) => ({ ...prev, apiKey: undefined }));
+                      // The refetch is debounced; drop the stale verdict now.
+                      setKeyFetchError("");
+                    }}
+                    placeholder={
+                      isEditMode && !movesStoredKey
+                        ? "Leave blank to keep current key"
+                        : preset.keyPlaceholder
+                    }
+                    onBlur={() => setApiKeyTouched(true)}
+                    error={
+                      !!errors.apiKey || !!apiKeyBlurError || typedKeyUnverified
+                    }
+                    helperText={
+                      errors.apiKey ||
+                      apiKeyBlurError ||
+                      keyFetchError ||
+                      (isKeyDeleted && !apiKey.trim()
+                        ? "Saved API key will be removed when you save changes."
+                        : undefined) ||
+                      (movesStoredKey && !apiKey.trim()
+                        ? keyIsOptional
+                          ? KEYLESS_MOVE_DROPS_KEY
+                          : REENTER_KEY_FOR_DESTINATION
+                        : undefined) ||
+                      (keyIsOptional
+                        ? "Optional for a self-hosted System One endpoint that does not require authentication. Known vendors still require an API key."
+                        : undefined)
+                    }
+                  />
+                )}
+              </>
+            )}
+
+            <Box>
+              <Stack
+                direction="row"
+                justifyContent="space-between"
+                alignItems="center"
+                mb={0.5}
+              >
+                <Typography typography="s1" color="text.secondary">
+                  Models
                   <Typography
                     component="span"
-                    variant="caption"
-                    color="text.disabled"
+                    typography="s3"
+                    role="status"
                     sx={{ ml: 1 }}
                   >
-                    ({modelOptions.length} available)
+                    {models.length} selected
                   </Typography>
-                )}
-              </Typography>
-              <Stack direction="row" spacing={1} alignItems="center">
-                {PROVIDER_MODEL_DISCOVERY_ENABLED &&
-                  !isAwsAuth &&
-                  !isVertexAuth &&
-                  !isSystemOne &&
-                  !requiresDeploymentIds &&
-                  (Boolean(apiKey.trim()) ||
-                    (isEditMode && Boolean(provider?.name))) && (
+                  {modelsLoading && !canRefreshModels && (
+                    <CircularProgress size={14} sx={{ ml: 1 }} />
+                  )}
+                  {hasFetched && modelOptions.length > 0 && (
+                    <Typography
+                      component="span"
+                      typography="s3"
+                      color="text.disabled"
+                      sx={{ ml: 1 }}
+                    >
+                      ({modelOptions.length} available)
+                    </Typography>
+                  )}
+                </Typography>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  {canRefreshModels && (
                     <Button
                       size="small"
+                      variant="outlined"
+                      startIcon={
+                        modelsLoading ? (
+                          <CircularProgress size={14} color="inherit" />
+                        ) : (
+                          <Iconify icon="solar:refresh-linear" width={14} />
+                        )
+                      }
                       disabled={modelsLoading}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() =>
                         doFetchModels({
                           providerName:
@@ -1778,404 +2080,533 @@ const AddProviderDialog = ({
                       Refresh models
                     </Button>
                   )}
-                {modelOptions.length > 0 && (
-                  <Button onClick={handleSelectAll}>
-                    {allSelected ? "Deselect all" : "Select all"}
-                  </Button>
+                  {modelOptions.length > 0 && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleSelectAll}
+                      disabled={modelsLoading || selectScope.length === 0}
+                    >
+                      {selectButtonLabel}
+                    </Button>
+                  )}
+                </Stack>
+              </Stack>
+
+              {!PROVIDER_MODEL_DISCOVERY_ENABLED && (
+                <Alert severity="info" sx={{ mb: 1 }}>
+                  Provider model discovery is disabled, so add model IDs
+                  yourself. Adding an ID does not verify access.
+                </Alert>
+              )}
+              {savedModelsFailed && (
+                <Alert
+                  severity="warning"
+                  sx={{ mb: 1 }}
+                  action={
+                    <Button
+                      variant="outlined"
+                      color="inherit"
+                      onClick={() => loadSavedModels(provider.name)}
+                    >
+                      Try again
+                    </Button>
+                  }
+                >
+                  Saved models could not be loaded, so saving is blocked to
+                  avoid replacing routes with a partial list. Trying again
+                  doesn&apos;t call the provider.
+                </Alert>
+              )}
+              <Stack
+                direction={{ xs: "column", sm: "row" }}
+                spacing={1}
+                alignItems="flex-start"
+                // Flex gap, not child margins, so the button keeps atFieldSx's
+                // margin.
+                useFlexGap
+              >
+                <Autocomplete
+                  ref={modelFieldRef}
+                  multiple
+                  freeSolo
+                  fullWidth
+                  autoSelect={
+                    PROVIDER_MODEL_DISCOVERY_ENABLED &&
+                    autocompleteOptions.length === 0
+                  }
+                  inputValue={modelInput}
+                  onInputChange={(_, value, reason) => {
+                    if (reason !== "reset") {
+                      setPickedDuringInput(false);
+                      setModelInput(value);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (
+                      PROVIDER_MODEL_DISCOVERY_ENABLED &&
+                      pendingUnlistedModels.length > 0
+                    ) {
+                      addManualModels(modelInput);
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    const removesHiddenChip =
+                      event.key === "Backspace" &&
+                      !modelInput &&
+                      !showAllModelChips &&
+                      models.length > VISIBLE_MODEL_CHIPS;
+                    if (removesHiddenChip) {
+                      event.defaultMuiPrevented = true;
+                      setShowAllModelChips(true);
+                    }
+                  }}
+                  onOpen={() => setModelListOpen(true)}
+                  onClose={() => setModelListOpen(false)}
+                  ListboxProps={{
+                    style: modelListMaxHeight
+                      ? { maxHeight: `min(40vh, ${modelListMaxHeight}px)` }
+                      : undefined,
+                  }}
+                  disableCloseOnSelect
+                  size="small"
+                  sx={{
+                    "&:hover .MuiAutocomplete-input, &.Mui-focused .MuiAutocomplete-input":
+                      { minWidth: 30 },
+                    ...(showAllModelChips && {
+                      "& .MuiAutocomplete-inputRoot": {
+                        maxHeight: 160,
+                        overflowY: "auto",
+                      },
+                    }),
+                  }}
+                  options={autocompleteOptions}
+                  value={models}
+                  onChange={(_, val, reason) => {
+                    if (reason === "selectOption") {
+                      setPickedDuringInput(true);
+                    }
+                    setModels(Array.from(new Set(normalizeModels(val))));
+                    if (reason === "createOption" || reason === "blur") {
+                      setPickedDuringInput(false);
+                      setModelInput("");
+                    }
+                  }}
+                  renderOption={(props, option, { selected }) => (
+                    <li {...props} key={option}>
+                      <Checkbox
+                        size="small"
+                        checked={selected}
+                        sx={{ mr: 1 }}
+                      />
+                      <span>{option}</span>
+                      {responsesOnly.has(option) && (
+                        <EndpointTag label={RESPONSES_ONLY_TAG} />
+                      )}
+                      {decisionsOnly.has(option) && (
+                        <EndpointTag label={DECISIONS_ONLY_TAG} />
+                      )}
+                    </li>
+                  )}
+                  renderTags={(value, getTagProps) => {
+                    const hiddenCount = showAllModelChips
+                      ? 0
+                      : Math.max(value.length - VISIBLE_MODEL_CHIPS, 0);
+                    const shown = value.slice(0, value.length - hiddenCount);
+                    return [
+                      ...shown.map((option, index) => (
+                        <Chip
+                          variant="outlined"
+                          label={
+                            <>
+                              <span>{option}</span>
+                              {responsesOnly.has(option) && (
+                                <EndpointTag label={RESPONSES_ONLY_TAG} />
+                              )}
+                              {decisionsOnly.has(option) && (
+                                <EndpointTag label={DECISIONS_ONLY_TAG} />
+                              )}
+                            </>
+                          }
+                          size="small"
+                          {...getTagProps({ index })}
+                          key={option}
+                        />
+                      )),
+                      hiddenCount > 0 && (
+                        <Chip
+                          key="show-all-models"
+                          size="small"
+                          variant="outlined"
+                          label={`+${hiddenCount} more`}
+                          onClick={() => setShowAllModelChips(true)}
+                        />
+                      ),
+                      showAllModelChips &&
+                        value.length > VISIBLE_MODEL_CHIPS && (
+                          <Chip
+                            key="show-fewer-models"
+                            size="small"
+                            variant="outlined"
+                            label="Show less"
+                            onClick={() => setShowAllModelChips(false)}
+                          />
+                        ),
+                    ];
+                  }}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label="Model ID"
+                      helperText={
+                        PROVIDER_MODEL_DISCOVERY_ENABLED &&
+                        requiresDeploymentIds
+                          ? "Enter the deployment names from your Azure resource, not catalogue model IDs."
+                          : undefined
+                      }
+                      placeholder={
+                        modelsLoading
+                          ? PROVIDER_MODEL_DISCOVERY_ENABLED
+                            ? "Fetching models..."
+                            : "Loading saved models..."
+                          : PROVIDER_MODEL_DISCOVERY_ENABLED &&
+                              requiresDeploymentIds
+                            ? "Type or paste Azure deployment names"
+                            : modelOptions.length > 0
+                              ? "Select models..."
+                              : knownModelIds.length > 0
+                                ? "Select or type model IDs"
+                                : !PROVIDER_MODEL_DISCOVERY_ENABLED ||
+                                    isAwsAuth ||
+                                    isVertexAuth ||
+                                    isSystemOne
+                                  ? "Type or paste comma-separated model IDs"
+                                  : "Enter API key to load models, or type manually"
+                      }
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData.getData("text");
+                        if (!/[,\n]/.test(pasted)) return;
+                        e.preventDefault();
+                        addManualModels(pasted);
+                      }}
+                    />
+                  )}
+                />
+                {!PROVIDER_MODEL_DISCOVERY_ENABLED && (
+                  <Box
+                    sx={{ ...atFieldSx, mt: { xs: 0, sm: FIELD_LABEL_OFFSET } }}
+                  >
+                    <Button
+                      variant="outlined"
+                      sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                      disabled={!modelInput.trim()}
+                      onClick={() => addManualModels(modelInput)}
+                    >
+                      Add model
+                    </Button>
+                  </Box>
                 )}
               </Stack>
-            </Stack>
-
-            {!PROVIDER_MODEL_DISCOVERY_ENABLED && (
-              <Alert severity="info" sx={{ mb: 1 }}>
-                Provider model discovery is disabled. Add the model IDs you want
-                to use. Adding an ID does not verify access. Saving and rotating
-                credentials remain available.
-              </Alert>
-            )}
-            {savedModelsFailed && (
-              <Alert
-                severity="warning"
-                sx={{ mb: 1 }}
-                action={
-                  <Button
-                    variant="outlined"
-                    color="inherit"
-                    onClick={() => loadSavedModels(provider.name)}
-                  >
-                    Try again
-                  </Button>
-                }
-              >
-                Saved models could not be loaded. Saving is blocked to avoid
-                replacing existing routes with an incomplete list. Trying again
-                reads saved IDs only; it does not call the provider.
-              </Alert>
-            )}
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              spacing={1}
-              alignItems="flex-start"
-            >
-              <Autocomplete
-                multiple
-                freeSolo
-                fullWidth
-                autoSelect={PROVIDER_MODEL_DISCOVERY_ENABLED}
-                inputValue={modelInput}
-                onInputChange={(_, value) => setModelInput(value)}
-                disableCloseOnSelect
-                size="small"
-                sx={{
-                  "&:hover .MuiAutocomplete-input, &.Mui-focused .MuiAutocomplete-input":
-                    { minWidth: 30 },
-                }}
-                options={autocompleteOptions}
-                value={models}
-                onChange={(_, val) => {
-                  setModels(Array.from(new Set(normalizeModels(val))));
-                }}
-                renderOption={(props, option, { selected }) => (
-                  <li {...props} key={option}>
-                    <Checkbox size="small" checked={selected} sx={{ mr: 1 }} />
-                    <span>{option}</span>
-                    {responsesOnly.has(option) && (
-                      <EndpointTag label={RESPONSES_ONLY_TAG} />
-                    )}
-                    {decisionsOnly.has(option) && (
-                      <EndpointTag label={DECISIONS_ONLY_TAG} />
-                    )}
-                  </li>
-                )}
-                renderTags={(value, getTagProps) =>
-                  value.map((option, index) => (
-                    <Chip
-                      variant="outlined"
-                      label={
-                        <>
-                          <span>{option}</span>
-                          {responsesOnly.has(option) && (
-                            <EndpointTag label={RESPONSES_ONLY_TAG} />
-                          )}
-                          {decisionsOnly.has(option) && (
-                            <EndpointTag label={DECISIONS_ONLY_TAG} />
-                          )}
-                        </>
-                      }
-                      size="small"
-                      {...getTagProps({ index })}
-                      key={option}
-                    />
-                  ))
-                }
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Model ID"
-                    helperText={
-                      PROVIDER_MODEL_DISCOVERY_ENABLED && requiresDeploymentIds
-                        ? "Enter the deployment names from your Azure resource, not catalogue model IDs."
-                        : undefined
-                    }
-                    placeholder={
-                      modelsLoading
-                        ? PROVIDER_MODEL_DISCOVERY_ENABLED
-                          ? "Fetching models..."
-                          : "Loading saved models..."
-                        : PROVIDER_MODEL_DISCOVERY_ENABLED &&
-                            requiresDeploymentIds
-                          ? "Type or paste Azure deployment names"
-                          : modelOptions.length > 0
-                            ? "Select models..."
-                            : knownModelIds.length > 0
-                              ? "Select or type model IDs"
-                              : !PROVIDER_MODEL_DISCOVERY_ENABLED ||
-                                  isAwsAuth ||
-                                  isVertexAuth ||
-                                  isSystemOne
-                                ? "Type or paste comma-separated model IDs"
-                                : "Enter API key to load models, or type manually"
-                    }
-                    onPaste={(e) => {
-                      const pasted = e.clipboardData.getData("text");
-                      if (!/[,\n]/.test(pasted)) return;
-                      e.preventDefault();
-                      addManualModels(pasted);
-                    }}
-                  />
-                )}
-              />
               {!PROVIDER_MODEL_DISCOVERY_ENABLED && (
-                <Button
-                  variant={modelInput.trim() ? "contained" : "outlined"}
-                  sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-                  disabled={!modelInput.trim()}
-                  onClick={() => addManualModels(modelInput)}
-                >
-                  Add model
-                </Button>
-              )}
-            </Stack>
-            {!PROVIDER_MODEL_DISCOVERY_ENABLED && (
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{ mt: 1, display: "block" }}
-              >
-                {preset.modelIdHelp ||
-                  "Use exact model IDs from your provider or endpoint documentation."}
-                {" Paste multiple IDs separated by commas or new lines. "}
-                {preset.docsUrl && (
-                  <Link
-                    href={preset.docsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    underline="hover"
-                  >
-                    Model ID documentation
-                  </Link>
-                )}
-              </Typography>
-            )}
-            {omittedModelCount > 0 && (
-              <Alert severity="warning" sx={{ mt: 1 }}>
-                {omittedModelCount} model IDs were omitted for safety.
-              </Alert>
-            )}
-            {savedWriteOmittedCount > 0 && (
-              <Alert severity="warning" sx={{ mt: 1 }}>
-                Saved with {savedWriteOmittedCount} model IDs omitted for
-                safety. Review the model list before saving again.
-              </Alert>
-            )}
-            {showSavedBaseUrlNote && (
-              <Alert severity="info" sx={{ mt: 1 }}>
-                {SAVED_BASE_URL_MODEL_NOTE}
-              </Alert>
-            )}
-            {fetchError && (
-              <Alert
-                severity="warning"
-                variant="outlined"
-                sx={{ mt: 1, py: 0 }}
-              >
-                {storedListFailed
-                  ? `${asSentence(fetchError)} Save keeps this provider's current models.`
-                  : fetchError}
-              </Alert>
-            )}
-            {!isAwsAuth &&
-              !isVertexAuth &&
-              !requiresDeploymentIds &&
-              (PROVIDER_MODEL_DISCOVERY_ENABLED || isSystemOne) && (
-                // Where the options come from — and, when any are tagged, which
-                // endpoint they are served on. AWS and Vertex are left out:
-                // neither is listed live.
                 <Typography
-                  variant="caption"
+                  typography="s3"
+                  color="text.secondary"
+                  sx={{ mt: 1, display: "block" }}
+                >
+                  {preset.modelIdHelp ||
+                    "Use exact model IDs from your provider or endpoint documentation."}
+                  {" Paste multiple IDs separated by commas or new lines. "}
+                  {preset.docsUrl && (
+                    <Link
+                      color="text.link"
+                      href={preset.docsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      underline="hover"
+                    >
+                      Model ID documentation
+                    </Link>
+                  )}
+                </Typography>
+              )}
+              {omittedModelCount > 0 && (
+                <Alert severity="warning" sx={{ mt: 1 }}>
+                  {omittedModelCount} model IDs were omitted for safety.
+                </Alert>
+              )}
+              {savedWriteOmittedCount > 0 && (
+                <Alert severity="warning" sx={{ mt: 1 }}>
+                  Saved with {savedWriteOmittedCount} model IDs omitted for
+                  safety. Review the model list before saving again.
+                </Alert>
+              )}
+              {showSavedBaseUrlNote && (
+                <Alert severity="info" sx={{ mt: 1 }}>
+                  {SAVED_BASE_URL_MODEL_NOTE}
+                </Alert>
+              )}
+              {fetchError && (
+                <Alert severity="warning" sx={{ mt: 1 }}>
+                  {storedListFailed
+                    ? `${asSentence(fetchError)} Save keeps this provider's current models.`
+                    : fetchError}
+                </Alert>
+              )}
+              {!isAwsAuth &&
+                !isVertexAuth &&
+                !requiresDeploymentIds &&
+                (PROVIDER_MODEL_DISCOVERY_ENABLED || isSystemOne) && (
+                  // Where the options come from — and, when any are tagged, which
+                  // endpoint they are served on. AWS and Vertex are left out:
+                  // neither is listed live.
+                  <Typography
+                    typography="s3"
+                    color="text.secondary"
+                    sx={{ mt: 0.5, display: "block" }}
+                  >
+                    {isSystemOne
+                      ? SYSTEM_ONE_MODELS_HELP
+                      : MODEL_LIST_SOURCE_HELP}
+                    {responsesOnly.size > 0 ? ` ${RESPONSES_ONLY_HELP}` : ""}
+                    {pickerOptions.some((m) => decisionsOnly.has(m))
+                      ? ` ${DECISIONS_ONLY_HELP}`
+                      : ""}
+                  </Typography>
+                )}
+              {models.length === 0 && !keepsHeldBackModels && (
+                // Save is held until a model is picked, so say so here.
+                <Typography
+                  typography="s3"
                   color="text.secondary"
                   sx={{ mt: 0.5, display: "block" }}
                 >
-                  {isSystemOne
-                    ? SYSTEM_ONE_MODELS_HELP
-                    : MODEL_LIST_SOURCE_HELP}
-                  {responsesOnly.size > 0 ? ` ${RESPONSES_ONLY_HELP}` : ""}
-                  {pickerOptions.some((m) => decisionsOnly.has(m))
-                    ? ` ${DECISIONS_ONLY_HELP}`
-                    : ""}
+                  Select at least one model to enable{" "}
+                  {isEditMode ? "Save changes" : "Add provider"}
+                  {modelOptions.length === 0
+                    ? PROVIDER_MODEL_DISCOVERY_ENABLED
+                      ? " — type a model ID and press Enter to add one manually."
+                      : " — enter a model ID, then click Add model or press Enter."
+                    : "."}
                 </Typography>
               )}
-            {models.length === 0 && !keepsHeldBackModels && (
-              // Save is held until a model is picked, so say so here.
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{ mt: 0.5, display: "block" }}
-              >
-                Select at least one model to enable{" "}
-                {isEditMode ? "Save changes" : "Add provider"}
-                {modelOptions.length === 0
-                  ? PROVIDER_MODEL_DISCOVERY_ENABLED
-                    ? " — type a model ID and press Enter to add one manually."
-                    : " — enter a model ID, then click Add model or press Enter."
-                  : "."}
-              </Typography>
-            )}
-          </Box>
+            </Box>
 
-          <Box
-            sx={{ border: 1, borderColor: "divider", borderRadius: 1.5, p: 2 }}
-          >
-            <Button
-              id={`${advancedId}-toggle`}
-              aria-expanded={advancedExpanded}
-              aria-controls={advancedId}
-              aria-describedby={`${advancedId}-summary`}
-              onClick={() => setAdvancedExpanded((expanded) => !expanded)}
-              endIcon={
-                <Box component="span" aria-hidden="true">
-                  {advancedExpanded ? "−" : "+"}
-                </Box>
-              }
+            <Box
               sx={{
-                px: 0,
-                justifyContent: "space-between",
-                width: "100%",
-                textAlign: "left",
+                border: 1,
+                borderColor: "divider",
+                borderRadius: 1.5,
+                p: 2,
               }}
             >
-              Advanced connection settings
-            </Button>
-            <Typography
-              id={`${advancedId}-summary`}
-              variant="body2"
-              color="text.secondary"
-              sx={{ overflowWrap: "anywhere" }}
-            >
-              {connectionSummary}
-            </Typography>
-            {/* Keep controlled fields mounted: disclosure changes presentation,
+              <Button
+                id={`${advancedId}-toggle`}
+                aria-expanded={advancedExpanded}
+                aria-controls={advancedId}
+                aria-describedby={`${advancedId}-summary`}
+                onClick={() => setAdvancedExpanded((expanded) => !expanded)}
+                endIcon={
+                  <Iconify
+                    icon="solar:alt-arrow-down-linear"
+                    width={16}
+                    aria-hidden="true"
+                    sx={{
+                      transform: advancedExpanded ? "rotate(180deg)" : "none",
+                      transition: "transform 150ms ease",
+                    }}
+                  />
+                }
+                color="inherit"
+                sx={{
+                  px: 0,
+                  justifyContent: "space-between",
+                  width: "100%",
+                  textAlign: "left",
+                }}
+              >
+                Advanced connection settings
+              </Button>
+              <Typography
+                id={`${advancedId}-summary`}
+                typography="s2"
+                color="text.secondary"
+                sx={{ overflowWrap: "anywhere" }}
+              >
+                {connectionSummary}
+              </Typography>
+              {/* Keep controlled fields mounted: disclosure changes presentation,
                 never drafts, validation, discovery or the save payload. */}
-            <Box
-              id={advancedId}
-              role="region"
-              aria-labelledby={`${advancedId}-toggle`}
-              hidden={!advancedExpanded}
-            >
-              <Stack spacing={2} sx={{ pt: 2 }}>
-                {optionalBaseUrl && baseUrlField}
-                {(() => {
-                  const currentPreset = PROVIDER_PRESETS[name];
-                  const visibleFormats = currentPreset?.supportedFormats?.length
-                    ? API_FORMATS.filter((f) =>
-                        currentPreset.supportedFormats.includes(f),
-                      )
-                    : API_FORMATS;
-                  const isFiltered = visibleFormats.length < API_FORMATS.length;
-                  const isSingleOption = visibleFormats.length === 1;
-                  return (
+              <Box
+                id={advancedId}
+                role="region"
+                aria-labelledby={`${advancedId}-toggle`}
+                hidden={!advancedExpanded}
+              >
+                <Stack spacing={2} sx={{ pt: 2 }}>
+                  {optionalBaseUrl && baseUrlField}
+                  {(() => {
+                    const currentPreset = PROVIDER_PRESETS[name];
+                    const visibleFormats = currentPreset?.supportedFormats
+                      ?.length
+                      ? API_FORMATS.filter((f) =>
+                          currentPreset.supportedFormats.includes(f),
+                        )
+                      : API_FORMATS;
+                    const isFiltered =
+                      visibleFormats.length < API_FORMATS.length;
+                    const isSingleOption = visibleFormats.length === 1;
+                    return (
+                      <TextField
+                        label="API format"
+                        select
+                        fullWidth
+                        value={apiFormat}
+                        onChange={(e) => handleApiFormatChange(e.target.value)}
+                        disabled={isSingleOption}
+                        helperText={
+                          isFiltered
+                            ? "Restricted to compatible formats for this provider"
+                            : undefined
+                        }
+                      >
+                        {visibleFormats.map((f) => (
+                          <MenuItem key={f} value={f}>
+                            {apiFormatDisplayName(f)}
+                          </MenuItem>
+                        ))}
+                      </TextField>
+                    );
+                  })()}
+                  {apiFormat === "openai" && (
                     <TextField
-                      label="API format"
-                      select
+                      label="API path prefix"
                       fullWidth
-                      value={apiFormat}
-                      onChange={(e) => handleApiFormatChange(e.target.value)}
-                      disabled={isSingleOption}
+                      value={apiPathPrefix}
+                      onChange={(e) => setApiPathPrefix(e.target.value)}
+                      helperText="Leave blank when the provider endpoint is not versioned, such as Perplexity Sonar."
+                    />
+                  )}
+                  <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+                    <TextField
+                      label="Timeout"
+                      inputRef={(input) => {
+                        advancedInputRefs.current.timeout = input;
+                      }}
+                      value={timeoutVal}
+                      onChange={(e) => {
+                        setTimeoutVal(e.target.value);
+                        setErrors((prev) => ({ ...prev, timeout: undefined }));
+                      }}
+                      placeholder="30s"
+                      error={!!errors.timeout}
                       helperText={
-                        isFiltered
-                          ? "Restricted to compatible formats for this provider"
-                          : undefined
+                        errors.timeout || "Seconds; accepts 30 or 30s"
                       }
-                    >
-                      {visibleFormats.map((f) => (
-                        <MenuItem key={f} value={f}>
-                          {apiFormatDisplayName(f)}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                  );
-                })()}
-                {apiFormat === "openai" && (
-                  <TextField
-                    label="API path prefix"
-                    fullWidth
-                    value={apiPathPrefix}
-                    onChange={(e) => setApiPathPrefix(e.target.value)}
-                    helperText="Leave blank when the provider endpoint is not versioned, such as Perplexity Sonar."
-                  />
-                )}
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                  <TextField
-                    label="Timeout"
-                    inputRef={(input) => {
-                      advancedInputRefs.current.timeout = input;
-                    }}
-                    value={timeoutVal}
-                    onChange={(e) => {
-                      setTimeoutVal(e.target.value);
-                      setErrors((prev) => ({ ...prev, timeout: undefined }));
-                    }}
-                    placeholder="30s"
-                    error={!!errors.timeout}
-                    helperText={errors.timeout || "Seconds; accepts 30 or 30s"}
-                    sx={{ flex: 1 }}
-                  />
-                  <TextField
-                    label="Max concurrent"
-                    type="number"
-                    inputRef={(input) => {
-                      advancedInputRefs.current.maxConcurrent = input;
-                    }}
-                    inputProps={{ min: 1 }}
-                    value={maxConcurrent}
-                    onChange={(e) => {
-                      setMaxConcurrent(e.target.value);
-                      setErrors((prev) => ({
-                        ...prev,
-                        maxConcurrent: undefined,
-                      }));
-                    }}
-                    placeholder="10"
-                    error={!!errors.maxConcurrent}
-                    helperText={errors.maxConcurrent}
-                    sx={{ flex: 1 }}
-                  />
+                      sx={{ flex: 1 }}
+                    />
+                    <TextField
+                      label="Max concurrent"
+                      type="number"
+                      inputRef={(input) => {
+                        advancedInputRefs.current.maxConcurrent = input;
+                      }}
+                      inputProps={{ min: 1 }}
+                      value={maxConcurrent}
+                      onChange={(e) => {
+                        setMaxConcurrent(e.target.value);
+                        setErrors((prev) => ({
+                          ...prev,
+                          maxConcurrent: undefined,
+                        }));
+                      }}
+                      placeholder="10"
+                      error={!!errors.maxConcurrent}
+                      helperText={errors.maxConcurrent}
+                      sx={{ flex: 1 }}
+                    />
+                  </Stack>
                 </Stack>
-              </Stack>
+              </Box>
             </Box>
-          </Box>
 
-          {updateProvider.isError && (
-            <Alert severity="error">
-              {updateProvider.error?.message ||
-                (isEditMode
-                  ? "Failed to update provider"
-                  : "Failed to add provider")}
-            </Alert>
-          )}
-        </Stack>
-      </DialogContent>
-      <DialogActions
-        sx={{
-          px: 3,
-          py: 1.75,
-          borderTop: "1px solid",
-          borderColor: "divider",
-        }}
-      >
-        <Button onClick={handleClose} disabled={updateProvider.isPending}>
-          Cancel
-        </Button>
-        {/* Held for the states a click could never get past. Each is explained
+            {updateProvider.isError && (
+              <Alert severity="error">
+                {updateProvider.error?.message ||
+                  (isEditMode
+                    ? "Failed to update provider"
+                    : "Failed to add provider")}
+              </Alert>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions
+          sx={{
+            px: 3,
+            py: 1.75,
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Button
+            variant="text"
+            color="inherit"
+            onClick={handleClose}
+            disabled={updateProvider.isPending}
+          >
+            Cancel
+          </Button>
+          {/* Held for the states a click could never get past. Each is explained
             on its own field, and each has a way out — pick or type a model, or
             enter a key that lists them. */}
-        <Button
-          variant="contained"
-          color="primary"
-          onClick={handleSave}
-          disabled={
-            !name.trim() ||
-            missingConnectedConfig ||
-            (isAwsAuth && !awsRegion) ||
-            updateProvider.isPending ||
-            modelsLoading ||
-            savedModelsFailed ||
-            typedKeyUnverified ||
-            (models.length === 0 && !keepsHeldBackModels)
-          }
-        >
-          {modelsLoading
-            ? "Loading models..."
-            : updateProvider.isPending
-              ? isEditMode
-                ? "Saving..."
-                : "Adding..."
-              : isEditMode
-                ? "Save changes"
-                : "Add provider"}
-        </Button>
-      </DialogActions>
-    </ClosableDialog>
+          <Button
+            variant="contained"
+            color="primary"
+            onClick={handleSave}
+            disabled={
+              !name.trim() ||
+              disabledExistingProvider ||
+              missingConnectedConfig ||
+              (isAwsAuth && !awsRegion) ||
+              updateProvider.isPending ||
+              saveBlockedByModelLookup ||
+              savedModelsFailed ||
+              typedKeyUnverified ||
+              (models.length === 0 &&
+                (!PROVIDER_MODEL_DISCOVERY_ENABLED ||
+                  pendingUnlistedModels.length === 0) &&
+                !keepsHeldBackModels)
+            }
+          >
+            {saveBlockedByModelLookup
+              ? "Loading models..."
+              : updateProvider.isPending
+                ? isEditMode
+                  ? "Saving..."
+                  : "Adding..."
+                : isEditMode
+                  ? "Save changes"
+                  : "Add provider"}
+          </Button>
+        </DialogActions>
+      </ClosableDialog>
+      <ConfirmDialog
+        open={deleteKeyConfirmOpen}
+        onClose={() => setDeleteKeyConfirmOpen(false)}
+        onConfirm={() => {
+          setDeleteKeyConfirmOpen(false);
+          setIsKeyDeleted(true);
+          setIsUpdatingKey(false);
+          setApiKey("");
+          setErrors((prev) => ({ ...prev, apiKey: undefined }));
+          setKeyFetchError("");
+        }}
+        title="Delete saved API key?"
+        message="This removes the saved API key when you save changes. You can enter a new key before saving."
+        confirmLabel="Delete key"
+        confirmColor="error"
+      />
+    </>
   );
 };
 

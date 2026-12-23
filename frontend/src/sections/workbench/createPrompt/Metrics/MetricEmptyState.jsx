@@ -72,7 +72,7 @@ const MetricEmptyState = () => {
               <SvgColor
                 src="/assets/icons/ic_copy.svg"
                 alt="Copy"
-                sx={{ width: "18px", height: "18px" }}
+                sx={{ width: "16px", height: "16px" }}
               />
             </IconButton>
           </Box>
@@ -119,7 +119,7 @@ const MetricEmptyState = () => {
                   },
                 }}
                 customStyle={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontFamily: primaryFont,
                   margin: "0px",
                   overflowX: "auto",

@@ -131,13 +131,13 @@ const RowPicker = ({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifer-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
             ),
           }}
-          sx={{ "& .MuiOutlinedInput-root": { fontSize: 13, height: 30 } }}
+          sx={{ "& .MuiOutlinedInput-root": { fontSize: 12, height: 30 } }}
         />
       </Box>
       <MenuList dense sx={{ maxHeight: 280, overflowY: "auto", py: 0.5 }}>
@@ -496,14 +496,14 @@ const TryOnOneRow = ({
               sx={{ "& .MuiButton-root": { typography: "s2", height: 28 } }}
             >
               <Button
-                startIcon={<Iconify icon="solar:play-linear" width={16} />}
+                startIcon={<Iconify icon="solar:play-linear" width={14} />}
                 onClick={() => start()}
                 sx={{ ...(compact && { px: 1 }) }}
               >
                 Try on one row
               </Button>
               <Button
-                endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+                endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
                 onClick={(e) => setPickerAnchor(e.currentTarget)}
                 aria-label="Pick a row"
                 aria-haspopup="dialog"
@@ -587,7 +587,7 @@ const TryOnOneRow = ({
         >
           <Iconify
             icon="solar:info-circle-linear"
-            width={16}
+            width={14}
             sx={{ color: "warning.main", flexShrink: 0 }}
           />
           <Typography typography="s2" color="text.secondary">
@@ -635,7 +635,7 @@ const TryOnOneRow = ({
         >
           <Iconify
             icon="solar:danger-triangle-linear"
-            width={16}
+            width={14}
             sx={{ color: "warning.main", flexShrink: 0 }}
           />
           <Typography typography="s2" color="text.secondary">
@@ -680,7 +680,7 @@ const TryOnOneRow = ({
         >
           <Iconify
             icon="solar:danger-circle-linear"
-            width={16}
+            width={14}
             color="error.main"
           />
           <Typography typography="s2" sx={{ flex: 1 }}>
@@ -719,7 +719,7 @@ const TryOnOneRow = ({
             >
               <Iconify
                 icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-                width={16}
+                width={14}
               />
             </IconButton>
             <Typography typography="s2" fontWeight="fontWeightMedium">
@@ -801,7 +801,7 @@ const TryOnOneRow = ({
                       cursor: "help",
                     }}
                   >
-                    <Iconify icon="solar:danger-triangle-linear" width={14} />
+                    <Iconify icon="solar:danger-triangle-linear" width={13} />
                     {claim.label}
                   </Box>
                 </CustomTooltip>
@@ -814,7 +814,7 @@ const TryOnOneRow = ({
                       key={`${c.name}-${i}`}
                       typography="s2"
                       color="text.secondary"
-                      sx={{ fontFamily: "monospace", fontSize: 12 }}
+                      sx={{ fontFamily: "monospace", fontSize: 11 }}
                     >
                       {`Called ${c.name}${c.args ? `(${JSON.stringify(c.args)})` : ""}${c.mode ? ` · ${c.mode}` : ""}${c.text ? ` → ${c.text}` : ""}`}
                     </Typography>
@@ -885,7 +885,7 @@ const TryOnOneRow = ({
                   size="small"
                   variant="outlined"
                   color="inherit"
-                  startIcon={<Iconify icon="solar:transfer-vertical-linear" width={14} />}
+                  startIcon={<Iconify icon="solar:transfer-vertical-linear" width={13} />}
                   onClick={() => setPickerAnchor(footerRef.current)}
                   sx={{ typography: "s2" }}
                 >
@@ -895,7 +895,7 @@ const TryOnOneRow = ({
                   size="small"
                   variant="text"
                   disabled={!attempt.trace_id}
-                  endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
+                  endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
                   onClick={() => setFullTrace(true)}
                   sx={{ typography: "s2" }}
                 >

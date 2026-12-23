@@ -28,7 +28,13 @@ const USERS_TAB_TYPE = "users";
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
 import FilterChips from "../LLMTracing/FilterChips";
 import CustomColumnDialog from "../LLMTracing/CustomColumnDialog";
+import {
+  filterSupportedUsersAttributes,
+  filterSupportedUsersCustomColumns,
+  isUnsupportedUsersAttributeKey,
+} from "./userAttributeFilter";
 import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
+import { isCreatedAtFilter } from "../LLMTracing/GraphSection/graphFilterUtils";
 import {
   reorderColumns,
   columnStateToOrder,
@@ -37,11 +43,12 @@ import {
 import ColumnConfigureDropDown from "src/sections/project-detail/ColumnDropdown/ColumnConfigureDropDown";
 
 // Lazy-load graph
-const PrimaryGraph = lazy(
-  () => import("../LLMTracing/GraphSection/PrimaryGraph"),
+const CompareGraphPair = lazy(
+  () => import("../LLMTracing/GraphSection/CompareGraphPair"),
 );
 
 // Instant eval / Insights
+import OpenTopicsButton from "src/sections/insights-hub/OpenTopicsButton";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { USER_FILTER_FIELDS } from "../observeFilterConfig";
 import { dateLabel, viewSeed } from "../observeScope";
@@ -154,7 +161,7 @@ const UsersView = ({
       (columns || [])
         .filter((column) => column?.groupBy === "Custom Columns")
         .map((column) => column.id)
-        .filter(Boolean),
+        .filter((key) => Boolean(key) && !isUnsupportedUsersAttributeKey(key)),
     [columns],
   );
   const { attributes, inventoryControlProps } = useCursorAttributeInventory({
@@ -166,6 +173,10 @@ const UsersView = ({
     preservedKeys: preservedCustomAttributeKeys,
     enabled: openCustomColumnDialog && Boolean(observeId || currentWorkspaceId),
   });
+  const selectableAttributes = useMemo(
+    () => filterSupportedUsersAttributes(attributes),
+    [attributes],
+  );
 
   // --- Observe header refresh wiring (TH-4023) ---
   // Expose a refresh callback to the shared ObserveHeader so the refresh
@@ -218,12 +229,35 @@ const UsersView = ({
     false,
   );
   const [showCompare, setShowCompare] = useUrlState("userShowCompare", false);
+  const [compareDateFilter, setCompareDateFilter] = useState(defaultDateFilter);
+  const [compareExtraFilters, setCompareExtraFilters] = useState([]);
+  const [filterTarget, setFilterTarget] = useState("primary");
+
+  const handleCompareFilterToggle = useCallback(
+    (e, target = "primary") => {
+      if (isFilterOpen && filterTarget === target) {
+        setIsFilterOpen(false);
+        setExternalFilterAnchor(null);
+      } else {
+        setFilterTarget(target);
+        setExternalFilterAnchor(e?.currentTarget || null);
+        setIsFilterOpen(true);
+      }
+    },
+    [filterTarget, isFilterOpen, setIsFilterOpen],
+  );
 
   // Combine canonical filter arrays. Both sources already use the API shape.
   const finalFilters = useMemo(() => {
     if (!extraFilters.length) return validatedFilters;
     return [...validatedFilters, ...extraFilters];
   }, [validatedFilters, extraFilters]);
+
+  const compareFinalFilters = useMemo(() => {
+    const base = validatedFilters.filter((f) => !isCreatedAtFilter(f));
+    if (!compareExtraFilters.length) return base;
+    return [...base, ...compareExtraFilters];
+  }, [validatedFilters, compareExtraFilters]);
 
   // --- Instant eval / Insights ---
   // Both ask about exactly the users the grid lists (UsersGrid sends
@@ -356,11 +390,11 @@ const UsersView = ({
       if (saved.visibleColumns && typeof saved.visibleColumns === "object") {
         updateColumnVisibility(saved.visibleColumns);
       }
-      if (
-        Array.isArray(saved.customColumns) &&
-        saved.customColumns.length > 0
-      ) {
-        addCustomColumns(saved.customColumns);
+      const supportedSavedCustomColumns = filterSupportedUsersCustomColumns(
+        saved.customColumns,
+      );
+      if (supportedSavedCustomColumns.length > 0) {
+        addCustomColumns(supportedSavedCustomColumns);
       }
     } catch {
       /* ignore corrupted localStorage */
@@ -458,11 +492,10 @@ const UsersView = ({
             ) {
               updateColumnVisibility(saved.visibleColumns);
             }
-            if (
-              Array.isArray(saved.customColumns) &&
-              saved.customColumns.length > 0
-            ) {
-              addCustomColumns(saved.customColumns);
+            const supportedSavedCustomColumns =
+              filterSupportedUsersCustomColumns(saved.customColumns);
+            if (supportedSavedCustomColumns.length > 0) {
+              addCustomColumns(supportedSavedCustomColumns);
             }
           }
         } catch {
@@ -486,9 +519,9 @@ const UsersView = ({
       if (existingCustomIds.length > 0) {
         removeCustomColumns(existingCustomIds);
       }
-      const savedCustomCols = Array.isArray(display.customColumns)
-        ? display.customColumns
-        : [];
+      const savedCustomCols = filterSupportedUsersCustomColumns(
+        display.customColumns,
+      );
       if (savedCustomCols.length > 0) {
         addCustomColumns(savedCustomCols);
       }
@@ -794,12 +827,16 @@ const UsersView = ({
         hasActiveFilter={hasActiveFilter}
         canSaveView={canSaveViewDeferred}
         onSaveView={handleSaveView}
-        graphFilters={extraFilters}
+        graphFilters={
+          filterTarget === "compare" ? compareExtraFilters : extraFilters
+        }
+        filterTarget={filterTarget}
         isFilterOpen={isFilterOpen}
         externalFilterAnchor={externalFilterAnchor}
         onFilterToggle={() => {
           // Clear any chip-row anchor so the popover re-anchors to the
           // toolbar Filter button on the next open.
+          setFilterTarget("primary");
           setExternalFilterAnchor(null);
           setIsFilterOpen(!isFilterOpen);
         }}
@@ -808,6 +845,11 @@ const UsersView = ({
           startObserveFilterTimer("panel", filters?.length ?? 0);
           setExtraFilters(filters);
         }}
+        onApplyCompareExtraFilters={(filters) => {
+          startObserveFilterTimer("panel", filters?.length ?? 0);
+          setCompareExtraFilters(filters);
+        }}
+        onClearCompareExtraFilters={() => setCompareExtraFilters([])}
         // Columns (Display panel)
         columns={columns}
         onColumnVisibilityChange={(e) => {
@@ -830,7 +872,11 @@ const UsersView = ({
         showEvalToggle
         // Compare
         isCompareActive={showCompare}
-        onCompareToggle={() => setShowCompare(!showCompare)}
+        onCompareToggle={() => {
+          const next = !showCompare;
+          setShowCompare(next);
+          if (!next) setFilterTarget("primary");
+        }}
         // Group
         groupBy="users"
         onGroupByChange={
@@ -862,6 +908,12 @@ const UsersView = ({
         }
         onInstantEval={observeId ? openAsk : undefined}
         onInsights={observeId ? openInsights : undefined}
+        // With the Insights hub and Topics on, this project's Topics is a
+        // click away, in the toolbar as on Query; the page itself works as
+        // it always has.
+        endActions={
+          observeId ? <OpenTopicsButton projectId={observeId} /> : null
+        }
       />
 
       {/* Filter chips. Inject `display_name` so chips render the column's
@@ -898,13 +950,26 @@ const UsersView = ({
       {observeId && (
         <Box sx={{ px: 2 }}>
           <Suspense fallback={null}>
-            <PrimaryGraph
-              filters={finalFilters}
-              dateFilter={dateFilter}
+            <CompareGraphPair
+              showCompare={showCompare}
+              observeId={observeId}
               graphEndpoint={endpoints.project.getUsersAggregateGraphData()}
               defaultMetric="latency"
-              graphLabel="User Metrics"
+              primaryGraphLabel="User Metrics"
               trafficLabel="users"
+              primaryFilters={finalFilters}
+              primaryExtraFilters={extraFilters}
+              primaryDateFilter={dateFilter}
+              onPrimaryDateFilterChange={(update) => {
+                startObserveDateRangeTimer();
+                setDateFilter(update);
+              }}
+              compareFilters={compareFinalFilters}
+              compareExtraFilters={compareExtraFilters}
+              compareDateFilter={compareDateFilter}
+              onCompareDateFilterChange={setCompareDateFilter}
+              onCompareFilterToggle={handleCompareFilterToggle}
+              hasEvalFilter={hasEvalFilter}
             />
           </Suspense>
         </Box>
@@ -966,7 +1031,7 @@ const UsersView = ({
       <CustomColumnDialog
         open={openCustomColumnDialog}
         onClose={() => setOpenCustomColumnDialog(false)}
-        attributes={attributes}
+        attributes={selectableAttributes}
         existingColumns={columns}
         onAddColumns={addCustomColumns}
         onRemoveColumns={removeCustomColumns}

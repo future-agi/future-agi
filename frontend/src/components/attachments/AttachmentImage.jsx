@@ -121,7 +121,7 @@ export function ImageZoomDialog({ open, onClose, projectId, request, label }) {
                   setFailed(false);
                   retry();
                 }}
-                sx={{ fontSize: 12, textDecoration: "underline" }}
+                sx={{ fontSize: 11, textDecoration: "underline" }}
               >
                 Retry
               </ButtonBase>
@@ -172,7 +172,7 @@ export default function AttachmentImage({
               setFailed(false);
               onRetry();
             }}
-            sx={{ fontSize: 12, textDecoration: "underline" }}
+            sx={{ fontSize: 11, textDecoration: "underline" }}
           >
             Retry
           </ButtonBase>

@@ -144,7 +144,7 @@ const ExpressionFilterButton = ({ datasetId, showLabel = true }) => {
           color="inherit"
           aria-label={expr ? "Expression filter, active" : "Expression filter"}
           aria-pressed={!!expr}
-          startIcon={<Iconify icon="solar:code-linear" width={18} />}
+          startIcon={<Iconify icon="solar:code-linear" width={16} />}
           onClick={openDialog}
           data-testid="grid-expression-button"
           sx={{

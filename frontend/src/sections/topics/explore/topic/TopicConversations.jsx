@@ -18,8 +18,10 @@ import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import SideDrawer from "src/components/side-drawer";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { Link as RouterLink } from "react-router-dom";
 import { useTopicSessions } from "../api/topicSessionsApi";
 import { compactCount } from "../live/liveModel";
+import { brokeReason } from "./topicPageModel";
 import { shortDay } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
 
@@ -78,11 +80,11 @@ const spoken = (who, broke) =>
  * tinted where the conversation broke. `label` is what a screen reader
  * hears first.
  */
-export function Turn({ who, text, broke = false, label }) {
+export function Turn({ who, text, broke = false, label, reason }) {
   return (
     <Box
       component="span"
-      title={broke ? "Broke here" : undefined}
+      title={broke ? `Broke here${reason ? `: ${reason}` : ""}` : undefined}
       sx={{
         display: "flex",
         alignItems: "flex-start",
@@ -96,7 +98,7 @@ export function Turn({ who, text, broke = false, label }) {
     >
       <Iconify
         icon={who === "user" ? "solar:user-linear" : "solar:cpu-bolt-linear"}
-        width={14}
+        width={13}
         aria-hidden="true"
         sx={{ mt: 0.25, flexShrink: 0, color: "text.secondary" }}
       />
@@ -126,6 +128,8 @@ Turn.propTypes = {
   text: PropTypes.string.isRequired,
   broke: PropTypes.bool,
   label: PropTypes.string,
+  // Why it broke there, after "Broke here: ".
+  reason: PropTypes.string,
 };
 
 // The outcome chip and one attribute chip; the attribute's tooltip names
@@ -183,7 +187,7 @@ function MovedCard({ onUndo }) {
     >
       <Iconify
         icon="solar:check-circle-linear"
-        width={18}
+        width={16}
         aria-hidden="true"
         sx={{ color: "success.main", flexShrink: 0 }}
       />
@@ -198,9 +202,15 @@ function MovedCard({ onUndo }) {
 }
 MovedCard.propTypes = { onUndo: PropTypes.func.isRequired };
 
-function ConversationCard({ item, labels, open, canEdit, onRemove }) {
+function ConversationCard({ item, labels, open, canEdit, onRemove, brokeTip }) {
   const reply = item.broke_reply || "";
   const broke = BROKE.has(item.outcome) && item.broke_turn != null;
+  // A tool reply that said the step did not happen gives the transcript's
+  // reason ("the tool reply says otherwise").
+  const tools = item.tool_failed
+    ? [{ role: "tool", tool: { status: "error" } }]
+    : [];
+  const reason = broke ? brokeReason({ role: "agent" }, tools, brokeTip) : null;
   return (
     <Box
       sx={{
@@ -234,7 +244,9 @@ function ConversationCard({ item, labels, open, canEdit, onRemove }) {
           <Chips item={item} labels={labels} />
         </Box>
         <Turn who="user" text={item.ask || item.summary || item.unit_id} />
-        {reply && <Turn who="agent" text={reply} broke={broke} />}
+        {reply && (
+          <Turn who="agent" text={reply} broke={broke} reason={reason} />
+        )}
       </ButtonBase>
       {canEdit && (
         <Tooltip title="Remove from topic" arrow>
@@ -252,7 +264,7 @@ function ConversationCard({ item, labels, open, canEdit, onRemove }) {
               "@media (hover: none)": { opacity: 1 },
             }}
           >
-            <Iconify icon="solar:close-linear" width={14} />
+            <Iconify icon="solar:close-linear" width={13} />
           </IconButton>
         </Tooltip>
       )}
@@ -265,6 +277,8 @@ ConversationCard.propTypes = {
   open: PropTypes.func.isRequired,
   canEdit: PropTypes.bool,
   onRemove: PropTypes.func,
+  // A falls-short topic's name: why its conversations broke.
+  brokeTip: PropTypes.string,
 };
 
 /**
@@ -428,6 +442,8 @@ export default function TopicConversations({
   onRemove,
   onUndo,
   canEdit = false,
+  openAll = null,
+  brokeTip = null,
 }) {
   const [all, setAll] = useState(false);
   const query = useTopicSessions(projectId, topicId, {
@@ -455,17 +471,21 @@ export default function TopicConversations({
           </Typography>
         </Tooltip>
         <Box sx={{ flex: 1 }} />
+        {/* "All N →" opens every one in Sessions (or Trace), filtered to
+            the topic; without that list, in the paged drawer. */}
         {Number.isFinite(total) && total > rows.length && (
           <Tooltip
             arrow
             describeChild
-            title={`Open all ${formatCount(total)} ${units}`}
+            title={openAll?.tip || `Open all ${formatCount(total)} ${units}`}
           >
             <Button
               variant="text"
               size="small"
-              endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
-              onClick={() => setAll(true)}
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+              {...(openAll
+                ? { component: RouterLink, to: openAll.to }
+                : { onClick: () => setAll(true) })}
             >
               All {compactCount(total)}
             </Button>
@@ -499,6 +519,7 @@ export default function TopicConversations({
                 open={open}
                 canEdit={canEdit && Boolean(onRemove)}
                 onRemove={onRemove}
+                brokeTip={brokeTip}
               />
             ),
           )}
@@ -539,4 +560,8 @@ TopicConversations.propTypes = {
   onRemove: PropTypes.func,
   onUndo: PropTypes.func,
   canEdit: PropTypes.bool,
+  // {to, tip}: every conversation of the topic in Sessions (or Trace).
+  openAll: PropTypes.object,
+  // A falls-short topic's name: why its conversations broke.
+  brokeTip: PropTypes.string,
 };

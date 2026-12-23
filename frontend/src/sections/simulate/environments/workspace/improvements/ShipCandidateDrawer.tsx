@@ -80,7 +80,7 @@ function DestinationRow({ label, icon, value }: RowProps) {
       >
         <Iconify
           icon={icon}
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography
@@ -162,7 +162,7 @@ function ChangeSummary({ fixId, candidateId }: ChangeSummaryProps) {
           >
             <Iconify
               icon="solar:document-text-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
             <Typography
@@ -376,7 +376,7 @@ export default function ShipCandidateDrawer({
             >
               <Iconify
                 icon="solar:danger-triangle-linear"
-                width={16}
+                width={14}
                 sx={{ color: "status.warning.fg", flexShrink: 0, mt: "1px" }}
               />
               <Typography sx={{ typography: "s1", color: "status.warning.fg" }}>
@@ -401,7 +401,7 @@ export default function ShipCandidateDrawer({
               <Stack direction="row" spacing={1} alignItems="flex-start">
                 <Iconify
                   icon="solar:shield-warning-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "status.warning.fg", flexShrink: 0, mt: "1px" }}
                 />
                 <Box sx={{ minWidth: 0 }}>
@@ -467,7 +467,7 @@ export default function ShipCandidateDrawer({
                     startIcon={
                       <Iconify
                         icon="solar:download-minimalistic-linear"
-                        width={16}
+                        width={14}
                       />
                     }
                   >

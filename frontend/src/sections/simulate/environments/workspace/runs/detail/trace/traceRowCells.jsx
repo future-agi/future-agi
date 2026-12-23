@@ -14,13 +14,16 @@ import {
 } from "../../../scenarios/ScenarioTableCells";
 import {
   CALL_DETAILS_COL_WIDTH,
+  EVAL_COL_MIN_WIDTH,
   REQUIRED_EVAL_COPY,
   TEXT_COL_WIDTH,
   bodyCellSx,
   callDetailsWidthSx,
   callRowOutcome,
+  formatBackgroundNoise,
   isCallLive,
   isCallNotStarted,
+  metricColWidthSx,
   numCellSx,
   subGoalLabel,
   subGoalOutcome,
@@ -72,7 +75,12 @@ const hasPersonaDetails = (p) =>
 function WithAdornment({ adornment, children }) {
   if (!adornment) return children;
   return (
-    <Stack direction="row" alignItems="center" spacing={0.75}>
+    <Stack
+      direction="row"
+      alignItems="center"
+      justifyContent="flex-end"
+      spacing={0.75}
+    >
       {children}
       {adornment}
     </Stack>
@@ -135,7 +143,7 @@ export function SubGoalVerdicts({ goals, sx }) {
                     icon={
                       goal.passed ? "solar:check-linear" : "solar:close-linear"
                     }
-                    width={16}
+                    width={14}
                     aria-hidden="true"
                   />
                 </Box>
@@ -258,7 +266,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
             <Box sx={{ display: "flex", flexShrink: 0 }}>
               <Iconify
                 icon="solar:danger-triangle-bold"
-                width={12}
+                width={11}
                 sx={{ color: "status.danger.solid" }}
               />
             </Box>
@@ -328,7 +336,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           >
             <Iconify
               icon="solar:danger-circle-linear"
-              width={12}
+              width={11}
               sx={{ color: "status.warning.fg", flexShrink: 0 }}
             />
             <Typography
@@ -440,8 +448,8 @@ export function TraceCell({
     case "scenario":
       return (
         <TableCell sx={textCellSx(TEXT_COL_WIDTH.long)} onClick={open}>
-          <TruncTooltip title={t.scenario}>
-            <Box sx={clampSx}>{t.scenario || "-"}</Box>
+          <TruncTooltip title={t.sourceScenario || t.scenario}>
+            <Box sx={clampSx}>{t.sourceScenario || t.scenario || "-"}</Box>
           </TruncTooltip>
         </TableCell>
       );
@@ -473,9 +481,52 @@ export function TraceCell({
           <Box sx={clampSx}>{t.conversationBranch || "-"}</Box>
         </TableCell>
       );
+    case "backgroundNoise": {
+      const noise = formatBackgroundNoise(t);
+      return (
+        <TableCell sx={bodyCellSx} onClick={open}>
+          {noise ? (
+            <Stack
+              direction="row"
+              spacing={0.75}
+              alignItems="center"
+              sx={{ minWidth: 0 }}
+            >
+              <Iconify
+                icon={
+                  noise.used
+                    ? "solar:soundwave-linear"
+                    : "solar:volume-cross-linear"
+                }
+                width={14}
+                sx={{
+                  flexShrink: 0,
+                  color: noise.used ? "status.info.fg" : "text.disabled",
+                }}
+              />
+              <TruncTooltip title={noise.headline}>
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s3",
+                    color: noise.used ? "text.primary" : "text.secondary",
+                  }}
+                >
+                  {noise.label}
+                </Typography>
+              </TruncTooltip>
+            </Stack>
+          ) : (
+            <Typography sx={{ typography: "s3", color: "text.disabled" }}>
+              -
+            </Typography>
+          )}
+        </TableCell>
+      );
+    }
     case "csat":
       return (
-        <TableCell sx={figureSx} onClick={open}>
+        <TableCell sx={{ ...figureSx, ...metricColWidthSx("csat") }} onClick={open}>
           <WithAdornment adornment={adornment}>
             <CsatValue
               value={t.csat}
@@ -493,7 +544,10 @@ export function TraceCell({
       const value =
         columnKey === "turns" ? (rawValue > 0 ? rawValue : null) : rawValue;
       return (
-        <TableCell sx={figureSx} onClick={open}>
+        <TableCell
+          sx={{ ...figureSx, ...metricColWidthSx(columnKey) }}
+          onClick={open}
+        >
           <WithAdornment adornment={adornment}>
             <MetricValue
               metric={columnKey}
@@ -568,7 +622,12 @@ export function EvalCell({ column, task: t, onOpen, adornment = null }) {
   return (
     <TableCell
       className="eval-cell"
-      sx={{ ...bodyCellSx, p: 0, position: "relative" }}
+      sx={{
+        ...bodyCellSx,
+        minWidth: EVAL_COL_MIN_WIDTH,
+        p: 0,
+        position: "relative",
+      }}
       onClick={onOpen ? () => onOpen(t) : undefined}
     >
       {cellResult?.score != null || cellResult?.label ? (

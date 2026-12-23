@@ -422,7 +422,7 @@ function DatasetRuleFilters({
       >
         <SvgColor
           src="/assets/icons/action_buttons/ic_filter.svg"
-          sx={{ width: 16, height: 16 }}
+          sx={{ width: 14, height: 14 }}
         />
       </IconButton>
 
@@ -559,7 +559,7 @@ function TraceRuleFilters({
       >
         <SvgColor
           src="/assets/icons/action_buttons/ic_filter.svg"
-          sx={{ width: 16, height: 16 }}
+          sx={{ width: 14, height: 14 }}
         />
       </IconButton>
 
@@ -771,7 +771,7 @@ function SimulationRuleFilters({
       >
         <SvgColor
           src="/assets/icons/action_buttons/ic_filter.svg"
-          sx={{ width: 16, height: 16 }}
+          sx={{ width: 14, height: 14 }}
         />
       </IconButton>
 

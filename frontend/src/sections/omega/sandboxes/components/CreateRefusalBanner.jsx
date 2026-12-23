@@ -167,7 +167,7 @@ export function RefusalAction({
       {label}
       <Iconify
         icon="solar:arrow-right-up-linear"
-        width={14}
+        width={13}
         aria-hidden="true"
       />
     </Link>

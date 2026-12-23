@@ -45,7 +45,7 @@ const CustomDevelopGroupCellHeader = (props) => {
       return (
         <Iconify
           icon="solar:gallery-linear"
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -76,7 +76,7 @@ const CustomDevelopGroupCellHeader = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={600} fontSize="12px" color={"text.secondary"}>
+        <Typography fontWeight={600} fontSize="11px" color={"text.secondary"}>
           {displayName}
         </Typography>
       </Box>

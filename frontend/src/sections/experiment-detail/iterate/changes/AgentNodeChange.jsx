@@ -88,7 +88,7 @@ const AgentNodeChange = ({ dock }) => {
                 label={c.label}
                 disabled={!canEdit}
                 icon={
-                  <Iconify icon="solar:stars-minimalistic-linear" width={14} />
+                  <Iconify icon="solar:stars-minimalistic-linear" width={13} />
                 }
                 onClick={() => setPrompt(c.text)}
                 variant="outlined"
@@ -113,7 +113,7 @@ const AgentNodeChange = ({ dock }) => {
         aria-label={`${node.id} prompt`}
         sx={{
           fontFamily: MONO,
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.55,
           p: 1,
           borderRadius: 0.5,
@@ -149,7 +149,7 @@ const AgentNodeChange = ({ dock }) => {
         >
           <Iconify
             icon="solar:diskette-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled" }}
           />
           <Typography typography="s3" color="text.secondary">

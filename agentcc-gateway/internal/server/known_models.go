@@ -30,6 +30,19 @@ func (h *Handlers) resolveRegistryModelPreferred(model, preferredProvider string
 	return h.registry.ResolveKnownWithRouting(model, h.catalogueKnows)
 }
 
+// resolveRegistryModelExcluding is resolveRegistryModel excluding the named
+// providers while preserving ResolveKnownWithRouting's catalogue-only rule
+// when the gateway enforces API keys.
+func (h *Handlers) resolveRegistryModelExcluding(model string, excluded map[string]bool) (*providers.ResolveResult, error) {
+	if len(excluded) == 0 {
+		return h.resolveRegistryModel(model)
+	}
+	if h.keyStore == nil {
+		return h.registry.ResolveForScope(model, excluded, nil)
+	}
+	return h.registry.ResolveKnownForScope(model, excluded, nil, h.catalogueKnows)
+}
+
 // resolveRegistryProvider is resolveRegistryModel's provider.
 func (h *Handlers) resolveRegistryProvider(model string) (providers.Provider, error) {
 	result, err := h.resolveRegistryModel(model)

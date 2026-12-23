@@ -112,7 +112,7 @@ const ConditionalNodeBranch = ({ index, setOpenForm, handleDeleteBranch }) => {
         }}
       >
         {index === 0 ? (
-          <Typography fontSize="12px" fontWeight={600}>
+          <Typography fontSize="11px" fontWeight={600}>
             If
           </Typography>
         ) : (

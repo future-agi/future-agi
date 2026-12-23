@@ -133,7 +133,7 @@ const ByLabel = ({ groups }) => (
                     sx={{
                       width: 20,
                       height: 20,
-                      fontSize: 11,
+                      fontSize: 10,
                       fontWeight: 600,
                     }}
                   >
@@ -180,7 +180,7 @@ const ByLabel = ({ groups }) => (
                     : t.palette.action.hover,
               }}
             >
-              {tone && <Iconify icon={tone.icon} width={14} />}
+              {tone && <Iconify icon={tone.icon} width={13} />}
               {g.agreement.text}
             </Stack>
           )}
@@ -292,7 +292,7 @@ const RowAnnotationsTab = ({ datasetId, rowId, onAddToQueue, canEdit }) => {
           variant="outlined"
           color={annotating ? "primary" : "inherit"}
           disabled={!canEdit}
-          startIcon={<Iconify icon="solar:pen-linear" width={16} />}
+          startIcon={<Iconify icon="solar:pen-linear" width={14} />}
           onClick={() => setAnnotating((a) => !a)}
         >
           {annotating ? "Close annotation form" : "Annotate"}
@@ -301,7 +301,7 @@ const RowAnnotationsTab = ({ datasetId, rowId, onAddToQueue, canEdit }) => {
           size="small"
           variant="outlined"
           color="inherit"
-          startIcon={<Iconify icon="solar:inbox-in-linear" width={16} />}
+          startIcon={<Iconify icon="solar:inbox-in-linear" width={14} />}
           onClick={(e) => onAddToQueue(e.currentTarget)}
           sx={{ borderColor: "divider" }}
         >
@@ -343,7 +343,7 @@ const RowAnnotationsTab = ({ datasetId, rowId, onAddToQueue, canEdit }) => {
             <Button
               size="small"
               color="inherit"
-              startIcon={<Iconify icon="basil:copy-outline" width={14} />}
+              startIcon={<Iconify icon="basil:copy-outline" width={13} />}
               onClick={() => {
                 copyToClipboard(pendingNote);
                 enqueueSnackbar("Note copied", { variant: "success" });

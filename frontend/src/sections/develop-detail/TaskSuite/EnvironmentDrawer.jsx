@@ -27,7 +27,7 @@ import { environmentChangeText } from "../DataTab/Versions/versionText";
 import { useDatasetEnvironment } from "../DataTab/DatapointDrawerV2/itemHooks";
 
 const MONO = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
-const MONO_INPUT = { ...MONO, fontSize: 13 };
+const MONO_INPUT = { ...MONO, fontSize: 12 };
 /** What runs do with the environment (the run engine's real behaviour). */
 const ENVIRONMENT_LINE =
   "Each try starts a fresh sandbox seeded from its task's start_state: read tools answer from it and edit tools change it.";
@@ -43,7 +43,7 @@ const Section = ({ title, hint, children, right }) => (
         <CustomTooltip show size="small" placement="top" arrow title={hint}>
           <Iconify
             icon="solar:info-circle-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled" }}
           />
         </CustomTooltip>
@@ -220,7 +220,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
       >
         <Iconify
           icon="solar:box-linear"
-          width={20}
+          width={18}
           sx={{ color: "text.secondary" }}
         />
         <Box sx={{ minWidth: 0 }}>
@@ -237,7 +237,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
         </Box>
         <Box sx={{ flex: 1 }} />
         <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </Stack>
 
@@ -324,7 +324,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                   test.state === "testing" ? (
                     <CircularProgress size={12} />
                   ) : (
-                    <Iconify icon="solar:plug-circle-linear" width={16} />
+                    <Iconify icon="solar:plug-circle-linear" width={14} />
                   )
                 }
                 sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
@@ -342,7 +342,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                 >
                   <Iconify
                     icon="solar:check-circle-bold"
-                    width={16}
+                    width={14}
                     sx={{ color: "status.success.fg" }}
                   />
                   <Typography typography="s2" fontWeight={600}>
@@ -444,7 +444,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
             >
               <Iconify
                 icon={schemaOpen ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-                width={14}
+                width={13}
               />
               JSON schema
             </ButtonBase>
@@ -502,7 +502,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                 >
                   <Iconify
                     icon="solar:key-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.secondary" }}
                   />
                   <Typography typography="s2" sx={MONO}>
@@ -588,7 +588,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                 onClick={() => changeSet.revert(pendingOp.id)}
                 sx={{ p: 0.25 }}
               >
-                <Iconify icon="solar:restart-linear" width={14} />
+                <Iconify icon="solar:restart-linear" width={13} />
               </IconButton>
             </CustomTooltip>
           </Box>

@@ -66,7 +66,7 @@ function Side({ side, onSelectSpan }) {
               disabled={visit === 0}
               onClick={() => setVisit((v) => Math.max(0, v - 1))}
             >
-              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             </IconButton>
             <Typography
               typography="s3"
@@ -80,7 +80,7 @@ function Side({ side, onSelectSpan }) {
               disabled={visit >= ids.length - 1}
               onClick={() => setVisit((v) => Math.min(ids.length - 1, v + 1))}
             >
-              <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-right-linear" width={14} />
             </IconButton>
           </Stack>
         ) : null}
@@ -175,7 +175,7 @@ export default function NodeSpansSplit({
             aria-label="Close node spans"
             onClick={onClose}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </CustomTooltip>
       </Stack>

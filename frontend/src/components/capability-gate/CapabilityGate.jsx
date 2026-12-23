@@ -37,7 +37,9 @@ const GateLoading = () => (
 );
 
 // `label` names the feature in the fallback, so a user never reads its key.
-export default function CapabilityGate({ feature, label, children }) {
+// `preview` names the upgrade card to show when it differs from the
+// feature's own: Topics is granted by Insights but has its own card.
+export default function CapabilityGate({ feature, label, preview, children }) {
   const { data, isLoading, isError, refetch } = useCapabilities();
 
   if (isLoading) {
@@ -57,7 +59,7 @@ export default function CapabilityGate({ feature, label, children }) {
       >
         <Iconify
           icon="solar:cloud-cross-linear"
-          sx={{ width: 48, height: 48, color: "text.secondary" }}
+          sx={{ width: 43, height: 43, color: "text.secondary" }}
         />
         <Typography variant="body1">
           Couldn&apos;t verify feature access.
@@ -81,7 +83,7 @@ export default function CapabilityGate({ feature, label, children }) {
 
   const reasonCode = featureData?.reason_code;
 
-  const previewFeature = CAPABILITY_PREVIEW[feature];
+  const previewFeature = preview ?? CAPABILITY_PREVIEW[feature];
   if (previewFeature) {
     return (
       <Suspense fallback={<GateLoading />}>
@@ -125,5 +127,6 @@ export default function CapabilityGate({ feature, label, children }) {
 CapabilityGate.propTypes = {
   feature: PropTypes.string.isRequired,
   label: PropTypes.string,
+  preview: PropTypes.string,
   children: PropTypes.node,
 };

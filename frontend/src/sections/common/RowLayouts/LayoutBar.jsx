@@ -28,7 +28,7 @@ const errText = (err) =>
 
 const Check = ({ on }) => (
   <ListItemIcon sx={{ minWidth: 28 }}>
-    {on ? <Iconify icon="solar:check-linear" width={16} /> : null}
+    {on ? <Iconify icon="solar:check-linear" width={14} /> : null}
   </ListItemIcon>
 );
 Check.propTypes = { on: PropTypes.bool };
@@ -39,7 +39,7 @@ const Group = ({ title, views, selectedId, onPick }) =>
         <ListSubheader
           key={`h-${title}`}
           disableSticky
-          sx={{ typography: "s3", lineHeight: "28px", color: "text.secondary" }}
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
         >
           {title}
         </ListSubheader>,
@@ -113,7 +113,7 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
         variant="outlined"
         color="inherit"
         onClick={() => setOpen(true)}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         aria-haspopup="menu"
         aria-label={`Layout: ${selected?.name ?? "Default"}`}
         data-testid="row-layout-button"
@@ -165,7 +165,7 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
         {onCustomize && (
           <MenuItem onClick={act(onCustomize)} data-testid="layout-customize">
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon="solar:pen-new-square-linear" width={16} />
+              <Iconify icon="solar:pen-new-square-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Customize layout…"
@@ -176,7 +176,7 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
         {selected && onCopy && (
           <MenuItem onClick={act(onCopy)} data-testid="layout-copy">
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon="solar:copy-linear" width={16} />
+              <Iconify icon="solar:copy-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Copy to another dataset…"
@@ -190,7 +190,7 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
             data-testid="layout-delete"
           >
             <ListItemIcon sx={{ minWidth: 28, color: "error.main" }}>
-              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary={`Delete “${selected.name}”`}

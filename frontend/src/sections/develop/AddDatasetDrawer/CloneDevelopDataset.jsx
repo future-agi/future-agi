@@ -111,7 +111,7 @@ const CloneDevelopDataset = ({ open, onClose, refreshGrid }) => {
             justifyContent: "space-between",
           }}
         >
-          <Typography fontWeight={600} fontSize="16px">
+          <Typography fontWeight={600} fontSize="14px">
             Add from existing dataset
           </Typography>
         </Box>

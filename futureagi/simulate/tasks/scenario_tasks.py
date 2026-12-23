@@ -6,6 +6,7 @@ from collections import defaultdict
 
 import pandas as pd
 import structlog
+from django.db import Error as DjangoDBError
 from django.db import close_old_connections
 
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
@@ -196,6 +197,25 @@ def generate_scenario_columns(
         close_old_connections()
 
 
+def _end_running_cells(dataset_id, column_ids, row_ids=None) -> int:
+    """Mark the cells of these columns that never got a value as errored.
+
+    The views create the new cells as ``running`` and nothing else ends them, so a
+    cell the generation did not fill (it failed, or it returned fewer rows than
+    were asked for) would stay ``running`` for good. Only ``running`` cells are
+    touched: one that already has a value or an error keeps it. Returns how many
+    cells were ended.
+    """
+    cells = Cell.objects.filter(
+        dataset_id=dataset_id,
+        column_id__in=column_ids,
+        status=CellStatus.RUNNING.value,
+    )
+    if row_ids is not None:
+        cells = cells.filter(row_id__in=row_ids)
+    return cells.update(status=CellStatus.ERROR.value)
+
+
 @temporal_activity(
     time_limit=3600,
     max_retries=0,
@@ -274,6 +294,16 @@ def add_scenario_columns_task(
         if cells_to_update:
             Cell.objects.bulk_update(cells_to_update, ["value", "status"])
 
+        # A row the generation did not return leaves its new cells running
+        unfilled = _end_running_cells(dataset_id, new_column_ids)
+        if unfilled:
+            logger.warning(
+                "add_scenario_columns_task for dataset %s ended %d cell(s) the "
+                "generation did not fill",
+                dataset_id,
+                unfilled,
+            )
+
         # Update column statuses to completed
         Column.objects.filter(id__in=new_column_ids).update(
             status=StatusType.COMPLETED.value
@@ -306,6 +336,16 @@ def add_scenario_columns_task(
             )
         except Exception:
             pass
+
+        # End the cells that were waiting for the data
+        try:
+            _end_running_cells(dataset_id, new_column_ids)
+        except DjangoDBError as cleanup_error:
+            logger.error(
+                "Error ending the new cells for dataset %s: %s",
+                dataset_id,
+                str(cleanup_error),
+            )
 
         raise e
     finally:
@@ -480,6 +520,21 @@ def generate_scenario_rows(
                 )
             if cells_without_pk:
                 Cell.objects.bulk_create(cells_without_pk, batch_size=500)
+
+        # Rows the agent returned no case for keep their cells running: end them
+        unfilled_rows = new_rows_id[len(target_row_ids) :]
+        if unfilled_rows:
+            ended = _end_running_cells(
+                dataset_id, [col.id for col in total_columns], unfilled_rows
+            )
+            logger.warning(
+                "Scenario agent returned %d case(s) for %d rows; ended %d cell(s) "
+                "of the rest for dataset %s",
+                len(cases),
+                num_rows,
+                ended,
+                dataset_id,
+            )
 
         # Update all column statuses to completed in one query
         total_columns.update(status=StatusType.COMPLETED.value)

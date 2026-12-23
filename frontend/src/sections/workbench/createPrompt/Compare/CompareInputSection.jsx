@@ -291,8 +291,8 @@ const CompareInputSection = ({
                 <SvgColor
                   src="/assets/icons/ic_commit.svg"
                   sx={{
-                    height: "16px",
-                    width: "16px",
+                    height: "14px",
+                    width: "14px",
                     color: canCommit ? "text.primary" : "text.disabled",
                   }}
                 />
@@ -329,7 +329,7 @@ const CompareInputSection = ({
                 disabled={!RolePermission.PROMPTS[PERMISSIONS.UPDATE][userRole]}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     src="/assets/icons/navbar/ic_get_started.svg"
                   />
                 }
@@ -389,8 +389,8 @@ const CompareInputSection = ({
             <SvgColor
               src="/assets/icons/ic_delete.svg"
               sx={{
-                width: "20px",
-                height: "20px",
+                width: "18px",
+                height: "18px",
                 color: "text.primary",
               }}
             />

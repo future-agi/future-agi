@@ -123,7 +123,7 @@ const TestDetailSelection = ({ agentType }) => {
             <Button
               sx={{ borderColor: "text.disabled" }}
               onClick={() => setOpenTestEvaluation(true)}
-              startIcon={<SvgColor width={20} src="/assets/icons/ic_add.svg" />}
+              startIcon={<SvgColor width={18} src="/assets/icons/ic_add.svg" />}
               variant="outlined"
               size="small"
               disabled={TestRunLoadingStatus.includes(status)}

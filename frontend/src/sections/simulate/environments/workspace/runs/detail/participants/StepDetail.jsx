@@ -35,7 +35,7 @@ function Json({ data, testId }) {
     >
       <CustomJsonViewer
         object={data}
-        sx={{ typography: "s1", lineHeight: "22px", bgcolor: "transparent" }}
+        sx={{ typography: "s1", lineHeight: "20px", bgcolor: "transparent" }}
       />
     </Box>
   );
@@ -226,7 +226,7 @@ export default function StepDetail({
             variant="outlined"
             color="inherit"
             onClick={() => onShowInTranscript({ turn: step.turn, at: step.at })}
-            startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+            startIcon={<Iconify icon="solar:play-circle-linear" width={13} />}
             sx={smallBtn}
           >
             {C.showInTranscript}
@@ -241,7 +241,7 @@ export default function StepDetail({
               color="inherit"
               onClick={() => onOpenTrace(step.traceId, step.spanId)}
               startIcon={
-                <Iconify icon="solar:square-top-down-linear" width={14} />
+                <Iconify icon="solar:square-top-down-linear" width={13} />
               }
               sx={smallBtn}
             >

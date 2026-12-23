@@ -247,8 +247,8 @@ const PromptRightSidebar = () => {
             <Iconify
               icon={card.icon}
               sx={{ color: "primary.main" }}
-              width={45}
-              height={45}
+              width={41}
+              height={41}
             />
             <Typography
               color="text.primary"

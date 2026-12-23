@@ -91,7 +91,7 @@ function FileInputField({
           variant="outlined"
           disabled={disabled || uploading}
           onClick={() => inputRef.current?.click()}
-          startIcon={<Iconify icon="solar:upload-linear" width={14} />}
+          startIcon={<Iconify icon="solar:upload-linear" width={13} />}
           sx={{ color: "text.primary", borderColor: "divider" }}
         >
           {uploaded ? C.missingInput.replaceFile : C.missingInput.uploadFile}
@@ -100,7 +100,7 @@ function FileInputField({
           <Stack direction="row" alignItems="center" spacing={0.5}>
             <Iconify
               icon="solar:check-circle-linear"
-              width={14}
+              width={13}
               sx={{ color: "status.success.fg" }}
             />
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -484,7 +484,7 @@ export default function BuildMissingInputForm({
                                   ? "solar:eye-closed-linear"
                                   : "solar:eye-linear"
                               }
-                              width={16}
+                              width={14}
                             />
                           </IconButton>
                         </InputAdornment>
@@ -500,7 +500,7 @@ export default function BuildMissingInputForm({
           <Stack direction="row" alignItems="center" spacing={0.75}>
             <Iconify
               icon="solar:shield-check-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.tertiary", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
@@ -524,7 +524,7 @@ export default function BuildMissingInputForm({
                 variant="contained"
                 color="primary"
                 disabled={!canEdit || busy}
-                startIcon={<Iconify icon="solar:play-linear" width={14} />}
+                startIcon={<Iconify icon="solar:play-linear" width={13} />}
               >
                 {resume.isPending
                   ? C.missingInput.submitting
@@ -544,7 +544,7 @@ export default function BuildMissingInputForm({
                     disabled={!canEdit || busy}
                     onClick={handleStartOver}
                     startIcon={
-                      <Iconify icon="solar:restart-linear" width={14} />
+                      <Iconify icon="solar:restart-linear" width={13} />
                     }
                     sx={{ color: "text.secondary" }}
                   >

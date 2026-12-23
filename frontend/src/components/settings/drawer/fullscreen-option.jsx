@@ -49,7 +49,7 @@ export default function FullScreenOption() {
       >
         <SvgColor
           src={`/assets/icons/setting/${fullscreen ? "ic_exit_full_screen" : "ic_full_screen"}.svg`}
-          sx={{ width: 16, height: 16, mr: 1 }}
+          sx={{ width: 14, height: 14, mr: 1 }}
         />
 
         {fullscreen ? "Exit Fullscreen" : "Fullscreen"}

@@ -115,6 +115,32 @@ async def test_a_skipped_plan_runs_no_lens():
     assert steps.calls == [("plan", None)]
 
 
+@pytest.mark.asyncio
+async def test_finish_waits_out_a_busy_database(monkeypatch):
+    """Finish is one write and the layouts' start, yet on a busy stack it
+    waited past two minutes on every attempt and the refit failed. It now
+    has minutes, with backoff, and heartbeats so a lost worker still shows."""
+    from datetime import timedelta
+
+    calls = []
+
+    async def execute(name, arg, **kwargs):
+        calls.append((name, kwargs))
+        if name == "topics_refit_plan":
+            return {"lenses": [], "layout_lenses": ["want"]}
+        return {}
+
+    monkeypatch.setattr(night.workflow, "execute_activity", execute)
+
+    await night.TopicRefitWorkflow().run({"project_id": "p", "organization_id": "o"})
+
+    finish = dict(calls)["topics_refit_finish"]
+    assert finish["start_to_close_timeout"] >= timedelta(minutes=10)
+    assert finish["heartbeat_timeout"] == night.HEARTBEAT_TIMEOUT
+    assert finish["retry_policy"].maximum_attempts >= 5
+    assert finish["retry_policy"].initial_interval >= timedelta(seconds=5)
+
+
 # ─── The steps, against the database ─────────────────────────────────────────
 @pytest.fixture
 def topics_on(_keep_service_state, settings, monkeypatch):
@@ -127,11 +153,11 @@ def _lenses():
         {"id": "want", "name": "What users want", "builtin": True},
         {
             "id": "short",
-            "name": "Where it falls short",
+            "name": "Where AI falls short",
             "builtin": True,
             "enabled": False,
         },
-        {"id": "feel", "name": "How it feels", "builtin": True},
+        {"id": "feel", "name": "How users feel", "builtin": True},
     ]
 
 

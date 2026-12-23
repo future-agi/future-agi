@@ -33,7 +33,7 @@ const CLAMP_LINES = 3;
 const Chevron = ({ open }) => (
   <Iconify
     icon="solar:alt-arrow-right-linear"
-    width={12}
+    width={11}
     sx={{
       flexShrink: 0,
       color: "text.subtitle",
@@ -244,7 +244,7 @@ function ToolCallRow({ item, query, showTime, first, onSeek }) {
           {error && (
             <Iconify
               icon="solar:danger-circle-linear"
-              width={12}
+              width={11}
               sx={{ color: "status.danger.fg" }}
             />
           )}
@@ -283,7 +283,7 @@ function ToolCallRow({ item, query, showTime, first, onSeek }) {
             {duration != null && <Muted>{duration}ms</Muted>}
             <Tooltip title="Copy call" arrow>
               <IconButton size="small" aria-label="Copy call" onClick={copy}>
-                <Iconify icon="solar:copy-linear" width={12} />
+                <Iconify icon="solar:copy-linear" width={11} />
               </IconButton>
             </Tooltip>
             {item.onAnnotate && (
@@ -293,7 +293,7 @@ function ToolCallRow({ item, query, showTime, first, onSeek }) {
                   aria-label="Annotate turn"
                   onClick={() => item.onAnnotate()}
                 >
-                  <Iconify icon="solar:chat-round-line-linear" width={12} />
+                  <Iconify icon="solar:chat-round-line-linear" width={11} />
                 </IconButton>
               </Tooltip>
             )}
@@ -408,7 +408,7 @@ const ToolCallGroup = forwardRef(function ToolCallGroup(
           <Chevron open={open} />
           <Iconify
             icon="solar:code-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.subtitle", flexShrink: 0 }}
           />
           <Typography sx={{ typography: "s2", fontWeight: 500, flexShrink: 0 }}>

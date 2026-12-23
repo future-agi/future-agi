@@ -94,7 +94,7 @@ export default function WorldsBrowser({
         >
           <Iconify
             icon="solar:magnifer-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled" }}
           />
           <InputBase
@@ -117,7 +117,7 @@ export default function WorldsBrowser({
               {t.icon && (
                 <Iconify
                   icon={t.icon}
-                  width={14}
+                  width={13}
                   sx={{ color: "text.secondary" }}
                 />
               )}

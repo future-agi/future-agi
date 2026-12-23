@@ -11,7 +11,7 @@ export const ROW_HEADER_WIDTH = 260;
 const tagSx = {
   px: 0.5,
   height: 18,
-  lineHeight: "18px",
+  lineHeight: "16px",
   borderRadius: "2px",
   typography: "s3",
   fontWeight: 500,
@@ -43,7 +43,7 @@ function Tag({ children, tone = "neutral", tooltip, shrink }) {
             border: "1px solid",
             borderColor: "divider",
             color: "text.secondary",
-            lineHeight: "16px",
+            lineHeight: "14px",
           }
         : { bgcolor: "action.hover", color: "text.secondary" };
   const tag = (
@@ -200,7 +200,7 @@ const MatrixRowHeader = ({
               aria-label={`${notes.length} ${notes.length === 1 ? "note" : "notes"}`}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             >
-              <Iconify icon="solar:chat-round-line-linear" width={14} />
+              <Iconify icon="solar:chat-round-line-linear" width={13} />
               <Typography typography="s3">{notes.length}</Typography>
             </Stack>
           </CustomTooltip>
@@ -223,7 +223,7 @@ const MatrixRowHeader = ({
               }}
               sx={{ p: 0.25, flexShrink: 0, color: "primary.main" }}
             >
-              <Iconify icon="solar:transfer-horizontal-linear" width={16} />
+              <Iconify icon="solar:transfer-horizontal-linear" width={14} />
             </IconButton>
           </CustomTooltip>
         )}

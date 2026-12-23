@@ -134,7 +134,7 @@ const SyntheticSummary = ({ summaryData = {}, onClose, isLoading }) => {
         </Typography>
         <IconButton onClick={onClose}>
           <SvgColor
-            sx={{ height: 24, width: 24, color: "text.primary" }}
+            sx={{ height: 22, width: 22, color: "text.primary" }}
             src="/assets/icons/ic_close.svg"
           />
         </IconButton>
@@ -398,8 +398,8 @@ export default function SyntheticSummaryDrawer() {
                 startIcon={
                   <SvgColor
                     sx={{
-                      height: 16,
-                      width: 16,
+                      height: 14,
+                      width: 14,
                     }}
                     src="/assets/icons/ic_reload.svg"
                   />
@@ -424,7 +424,7 @@ export default function SyntheticSummaryDrawer() {
                 }
               }}
               startIcon={
-                <SvgColor width={16} src="/assets/icons/ic_edit.svg" />
+                <SvgColor width={14} src="/assets/icons/ic_edit.svg" />
               }
               size="small"
               color="primary"
@@ -452,8 +452,8 @@ export default function SyntheticSummaryDrawer() {
         actionStartIcon={
           <SvgColor
             sx={{
-              height: 16,
-              width: 16,
+              height: 14,
+              width: 14,
             }}
             src="/assets/icons/ic_edit.svg"
           />

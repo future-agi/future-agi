@@ -335,7 +335,7 @@ export default function WorkspaceGeneral() {
                   size="small"
                   onClick={handleCopy}
                   aria-label="Copy workspace ID"
-                  startIcon={<Iconify icon="solar:copy-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:copy-linear" width={14} />}
                   sx={{ flexShrink: 0 }}
                 >
                   Copy

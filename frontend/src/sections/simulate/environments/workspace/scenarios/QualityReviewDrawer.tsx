@@ -163,7 +163,7 @@ function SpotCheckRow({
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
           <Typography noWrap sx={{ typography: "s1", minWidth: 0 }}>
@@ -241,7 +241,7 @@ function SpotCheckRow({
                   QUALITY_REVIEW_STATUS_META[QUALITY_REVIEW_STATUS.LOOKS_GOOD]
                     .icon
                 }
-                width={14}
+                width={13}
               />
             )}
             Looks good
@@ -288,7 +288,7 @@ function SpotCheckRow({
               icon={
                 QUALITY_REVIEW_STATUS_META[QUALITY_REVIEW_STATUS.FLAGGED].icon
               }
-              width={14}
+              width={13}
             />
             Flag
           </ButtonBase>
@@ -335,7 +335,7 @@ function SpotCheckRow({
               icon={
                 QUALITY_REVIEW_STATUS_META[QUALITY_REVIEW_STATUS.SET_ASIDE].icon
               }
-              width={14}
+              width={13}
             />
             Set aside
           </ButtonBase>
@@ -351,7 +351,7 @@ function SpotCheckRow({
                     commitStatus(QUALITY_REVIEW_STATUS.UNREVIEWED)
                   }
                 >
-                  <Iconify icon="solar:restart-linear" width={14} />
+                  <Iconify icon="solar:restart-linear" width={13} />
                 </IconButton>
               </span>
             </Tooltip>
@@ -589,7 +589,7 @@ export default function QualityReviewDrawer({
           <IconButton size="small" onClick={onClose} aria-label="Close">
             <Iconify
               icon="solar:close-circle-linear"
-              width={20}
+              width={18}
               sx={{ color: "text.tertiary" }}
             />
           </IconButton>
@@ -629,7 +629,7 @@ export default function QualityReviewDrawer({
                       ? "solar:clock-circle-linear"
                       : "solar:check-circle-linear"
                   }
-                  width={16}
+                  width={14}
                   sx={{
                     flexShrink: 0,
                     color: row.todo ? "text.secondary" : "status.success.fg",

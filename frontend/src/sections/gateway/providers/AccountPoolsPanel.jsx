@@ -22,7 +22,6 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import MenuItem from "@mui/material/MenuItem";
-import Select from "@mui/material/Select";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
@@ -48,6 +47,8 @@ import {
   gatewayPublishedPort,
 } from "../utils/gatewayEndpoint";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { LogoMark } from "../components/frame";
+import GatewayEmptyState from "../components/GatewayEmptyState";
 import AccountPoolRow from "./AccountPoolRow";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
 import {
@@ -55,7 +56,6 @@ import {
   MORE_OAUTH_PROVIDERS,
   OAUTH_SUBSCRIPTION_PROVIDERS,
   oauthProviderMetaFor,
-  providerBrandAccent,
   providerBrandFor,
   providerBrandSrc,
 } from "./providerBrands";
@@ -89,12 +89,12 @@ const POOL_POLICY_UNAVAILABLE_TOOLTIP =
 
 // Every balancing strategy the gateway serves (accountpool.Strategy).
 const BALANCING_OPTIONS = [
-  { id: "cache_sticky_balanced", label: "Cache-Sticky Round Robin" },
-  { id: "least_utilized", label: "Least Loaded" },
-  { id: "priority_fallback", label: "Priority Failover" },
-  { id: "round_robin", label: "Round Robin" },
-  { id: "prefix_sticky", label: "Prefix-Sticky" },
-  { id: "oauth_first_api_fallback", label: "OAuth First, API Fallback" },
+  { id: "cache_sticky_balanced", label: "Cache-sticky round robin" },
+  { id: "least_utilized", label: "Least loaded" },
+  { id: "priority_fallback", label: "Priority failover" },
+  { id: "round_robin", label: "Round robin" },
+  { id: "prefix_sticky", label: "Prefix-sticky" },
+  { id: "oauth_first_api_fallback", label: "OAuth first, API fallback" },
 ];
 const KNOWN_STRATEGIES = new Set(BALANCING_OPTIONS.map((opt) => opt.id));
 
@@ -122,36 +122,25 @@ function normalizeProviderKey(rawProvider) {
   return meta ? meta.id : key || "custom";
 }
 
-function ProviderLogo({ providerId }) {
+function ProviderLogo({ providerId, size = 28 }) {
   const theme = useTheme();
   const brand = providerBrandFor(providerId);
   const src = providerBrandSrc(brand, theme.palette.mode);
-  if (src) {
-    return (
-      <Box
-        component="img"
-        src={src}
-        alt=""
-        sx={{ width: 20, height: 20, objectFit: "contain", flexShrink: 0 }}
-      />
-    );
-  }
   return (
-    <Typography
-      variant="s3"
-      fontWeight={600}
-      sx={{
-        color: providerBrandAccent(brand, theme.palette.mode) || "primary.main",
-      }}
-    >
-      {(
-        brand?.initials || String(providerId || "AI").slice(0, 2)
-      ).toUpperCase()}
-    </Typography>
+    <LogoMark
+      name={brand?.label || providerId}
+      src={src || undefined}
+      size={size}
+      framed
+      initials={brand?.initials}
+    />
   );
 }
 
-ProviderLogo.propTypes = { providerId: PropTypes.string.isRequired };
+ProviderLogo.propTypes = {
+  providerId: PropTypes.string.isRequired,
+  size: PropTypes.number,
+};
 
 function resolveClientGatewayUrl(queryClient) {
   const cached = queryClient?.getQueryData?.(["agentcc-gateways"]);
@@ -231,7 +220,6 @@ function ClientConnectDialog({ open, onClose, health, models }) {
             <Chip
               size="small"
               label={`${health?.total_accounts ?? 0} connected accounts`}
-              color="primary"
               variant="outlined"
             />
             <Chip
@@ -242,7 +230,6 @@ function ClientConnectDialog({ open, onClose, health, models }) {
             <Chip
               size="small"
               label={`${Math.round(health?.cache_hit_rate_pct ?? 0)}% prompt cache hit`}
-              color="success"
               variant="outlined"
             />
           </Stack>
@@ -252,7 +239,6 @@ function ClientConnectDialog({ open, onClose, health, models }) {
             onChange={(_, v) => setClientTab(v)}
             variant="scrollable"
             allowScrollButtonsMobile
-            sx={{ borderBottom: 1, borderColor: "divider" }}
           >
             <Tab value="claude" label="Claude Code" />
             <Tab value="codex" label="Codex / OpenAI SDK" />
@@ -265,7 +251,7 @@ function ClientConnectDialog({ open, onClose, health, models }) {
             sx={{
               m: 0,
               p: 1.75,
-              borderRadius: "8px",
+              borderRadius: 1,
               border: "1px solid",
               borderColor: "divider",
               bgcolor: "background.default",
@@ -280,14 +266,16 @@ function ClientConnectDialog({ open, onClose, health, models }) {
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 1.5 }}>
-        <Button onClick={onClose}>Close</Button>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Close
+        </Button>
         <Button
           variant="contained"
           color="primary"
           onClick={() => handleCopy(snippets[clientTab])}
           data-testid="copy-client-snippet-btn"
         >
-          Copy Config
+          Copy config
         </Button>
       </DialogActions>
     </ClosableDialog>
@@ -489,30 +477,6 @@ export default function AccountPoolsPanel({
     daily_token_cap: "",
     monthly_usd_cap: "",
   });
-  const [ownerNoticeDismissed, setOwnerNoticeDismissed] = useState(() => {
-    try {
-      return (
-        typeof window !== "undefined" &&
-        window.localStorage?.getItem("agentcc_oauth_only_notice_dismissed") ===
-          "true"
-      );
-    } catch {
-      return false;
-    }
-  });
-
-  const dismissOwnerNotice = () => {
-    setOwnerNoticeDismissed(true);
-    try {
-      window.localStorage?.setItem(
-        "agentcc_oauth_only_notice_dismissed",
-        "true",
-      );
-    } catch {
-      // ignore storage errors in restricted contexts
-    }
-  };
-
   const authContext = useContext(AuthContext);
   const currentUserId =
     authContext?.user?.id != null ? String(authContext.user.id) : "";
@@ -596,15 +560,6 @@ export default function AccountPoolsPanel({
       });
     }
   };
-
-  const countsByProvider = useMemo(() => {
-    const map = {};
-    for (const acc of accounts) {
-      const key = normalizeProviderKey(acc.provider);
-      map[key] = (map[key] || 0) + 1;
-    }
-    return map;
-  }, [accounts]);
 
   const groupedAccounts = useMemo(() => {
     const byProvider = new Map();
@@ -765,7 +720,7 @@ export default function AccountPoolsPanel({
         >
           <Stack spacing={0.5}>
             <Typography component="div" variant="m1" fontWeight={600}>
-              OAuth Subscriptions
+              OAuth subscriptions
             </Typography>
             <Typography component="div" variant="s1" color="text.secondary">
               Pool your team&apos;s OAuth AI subscriptions with automatic
@@ -801,7 +756,7 @@ export default function AccountPoolsPanel({
         sx={{
           px: 1.75,
           py: 1.25,
-          borderRadius: "8px",
+          borderRadius: 1,
           border: "1px solid",
           borderColor: "divider",
           bgcolor: "background.paper",
@@ -821,9 +776,6 @@ export default function AccountPoolsPanel({
             useFlexGap
           >
             <Stack direction="row" spacing={1} alignItems="center">
-              <Typography variant="s3" color="text.secondary" fontWeight={500}>
-                Balancing
-              </Typography>
               <Tooltip
                 title={
                   POOL_POLICY_PUT_AVAILABLE
@@ -832,8 +784,10 @@ export default function AccountPoolsPanel({
                 }
               >
                 <Box component="span" sx={{ display: "inline-flex" }}>
-                  <Select
+                  <TextField
+                    select
                     size="small"
+                    label="Balancing strategy"
                     value={strategy}
                     disabled={
                       !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
@@ -846,18 +800,20 @@ export default function AccountPoolsPanel({
                         `Balancing set to ${match?.label || next}`,
                       );
                     }}
-                    inputProps={{
-                      "aria-label": "Balancing strategy",
-                      "data-testid": "pool-strategy-select",
+                    SelectProps={{
+                      inputProps: {
+                        "aria-label": "Balancing strategy",
+                        "data-testid": "pool-strategy-select",
+                      },
                     }}
-                    sx={{ minWidth: 200 }}
+                    sx={{ minWidth: 220 }}
                   >
                     {strategyOptions.map((opt) => (
                       <MenuItem key={opt.id} value={opt.id}>
                         {opt.label}
                       </MenuItem>
                     ))}
-                  </Select>
+                  </TextField>
                 </Box>
               </Tooltip>
             </Stack>
@@ -942,7 +898,7 @@ export default function AccountPoolsPanel({
             size="small"
             variant="outlined"
             onClick={() => setClientDialogOpen(true)}
-            startIcon={<Iconify icon="solar:code-square-linear" width={15} />}
+            startIcon={<Iconify icon="solar:code-square-linear" width={14} />}
             data-testid="use-in-clients-btn"
             sx={{ flexShrink: 0 }}
           >
@@ -967,17 +923,6 @@ export default function AccountPoolsPanel({
         </Alert>
       )}
 
-      {!ownerNoticeDismissed && (
-        <Alert
-          severity="info"
-          onClose={dismissOwnerNotice}
-          data-testid="oauth-only-owner-notice"
-        >
-          Connected Accounts is OAuth-only. Any legacy API-key connections must
-          be configured under Gateway Providers (BYOK).
-        </Alert>
-      )}
-
       {/* Zone 1: Connected Subscriptions (Grouped by Provider, Multi-Account First) */}
       <Stack spacing={1.5} data-testid="connected-subscriptions-zone">
         <Stack
@@ -986,17 +931,9 @@ export default function AccountPoolsPanel({
           justifyContent="space-between"
           spacing={1}
         >
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Typography variant="m3" fontWeight={600}>
-              Connected Subscriptions
-            </Typography>
-            <Chip
-              size="small"
-              label={accounts.length}
-              variant="outlined"
-              data-testid="connected-subscriptions-count"
-            />
-          </Stack>
+          <Typography component="h2" variant="m3">
+            Connected subscriptions
+          </Typography>
           {canRefreshModels && (
             <Button
               size="small"
@@ -1005,7 +942,7 @@ export default function AccountPoolsPanel({
               disabled={refreshModels.isPending}
               data-testid="connected-accounts-refresh-models-btn"
             >
-              {refreshModels.isPending ? "Refreshing..." : "Refresh Models"}
+              {refreshModels.isPending ? "Refreshing..." : "Refresh models"}
             </Button>
           )}
         </Stack>
@@ -1013,29 +950,12 @@ export default function AccountPoolsPanel({
         {poolsQuery.isLoading ? (
           <Skeleton variant="rounded" height={140} />
         ) : groupedAccounts.length === 0 ? (
-          <Box
-            data-testid="pool-empty-state"
-            sx={{
-              p: 3,
-              textAlign: "center",
-              borderRadius: "8px",
-              border: "1px dashed",
-              borderColor: "divider",
-              bgcolor: "background.paper",
-            }}
-          >
-            <Typography
-              component="div"
-              variant="m3"
-              fontWeight={600}
-              sx={{ mb: 0.75 }}
-            >
-              No OAuth subscriptions connected yet
-            </Typography>
-            <Typography component="div" variant="s1" color="text.secondary">
-              Sign in with Claude, ChatGPT, Google Gemini, or GitHub Copilot
-              below to pool subscriptions across your team.
-            </Typography>
+          <Box data-testid="pool-empty-state">
+            <GatewayEmptyState
+              icon="providers"
+              title="No OAuth subscriptions connected yet"
+              description="Sign in with Claude, ChatGPT, Google Gemini, or GitHub Copilot below to pool subscriptions across your team."
+            />
           </Box>
         ) : (
           <Stack spacing={2}>
@@ -1044,7 +964,7 @@ export default function AccountPoolsPanel({
                 key={group.id}
                 data-testid={`pool-provider-group-${group.id}`}
                 sx={{
-                  borderRadius: "8px",
+                  borderRadius: 1,
                   border: "1px solid",
                   borderColor: "divider",
                   bgcolor: "background.paper",
@@ -1064,22 +984,7 @@ export default function AccountPoolsPanel({
                   }}
                 >
                   <Stack direction="row" alignItems="center" spacing={1.25}>
-                    <Box
-                      sx={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: "6px",
-                        border: "1px solid",
-                        borderColor: "divider",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        bgcolor: "background.default",
-                        flexShrink: 0,
-                      }}
-                    >
-                      <ProviderLogo providerId={group.id} />
-                    </Box>
+                    <ProviderLogo providerId={group.id} />
                     <Typography variant="s1" fontWeight={600}>
                       {group.name}
                     </Typography>
@@ -1094,9 +999,13 @@ export default function AccountPoolsPanel({
                     size="small"
                     variant="outlined"
                     onClick={() => openConnectModal(group.id)}
+                    color="inherit"
+                    startIcon={
+                      <Iconify icon="solar:add-circle-linear" width={16} />
+                    }
                     data-testid={`pool-group-add-${group.id}`}
                   >
-                    + Add another
+                    Add account
                   </Button>
                 </Stack>
 
@@ -1128,7 +1037,7 @@ export default function AccountPoolsPanel({
                           <TableCell>Account</TableCell>
                           <TableCell>Scope</TableCell>
                           <TableCell>Status</TableCell>
-                          <TableCell>Cache &amp; Quota</TableCell>
+                          <TableCell>Cache and quota</TableCell>
                           <TableCell align="right">Actions</TableCell>
                         </TableRow>
                       </TableHead>
@@ -1162,8 +1071,8 @@ export default function AccountPoolsPanel({
       {/* Zone 2: Connect a Subscription (2 Calm OAuth-Only Tiers) */}
       <Stack spacing={2} data-testid="connect-subscription-zone">
         <Stack spacing={0.5}>
-          <Typography component="div" variant="m3" fontWeight={600}>
-            Connect a Subscription
+          <Typography component="h2" variant="m3">
+            Connect a subscription
           </Typography>
           <Typography component="div" variant="s3" color="text.secondary">
             Sign in with official OAuth2 to pool personal or team subscriptions
@@ -1185,14 +1094,13 @@ export default function AccountPoolsPanel({
           }}
         >
           {FEATURED_OAUTH_PROVIDERS.map((prov) => {
-            const count = countsByProvider[prov.id] || 0;
             return (
               <Box
                 key={prov.id}
                 data-testid={`featured-oauth-card-${prov.id}`}
                 sx={{
                   p: 1.75,
-                  borderRadius: "8px",
+                  borderRadius: 1,
                   border: "1px solid",
                   borderColor: "divider",
                   bgcolor: "background.paper",
@@ -1210,30 +1118,7 @@ export default function AccountPoolsPanel({
                     justifyContent="space-between"
                     spacing={1}
                   >
-                    <Box
-                      sx={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: "6px",
-                        border: "1px solid",
-                        borderColor: "divider",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        bgcolor: "background.default",
-                        flexShrink: 0,
-                      }}
-                    >
-                      <ProviderLogo providerId={prov.id} />
-                    </Box>
-                    {count > 0 && (
-                      <Chip
-                        size="small"
-                        color="primary"
-                        variant="outlined"
-                        label={`${count} connected`}
-                      />
-                    )}
+                    <ProviderLogo providerId={prov.id} />
                   </Stack>
                   <Box>
                     <Typography variant="s1" fontWeight={600} noWrap>
@@ -1251,8 +1136,8 @@ export default function AccountPoolsPanel({
 
                 <Button
                   size="small"
-                  variant="contained"
-                  color="primary"
+                  variant="outlined"
+                  color="inherit"
                   fullWidth
                   onClick={() => openConnectModal(prov.id)}
                   data-testid={`featured-oauth-btn-${prov.id}`}
@@ -1266,8 +1151,8 @@ export default function AccountPoolsPanel({
 
         {/* Tier 2: More OAuth / OIDC Subscriptions */}
         <Stack spacing={1} data-testid="more-oauth-grid">
-          <Typography variant="s3" color="text.secondary" fontWeight={500}>
-            More OAuth / OIDC Subscriptions
+          <Typography variant="s3" color="text.secondary">
+            More OAuth / OIDC subscriptions
           </Typography>
           <Box
             sx={{
@@ -1281,7 +1166,6 @@ export default function AccountPoolsPanel({
             }}
           >
             {MORE_OAUTH_PROVIDERS.map((prov) => {
-              const count = countsByProvider[prov.id] || 0;
               return (
                 <Stack
                   key={prov.id}
@@ -1293,7 +1177,7 @@ export default function AccountPoolsPanel({
                   sx={{
                     px: 1.5,
                     py: 1.25,
-                    borderRadius: "8px",
+                    borderRadius: 1,
                     border: "1px solid",
                     borderColor: "divider",
                     bgcolor: "background.paper",
@@ -1306,35 +1190,11 @@ export default function AccountPoolsPanel({
                     spacing={1}
                     sx={{ minWidth: 0 }}
                   >
-                    <Box
-                      sx={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: "6px",
-                        border: "1px solid",
-                        borderColor: "divider",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        bgcolor: "background.default",
-                        flexShrink: 0,
-                      }}
-                    >
-                      <ProviderLogo providerId={prov.id} />
-                    </Box>
+                    <ProviderLogo providerId={prov.id} />
                     <Box sx={{ minWidth: 0 }}>
                       <Typography variant="s1" fontWeight={500} noWrap>
                         {prov.name}
                       </Typography>
-                      {count > 0 && (
-                        <Typography
-                          variant="s3"
-                          color="text.secondary"
-                          sx={{ display: "block" }}
-                        >
-                          {count} connected
-                        </Typography>
-                      )}
                     </Box>
                   </Stack>
 
@@ -1410,7 +1270,13 @@ export default function AccountPoolsPanel({
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setLimitsFor(null)}>Cancel</Button>
+          <Button
+            variant="text"
+            color="inherit"
+            onClick={() => setLimitsFor(null)}
+          >
+            Cancel
+          </Button>
           <Button
             variant="contained"
             color="primary"

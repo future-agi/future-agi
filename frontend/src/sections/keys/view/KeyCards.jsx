@@ -61,7 +61,7 @@ function KeyCard({ row, onRefresh }) {
           sx={{
             mt: 0.5,
             fontFamily: "Menlo, Consolas, monospace",
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             wordBreak: "break-all",
           }}

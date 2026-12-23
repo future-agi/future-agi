@@ -31,7 +31,7 @@ const AddColumnHeader = ({ datasetId }) => (
         "&:hover": { color: "primary.main", borderColor: "primary.main" },
       }}
     >
-      <Iconify icon="solar:add-linear" width={16} />
+      <Iconify icon="solar:add-linear" width={14} />
     </IconButton>
   </CustomTooltip>
 );

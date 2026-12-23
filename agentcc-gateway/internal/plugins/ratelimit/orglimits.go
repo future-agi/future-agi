@@ -207,7 +207,7 @@ func shouldRefundEstimate(rc *models.RequestContext, fromPostPlugin bool) bool {
 	if rc == nil {
 		return true
 	}
-	if rc.Response != nil || rc.EmbeddingResponse != nil {
+	if rc.Response != nil || rc.EmbeddingResponse != nil || rc.ProviderUsage != nil || rc.WithheldUsage != nil {
 		return false
 	}
 	if !fromPostPlugin || len(rc.Errors) > 0 || rc.Flags.Timeout {
@@ -937,8 +937,10 @@ func (p *Plugin) getModelDB() *modeldb.ModelDB {
 // across Chat, Completions, Embeddings, Anthropic Messages, OpenAI Responses,
 // and Gemini /v1beta (using rc.PassThrough.ChatRequest on native pass-through
 // routes). Output tokens use explicit max_completion_tokens / max_tokens, else
-// min(modelDB.MaxOutputTokens, cap) with cap = EffectiveDefaultOutputTokens()
-// (4096 default) and fallback 1024 for unknown models.
+// min(modelDB.MaxOutputTokens, cap) with cap = the org's default_output_tokens
+// and fallback min(1024, cap) for unknown models. With default_output_tokens
+// unset (or no org config, as for a key's own rate_limit_tpm) nothing is
+// reserved for output, so a request without max_tokens holds its prompt only.
 func (p *Plugin) estimateTokens(ctx context.Context, rc *models.RequestContext, orgRL *tenant.RateLimitConfig) int64 {
 	if rc == nil {
 		return 0
@@ -970,9 +972,9 @@ func (p *Plugin) estimateOutputTokens(rc *models.RequestContext, maxCompletion, 
 	if maxTokens != nil && *maxTokens > 0 {
 		return int64(*maxTokens)
 	}
-	capTokens := int64(tenant.DefaultTPMOutputCap)
-	if orgRL != nil {
-		capTokens = int64(orgRL.EffectiveDefaultOutputTokens())
+	capTokens := int64(orgRL.EffectiveDefaultOutputTokens())
+	if capTokens <= 0 {
+		return 0
 	}
 	if mdb := p.getModelDB(); mdb != nil {
 		for _, m := range []string{rc.RoutedModel, rc.Model} {

@@ -149,7 +149,7 @@ export default function MetricInputs({
                 startIcon={
                   <Iconify
                     icon="solar:trash-bin-minimalistic-linear"
-                    width={16}
+                    width={14}
                   />
                 }
                 disabled={disabled || readOnly || inputs.length === 1}
@@ -223,7 +223,7 @@ export default function MetricInputs({
           color="inherit"
           variant="outlined"
           size="small"
-          startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
           sx={{ alignSelf: "flex-start" }}
           disabled={disabled || readOnly || inputs.length >= 16}
           onClick={() =>

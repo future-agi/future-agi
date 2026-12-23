@@ -243,7 +243,7 @@ export default function A2aRunForm({
       icon={
         <Iconify
           icon="solar:user-id-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
       }

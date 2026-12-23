@@ -54,7 +54,7 @@ const OptimizePrompt = ({ control, allColumns }) => {
           </Box>
           <MessageList control={control} allColumns={allColumns} />
           <Box sx={{ display: "flex", gap: 2, flexDirection: "column" }}>
-            <Typography color="text.secondary" fontSize="12px" fontWeight={600}>
+            <Typography color="text.secondary" fontSize="11px" fontWeight={600}>
               Language Model
             </Typography>
             <FormSelectField

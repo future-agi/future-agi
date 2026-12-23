@@ -218,7 +218,7 @@ export const ClassificationChild = ({
           />
           <Accordion defaultExpanded>
             <AccordionSummary>
-              <Typography fontSize="12px" fontWeight={600}>
+              <Typography fontSize="11px" fontWeight={600}>
                 Labels
               </Typography>
             </AccordionSummary>

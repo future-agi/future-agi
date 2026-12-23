@@ -238,7 +238,7 @@ const RailRow = memo(function RailRow({
             >
               <Iconify
                 icon="solar:check-linear"
-                width={13}
+                width={12}
                 sx={{ color: "success.main" }}
                 aria-label="Reviewed"
               />
@@ -304,7 +304,7 @@ const RailRow = memo(function RailRow({
               spacing={0.25}
               sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="solar:chat-line-outline" width={12} />
+              <Iconify icon="solar:chat-line-outline" width={11} />
               <Typography
                 typography="s3"
                 sx={{ fontVariantNumeric: "tabular-nums" }}
@@ -366,7 +366,7 @@ function RailLegend() {
       <Typography
         typography="s3"
         color="text.secondary"
-        sx={{ px: 1.25, pb: 0.5, fontSize: 11, whiteSpace: "nowrap" }}
+        sx={{ px: 1.25, pb: 0.5, fontSize: 10, whiteSpace: "nowrap" }}
         data-rail-legend
       >
         <Box component="span" sx={glyph("pass")} />
@@ -420,7 +420,7 @@ function RailStrip({
         >
           <Iconify
             icon={dialogId ? "solar:list-linear" : "solar:double-alt-arrow-right-linear"}
-            width={18}
+            width={16}
           />
         </IconButton>
       </CustomTooltip>
@@ -664,7 +664,7 @@ export default function TaskRail({
             onClick={closeDrawer}
             sx={PHONE_TARGET}
           >
-            <Iconify icon="solar:close-circle-linear" width={20} />
+            <Iconify icon="solar:close-circle-linear" width={18} />
           </IconButton>
         </Stack>
       ) : null}
@@ -679,7 +679,7 @@ export default function TaskRail({
             size="small"
             color="inherit"
             onClick={(e) => setAnchor(e.currentTarget)}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
             sx={{
               px: 0.75,
               minWidth: 0,
@@ -702,7 +702,7 @@ export default function TaskRail({
               onClick={openSearch}
               aria-label="Find a task"
             >
-              <Iconify icon="solar:magnifier-linear" width={18} />
+              <Iconify icon="solar:magnifier-linear" width={16} />
             </IconButton>
           </KeyHintTooltip>
         ) : null}
@@ -718,7 +718,7 @@ export default function TaskRail({
               onClick={() => onCollapse(true)}
               aria-label="Hide the task list"
             >
-              <Iconify icon="solar:double-alt-arrow-left-linear" width={18} />
+              <Iconify icon="solar:double-alt-arrow-left-linear" width={16} />
             </IconButton>
           </CustomTooltip>
         ) : null}
@@ -762,7 +762,7 @@ export default function TaskRail({
         ))}
         <Divider />
         <ListSubheader
-          sx={{ typography: "s3", lineHeight: "28px", bgcolor: "transparent" }}
+          sx={{ typography: "s3", lineHeight: "25px", bgcolor: "transparent" }}
         >
           Failed by
         </ListSubheader>
@@ -813,7 +813,7 @@ export default function TaskRail({
           typography="s3"
           color="text.secondary"
           data-testid="tc-rail-note"
-          sx={{ px: 1.25, pb: 0.5, fontSize: 11 }}
+          sx={{ px: 1.25, pb: 0.5, fontSize: 10 }}
         >
           {note}
         </Typography>
@@ -838,7 +838,7 @@ export default function TaskRail({
         >
           <Iconify
             icon={phone ? "solar:magnifer-linear" : "solar:magnifier-linear"}
-            width={15}
+            width={14}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
           <InputBase

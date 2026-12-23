@@ -346,7 +346,7 @@ export default function AddToQueueDialog({
             id={titleId}
             component="h2"
             sx={{
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: 600,
               color: "text.primary",
               textTransform: "none",
@@ -360,7 +360,7 @@ export default function AddToQueueDialog({
             aria-label="Close annotation queues"
             onClick={onClose}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Box>
         <Box sx={{ p: 1, pt: 0 }} onKeyDown={handleKeyDown}>
@@ -378,12 +378,12 @@ export default function AddToQueueDialog({
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
               ),
-              sx: { fontSize: 12, height: 32 },
+              sx: { fontSize: 11, height: 32 },
             }}
           />
 
@@ -396,7 +396,7 @@ export default function AddToQueueDialog({
             <Typography
               variant="body2"
               color="text.secondary"
-              sx={{ py: 2, textAlign: "center", fontSize: 12 }}
+              sx={{ py: 2, textAlign: "center", fontSize: 11 }}
             >
               {searchQuery ? "No queues match" : "No queues found"}
             </Typography>
@@ -440,12 +440,12 @@ export default function AddToQueueDialog({
                   setFocusIndex(0);
                 }}
               >
-                <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={18} />
               </IconButton>
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: 12 }}
+                sx={{ fontSize: 11 }}
               >
                 {page + 1} / {totalPages}
               </Typography>
@@ -457,7 +457,7 @@ export default function AddToQueueDialog({
                   setFocusIndex(0);
                 }}
               >
-                <Iconify icon="solar:alt-arrow-right-linear" width={20} />
+                <Iconify icon="solar:alt-arrow-right-linear" width={18} />
               </IconButton>
             </Box>
           )}
@@ -477,7 +477,7 @@ export default function AddToQueueDialog({
               borderRadius: "4px",
             }}
           >
-            <Iconify icon="solar:add-linear" width={20} />
+            <Iconify icon="solar:add-linear" width={18} />
             Create new queue
           </MenuItem>
           <Divider sx={{ my: 0.5 }} />
@@ -495,7 +495,7 @@ export default function AddToQueueDialog({
               borderRadius: "4px",
             }}
           >
-            <Iconify icon="solar:arrow-right-up-linear" width={20} />
+            <Iconify icon="solar:arrow-right-up-linear" width={18} />
             Manage queues
           </MenuItem>
         </Box>

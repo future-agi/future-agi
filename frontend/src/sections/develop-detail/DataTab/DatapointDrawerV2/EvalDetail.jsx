@@ -57,7 +57,7 @@ const EvalDetail = ({ ev, row, output, canEdit }) => {
       </Stack>
       {reason ? (
         <Box sx={{ "& p": { m: 0 }, color: "text.primary" }}>
-          <CellMarkdown text={reason} fontSize={13} spacing={0} />
+          <CellMarkdown text={reason} fontSize={12} spacing={0} />
         </Box>
       ) : (
         <Typography typography="s2" color="text.disabled">
@@ -74,7 +74,7 @@ const EvalDetail = ({ ev, row, output, canEdit }) => {
             variant="outlined"
             color="inherit"
             startIcon={
-              <Iconify icon="solar:chat-line-linear" width={16} />
+              <Iconify icon="solar:chat-line-linear" width={14} />
             }
             onClick={() =>
               setAddEvaluationFeeback({
@@ -94,7 +94,7 @@ const EvalDetail = ({ ev, row, output, canEdit }) => {
               size="small"
               variant="outlined"
               color="inherit"
-              startIcon={<Iconify icon="solar:magic-stick-3-linear" width={16} />}
+              startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
               onClick={() =>
                 setImprovePrompt({
                   id: output.column.id,

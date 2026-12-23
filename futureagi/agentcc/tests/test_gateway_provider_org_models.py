@@ -99,6 +99,7 @@ def _invoke_providers(
     with (
         patch("agentcc.views.gateway.get_gateway_client", return_value=gateway_client),
         patch("agentcc.views.gateway._request_logs_in_scope", return_value=empty_qs),
+        patch("agentcc.views.gateway._metric_buckets_in_scope", return_value=empty_qs),
         patch(
             "agentcc.views.gateway._default_workspace_ids_for_org", return_value=set()
         ),

@@ -74,7 +74,7 @@ export const ChangeItem = ({
           size="small"
           color="inherit"
           onClick={onRevert}
-          startIcon={<Iconify icon="solar:restart-linear" width={16} />}
+          startIcon={<Iconify icon="solar:restart-linear" width={14} />}
           sx={{
             flexShrink: 0,
             color: "text.secondary",
@@ -146,7 +146,7 @@ export const KindBadge = ({ kind }) => {
         typography: "s3",
         fontWeight: 500,
         px: 0.75,
-        lineHeight: "18px",
+        lineHeight: "16px",
         borderRadius: 0.5,
         bgcolor: (t) => alpha(t.palette[s.color][500], 0.12),
         color: (t) =>
@@ -219,7 +219,7 @@ export const MediaValue = ({ info, struck = false }) => (
         }}
       />
     ) : (
-      <Iconify icon="solar:document-linear" width={20} sx={{ flexShrink: 0 }} />
+      <Iconify icon="solar:document-linear" width={18} sx={{ flexShrink: 0 }} />
     )}
     <Typography
       typography="s2"
@@ -325,7 +325,7 @@ export const CellValueChange = ({ before, after }) => {
           data-testid="cell-arrow"
           sx={{ display: "inline-flex", color: "text.secondary", flexShrink: 0 }}
         >
-          <Iconify icon="solar:arrow-right-linear" width={16} />
+          <Iconify icon="solar:arrow-right-linear" width={14} />
         </Box>
       )}
       <CellSide value={after} testId="cell-after" full={phone} />

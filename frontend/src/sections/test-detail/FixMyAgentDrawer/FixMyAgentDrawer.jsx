@@ -67,8 +67,8 @@ const FixMyAgentDrawerChild = ({ onClose }) => {
         <SvgColor
           src="/assets/icons/custom/lucide--chevron-right.svg"
           sx={{
-            width: 16,
-            height: 16,
+            width: 14,
+            height: 14,
             transform: isFixMyAgentCollapsed
               ? "rotate(180deg)"
               : "rotate(0deg)",

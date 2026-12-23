@@ -213,7 +213,7 @@ const CompositeResultView = ({ compositeResult }) => {
                     "& div, pre": { whiteSpace: "pre-wrap" },
                   }}
                 >
-                  <CellMarkdown fontSize={12} text={child.reason} />
+                  <CellMarkdown fontSize={11} text={child.reason} />
                 </Box>
               )}
               {child.steps?.length ? (
@@ -262,7 +262,7 @@ const CompositeResultView = ({ compositeResult }) => {
               "& div, pre": { whiteSpace: "pre-wrap" },
             }}
           >
-            <CellMarkdown fontSize={12} text={summary} />
+            <CellMarkdown fontSize={11} text={summary} />
           </Box>
         </Box>
       )} */}

@@ -64,7 +64,7 @@ const AgentSelectDropDown = forwardRef(
             sx={{ px: 1, pt: 1 }}
             color="text.tertiary"
             fontWeight={600}
-            fontSize={12}
+            fontSize={11}
           >
             {labelText || "All Agents"}
           </Typography>

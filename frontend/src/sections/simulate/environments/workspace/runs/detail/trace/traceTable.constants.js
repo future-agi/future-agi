@@ -71,6 +71,13 @@ export const TRACE_COLUMNS = [
     group: "Scenario details",
   },
   {
+    key: "backgroundNoise",
+    label: "Background noise",
+    defaultOn: true,
+    width: 170,
+    group: "Scenario details",
+  },
+  {
     key: "csat",
     label: "CSAT",
     defaultOn: true,
@@ -120,8 +127,12 @@ export const TRACE_COLUMNS = [
   },
 ];
 
-// Columns a chat run has no data for: interruptions only happen on a voice call.
-export const VOICE_ONLY_COLUMNS = new Set(["aiInterruptions", "stopLatency"]);
+// Columns a chat run has no data for: interruptions and background noise only happen on a voice call.
+export const VOICE_ONLY_COLUMNS = new Set([
+  "aiInterruptions",
+  "stopLatency",
+  "backgroundNoise",
+]);
 
 // A chat run has no voice metrics. Without the run's agent type, its calls
 // decide.
@@ -430,12 +441,32 @@ export const TRACE_HEAD_WIDTH = {
   subGoals: TEXT_COL_WIDTH.long,
   idealOutcome: TEXT_COL_WIDTH.long,
   conversationBranch: TEXT_COL_WIDTH.short,
+  backgroundNoise: 170,
   csat: 84,
   turns: 92,
   latency: 96,
   stopLatency: 140,
   aiInterruptions: 150,
   tokens: 120,
+};
+
+export const EVAL_COL_MIN_WIDTH = 150;
+
+export const METRIC_COLUMN_KEYS = new Set(
+  TRACE_COLUMNS.filter((c) => c.group === "System metrics").map((c) => c.key),
+);
+
+// Fixed, right-aligned width for numeric metric columns so they cannot expand
+// and squeeze evaluation grader columns out of frame.
+export const metricColWidthSx = (key) => {
+  const width = TRACE_HEAD_WIDTH[key];
+  if (!width || !METRIC_COLUMN_KEYS.has(key)) return null;
+  return {
+    width,
+    minWidth: width,
+    maxWidth: width,
+    textAlign: "right",
+  };
 };
 
 // The fixed columns a call row renders, in column order.
@@ -468,3 +499,45 @@ export const subGoalOutcome = (goal) =>
 
 /** A sub-goal as the server names it, with its worker's name when it is one worker's own check. */
 export const subGoalLabel = (goal) => goal.display_name;
+
+/**
+ * Summarizes a call's background noise setting from the v3 call payload.
+ * Returns null when the call has no background noise metadata (e.g. text calls
+ * or older runs without the field).
+ * @param {?Object} task
+ * @returns {?{ used: boolean, label: string, headline: string }}
+ */
+export const formatBackgroundNoise = (task) => {
+  if (!task) return null;
+  const on = task.backgroundNoiseOn;
+  const label = (
+    task.backgroundNoiseLabel ||
+    task.backgroundNoise ||
+    ""
+  ).trim();
+  if (on === true) {
+    const display = label || "On";
+    return {
+      used: true,
+      label: display,
+      headline: label ? `Background noise: ${label}` : "Background noise: On",
+    };
+  }
+  if (on === false) {
+    const display = label || "Quiet line";
+    return {
+      used: false,
+      label: display,
+      headline: `Background noise: ${display}`,
+    };
+  }
+  if (label) {
+    const isQuiet = label.toLowerCase() === "quiet line";
+    return {
+      used: !isQuiet,
+      label,
+      headline: `Background noise: ${label}`,
+    };
+  }
+  return null;
+};

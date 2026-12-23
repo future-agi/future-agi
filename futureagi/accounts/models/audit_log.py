@@ -46,6 +46,7 @@ class AuditAction:
     GATEWAY_KEY_SECRET_GRACE_ENDED = "gateway_api_key.secret_grace_ended"
     GATEWAY_KEY_SECRET_GRACE_EXPIRED = "gateway_api_key.secret_grace_expired"
     USER_PRIVILEGED_CREATED = "user.privileged_created"
+    USER_PASSWORD_RESET = "user.password_reset"
     TRACES_DELETED = "traces.deleted"
     TRACES_DELETE_FAILED = "traces.delete_failed"
     TRACES_TAGGED = "traces.tagged"
@@ -65,11 +66,19 @@ class AuditAction:
     DATASET_ACCESS_CHANGED = "dataset.access_changed"
     DATASET_ACCESS_REQUESTED = "dataset.access_requested"
     WORKSPACE_SHARING_POLICY_CHANGED = "workspace.sharing_policy_changed"
+    # Public dataset links (model_hub/services/dataset_public_links.py).
+    # Not in CHOICES: `action` has no DB constraint, so no migration is needed.
+    DATASET_SHARE_LINK_CREATED = "dataset.share_link_created"
+    DATASET_SHARE_LINK_REVOKED = "dataset.share_link_revoked"
 
     # User eval template changes (model_hub/services/eval_template_audit.py).
     EVAL_TEMPLATE_CREATED = "eval_template.created"
     EVAL_TEMPLATE_UPDATED = "eval_template.updated"
     EVAL_TEMPLATE_DELETED = "eval_template.deleted"
+
+    # Eval task sampling config changes (tracer/views/eval_task.py, error_analysis.py).
+    # Not in CHOICES: `action` has no DB constraint, so no accounts migration is needed.
+    EVAL_TASK_SAMPLING_UPDATED = "eval_task.sampling_updated"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.

@@ -144,11 +144,6 @@ def starts(monkeypatch):
         False,
         raising=False,
     )
-    monkeypatch.setattr(
-        "simulate.views.run_test.app_settings.TEMPORAL_TEST_EXECUTION_ENABLED",
-        True,
-        raising=False,
-    )
     native = MagicMock(return_value="wf-scenario-scope")
     hosted = MagicMock(return_value="wf-scenario-scope-hosted")
     monkeypatch.setattr(

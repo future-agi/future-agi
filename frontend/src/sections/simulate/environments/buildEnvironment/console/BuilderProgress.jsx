@@ -247,7 +247,7 @@ export function JumpToLatestBar({ hasNewMessage, onClick }) {
           <Typography sx={{ typography: "s1", fontWeight: 500 }}>
             {CONSOLE_COPY.jumpToLatest}
           </Typography>
-          <Iconify icon="solar:arrow-down-linear" width={14} />
+          <Iconify icon="solar:arrow-down-linear" width={13} />
         </Stack>
       </ButtonBase>
     </Box>

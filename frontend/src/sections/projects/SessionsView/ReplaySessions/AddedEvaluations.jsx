@@ -49,8 +49,8 @@ export default function AddedEvaluations({
           >
             <SvgColor
               sx={{
-                height: "24px",
-                width: "24px",
+                height: "22px",
+                width: "22px",
                 transform: `${!collapsed ? "rotate(180deg)" : "rotate(0deg)"}`,
                 transition: "transform 200ms ease",
                 transformOrigin: "center",
@@ -119,7 +119,7 @@ export default function AddedEvaluations({
             size="small"
             startIcon={
               <SvgColor
-                sx={{ height: 16, width: 16, color: "text.primary" }}
+                sx={{ height: 14, width: 14, color: "text.primary" }}
                 src="/assets/icons/ic_add.svg"
               />
             }

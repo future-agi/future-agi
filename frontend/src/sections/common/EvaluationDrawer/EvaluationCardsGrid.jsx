@@ -76,8 +76,8 @@ const SpecialEvaluationCard = () => {
           <Typography
             sx={{
               fontWeight: 500,
-              fontSize: "12px",
-              lineHeight: "22px",
+              fontSize: "11px",
+              lineHeight: "20px",
               color: "text.primary",
             }}
           >
@@ -86,8 +86,8 @@ const SpecialEvaluationCard = () => {
           <Typography
             sx={{
               fontWeight: 400,
-              fontSize: "12px",
-              lineHeight: "18px",
+              fontSize: "11px",
+              lineHeight: "16px",
               color: "text.disabled",
             }}
           >

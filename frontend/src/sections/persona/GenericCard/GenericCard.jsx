@@ -68,7 +68,7 @@ const GenericCard = ({
         size="small"
         icon={
           <SvgColor
-            width={16}
+            width={14}
             src={
               isVoice
                 ? "/assets/icons/ic_voice.svg"
@@ -192,8 +192,8 @@ const GenericCard = ({
                 >
                   <SvgColor
                     sx={{
-                      height: "20px",
-                      width: "20px",
+                      height: "18px",
+                      width: "18px",
                     }}
                     src="/assets/icons/ic_close.svg"
                   />
@@ -213,8 +213,8 @@ const GenericCard = ({
                     <SvgColor
                       src="/assets/icons/persona/options-3dots.svg"
                       sx={{
-                        width: "24px",
-                        height: "24px",
+                        width: "22px",
+                        height: "22px",
                         color: "text.primary",
                       }}
                     />

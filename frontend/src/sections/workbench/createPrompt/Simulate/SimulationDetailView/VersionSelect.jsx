@@ -87,7 +87,7 @@ const VersionPopoverContent = ({
         >
           <Iconify
             icon="solar:add-linear"
-            width={16}
+            width={14}
             sx={{ color: "primary.main" }}
           />
           <Typography variant="caption" color="primary">
@@ -165,7 +165,7 @@ const VersionSelect = ({
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       </ButtonBase>

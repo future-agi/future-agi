@@ -82,11 +82,11 @@ const MessageEditorBlock = ({
   return (
     <Box
       sx={{
-        "& .ql-container": { border: "none !important", fontSize: "12px" },
+        "& .ql-container": { border: "none !important", fontSize: "11px" },
         "& .ql-editor": {
           minHeight,
           padding: "4px 12px 8px",
-          fontSize: "12px",
+          fontSize: "11px",
           lineHeight: 1.6,
         },
         "& .ql-editor.ql-blank::before": {

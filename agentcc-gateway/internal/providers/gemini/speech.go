@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
@@ -79,6 +80,9 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	httpReq.Header.Set("Content-Type", "application/json")
 	p.setAPIKey(httpReq)
 	for k, v := range p.headers {
+		if p.oauthBearer && strings.EqualFold(k, "x-goog-api-key") {
+			continue
+		}
 		httpReq.Header.Set(k, v)
 	}
 	sentSecret := sentToken(httpReq)

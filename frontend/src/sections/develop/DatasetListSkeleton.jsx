@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, Skeleton, Stack, Typography } from "@mui/material";
+import { withClassicDensity } from "src/theme/classic-density";
 
 // One shape for the loading list, close to the loaded page so nothing jumps:
 // a folder rail placeholder (no counts) beside rows on a wide screen, and
@@ -20,7 +21,7 @@ const RowSkeleton = ({ bars }) => (
     direction="row"
     alignItems="center"
     gap={3}
-    sx={{ height: 56, borderBottom: 1, borderColor: "divider" }}
+    sx={{ height: 48, borderBottom: 1, borderColor: "divider" }}
   >
     <Bar variant="rounded" width={18} height={18} />
     <Box sx={{ flex: 2, minWidth: 260 }}>
@@ -135,4 +136,5 @@ DatasetListSkeleton.propTypes = {
   rail: PropTypes.bool,
 };
 
-export default DatasetListSkeleton;
+// Loading states keep their pre-density look (8px spacing).
+export default withClassicDensity(DatasetListSkeleton);

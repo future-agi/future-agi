@@ -1,11 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
-import { Box, IconButton, Typography } from "@mui/material";
+import {
+  Box,
+  IconButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
+  Typography,
+} from "@mui/material";
 import SvgColor from "src/components/svg-color";
 
 const CustomHeader = (props) => {
-  const { displayName, showColumnMenu, column, progressSort } = props;
+  const { displayName, showColumnMenu, column, progressSort, api } = props;
   const refButton = useRef(null);
   // Clicking the header text sorts (asc → desc → none), like the
   // column menu; the arrow and aria-sort follow the column's sort.
@@ -78,8 +86,8 @@ const CustomHeader = (props) => {
         >
           <Iconify
             icon="solar:clock-circle-linear"
-            width="16px"
-            height="16px"
+            width="14px"
+            height="14px"
             color="text.secondary"
           />
         </Box>
@@ -109,7 +117,7 @@ const CustomHeader = (props) => {
           <SvgColor
             // @ts-ignore
             src={`/assets/icons/components/ic_cost.svg`}
-            sx={{ width: 16, height: 16 }}
+            sx={{ width: 14, height: 14 }}
           />
         </Box>
       );
@@ -135,18 +143,85 @@ const CustomHeader = (props) => {
         <SvgColor
           src="/assets/icons/ic_col_header.svg"
           sx={{
-            height: 20,
-            width: 20,
+            height: 18,
+            width: 18,
           }}
         />
       </Box>
     );
   };
 
+  // The column's own menu (sort, pin, size, hide, reset), drawn here with
+  // the grid's column API: on AG Grid Community the grid's column menu is a
+  // filter popup, which these columns don't have (it failed with #57).
+  const [menuOpen, setMenuOpen] = useState(false);
+  const colId = column?.getColId?.();
+  const pinned = column?.getPinned?.() ?? null;
+  const act = (fn) => () => {
+    setMenuOpen(false);
+    if (api && colId) fn(api, colId);
+  };
+  const sortBy = (direction) =>
+    act((grid, id) =>
+      grid.applyColumnState({
+        state: [{ colId: id, sort: direction }],
+        defaultState: { sort: null },
+      }),
+    );
+  const items = [
+    ...(sortable
+      ? [
+          {
+            label: "Sort ascending",
+            icon: "solar:alt-arrow-up-linear",
+            run: sortBy("asc"),
+            disabled: sort === "asc",
+          },
+          {
+            label: "Sort descending",
+            icon: "solar:alt-arrow-down-linear",
+            run: sortBy("desc"),
+            disabled: sort === "desc",
+          },
+          {
+            label: "Clear sort",
+            icon: "solar:close-circle-linear",
+            run: sortBy(null),
+            disabled: !sort,
+          },
+        ]
+      : []),
+    {
+      label: pinned ? "Unpin column" : "Pin column",
+      icon: "solar:pin-linear",
+      run: act((grid, id) =>
+        grid.setColumnsPinned([id], pinned ? null : "left"),
+      ),
+    },
+    {
+      label: "Autosize this column",
+      icon: "solar:minimize-square-linear",
+      run: act((grid, id) => grid.autoSizeColumns([id])),
+    },
+    {
+      label: "Autosize all columns",
+      icon: "solar:maximize-square-linear",
+      run: act((grid) => grid.autoSizeAllColumns()),
+    },
+    {
+      label: "Hide column",
+      icon: "solar:eye-closed-linear",
+      run: act((grid, id) => grid.setColumnsVisible([id], false)),
+    },
+    {
+      label: "Reset columns",
+      icon: "solar:restart-linear",
+      run: act((grid) => grid.resetColumnState()),
+    },
+  ];
   const handleMenuClick = () => {
-    if (showColumnMenu) {
-      showColumnMenu(refButton.current);
-    }
+    if (api && colId) setMenuOpen(true);
+    else showColumnMenu?.(refButton.current);
   };
 
   return (
@@ -198,7 +273,7 @@ const CustomHeader = (props) => {
                 ? "solar:arrow-up-linear"
                 : "solar:arrow-down-linear"
             }
-            width={14}
+            width={13}
             sx={{
               color: sort ? "primary.main" : "text.disabled",
               opacity: sort ? 1 : 0,
@@ -213,10 +288,30 @@ const CustomHeader = (props) => {
         ref={refButton}
         onClick={handleMenuClick}
         aria-label={`Show menu for ${displayName} column`}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
         title={`Column menu for ${displayName}`}
       >
         <Iconify icon="solar:menu-dots-vertical-linear" />
       </IconButton>
+      <Menu
+        anchorEl={refButton.current}
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+      >
+        {items.map((item) => (
+          <MenuItem
+            key={item.label}
+            onClick={item.run}
+            disabled={Boolean(item.disabled)}
+          >
+            <ListItemIcon>
+              <Iconify icon={item.icon} width={14} />
+            </ListItemIcon>
+            <ListItemText primary={item.label} />
+          </MenuItem>
+        ))}
+      </Menu>
     </Box>
   );
 };

@@ -60,7 +60,7 @@ const Chart = styled(ApexChart)(({ theme }) => ({
       // borderRadius: "0px !important",
     },
     "& .apexcharts-legend-text": {
-      lineHeight: "18px",
+      lineHeight: "16px",
       textTransform: "capitalize",
     },
   },

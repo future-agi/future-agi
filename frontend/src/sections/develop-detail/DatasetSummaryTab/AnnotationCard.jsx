@@ -190,8 +190,8 @@ const AnnotationCard = (props) => {
                     src={item.icon}
                     sx={{
                       backgroundColor: item.color,
-                      width: "32px",
-                      height: "32px",
+                      width: "29px",
+                      height: "29px",
                     }}
                   />
                 </Box>

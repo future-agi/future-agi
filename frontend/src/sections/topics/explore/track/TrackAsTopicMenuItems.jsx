@@ -1,3 +1,6 @@
+// The plans and hooks Ask's run view reads sit beside the menu items they
+// describe.
+/* eslint-disable react-refresh/only-export-components */
 import React, { forwardRef, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
@@ -65,8 +68,8 @@ const ICON_DONE = "solar:check-circle-linear";
 const MENU_WIDTH = 440;
 const BUILTIN_LENS_NAMES = {
   want: "What users want",
-  short: "Where it falls short",
-  feel: "How it feels",
+  short: "Where AI falls short",
+  feel: "How users feel",
 };
 const COMPACT = new Intl.NumberFormat("en-US", {
   notation: "compact",
@@ -170,9 +173,13 @@ export function yesNoPlan({ run, task, config }) {
         ? "short"
         : "want";
   const question = String(task?.question ?? "").trim();
+  // A topic's question names its Yes and No conversations ("Refund
+  // status: said done while pending"), else they are named by the answer.
+  const named = task?.trackNames?.[answer === "Yes" ? 0 : 1];
+  const side = answer === "Yes" || answer === "No" ? named : null;
   const name = (
     task?.topic?.name
-      ? `${task.topic.name}: answered ${answer}`
+      ? `${task.topic.name}: ${side || `answered ${answer}`}`
       : `${answer}: ${question.replace(/\?\s*$/, "")}`
   )
     .trim()
@@ -294,7 +301,7 @@ const TopItem = forwardRef(function TopItem(
           {busy ? (
             <CircularProgress size={14} />
           ) : (
-            <Iconify icon={icon} width={16} />
+            <Iconify icon={icon} width={14} />
           )}
         </ListItemIcon>
         <ListItemText>{label}</ListItemText>
@@ -334,7 +341,7 @@ function Choice({
         {busy ? (
           <CircularProgress size={14} />
         ) : (
-          <Iconify icon={icon} width={16} />
+          <Iconify icon={icon} width={14} />
         )}
       </ListItemIcon>
       <ListItemText
@@ -835,6 +842,8 @@ TrackAsTopicMenuItems.propTypes = {
       name: PropTypes.string,
       lens: PropTypes.string,
     }),
+    // The topic's names for the Yes and the No conversations.
+    trackNames: PropTypes.arrayOf(PropTypes.string),
   }),
   onDone: PropTypes.func,
 };

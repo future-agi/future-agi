@@ -41,8 +41,8 @@ const EachColumnSummary = ({ data, index }) => {
           <Iconify
             // @ts-ignore
             icon="ooui:expand"
-            width="16px"
-            height="16px"
+            width="14px"
+            height="14px"
             color="text.primary"
           />
         }

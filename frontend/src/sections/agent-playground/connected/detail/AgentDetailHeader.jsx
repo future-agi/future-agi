@@ -48,7 +48,7 @@ function SourceBadge({ source }) {
           <PlatformLogo id={source} name={label} />
         ) : (
           SOURCE_ICONS[source] && (
-            <Iconify icon={SOURCE_ICONS[source]} width={14} />
+            <Iconify icon={SOURCE_ICONS[source]} width={13} />
           )
         )}
         {logo?.type === "wordmark" ? null : label}
@@ -106,7 +106,7 @@ export function NewVersionButton({ agent, onMade }) {
       size="small"
       color="inherit"
       disabled={disabled}
-      startIcon={<Iconify icon={next.icon} width={16} />}
+      startIcon={<Iconify icon={next.icon} width={14} />}
       onClick={() => (next.kind === "sync" ? sync() : setAdding(true))}
     >
       {next.label}
@@ -237,7 +237,7 @@ export default function AgentDetailHeader({ agent, onBack, action }) {
     <PageHeader
       back={
         <IconButton size="small" onClick={onBack} aria-label="Back">
-          <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={18} />
         </IconButton>
       }
       title={agent.name}
@@ -277,7 +277,7 @@ export function AgentDetailHeaderSkeleton({ onBack }) {
       <PageHeader
         back={
           <IconButton size="small" onClick={onBack} aria-label="Back">
-            <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
           </IconButton>
         }
         title={

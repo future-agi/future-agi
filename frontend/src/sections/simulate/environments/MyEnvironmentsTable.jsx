@@ -24,6 +24,9 @@ export default function MyEnvironmentsTable({
   onOpen,
   onRun,
   onDelete,
+  rowSelection,
+  onRowSelectionChange,
+  selectionScope,
 }) {
   const [menuFor, setMenuFor] = useState(null); /* { row, anchorEl } */
   const [confirmDelete, setConfirmDelete] = useState(null); /* row */
@@ -44,6 +47,10 @@ export default function MyEnvironmentsTable({
         isLoading={isLoading}
         rowCount={total}
         getRowId={(row) => row.id}
+        enableSelection={Boolean(onRowSelectionChange)}
+        rowSelection={rowSelection}
+        onRowSelectionChange={onRowSelectionChange}
+        selectionScope={selectionScope}
         onRowClick={(row) => onOpen?.(row)}
         rowHeight={ROW_HEIGHT.default}
         emptyMessage={pending ? "" : EMPTY_MESSAGE}
@@ -90,4 +97,7 @@ MyEnvironmentsTable.propTypes = {
   onOpen: PropTypes.func,
   onRun: PropTypes.func,
   onDelete: PropTypes.func,
+  rowSelection: PropTypes.object,
+  onRowSelectionChange: PropTypes.func,
+  selectionScope: PropTypes.string,
 };

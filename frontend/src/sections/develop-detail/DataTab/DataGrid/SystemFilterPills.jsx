@@ -48,17 +48,17 @@ const Pill = ({ icon, label, tooltip, onDelete, active = false }) => (
     <Chip
       size="small"
       onDelete={onDelete}
-      deleteIcon={<Iconify icon="solar:close-linear" width={14} />}
+      deleteIcon={<Iconify icon="solar:close-linear" width={13} />}
       label={
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
           <Iconify
             icon={icon}
-            width={14}
+            width={13}
             sx={{ color: active ? "primary.main" : "text.secondary" }}
           />
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: active ? "primary.main" : "text.primary",
             }}
@@ -238,7 +238,7 @@ const SystemFilterPills = ({ datasetId }) => {
             variant={statuses?.length ? "filled" : "outlined"}
             color={statuses?.length ? "primary" : "default"}
             data-testid="status-filter-chip"
-            icon={<Iconify icon="solar:list-check-linear" width={14} />}
+            icon={<Iconify icon="solar:list-check-linear" width={13} />}
             label={
               statuses?.length
                 ? `Status: ${statuses.map((st) => ROW_STATUS_LABEL[st] ?? st).join(", ")}`
@@ -288,7 +288,7 @@ const SystemFilterPills = ({ datasetId }) => {
             variant={tags?.length ? "filled" : "outlined"}
             color={tags?.length ? "primary" : "default"}
             data-testid="tags-filter-chip"
-            icon={<Iconify icon="solar:tag-horizontal-linear" width={14} />}
+            icon={<Iconify icon="solar:tag-horizontal-linear" width={13} />}
             label={tags?.length ? `Tags: ${tags.join(", ")}` : "Tags"}
             onClick={(e) => setTagAnchor(e.currentTarget)}
             onDelete={tags?.length ? () => setTags([]) : undefined}

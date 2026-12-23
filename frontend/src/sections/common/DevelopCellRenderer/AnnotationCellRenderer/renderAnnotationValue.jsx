@@ -35,7 +35,7 @@ export const renderAnnotationValue = (value, _theme) => {
             <Iconify
               key={i}
               icon="solar:star-bold"
-              width={20}
+              width={18}
               sx={{ color: "status.danger.fg" }}
             />
           ))}
@@ -48,7 +48,7 @@ export const renderAnnotationValue = (value, _theme) => {
       return (
         <Iconify
           icon={isUp ? "solar:like-bold" : "solar:dislike-bold"}
-          width={20}
+          width={18}
           sx={{ color: isUp ? "status.success.fg" : "status.danger.fg" }}
         />
       );

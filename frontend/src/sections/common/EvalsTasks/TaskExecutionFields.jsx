@@ -298,7 +298,7 @@ export default function TaskExecutionFields({ control, disabled = false }) {
           icon={
             open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"
           }
-          width={16}
+          width={14}
         />
         <Typography variant="m3">Run condition</Typography>
         <Typography variant="s3" color="text.secondary">
@@ -411,7 +411,7 @@ export default function TaskExecutionFields({ control, disabled = false }) {
                         <span style={{ display: "inline-flex" }}>
                           <Iconify
                             icon="solar:info-circle-linear"
-                            width={16}
+                            width={14}
                             aria-label="More about this value"
                           />
                         </span>

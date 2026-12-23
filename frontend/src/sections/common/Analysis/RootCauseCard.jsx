@@ -352,7 +352,7 @@ const RootCauseCard = ({
         <Stack direction="row" alignItems="center" gap={0.75}>
           <Iconify
             icon="solar:magnifer-linear"
-            width={18}
+            width={16}
             sx={{ color: "primary.main" }}
           />
           <Typography typography="s1" fontWeight="fontWeightSemiBold">
@@ -368,7 +368,7 @@ const RootCauseCard = ({
                   ? "solar:check-circle-linear"
                   : "solar:stars-minimalistic-linear"
               }
-              width={14}
+              width={13}
             />
           }
           label={
@@ -420,7 +420,7 @@ const RootCauseCard = ({
                 size="small"
                 variant="contained"
                 startIcon={
-                  <Iconify icon="solar:transfer-horizontal-linear" width={16} />
+                  <Iconify icon="solar:transfer-horizontal-linear" width={14} />
                 }
                 color="primary"
                 onClick={() => navigate(seeWhyHref)}
@@ -445,7 +445,7 @@ const RootCauseCard = ({
                   variant={testFixVariant}
                   color={testFixColor}
                   disabled={!canEdit}
-                  endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+                  endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
                   onClick={testFix}
                 >
                   Test a fix
@@ -477,7 +477,7 @@ const RootCauseCard = ({
                       ? "solar:alt-arrow-up-linear"
                       : "solar:alt-arrow-down-linear"
                   }
-                  width={16}
+                  width={14}
                 />
               }
               sx={{ ml: "auto" }}

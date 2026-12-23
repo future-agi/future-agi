@@ -127,7 +127,7 @@ function GhostBaselineName({ data }) {
           gap={0.25}
           sx={{ flexShrink: 0, color: "text.secondary", typography: "s3" }}
         >
-          <Iconify icon="solar:alt-arrow-up-linear" width={14} />
+          <Iconify icon="solar:alt-arrow-up-linear" width={13} />
           pinned above
         </Stack>
       </Stack>

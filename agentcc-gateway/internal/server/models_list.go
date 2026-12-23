@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
@@ -21,7 +22,7 @@ import (
 // model, as before.
 func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		writeModelList(w, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key))
+		writeModelList(w, h.filterActiveModels(orgCfg, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key)))
 		return
 	}
 
@@ -41,11 +42,54 @@ func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	key := h.lookupHeaderKey(r)
+	orgCfg := h.orgConfigForKey(key)
 	enriched := h.unscopedModelObjects(r)
 
 	enriched = append(enriched, h.extraModelObjects(r, enriched)...)
-	enriched = h.mergeAccountPoolModels(r, enriched, h.lookupHeaderKey(r))
+	enriched = h.filterActiveModels(orgCfg, h.mergeAccountPoolModels(r, enriched, key))
 	writeModelList(w, enriched)
+}
+
+func (h *Handlers) orgConfigForKey(key *authpkg.APIKey) *tenant.OrgConfig {
+	if key == nil || h.tenantStore == nil {
+		return nil
+	}
+	orgID := key.Metadata["org_id"]
+	if orgID == "" {
+		return nil
+	}
+	return h.tenantStore.Get(orgID)
+}
+
+func (h *Handlers) deprecationNow() time.Time {
+	if h.catalog != nil {
+		return h.catalog.Now()
+	}
+	return time.Now()
+}
+
+func (h *Handlers) isModelShutDown(orgCfg *tenant.OrgConfig, providerID, model string) bool {
+	if h.deprecations == nil || model == "" {
+		return false
+	}
+	bare := strings.TrimPrefix(model, providerID+"/")
+	_, gone := h.deprecations.ShutDown(h.deprecationHost(orgCfg, providerID), bare, h.deprecationNow())
+	return gone
+}
+
+func (h *Handlers) filterActiveModels(orgCfg *tenant.OrgConfig, list []models.EnrichedModelObject) []models.EnrichedModelObject {
+	if h.deprecations == nil || len(list) == 0 {
+		return list
+	}
+	out := make([]models.EnrichedModelObject, 0, len(list))
+	for _, m := range list {
+		if h.isModelShutDown(orgCfg, m.OwnedBy, m.ID) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func writeModelList(w http.ResponseWriter, data []models.EnrichedModelObject) {
@@ -122,7 +166,9 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 	db := h.ModelDB()
 	quote := h.discoveryQuote(r)
 
+	var orgCfg *tenant.OrgConfig
 	if r != nil {
+		orgCfg = h.orgConfigForKey(h.lookupHeaderKey(r))
 		if scopedModels, ok := h.orgScopedModels(r, allModels); ok {
 			allModels = mergeModelObjects(allModels, scopedModels)
 		}
@@ -130,6 +176,9 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 
 	enriched := make([]models.EnrichedModelObject, 0, len(allModels))
 	for _, m := range allModels {
+		if h.isModelShutDown(orgCfg, m.OwnedBy, m.ID) {
+			continue
+		}
 		em := models.EnrichedModelObject{
 			ID:      m.ID,
 			Object:  m.Object,
@@ -199,7 +248,6 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 				if seen[displayID] {
 					continue
 				}
-				seen[displayID] = true
 				owner := providerID
 				// A prefixed model like "anthropic/claude-sonnet-5-5" routes to
 				// the servable org provider whose prefix matches and lists it.
@@ -218,6 +266,10 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 						}
 					}
 				}
+				if h.isModelShutDown(orgCfg, owner, m) {
+					continue
+				}
+				seen[displayID] = true
 				em := models.EnrichedModelObject{ID: displayID, Object: "model", OwnedBy: owner}
 				var base *modeldb.ModelInfo
 				if db != nil {
@@ -366,7 +418,7 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		orgModels := h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key)
+		orgModels := h.filterActiveModels(orgCfg, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key))
 		for _, m := range orgModels {
 			if m.ID == modelID {
 				w.Header().Set("Content-Type", "application/json")
@@ -387,9 +439,19 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	orgCfg := h.orgConfigForKey(h.lookupHeaderKey(r))
 	allModels := h.registry.ListAllModels()
 	if scopedModels, ok := h.orgScopedModels(r, allModels); ok {
 		allModels = mergeModelObjects(allModels, scopedModels)
+	}
+	if h.deprecations != nil {
+		active := make([]models.ModelObject, 0, len(allModels))
+		for _, m := range allModels {
+			if !h.isModelShutDown(orgCfg, m.OwnedBy, m.ID) {
+				active = append(active, m)
+			}
+		}
+		allModels = active
 	}
 	db := h.ModelDB()
 	quote := h.discoveryQuote(r)

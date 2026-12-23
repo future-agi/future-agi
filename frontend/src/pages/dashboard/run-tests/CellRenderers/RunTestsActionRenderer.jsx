@@ -87,8 +87,8 @@ const RunTestsActionRenderer = (params) => {
             <SvgColor
               src="/assets/icons/ic_hide.svg"
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
               }}
             />
           </ListItemIcon>
@@ -105,8 +105,8 @@ const RunTestsActionRenderer = (params) => {
             <SvgColor
               src="/assets/icons/ic_delete.svg"
               sx={{
-                height: 16,
-                width: 16,
+                height: 14,
+                width: 14,
               }}
             />
           </ListItemIcon>

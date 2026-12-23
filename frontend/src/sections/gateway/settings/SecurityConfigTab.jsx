@@ -7,14 +7,12 @@ import {
   TextField,
   Switch,
   FormControlLabel,
-  Paper,
   Divider,
   Alert,
   MenuItem,
   Chip,
   IconButton,
   Button,
-  Link,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { enqueueSnackbar } from "notistack";
@@ -25,6 +23,8 @@ import {
   normalizeLogStorageMode,
 } from "src/sections/settings/BillingV2/retentionConstants";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { fieldRowSx } from "../components/frame/fieldRow";
+import { PageLink } from "../components/frame";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { EnterpriseMark } from "src/components/capability-gate";
@@ -196,10 +196,9 @@ const SecurityConfigTab = ({
   return (
     <Box>
       {confirmation}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:shield-keyhole-linear" width={24} />
-        <Typography variant="h6">Security</Typography>
-      </Stack>
+      <Typography variant="m3" component="h3" sx={{ mb: 2 }}>
+        Security
+      </Typography>
 
       {/* ===== IP ACL ===== */}
       {/* Shown only where the gateway applies an organization's IP ACL;
@@ -217,18 +216,27 @@ const SecurityConfigTab = ({
             : "IP access control is off on this gateway."}
         </Typography>
       ) : (
-        <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-            <Icon icon="solar:global-linear" width={20} />
-            <Typography variant="subtitle1" fontWeight="600">
-              IP Access Control
-            </Typography>
-          </Stack>
+        <Box
+          sx={{
+            mb: 3,
+            pb: 3,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Typography variant="m3" component="h4" sx={{ mb: 1 }}>
+            IP access control
+          </Typography>
 
-          <Alert severity="info" sx={{ mb: 2 }}>
-            Restrict API access by client IP address. Deny list takes precedence
-            over allow list. Supports CIDR notation (e.g. 10.0.0.0/8).
-          </Alert>
+          <Typography
+            variant="s1"
+            color="text.secondary"
+            component="p"
+            sx={{ mb: 2 }}
+          >
+            Restrict API access by client IP or CIDR range (e.g. 10.0.0.0/8);
+            the deny list wins over the allow list.
+          </Typography>
 
           <FormControlLabel
             control={
@@ -243,10 +251,10 @@ const SecurityConfigTab = ({
 
           {aclConfig.enabled && (
             <Stack spacing={2}>
-              <Typography variant="body2" fontWeight={500}>
+              <Typography variant="m3" component="h5">
                 Allow list
               </Typography>
-              <Typography variant="caption" color="text.secondary">
+              <Typography variant="s3" color="text.secondary">
                 Only IPs/CIDRs in this list are allowed. Leave empty to allow
                 all.
               </Typography>
@@ -256,16 +264,20 @@ const SecurityConfigTab = ({
                     key={i}
                     label={ip}
                     size="small"
-                    color="success"
                     variant="outlined"
                     onDelete={() => removeIP("allow", i)}
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
-                  placeholder="IP or CIDR"
+                  label="IP or CIDR"
                   value={newAllowIP}
                   onChange={(e) => setNewAllowIP(e.target.value)}
                   onKeyDown={(e) => {
@@ -287,10 +299,10 @@ const SecurityConfigTab = ({
 
               <Divider />
 
-              <Typography variant="body2" fontWeight={500}>
+              <Typography variant="m3" component="h5">
                 Deny list
               </Typography>
-              <Typography variant="caption" color="text.secondary">
+              <Typography variant="s3" color="text.secondary">
                 IPs/CIDRs in this list are always blocked, even if in the allow
                 list.
               </Typography>
@@ -300,16 +312,20 @@ const SecurityConfigTab = ({
                     key={i}
                     label={ip}
                     size="small"
-                    color="error"
                     variant="outlined"
                     onDelete={() => removeIP("deny", i)}
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
-                  placeholder="IP or CIDR"
+                  label="IP or CIDR"
                   value={newDenyIP}
                   onChange={(e) => setNewDenyIP(e.target.value)}
                   onKeyDown={(e) => {
@@ -330,24 +346,22 @@ const SecurityConfigTab = ({
               </Stack>
             </Stack>
           )}
-        </Paper>
+        </Box>
       )}
 
       {/* ===== GATEWAY REQUEST LOG STORAGE ===== */}
-      <Paper
-        variant="outlined"
-        sx={{ p: 2, mb: 3 }}
+      <Box
         data-testid="gateway-log-storage-section"
+        sx={{ mb: 3, pb: 3, borderBottom: "1px solid", borderColor: "divider" }}
       >
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Icon icon="solar:database-linear" width={20} />
-          <Typography variant="subtitle1" fontWeight="600">
-            Gateway Request Log Storage
+          <Typography variant="m3" component="h4">
+            Gateway request log storage
           </Typography>
         </Stack>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Control whether gateway requests are stored for Logs, Sessions, and
-          Analytics. Changes take effect immediately for new requests.
+          Analytics.
         </Typography>
         <TextField
           select
@@ -357,6 +371,7 @@ const SecurityConfigTab = ({
           onChange={handleLogStorageModeChange}
           disabled={!canEdit || logStorageSaving}
           inputProps={{ "data-testid": "gateway-log-storage-mode-select" }}
+          helperText="Saves now, separately from Save and activate. Applies to new requests."
           sx={{ minWidth: 320 }}
         >
           {DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.map((option) => (
@@ -367,14 +382,15 @@ const SecurityConfigTab = ({
             </MenuItem>
           ))}
         </TextField>
-      </Paper>
+      </Box>
 
       {/* ===== PRIVACY ===== */}
-      <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
+      <Box
+        sx={{ mb: 3, pb: 3, borderBottom: "1px solid", borderColor: "divider" }}
+      >
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Icon icon="solar:eye-closed-linear" width={20} />
-          <Typography variant="subtitle1" fontWeight="600">
-            Privacy & PII Redaction
+          <Typography variant="m3" component="h4">
+            Privacy and PII redaction
           </Typography>
           {dataMaskingDenied && <EnterpriseMark />}
         </Stack>
@@ -426,28 +442,24 @@ const SecurityConfigTab = ({
             severity="info"
             sx={{ mb: 2 }}
             action={
-              <Link
-                color="inherit"
-                href={CONTACT_URL}
-                target="_blank"
-                rel="noopener"
-                underline="always"
-                typography="s2"
-                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
-              >
+              <PageLink href={CONTACT_URL} typography="s2">
                 {UPGRADE_CTA}
-                <Icon icon="solar:arrow-right-up-linear" width={14} />
-              </Link>
+              </PageLink>
             }
           >
             Privacy &amp; PII redaction requires an Enterprise license. Upgrade
             to unlock data masking in AI Gateway logs.
           </Alert>
         ) : (
-          <Alert severity="info" sx={{ mb: 2 }}>
-            Control PII redaction in request/response logging. Define custom
-            regex patterns to mask sensitive data.
-          </Alert>
+          <Typography
+            variant="s1"
+            color="text.secondary"
+            component="p"
+            sx={{ mb: 2 }}
+          >
+            Redact PII in request and response logs. Add regex patterns to mask
+            sensitive data.
+          </Typography>
         )}
 
         <FormControlLabel
@@ -477,49 +489,48 @@ const SecurityConfigTab = ({
               <MenuItem value="none">None (logging only)</MenuItem>
             </TextField>
 
-            <Typography variant="body2" fontWeight={400}>
+            <Typography variant="m3" component="h5">
               Redact patterns
             </Typography>
 
             {patterns.length === 0 && (
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="s1" color="text.secondary">
                 No custom patterns. Add regex patterns to mask specific data.
               </Typography>
             )}
 
             {patterns.map((p, idx) => (
               <Stack key={idx} direction="row" spacing={1} alignItems="center">
-                <Chip
-                  label={p.name}
-                  size="small"
-                  color="secondary"
-                  variant="outlined"
-                />
+                <Chip label={p.name} size="small" variant="outlined" />
                 <Typography variant="caption" sx={{ fontFamily: GATEWAY_MONO }}>
                   {p.pattern}
                 </Typography>
                 <IconButton
-                  sx={{ color: "status.danger.fg" }}
                   size="small"
                   aria-label={`Remove PII pattern ${p.name || idx + 1}`}
                   onClick={() => removePattern(idx)}
                 >
-                  <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                  <Icon icon="solar:trash-bin-trash-linear" width={14} />
                 </IconButton>
               </Stack>
             ))}
 
-            <Stack direction="row" spacing={1}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={fieldRowSx}
+            >
               <TextField
                 size="small"
-                placeholder="Pattern name"
+                label="Pattern name"
                 value={newPatternName}
                 onChange={(e) => setNewPatternName(e.target.value)}
                 sx={{ width: 150 }}
               />
               <TextField
                 size="small"
-                placeholder="Regex pattern"
+                label="Regex pattern"
                 value={newPatternRegex}
                 onChange={(e) => setNewPatternRegex(e.target.value)}
                 onKeyDown={(e) => {
@@ -568,24 +579,29 @@ const SecurityConfigTab = ({
                 retention: nextRetention,
               });
             }}
-            sx={{ width: 260 }}
+            // Width on the box, so the helper runs its full length.
+            sx={{ "& .MuiInputBase-root": { width: 260 } }}
           />
         </Box>
-      </Paper>
+      </Box>
 
       {/* ===== TOOL POLICY ===== */}
-      <Paper variant="outlined" sx={{ p: 2 }}>
+      <Box>
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Icon icon="solar:toolbox-linear" width={20} />
-          <Typography variant="subtitle1" fontWeight="600">
-            Tool / Function calling Policy
+          <Typography variant="m3" component="h4">
+            Tool and function calling policy
           </Typography>
         </Stack>
 
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Control which tools/functions can be used in requests. Strip or reject
-          requests with unauthorized tools.
-        </Alert>
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          component="p"
+          sx={{ mb: 2 }}
+        >
+          Choose which tools or functions requests can use. Unauthorized tools
+          are stripped or the request is rejected.
+        </Typography>
 
         <FormControlLabel
           control={
@@ -636,7 +652,7 @@ const SecurityConfigTab = ({
               />
             </Stack>
 
-            <Typography variant="body2" fontWeight={500}>
+            <Typography variant="m3" component="h5">
               Allowed tools
             </Typography>
             <Stack direction="row" spacing={0.5} flexWrap="wrap">
@@ -645,16 +661,20 @@ const SecurityConfigTab = ({
                   key={i}
                   label={t}
                   size="small"
-                  color="success"
                   variant="outlined"
                   onDelete={() => removeTool("allow", i)}
                 />
               ))}
             </Stack>
-            <Stack direction="row" spacing={1}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={fieldRowSx}
+            >
               <TextField
                 size="small"
-                placeholder="Tool/function name"
+                label="Tool or function name"
                 value={newAllowTool}
                 onChange={(e) => setNewAllowTool(e.target.value)}
                 onKeyDown={(e) => {
@@ -676,7 +696,7 @@ const SecurityConfigTab = ({
 
             <Divider />
 
-            <Typography variant="body2" fontWeight={500}>
+            <Typography variant="m3" component="h5">
               Denied tools
             </Typography>
             <Stack direction="row" spacing={0.5} flexWrap="wrap">
@@ -685,16 +705,20 @@ const SecurityConfigTab = ({
                   key={i}
                   label={t}
                   size="small"
-                  color="error"
                   variant="outlined"
                   onDelete={() => removeTool("deny", i)}
                 />
               ))}
             </Stack>
-            <Stack direction="row" spacing={1}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={fieldRowSx}
+            >
               <TextField
                 size="small"
-                placeholder="Tool/function name"
+                label="Tool or function name"
                 value={newDenyTool}
                 onChange={(e) => setNewDenyTool(e.target.value)}
                 onKeyDown={(e) => {
@@ -715,7 +739,7 @@ const SecurityConfigTab = ({
             </Stack>
           </Stack>
         )}
-      </Paper>
+      </Box>
     </Box>
   );
 };

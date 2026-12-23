@@ -46,7 +46,7 @@ function StepChips({ steps, dense }) {
           {i ? (
             <Iconify
               icon="solar:alt-arrow-right-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.disabled" }}
             />
           ) : null}
@@ -393,7 +393,7 @@ export default function PathsTable({
                           disabled={Boolean(fixDisabledReason)}
                           data-testid="fix-this-path"
                           startIcon={
-                            <Iconify icon="solar:git-branch-linear" width={14} />
+                            <Iconify icon="solar:git-branch-linear" width={13} />
                           }
                           onClick={(e) => {
                             e.stopPropagation();
@@ -438,7 +438,7 @@ export default function PathsTable({
                       onOpen(r);
                     }}
                   >
-                    <Iconify icon="solar:transfer-horizontal-linear" width={16} />
+                    <Iconify icon="solar:transfer-horizontal-linear" width={14} />
                   </IconButton>
                 </span>
               </CustomTooltip>

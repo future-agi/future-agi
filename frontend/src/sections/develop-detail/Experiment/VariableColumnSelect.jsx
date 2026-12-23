@@ -29,7 +29,7 @@ const NESTED = "__nested__";
 const EMPTY = "__empty__";
 const CONSTANT = "__constant__";
 
-const sub = { typography: "s3", lineHeight: "28px" };
+const sub = { typography: "s3", lineHeight: "25px" };
 
 const coverageWords = (c) =>
   c?.total
@@ -42,7 +42,7 @@ function OptionRow({ o, indent = false, showCoverageWords = false }) {
       {o.kind ? (
         <Iconify
           icon={kindIcon(o.kind)}
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", mr: 0.75, flexShrink: 0 }}
         />
       ) : null}

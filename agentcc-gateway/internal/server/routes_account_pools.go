@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
@@ -101,7 +102,9 @@ func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 		slog.Error("failed to initialize account pool manager", "error", err)
 		return
 	}
-	// Evict orgProviderCache immediately on account key rotation, OAuth refresh, update, or delete (P1-2).
+	// Evict orgProviderCache and copilotPoolCache immediately on account key rotation, OAuth refresh, update, or delete (P1-2).
+	copilotCache := newCopilotPoolCache()
+	s.copilotPoolCache = copilotCache
 	mgr.SetOnAccountChanged(func(workspaceID, accountID string) {
 		cacheOrg := workspaceID + ":pool:" + accountID
 		if s.OrgProviderCache != nil {
@@ -110,6 +113,7 @@ func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 		if s.handlers != nil && s.handlers.orgProviderCache != nil && s.handlers.orgProviderCache != s.OrgProviderCache {
 			s.handlers.orgProviderCache.Evict(cacheOrg)
 		}
+		copilotCache.EvictPrefix(cacheOrg)
 	})
 	s.accountPoolMgr = mgr
 	s.accountPoolHandler = accountpool.NewHTTPHandler(mgr, s.resolveAccountPoolCaller)
@@ -213,14 +217,14 @@ func (s *Server) matchesAdminHeaderToken(r *http.Request) bool {
 		return false
 	}
 	cfg := s.currentConfig()
-	if cfg == nil {
+	if cfg == nil || cfg.Admin.Token == "" {
 		return false
 	}
 	hdr := strings.TrimSpace(r.Header.Get("X-Gateway-Admin-Token"))
 	if hdr == "" {
 		return false
 	}
-	if cfg.Admin.Token != "" && subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.Token)) == 1 {
+	if subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.Token)) == 1 {
 		return true
 	}
 	if cfg.Admin.PreviousToken != "" && subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.PreviousToken)) == 1 {
@@ -565,39 +569,10 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	if secret == "" {
 		return nil, "", false, nil
 	}
-	if accountpool.IsDisallowedOAuthProvider(sel.Account.Provider) ||
-		accountpool.IsDisallowedOAuthProvider(sel.Account.OAuthProvider) ||
-		accountpool.IsDisallowedAnthropicOAuthToken(secret) {
-		return nil, "", false, nil
-	}
 
-	var p providers.Provider
-	if accountpool.IsCodexOAuthAccount(sel.Account, sel.Credentials) {
-		chatgptAcctID := sel.Account.ChatGPTAccountID
-		if chatgptAcctID == "" {
-			chatgptAcctID = sel.Credentials.ChatGPTAccountID
-		}
-		// Never forward OAuth tokens to a custom base_url; always pin Codex to official DefaultCodexResponsesURL.
-		p = accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, "", nil)
-	} else {
-		baseURL := ""
-		if !accountpool.IsOAuthAuthType(sel.Account.AuthType) {
-			if sel.Account.BaseURL != "" && !accountpool.IsAllowedProviderBaseURL(sel.Account.Provider, sel.Account.AuthType, sel.Account.OAuthProvider, sel.Account.BaseURL) {
-				return nil, "", false, nil
-			}
-			baseURL = sel.Account.BaseURL
-		}
-		tcfg := &tenant.ProviderConfig{
-			Enabled: true,
-			APIKey:  secret,
-			BaseURL: baseURL,
-			Models:  sel.Account.Models,
-		}
-		cacheOrg := poolProviderCacheOrg(caller.WorkspaceID, sel.Account.ID, secret)
-		p, err = h.orgProviderCache.GetOrCreateWithTenantConfig(cacheOrg, sel.Account.Provider, secret, tcfg)
-		if err != nil || p == nil {
-			return nil, "", false, nil
-		}
+	p, err := buildAccountPoolProviderWithOptions(h.orgProviderCache, h.copilotPoolCache, caller.WorkspaceID, sel, secret, h.allowConfigBaseURLForOAuth)
+	if err != nil || p == nil {
+		return nil, "", false, nil
 	}
 
 	upstreamModel := model
@@ -791,6 +766,180 @@ func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.Re
 	return nextProv, true
 }
 
+// copilotPoolCache caches *accountpool.CopilotUpstreamProvider instances per
+// pooled account credential version so short-lived Copilot session tokens are
+// reused across requests instead of re-exchanging on every call.
+type copilotPoolCache struct {
+	mu      sync.RWMutex
+	entries map[string]*accountpool.CopilotUpstreamProvider
+}
+
+func newCopilotPoolCache() *copilotPoolCache {
+	return &copilotPoolCache{
+		entries: make(map[string]*accountpool.CopilotUpstreamProvider),
+	}
+}
+
+func (c *copilotPoolCache) GetOrCreate(cacheKey, token string, scopes []string) *accountpool.CopilotUpstreamProvider {
+	if c == nil {
+		return accountpool.NewCopilotUpstreamProvider(token, scopes, "", "", nil)
+	}
+	c.mu.RLock()
+	if existing, ok := c.entries[cacheKey]; ok {
+		c.mu.RUnlock()
+		return existing
+	}
+	c.mu.RUnlock()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if existing, ok := c.entries[cacheKey]; ok {
+		return existing
+	}
+	p := accountpool.NewCopilotUpstreamProvider(token, scopes, "", "", nil)
+	c.entries[cacheKey] = p
+	return p
+}
+
+func (c *copilotPoolCache) EvictPrefix(prefix string) {
+	if c == nil || prefix == "" {
+		return
+	}
+	colonPrefix := prefix
+	if !strings.HasSuffix(colonPrefix, ":") {
+		colonPrefix += ":"
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, p := range c.entries {
+		if k == prefix || strings.HasPrefix(k, colonPrefix) {
+			if err := p.Close(); err != nil {
+				slog.Warn("failed to close cached copilot provider", "cache_key", k, "error", err)
+			}
+			delete(c.entries, k)
+		}
+	}
+}
+
+func (c *copilotPoolCache) CloseAll() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, p := range c.entries {
+		if err := p.Close(); err != nil {
+			slog.Warn("failed to close cached copilot provider", "cache_key", k, "error", err)
+		}
+		delete(c.entries, k)
+	}
+}
+
+// defaultAccountPoolOAuthTimeoutSeconds keeps pooled OAuth streams (e.g.
+// Claude Opus or Gemini reasoning models) from cutting off at 60 s when the
+// operator did not configure a provider-specific timeout in config.yaml.
+const defaultAccountPoolOAuthTimeoutSeconds = 300
+
+// usesOAuthSpecificBaseURL reports whether the provider's OAuth endpoint differs
+// from its API-key endpoint and must override any config.yaml base_url.
+func usesOAuthSpecificBaseURL(acct *accountpool.Account) bool {
+	if acct == nil {
+		return false
+	}
+	for _, raw := range []string{acct.Provider, acct.OAuthProvider} {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "xai", "xai-oauth", "grok",
+			"kimi", "kimi-oauth", "moonshot",
+			"qwen", "qwen-oauth", "dashscope", "alibaba":
+			return true
+		}
+	}
+	return false
+}
+
+func buildAccountPoolTenantConfig(sel *accountpool.SelectedAccount, secret string) (*tenant.ProviderConfig, error) {
+	return buildAccountPoolTenantConfigWithOptions(sel, secret, false)
+}
+
+func buildAccountPoolTenantConfigWithOptions(sel *accountpool.SelectedAccount, secret string, allowConfigBaseURL bool) (*tenant.ProviderConfig, error) {
+	if sel == nil || sel.Account == nil || secret == "" {
+		return nil, accountpool.ErrNoEligibleAccount
+	}
+	if !accountpool.IsOAuthAuthType(sel.Account.AuthType) {
+		if sel.Account.BaseURL != "" && !accountpool.IsAllowedProviderBaseURL(sel.Account.Provider, sel.Account.AuthType, sel.Account.OAuthProvider, sel.Account.BaseURL) {
+			return nil, errors.New("disallowed provider base_url")
+		}
+		return &tenant.ProviderConfig{
+			Enabled: true,
+			APIKey:  secret,
+			BaseURL: sel.Account.BaseURL,
+			Models:  sel.Account.Models,
+		}, nil
+	}
+	if sel.Account.BaseURL != "" && !usesOAuthSpecificBaseURL(sel.Account) &&
+		!accountpool.IsAllowedProviderBaseURL(sel.Account.Provider, sel.Account.AuthType, sel.Account.OAuthProvider, sel.Account.BaseURL) {
+		return nil, errors.New("disallowed provider base_url")
+	}
+	inf := accountpool.ResolveOAuthInferenceConfig(sel.Account, sel.Credentials)
+	baseURL := inf.BaseURL
+	if allowConfigBaseURL && sel.Account.BaseURL == "" {
+		baseURL = ""
+	}
+	return &tenant.ProviderConfig{
+		Enabled:     true,
+		APIKey:      secret,
+		BaseURL:     baseURL,
+		APIFormat:   inf.APIFormat,
+		Headers:     inf.Headers,
+		Models:      sel.Account.Models,
+		OAuthBearer: inf.OAuthBearer,
+	}, nil
+}
+
+// buildAccountPoolProvider builds (or reuses) the upstream provider client for
+// a selected pooled account across Codex, GitHub Copilot, and standard OAuth providers.
+func buildAccountPoolProvider(orgCache *providers.OrgProviderCache, copilotCache *copilotPoolCache, workspaceID string, sel *accountpool.SelectedAccount, secret string) (providers.Provider, error) {
+	return buildAccountPoolProviderWithOptions(orgCache, copilotCache, workspaceID, sel, secret, false)
+}
+
+func buildAccountPoolProviderWithOptions(orgCache *providers.OrgProviderCache, copilotCache *copilotPoolCache, workspaceID string, sel *accountpool.SelectedAccount, secret string, allowConfigBaseURL bool) (providers.Provider, error) {
+	if sel == nil || sel.Account == nil || secret == "" {
+		return nil, accountpool.ErrNoEligibleAccount
+	}
+	if accountpool.IsCodexOAuthAccount(sel.Account, sel.Credentials) {
+		chatgptAcctID := sel.Account.ChatGPTAccountID
+		if chatgptAcctID == "" {
+			chatgptAcctID = sel.Credentials.ChatGPTAccountID
+		}
+		// Never forward OAuth tokens to a custom base_url; always pin Codex to official DefaultCodexResponsesURL.
+		return accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, "", nil), nil
+	}
+	cacheOrg := poolProviderCacheOrg(workspaceID, sel.Account.ID, secret)
+	if accountpool.IsGitHubCopilotOAuthAccount(sel.Account, sel.Credentials) {
+		return copilotCache.GetOrCreate(cacheOrg, secret, sel.Account.OAuthScopes), nil
+	}
+	if orgCache == nil {
+		return nil, errors.New("provider cache unavailable")
+	}
+	tcfg, err := buildAccountPoolTenantConfigWithOptions(sel, secret, allowConfigBaseURL)
+	if err != nil {
+		return nil, err
+	}
+	// Preserve operator default_timeout when configured in config.yaml; when unset,
+	// default pooled OAuth accounts to 300s so long streams are not cut off at 60s.
+	if accountpool.IsOAuthAuthType(sel.Account.AuthType) && tcfg.Timeout == 0 && orgCache.BaseDefaultTimeout(sel.Account.Provider) <= 0 {
+		tcfg.Timeout = defaultAccountPoolOAuthTimeoutSeconds
+	}
+	p, err := orgCache.GetOrCreateWithTenantConfig(cacheOrg, sel.Account.Provider, secret, tcfg)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, errors.New("provider unavailable")
+	}
+	return p, nil
+}
+
 // poolProviderCacheOrg builds a provider cache key that binds the account ID AND a
 // short SHA-256 fingerprint of the active secret so an in-flight request using an old
 // credential can never re-cache a stale provider after rotation. Prefix eviction on
@@ -818,6 +967,9 @@ func isAccountPoolInstance(p any, workspaceID, accountID string) bool {
 		return false
 	}
 	if _, ok := p.(*accountpool.CodexUpstreamProvider); ok {
+		return true
+	}
+	if _, ok := p.(*accountpool.CopilotUpstreamProvider); ok {
 		return true
 	}
 	named, ok := p.(interface{ ID() string })

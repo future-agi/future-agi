@@ -103,7 +103,7 @@ const DeleteRuns = ({ open, onClose, selectedRows, refreshGrid }) => {
           mb={theme.spacing(1)}
           fontWeight={400}
           color="text.secondary"
-          fontSize={12}
+          fontSize={11}
         >
           Are you sure you want to delete the following run
           {runsToDelete.length !== 1 && "s"}?
@@ -139,7 +139,7 @@ const DeleteRuns = ({ open, onClose, selectedRows, refreshGrid }) => {
               p={theme.spacing(1.5)}
               borderRadius="8px"
             >
-              <Typography fontSize={12} fontWeight={500}>
+              <Typography fontSize={11} fontWeight={500}>
                 {run.runName}
               </Typography>
               <IconButton
@@ -157,8 +157,8 @@ const DeleteRuns = ({ open, onClose, selectedRows, refreshGrid }) => {
                 <Iconify
                   icon="solar:close-linear"
                   color="text.primary"
-                  width={16}
-                  height={16}
+                  width={14}
+                  height={14}
                 />
               </IconButton>
             </Box>

@@ -196,7 +196,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
           aria-label="Back to environments"
           onClick={() => navigate(paths.dashboard.simulate.environments.root)}
         >
-          <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={14} />
         </IconButton>
         <Typography noWrap sx={{ typography: "m1", minWidth: 0 }}>
           {`${sourceTitle || "Ready environment"} · copy`}
@@ -212,7 +212,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
               size="small"
               disabled={cancel.isPending || !canEdit}
               onClick={() => setConfirmingCancel(true)}
-              startIcon={<Iconify icon="solar:stop-circle-linear" width={16} />}
+              startIcon={<Iconify icon="solar:stop-circle-linear" width={14} />}
             >
               Cancel build
             </Button>

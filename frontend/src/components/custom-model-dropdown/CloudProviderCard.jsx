@@ -145,7 +145,7 @@ const CloudProviderCardComponent = ({
                   flexShrink: 0,
                 }}
               >
-                <Icon icon="solar:cloud-linear" width={16} height={16} />
+                <Icon icon="solar:cloud-linear" width={14} height={14} />
               </Box>
             )}
             <Typography
@@ -170,8 +170,8 @@ const CloudProviderCardComponent = ({
               <ShowComponent condition={!provider.configurationError}>
                 <Icon
                   icon="gg-check-o"
-                  width={16}
-                  height={16}
+                  width={14}
+                  height={14}
                   style={{
                     color: theme.palette.green[400],
                     marginRight: "2px",

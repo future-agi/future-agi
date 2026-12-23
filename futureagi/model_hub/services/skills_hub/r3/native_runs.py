@@ -67,7 +67,7 @@ from simulate.models.hosted_harness import (
     HostedHarnessReceipt,
     HostedHarnessScenario,
 )
-from simulate.services.hosted_harness import hash_secret
+from simulate.services.hosted_harness import attempt_displaced, hash_secret
 from simulate.services.skills_context_adapter import (
     PROTOCOL,
     NativeExecutionSpec,
@@ -795,6 +795,9 @@ def create_native_run(
             artifact_level="none",
             max_artifact_bytes=0,
             deadline_at=now + ATTEMPT_TTL,
+            # No agent and no build of one: nothing recorded at build time is read.
+            recorded_build_runtime=None,
+            recorded_build_digest=None,
         )
         reservation = spend_policy.reserve_admission(
             principal=principal,
@@ -903,7 +906,7 @@ def _locked_attempt(attempt_id: UUID) -> HostedHarnessAttempt:
     )
     if attempt.job.schema_version != SCHEMA_VERSION:
         raise _error("resource_not_found", "Native attempt not found.", 404)
-    if attempt.state in {
+    if attempt_displaced(attempt, attempt.job) or attempt.state in {
         HostedHarnessAttempt.State.COMPLETED,
         HostedHarnessAttempt.State.FAILED,
         HostedHarnessAttempt.State.CANCELED,

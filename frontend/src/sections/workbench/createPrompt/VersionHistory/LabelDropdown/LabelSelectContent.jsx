@@ -208,7 +208,7 @@ const LabelSelectContent = ({
               onDelete={
                 hasDeployPermission ? () => handleSelect(label) : undefined
               }
-              deleteIcon={<Iconify width={14} icon="solar:close-linear" />}
+              deleteIcon={<Iconify width={13} icon="solar:close-linear" />}
               sx={{
                 backgroundColor: colorMap?.backgroundColor,
                 color: colorMap?.color,
@@ -260,7 +260,7 @@ const LabelSelectContent = ({
           color="inherit"
           disabled={showCreateForm || !hasDeployPermission}
           onClick={() => setShowCreateForm(true)}
-          startIcon={<SvgColor width={16} src="/assets/icons/ic_add.svg" />}
+          startIcon={<SvgColor width={14} src="/assets/icons/ic_add.svg" />}
         >
           <Typography typography="s3" fontWeight={500}>
             Add custom tag

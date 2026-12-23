@@ -117,7 +117,7 @@ const DisplayMenu = ({
               fontWeight: "fontWeightRegular",
               display: "block",
               textTransform: "none",
-              fontSize: "12px",
+              fontSize: "11px",
               letterSpacing: "0.5px",
               mb: 0.5,
             }}

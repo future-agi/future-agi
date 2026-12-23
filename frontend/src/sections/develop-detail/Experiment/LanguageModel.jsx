@@ -175,7 +175,7 @@ const LanguageModel = ({ control, fieldName }) => {
               variant="soft"
               color="primary"
               deleteIcon={
-                <SvgColor width={14} src="/assets/icons/ic_close.svg" />
+                <SvgColor width={13} src="/assets/icons/ic_close.svg" />
               }
               sx={{
                 padding: (theme) => theme.spacing(0.5, 1),

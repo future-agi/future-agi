@@ -1,4 +1,4 @@
-import { Box, useTheme } from "@mui/material";
+import { Alert, Box, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
 import ImporvedPromptHeader from "./ImporvedPromptHeader";
@@ -33,6 +33,7 @@ export default function ImprovedPrompt({
   promptController,
   loadingStage,
   streamedText,
+  errorMessage,
 }) {
   const theme = useTheme();
 
@@ -97,7 +98,22 @@ export default function ImprovedPrompt({
               stage={loadingStage}
             />
           ) : (
-            <GeneratedMarkdown content={improvedPrompt} variables={variables} />
+            <>
+              {errorMessage && (
+                <Alert
+                  severity="error"
+                  sx={{ mb: improvedPrompt ? 2 : 0 }}
+                >
+                  {errorMessage}
+                </Alert>
+              )}
+              {improvedPrompt && (
+                <GeneratedMarkdown
+                  content={improvedPrompt}
+                  variables={variables}
+                />
+              )}
+            </>
           )}
         </ShowComponent>
       </Box>
@@ -120,4 +136,5 @@ ImprovedPrompt.propTypes = {
     isImprovingPrompt: PropTypes.bool,
   }),
   streamedText: PropTypes.string,
+  errorMessage: PropTypes.string,
 };

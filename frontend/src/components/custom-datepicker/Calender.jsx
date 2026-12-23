@@ -63,11 +63,11 @@ export default function Calendar({
           sx={{ border: "1px solid var(--border-light)" }}
           onClick={onPrevMonth}
         >
-          <Iconify icon="solar:alt-arrow-left-linear" sx={{ fontSize: 12 }} />{" "}
+          <Iconify icon="solar:alt-arrow-left-linear" sx={{ fontSize: 10 }} />{" "}
           {/* smaller icon */}
         </IconButton>
 
-        <Typography fontWeight="500" fontSize={12} color="text.primary">
+        <Typography fontWeight="500" fontSize={11} color="text.primary">
           {format(monthStart, "MMMM yyyy")}
         </Typography>
         <IconButton
@@ -81,7 +81,7 @@ export default function Calendar({
       {/* Weekdays */}
       <Box display="grid" gridTemplateColumns="repeat(7, 1fr)" mb={0.5}>
         {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((d) => (
-          <Typography key={d} fontSize={11} align="center" color="text.primary">
+          <Typography key={d} fontSize={10} align="center" color="text.primary">
             {d}
           </Typography>
         ))}

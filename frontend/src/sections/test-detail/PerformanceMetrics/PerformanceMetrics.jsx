@@ -155,8 +155,8 @@ export default function PerformanceMetrics() {
         <Stack direction={"row"} gap={1} alignItems={"center"}>
           <SvgColor
             sx={{
-              height: "18px",
-              width: "18px",
+              height: "16px",
+              width: "16px",
               bgcolor: "text.primary",
             }}
             src="/assets/icons/ic_performace.svg"
@@ -172,8 +172,8 @@ export default function PerformanceMetrics() {
         <IconButton onClick={() => setCollapse((prev) => !prev)}>
           <SvgColor
             sx={{
-              height: "24px",
-              width: "24px",
+              height: "22px",
+              width: "22px",
               color: "text.primary",
               rotate: collapse ? "0deg" : "180deg",
               transition: "rotate 0.2s ease-in-out",
@@ -233,7 +233,7 @@ export default function PerformanceMetrics() {
             }}
             startIcon={
               <SvgColor
-                width={16}
+                width={14}
                 sx={{
                   rotate: "180deg",
                 }}

@@ -232,7 +232,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ display: "block", fontSize: "11px" }}
+              sx={{ display: "block", fontSize: "10px" }}
             >
               Pinpointing which parts of the input caused the failure. Usually
               30–90 seconds.
@@ -267,7 +267,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "11px" }}
+              sx={{ fontSize: "10px" }}
             >
               {pollData.error_message}
             </Typography>
@@ -306,7 +306,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
         >
           <Iconify
             icon="solar:target-bold"
-            width={18}
+            width={16}
             sx={{ color: "primary.main", flexShrink: 0 }}
           />
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -320,7 +320,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ display: "block", fontSize: "11px" }}
+              sx={{ display: "block", fontSize: "10px" }}
             >
               Pinpoint which parts of the input caused this eval to fail.
             </Typography>
@@ -347,7 +347,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
         <Typography
           variant="caption"
           color="status.danger.fg"
-          sx={{ fontSize: "11px" }}
+          sx={{ fontSize: "10px" }}
         >
           {triggerMutation.error?.response?.data?.result ||
             triggerMutation.error?.message ||

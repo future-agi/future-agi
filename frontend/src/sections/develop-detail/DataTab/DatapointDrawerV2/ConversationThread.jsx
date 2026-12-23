@@ -55,12 +55,12 @@ const ToolCallChip = ({ call, messages }) => {
       >
         <Iconify
           icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Iconify
           icon="solar:tuning-2-linear"
-          width={12}
+          width={11}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Box
@@ -240,7 +240,7 @@ const EvalBadge = ({ verdict }) => {
         color: pass ? "status.success.fg" : "status.danger.fg",
       }}
     >
-      <Iconify icon={pass ? "solar:check-linear" : "solar:close-linear"} width={12} />
+      <Iconify icon={pass ? "solar:check-linear" : "solar:close-linear"} width={11} />
       Helpfulness
     </Box>
   );
@@ -386,7 +386,7 @@ const ConversationThread = ({
                         });
                       }}
                     >
-                      <Iconify icon="solar:copy-linear" width={12} />
+                      <Iconify icon="solar:copy-linear" width={11} />
                     </IconButton>
                   </CustomTooltip>
                 </Stack>

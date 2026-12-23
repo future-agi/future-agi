@@ -159,7 +159,7 @@ const HttpRunForm = ({
   return (
     <RunCardShell
       icon={
-        <Iconify icon="solar:plug-circle-linear" width={16} sx={{ color: "text.secondary" }} />
+        <Iconify icon="solar:plug-circle-linear" width={14} sx={{ color: "text.secondary" }} />
       }
       letters={letters}
       title="HTTP endpoint"

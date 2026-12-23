@@ -31,8 +31,8 @@ export const commonPropTypes = {
 export const buttonSx = {
   minWidth: "max-content",
   width: "100%",
-  fontSize: "12px",
-  lineHeight: "18px",
+  fontSize: "11px",
+  lineHeight: "16px",
   padding: "6px 24px",
   color: "primary.main",
   borderColor: "primary.main",

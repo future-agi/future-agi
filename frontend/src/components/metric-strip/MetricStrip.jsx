@@ -18,14 +18,14 @@ const DELTA = {
 // "sm" is the History tab's lighter strip: 11px labels and hints, 15px figures.
 const TEXT = {
   md: {
-    label: { fontSize: 12 },
-    value: { fontSize: 20, lineHeight: "28px" },
+    label: { fontSize: 11 },
+    value: { fontSize: 18, lineHeight: "25px" },
     hint: {},
   },
   sm: {
-    label: { fontSize: 11, fontWeight: 500 },
-    value: { fontSize: 15, lineHeight: "22px" },
-    hint: { fontSize: 11, mt: 0.25 },
+    label: { fontSize: 10, fontWeight: 500 },
+    value: { fontSize: 14, lineHeight: "20px" },
+    hint: { fontSize: 10, mt: 0.25 },
   },
 };
 
@@ -111,8 +111,8 @@ export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
               noWrap={wrap}
               sx={{
                 ...dsTypography.caption,
-                fontSize: 12,
-                lineHeight: "16px",
+                fontSize: 11,
+                lineHeight: "14px",
                 color: "text.tertiary",
                 ...text.label,
               }}
@@ -145,7 +145,7 @@ export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
             <Typography
               sx={{
                 ...dsTypography.caption,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 500,
                 color: DELTA[item.trend] || "text.tertiary",
               }}
@@ -160,8 +160,8 @@ export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
                 noWrap={wrap}
                 sx={{
                   ...dsTypography.caption,
-                  fontSize: 12,
-                  lineHeight: "16px",
+                  fontSize: 11,
+                  lineHeight: "14px",
                   color: item.hintRole
                     ? `status.${item.hintRole}.fg`
                     : "text.tertiary",

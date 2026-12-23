@@ -58,8 +58,8 @@ const MoreAction = ({ data, promptName, handleEdit }) => {
     <Box sx={{ display: "flex", alignItems: "center" }}>
       <Iconify
         icon="solar:menu-dots-vertical-linear"
-        width="24px"
-        height="24px"
+        width="22px"
+        height="22px"
         sx={{
           cursor: "pointer",
           color: "text.primary",

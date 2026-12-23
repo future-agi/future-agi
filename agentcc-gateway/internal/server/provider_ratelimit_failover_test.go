@@ -912,6 +912,7 @@ func TestProviderRateLimit_Gateway429NeverPoisonsAccountPoolAndPoolHopEnforcesLi
 		t.Cleanup(rlPlugin.Stop)
 		engine := pipeline.NewEngine(authplugin.New(keyStore, true), rlPlugin)
 		srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), tenants, nil)
+		srv.handlers.allowConfigBaseURLForOAuth = true
 		srv.ready.Store(true)
 		t.Cleanup(func() { srv.Shutdown(context.Background()) })
 
@@ -1036,6 +1037,7 @@ func TestProviderRateLimit_PoolToManagedModelFallbackEnforcesOperatorLimit(t *te
 	t.Cleanup(rlPlugin.Stop)
 	engine := pipeline.NewEngine(authplugin.New(keyStore, true), rlPlugin)
 	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	srv.handlers.allowConfigBaseURLForOAuth = true
 	srv.ready.Store(true)
 	t.Cleanup(func() { srv.Shutdown(context.Background()) })
 

@@ -141,7 +141,7 @@ export default function ToolsCard({
                           >
                             <Iconify
                               icon="solar:trash-bin-minimalistic-linear"
-                              width={16}
+                              width={14}
                             />
                           </IconButton>
                         </ViewerLock>
@@ -151,7 +151,7 @@ export default function ToolsCard({
                         // chevron here means the row expands in place.
                         <Iconify
                           icon="solar:alt-arrow-right-linear"
-                          width={14}
+                          width={13}
                           sx={{ color: "text.tertiary", flexShrink: 0 }}
                         />
                       )}

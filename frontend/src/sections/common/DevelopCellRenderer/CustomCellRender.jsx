@@ -180,7 +180,7 @@ const BaseCellRender = (props) => {
             {isValueTypeArray ? (
               <GenerateDiffText cellText={value} />
             ) : (
-              <CellMarkdown fontSize={12} text={valueReason} />
+              <CellMarkdown fontSize={11} text={valueReason} />
             )}
           </Box>
           {expanded && isScrollable && !hasScrolled && (

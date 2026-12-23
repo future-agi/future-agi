@@ -53,7 +53,7 @@ export const StatusCellRenderer = (props) => {
         sx={{
           marginLeft: theme.spacing(1),
           color: theme.palette.error.main,
-          fontSize: "12px",
+          fontSize: "11px",
         }}
       >
         Error
@@ -383,7 +383,7 @@ export default function CompareDatasetDetailContent({
                 arrow
               >
                 <Iconify
-                  width={16}
+                  width={14}
                   icon="solar:info-circle-linear"
                   sx={{ color: "text.secondary", marginLeft: 0.5 }}
                 />

@@ -139,7 +139,7 @@ const TraceCardRightSection = ({
           {tabsConfig.map((tab, index) => (
             <Tab
               key={tab.label}
-              icon={<SvgColor sx={{ width: "16px" }} src={tab.icon} />}
+              icon={<SvgColor sx={{ width: "14px" }} src={tab.icon} />}
               iconPosition="start"
               label={`${tab.label} ${
                 tab.label === "Evaluations"
@@ -187,7 +187,7 @@ const TraceCardRightSection = ({
           startIcon={
             <SvgColor
               src="/assets/icons/custom/eye.svg"
-              width="16px"
+              width="14px"
               sx={{ color: "text.primary" }}
             />
           }

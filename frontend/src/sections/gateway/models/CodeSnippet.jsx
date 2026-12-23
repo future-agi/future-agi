@@ -63,7 +63,7 @@ const CodeSnippet = ({ snippets, ariaLabel = "Code example" }) => {
           <IconButton size="small" onClick={handleCopy} aria-label="Copy code">
             <SvgColor
               src="/assets/icons/ic_copy.svg"
-              sx={{ width: 16, height: 16 }}
+              sx={{ width: 14, height: 14 }}
             />
           </IconButton>
         </Tooltip>

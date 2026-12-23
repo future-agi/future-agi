@@ -33,8 +33,8 @@ const InputSection = ({
           <Tooltip title={tooltipText} arrow>
             <SvgColor
               sx={{
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
                 color: "text.primary",
               }}
               src={icon}

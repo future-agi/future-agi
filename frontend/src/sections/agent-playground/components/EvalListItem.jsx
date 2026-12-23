@@ -25,7 +25,7 @@ export default function EvalListItem({ evalItem, onEdit, onRemove }) {
           >
             {evalItem.name}
           </Typography>
-          <Typography color="text.secondary" fontWeight={400} fontSize={12}>
+          <Typography color="text.secondary" fontWeight={400} fontSize={11}>
             Updated at - {format(new Date(), "MM/dd/yyyy, HH:mm")}
           </Typography>
 
@@ -38,11 +38,11 @@ export default function EvalListItem({ evalItem, onEdit, onRemove }) {
             }}
           >
             <ShowComponent condition={!!evalItem?.groupName}>
-              <Typography color="text.secondary" fontWeight={400} fontSize={12}>
+              <Typography color="text.secondary" fontWeight={400} fontSize={11}>
                 {`Group name - ${evalItem?.groupName}.`}
               </Typography>
             </ShowComponent>
-            <Typography color="text.secondary" fontWeight={400} fontSize={12}>
+            <Typography color="text.secondary" fontWeight={400} fontSize={11}>
               {`Required Columns - ${
                 Array.isArray(evalItem.evalRequiredKeys)
                   ? evalItem.evalRequiredKeys.join(", ")
@@ -64,8 +64,8 @@ export default function EvalListItem({ evalItem, onEdit, onRemove }) {
           <SvgColor
             src="/assets/icons/ic_edit.svg"
             sx={{
-              width: 20,
-              height: 20,
+              width: 18,
+              height: 18,
             }}
           />
         </IconButton>
@@ -82,8 +82,8 @@ export default function EvalListItem({ evalItem, onEdit, onRemove }) {
           <SvgColor
             src="/assets/icons/ic_delete.svg"
             sx={{
-              height: 20,
-              width: 20,
+              height: 18,
+              width: 18,
             }}
           />
         </IconButton>

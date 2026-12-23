@@ -3616,8 +3616,22 @@ class DashboardQueryBuilder:
         deadline: "ReadDeadline | None" = None,
         trace_execute: "EvidenceExecute | None" = None,
         memo: dict[Any, Any] | None = None,
+        degrade_on_lookup_error: bool = False,
     ) -> list[tuple[dict, list[dict]]]:
-        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts."""
+        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts.
+
+        A row whose label holds a URL is kept only when every URL-bearing part
+        has a source trace that keeps its recordings. Rows that are withheld or
+        cannot be verified (a slot with no span source such as an annotation
+        label or an end user, a label that does not split into the breakdown
+        slots, a failed or timed-out lookup, a read-only lane) are dropped. The
+        metric keeps its completeness, so the widget still renders every other
+        row instead of failing the whole query.
+
+        With ``degrade_on_lookup_error`` (the exact-snapshot worker), a metric
+        whose lookup failed or timed out is marked degraded instead, so the
+        snapshot is not published and the refresh is retried.
+        """
         if not self.breakdowns or not metric_results:
             return metric_results
         has_url_row = any(
@@ -3648,7 +3662,6 @@ class DashboardQueryBuilder:
             widen_on_miss = metric_type == "eval_metric"
             needed: dict[tuple[int, str, str], list[str]] = {}
             parsed_rows: list[tuple[dict, bool, list[str] | None]] = []
-            metric_incomplete = False
 
             for row in rows:
                 raw_label = row.get("breakdown_value")
@@ -3656,12 +3669,10 @@ class DashboardQueryBuilder:
                     parsed_rows.append((row, False, None))
                     continue
                 if not slots:
-                    metric_incomplete = True
                     parsed_rows.append((row, True, None))
                     continue
                 parts = [raw_label] if len(slots) == 1 else raw_label.split(" / ")
                 if len(parts) != len(slots):
-                    metric_incomplete = True
                     parsed_rows.append((row, True, None))
                     continue
                 row_checkable = True
@@ -3675,10 +3686,10 @@ class DashboardQueryBuilder:
                         )
                     else:
                         row_checkable = False
-                        metric_incomplete = True
                 parsed_rows.append((row, True, parts if row_checkable else None))
 
             served_by_slot: dict[int, frozenset[str]] = {}
+            lookup_errored = False
             for (slot_idx, slot_kind, slot_key), candidates in needed.items():
                 attribute_key: str | None = None
                 use_tag_array = False
@@ -3696,7 +3707,6 @@ class DashboardQueryBuilder:
 
                     spec = system_metric_url_source_spec(slot_key)
                     if spec is None:
-                        metric_incomplete = True
                         continue
                     value_sql, held_sql, use_tag_array = spec
 
@@ -3716,8 +3726,7 @@ class DashboardQueryBuilder:
                     memo=active_memo,
                 )
                 served_by_slot[slot_idx] = verdicts.served
-                if not verdicts.complete:
-                    metric_incomplete = True
+                lookup_errored = lookup_errored or verdicts.errored
 
             filtered_rows: list[dict] = []
             for row, is_url_row, row_parts in parsed_rows:
@@ -3733,7 +3742,7 @@ class DashboardQueryBuilder:
                 ):
                     filtered_rows.append(row)
 
-            if metric_incomplete:
+            if lookup_errored and degrade_on_lookup_error:
                 updated_info = dict(metric_info)
                 updated_info["query_complete"] = False
                 updated_info["query_status"] = "degraded"
@@ -4870,13 +4879,14 @@ class DashboardQueryBuilder:
                         raise InvalidMetricCombinationError(
                             "Range filters require numeric annotation output"
                         )
-                    json_key = "value" if output_type == "thumbs_up_down" else "text"
                     filter_expr = (
-                        f"JSONExtract({annotation_alias}.value, '{json_key}', "
+                        f"JSONExtract({annotation_alias}.value, 'text', "
                         "'Nullable(String)')"
                     )
                     filter_value = _coerce_string_filter_value(val, op)
                     if output_type == "thumbs_up_down":
+                        # The vote the annotation metric counts, however stored.
+                        filter_expr = thumbs_vote_sql_expr(f"{annotation_alias}.value")
                         thumb_tokens = {
                             "thumbs up": "up",
                             "thumbs down": "down",
@@ -4905,11 +4915,19 @@ class DashboardQueryBuilder:
                             filter_value = thumb_tokens.get(
                                 filter_value.strip().lower(), filter_value
                             )
-                    filter_condition = f"{filter_expr} IS NOT NULL AND " + (
-                        f"notEmpty({filter_expr})"
-                        if is_presence
-                        else f"{filter_expr} {op_symbol} %({val_key})s"
-                    )
+                    if output_type == "thumbs_up_down":
+                        # A blank or unknown vote matches no filter, negative included.
+                        filter_condition = f"{filter_expr} IN ('up', 'down')"
+                        if not is_presence:
+                            filter_condition += (
+                                f" AND {filter_expr} {op_symbol} %({val_key})s"
+                            )
+                    else:
+                        filter_condition = f"{filter_expr} IS NOT NULL AND " + (
+                            f"notEmpty({filter_expr})"
+                            if is_presence
+                            else f"{filter_expr} {op_symbol} %({val_key})s"
+                        )
                 else:
                     raise InvalidMetricCombinationError(
                         f"'{leaf_column}' annotations of type "

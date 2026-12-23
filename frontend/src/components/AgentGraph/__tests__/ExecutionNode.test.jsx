@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 
@@ -16,7 +16,20 @@ vi.mock("src/components/svg-color", () => ({
   default: ({ src }) => <div data-testid="svg-color" data-src={src} />,
 }));
 
+vi.mock("src/components/iconify", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ icon, sx }) => (
+    <div data-testid="iconify" data-icon={icon} data-color={sx?.color} />
+  ),
+}));
+
 import ExecutionNode from "../ExecutionNode";
+import { useNodeTemplateStore } from "src/sections/agent-playground/nodeKit/templateStore";
+import { UNAVAILABLE_ICON } from "src/sections/agent-playground/nodeKit/icons";
+import {
+  ALL_TEMPLATES,
+  CONDITIONAL_TEMPLATE,
+} from "src/sections/agent-playground/nodeKit/__tests__/fixtures";
 
 const theme = createTheme({
   palette: {
@@ -50,6 +63,10 @@ const renderNode = (data = {}) =>
   );
 
 describe("ExecutionNode", () => {
+  beforeEach(() => {
+    useNodeTemplateStore.setState({ templates: ALL_TEMPLATES, loaded: true });
+  });
+
   it("renders the label text", () => {
     renderNode({ label: "My Node" });
     expect(screen.getByText("My Node")).toBeInTheDocument();
@@ -88,23 +105,27 @@ describe("ExecutionNode", () => {
     expect(outerBox).toHaveStyle({ opacity: "1" });
   });
 
-  it("renders SvgColor icon", () => {
-    renderNode({ frontendNodeType: "llm_prompt" });
-    expect(screen.getByTestId("svg-color")).toBeInTheDocument();
+  it("takes the icon and colour of a template type from the served template", () => {
+    renderNode({ frontendNodeType: CONDITIONAL_TEMPLATE.name });
+    const icon = screen.getByTestId("iconify");
+    expect(icon).toHaveAttribute("data-icon", "solar:routing-2-linear");
+    expect(icon).toHaveAttribute("data-color", "status.info.fg");
   });
 
-  it("renders with default config for unknown frontendNodeType", () => {
+  it("takes the llm_prompt icon from the registry, like the builder card", () => {
+    renderNode({ frontendNodeType: "llm_prompt" });
+    expect(screen.getByTestId("iconify")).toHaveAttribute(
+      "data-icon",
+      "solar:chat-round-line-linear",
+    );
+  });
+
+  it("shows the unavailable icon for an unknown type", () => {
     renderNode({ frontendNodeType: "unknown_type" });
-    // Falls back to llm_prompt config — still renders
     expect(screen.getByText("Test Node")).toBeInTheDocument();
-    expect(screen.getByTestId("svg-color")).toBeInTheDocument();
-  });
-
-  it("renders SvgColor with icon src from NODE_TYPE_CONFIG", () => {
-    renderNode({ frontendNodeType: "llm_prompt" });
-    expect(screen.getByTestId("svg-color")).toHaveAttribute(
-      "data-src",
-      "/assets/icons/ic_chat_single.svg",
+    expect(screen.getByTestId("iconify")).toHaveAttribute(
+      "data-icon",
+      UNAVAILABLE_ICON,
     );
   });
 

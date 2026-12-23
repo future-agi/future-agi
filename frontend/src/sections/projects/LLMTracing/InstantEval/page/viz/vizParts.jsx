@@ -201,7 +201,7 @@ export function InfoTip({ tip, name }) {
           },
         }}
       >
-        <Iconify icon="solar:info-circle-linear" width={14} />
+        <Iconify icon="solar:info-circle-linear" width={13} />
       </Box>
     </Tooltip>
   );
@@ -262,7 +262,7 @@ export function VizCard({
               ? "solar:alt-arrow-down-linear"
               : "solar:alt-arrow-right-linear"
           }
-          width={14}
+          width={13}
         />
       </Box>
       {title}
@@ -416,9 +416,10 @@ export const answerRamp = (hue, mode = "light") => [
 /** A quoted answer: “No”. */
 export const quoted = (answer) => `“${answer}”`;
 
-export function Swatch({ color, hollow, size = 10, sx }) {
+export function Swatch({ color, hollow, size = 10, sx, ...rest }) {
   return (
     <Box
+      {...rest}
       component="span"
       aria-hidden
       sx={{

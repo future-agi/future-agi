@@ -52,21 +52,21 @@ const StatCard = ({ icon, label, value, color, bgColor }) => (
     >
       <Iconify
         icon={icon}
-        width={20}
+        width={18}
         sx={{ color: color || "text.secondary" }}
       />
     </Box>
     <Box>
       <Typography
         variant="h6"
-        sx={{ fontSize: "16px", fontWeight: 600, lineHeight: 1.2 }}
+        sx={{ fontSize: "14px", fontWeight: 600, lineHeight: 1.2 }}
       >
         {value}
       </Typography>
       <Typography
         variant="caption"
         color="text.secondary"
-        sx={{ fontSize: "12px" }}
+        sx={{ fontSize: "11px" }}
       >
         {label}
       </Typography>
@@ -143,7 +143,7 @@ const ErrorGroupCard = ({ group, defaultExpanded = false }) => {
             flexShrink: 0,
           })}
         >
-          <Iconify icon={group.icon} width={20} sx={{ color: `${sev}.main` }} />
+          <Iconify icon={group.icon} width={18} sx={{ color: `${sev}.main` }} />
         </Box>
 
         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -159,7 +159,7 @@ const ErrorGroupCard = ({ group, defaultExpanded = false }) => {
             <Typography
               variant="subtitle2"
               fontWeight={600}
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               {group.title}
             </Typography>
@@ -176,7 +176,7 @@ const ErrorGroupCard = ({ group, defaultExpanded = false }) => {
             variant="body2"
             color="text.secondary"
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontFamily: "monospace",
               wordBreak: "break-word",
               whiteSpace: "pre-wrap",
@@ -193,7 +193,7 @@ const ErrorGroupCard = ({ group, defaultExpanded = false }) => {
                 }}
                 sx={{
                   ml: 0.5,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: "primary.main",
                   cursor: "pointer",
                   fontFamily: "inherit",
@@ -213,7 +213,7 @@ const ErrorGroupCard = ({ group, defaultExpanded = false }) => {
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: "text.disabled" }}
           />
         </IconButton>
@@ -241,7 +241,7 @@ const ErrorGroupCard = ({ group, defaultExpanded = false }) => {
                 sx={{
                   display: "block",
                   mb: 0.5,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   textTransform: "none",
                   letterSpacing: "0.5px",
                   color: "text.disabled",
@@ -266,7 +266,7 @@ const ErrorGroupCard = ({ group, defaultExpanded = false }) => {
                     component="li"
                     variant="body2"
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       lineHeight: 1.55,
                       color: "text.secondary",
                     }}
@@ -287,7 +287,7 @@ const ErrorGroupCard = ({ group, defaultExpanded = false }) => {
                 sx={{
                   display: "block",
                   mb: 0.5,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   textTransform: "none",
                   letterSpacing: "0.5px",
                   color: "text.disabled",
@@ -312,7 +312,7 @@ const ErrorGroupCard = ({ group, defaultExpanded = false }) => {
                   >
                     <Typography
                       sx={{
-                        fontSize: "12px",
+                        fontSize: "11px",
                         fontFamily: "monospace",
                         color: "text.secondary",
                         wordBreak: "break-word",
@@ -388,7 +388,7 @@ const WarningGroupCard = ({ group, defaultExpanded = false }) => {
         >
           <Iconify
             icon="solar:danger-triangle-linear"
-            width={20}
+            width={18}
             sx={{ color: "warning.main" }}
           />
         </Box>
@@ -405,7 +405,7 @@ const WarningGroupCard = ({ group, defaultExpanded = false }) => {
             <Typography
               variant="subtitle2"
               fontWeight={600}
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               {warningTypeLabel(group.type)}
             </Typography>
@@ -421,7 +421,7 @@ const WarningGroupCard = ({ group, defaultExpanded = false }) => {
           <Typography
             variant="body2"
             color="text.secondary"
-            sx={{ fontSize: "12px", lineHeight: 1.5 }}
+            sx={{ fontSize: "11px", lineHeight: 1.5 }}
           >
             {message}
           </Typography>
@@ -434,7 +434,7 @@ const WarningGroupCard = ({ group, defaultExpanded = false }) => {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={14}
+              width={13}
               sx={{ color: "text.disabled" }}
             />
           </IconButton>
@@ -448,7 +448,7 @@ const WarningGroupCard = ({ group, defaultExpanded = false }) => {
             sx={{
               display: "block",
               mb: 0.5,
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.disabled",
             }}
           >
@@ -478,7 +478,7 @@ const WarningGroupCard = ({ group, defaultExpanded = false }) => {
                 sx={{
                   display: "block",
                   mb: 0.5,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: "text.disabled",
                 }}
               >
@@ -859,11 +859,11 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Started
             </Typography>
-            <Typography variant="body2" sx={{ fontSize: "12px" }}>
+            <Typography variant="body2" sx={{ fontSize: "11px" }}>
               {format(new Date(startTime), "MMM dd, yyyy h:mm a")}
             </Typography>
           </Box>
@@ -872,11 +872,11 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               >
                 {isFailed ? "Ended" : "Completed"}
               </Typography>
-              <Typography variant="body2" sx={{ fontSize: "12px" }}>
+              <Typography variant="body2" sx={{ fontSize: "11px" }}>
                 {format(new Date(endTime), "MMM dd, yyyy h:mm a")}
               </Typography>
             </Box>
@@ -886,13 +886,13 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               >
                 Status
               </Typography>
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <CircularProgress size={12} thickness={5} />
-                <Typography variant="body2" sx={{ fontSize: "12px" }}>
+                <Typography variant="body2" sx={{ fontSize: "11px" }}>
                   Running ({formatDistanceToNow(new Date(startTime))} elapsed)
                 </Typography>
               </Box>
@@ -914,7 +914,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
             }}
           >
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <Typography variant="subtitle2" sx={{ fontSize: "12px" }}>
+              <Typography variant="subtitle2" sx={{ fontSize: "11px" }}>
                 Warnings
               </Typography>
               <Chip
@@ -929,7 +929,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
             <Typography
               variant="caption"
               color="text.disabled"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               {warningsCount} run{warningsCount !== 1 ? "s" : ""} with warnings,
               grouped by type below
@@ -951,12 +951,12 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
             >
               <Iconify
                 icon="solar:info-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "info.main", flexShrink: 0 }}
               />
               <Typography
                 variant="caption"
-                sx={{ fontSize: "12px", color: "text.secondary" }}
+                sx={{ fontSize: "11px", color: "text.secondary" }}
               >
                 Showing the most common warning types. Rarer warning groups are
                 hidden.
@@ -989,7 +989,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
             }}
           >
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <Typography variant="subtitle2" sx={{ fontSize: "12px" }}>
+              <Typography variant="subtitle2" sx={{ fontSize: "11px" }}>
                 Error Log
               </Typography>
               <Chip
@@ -1004,7 +1004,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
             <Typography
               variant="caption"
               color="text.disabled"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               {errorsCount} total error
               {errorsCount !== 1 ? "s" : ""} — grouped by type
@@ -1029,12 +1029,12 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
             >
               <Iconify
                 icon="solar:info-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "info.main", flexShrink: 0 }}
               />
               <Typography
                 variant="caption"
-                sx={{ fontSize: "12px", color: "text.secondary" }}
+                sx={{ fontSize: "11px", color: "text.secondary" }}
               >
                 Showing the top {errorGroups.length} error types by frequency.
                 Rarer error types are hidden — fix the biggest groups first and
@@ -1075,13 +1075,13 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
                 ? "solar:check-circle-bold"
                 : "solar:info-circle-bold"
             }
-            width={32}
+            width={29}
             sx={{ color: allSucceeded ? "success.main" : "info.main", mb: 1 }}
           />
           <Typography
             variant="body2"
             color="text.secondary"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             {allSucceeded
               ? "All evaluation runs completed without errors"

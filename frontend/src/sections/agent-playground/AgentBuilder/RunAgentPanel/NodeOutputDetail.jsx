@@ -30,6 +30,12 @@ import {
   isNotRefusedQuery,
   isRefusedRead,
 } from "../../utils/workflowExecution";
+import useRunOutputSpec from "../../nodeKit/useRunOutputSpec";
+import {
+  portRendererName,
+  resolvePortRenderer,
+  resolveSummaryRenderer,
+} from "../../nodeKit/renderers";
 import NodeErrorAlert from "./NodeErrorAlert";
 
 const tryParseJson = (str) => {
@@ -160,15 +166,40 @@ PayloadContent.propTypes = {
   value: PropTypes.any,
 };
 
+// An output port through the template's run_output renderer (json default).
+const RunOutputValue = ({ value, port, runOutput }) => {
+  const Renderer = resolvePortRenderer(
+    portRendererName(runOutput, port?.port_display_name),
+  );
+  return <Renderer value={value} port={port} Default={PayloadContent} />;
+};
+
+RunOutputValue.propTypes = {
+  value: PropTypes.any,
+  port: PropTypes.object,
+  runOutput: PropTypes.object.isRequired,
+};
+
 // Used in paired mode (equal input/output counts) — renders a single payload string
-const TextCellRendererWrapper = ({ value }) => <PayloadContent value={value} />;
+const TextCellRendererWrapper = ({ value, data, runOutput }) =>
+  runOutput && data?.outputPort ? (
+    <RunOutputValue
+      value={value}
+      port={data.outputPort}
+      runOutput={runOutput}
+    />
+  ) : (
+    <PayloadContent value={value} />
+  );
 
 TextCellRendererWrapper.propTypes = {
   value: PropTypes.string,
+  data: PropTypes.object,
+  runOutput: PropTypes.object,
 };
 
 // Used in stacked mode (unequal counts) — renders array of ports vertically
-const PortListCellRenderer = ({ value }) => {
+const PortListCellRenderer = ({ value, runOutput }) => {
   const ports = value || [];
 
   if (ports.length === 0) {
@@ -201,7 +232,15 @@ const PortListCellRenderer = ({ value }) => {
         <Box key={port.portId || i}>
           {i > 0 && <Divider />}
           <Box sx={{ p: "4px 8px" }}>
-            <PayloadContent value={port.payload ?? ""} />
+            {runOutput ? (
+              <RunOutputValue
+                value={port.payload ?? ""}
+                port={port}
+                runOutput={runOutput}
+              />
+            ) : (
+              <PayloadContent value={port.payload ?? ""} />
+            )}
           </Box>
         </Box>
       ))}
@@ -211,7 +250,22 @@ const PortListCellRenderer = ({ value }) => {
 
 PortListCellRenderer.propTypes = {
   value: PropTypes.array,
+  runOutput: PropTypes.object,
 };
+
+// Columns layout: one port per column, through its run_output renderer.
+const PortCellRenderer = ({ value, port, runOutput }) => (
+  <RunOutputValue value={value ?? ""} port={port} runOutput={runOutput} />
+);
+
+PortCellRenderer.propTypes = {
+  value: PropTypes.any,
+  port: PropTypes.object.isRequired,
+  runOutput: PropTypes.object.isRequired,
+};
+
+// A port the "columns" layout leaves out (e.g. one that repeats the inputs).
+const HIDDEN_PORT = "hidden";
 
 const SkeletonCellRenderer = () => (
   <Box
@@ -382,6 +436,20 @@ export default function NodeOutputDetail({
   const shouldShowErrorRow = hasErrorMessage && !hasOutputs;
   const isPairedMode = inputs.length > 0 && inputs.length === outputs.length;
 
+  // Template-driven nodes may name a renderer per output port.
+  const runOutput = useRunOutputSpec(nodeDetail?.node_template_name);
+  const SummaryRenderer = resolveSummaryRenderer(runOutput);
+  // One row with a column per input value and per shown output port.
+  const columnsLayout =
+    runOutput?.layout === "columns" &&
+    !isNodeRunning &&
+    !shouldShowErrorRow &&
+    hasOutputs;
+  const outputCellParams = useMemo(
+    () => (runOutput ? { runOutput } : undefined),
+    [runOutput],
+  );
+
   const seconds = nodeDetail?.duration_seconds;
   let formattedDuration = null;
   if (
@@ -432,12 +500,24 @@ export default function NodeOutputDetail({
       ];
     }
 
+    if (columnsLayout) {
+      const row = { id: nodeExecutionIdentifier };
+      inputs.forEach((inp, i) => {
+        row[`input_${i}`] = inp?.payload ?? "";
+      });
+      outputs.forEach((out, i) => {
+        row[`output_${i}`] = out?.payload ?? "";
+      });
+      return [row];
+    }
+
     if (isPairedMode) {
       // Equal counts — one row per input/output pair
       return inputs.map((inp, i) => ({
         id: `${nodeExecutionIdentifier}-${i}`,
         input: inp?.payload ?? "",
         output: outputs[i]?.payload ?? "",
+        ...(runOutput && { outputPort: outputs[i] }),
       }));
     }
 
@@ -458,6 +538,8 @@ export default function NodeOutputDetail({
     isNodeRunning,
     inputs,
     outputs,
+    runOutput,
+    columnsLayout,
   ]);
 
   // Column definitions
@@ -484,6 +566,33 @@ export default function NodeOutputDetail({
         cellRenderer: SkeletonCellRenderer,
       });
       return cols;
+    }
+
+    if (columnsLayout) {
+      const inputCols = inputs.map((inp, i) => ({
+        field: `input_${i}`,
+        headerName: inp?.port_display_name || "Input",
+        minWidth: 300,
+        flex: 2,
+        autoHeight: true,
+        cellRenderer: TextCellRendererWrapper,
+      }));
+      const outputCols = outputs.flatMap((out, i) =>
+        portRendererName(runOutput, out?.port_display_name) === HIDDEN_PORT
+          ? []
+          : [
+              {
+                field: `output_${i}`,
+                headerName: out?.port_display_name || "Output",
+                minWidth: 140,
+                flex: 1,
+                autoHeight: true,
+                cellRenderer: PortCellRenderer,
+                cellRendererParams: { port: out, runOutput },
+              },
+            ],
+      );
+      return [...inputCols, ...outputCols];
     }
 
     const usePairedInput =
@@ -527,6 +636,7 @@ export default function NodeOutputDetail({
               minWidth: 400,
               flex: 2,
               cellRenderer: TextCellRendererWrapper,
+              ...(outputCellParams && { cellRendererParams: outputCellParams }),
             }
           : {
               field: "outputs",
@@ -534,6 +644,7 @@ export default function NodeOutputDetail({
               minWidth: 400,
               flex: 2,
               cellRenderer: PortListCellRenderer,
+              ...(outputCellParams && { cellRendererParams: outputCellParams }),
             },
       );
     }
@@ -544,13 +655,18 @@ export default function NodeOutputDetail({
     shouldShowErrorRow,
     isPairedMode,
     isNodeRunning,
-    inputs.length,
+    inputs,
+    outputs,
+    runOutput,
+    columnsLayout,
+    outputCellParams,
   ]);
 
   const PORT_ROW_HEIGHT = 120;
 
   const getRowHeight = useCallback(
     (params) => {
+      if (columnsLayout) return undefined;
       if (isPairedMode) return 500;
       const maxPorts = Math.max(
         params.data.inputs?.length || 0,
@@ -558,7 +674,7 @@ export default function NodeOutputDetail({
       );
       return Math.max(500, maxPorts * PORT_ROW_HEIGHT);
     },
-    [isPairedMode],
+    [isPairedMode, columnsLayout],
   );
 
   const defaultColDef = useMemo(
@@ -687,7 +803,7 @@ export default function NodeOutputDetail({
             >
               <SvgColor
                 src="/assets/icons/navbar/ic_new_clock.svg"
-                sx={{ width: 14, height: 14, bgcolor: "text.disabled" }}
+                sx={{ width: 13, height: 13, bgcolor: "text.disabled" }}
               />
               <Typography
                 typography="s2"
@@ -700,21 +816,33 @@ export default function NodeOutputDetail({
           )}
         </Box>
 
-        <FormControlLabel
-          control={
-            <Switch
-              checked={showInputs}
-              onChange={handleToggleInputs}
-              size="small"
-            />
-          }
-          label={
-            <Typography typography="s2" color="text.secondary">
-              Show inputs
-            </Typography>
-          }
-        />
+        {!columnsLayout && (
+          <FormControlLabel
+            control={
+              <Switch
+                checked={showInputs}
+                onChange={handleToggleInputs}
+                size="small"
+              />
+            }
+            label={
+              <Typography typography="s2" color="text.secondary">
+                Show inputs
+              </Typography>
+            }
+          />
+        )}
       </Box>
+
+      {SummaryRenderer && !isNodeRunning && (
+        <Box sx={{ px: 1.5, py: 1 }} data-testid="run-output-summary">
+          <SummaryRenderer
+            outputs={outputs}
+            inputs={inputs}
+            detail={nodeDetail}
+          />
+        </Box>
+      )}
 
       {hasErrorMessage && hasOutputs && (
         <NodeErrorAlert errorMessage={errorMessage} isSkipped={isNodeSkipped} />

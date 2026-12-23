@@ -10,6 +10,7 @@ import structlog
 from django.db import DataError, transaction
 from django.http import Http404
 from django.utils import timezone
+from drf_yasg.utils import swagger_auto_schema
 from requests.exceptions import InvalidHeader
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
@@ -56,6 +57,11 @@ from agentcc.services.credential_manager import (
 )
 from agentcc.services.guardrail_sync import push_active_org_config
 from agentcc.services.org_config_service import get_or_create_org_config
+from agentcc.services.provider_key_hint import (
+    carry_key_hint,
+    make_key_hint,
+    with_key_hint,
+)
 from agentcc.services.provider_model_safety import (
     InvalidProviderCredentialContext,
     credential_context_strings,
@@ -120,6 +126,7 @@ def _validate_header_api_key(api_key: object) -> None:
         not isinstance(api_key, str)
         or not api_key
         or api_key != api_key.strip()
+        or not api_key.isascii()
         or _HEADER_CONTROL_CHARS_RE.search(api_key) is not None
     ):
         raise ValueError(_INVALID_CREDENTIAL_FORMAT_ERROR)
@@ -134,8 +141,8 @@ PROVIDER_REDIRECT_MESSAGE = (
     "and redirects are not followed. Check the Base URL and API Path Prefix."
 )
 _MALFORMED_SAVED_KEY = (
-    "The saved provider credential is malformed (it has surrounding whitespace "
-    "or a line break); rotate it."
+    "The saved provider credential is malformed (it has surrounding whitespace, "
+    "a line break or a character that is not plain ASCII); rotate it."
 )
 
 
@@ -151,7 +158,9 @@ def _refuse_provider_redirect(response):
 
 def _malformed_key(api_key):
     """Whether api_key would be refused as (part of) an HTTP header value."""
-    return api_key != api_key.strip() or not api_key.isprintable()
+    return (
+        api_key != api_key.strip() or not api_key.isascii() or not api_key.isprintable()
+    )
 
 
 def _provider_url_auth_values(base_url):
@@ -611,6 +620,10 @@ class AgentccProviderCredentialViewSet(
         except (Http404, NotFound):
             return self._gm.not_found("Provider credential not found")
 
+    @swagger_auto_schema(
+        request_body=AgentccProviderCredentialCreateSerializer,
+        runtime_request_validation=True,
+    )
     def create(self, request, *args, **kwargs):
         try:
             serializer = AgentccProviderCredentialCreateSerializer(data=request.data)
@@ -646,6 +659,13 @@ class AgentccProviderCredentialViewSet(
                 return self._gm.bad_request(str(e))
 
             encrypted = CredentialManager.encrypt(data["credentials"])
+            api_key = data["credentials"].get("api_key")
+            extra_config = with_key_hint(
+                clear_discovery_result(data.get("extra_config", {})),
+                make_key_hint(api_key, request.user, org)
+                if isinstance(api_key, str) and api_key.strip()
+                else None,
+            )
 
             with transaction.atomic():
                 lock_org_payload(org.id)
@@ -662,8 +682,8 @@ class AgentccProviderCredentialViewSet(
                     default_timeout_seconds=data.get("default_timeout_seconds", 60),
                     max_concurrent=data.get("max_concurrent", 100),
                     conn_pool_size=data.get("conn_pool_size", 100),
-                    # The model-discovery keys are written by the server only.
-                    extra_config=clear_discovery_result(data.get("extra_config", {})),
+                    # The model-discovery and key-hint keys are written by the server only.
+                    extra_config=extra_config,
                 )
                 # Measured as the gateway would receive it: a row it would
                 # leave out, or one that takes the organization over its
@@ -686,6 +706,10 @@ class AgentccProviderCredentialViewSet(
                 f"The provider credential could not be saved ({type(e).__name__})."
             )
 
+    @swagger_auto_schema(
+        request_body=AgentccProviderCredentialUpdateSerializer,
+        runtime_request_validation=True,
+    )
     def update(self, request, *args, **kwargs):
         return self.partial_update(request, *args, **kwargs)
 
@@ -701,6 +725,10 @@ class AgentccProviderCredentialViewSet(
         except AgentccProviderCredential.DoesNotExist:
             raise NotFound() from None
 
+    @swagger_auto_schema(
+        request_body=AgentccProviderCredentialUpdateSerializer,
+        runtime_request_validation=True,
+    )
     def partial_update(self, request, *args, **kwargs):
         try:
             # Resolve the object before any write or gateway push. A missing or
@@ -757,6 +785,23 @@ class AgentccProviderCredentialViewSet(
                     instance, data, moves
                 )
                 data = _keep_server_discovery(instance, data, moves)
+                if "credentials" in data:
+                    api_key = data["credentials"].get("api_key")
+                    hint = (
+                        make_key_hint(api_key, request.user, instance.organization)
+                        if isinstance(api_key, str) and api_key.strip()
+                        else None
+                    )
+                    base_extra = (
+                        data["extra_config"]
+                        if "extra_config" in data
+                        else instance.extra_config
+                    )
+                    data["extra_config"] = with_key_hint(base_extra, hint)
+                elif "extra_config" in data:
+                    data["extra_config"] = carry_key_hint(
+                        data["extra_config"], instance.extra_config
+                    )
                 before = measure_org_payload(instance.organization_id)
 
                 safe_fields = {
@@ -873,9 +918,15 @@ class AgentccProviderCredentialViewSet(
                 # The new credentials replace every saved secret, one an
                 # older save left in extra_config included.
                 kept = _without_pushed_secrets(instance.extra_config)
-                if kept is not None:
-                    instance.extra_config = kept
-                    update_fields.append("extra_config")
+                base_extra = kept if kept is not None else instance.extra_config
+                api_key = credentials.get("api_key")
+                hint = (
+                    make_key_hint(api_key, request.user, instance.organization)
+                    if isinstance(api_key, str) and api_key.strip()
+                    else None
+                )
+                instance.extra_config = with_key_hint(base_extra, hint)
+                update_fields.append("extra_config")
                 instance.encrypted_credentials = CredentialManager.encrypt(credentials)
                 instance.last_rotated_at = timezone.now()
                 instance.save(update_fields=[*update_fields, "updated_at"])

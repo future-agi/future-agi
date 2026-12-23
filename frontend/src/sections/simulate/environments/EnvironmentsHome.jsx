@@ -10,7 +10,10 @@ import useSimulationAccess from "./hooks/useSimulationAccess";
 import ViewerLock from "./components/ViewerLock";
 import { resetEnvironmentsEntryState } from "./store/useEnvironmentsStore";
 import MyEnvironmentsTab from "./MyEnvironmentsTab";
-import { useMyEnvironments } from "src/api/simulate-environments/environments";
+import {
+  useListedEnvironmentsTotal,
+  useMyEnvironments,
+} from "src/api/simulate-environments/environments";
 import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import PersonasTab from "./PersonasTab";
 import BuildEnvironmentDrawer from "./buildDrawer/BuildEnvironmentDrawer";
@@ -107,23 +110,22 @@ export default function EnvironmentsHome() {
   const buildWay = params.get(BUILD_PARAM);
   const isCatalogueView = params.get("view") === CATALOGUE_VIEW_VALUE;
   const drawerOpen = buildWay !== null || isCatalogueView;
-  // "My Environments 37": how many there are in all, from the unfiltered first
-  // page. It shares the list's query while the list shows that page; on a
-  // filtered or later page, or on Personas, it is its own request and polls
-  // like the list while anything is building.
-  const myEnvironments = useMyEnvironments({
+  // "My Environments 37": how many there are in all, read from whichever page
+  // of the list loaded last. On Personas, where no list is shown, it loads the
+  // first page itself.
+  useMyEnvironments({
     page: 0,
     pageSize: DEFAULT_PAGE_SIZE,
+    enabled: tab !== ENTRY_TAB.MY,
   });
-  const totalEnvironments = myEnvironments.data?.total ?? 0;
+  const listed = useListedEnvironmentsTotal();
+  const totalEnvironments = listed.total ?? 0;
   // When My environments is empty, the build catalog renders directly inside the
   // tab so the top-right Build environment CTA is hidden until the first
   // environment exists.
   const hideHeaderBuildButton =
     tab === ENTRY_TAB.MY &&
-    (myEnvironments.data !== undefined
-      ? totalEnvironments === 0
-      : !myEnvironments.isError);
+    (listed.total !== null ? totalEnvironments === 0 : !listed.isError);
   useDraftsVersion();
   const [discardWay, setDiscardWay] = useState(null);
   const [initialContainerImage, setInitialContainerImage] = useState(
@@ -279,7 +281,7 @@ export default function EnvironmentsHome() {
                 size="small"
                 variant="outlined"
                 disabled={!canEdit}
-                startIcon={<Iconify icon="solar:import-linear" width={14} />}
+                startIcon={<Iconify icon="solar:import-linear" width={13} />}
                 onClick={() => setImportOpen(true)}
                 sx={{ color: "text.primary", borderColor: "divider" }}
               >
@@ -292,7 +294,7 @@ export default function EnvironmentsHome() {
                 variant="contained"
                 color="primary"
                 startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={14} />
+                  <Iconify icon="solar:add-circle-linear" width={13} />
                 }
                 onClick={() => setBuildWay("")}
               >
@@ -330,7 +332,7 @@ export default function EnvironmentsHome() {
             label={
               <MyEnvironmentsLabel
                 total={totalEnvironments}
-                isSuccess={myEnvironments.isSuccess}
+                isSuccess={listed.total !== null}
               />
             }
             sx={TAB_SX}

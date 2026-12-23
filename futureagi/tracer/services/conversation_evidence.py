@@ -230,6 +230,26 @@ def _provider_log_issues(attrs: Mapping[str, str]) -> list[Any] | None:
     return issues if isinstance(issues, list) else None
 
 
+def _raw_log_from_span(span: CHSpan) -> dict[str, Any]:
+    """Resolve ``raw_log`` from ``attributes_extra`` and ``attrs_string``.
+
+    Collector-ingested rows store ``raw_log`` in ``attributes_extra`` (as a
+    JSON string or object); older collector rows kept it in ``attrs_string``.
+    """
+    merged: dict[str, Any] = {}
+    if span.attributes_extra:
+        try:
+            extra = json.loads(span.attributes_extra)
+        except (json.JSONDecodeError, TypeError):
+            extra = None
+        if isinstance(extra, Mapping):
+            merged.update(extra)
+    if span.attrs_string:
+        for key, value in span.attrs_string.items():
+            merged.setdefault(key, value)
+    return span_raw_log(merged, span_id=span.id)
+
+
 def conversation_dossier(span: CHSpan) -> dict[str, Any] | None:
     """The compact call record of a provider conversation span.
 
@@ -240,7 +260,7 @@ def conversation_dossier(span: CHSpan) -> dict[str, Any] | None:
         return None
     attrs = span.attrs_string
     build = _PROVIDER_DOSSIERS.get(attrs.get("gen_ai.system") or span.provider)
-    raw_log = span_raw_log(attrs, span_id=span.id)
+    raw_log = _raw_log_from_span(span)
     call = build(raw_log) if build is not None and raw_log else None
     if call is None:
         return None
@@ -291,6 +311,7 @@ def conversation_evidence_rows(
         roots = reader.roots_by_trace_ids(
             [str(job.trace_id)],
             project_id=str(job.project_id),
+            include_heavy=True,
             cutoff=attempt.read_cutoff,
         )
     if len(roots) != 1:

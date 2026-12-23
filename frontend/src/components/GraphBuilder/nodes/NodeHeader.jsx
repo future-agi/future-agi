@@ -32,8 +32,8 @@ const NodeHeader = ({ type, title, badge }) => {
           <SvgColor
             src={icon}
             sx={{
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
               color,
               flexShrink: 0,
             }}

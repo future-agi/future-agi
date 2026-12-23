@@ -55,7 +55,7 @@ const HuggingDetailForm = ({
               sx={{
                 color: "text.secondary",
                 textAlign: "center",
-                fontSize: "12px",
+                fontSize: "11px",
               }}
             >
               {huggingFaceDetail?.downloads}
@@ -67,7 +67,7 @@ const HuggingDetailForm = ({
               sx={{
                 color: "text.secondary",
                 textAlign: "center",
-                fontSize: "12px",
+                fontSize: "11px",
               }}
             >
               {huggingFaceDetail?.likes}
@@ -98,7 +98,7 @@ const HuggingDetailForm = ({
               color: "text.secondary",
               textAlign: "center",
               fontWeight: "500",
-              fontSize: "12px",
+              fontSize: "11px",
               textDecoration: "underline",
             }}
           >

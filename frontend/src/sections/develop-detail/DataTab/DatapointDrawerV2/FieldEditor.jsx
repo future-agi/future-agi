@@ -157,7 +157,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
             options={{
               readOnly: saving,
               minimap: { enabled: false },
-              fontSize: 13,
+              fontSize: 12,
               lineNumbers: "on",
               scrollBeyondLastLine: false,
               wordWrap: "on",
@@ -254,7 +254,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
               data-testid="field-editor-json"
               sx={{ color: "status.success.fg", flexShrink: 0 }}
             >
-              <Iconify icon="solar:check-circle-linear" width={14} />
+              <Iconify icon="solar:check-circle-linear" width={13} />
               <Typography typography="s2" color="inherit">
                 Valid JSON
               </Typography>

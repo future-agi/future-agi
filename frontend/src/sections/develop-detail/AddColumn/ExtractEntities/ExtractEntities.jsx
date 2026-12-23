@@ -208,7 +208,7 @@ export const ExtractEntitiesChild = ({
             fullWidth
           />
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            <Typography fontWeight={600} fontSize="12px" color="text.secondary">
+            <Typography fontWeight={600} fontSize="11px" color="text.secondary">
               Instructions (To extract entities)
             </Typography>
             <FormTextFieldV2

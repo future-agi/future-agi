@@ -95,7 +95,7 @@ const Item = ({
           ...(reason && { mt: 0.25 }),
         }}
       >
-        <Iconify icon={icon} width={16} />
+        <Iconify icon={icon} width={14} />
       </ListItemIcon>
       <ListItemText
         primary={label}
@@ -119,7 +119,7 @@ const Item = ({
       {endIcon && (
         <Iconify
           icon={endIcon}
-          width={16}
+          width={14}
           sx={{ ml: 1, color: "text.secondary" }}
         />
       )}
@@ -689,7 +689,7 @@ const RunRowMenu = (params) => {
             "&:hover": { bgcolor: "action.hover" },
           }}
         >
-          <Iconify icon="solar:menu-dots-linear" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={16} />
         </IconButton>
       )}
       <Menu

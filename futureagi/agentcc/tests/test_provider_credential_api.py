@@ -28,6 +28,7 @@ from agentcc.services.credential_manager import (
     STORED_CREDENTIAL_FIELDS,
     mask_key,
 )
+from agentcc.services.provider_key_hint import strip_key_hint
 from agentcc.services.url_safety import (
     PROVIDER_URL_ERROR,
     ensure_provider_base_url_allowed,
@@ -284,7 +285,7 @@ class TestAgentccProviderCredentialOrganizationIsolation:
         else:
             # A partial or failed listing never replaces the stored catalog,
             # so bundled ids it would hide stay choosable.
-            assert cred.extra_config == {"discovered_models": ["gpt-5"]}
+            assert strip_key_hint(cred.extra_config) == {"discovered_models": ["gpt-5"]}
 
     def test_fetch_models_returns_bad_request_when_saved_credential_cannot_decrypt(
         self, secondary_org_context, secondary_org_client
@@ -571,7 +572,7 @@ class TestAgentccProviderCredentialOrganizationIsolation:
         credential = AgentccProviderCredential.no_workspace_objects.get(
             organization=org_b, provider_name="perplexity", deleted=False
         )
-        assert credential.extra_config == {"api_path_prefix": ""}
+        assert strip_key_hint(credential.extra_config) == {"api_path_prefix": ""}
 
         read_response = secondary_org_client.get(
             f"/agentcc/provider-credentials/{credential.id}/"
@@ -596,7 +597,7 @@ class TestAgentccProviderCredentialOrganizationIsolation:
 
         assert update_response.status_code == 200, update_response.json()
         credential.refresh_from_db()
-        assert credential.extra_config == {"api_path_prefix": "/v1"}
+        assert strip_key_hint(credential.extra_config) == {"api_path_prefix": "/v1"}
 
 
 @pytest.mark.parametrize(
@@ -1777,7 +1778,7 @@ class TestUpdateNeedsAKeyToChangeTheDestination:
         assert "Re-enter the API key" in response.json()["message"]
         push.assert_not_called()
         self._assert_unchanged(cred, saved)
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     def test_dropping_a_saved_path_prefix_without_a_key_is_refused(
         self, secondary_org_context, secondary_org_client, push
@@ -1793,7 +1794,7 @@ class TestUpdateNeedsAKeyToChangeTheDestination:
         assert response.status_code == 400, response.json()
         push.assert_not_called()
         self._assert_unchanged(cred, saved)
-        assert cred.extra_config == {"api_path_prefix": "/openai/v1"}
+        assert strip_key_hint(cred.extra_config) == {"api_path_prefix": "/openai/v1"}
 
     @pytest.mark.parametrize(
         "extra_config",
@@ -1820,7 +1821,7 @@ class TestUpdateNeedsAKeyToChangeTheDestination:
         assert response.status_code == 200, response.json()
         push.assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == extra_config
+        assert strip_key_hint(cred.extra_config) == extra_config
         assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
             "api_key": self.NEW_KEY
         }
@@ -1854,7 +1855,7 @@ class TestUpdateNeedsAKeyToChangeTheDestination:
         assert response.status_code == 200, response.json()
         push.assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == sent_extra
+        assert strip_key_hint(cred.extra_config) == sent_extra
         assert cred.models_list == ["model-b"]
         assert bytes(cred.encrypted_credentials) == saved
 
@@ -2096,10 +2097,48 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         )
 
         assert response.status_code == 400, response.json()
-        assert "already exists" in response.json()["message"]
+        message = response.json()["message"]
+        assert "already exists" in message
+        if is_active:
+            assert "Edit that provider instead" in message
+        else:
+            assert "turned off" in message
+            assert "Edit that provider instead" not in message
         assert self.NEW_KEY not in response.content.decode()
         push.assert_not_called()
         self._assert_unchanged(cred, saved)
+
+    @pytest.mark.parametrize("is_active", [True, False])
+    def test_an_add_refuses_case_insensitive_duplicate_provider_name(
+        self, secondary_org_context, secondary_org_client, push, is_active
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b, provider_name="Google", is_active=is_active)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update(
+            secondary_org_client,
+            name="google",
+            base_url=self.NEW_URL,
+            api_key=self.NEW_KEY,
+            create_only=True,
+        )
+
+        assert response.status_code == 400, response.json()
+        message = response.json()["message"]
+        assert "already exists" in message
+        if is_active:
+            assert "Edit that provider instead" in message
+        else:
+            assert "turned off" in message
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+        assert (
+            AgentccProviderCredential.no_workspace_objects.filter(
+                organization=org_b, provider_name="google", deleted=False
+            ).count()
+            == 0
+        )
 
     def test_an_add_under_a_new_id_creates_the_provider(
         self, secondary_org_context, secondary_org_client, push
@@ -2289,7 +2328,7 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         assert "Re-enter the API key" in response.json()["message"]
         push.assert_not_called()
         self._assert_unchanged(cred, saved)
-        assert cred.extra_config == saved_extra
+        assert strip_key_hint(cred.extra_config) == saved_extra
 
     @pytest.mark.parametrize(
         "change",
@@ -2306,7 +2345,7 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         assert response.status_code == 200, response.json()
         push.assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == change
+        assert strip_key_hint(cred.extra_config) == change
         assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
             "api_key": self.NEW_KEY
         }
@@ -2335,7 +2374,7 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         assert response.status_code == 200, response.json()
         push.assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == change
+        assert strip_key_hint(cred.extra_config) == change
         assert cred.models_list == ["model-b"]
         assert bytes(cred.encrypted_credentials) == saved
 
@@ -3002,7 +3041,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         assert "extra_config cannot hold" in str(response.json())
         pushes["direct"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
             "api_key": self.SAVED_KEY
         }
@@ -3056,7 +3095,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         pushes["direct"].assert_called_once()
         cred.refresh_from_db()
         assert cred.display_name == "Renamed"
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert bytes(cred.encrypted_credentials) == saved
 
     def test_patch_counts_a_key_in_extra_config_as_saved(
@@ -3105,7 +3144,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         assert response.status_code == 200, response.json()
         cred.refresh_from_db()
         assert cred.base_url == self.NEW_URL
-        assert cred.extra_config == {"api_path_prefix": "/v1"}
+        assert strip_key_hint(cred.extra_config) == {"api_path_prefix": "/v1"}
 
     def test_update_provider_counts_a_key_in_extra_config_as_saved(
         self, secondary_org_context, secondary_org_client, pushes
@@ -3122,7 +3161,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         pushes["gateway"].assert_not_called()
         cred.refresh_from_db()
         assert cred.base_url == self.SAVED_URL
-        assert cred.extra_config == {"apiKey": self.LEGACY_KEY}
+        assert strip_key_hint(cred.extra_config) == {"apiKey": self.LEGACY_KEY}
 
     @pytest.mark.parametrize(
         ("config", "stored"),
@@ -3143,7 +3182,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         assert response.status_code == 200, response.json()
         pushes["gateway"].assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == stored
 
     def test_update_provider_encrypts_aws_keys_sent_in_camel_case(
@@ -3166,7 +3205,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         cred = AgentccProviderCredential.no_workspace_objects.get(
             organization=org_b, provider_name="bedrock", deleted=False
         )
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
             "aws_access_key_id": "synthetic-access-key-0001",
             "aws_secret_access_key": "synthetic-aws-secret-0001",
@@ -3194,7 +3233,7 @@ class TestSecretsOutsideTheEncryptedCredentials:
         assert "synthetic" not in response.json()["message"]
         pushes["gateway"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert cred.models_list == ["model-a"]
         assert bytes(cred.encrypted_credentials) == saved
 
@@ -3701,7 +3740,7 @@ class TestProviderSettingsOfTheWrongTypeAreRefused:
 
     def _assert_unchanged(self, cred, saved_bytes):
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert cred.models_list == ["model-a"]
         assert bytes(cred.encrypted_credentials) == saved_bytes
 
@@ -4168,7 +4207,7 @@ class TestEverySaveRouteChecksValuesAlike:
         assert response.status_code == 200, response.json()
         cred.refresh_from_db()
         assert cred.display_name == "Renamed"
-        assert cred.extra_config == {"timeout": "30s", "weight": 2}
+        assert strip_key_hint(cred.extra_config) == {"timeout": "30s", "weight": 2}
 
     # -- a keyless System One endpoint --------------------------------------
 
@@ -4451,7 +4490,7 @@ class TestEverySaveRouteChecksValuesAlike:
         assert "not finite" in str(response.json())
         pushes["direct"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     @pytest.mark.parametrize(
         "config",
@@ -4473,7 +4512,7 @@ class TestEverySaveRouteChecksValuesAlike:
         assert "not finite" in response.json()["message"]
         pushes["gateway"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert cred.models_list == ["model-a"]
 
     # The same as JSON numbers. Python's json reads 1e999 as float inf and the
@@ -4543,7 +4582,7 @@ class TestEverySaveRouteChecksValuesAlike:
         self._assert_refused(response, number)
         pushes["direct"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     @pytest.mark.parametrize("number", RAW_NOT_FINITE)
     def test_update_provider_refuses_a_json_number_that_is_not_finite(
@@ -4563,7 +4602,7 @@ class TestEverySaveRouteChecksValuesAlike:
         )
         pushes["gateway"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
         assert cred.models_list == ["model-a"]
 
     def test_a_finite_number_given_as_text_is_still_saved(
@@ -4578,7 +4617,7 @@ class TestEverySaveRouteChecksValuesAlike:
 
         assert response.status_code == 200, response.json()
         cred.refresh_from_db()
-        assert cred.extra_config == {"weight": "2.5"}
+        assert strip_key_hint(cred.extra_config) == {"weight": "2.5"}
 
     # -- only credential fields in the encrypted credentials ---------------
 
@@ -4942,7 +4981,7 @@ class TestEverySaveRouteChecksValuesAlike:
         assert self.LEGACY_SECRET not in response.content.decode()
         pushes["direct"].assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == saved_extra
+        assert strip_key_hint(cred.extra_config) == saved_extra
 
     @pytest.mark.parametrize("route", ["create", "update", "rotate"])
     def test_every_route_refuses_a_nul_character(

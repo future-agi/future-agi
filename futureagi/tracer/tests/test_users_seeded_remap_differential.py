@@ -199,7 +199,7 @@ def curated_only_seed_sql(sql):
     return sql[: opening + 1] + body.split("UNION ALL", 1)[0] + sql[closing:]
 
 
-def _walk(execute, target, limit, *, base):
+def _walk(execute, target, limit, *, base, seeded=True):
     pages, before_time, before_id = [], None, None
     for _ in range(20):
         sql, params = target.build_dimension_candidate_query(
@@ -209,7 +209,7 @@ def _walk(execute, target, limit, *, base):
             before_first_seen=before_time,
             before_end_user_id=before_id,
         )
-        assert "eu_remap_seed AS (" in sql
+        assert ("eu_remap_seed AS (" in sql) is seeded
         page = execute(base_ref_sql(sql) if base else sql, params)
         if not page:
             return pages
@@ -281,6 +281,102 @@ def test_seeded_page_rows_and_cursor_equal_the_base_statement(
         assert [row["end_user_id"] for page in pages for row in page] == [
             row["end_user_id"] for row in rows
         ]
+
+
+def _bound_pairs(execute, target, *, dimension):
+    """Resolve ``target``'s seeded survivor map on the engine, then bind it."""
+
+    if dimension:
+        sql, params = target.build_dimension_seeded_remap_pairs_query(
+            window_start=WINDOW, window_end=END
+        )
+    else:
+        sql, params = target.build_seeded_remap_pairs_query()
+    # One reference to the seed: ClickHouse scans its spans arm once.
+    assert sql.count("eu_remap_seed AS (") == 1
+    assert sql.count("FROM eu_remap_seed") == 1
+    pairs = execute(sql, params)
+    assert all(str(row["any_id"]) != str(row["survivor_id"]) for row in pairs)
+    if dimension:
+        assert target.bind_dimension_seeded_remap_pairs(
+            pairs, window_start=WINDOW, window_end=END
+        )
+    else:
+        assert target.bind_seeded_remap_pairs(pairs)
+    return {str(row["any_id"]): str(row["survivor_id"]) for row in pairs}
+
+
+@pytest.mark.parametrize("workspace", [False, True])
+@pytest.mark.parametrize("search", [None, "user"])
+@pytest.mark.parametrize("label", [False, True])
+def test_bound_pairs_page_and_cursor_equal_the_seeded_page(
+    remap_engine, workspace, search, label
+):
+    execute = remap_engine
+    seeded = users_builder(workspace=workspace, search=search)
+    bound = users_builder(workspace=workspace, search=search)
+    if label:
+        for target in (seeded, bound):
+            target.filters.append(
+                leaf(
+                    "text",
+                    "in",
+                    ["user-10", "user-30", "chain-t", "user-60"],
+                    column="user_id",
+                    source="SYSTEM_METRIC",
+                )
+            )
+    pairs = _bound_pairs(execute, bound, dimension=True)
+    # Not vacuous: siblings, new ids and the chain fold into other survivors.
+    assert pairs[uid(50)] == uid(10) and pairs[uid(40)] == uid(10)
+    assert pairs[CHAIN_Y] == CHAIN_S
+    # Identity rows and unfolded ids are what a missed probe resolves to.
+    assert uid(110) not in pairs and uid(10) not in pairs
+    sql, params = bound.build_dimension_candidate_query(
+        limit=100, window_start=WINDOW, window_end=END
+    )
+    assert "eu_remap_seed" not in sql and "end_user_id_remap" not in sql
+    seeded_sql, seeded_params = seeded.build_dimension_candidate_query(
+        limit=100, window_start=WINDOW, window_end=END
+    )
+    rows = execute(sql, params)
+    assert rows
+    # Identical rows: every column, in order.
+    assert rows == execute(seeded_sql, seeded_params)
+    for limit in (2, 3):
+        assert _walk(execute, bound, limit, base=False, seeded=False) == _walk(
+            execute, seeded, limit, base=False
+        )
+
+
+@pytest.mark.parametrize("pagination", [{}, {"max_rows": 4}, {"limit": 3, "offset": 3}])
+@pytest.mark.parametrize("empty_remap", [False, True])
+def test_bound_pairs_statement_equals_the_seeded_statement(
+    remap_engine, pagination, empty_remap
+):
+    execute = remap_engine
+    if empty_remap:
+        # Nothing to fold: the page binds the typed empty map.
+        execute("TRUNCATE TABLE end_user_id_remap")
+    options = {
+        "organization_id": PROJECT,
+        "project_ids": [PROJECT],
+        "search": None,
+        "filters": [time_filter(WINDOW, END)],
+        **pagination,
+    }
+    seeded_sql, seeded_params = UserListQueryBuilderV2(
+        **options
+    ).build_candidate_page_query()
+    bound = UserListQueryBuilderV2(**options)
+    pairs = _bound_pairs(execute, bound, dimension=False)
+    assert bool(pairs) is not empty_remap
+    sql, params = bound.build_candidate_page_query()
+    assert "eu_remap_seed" not in sql and "end_user_id_remap" not in sql
+    assert ("seeded_remap_any_ids" in params) is not empty_remap
+    rows = execute(sql, params)
+    assert rows
+    assert rows == execute(seeded_sql, seeded_params)
 
 
 def test_a_curated_only_seed_would_count_the_chain_span(remap_engine):
@@ -439,12 +535,26 @@ def test_manager_numbered_pages_equal_the_pinned_oracle(
             sort_params=manager.sort_params,
             empty_scope=manager.empty_scope,
         ).build_candidate_page_query()
-        # The presence probe found user spans, then the candidate page ran.
-        assert len(reads) == 2
-        sql, params, settings = reads[1]
-        assert "eu_remap_seed AS (" in sql
+        # The presence probe found user spans, the seeded survivor map was
+        # resolved (once per manager: later pages reuse it), then the
+        # candidate page ran with its pairs.
+        pairs_reads = [read for read in reads if "seed_probe_id" in read[0]]
+        assert len(pairs_reads) == (1 if offset == 0 else 0)
+        assert len(reads) == 2 + len(pairs_reads)
+        for pairs_sql, _, pairs_settings in pairs_reads:
+            assert pairs_sql.count("eu_remap_seed AS (") == 1
+            assert pairs_sql.count("FROM eu_remap_seed") == 1
+            assert pairs_settings["optimize_move_to_prewhere_if_final"] == 0
+        sql, params, settings = reads[-1]
+        assert "eu_remap_seed" not in sql and "end_user_id_remap" not in sql
         assert "eu_remap_seed" not in oracle_sql
-        assert params == oracle_params
+        # Not vacuous: the fixture's groups fold ids into other survivors.
+        assert params["seeded_remap_any_ids"]
+        assert {
+            key: value
+            for key, value in params.items()
+            if not key.startswith("seeded_remap_")
+        } == oracle_params
         assert settings["optimize_move_to_prewhere_if_final"] == 0
         # Same formatting on both sides: only the statement differs.
         expected = builder.format_rows(execute(oracle_sql, oracle_params))

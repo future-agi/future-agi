@@ -11,7 +11,7 @@ import SvgColor from "src/components/svg-color";
 const icon = (name) => (
   <SvgColor
     src={`/assets/icons/workbench_metrics/${name}.svg`}
-    sx={{ width: 20, height: 20 }}
+    sx={{ width: 18, height: 18 }}
   />
 );
 

@@ -75,7 +75,7 @@ export function RlTabError({ title, error = null, onRetry }) {
           variant="outlined"
           color="inherit"
           size="small"
-          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
           onClick={onRetry}
         >
           {RL_COPY.retry}

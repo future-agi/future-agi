@@ -134,11 +134,11 @@ it('matches list action order, search and Filter controls and resets paging when
   expect(screen.queryByPlaceholderText('Any tag')).not.toBeInTheDocument();
   expect(screen.getByText('Sam Rivera')).toBeVisible();
   expect(screen.getAllByText('v1')).toHaveLength(2);
-  // The page says what an agent context is, and the editor shows a shared 24px avatar tile, not bare initials.
+  // The page says what an agent context is, and the editor shows a shared 22px avatar tile, not bare initials.
   expect(screen.getByText('An agent context bundles instructions with the exact skill versions an agent loads.')).toBeVisible();
   const avatar = screen.getByText('SR');
   expect(avatar).toHaveClass('MuiAvatar-root');
-  expect(getComputedStyle(avatar).width).toBe('24px');
+  expect(getComputedStyle(avatar).width).toBe('22px');
   fireEvent.change(screen.getByRole('combobox', { name: 'Rows per page' }), { target: { value: '50' } });
   expect(change).toHaveBeenLastCalledWith({ page: 1, pageSize: 50 });
 });

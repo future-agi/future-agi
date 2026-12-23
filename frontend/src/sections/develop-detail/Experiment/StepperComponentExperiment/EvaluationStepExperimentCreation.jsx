@@ -474,7 +474,7 @@ const EvalCard = ({
               >
                 <span>
                   <Pill tone="default" testId="eval-auto-chip">
-                    <Iconify icon="solar:lock-linear" width={12} />
+                    <Iconify icon="solar:lock-linear" width={11} />
                     {`Auto · these rows failed ${item.name}`}
                   </Pill>
                 </span>
@@ -526,7 +526,7 @@ const EvalCard = ({
                 variant="text"
                 disabled={!sampleRow || Boolean(testBlockedReason)}
                 startIcon={
-                  <Iconify icon="solar:play-circle-linear" width={16} />
+                  <Iconify icon="solar:play-circle-linear" width={14} />
                 }
                 onClick={() => setTestOpen((v) => !v)}
                 sx={{ px: 1, whiteSpace: "nowrap" }}
@@ -546,7 +546,7 @@ const EvalCard = ({
           >
             <SvgColor
               src="/assets/icons/ic_edit.svg"
-              sx={{ width: 16, height: 16 }}
+              sx={{ width: 14, height: 14 }}
             />
           </IconButton>
         </CustomTooltip>
@@ -560,7 +560,7 @@ const EvalCard = ({
             >
               <SvgColor
                 src="/assets/icons/ic_delete.svg"
-                sx={{ width: 16, height: 16 }}
+                sx={{ width: 14, height: 14 }}
               />
             </IconButton>
           </CustomTooltip>
@@ -583,7 +583,7 @@ const EvalCard = ({
         >
           <Iconify
             icon="solar:danger-triangle-linear"
-            width={16}
+            width={14}
             sx={{ color: "warning.dark", flexShrink: 0 }}
           />
           <Typography typography="s2" sx={{ flex: 1, minWidth: 0 }}>
@@ -628,7 +628,7 @@ const EvalCard = ({
               <React.Fragment key={key}>
                 <Typography
                   noWrap
-                  sx={{ fontFamily: "monospace", fontSize: 12 }}
+                  sx={{ fontFamily: "monospace", fontSize: 11 }}
                 >
                   {key}
                 </Typography>
@@ -1238,7 +1238,7 @@ const EvaluationStepExperimentCreation = ({
       >
         <Iconify
           icon="solar:flag-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography typography="s2" sx={{ flex: 1, minWidth: 0 }}>
@@ -1325,7 +1325,7 @@ const EvaluationStepExperimentCreation = ({
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", mt: "2px", flexShrink: 0 }}
             />
             <Typography typography="s2" color="text.secondary">
@@ -1350,7 +1350,7 @@ const EvaluationStepExperimentCreation = ({
               size="small"
               variant="text"
               onClick={() => setOpenRunEvaluation(true)}
-              startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
+              startIcon={<Iconify icon="solar:tuning-2-linear" width={14} />}
             >
               Manage
             </Button>
@@ -1365,7 +1365,7 @@ const EvaluationStepExperimentCreation = ({
             }}
             startIcon={
               <SvgColor
-                width={16}
+                width={14}
                 src="/assets/icons/action_buttons/ic_add.svg"
               />
             }
@@ -1383,7 +1383,7 @@ const EvaluationStepExperimentCreation = ({
               size="small"
               onClick={() => setDraftOpen(true)}
               startIcon={
-                <Iconify icon="solar:document-text-linear" width={16} />
+                <Iconify icon="solar:document-text-linear" width={14} />
               }
               sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
               data-testid="draft-judge-open"

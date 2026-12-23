@@ -13,6 +13,7 @@ import {
   flipWords,
   flipsOf,
   foldPath,
+  rescoreFlipsOf,
   sectionOf,
   showsPairs,
 } from "./whyBehaviour";
@@ -23,6 +24,24 @@ import {
 // change; a new mix of requests starts folded to its title row. Nothing is
 // drawn for normal ups and downs, for a verdict with no kind of change, or
 // when the snapshot holds none of these parts.
+
+const ACROSS_EVERY_TOPIC = "Across every topic's runs, with and without it";
+// The rows (or, with none shown, the paths) read every topic's runs; the
+// pairs, this topic's own sessions.
+const pairsInTopic = (what) =>
+  `${what} across every topic's runs; pairs from this topic`;
+
+// The section's caption: what its rows and its pairs were read over, when
+// that is not the whole of what the page explains. It names what the
+// section shows: rows left out for saying nothing are not named.
+function acrossText(behaviour, model) {
+  if (behaviour?.across !== "project") return null;
+  if (behaviour?.pairs_across !== "topic") return ACROSS_EVERY_TOPIC;
+  if (model?.rows?.length) return pairsInTopic("Rows");
+  return model?.path
+    ? pairsInTopic("Paths")
+    : "Across every topic's runs; pairs from this topic";
+}
 
 export default function BehaviourSection({
   result,
@@ -37,7 +56,8 @@ export default function BehaviourSection({
   if (!section) return null;
   const model = behaviourOf(result);
   const pairs = showsPairs(result);
-  const flips = pairs ? flipsOf(result) : null;
+  // When the eval changed, its re-score's flips: the same runs scored twice.
+  const flips = pairs ? flipsOf(result) : rescoreFlipsOf(result, explanation);
   const example = pairs ? examplePairOf(result) : null;
   if (!model && !flips && !example) return null;
   const measurement = result?.family === "measurement";
@@ -59,7 +79,7 @@ export default function BehaviourSection({
     >
       <Iconify
         icon="solar:alt-arrow-down-linear"
-        width={14}
+        width={13}
         sx={{ transform: open ? "rotate(180deg)" : "none" }}
       />
     </IconButton>
@@ -75,6 +95,9 @@ export default function BehaviourSection({
           {section.title}
         </Box>
       }
+      // A topic's change is read over every topic's runs, which keep the
+      // version they ran but not their topic: the section says so.
+      description={acrossText(result?.behaviour, model)}
       actions={toggle}
       sx={{ mt: 3 }}
     >

@@ -22,6 +22,7 @@ import {
   useRunFilterIndex,
 } from "src/api/simulate-environments/runs";
 import { MAX_COMPARE_RUNS } from "src/api/simulate-environments/compareRuns";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import SectionCard from "../../../components/SectionCard";
 import EmptyState from "../../../components/EmptyState";
@@ -71,6 +72,9 @@ export default function RunsSummary({
   const [filterAnchor, setFilterAnchor] = useState(null);
   const [baselineState, setBaselineState] = useState(null);
   const navigate = useNavigate();
+  const { allowed: liveViewEnabled } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
   const filterCount = countRunFilters(filters);
   const filterIndex = useRunFilterIndex(env, envState);
   const matchedIds = useMemo(
@@ -416,7 +420,7 @@ export default function RunsSummary({
                   size="small"
                   onClick={setAsBaseline}
                   startIcon={
-                    <Iconify icon="solar:transfer-vertical-linear" width={15} />
+                    <Iconify icon="solar:transfer-vertical-linear" width={14} />
                   }
                   sx={{ flexShrink: 0 }}
                 >
@@ -428,7 +432,7 @@ export default function RunsSummary({
                   variant="outlined"
                   size="small"
                   onClick={removeBaseline}
-                  startIcon={<Iconify icon="solar:close-linear" width={14} />}
+                  startIcon={<Iconify icon="solar:close-linear" width={13} />}
                   sx={{ flexShrink: 0 }}
                 >
                   Remove baseline
@@ -457,7 +461,7 @@ export default function RunsSummary({
                 color={filterCount > 0 ? "primary" : undefined}
                 size="small"
                 onClick={(e) => setFilterAnchor(e.currentTarget)}
-                startIcon={<Iconify icon="solar:filter-linear" width={15} />}
+                startIcon={<Iconify icon="solar:filter-linear" width={14} />}
                 sx={{ flexShrink: 0 }}
               >
                 Filter{filterCount ? ` (${filterCount})` : ""}
@@ -513,7 +517,7 @@ export default function RunsSummary({
                 size="small"
                 onClick={() => onGo?.("evals")}
                 startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={15} />
+                  <Iconify icon="solar:add-circle-linear" width={14} />
                 }
                 sx={{ flexShrink: 0 }}
               >
@@ -531,7 +535,7 @@ export default function RunsSummary({
                     size="small"
                     disabled
                     startIcon={
-                      <Iconify icon="solar:cup-star-linear" width={15} />
+                      <Iconify icon="solar:cup-star-linear" width={14} />
                     }
                   >
                     Choose winner
@@ -567,6 +571,7 @@ export default function RunsSummary({
             selectedIds={selectedIds}
             canSelect={canSelect}
             onToggleSelect={preparingOnly ? undefined : toggleSelect}
+            liveViewEnabled={liveViewEnabled}
           />
         )}
         {count > RUNS_PAGE_SIZE && (

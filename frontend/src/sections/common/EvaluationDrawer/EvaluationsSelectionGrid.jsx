@@ -122,7 +122,7 @@ const EvaluationsSelectionGrid = ({
             >
               <Icon icon="solar:arrow-left-linear" />
             </IconButton>
-            <Typography fontSize={16} fontWeight={600}>
+            <Typography fontSize={14} fontWeight={600}>
               Evaluations
             </Typography>
           </Box>
@@ -150,7 +150,7 @@ const EvaluationsSelectionGrid = ({
         >
           <Typography
             color={theme.palette.text.primary}
-            fontSize={12}
+            fontSize={11}
             fontWeight={400}
           >
             Choose from our evaluations that best match your goals, or you can
@@ -191,9 +191,9 @@ const EvaluationsSelectionGrid = ({
         <ShowComponent condition={currentTab === "evals"}>
           <Typography
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 500,
-              lineHeight: "18px",
+              lineHeight: "16px",
               pt: 3,
               pb: 2,
             }}

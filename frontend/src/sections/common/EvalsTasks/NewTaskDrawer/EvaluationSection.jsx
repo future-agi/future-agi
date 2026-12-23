@@ -66,11 +66,11 @@ const EvaluationSection = ({
           minHeight={"30vh"}
           sx={{ height: "100%" }}
         >
-          <Typography fontSize={16} fontWeight="600">
+          <Typography fontSize={14} fontWeight="600">
             No evaluations added
           </Typography>
           <Typography
-            fontSize={12}
+            fontSize={11}
             color={theme.palette.text.disabled}
             mb={theme.spacing(2)}
             sx={{
@@ -97,7 +97,7 @@ const EvaluationSection = ({
                 }}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     src="/assets/icons/action_buttons/ic_add.svg"
                     sx={{ color: "text.secondary" }}
                   />

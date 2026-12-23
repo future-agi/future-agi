@@ -222,7 +222,8 @@ replace the digest in every file it lists in one pull request.
 images are built outside this repository, `FROM futureagi/future-agi:<version>`
 as published, followed by `uv pip install --system -r ee/requirements.txt`
 (every dependency group except `dev`). That install needs the default
-variant's `uv`, and those images rely at run time on its git, Debian ffmpeg,
+variant's `uv`, and those images rely at run time on its git, ffmpeg/ffprobe
+(minimal build),
 NLTK packages and Google API discovery documents. A `-slim` base has none of
 them: the install fails with `uv: not found`. The default variant's build
 checks all of these (`futureagi/docker/runtime_smoke.py`), the release checks
@@ -346,8 +347,10 @@ PyYAML and are skipped without it. To check a built backend image's contents,
 pass the expected build version as the first argument to
 `scripts/verify-image-contents.sh`. For digests, local tags, or intentional
 build-arg overrides set both `OSS_VARIANT=standard|slim` and
-`EXPECTED_FFMPEG_FLAVOR=debian|minimal` from the build inputs. For example,
-standalone from source uses `slim` and `minimal` by default. Only exact release
+`EXPECTED_FFMPEG_FLAVOR=debian|minimal` from the build inputs. Both variants
+default to `minimal`; `debian` applies only to a `--build-arg
+FFMPEG_FLAVOR=debian` build. For example, standalone from source uses `slim`
+and `minimal`. Only exact release
 tags with a recorded build contract can omit both variables. Automatic lookup
 prints `MEDIA_ONLY` when the tag resolves to a commit other than checkout HEAD:
 it checks the tagged FFmpeg recipe and active tools, not the full image boundary.
@@ -377,9 +380,10 @@ passwords in URLs) out, that `hack/support-bundle.sh` stops its port-forward
 when it finishes or is killed, and that `.prettierignore` keeps the
 pre-commit formatter off the templates and the files `values_docs.py` writes.
 `KUBE_VERSIONS` picks the Kubernetes versions kubeconform validates against
-(default, and CI: `1.27.0 1.37.0`), and `CRD_SCHEMAS` a mirror of the CRD
-schema catalog for the Gateway API, GKE, External Secrets, Argo CD and Flux
-kinds when CI has no network. `kind-smoke.sh` also checks that the first
+(default, and CI: `1.27.0 1.37.0`), while `KUBE_SCHEMAS` and `CRD_SCHEMAS`
+override the commit-pinned Kubernetes JSON schema and CRD schema catalog
+locations (Gateway API, GKE, External Secrets, Argo CD and Flux kinds) when
+CI has no network. `kind-smoke.sh` also checks that the first
 admin from `bootstrap.admin.existingSecret` signs in, that a resize of a
 bundled datastore's volume is refused and that `helm rollback` restores the
 chart's Secret.

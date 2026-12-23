@@ -43,6 +43,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.insights",
     "model_hub.tasks.agent",
     "model_hub.tasks.dataset_embeddings",
+    # Few-shot vector tombstones of cascaded feedback deletes
+    "model_hub.tasks.feedback_vectors",
     "model_hub.tasks.optimisation_runner",
     "model_hub.tasks.prompt_template_optimizer",
     "model_hub.tasks.develop_dataset",
@@ -70,8 +72,12 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.eval_block_alerts",
     # ClickHouse span tombstones of Postgres trace, session and version deletes
     "tracer.tasks.span_tombstones",
+    # Retry of what a trace delete could not finish on the request
+    "tracer.tasks.trace_delete_cascade",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
+    # Offloaded observe media purge (PII redaction on) and prefix sweeps
+    "tracer.tasks.media_purge",
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
     "tfc.temporal.insights.activities",
@@ -101,6 +107,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.hosted_harness_usage",
     "simulate.tasks.hosted_harness_parked",
     "simulate.tasks.hosted_harness_cancel",
+    "simulate.tasks.hosted_harness_submit",
+    "simulate.tasks.live_view_retention",
     "simulate.tasks.hosted_harness_key_retirement",
     "simulate.tasks.harness_bundle_upload",
     "simulate.tasks.agent_scans",
@@ -118,6 +126,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.schedules.managed_tool_pricing",
     # agentcc managed-credit settlement and reservation reconcilers
     "tfc.temporal.schedules.agentcc_managed",
+    # agentcc gateway email alerts
+    "tfc.temporal.schedules.agentcc_alerts",
     # agentcc gateway API key notices at each key's version
     "tfc.temporal.schedules.agentcc_key_notices",
     # agentcc gateway API key secret rotation: grace period expiry
@@ -125,6 +135,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     # org retention enforcement (gateway logs, eval results, simulation recordings)
     "tfc.temporal.schedules.agentcc_mcp_approvals",
     "tfc.temporal.schedules.agentcc_retention",
+    "tfc.temporal.schedules.agentcc_webhooks",
     "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",
@@ -662,6 +673,7 @@ def _ensure_workflows_registered() -> None:
             EvidenceReproduceWorkflow,
         )
         from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+            DeferredHostedHarnessCancelWorkflow,
             HostedHarnessGatewayWorkflow,
         )
         from simulate.temporal.workflows.remote_browser_sweeper_workflow import (
@@ -676,6 +688,7 @@ def _ensure_workflows_registered() -> None:
             workflows=[
                 SimulationRunnerWorkflow,
                 HostedHarnessGatewayWorkflow,
+                DeferredHostedHarnessCancelWorkflow,
                 AgentFixWorkflow,
                 AgentFixVerifyWorkflow,
                 AgentFixIssueWorkflow,
@@ -1041,6 +1054,7 @@ def _ensure_activities_registered() -> None:
             acquire_hosted_harness_slot,
             cancel_hosted_harness_attempt,
             cancel_waiting_hosted_harness_job,
+            deferred_cancel_hosted_harness_attempt,
             launch_hosted_harness_job,
             poll_hosted_harness_attempt,
             record_hosted_harness_launch_failure,
@@ -1077,6 +1091,7 @@ def _ensure_activities_registered() -> None:
             poll_hosted_harness_attempt,
             recover_hosted_harness_offline_delivery,
             cancel_hosted_harness_attempt,
+            deferred_cancel_hosted_harness_attempt,
             advance_agent_fix_variations,
             advance_agent_fix_issue,
             close_agent_fix_issue,

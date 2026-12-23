@@ -69,7 +69,7 @@ const Kbd = ({ children }) => (
       bgcolor: "action.hover",
       border: "1px solid",
       borderColor: "divider",
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       fontFamily: "inherit",
       color: "text.primary",
@@ -121,7 +121,7 @@ function ShortcutsHelp({ onClose }) {
           <Stack direction="row" spacing={0.75} alignItems="center">
             <Iconify
               icon="solar:keyboard-bold-duotone"
-              width={20}
+              width={18}
               color="primary.main"
             />
             <Typography variant="subtitle2" fontWeight={600}>
@@ -129,7 +129,7 @@ function ShortcutsHelp({ onClose }) {
             </Typography>
           </Stack>
           <IconButton size="small" onClick={onClose}>
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Box>
         <Stack spacing={1}>
@@ -266,8 +266,10 @@ export default function AnnotationSidebarContent({
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
-              p: 2.5,
-              pb: 1.5,
+              // Even 6px top/bottom (was 16/10); sides stay 16px to line
+              // up with the content below.
+              px: 2.5,
+              py: 1,
             }}
           >
             <Typography variant="subtitle1" fontWeight={600}>
@@ -282,7 +284,7 @@ export default function AnnotationSidebarContent({
                 startIcon={
                   <Iconify
                     icon="solar:refresh-linear"
-                    width={16}
+                    width={14}
                     sx={{
                       animation: isFetching
                         ? "spin 1s linear infinite"
@@ -315,7 +317,7 @@ export default function AnnotationSidebarContent({
                   },
                 }}
               >
-                <Iconify icon="solar:keyboard-bold-duotone" width={20} />
+                <Iconify icon="solar:keyboard-bold-duotone" width={18} />
               </IconButton>
               <IconButton size="small" onClick={onClose}>
                 <Iconify icon="solar:close-linear" />
@@ -365,7 +367,7 @@ export default function AnnotationSidebarContent({
             {onAddLabel && (
               <Button
                 size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={onAddLabel}
                 sx={{ alignSelf: "flex-start" }}
               >
@@ -721,7 +723,7 @@ function QueueAnnotationSection({
       >
         <Iconify
           icon="solar:clipboard-list-linear"
-          width={20}
+          width={18}
           color="primary.main"
         />
         <Typography variant="subtitle2" color="text.primary" sx={{ flex: 1 }}>
@@ -822,13 +824,13 @@ function QueueAnnotationSection({
                 "&:hover": { color: "text.secondary" },
               }}
             >
-              <Iconify icon="solar:close-linear" width={14} />
+              <Iconify icon="solar:close-linear" width={13} />
             </IconButton>
           </Box>
         ) : (
           <Button
             size="small"
-            startIcon={<Iconify icon="solar:add-linear" width={14} />}
+            startIcon={<Iconify icon="solar:add-linear" width={13} />}
             onClick={() => setShowNotes(true)}
             sx={{
               alignSelf: "flex-start",
@@ -860,7 +862,7 @@ function QueueAnnotationSection({
               alignItems: "center",
               gap: 0.25,
               opacity: 0.7,
-              fontSize: 12,
+              fontSize: 11,
             }}
           >
             <Kbd>{"\u2318"}</Kbd>

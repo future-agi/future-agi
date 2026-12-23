@@ -64,7 +64,7 @@ function InfoTip({ title, label }: { title: string; label?: string }) {
       >
         <Iconify
           icon="solar:info-circle-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled" }}
         />
       </IconButton>
@@ -99,7 +99,7 @@ function EvalTag({
           variant={suggested ? "outlined" : "filled"}
           icon={
             suggested ? (
-              <Iconify icon="solar:add-circle-linear" width={12} />
+              <Iconify icon="solar:add-circle-linear" width={11} />
             ) : undefined
           }
           sx={{
@@ -184,7 +184,7 @@ function EvaluationsRow({
               size="small"
               color="inherit"
               onClick={() => setAdding(true)}
-              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+              startIcon={<Iconify icon="solar:add-circle-linear" width={13} />}
               sx={{
                 // No left padding, so a wrapped Add lines up with the tags' left edge.
                 pl: 0,

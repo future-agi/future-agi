@@ -234,7 +234,7 @@ const AddSDKModal = ({ open, onClose, datasetId, closeDrawer }) => {
                     }
                     sx={{ color: "text.secondary" }}
                   >
-                    <Iconify icon="solar:copy-linear" width={16} height={16} />
+                    <Iconify icon="solar:copy-linear" width={14} height={14} />
                   </IconButton>
                 </Box>
               </Box>
@@ -270,7 +270,7 @@ const AddSDKModal = ({ open, onClose, datasetId, closeDrawer }) => {
                     }
                     sx={{ color: "text.secondary" }}
                   >
-                    <Iconify icon="solar:copy-linear" width={16} height={16} />
+                    <Iconify icon="solar:copy-linear" width={14} height={14} />
                   </IconButton>
                 </Box>
               </Box>

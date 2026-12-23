@@ -1065,6 +1065,17 @@ def test_empty_locked_environment_all_endpoints(lock, user, workspace):
         "outside_agent",
         "hosted_agent",
         "held_out",
+        "world_runtime",
+        "unserved",
+        "license_spdx",
+        "license_label",
+        "commercial_use",
+        "backed_task_count",
+        "upstream_total_tasks",
+        "evaluation_only",
+        "domain",
+        "module",
+        "attribution",
     }
     assert set(sup_body["lock"].keys()) == {"label", "train_tasks", "test_tasks"}
     assert set(sup_body["outside_agent"].keys()) == {
@@ -1343,6 +1354,7 @@ def test_log_not_kept_attempt_filters_pagination_and_train_eval_exclusion(
             "replay",
             "not_scored_reason",
             "has_log",
+            "harness",
         }
         assert det_body["has_log"] is False
 
@@ -1380,6 +1392,7 @@ def test_log_not_kept_attempt_filters_pagination_and_train_eval_exclusion(
             "credits",
             "opened_at",
             "finished_at",
+            "harness",
         }
         assert row["attempt_ref"] != f"s_{eval_train_leak.id}"
 

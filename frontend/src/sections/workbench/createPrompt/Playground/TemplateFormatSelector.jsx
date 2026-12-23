@@ -49,7 +49,7 @@ const TemplateFormatSelector = ({ value, onChange, disabled }) => {
       >
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 600,
             fontFamily: "monospace",
             color: "text.secondary",
@@ -68,8 +68,8 @@ const TemplateFormatSelector = ({ value, onChange, disabled }) => {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={16}
-          height={16}
+          width={14}
+          height={14}
           sx={{
             color: "text.secondary",
             transform: open ? "rotate(180deg)" : "none",
@@ -101,7 +101,7 @@ const TemplateFormatSelector = ({ value, onChange, disabled }) => {
           >
             <Typography
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 600,
                 fontFamily: "monospace",
                 width: 40,
@@ -114,14 +114,14 @@ const TemplateFormatSelector = ({ value, onChange, disabled }) => {
             <Box>
               <Typography
                 variant="body2"
-                sx={{ fontSize: "12px", fontWeight: 600 }}
+                sx={{ fontSize: "11px", fontWeight: 600 }}
               >
                 {fmt.label}
               </Typography>
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               >
                 {fmt.description}
               </Typography>

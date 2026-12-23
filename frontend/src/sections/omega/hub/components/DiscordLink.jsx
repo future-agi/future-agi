@@ -7,8 +7,8 @@ import { DISCORD_URL } from "../constants";
 import HubIcon from "./HubIcon";
 
 // The theme spaces a button's icons for one at its start: no space before
-// it, a 6 px gap after it. The external-link mark at the end of this link
-// takes that same 6 px gap before it, so it never touches the words, and
+// it, a 4 px gap after it. The external-link mark at the end of this link
+// takes that same 4 px gap before it, so it never touches the words, and
 // nothing after it.
 const END_ICON_SX = { "& .MuiButton-endIcon": { ml: 0.75, mr: 0 } };
 

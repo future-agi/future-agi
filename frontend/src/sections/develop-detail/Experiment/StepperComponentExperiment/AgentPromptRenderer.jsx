@@ -406,7 +406,7 @@ const AgentPromptRenderer = ({
                 ? "/assets/icons/navbar/ic_prompt.svg"
                 : "/assets/icons/navbar/ic_agents.svg"
             }
-            sx={{ width: 16, height: 16, color: "text.secondary" }}
+            sx={{ width: 14, height: 14, color: "text.secondary" }}
           />
         }
         letters={isSurfaceShown("exp.new") && !isPrompt ? letters : []}
@@ -437,7 +437,7 @@ const AgentPromptRenderer = ({
               href={openHref}
               target="_blank"
               rel="noopener noreferrer"
-              endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
+              endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
               sx={{ color: "status.info.fg", typography: "s2" }}
             >
               {isPrompt ? "Open in Prompts" : "Open in Agent Playground"}
@@ -527,7 +527,7 @@ const AgentPromptRenderer = ({
                     size="small"
                     variant="text"
                     startIcon={
-                      <SvgColor width={20} src="/assets/icons/ic_add.svg" />
+                      <SvgColor width={18} src="/assets/icons/ic_add.svg" />
                     }
                     onClick={() => setOpen(true)}
                     sx={{ px: 1 }}
@@ -561,7 +561,7 @@ const AgentPromptRenderer = ({
                   href={PLAYGROUND_AGENTS_PATH}
                   target="_blank"
                   rel="noopener noreferrer"
-                  endIcon={<Iconify icon="solar:arrow-right-up-linear" width={12} />}
+                  endIcon={<Iconify icon="solar:arrow-right-up-linear" width={11} />}
                   sx={{
                     typography: "s3",
                     px: 0.5,
@@ -595,7 +595,7 @@ const AgentPromptRenderer = ({
               color: "text.secondary",
             }}
           >
-            <Iconify icon="solar:code-linear" width={14} />
+            <Iconify icon="solar:code-linear" width={13} />
             <Typography typography="s2" color="text.secondary">
               {(variables ?? []).join(", ")}
             </Typography>
@@ -627,7 +627,7 @@ const AgentPromptRenderer = ({
                 flexWrap: "wrap",
               }}
             >
-              <Iconify icon="solar:code-linear" width={14} />
+              <Iconify icon="solar:code-linear" width={13} />
               <Typography typography="s2" color="text.secondary">
                 {agentVariables.names.join(", ")}
               </Typography>

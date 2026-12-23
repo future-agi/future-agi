@@ -30,7 +30,10 @@ x-peerdb-minio-env: &peerdb-minio-env
 x-backend-env: &backend-env
   # Local-only defaults. deploy/docker-compose.production.yml re-binds these
   # with ${VAR:?error} guards so prod refuses to boot on the dev values.
-  SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
+  # When SECRET_KEY is unset, bootstrap generates a persistent random key on
+  # the shared secrets-data volume and Django reads it via SECRET_KEY_FILE.
+  SECRET_KEY: ${SECRET_KEY:-}
+  SECRET_KEY_FILE: /run/futureagi-secrets/secret_key
   ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
   FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   # 'local' (not 'development') so settings.py's _IS_LOCAL fallbacks (DEBUG,
@@ -85,6 +88,8 @@ x-backend-env: &backend-env
   ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://backend}
   OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-}
   OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+  OMEGA_OS_API_KEY: ${OMEGA_OS_API_KEY:-}
+  OMEGA_TRIGGER_ASSERTION_SECRET: ${OMEGA_TRIGGER_ASSERTION_SECRET:-}
   ALK_HARNESS_SANDBOX_URL: ${ALK_HARNESS_SANDBOX_URL:-}
   ALK_HARNESS_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
 
@@ -236,6 +241,10 @@ x-backend-env: &backend-env
   REDIS_CACHE_URL: redis://redis:6379/1
   REDIS_LOCK_URL: redis://redis:6379/2
   REDIS_STATE_URL: redis://redis:6379/2
+  # The trajectory seen store's own Redis, as a redis:// or rediss:// URL with
+  # its database: the Redis of the collector's FI_TRAJECTORY_SEEN_REDIS_ADDR.
+  # Empty: the store shares the collector's Redis.
+  FI_TRAJECTORY_SEEN_REDIS_URL: ${FI_TRAJECTORY_SEEN_REDIS_URL:-}
 
   # Django Channels layer (live updates) on the shared Redis; no broker service.
   CHANNEL_LAYER_BACKEND: redis
@@ -260,7 +269,8 @@ x-backend-env: &backend-env
   S3_ACCESS_KEY: ${MINIO_ROOT_USER:-futureagi}
   S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-futureagi}
   S3_BUCKET: futureagi
-  PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-futureagi-private}
+  # Empty = unset: the app defaults to futureagi-private on bundled MinIO only.
+  PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-}
 
   # Temporal
   TEMPORAL_HOST: temporal:7233
@@ -274,7 +284,6 @@ x-backend-env: &backend-env
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
   AWS_REGION: ${AWS_REGION:-us-east-1}
 
-  TEMPORAL_TEST_EXECUTION_ENABLED: ${TEMPORAL_TEST_EXECUTION_ENABLED:-true}
 
 x-catalog-bootstrap-env: &catalog-bootstrap-env
   <<: *backend-env
@@ -315,6 +324,8 @@ services:
       # Preserve the existing application schedules; workers only start after
       # CDC readiness. This is not a catalog refresh/backfill scheduler.
       REGISTER_TEMPORAL_SCHEDULES: "true"
+    volumes:
+      - secrets-data:/run/futureagi-secrets
     depends_on:
       postgres:
         condition: service_healthy
@@ -370,6 +381,8 @@ services:
       <<: *backend-env
       SERVICE_TYPE: bootstrap
       FI_MIGRATION_USER: metrics-schema-bootstrap
+    volumes:
+      - secrets-data:/run/futureagi-secrets
     depends_on:
       clickhouse-cdc-bootstrap:
         condition: service_completed_successfully
@@ -395,6 +408,8 @@ services:
       STARTUP_DB_MUTATION_MODE: operator
       NO_STARTUP_DB_MUTATIONS: "false"
       FI_UPGRADE_RECONCILE_PHASE: post-rollout
+    volumes:
+      - secrets-data:/run/futureagi-secrets:ro
     depends_on:
       backend:
         condition: service_started
@@ -438,7 +453,7 @@ services:
     image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
-      - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
+      - "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
     environment:
       # The API as browsers reach it: the backend's published port unless set.
       # Override per deployment (e.g. https://api.example.com for split-domain).
@@ -523,6 +538,7 @@ services:
         condition: service_started
     volumes:
       - telemetry-data:/data/telemetry
+      - secrets-data:/run/futureagi-secrets:ro
     restart: unless-stopped
 
   worker:
@@ -558,6 +574,7 @@ services:
         condition: service_started
     volumes:
       - telemetry-data:/data/telemetry
+      - secrets-data:/run/futureagi-secrets:ro
     restart: unless-stopped
 
   worker-default:
@@ -586,6 +603,8 @@ services:
           condition: service_healthy
         minio:
           condition: service_started
+      volumes:
+        - secrets-data:/run/futureagi-secrets:ro
       restart: unless-stopped
     environment:
       <<: *backend-env
@@ -739,6 +758,7 @@ services:
     volumes:
       # Runner image lacks the key (only the backend image has it); mount it.
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/backend/Vertex_AI_Creds.json:ro
+      - secrets-data:/run/futureagi-secrets:ro
       # The SDK child's key: its own file when set, else the worker's.
       - ${HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS:-${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}}:/app/backend/Hosted_Simulator_Creds.json:ro
 
@@ -749,7 +769,7 @@ services:
     image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
-      - "${FI_GATEWAY_BIND:-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
     env_file:
       - path: .env
         required: false
@@ -795,14 +815,65 @@ services:
     # x-release-please-end
     ports:
       - "127.0.0.1:${SERVING_PORT:-8080}:8080"
-    env_file:
-      - path: .env
-        required: false
+    # Explicit serving-only allowlist (app keys from futureagi/model_serving plus
+    # documented proxy, CA bundle, and offline-hub pass-throughs). Never inherit
+    # *backend-env or .env so unrelated backend credentials do not enter serving.
     environment:
-      <<: *backend-env
-      # Serving does not call code-executor; clear inherited token from
-      # *backend-env and .env so it is not exposed to the serving container.
-      CODE_EXECUTOR_API_TOKEN: ""
+      DEFAULT_EMBEDDING_MODEL:
+      TEXT_EMBEDDING_MODEL:
+      SYN_DATA_EMBEDDING_MODEL:
+      IMAGE_EMBEDDING_MODEL:
+      IMAGE_TEXT_EMBEDDING_MODEL:
+      AUDIO_EMBEDDING_MODEL:
+      MODEL_LOADING_TIMEOUT:
+      MODEL_LOADING_RETRIES:
+      MODEL_LOADING_RETRY_DELAY:
+      MAX_MODELS_IN_MEMORY:
+      MODEL_UNLOAD_AFTER_SECONDS:
+      ENABLE_MODEL_UNLOADING:
+      REQUEST_TIMEOUT:
+      MAX_BATCH_SIZE:
+      ENABLE_BATCHING:
+      AUDIO_INFER_CONCURRENCY:
+      MODEL_SERVING_HOST:
+      MODEL_SERVING_PORT:
+      MODEL_SERVING_MAX_REQUEST_MODELS:
+      MODEL_SERVING_MAX_MODEL_BYTES:
+      MODEL_SERVING_STAGING_MAX_AGE_HOURS:
+      ENABLE_DOCS:
+      CORS_ORIGINS:
+      LOG_LEVEL:
+      LOG_FORMAT:
+      ENABLE_PERFORMANCE_LOGGING:
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_SERVICE_NAME:
+      OTEL_EXPORTER_OTLP_ENDPOINT:
+      OTEL_EXPORTER_OTLP_PROTOCOL:
+      OTEL_TRACES_SAMPLER_ARG:
+      APP_VERSION:
+      ENVIRONMENT:
+      SENTRY_DSN:
+      SENTENCE_TRANSFORMERS_HOME:
+      HF_ENDPOINT:
+      HF_HUB_OFFLINE:
+      TRANSFORMERS_OFFLINE:
+      HTTP_PROXY:
+      HTTPS_PROXY:
+      NO_PROXY:
+      http_proxy:
+      https_proxy:
+      no_proxy:
+      MODEL_SERVING_API_TOKEN:
+      MODEL_SERVING_API_TOKEN_FILE:
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-minio}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ENDPOINT:
+      S3_SECURE:
+      MINIO_URL: ${MINIO_URL:-http://localhost:${MINIO_API_PORT:-9005}}
+      SSL_CERT_FILE:
+      SSL_CERT_DIR:
+      REQUESTS_CA_BUNDLE:
+      CURL_CA_BUNDLE:
     depends_on:
       - backend
     restart: unless-stopped
@@ -1154,6 +1225,12 @@ services:
       # Trajectory store dedup (off, canary, on). Off in this release: the
       # collector refuses to start otherwise.
       FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
+      # The seen store's own Redis, read only with dedup on. Empty: the store
+      # shares FI_AUTH_REDIS_ADDR. Set the backend's
+      # FI_TRAJECTORY_SEEN_REDIS_URL to the same Redis.
+      FI_TRAJECTORY_SEEN_REDIS_ADDR: ${FI_TRAJECTORY_SEEN_REDIS_ADDR:-}
+      FI_TRAJECTORY_SEEN_REDIS_PASSWORD: ${FI_TRAJECTORY_SEEN_REDIS_PASSWORD:-}
+      FI_TRAJECTORY_SEEN_REDIS_TLS: ${FI_TRAJECTORY_SEEN_REDIS_TLS:-false}
     volumes:
       - fi-collector-data:/var/lib/fi-collector
     depends_on:
@@ -1517,6 +1594,7 @@ services:
 
 
 volumes:
+  secrets-data:
   telemetry-data:
   postgres-data:
   clickhouse-data:

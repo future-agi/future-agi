@@ -4,7 +4,6 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
-import Chip from "@mui/material/Chip";
 import DialogTitle from "@mui/material/DialogTitle";
 import Divider from "@mui/material/Divider";
 import FormControlLabel from "@mui/material/FormControlLabel";
@@ -14,25 +13,19 @@ import Slider from "@mui/material/Slider";
 import Switch from "@mui/material/Switch";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
-import { alpha, useTheme } from "@mui/material/styles";
+import { useTheme } from "@mui/material/styles";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import StatusBadge from "src/components/status-badge";
+import { CustomTabs } from "src/components/tabs/tabs";
+import Tab from "@mui/material/Tab";
 
-import {
-  GatewayEmptyState,
-  GatewayStatusChip,
-  LogoMark,
-} from "../../components/frame";
+import { GatewayEmptyState, LogoMark } from "../../components/frame";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
 import { saveErrorMessage } from "../../hooks/useConfigPatch";
 import { isSavedButNotApplied } from "../../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../../shell/gateway-icons";
-import {
-  GUARDRAILS_OFF_BANNER,
-  GUARDRAILS_OFF_REASON,
-  NOT_ENFORCED_STATUS,
-} from "../../utils/guardrailPipeline";
 import { OFFERED_CATALOG, scoresOneOnMatch } from "../catalog";
 import {
   RUNS_AS_LOG,
@@ -56,10 +49,10 @@ import {
   categoryForEntry,
   matchesCatalogSearch,
   requiresByokCredentials,
-  resolveBrandAccent,
   stageMetaFor,
 } from "./checkCatalogMeta";
 import { thresholdText } from "./rule-columns";
+import { smallFieldSx } from "../../components/frame/fieldRow";
 
 const STAGE_EXPLANATION = {
   request: "Runs on the incoming request before it reaches the model.",
@@ -72,23 +65,11 @@ const STAGE_EXPLANATION_OFF = {
   response: "Reads the model's answer.",
 };
 
-const ACTION_TONE = {
-  block: "error",
-  mask: "primary",
-  warn: "warning",
-  log: "info",
-};
-
 function CheckAvatar({ entry, size = 34 }) {
   const theme = useTheme();
   const brand = brandForEntry(entry);
 
   if (brand) {
-    const isDark = theme.palette.mode === "dark";
-    const accent = resolveBrandAccent(brand, theme);
-    const tint = alpha(accent, isDark ? 0.2 : 0.1);
-    const tintBorder = alpha(accent, isDark ? 0.38 : 0.24);
-    const tintColor = isDark ? theme.palette.common.white : accent;
     return (
       <LogoMark
         name={brand.partnerName}
@@ -96,18 +77,11 @@ function CheckAvatar({ entry, size = 34 }) {
         size={size}
         framed
         initials={brand.initials}
-        tint={tint}
-        tintColor={tintColor}
-        tintBorder={tintBorder}
         surface={brand.src ? theme.palette.common.white : undefined}
       />
     );
   }
 
-  const isTool = AGENT_TOOL_CHECKS.has(entry?.name);
-  const toneColor = isTool
-    ? theme.palette.secondary.main
-    : theme.palette.primary.main;
   const iconName = CHECK_ICONS[entry?.name] || "guardrails";
 
   return (
@@ -121,13 +95,10 @@ function CheckAvatar({ entry, size = 34 }) {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        bgcolor: alpha(toneColor, theme.palette.mode === "dark" ? 0.18 : 0.09),
+        bgcolor: "background.neutral",
         border: "1px solid",
-        borderColor: alpha(
-          toneColor,
-          theme.palette.mode === "dark" ? 0.34 : 0.2,
-        ),
-        color: toneColor,
+        borderColor: "divider",
+        color: "text.secondary",
       }}
     >
       <GatewayIcon name={iconName} size={Math.round(size * 0.5)} />
@@ -149,36 +120,14 @@ const STAGE_STATUS_ROLE = {
 };
 
 function StagePill({ entry }) {
-  const theme = useTheme();
   const meta = stageMetaFor(entry);
-  const isDark = theme.palette.mode === "dark";
-  const statusRole = STAGE_STATUS_ROLE[meta.tone] || "info";
-  const statusTokens = theme.palette.status?.[statusRole];
-  const paletteColor =
-    theme.palette[meta.tone]?.main || theme.palette.info.main;
-
   return (
-    <Box
-      component="span"
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        px: 0.9,
-        py: 0.2,
-        borderRadius: 99,
-        fontSize: 11,
-        fontWeight: 600,
-        lineHeight: 1.4,
-        letterSpacing: "0.01em",
-        color: statusTokens?.fg || (isDark ? "text.primary" : paletteColor),
-        bgcolor: statusTokens?.bg || alpha(paletteColor, isDark ? 0.16 : 0.09),
-        border: "1px solid",
-        borderColor:
-          statusTokens?.border || alpha(paletteColor, isDark ? 0.3 : 0.18),
-      }}
-    >
-      {meta.pill}
-    </Box>
+    <StatusBadge
+      role={STAGE_STATUS_ROLE[meta.tone] || "info"}
+      label={meta.pill}
+      size="sm"
+      dot={false}
+    />
   );
 }
 
@@ -188,7 +137,6 @@ StagePill.propTypes = {
 
 function CheckCatalogCard({ entry, onSelect }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const brand = brandForEntry(entry);
   const stage = stageMetaFor(entry);
   const isFirstParty = entry.kind === "futureagi";
@@ -241,33 +189,20 @@ function CheckCatalogCard({ entry, onSelect }) {
               }}
             >
               <Typography
-                variant="subtitle2"
+                typography="s1"
+                fontWeight="fontWeightMedium"
                 color="text.primary"
-                sx={{
-                  fontWeight: 600,
-                  fontSize: 13,
-                  lineHeight: 1.3,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
+                noWrap
               >
                 {entry.label}
               </Typography>
             </Box>
             {brand && (
               <Typography
-                variant="caption"
+                typography="s3"
                 color="text.secondary"
-                sx={{
-                  display: "block",
-                  fontSize: 12,
-                  lineHeight: 1.3,
-                  mt: 0.15,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
+                noWrap
+                sx={{ display: "block" }}
               >
                 {brand.partnerName}
               </Typography>
@@ -288,11 +223,9 @@ function CheckCatalogCard({ entry, onSelect }) {
         </Box>
 
         <Typography
-          variant="body2"
+          typography="s3"
           color="text.secondary"
           sx={{
-            fontSize: 12,
-            lineHeight: 1.45,
             display: "-webkit-box",
             WebkitLineClamp: 2,
             WebkitBoxOrient: "vertical",
@@ -315,56 +248,23 @@ function CheckCatalogCard({ entry, onSelect }) {
       >
         <StagePill entry={entry} />
         {isFirstParty && (
-          <Box
-            component="span"
+          <StatusBadge
             data-testid="first-party-badge"
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              px: 0.9,
-              py: 0.2,
-              borderRadius: 99,
-              fontSize: 11,
-              fontWeight: 600,
-              lineHeight: 1.4,
-              color:
-                theme.palette.status?.discovery?.fg ||
-                (isDark ? "text.primary" : "primary.dark"),
-              border: "1px solid",
-              borderColor: theme.palette.status?.discovery?.border || "divider",
-              bgcolor: theme.palette.status?.discovery?.bg || "action.selected",
-            }}
-          >
-            First-party
-          </Box>
+            role="discovery"
+            label="First-party"
+            size="sm"
+            dot={false}
+          />
         )}
         {isByok && !isFirstParty && (
-          <Box
-            component="span"
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              px: 0.85,
-              py: 0.2,
-              borderRadius: 99,
-              fontSize: 11,
-              fontWeight: 500,
-              lineHeight: 1.4,
-              color: "text.secondary",
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.06)
-                : alpha(theme.palette.grey[500], 0.1),
-            }}
-          >
-            BYOK
-          </Box>
+          <StatusBadge role="neutral" label="BYOK" size="sm" dot={false} />
         )}
         {stage.note && (
           <Typography
             component="span"
-            variant="caption"
+            typography="s3"
             color="text.secondary"
-            sx={{ fontSize: 11, ml: "auto" }}
+            sx={{ ml: "auto" }}
           >
             {stage.note}
           </Typography>
@@ -379,42 +279,23 @@ CheckCatalogCard.propTypes = {
   onSelect: PropTypes.func.isRequired,
 };
 
-function RailItem({ active, icon, label, count, highlight = false, onClick }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const activeAccent =
-    theme.palette.status?.discovery?.fg ||
-    (isDark ? "text.primary" : "primary.dark");
-  const activeCountBg = isDark
-    ? theme.palette.status?.discovery?.bg ||
-      alpha(theme.palette.primary.main, 0.22)
-    : alpha(theme.palette.primary.main, 0.14);
-
+function RailItem({ active, icon, label, count, onClick }) {
   return (
     <ButtonBase
       onClick={onClick}
-      aria-pressed={active}
+      aria-current={active ? "true" : undefined}
       sx={{
         width: "100%",
         display: "flex",
         alignItems: "center",
         gap: 1,
-        px: 1.1,
+        px: 1,
         py: 0.75,
         borderRadius: 1,
         textAlign: "left",
-        transition: "background-color 120ms ease, color 120ms ease",
-        bgcolor: active
-          ? alpha(theme.palette.primary.main, isDark ? 0.18 : 0.1)
-          : "transparent",
-        color: active ? activeAccent : "text.primary",
-        "&:hover": {
-          bgcolor: active
-            ? alpha(theme.palette.primary.main, isDark ? 0.22 : 0.13)
-            : isDark
-              ? alpha(theme.palette.common.white, 0.05)
-              : alpha(theme.palette.grey[500], 0.08),
-        },
+        bgcolor: active ? "action.selected" : "transparent",
+        color: "text.primary",
+        "&:hover": { bgcolor: active ? "action.selected" : "action.hover" },
       }}
     >
       <Box
@@ -423,48 +304,28 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
-          color: active || highlight ? activeAccent : "text.secondary",
+          color: "text.secondary",
         }}
       >
         {icon}
       </Box>
       <Typography
-        variant="body2"
-        sx={{
-          flex: 1,
-          minWidth: 0,
-          fontSize: 12,
-          fontWeight: active ? 600 : highlight ? 600 : 500,
-          color: active ? activeAccent : "text.primary",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
+        typography="s1"
+        fontWeight={active ? "fontWeightMedium" : "fontWeightRegular"}
+        color="text.primary"
+        noWrap
+        sx={{ flex: 1, minWidth: 0 }}
       >
         {label}
       </Typography>
-      <Box
+      <Typography
         component="span"
+        typography="s3"
+        color="text.secondary"
         data-testid={active ? "rail-count-active" : "rail-count"}
-        sx={{
-          px: 0.75,
-          py: 0.1,
-          minWidth: 22,
-          textAlign: "center",
-          borderRadius: 99,
-          fontSize: 11,
-          fontWeight: 600,
-          lineHeight: 1.45,
-          color: active ? activeAccent : "text.secondary",
-          bgcolor: active
-            ? activeCountBg
-            : isDark
-              ? alpha(theme.palette.common.white, 0.07)
-              : alpha(theme.palette.grey[500], 0.12),
-        }}
       >
         {count}
-      </Box>
+      </Typography>
     </ButtonBase>
   );
 }
@@ -474,7 +335,6 @@ RailItem.propTypes = {
   icon: PropTypes.node.isRequired,
   label: PropTypes.string.isRequired,
   count: PropTypes.number.isRequired,
-  highlight: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
 };
 
@@ -485,8 +345,6 @@ function ActionSelectorCards({
   disabled,
   enforced,
 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const choices = actionChoices(checkName, value);
   const storedOnly = runsAsLog(checkName, value);
 
@@ -494,9 +352,9 @@ function ActionSelectorCards({
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
       <Typography
         id="add-check-action-label"
-        variant="subtitle2"
+        component="h3"
+        typography="m3"
         color="text.primary"
-        sx={{ fontWeight: 600, fontSize: 13 }}
       >
         Action on match
       </Typography>
@@ -517,9 +375,6 @@ function ActionSelectorCards({
       >
         {choices.map((choice) => {
           const selected = value === choice.value;
-          const toneKey = ACTION_TONE[choice.value] || "primary";
-          const accent =
-            theme.palette[toneKey]?.main || theme.palette.primary.main;
           const enabledChoices = choices.filter(
             (c) => !disabled && !c.disabled,
           );
@@ -575,10 +430,8 @@ function ActionSelectorCards({
                 p: 1.5,
                 borderRadius: 1,
                 border: "1px solid",
-                borderColor: selected ? accent : "divider",
-                bgcolor: selected
-                  ? alpha(accent, isDark ? 0.15 : 0.06)
-                  : "background.paper",
+                borderColor: selected ? "primary.main" : "divider",
+                bgcolor: selected ? "action.selected" : "background.paper",
                 textAlign: "left",
                 display: "flex",
                 flexDirection: "column",
@@ -589,7 +442,7 @@ function ActionSelectorCards({
                 transition:
                   "border-color 140ms ease, background-color 140ms ease",
                 "&:hover": {
-                  borderColor: selected ? accent : theme.palette.text.secondary,
+                  borderColor: selected ? "primary.main" : "text.secondary",
                 },
               }}
             >
@@ -608,7 +461,7 @@ function ActionSelectorCards({
                     height: 14,
                     borderRadius: "50%",
                     border: "2px solid",
-                    borderColor: selected ? accent : "text.disabled",
+                    borderColor: selected ? "primary.main" : "text.disabled",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -621,24 +474,24 @@ function ActionSelectorCards({
                         width: 6,
                         height: 6,
                         borderRadius: "50%",
-                        bgcolor: accent,
+                        bgcolor: "primary.main",
                       }}
                     />
                   )}
                 </Box>
                 <Typography
-                  variant="subtitle2"
+                  typography="s1"
+                  fontWeight="fontWeightMedium"
                   color="text.primary"
-                  sx={{ fontWeight: 600, fontSize: 13 }}
                 >
                   {choice.label}
                 </Typography>
               </Box>
               {!choice.disabled && (
                 <Typography
-                  variant="caption"
+                  typography="s3"
                   color="text.secondary"
-                  sx={{ fontSize: 12, lineHeight: 1.4, pl: 2.75 }}
+                  sx={{ pl: 2.75 }}
                 >
                   {actionHelp(choice.value, { enforced })}
                 </Typography>
@@ -647,11 +500,7 @@ function ActionSelectorCards({
           );
         })}
       </Box>
-      {storedOnly && (
-        <Typography variant="caption" color="warning.main">
-          {RUNS_AS_LOG}
-        </Typography>
-      )}
+      {storedOnly && <Alert severity="warning">{RUNS_AS_LOG}</Alert>}
     </Box>
   );
 }
@@ -684,7 +533,6 @@ export default function AddCheckDialog({
   allowTry = false,
 }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
 
   const [query, setQuery] = useState("");
@@ -716,7 +564,7 @@ export default function AddCheckDialog({
     [unconfigured, query],
   );
 
-  // All 15 third-party partners in catalog order for the left rail.
+  // The third-party partners in catalog order for the left rail.
   const partnerEntries = useMemo(
     () =>
       OFFERED_CATALOG.filter(
@@ -885,6 +733,7 @@ export default function AddCheckDialog({
           flexDirection: "column",
           overflow: "hidden",
           backgroundImage: "none",
+          ...smallFieldSx,
         },
       }}
     >
@@ -904,52 +753,28 @@ export default function AddCheckDialog({
             gap: 1.5,
           }}
         >
-          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.25 }}>
-            <Box
-              aria-hidden
-              sx={{
-                width: 34,
-                height: 34,
-                borderRadius: 1,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                bgcolor: alpha(theme.palette.primary.main, isDark ? 0.2 : 0.1),
-                color: "primary.main",
-                flexShrink: 0,
-                mt: 0.15,
-              }}
+          <Box>
+            <DialogTitle
+              id="guardrail-add-check-title"
+              sx={{ p: 0, typography: "m1", color: "text.primary" }}
             >
-              <GatewayIcon name="guardrails" size={18} />
-            </Box>
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <DialogTitle
-                id="guardrail-add-check-title"
-                sx={{
-                  p: 0,
-                  fontSize: 16,
-                  fontWeight: 600,
-                  lineHeight: 1.3,
-                  color: "text.primary",
-                }}
-              >
-                Add a check
-              </DialogTitle>
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                sx={{ fontSize: 12, mt: 0.25 }}
-              >
-                Choose from Future AGI Protect, built-in gateway checks, agent
-                security, or 15 third-party guardrail providers.
-              </Typography>
-            </Box>
+              Add a check
+            </DialogTitle>
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              sx={{ mt: 0.25 }}
+            >
+              Choose from Future AGI Protect, built-in gateway checks, agent
+              security, or {partnerEntries.length} third-party guardrail
+              providers.
+            </Typography>
           </Box>
 
           <FormSearchField
             size="small"
             fullWidth
-            placeholder="Search 16 providers & guardrail checks…"
+            placeholder="Search providers and checks"
             searchQuery={query}
             onChange={handleSearchChange}
             inputProps={{ "aria-label": "Search checks" }}
@@ -966,84 +791,33 @@ export default function AddCheckDialog({
                     <GatewayIcon name="close" size={14} />
                   </IconButton>
                 </InputAdornment>
-              ) : (
-                <InputAdornment position="end">
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ fontSize: 12, fontWeight: 500 }}
-                  >
-                    {unconfigured.length} available
-                  </Typography>
-                </InputAdornment>
-              ),
+              ) : undefined,
             }}
           />
 
           {/* Mobile horizontal scrollable filter pills (0px overflow) */}
           {isMobile && (
-            <Box
-              role="tablist"
+            <CustomTabs
+              value={
+                activeFilter === "all" ||
+                CATEGORY_GROUPS.some((group) => group.id === activeFilter)
+                  ? activeFilter
+                  : false
+              }
+              onChange={(_, next) => setActiveFilter(next)}
+              variant="scrollable"
+              scrollButtons={false}
               aria-label="Check categories"
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 0.75,
-                overflowX: "auto",
-                maxWidth: "100%",
-                pb: 0.25,
-                scrollbarWidth: "none",
-                "&::-webkit-scrollbar": { display: "none" },
-              }}
             >
-              {[
-                { id: "all", label: `All (${categoryCounts.all})` },
-                ...CATEGORY_GROUPS.map((group) => ({
-                  id: group.id,
-                  label: `${group.shortLabel || group.label} (${categoryCounts[group.id] || 0})`,
-                })),
-              ].map((tabItem, idx, allTabs) => {
-                const isSelected = activeFilter === tabItem.id;
-                const handleTabKeyDown = (event) => {
-                  let nextIdx = null;
-                  if (event.key === "ArrowRight") {
-                    nextIdx = (idx + 1) % allTabs.length;
-                  } else if (event.key === "ArrowLeft") {
-                    nextIdx = (idx - 1 + allTabs.length) % allTabs.length;
-                  } else if (event.key === "Home") {
-                    nextIdx = 0;
-                  } else if (event.key === "End") {
-                    nextIdx = allTabs.length - 1;
-                  }
-                  if (nextIdx === null) return;
-                  event.preventDefault();
-                  const target = allTabs[nextIdx];
-                  setActiveFilter(target.id);
-                  const tablist = event.currentTarget.parentElement;
-                  const targetEl = tablist?.querySelector(
-                    `[data-category-tab="${target.id}"]`,
-                  );
-                  targetEl?.focus();
-                };
-                return (
-                  <Chip
-                    key={tabItem.id}
-                    data-category-tab={tabItem.id}
-                    role="tab"
-                    aria-selected={isSelected}
-                    tabIndex={isSelected ? 0 : -1}
-                    size="small"
-                    clickable
-                    label={tabItem.label}
-                    color={isSelected ? "primary" : "default"}
-                    variant={isSelected ? "filled" : "outlined"}
-                    onClick={() => setActiveFilter(tabItem.id)}
-                    onKeyDown={handleTabKeyDown}
-                    sx={{ flexShrink: 0 }}
-                  />
-                );
-              })}
-            </Box>
+              <Tab value="all" label="All" />
+              {CATEGORY_GROUPS.map((group) => (
+                <Tab
+                  key={group.id}
+                  value={group.id}
+                  label={group.shortLabel || group.label}
+                />
+              ))}
+            </CustomTabs>
           )}
         </Box>
       ) : (
@@ -1064,16 +838,11 @@ export default function AddCheckDialog({
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <Button
               size="small"
+              variant="outlined"
               color="inherit"
               onClick={handleBackToCatalog}
               disabled={busy}
               startIcon={<GatewayIcon name="back" size={14} />}
-              sx={{
-                px: 1,
-                py: 0.35,
-                color: "text.secondary",
-                "&:hover": { color: "text.primary" },
-              }}
             >
               Back to catalog
             </Button>
@@ -1084,13 +853,7 @@ export default function AddCheckDialog({
             <Box sx={{ flex: 1, minWidth: 0 }}>
               <DialogTitle
                 id="guardrail-add-check-title"
-                sx={{
-                  p: 0,
-                  fontSize: 16,
-                  fontWeight: 600,
-                  lineHeight: 1.3,
-                  color: "text.primary",
-                }}
+                sx={{ p: 0, typography: "m1", color: "text.primary" }}
               >
                 {selectedEntry.label}
               </DialogTitle>
@@ -1103,35 +866,21 @@ export default function AddCheckDialog({
                   mt: 0.4,
                 }}
               >
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ fontSize: 12, fontWeight: 500 }}
-                >
+                <Typography typography="s3" color="text.secondary">
                   {brandForEntry(selectedEntry)?.partnerName ||
                     selectedCategory?.label}
                 </Typography>
-                <Typography variant="caption" color="text.disabled">
+                <Typography typography="s3" color="text.disabled">
                   ·
                 </Typography>
                 <StagePill entry={selectedEntry} />
                 {selectedByok && (
-                  <Box
-                    component="span"
-                    sx={{
-                      px: 0.85,
-                      py: 0.15,
-                      borderRadius: 99,
-                      fontSize: 11,
-                      fontWeight: 500,
-                      color: "text.secondary",
-                      bgcolor: isDark
-                        ? alpha(theme.palette.common.white, 0.07)
-                        : alpha(theme.palette.grey[500], 0.1),
-                    }}
-                  >
-                    BYOK credentials
-                  </Box>
+                  <StatusBadge
+                    role="neutral"
+                    label="BYOK credentials"
+                    size="sm"
+                    dot={false}
+                  />
                 )}
               </Box>
             </Box>
@@ -1168,17 +917,11 @@ export default function AddCheckDialog({
               }}
             >
               <Typography
-                variant="overline"
+                component="h3"
+                typography="s3"
+                fontWeight="fontWeightMedium"
                 color="text.secondary"
-                sx={{
-                  px: 1,
-                  pt: 0.25,
-                  pb: 0.5,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  letterSpacing: "0.08em",
-                  lineHeight: 1.2,
-                }}
+                sx={{ px: 1, pt: 0.25, pb: 0.5 }}
               >
                 Categories
               </Typography>
@@ -1195,7 +938,6 @@ export default function AddCheckDialog({
                 <RailItem
                   key={group.id}
                   active={activeFilter === group.id}
-                  highlight={group.id === "futureagi"}
                   icon={
                     group.id === "futureagi" ? (
                       <LogoMark
@@ -1217,27 +959,18 @@ export default function AddCheckDialog({
               <Divider sx={{ my: 1 }} />
 
               <Typography
-                variant="overline"
+                component="h3"
+                typography="s3"
+                fontWeight="fontWeightMedium"
                 color="text.secondary"
-                sx={{
-                  px: 1,
-                  pt: 0.25,
-                  pb: 0.5,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  letterSpacing: "0.08em",
-                  lineHeight: 1.2,
-                }}
+                sx={{ px: 1, pt: 0.25, pb: 0.5 }}
               >
-                Third-Party Partners ({partnerEntries.length})
+                Third-party partners
               </Typography>
 
               <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
                 {partnerEntries.map((entry) => {
                   const brand = brandForEntry(entry);
-                  const brandAccent = brand
-                    ? resolveBrandAccent(brand, theme)
-                    : undefined;
                   const isConfigured = configured.has(entry.name);
                   const availableCount = isConfigured ? 0 : 1;
                   const filterKey = `partner:${entry.name}`;
@@ -1255,18 +988,6 @@ export default function AddCheckDialog({
                             brand?.src ? theme.palette.common.white : undefined
                           }
                           initials={brand?.initials}
-                          tint={
-                            brandAccent
-                              ? alpha(brandAccent, isDark ? 0.22 : 0.12)
-                              : undefined
-                          }
-                          tintColor={
-                            brandAccent
-                              ? isDark
-                                ? theme.palette.common.white
-                                : brandAccent
-                              : undefined
-                          }
                         />
                       }
                       label={brand?.partnerName || entry.label}
@@ -1344,57 +1065,20 @@ export default function AddCheckDialog({
                     }}
                   >
                     <Typography
-                      variant="subtitle2"
-                      color="text.secondary"
-                      sx={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        letterSpacing: "0.02em",
-                      }}
+                      component="h3"
+                      typography="m3"
+                      color="text.primary"
                     >
                       {group.sectionTitle}
                     </Typography>
-                    <Box
-                      component="span"
-                      data-testid={`group-count-${group.id}`}
-                      sx={{
-                        px: 0.75,
-                        py: 0.1,
-                        borderRadius: 99,
-                        fontSize: 11,
-                        fontWeight: 600,
-                        color: "text.secondary",
-                        bgcolor: isDark
-                          ? alpha(theme.palette.common.white, 0.07)
-                          : alpha(theme.palette.grey[500], 0.12),
-                      }}
-                    >
-                      {group.entries.length}
-                    </Box>
                     {group.badge && (
-                      <Box
-                        component="span"
+                      <StatusBadge
                         data-testid={`group-badge-${group.id}`}
-                        sx={{
-                          px: 0.9,
-                          py: 0.15,
-                          borderRadius: 99,
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color:
-                            theme.palette.status?.discovery?.fg ||
-                            (isDark ? "text.primary" : "primary.dark"),
-                          border: "1px solid",
-                          borderColor:
-                            theme.palette.status?.discovery?.border ||
-                            "divider",
-                          bgcolor:
-                            theme.palette.status?.discovery?.bg ||
-                            "action.selected",
-                        }}
-                      >
-                        {group.badge}
-                      </Box>
+                        role="discovery"
+                        label={group.badge}
+                        size="sm"
+                        dot={false}
+                      />
                     )}
                   </Box>
 
@@ -1442,30 +1126,11 @@ export default function AddCheckDialog({
             }}
           >
             {/* Description + stage summary banner */}
-            <Box
-              sx={{
-                p: 1.75,
-                borderRadius: 1,
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: railBg,
-                display: "flex",
-                flexDirection: "column",
-                gap: 0.5,
-              }}
-            >
-              <Typography
-                variant="body2"
-                color="text.primary"
-                sx={{ fontWeight: 500, fontSize: 13 }}
-              >
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+              <Typography typography="s1" color="text.primary">
                 {selectedEntry.description}
               </Typography>
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{ fontSize: 12 }}
-              >
+              <Typography typography="s3" color="text.secondary">
                 {
                   (enforced ? STAGE_EXPLANATION : STAGE_EXPLANATION_OFF)[
                     selectedStage
@@ -1474,9 +1139,7 @@ export default function AddCheckDialog({
               </Typography>
             </Box>
 
-            {!enforced && (
-              <Alert severity="warning">{GUARDRAILS_OFF_BANNER}</Alert>
-            )}
+            <Divider />
 
             {/* Rule enabled toggle + Stage info row */}
             <Box
@@ -1486,11 +1149,6 @@ export default function AddCheckDialog({
                 justifyContent: "space-between",
                 flexWrap: "wrap",
                 gap: 1.5,
-                px: 1.75,
-                py: 1.25,
-                borderRadius: 1,
-                border: "1px solid",
-                borderColor: "divider",
               }}
             >
               <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
@@ -1508,9 +1166,9 @@ export default function AddCheckDialog({
                   }
                   label={
                     <Typography
-                      variant="body2"
+                      typography="s1"
+                      fontWeight="fontWeightMedium"
                       color="text.primary"
-                      sx={{ fontWeight: 600, fontSize: 13 }}
                     >
                       {enforced
                         ? values.enabled
@@ -1522,21 +1180,8 @@ export default function AddCheckDialog({
                     </Typography>
                   }
                 />
-                {!enforced && (
-                  <Box component="span" title={GUARDRAILS_OFF_REASON}>
-                    <GatewayStatusChip
-                      tone="neutral"
-                      label={NOT_ENFORCED_STATUS}
-                      showIcon={false}
-                    />
-                  </Box>
-                )}
               </Box>
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{ fontSize: 12, fontWeight: 500 }}
-              >
+              <Typography typography="s3" color="text.secondary">
                 Stage: {selectedStageMeta?.longLabel}
               </Typography>
             </Box>
@@ -1552,17 +1197,7 @@ export default function AddCheckDialog({
 
             {/* Match threshold slider */}
             {showThreshold && (
-              <Box
-                sx={{
-                  p: 1.75,
-                  borderRadius: 1,
-                  border: "1px solid",
-                  borderColor: "divider",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 0.75,
-                }}
-              >
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
                 <Box
                   sx={{
                     display: "flex",
@@ -1572,31 +1207,19 @@ export default function AddCheckDialog({
                 >
                   <Typography
                     id="guardrail-threshold-label"
-                    variant="subtitle2"
+                    component="h3"
+                    typography="m3"
                     color="text.primary"
-                    sx={{ fontWeight: 600, fontSize: 13 }}
                   >
                     Match threshold
                   </Typography>
-                  <Box
+                  <Typography
                     component="span"
-                    sx={{
-                      px: 1,
-                      py: 0.2,
-                      borderRadius: 99,
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color:
-                        theme.palette.status?.discovery?.fg ||
-                        (isDark ? "text.primary" : "primary.dark"),
-                      bgcolor: alpha(
-                        theme.palette.primary.main,
-                        isDark ? 0.18 : 0.1,
-                      ),
-                    }}
+                    typography="s1"
+                    fontWeight="fontWeightMedium"
                   >
                     {thresholdText(Number(values.threshold))}
-                  </Box>
+                  </Typography>
                 </Box>
                 <Slider
                   size="small"
@@ -1609,11 +1232,7 @@ export default function AddCheckDialog({
                   onChange={(_, threshold) => updateValues({ threshold })}
                   valueLabelDisplay="auto"
                 />
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ fontSize: 12 }}
-                >
+                <Typography typography="s3" color="text.secondary">
                   A match scoring at or below this threshold is ignored.
                 </Typography>
               </Box>
@@ -1621,17 +1240,7 @@ export default function AddCheckDialog({
 
             {/* Provider / Check fields */}
             {selectedFields.length > 0 && (
-              <Box
-                sx={{
-                  p: 2,
-                  borderRadius: 1,
-                  border: "1px solid",
-                  borderColor: "divider",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 2,
-                }}
-              >
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
                 <Box
                   sx={{
                     display: "flex",
@@ -1641,20 +1250,16 @@ export default function AddCheckDialog({
                   }}
                 >
                   <Typography
-                    variant="subtitle2"
+                    component="h3"
+                    typography="m3"
                     color="text.primary"
-                    sx={{ fontWeight: 600, fontSize: 13 }}
                   >
                     {selectedByok
-                      ? "Provider credentials & settings"
+                      ? "Provider credentials and settings"
                       : "Check settings"}
                   </Typography>
                   {selectedByok && (
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ fontSize: 12 }}
-                    >
+                    <Typography typography="s3" color="text.secondary">
                       Encrypted at rest (BYOK)
                     </Typography>
                   )}
@@ -1695,15 +1300,7 @@ export default function AddCheckDialog({
       >
         {!inConfigureStep ? (
           <>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ flex: 1, minWidth: 160, fontSize: 12 }}
-            >
-              {unconfigured.length > 0
-                ? `${unconfigured.length} check${unconfigured.length === 1 ? "" : "s"} ready to add · ${configured.size} configured`
-                : `${configured.size} checks configured`}
-            </Typography>
+            <Box sx={{ flex: 1 }} />
             <Button onClick={close} color="inherit" size="small">
               Cancel
             </Button>
@@ -1713,10 +1310,9 @@ export default function AddCheckDialog({
             <Box sx={{ flex: 1, minWidth: 0 }}>
               {missingReason && (
                 <Typography
-                  variant="caption"
+                  typography="s3"
                   color="text.secondary"
                   role="status"
-                  sx={{ fontSize: 12 }}
                 >
                   {missingReason}
                 </Typography>

@@ -1,5 +1,6 @@
 /* eslint-disable react/prop-types */
 import React, { useState, useMemo, useCallback } from "react";
+import { visuallyHidden } from "@mui/utils";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
@@ -163,30 +164,22 @@ function buildErrorTrendOptions(theme, time) {
     colors: [theme.palette.error.main],
     dataLabels: { enabled: false },
     stroke: { curve: "smooth", width: 2 },
-    fill: {
-      type: "gradient",
-      gradient: {
-        shadeIntensity: 1,
-        opacityFrom: 0.4,
-        opacityTo: 0.05,
-        stops: [0, 100],
-      },
-    },
+    fill: { type: "solid", opacity: 0.15 },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
-      fontSize: "12px",
+      fontSize: "11px",
       utc: time.utc,
     }),
     yaxis: {
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         formatter: (val) => `${Number(val)?.toFixed(1) ?? 0}%`,
       },
       title: {
         text: "Error Rate (%)",
         style: {
           color: theme.palette.text.secondary,
-          fontSize: "12px",
+          fontSize: "11px",
           fontWeight: 500,
         },
       },
@@ -238,7 +231,7 @@ function buildBreakdownBarOptions(theme, categories) {
     xaxis: {
       categories,
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         formatter: (val) => {
           if (val >= 1000) return `${(val / 1000).toFixed(1)}K`;
           return val?.toString() ?? "0";
@@ -247,7 +240,7 @@ function buildBreakdownBarOptions(theme, categories) {
     },
     yaxis: {
       labels: {
-        style: { colors: theme.palette.text.primary, fontSize: "12px" },
+        style: { colors: theme.palette.text.primary, fontSize: "11px" },
         // Wide enough for the longest category name, "Rate limited by your
         // gateway", so no axis label ends in an ellipsis.
         maxWidth: 220,
@@ -369,6 +362,7 @@ const ErrorAnalytics = ({
       const label = link.scoped ? "View requests" : "View range";
       return (
         <Link
+          color="text.link"
           href={link.href}
           aria-label={`${label} for ${groupLabel(groupBy, row?.name)}`}
           title={
@@ -417,9 +411,10 @@ const ErrorAnalytics = ({
       onRetry={() => refetch()}
     >
       {(isFetching || isPlaceholderData) && (
-        <Typography role="status" typography="s2" color="text.secondary">
-          Updating Errors…
-        </Typography>
+        // Read out, not shown: the panel's figures say it is loading.
+        <Box role="status" sx={visuallyHidden}>
+          Updating errors…
+        </Box>
       )}
       <Box
         sx={{
@@ -489,6 +484,7 @@ const ErrorAnalytics = ({
         title="Top errors"
         loading={isLoading || isPlaceholderData}
         height={200}
+        bare
       >
         {stacked && breakdown.length > 0 ? (
           <StackedRowCards
@@ -514,8 +510,6 @@ const ErrorAnalytics = ({
             getRowId={(params) => String(params.data.name)}
             domLayout="autoHeight"
             height="auto"
-            rowHeight={36}
-            headerHeight={36}
             emptyState={{
               icon: "inbox",
               title: "No errors in this range",

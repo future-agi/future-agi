@@ -45,9 +45,9 @@
 }
 
 .chip-label {
-  line-height: 18px;
+  line-height: 16px;
   user-select: none;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 400;
 }
 
@@ -60,7 +60,7 @@
   border: none;
   background: transparent;
   color: var(--chip-success-text);
-  font-size: 16px;
+  font-size: 14px;
   line-height: 1;
   cursor: pointer;
   border-radius: 50%;

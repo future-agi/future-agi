@@ -62,7 +62,7 @@
     "fullNamePlaceholder": "Jane Cooper",
     "emailLabel": "Email address",
     "emailPlaceholder": "you@company.com",
-    "emailPasswordHelp": "We’ll email you a password to finish signing up.",
+    "emailPasswordHelp": "We’ll email you a link to set your password.",
     "passwordLabel": "Password",
     "passwordPlaceholder": "Enter your password",
     "setPasswordLabel": "Set password",

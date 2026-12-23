@@ -15,7 +15,10 @@ import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state/ErrorState";
 import { useRlAccess } from "src/api/rl-training/rlAccess";
 import { useEarlierLocks } from "src/api/rl-training/support";
-import { useTrainingRuns } from "src/api/rl-training/trainingRuns";
+import {
+  isReadyEnvId,
+  useTrainingRuns,
+} from "src/api/rl-training/trainingRuns";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import RlRunsTable from "./RlRunsTable";
@@ -51,20 +54,22 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(RL_PAGE_SIZE);
   const [selected, setSelected] = useState([]);
+  const isReady = isReadyEnvId(env.id);
   // Earlier locks; How grading works opens from the tab bar's ?rlHelp=grading.
   const [earlierOpen, setEarlierOpen] = useState(false);
-  const locks = useEarlierLocks(env.id);
-  const earlier = locks.data ?? [];
+  const locks = useEarlierLocks(isReady ? null : env.id);
+  const earlier = isReady ? [] : locks.data ?? [];
 
   const runId = params.get(RL_RUN_PARAM);
   const comparing = runId ? null : compareIds(params.get(RL_COMPARE_PARAM));
   const inPlace = Boolean(runId || comparing);
 
-  const access = useRlAccess(env.id);
-  const listeningFor = Boolean(access.data?.locked && access.data.trainerKey);
+  const access = useRlAccess(isReady ? null : env.id);
+  const listeningFor =
+    !isReady && Boolean(access.data?.locked && access.data.trainerKey);
   // Another lock's list (after Unlock and Lock, here or by a teammate) starts on page 1 with
   // nothing picked: its own page 2 may not exist.
-  const lockId = access.data?.lock?.id;
+  const lockId = isReady ? null : access.data?.lock?.id;
   const [listLock, setListLock] = useState(lockId);
   if (listLock !== lockId) {
     setListLock(lockId);
@@ -134,7 +139,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
 
   // runs/ waits on rl-access for the active lock, so a failed rl-access fails the list too.
   // A failed background poll keeps what loaded; only a read with nothing to show fails.
-  const failed = [runs, access].filter(
+  const failed = (isReady ? [runs] : [runs, access]).filter(
     (read) => read.isError && read.data === undefined,
   );
   const loading = !data;
@@ -161,7 +166,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
               variant="outlined"
               color="inherit"
               size="small"
-              startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
               onClick={() =>
                 [...failed, ...(locks.isError ? [locks] : [])].forEach((read) =>
                   read.refetch(),
@@ -208,12 +213,12 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
         <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
           {listening ? RL_RUNS_COPY.listening : RL_RUNS_COPY.empty}
         </Typography>
-        {!listening && (
+        {!listening && !isReady && (
           <Button
             size="small"
             variant="outlined"
             onClick={openSetup}
-            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={14} />}
+            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={13} />}
             sx={{
               color: "text.primary",
               borderColor: "divider",
@@ -356,7 +361,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
                   onClick={() => setSelected([])}
                   sx={{ color: "text.tertiary" }}
                 >
-                  <Iconify icon="solar:close-linear" width={16} />
+                  <Iconify icon="solar:close-linear" width={14} />
                 </IconButton>
               </Tooltip>
             )}
@@ -378,15 +383,15 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
       )}
       {!inPlace && body}
       {/* The earlier-locks line holds a bar while either read loads, so nothing below the table jumps. */}
-      {!inPlace && foot && <Box sx={{ mt: 2 }}>{foot}</Box>}
+      {!inPlace && !isReady && foot && <Box sx={{ mt: 2 }}>{foot}</Box>}
       <RlGradingDrawer
         envId={env.id}
-        open={params.get(RL_HELP_PARAM) === "grading"}
+        open={!isReady && params.get(RL_HELP_PARAM) === "grading"}
         onClose={() => setParam(RL_HELP_PARAM, null)}
       />
       <RlEarlierLocksDrawer
         envId={env.id}
-        open={earlierOpen}
+        open={!isReady && earlierOpen}
         onClose={() => setEarlierOpen(false)}
       />
     </Box>

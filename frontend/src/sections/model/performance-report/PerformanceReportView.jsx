@@ -86,7 +86,7 @@ const PerformanceReportView = () => {
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">
-                <Iconify icon="solar:magnifier-linear" width={16} />
+                <Iconify icon="solar:magnifier-linear" width={14} />
               </InputAdornment>
             ),
           }}

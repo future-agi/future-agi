@@ -98,7 +98,7 @@ export const ValuePopover = ({ anchorEl, onClose, title, value }) => {
           </Typography>
           <Button
             size="small"
-            startIcon={<Iconify icon="solar:copy-linear" width={14} />}
+            startIcon={<Iconify icon="solar:copy-linear" width={13} />}
             onClick={() => {
               navigator.clipboard?.writeText(text);
               enqueueSnackbar("Copied", { variant: "success" });
@@ -108,7 +108,7 @@ export const ValuePopover = ({ anchorEl, onClose, title, value }) => {
             Copy
           </Button>
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
       </Stack>
@@ -179,7 +179,7 @@ const TextValue = ({ value, wrap, title, json }) => {
         minWidth: 0,
         flex: idLike ? "1 1 auto" : undefined,
         typography: "s2",
-        lineHeight: "20px",
+        lineHeight: "18px",
         color: "text.primary",
         fontFamily: json ? "monospace" : "inherit",
         fontSize: json ? 12 : undefined,
@@ -254,7 +254,7 @@ const TextValue = ({ value, wrap, title, json }) => {
             "&:hover": { bgcolor: "background.neutral" },
           }}
         >
-          <Iconify icon="solar:maximize-square-linear" width={12} />
+          <Iconify icon="solar:maximize-square-linear" width={11} />
         </IconButton>
       )}
       <ValuePopover

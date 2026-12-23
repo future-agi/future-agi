@@ -237,6 +237,7 @@ const VoiceRightPanel = ({
     () => (isSimulate ? passedByEvalId(data?.evaluations) : {}),
     [isSimulate, data],
   );
+  const isPreScaledObserveOutput = !isSimulate && Boolean(data?.eval_outputs);
 
   const normalizedEvals = useMemo(() => {
     if (!evalRows) return [];
@@ -254,9 +255,13 @@ const VoiceRightPanel = ({
       let scoreItems;
 
       if (typeof rawValue === "number") {
-        // Numbers in [0, 1] → percent. Numbers already in [0, 100] → as-is.
-        score =
-          rawValue <= 1 ? Math.round(rawValue * 100) : Math.round(rawValue);
+        // Observe `eval_outputs` is pre-scaled to 0..100 by the backend;
+        // do not re-multiply values <= 1 by 100.
+        score = isPreScaledObserveOutput
+          ? Math.round(rawValue * 100) / 100
+          : rawValue <= 1
+            ? Math.round(rawValue * 100)
+            : Math.round(rawValue);
       } else if (typeof rawValue === "boolean") {
         score = rawValue ? 100 : 0;
         scoreLabel = rawValue ? "Pass" : "Fail";
@@ -336,7 +341,7 @@ const VoiceRightPanel = ({
         },
       };
     });
-  }, [evalRows, passedById]);
+  }, [evalRows, passedById, isPreScaledObserveOutput]);
 
   const traceId = data?.trace_id || data?.id;
   const annotationSources = useMemo(() => {
@@ -430,7 +435,7 @@ const VoiceRightPanel = ({
                 size="small"
                 disabled={data?.status !== TestRunExecutionStatus.COMPLETED}
                 startIcon={
-                  <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+                  <Iconify icon="solar:transfer-horizontal-linear" width={13} />
                 }
                 onClick={() => onCompareBaseline(true)}
                 sx={{
@@ -546,7 +551,7 @@ const VoiceRightPanel = ({
                   <Button
                     size="small"
                     variant="outlined"
-                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={13} />}
                     onClick={() => onAction("annotate")}
                     sx={{
                       borderColor: "divider",

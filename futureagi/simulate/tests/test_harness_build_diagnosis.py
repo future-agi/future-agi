@@ -981,3 +981,94 @@ def test_npm_and_uv_install_success_boundaries_ignore_earlier_network_refusal():
         assert diagnosis is not None
         assert diagnosis["owner"] == "agent_code"
         assert "TypeError" in (diagnosis.get("evidence_excerpt") or "")
+
+
+_ALL_RUNTIME_NODE_CODES = (
+    "runtime_node_command_required",
+    "runtime_node_entrypoint_outside_workdir",
+    "runtime_node_http_interface_required",
+    "runtime_node_launcher_mismatch",
+    "runtime_node_layout_unsupported",
+    "runtime_node_lock_required",
+    "runtime_node_manifest_invalid",
+    "runtime_node_manifest_unsafe",
+    "runtime_node_option_unsupported",
+    "runtime_node_package_manager_mismatch",
+    "runtime_node_package_manager_missing",
+    "runtime_node_package_manager_unpinned",
+    "runtime_node_pnpm_config_dependencies_unsupported",
+    "runtime_node_pnpm_node_version_unsupported",
+    "runtime_node_python_options_invalid",
+    "runtime_node_script_missing",
+    "runtime_node_version_unsupported",
+    "runtime_node_workdir_outside_source",
+    "runtime_node_workspace_unbuilt",
+    "runtime_node_yarn_env_files_unsupported",
+    "runtime_node_yarn_plugins_unsupported",
+)
+
+
+@pytest.mark.parametrize("node_code", _ALL_RUNTIME_NODE_CODES)
+def test_every_runtime_node_code_gets_distinct_actionable_diagnosis_by_code(node_code):
+    from simulate.services.harness_build_diagnosis import _RUNTIME_NODE_GENERIC_MESSAGE
+
+    diagnosis = diagnose_build_failure(
+        {
+            "code": node_code,
+            "message": f"{node_code}: detailed author refusal",
+            "details": {},
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["code"] == node_code
+    assert diagnosis["title"] != "Issue in your agent code"
+    assert diagnosis["message"] != _RUNTIME_NODE_GENERIC_MESSAGE
+    assert diagnosis["action_hint"]
+    assert diagnosis["evidence_excerpt"] is not None
+    assert node_code in diagnosis["evidence_excerpt"]
+
+
+@pytest.mark.parametrize("node_code", _ALL_RUNTIME_NODE_CODES)
+def test_every_runtime_node_code_in_validation_message_maps_to_specific_diagnosis(
+    node_code,
+):
+    from simulate.services.harness_build_diagnosis import _RUNTIME_NODE_GENERIC_MESSAGE
+
+    diagnosis = diagnose_build_failure(
+        {
+            "code": "authoring_runtime_validation_failed",
+            "message": f"runtime validation failed: {node_code}: fix required",
+            "details": {},
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["code"] == node_code
+    assert diagnosis["message"] != _RUNTIME_NODE_GENERIC_MESSAGE
+    assert diagnosis["action_hint"]
+
+
+def test_runtime_node_diagnoses_have_unique_messages_and_fallback_for_unknown():
+    from simulate.services.harness_build_diagnosis import (
+        _RUNTIME_NODE_DIAGNOSES,
+        _RUNTIME_NODE_GENERIC_MESSAGE,
+    )
+
+    assert set(_ALL_RUNTIME_NODE_CODES) == set(_RUNTIME_NODE_DIAGNOSES)
+    messages = [spec[1] for spec in _RUNTIME_NODE_DIAGNOSES.values()]
+    assert len(messages) == len(set(messages))
+
+    unknown = diagnose_build_failure(
+        {
+            "code": "runtime_node_future_unmapped_code",
+            "message": "runtime_node_future_unmapped_code: new refusal",
+            "details": {},
+        }
+    )
+    assert unknown is not None
+    assert unknown["owner"] == "agent_code"
+    assert unknown["code"] == "runtime_node_future_unmapped_code"
+    assert unknown["message"] == _RUNTIME_NODE_GENERIC_MESSAGE

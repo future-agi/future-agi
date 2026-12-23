@@ -25,7 +25,7 @@ export default function FailedChange({ failed, canEdit, onFix, onDismiss }) {
     >
       <Iconify
         icon="solar:danger-triangle-linear"
-        width={16}
+        width={14}
         sx={{ color: "status.warning.fg", flexShrink: 0, mt: "2px" }}
       />
       <Box flex={1} minWidth={0}>

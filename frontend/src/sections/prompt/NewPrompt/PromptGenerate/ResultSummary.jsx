@@ -14,14 +14,14 @@ const AVERAGE_GRID_THEME_PARAMS = {
   checkboxBorderRadius: 2,
   checkboxBorderWidth: 1,
   rowBorder: true,
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   wrapperBorderRadius: 1,
 };
 
 const PERCENTILE_GRID_THEME_PARAMS = {
   columnBorder: true,
   rowBorder: true,
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   wrapperBorderRadius: 1,
 };
 

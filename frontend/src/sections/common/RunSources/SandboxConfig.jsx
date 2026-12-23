@@ -178,7 +178,7 @@ export default function SandboxConfig({
       <Stack direction="row" alignItems="center" gap={1}>
         <Iconify
           icon="solar:box-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
         <Typography typography="s1" fontWeight="fontWeightSemiBold">

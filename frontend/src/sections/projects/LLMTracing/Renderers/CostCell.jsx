@@ -17,7 +17,7 @@ function fmt(v) {
 
 const BreakdownTooltip = ({ inputCost, outputCost, totalCost }) => (
   <Box sx={{ p: 0.5, minWidth: 180 }}>
-    <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1 }}>
+    <Typography sx={{ fontSize: 11, fontWeight: 600, mb: 1 }}>
       Cost breakdown
     </Typography>
     <BRow label="Input cost" value={fmt(inputCost)} bold />
@@ -42,7 +42,7 @@ const BRow = ({ label, value, bold }) => (
   >
     <Typography
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: bold ? 600 : 400,
         color: bold ? "inherit" : "text.secondary",
       }}
@@ -51,7 +51,7 @@ const BRow = ({ label, value, bold }) => (
     </Typography>
     <Typography
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: bold ? 600 : 400,
         fontVariantNumeric: "tabular-nums",
       }}
@@ -127,7 +127,7 @@ const CostCell = ({ value, data }) => {
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.disabled",
           px: 1.5,
           width: "100%",
@@ -154,7 +154,7 @@ const CostCell = ({ value, data }) => {
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontVariantNumeric: "tabular-nums",
           whiteSpace: "nowrap",
         }}
@@ -198,7 +198,7 @@ const CostCell = ({ value, data }) => {
         >
           <Iconify
             icon="solar:info-circle-linear"
-            width={14}
+            width={13}
             color="text.secondary"
           />
         </Box>

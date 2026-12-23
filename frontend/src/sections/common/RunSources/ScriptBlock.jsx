@@ -99,7 +99,7 @@ export default function ScriptBlock({
               onClick={() => downloadText(fileName, copyText ?? text)}
               sx={{ bgcolor: "background.neutral", mr: 0.5 }}
             >
-              <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
             </IconButton>
           ) : null}
           <CopyButton
@@ -115,7 +115,7 @@ export default function ScriptBlock({
         language={language === "bash" ? "bash" : language}
         wrapLongLines={wrap}
         customStyle={{
-          fontSize: "12px",
+          fontSize: "11px",
           lineHeight: 1.55,
           borderRadius: "8px",
           textAlign: "left",

@@ -68,7 +68,7 @@ const WorkspaceSuccess = ({ workspaceData, onClose }) => {
             }}
           >
             <SvgColor
-              sx={{ height: 14, width: 14, color: "common.white" }}
+              sx={{ height: 13, width: 13, color: "common.white" }}
               src={"/assets/icons/ic_tick.svg"}
             />
           </Box>
@@ -85,8 +85,8 @@ const WorkspaceSuccess = ({ workspaceData, onClose }) => {
         >
           <SvgColor
             sx={{
-              height: "24px",
-              width: "24px",
+              height: "22px",
+              width: "22px",
             }}
             src="/assets/icons/ic_close.svg"
           />

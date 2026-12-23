@@ -68,7 +68,7 @@ export default function EmptyContent({
             sx={{ width: 24, height: 24, objectFit: "contain" }}
           />
         ) : typeof icon === "string" ? (
-          <Iconify icon={icon} width={20} />
+          <Iconify icon={icon} width={18} />
         ) : (
           icon
         )}
@@ -79,8 +79,8 @@ export default function EmptyContent({
           component="span"
           sx={{
             typography: "title_xs",
-            fontSize: 12,
-            lineHeight: "20px",
+            fontSize: 11,
+            lineHeight: "18px",
             fontWeight: 600,
             color: "text.primary",
           }}
@@ -94,8 +94,8 @@ export default function EmptyContent({
           component="span"
           sx={{
             typography: "body_sm",
-            fontSize: 12,
-            lineHeight: "18px",
+            fontSize: 11,
+            lineHeight: "16px",
             fontWeight: 400,
             color: "text.tertiary",
             maxWidth: 340,

@@ -52,7 +52,7 @@ export default function CheckChips({ checks, wrap = false, sx }) {
             sx={{
               px: 0.75,
               height: 20,
-              lineHeight: "20px",
+              lineHeight: "18px",
               borderRadius: "10px",
               border: "1px solid",
               borderColor: "divider",

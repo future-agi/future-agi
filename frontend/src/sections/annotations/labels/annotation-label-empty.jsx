@@ -27,7 +27,7 @@ export default function AnnotationLabelEmpty({
               size="small"
               variant="contained"
               color="primary"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               disabled={!canWrite}
               onClick={onCreateClick}
             >

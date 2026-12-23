@@ -84,7 +84,7 @@ export default function IssueEpochStrip({
       >
         <Iconify
           icon="solar:info-circle-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>

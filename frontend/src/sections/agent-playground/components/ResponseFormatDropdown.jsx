@@ -80,8 +80,8 @@ export default function ResponseFormatDropdown({
       >
         <Iconify
           icon="solar:text-field-linear"
-          width={20}
-          height={20}
+          width={18}
+          height={18}
           sx={{ color: "text.primary" }}
         />
         <Typography
@@ -95,8 +95,8 @@ export default function ResponseFormatDropdown({
         <SvgColor
           src="/assets/icons/custom/lucide--chevron-down.svg"
           sx={{
-            width: 16,
-            height: 16,
+            width: 14,
+            height: 14,
             color: "text.primary",
             rotate: open ? "180deg" : "0deg",
             transition: "all 0.2s ease-in-out",

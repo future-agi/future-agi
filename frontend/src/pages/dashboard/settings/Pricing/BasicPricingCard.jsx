@@ -30,8 +30,8 @@ const BasicPricingCard = ({ currentPlan }) => {
           // @ts-ignore
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
           sx={{
-            width: 24,
-            height: 24,
+            width: 22,
+            height: 22,
             color: "text.primary",
           }}
         />
@@ -68,7 +68,7 @@ const BasicPricingCard = ({ currentPlan }) => {
               <SvgColor
                 // @ts-ignore
                 src="/icons/settings/pricing-list.svg"
-                sx={{ width: "20px", color: "status.success.fg" }}
+                sx={{ width: "18px", color: "status.success.fg" }}
               />
               <Typography
                 color="text.primary"

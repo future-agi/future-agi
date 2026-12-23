@@ -60,8 +60,8 @@ function ActionCard({ icon, label, onClick }) {
         src={icon}
         className="action-card-icon"
         sx={{
-          width: 24,
-          height: 24,
+          width: 22,
+          height: 22,
           transition: "all 0.2s ease-in-out",
         }}
       />

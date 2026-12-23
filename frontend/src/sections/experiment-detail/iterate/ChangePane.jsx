@@ -42,7 +42,7 @@ const ChangePane = ({ dock }) => {
         >
           <Iconify
             icon="solar:target-linear"
-            width={16}
+            width={14}
             sx={{ mt: "2px", flexShrink: 0, color: "error.main" }}
           />
           <Typography typography="s2" sx={{ minWidth: 0 }}>

@@ -151,8 +151,8 @@ const ShowActionMenus = ({
                   src={item.image}
                   sx={{
                     color: disabledReason ? "text.disabled" : item.color,
-                    width: "16px",
-                    height: "16px",
+                    width: "14px",
+                    height: "14px",
                   }}
                 />
                 <Typography

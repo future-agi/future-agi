@@ -135,7 +135,7 @@ const ExpressionColumnForm = ({
               key={c.row}
               direction="row"
               gap={1}
-              sx={{ fontFamily: MONO, fontSize: 12 }}
+              sx={{ fontFamily: MONO, fontSize: 11 }}
             >
               <Box sx={{ width: 64, color: "text.secondary" }}>Row {c.row}</Box>
               <Box

@@ -69,12 +69,12 @@ export default function ContextSelector() {
       >
         <Iconify
           icon={current.icon}
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 500,
             color: "text.secondary",
             lineHeight: 1,
@@ -85,7 +85,7 @@ export default function ContextSelector() {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled", ml: -0.25 }}
         />
       </ButtonBase>
@@ -125,18 +125,18 @@ export default function ContextSelector() {
             <ListItemIcon sx={{ minWidth: 28 }}>
               <Iconify
                 icon={option.icon}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </ListItemIcon>
             <ListItemText
               primary={option.label}
-              primaryTypographyProps={{ fontSize: 12 }}
+              primaryTypographyProps={{ fontSize: 11 }}
             />
             {selectedContext === option.value && (
               <Iconify
                 icon="solar:check-linear"
-                width={16}
+                width={14}
                 sx={{ color: "primary.main", ml: 1 }}
               />
             )}

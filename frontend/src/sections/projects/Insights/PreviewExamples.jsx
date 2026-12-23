@@ -64,7 +64,7 @@ export default function PreviewExamples({ units, lens, attributes = [] }) {
                       ? "solar:check-circle-linear"
                       : "solar:minus-circle-linear"
                   }
-                  width={16}
+                  width={14}
                 />
                 <Typography variant="caption" fontWeight={600}>
                   {included ? "Included" : "Would be left out"}

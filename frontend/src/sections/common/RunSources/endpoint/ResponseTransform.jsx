@@ -49,7 +49,7 @@ export default function ResponseTransform({ http, onChange }) {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={14}
+              width={13}
             />
           }
           data-testid="http-transform-toggle"

@@ -92,7 +92,7 @@ export default function CommentCard({
       data-testid="comment-card"
     >
       <Avatar
-        sx={{ width: 22, height: 22, fontSize: 11, fontWeight: 600, mt: 0.25 }}
+        sx={{ width: 22, height: 22, fontSize: 10, fontWeight: 600, mt: 0.25 }}
       >
         {initial(comment.author?.name)}
       </Avatar>

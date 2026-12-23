@@ -45,7 +45,7 @@ export default function NavToggleButton({ sx, ...other }) {
       {...other}
     >
       {/* <Iconify
-        width={12}
+        width={11}
         icon={
           settings.themeLayout === "vertical"
             ? "solar:panel-left-open-linear"

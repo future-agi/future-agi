@@ -130,7 +130,7 @@ export default function FolderUploadField({
         <Stack direction="row" alignItems="center" spacing={1.25}>
           <Iconify
             icon={uploadIconOf(shown)}
-            width={20}
+            width={18}
             sx={{ color: "text.secondary" }}
           />
           <Box flex={1} minWidth={0}>

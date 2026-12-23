@@ -191,7 +191,7 @@ export default function AllEvaluationsDrawer({
                     variant="outlined"
                     size="small"
                     disabled={!access.canEdit}
-                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={13} />}
                     onClick={() => onAddEvaluations?.()}
                   >
                     Add evaluations

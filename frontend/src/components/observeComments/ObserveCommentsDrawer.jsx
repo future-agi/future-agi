@@ -92,7 +92,7 @@ const CommentItem = ({ comment, onDelete }) => (
               aria-label="Delete comment"
               onClick={() => onDelete(comment)}
             >
-              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             </IconButton>
           </Tooltip>
         )}
@@ -183,7 +183,7 @@ const ObserveCommentsDrawer = ({
           </Typography>
         </Box>
         <IconButton size="small" aria-label="Close comments" onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Stack>
       <Divider />

@@ -121,8 +121,8 @@ export default function StatusBadge({
         noWrap
         sx={{
           ...(dotOnly ? dsTypography.body_sm : dsTypography.label_sm),
-          fontSize: 12,
-          lineHeight: "16px",
+          fontSize: 11,
+          lineHeight: "14px",
           fontWeight: dotOnly ? 400 : 500,
           color: "inherit",
         }}

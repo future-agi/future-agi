@@ -16,6 +16,9 @@ import {
 } from "../../benchmarks/BenchmarkStatusBadges";
 import GraderDeterminismCallout from "../../benchmarks/GraderDeterminismCallout";
 import VerificationModeValue from "../../benchmarks/VerificationModeValue";
+import LicenseBadge, {
+  formatBackedTaskCount,
+} from "../../catalogue/LicenseBadge";
 
 function ReleaseFactRow({ label, children }) {
   return (
@@ -79,12 +82,24 @@ export default function BenchmarkReleaseCard({ release }) {
     release.graderLabel,
   );
 
+  const backedCountLabel =
+    typeof release.backedTaskCount === "number" &&
+    release.upstreamTotalTasks != null &&
+    release.backedTaskCount < release.upstreamTotalTasks
+      ? formatBackedTaskCount(release.backedTaskCount, release.upstreamTotalTasks)
+      : null;
+
   const tasksSummary = subsetLine
     ? null
-    : splitCounts ||
+    : backedCountLabel ||
+      splitCounts ||
       (release.upstreamTotalTasks != null
         ? `${release.upstreamTotalTasks} tasks`
         : null);
+
+  const resolvedSpdx = release.licenseSpdx || release.license || "";
+  // Never infer Commercially Clean Hosted from a bare SPDX string without commercialUse === true.
+  const resolvedCommercialUse = release.commercialUse === true;
 
   return (
     <SectionCard
@@ -134,8 +149,14 @@ export default function BenchmarkReleaseCard({ release }) {
           {formatRepeatsMetric(release.repeats, release.metricName)}
         </ReleaseFactRow>
 
-        {release.license && (
-          <ReleaseFactRow label="License">{release.license}</ReleaseFactRow>
+        {resolvedSpdx && (
+          <ReleaseFactRow label="License">
+            <LicenseBadge
+              spdx={resolvedSpdx}
+              commercialUse={resolvedCommercialUse}
+              attribution={release.attribution}
+            />
+          </ReleaseFactRow>
         )}
 
         {subsetLine ? (
@@ -230,6 +251,10 @@ BenchmarkReleaseCard.propTypes = {
     metricName: PropTypes.string,
     repeats: PropTypes.number,
     license: PropTypes.string,
+    licenseSpdx: PropTypes.string,
+    commercialUse: PropTypes.bool,
+    attribution: PropTypes.string,
+    backedTaskCount: PropTypes.number,
     isSubset: PropTypes.bool,
     subsetLabel: PropTypes.string,
     upstreamTotalTasks: PropTypes.number,

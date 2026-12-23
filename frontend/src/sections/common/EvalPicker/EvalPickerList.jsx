@@ -81,11 +81,11 @@ const LabeledValue = ({ label, value }) => (
     <Typography
       variant="caption"
       color="text.disabled"
-      sx={{ fontSize: "12px" }}
+      sx={{ fontSize: "11px" }}
     >
       {label}
     </Typography>
-    <Typography variant="body2" sx={{ fontSize: "12px" }}>
+    <Typography variant="body2" sx={{ fontSize: "11px" }}>
       {value || "—"}
     </Typography>
   </Box>
@@ -99,7 +99,7 @@ const SectionLabel = ({ children }) => (
   <Typography
     variant="caption"
     color="text.disabled"
-    sx={{ fontSize: "12px", mb: 0.5, display: "block" }}
+    sx={{ fontSize: "11px", mb: 0.5, display: "block" }}
   >
     {children}
   </Typography>
@@ -121,7 +121,7 @@ const CodeBlock = ({ content }) => (
     <Typography
       variant="body2"
       sx={{
-        fontSize: "12px",
+        fontSize: "11px",
         fontFamily: "monospace",
         whiteSpace: "pre-wrap",
         wordBreak: "break-word",
@@ -271,7 +271,7 @@ const EvalDetailPanel = ({ evalData }) => {
           <Typography
             variant="body2"
             color="text.secondary"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             {description}
           </Typography>
@@ -309,7 +309,7 @@ const EvalDetailPanel = ({ evalData }) => {
                 >
                   <Typography
                     variant="body2"
-                    sx={{ fontSize: "12px", fontWeight: 500 }}
+                    sx={{ fontSize: "11px", fontWeight: 500 }}
                     noWrap
                   >
                     {c.name || c.child_name || c.child_id}
@@ -318,7 +318,7 @@ const EvalDetailPanel = ({ evalData }) => {
                     <Typography
                       variant="caption"
                       sx={{
-                        fontSize: "12px",
+                        fontSize: "11px",
                         color: "text.tertiary",
                         fontVariantNumeric: "tabular-nums",
                       }}
@@ -359,7 +359,7 @@ const EvalDetailPanel = ({ evalData }) => {
           <Typography
             variant="body2"
             color="text.secondary"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             {description}
           </Typography>
@@ -406,7 +406,7 @@ const EvalDetailPanel = ({ evalData }) => {
         <Typography
           variant="body2"
           color="text.secondary"
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
         >
           {description}
         </Typography>
@@ -542,7 +542,7 @@ const AddedEvalsSection = ({ addedEvals, searchQuery, action }) => {
       >
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={14}
+          width={13}
           sx={{
             color: "text.secondary",
             transition: "transform 150ms",
@@ -551,15 +551,15 @@ const AddedEvalsSection = ({ addedEvals, searchQuery, action }) => {
         />
         <Iconify
           icon="solar:check-circle-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
-        <Typography sx={{ fontSize: "12px", fontWeight: 600 }}>
+        <Typography sx={{ fontSize: "11px", fontWeight: 600 }}>
           Added evaluations
         </Typography>
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 400,
             color: "text.tertiary",
             fontVariantNumeric: "tabular-nums",
@@ -582,7 +582,7 @@ const AddedEvalsSection = ({ addedEvals, searchQuery, action }) => {
               sx={{
                 px: 1.5,
                 py: 1.25,
-                fontSize: "12px",
+                fontSize: "11px",
                 color: "text.secondary",
               }}
             >
@@ -604,12 +604,12 @@ const AddedEvalsSection = ({ addedEvals, searchQuery, action }) => {
               >
                 <Iconify
                   icon="solar:check-read-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "success.main", flexShrink: 0 }}
                 />
                 <Typography
                   noWrap
-                  sx={{ fontSize: "12px", fontWeight: 500, minWidth: 0 }}
+                  sx={{ fontSize: "11px", fontWeight: 500, minWidth: 0 }}
                 >
                   {e.name}
                 </Typography>
@@ -618,7 +618,7 @@ const AddedEvalsSection = ({ addedEvals, searchQuery, action }) => {
                   <Typography
                     noWrap
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.tertiary",
                       flexShrink: 0,
                     }}
@@ -709,6 +709,10 @@ const EvalPickerList = ({ onSelectEval }) => {
     setSorting,
     filters,
     setFilters,
+    filterCombinator,
+    setFilterCombinator,
+    supportsOrCombinator,
+    orDisabledReason,
   } = useEvalPickerData({
     sourceId: useScopedEvals ? sourceId : null,
     enabled: true,
@@ -780,7 +784,7 @@ const EvalPickerList = ({ onSelectEval }) => {
   );
 
   const headerCellSx = {
-    fontSize: "12px",
+    fontSize: "11px",
     fontWeight: 600,
     color: "text.secondary",
     py: 1,
@@ -790,7 +794,7 @@ const EvalPickerList = ({ onSelectEval }) => {
     borderColor: "divider",
   };
   const bodyCellSx = {
-    fontSize: "12px",
+    fontSize: "11px",
     py: 0.75,
     px: 1,
     borderBottom: "1px solid",
@@ -851,7 +855,7 @@ const EvalPickerList = ({ onSelectEval }) => {
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:filter-linear" width={14} />}
+            startIcon={<Iconify icon="solar:filter-linear" width={13} />}
             onClick={(e) => setFilterAnchorEl(e.currentTarget)}
             sx={{
               borderColor: activeFilterCount > 0 ? "primary.main" : "divider",
@@ -880,7 +884,7 @@ const EvalPickerList = ({ onSelectEval }) => {
           return (
             <Chip
               key={tag.value}
-              icon={<Iconify icon={tag.icon} width={14} />}
+              icon={<Iconify icon={tag.icon} width={13} />}
               label={tag.label}
               size="small"
               variant={isActive ? "filled" : "outlined"}
@@ -1058,7 +1062,7 @@ const EvalPickerList = ({ onSelectEval }) => {
                               ? "solar:alt-arrow-down-bold"
                               : "solar:alt-arrow-right-bold"
                           }
-                          width={14}
+                          width={13}
                           sx={{
                             color: isExpanded
                               ? "primary.main"
@@ -1105,7 +1109,7 @@ const EvalPickerList = ({ onSelectEval }) => {
                           title={shownName}
                           sx={(theme) => ({
                             fontWeight: 500,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             [theme.breakpoints.down("sm")]: { minWidth: 0 },
                           })}
                         >
@@ -1134,7 +1138,7 @@ const EvalPickerList = ({ onSelectEval }) => {
                       <Typography
                         variant="body2"
                         noWrap
-                        sx={{ fontSize: "12px" }}
+                        sx={{ fontSize: "11px" }}
                       >
                         {OUTPUT_TYPE_LABELS[evalItem.output_type] ||
                           evalItem.output_type}
@@ -1155,14 +1159,14 @@ const EvalPickerList = ({ onSelectEval }) => {
                             sx={{
                               width: 20,
                               height: 20,
-                              fontSize: "12px",
+                              fontSize: "11px",
                               fontWeight: 600,
                             }}
                           >
                             {isSystem ? (
                               <Iconify
                                 icon="solar:shield-check-bold"
-                                width={12}
+                                width={11}
                               />
                             ) : (
                               getInitials(createdBy)
@@ -1171,7 +1175,7 @@ const EvalPickerList = ({ onSelectEval }) => {
                           <Typography
                             variant="body2"
                             noWrap
-                            sx={{ fontSize: "12px" }}
+                            sx={{ fontSize: "11px" }}
                           >
                             {createdBy}
                           </Typography>
@@ -1225,8 +1229,17 @@ const EvalPickerList = ({ onSelectEval }) => {
         onClose={() => setFilterAnchorEl(null)}
         currentFilters={filters}
         lockedFilters={lockedFilters}
+        supportsOrCombinator={supportsOrCombinator}
+        orDisabledReason={orDisabledReason}
+        filterCombinator={filterCombinator}
+        onFilterCombinatorChange={(next) => {
+          setFilterCombinator(next);
+          setPage(0);
+          setExpandedEvalId(null);
+        }}
         onApply={(newFilters) => {
           setFilters(newFilters);
+          if (!newFilters) setFilterCombinator("and");
           setPage(0);
           setExpandedEvalId(null);
         }}

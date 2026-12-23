@@ -146,7 +146,7 @@ function ResultsLandedBanner({ run, datasetId, onDismiss }) {
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
         <Iconify
           icon="solar:check-circle-linear"
-          width={18}
+          width={16}
           sx={{ color: "success.main" }}
         />
         <Typography typography="s1" fontWeight="fontWeightMedium">
@@ -179,7 +179,7 @@ function ResultsLandedBanner({ run, datasetId, onDismiss }) {
             aria-label="Dismiss"
             sx={{ minWidth: 28, px: 0.5, color: "text.secondary" }}
           >
-            <Iconify icon="solar:close-circle-linear" width={16} />
+            <Iconify icon="solar:close-circle-linear" width={14} />
           </Button>
         </CustomTooltip>
       </Stack>
@@ -293,7 +293,7 @@ export default function ExternalRunWaitingBanner({ experimentId, runs = [] }) {
       })}
     >
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <Iconify icon="solar:programming-linear" width={18} sx={{ color: "info.main" }} />
+        <Iconify icon="solar:programming-linear" width={16} sx={{ color: "info.main" }} />
         <Typography
           typography="s1"
           fontWeight="fontWeightMedium"

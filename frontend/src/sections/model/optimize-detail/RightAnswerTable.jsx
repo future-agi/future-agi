@@ -64,7 +64,7 @@ const RightAnswerTable = ({
       <CustomTableCell
         sx={{
           padding: "8px",
-          fontSize: "12px",
+          fontSize: "11px",
         }}
       >
         <Box sx={{ display: "flex", justifyContent: "center" }}>

@@ -89,7 +89,7 @@ export default function BulkActionConfirmDialog({
                         ? "solar:check-circle-linear"
                         : "solar:copy-linear"
                     }
-                    width={14}
+                    width={13}
                   />
                 }
                 onClick={handleCopyCommand}

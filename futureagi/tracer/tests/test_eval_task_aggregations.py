@@ -646,6 +646,51 @@ class TestAggregationDateRange:
         # Only the recent (child) span survives the window.
         assert list(sa.keys()) == [str(child_span.id)]
 
+    def test_results_without_a_postgres_span_use_their_own_time(
+        self, auth_client, project, organization, workspace, observation_span
+    ):
+        # The collector writes spans to ClickHouse only.
+        now = timezone.now()
+        _set_span_created_at(observation_span, now - timedelta(days=1))
+        tpl = _template(
+            organization=organization,
+            workspace=workspace,
+            output_type_normalized="pass_fail",
+        )
+        cfg = _config(project=project, template=tpl, name="Toxicity")
+        task = _task(project=project)
+        _row(span=observation_span, cfg=cfg, task=task, output_bool=False)
+        for span_id, age_days in (("collector-old", 10), ("collector-new", 1)):
+            row = EvalLogger.objects.create(
+                target_type=EvalTargetType.SPAN,
+                observation_span_id=span_id,
+                trace=observation_span.trace,
+                custom_eval_config=cfg,
+                eval_task_id=str(task.id),
+                output_bool=True,
+            )
+            EvalLogger.objects.filter(id=row.id).update(
+                created_at=now - timedelta(days=age_days)
+            )
+
+        def aggregated(**bounds):
+            result = self._get(
+                auth_client, task, span_aggregation="true", **bounds
+            ).json()["result"]
+            return (
+                sorted(result["span_aggregation"]),
+                result["eval_aggregation"]["Toxicity"]["aggregated_score"],
+                result["aggregation_metadata"]["rows_matched"],
+            )
+
+        bound = (now - timedelta(days=5)).isoformat()
+        assert aggregated(start_date=bound) == (
+            sorted(["collector-new", str(observation_span.id)]),
+            50.0,
+            2,
+        )
+        assert aggregated(end_date=bound) == (["collector-old"], 100.0, 1)
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -808,7 +853,8 @@ class TestUsageLogBoundedProjection:
         assert response.status_code == 200, response.json()
         assert len(response.json()["result"]["logs"]["results"]) == 100
         sql_statements = [query["sql"] for query in captured.captured_queries]
-        assert sum('FROM "tracer_eval_logger"' in sql for sql in sql_statements) == 1
+        # One capped period COUNT(*) plus one bounded page query.
+        assert sum('FROM "tracer_eval_logger"' in sql for sql in sql_statements) == 2
         assert (
             sum('FROM "tracer_observation_span"' in sql for sql in sql_statements) == 1
         )

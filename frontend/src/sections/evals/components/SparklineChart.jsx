@@ -97,7 +97,7 @@ const SparklineChart = ({ data = [], color: colorProp, height = 28 }) => {
       <Typography
         variant="caption"
         color={hasNonZeroData ? "text.primary" : "text.disabled"}
-        sx={{ minWidth: 20, textAlign: "right", fontSize: "12px" }}
+        sx={{ minWidth: 20, textAlign: "right", fontSize: "11px" }}
       >
         {totalCount}
       </Typography>

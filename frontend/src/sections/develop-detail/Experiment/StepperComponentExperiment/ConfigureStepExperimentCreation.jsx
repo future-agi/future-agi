@@ -159,7 +159,7 @@ const ExperimentTypeSelect = ({ control, onChange, disabled }) => {
           const o = typeOptions.find((x) => x.value === v);
           return (
             <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-              <SvgColor src={o?.icon} sx={{ width: 16, height: 16 }} />
+              <SvgColor src={o?.icon} sx={{ width: 14, height: 14 }} />
               <Typography typography="s2" fontWeight="fontWeightMedium">
                 {o?.label}
               </Typography>
@@ -171,7 +171,7 @@ const ExperimentTypeSelect = ({ control, onChange, disabled }) => {
       >
         {typeOptions.map((o) => (
           <MenuItem key={o.value} value={o.value} sx={{ gap: 1, py: 0.75 }}>
-            <SvgColor src={o.icon} sx={{ width: 18, height: 18 }} />
+            <SvgColor src={o.icon} sx={{ width: 16, height: 16 }} />
             <Box>
               <Typography typography="s1" fontWeight="fontWeightMedium">
                 {o.label}
@@ -328,7 +328,7 @@ const ConfigureStepExperimentCreation = ({
       <Button
         size="small"
         onClick={() => setShowDescription(true)}
-        startIcon={<Iconify icon="solar:add-linear" width={14} />}
+        startIcon={<Iconify icon="solar:add-linear" width={13} />}
         sx={{ flexShrink: 0, typography: "s2", color: "text.secondary" }}
       >
         Description
@@ -515,7 +515,7 @@ const ConfigureStepExperimentCreation = ({
             ) : valid ? (
               <Iconify
                 icon="solar:check-circle-bold"
-                width={16}
+                width={14}
                 sx={{ color: "success.main" }}
               />
             ) : null}

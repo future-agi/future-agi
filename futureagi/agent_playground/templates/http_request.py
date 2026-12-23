@@ -2,13 +2,8 @@ from agent_playground.templates._registry import TemplateDefinition, register_te
 
 HTTP_REQUEST_TEMPLATE: TemplateDefinition = {
     "name": "http_request",
-    "display_name": "HTTP Request",
-    "description": (
-        "Make an HTTP request to an external API. Supports GET, POST, PUT, PATCH, "
-        "and DELETE methods with configurable headers, body, authentication, timeout, "
-        "and retries. Input ports are dynamic — auto-generated from {{variable}} "
-        "placeholders in the URL, headers, and body."
-    ),
+    "display_name": "API Node",
+    "description": "Call external APIs as a step",
     "icon": None,
     "categories": ["http", "api", "integration"],
     "input_definition": [],
@@ -60,6 +55,15 @@ HTTP_REQUEST_TEMPLATE: TemplateDefinition = {
         },
         "required": ["method", "url"],
         "additionalProperties": False,
+    },
+    # Rendered by a frontend override, so no form is served.
+    "ui": {
+        "presentation": {
+            "icon": "http",
+            "color": "success",
+            "palette_order": 50,
+            "output_handles": "single",
+        },
     },
 }
 

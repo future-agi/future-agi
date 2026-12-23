@@ -3,7 +3,7 @@ import { Box } from "@mui/material";
 
 /**
  * Presentational stacked cards used instead of a table below 640px
- * (shell contract section 5). Primary field first (14/500), meta lines 12px
+ * (shell contract section 5). Primary field first (s1, 500), meta lines s2
  * muted, status pill top right with the row action next to it.
  */
 export default function StackedRowCards({
@@ -50,7 +50,8 @@ export default function StackedRowCards({
               alignItems: "flex-start",
               gap: "8px",
               p: "12px",
-              border: "1px solid #e4e4e7",
+              border: 1,
+              borderColor: "divider",
               borderRadius: "8px",
               bgcolor: "background.paper",
               cursor: onOpen ? "pointer" : "default",
@@ -76,16 +77,16 @@ export default function StackedRowCards({
                 gap: "2px",
                 borderRadius: "6px",
                 "&:focus-visible": {
-                  outline: "2px solid #7857fc",
+                  outline: "2px solid",
+                  outlineColor: "border.focus",
                   outlineOffset: 2,
                 },
               }}
             >
               <Box
                 sx={{
-                  fontSize: 14,
-                  fontWeight: 500,
-                  lineHeight: "20px",
+                  typography: "s1",
+                  fontWeight: "fontWeightMedium",
                   overflowWrap: "anywhere",
                 }}
               >
@@ -96,8 +97,7 @@ export default function StackedRowCards({
                     <Box
                       key={i}
                       sx={{
-                        fontSize: 12,
-                        lineHeight: "16px",
+                        typography: "s2",
                         color: "text.secondary",
                         overflowWrap: "anywhere",
                       }}
@@ -106,13 +106,7 @@ export default function StackedRowCards({
                     </Box>
                   ))
                 : metaLines && (
-                    <Box
-                      sx={{
-                        fontSize: 12,
-                        lineHeight: "16px",
-                        color: "text.secondary",
-                      }}
-                    >
+                    <Box sx={{ typography: "s2", color: "text.secondary" }}>
                       {metaLines}
                     </Box>
                   )}

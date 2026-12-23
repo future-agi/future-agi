@@ -15,13 +15,13 @@ const EvalCustomHeaderCellRenderer = ({ displayName }) => {
     >
       {displayName == "Score" ? (
         <Iconify
-          width={16}
+          width={14}
           icon="solar:check-circle-linear"
           color="text.secondary"
         />
       ) : null}
       <Typography
-        sx={{ fontSize: "11px", fontWeight: 500, color: "text.secondary" }}
+        sx={{ fontSize: "10px", fontWeight: 500, color: "text.secondary" }}
       >
         {displayName}
       </Typography>

@@ -131,7 +131,7 @@ const SummaryHeader = ({
         {sort && (
           <Iconify
             icon={SORT_ICON[sort]}
-            width={14}
+            width={13}
             sx={{ color: "text.primary", flexShrink: 0 }}
           />
         )}

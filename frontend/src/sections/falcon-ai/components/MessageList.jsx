@@ -65,7 +65,7 @@ export default function MessageList({
         >
           <Iconify
             icon="solar:stars-minimalistic-linear"
-            width={28}
+            width={25}
             sx={{
               color: "text.secondary",
             }}
@@ -90,7 +90,7 @@ export default function MessageList({
             mb: 4,
             textAlign: "center",
             color: "text.disabled",
-            fontSize: 12,
+            fontSize: 11,
             maxWidth: 360,
             lineHeight: 1.6,
           }}

@@ -147,7 +147,7 @@ function CopyButton({ text, what }) {
         }}
         sx={{ p: 0.25, color: "text.secondary" }}
       >
-        <Iconify icon="solar:copy-linear" width={14} />
+        <Iconify icon="solar:copy-linear" width={13} />
       </IconButton>
     </CustomTooltip>
   );
@@ -419,7 +419,7 @@ function CodeDiff({ a, b }) {
         size="small"
         onClick={() => setShow((s) => !s)}
         sx={{ alignSelf: "flex-start", px: 0 }}
-        endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
+        endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
       >
         View commit
       </Button>

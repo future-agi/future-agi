@@ -1,4 +1,5 @@
 import math
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -257,7 +258,14 @@ def _per_1k_character_costs(
     return prompt_cost, completion_cost
 
 
-def cost_is_unknown(cost: dict | None) -> bool:
+# ``pricing_source`` of a usage event whose model cost nobody collected: the
+# work made model calls, but nothing reads their cost, so the event bills a
+# model cost of 0. That is not an unknown price (``"unknown"`` means the price
+# list lacks a model), and is kept apart so counts of unknown prices stay clean.
+PRICING_SOURCE_NOT_COLLECTED = "not_collected"
+
+
+def cost_is_unknown(cost: Mapping[str, Any] | None) -> bool:
     """Whether a cost dict is for a model with no known price: no total and the
     source ``"unknown"``. Billing bills such a cost as 0 (``known_total_cost``)
     and flags the usage event with this."""
@@ -265,7 +273,7 @@ def cost_is_unknown(cost: dict | None) -> bool:
     return cost.get("total_cost") is None and cost.get("pricing_source") == "unknown"
 
 
-def known_total_cost(cost: dict | None, **log_fields: Any) -> float:
+def known_total_cost(cost: Mapping[str, Any] | None, **log_fields: Any) -> float:
     """The ``total_cost`` of a cost dict as a number billing can add to.
 
     A model with no known price reports ``total_cost: None``. Its run is still
@@ -284,6 +292,24 @@ def known_total_cost(cost: dict | None, **log_fields: Any) -> float:
     return total or 0
 
 
+def usage_cost(
+    cost: Mapping[str, Any] | None, **log_fields: Any
+) -> tuple[float, dict[str, str]]:
+    """The dollars a usage event bills for ``cost``, and the event properties
+    that flag an unknown price.
+
+    A model with no known price reports ``total_cost: None`` and
+    ``pricing_source: "unknown"``. That bills 0 (and is logged by
+    ``known_total_cost``), like an eval run on such a model, and the event says
+    so instead of looking like a free call that was priced. Spread the second
+    value into the event's ``properties``.
+    """
+    return (
+        known_total_cost(cost, **log_fields),
+        {"pricing_source": "unknown"} if cost_is_unknown(cost) else {},
+    )
+
+
 def calculate_total_cost(
     model_name: str,
     token_usage: dict,
@@ -291,6 +317,7 @@ def calculate_total_cost(
     *,
     custom_endpoint: bool = False,
     at: datetime | None = None,
+    warn_missing: bool = True,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -319,6 +346,9 @@ def calculate_total_cost(
             a catalogue entry that only matches the endpoint's name.
         at: The instant the usage happened, timezone-aware; catalogue prices
             are those in force then. None means now.
+        warn_missing: Log a warning for a model that is not in the catalogue.
+            A caller that prices many requests turns it off and reports the
+            models once.
 
     Returns:
         Dict with keys:
@@ -375,11 +405,12 @@ def calculate_total_cost(
             pricing = DEFAULT_STT_FALLBACK_PRICING
             fallback_type = "default_stt"
         else:
-            logger.warning(
-                "unknown_model_pricing",
-                model=model_name,
-                fallback_type="unknown",
-            )
+            if warn_missing:
+                logger.warning(
+                    "unknown_model_pricing",
+                    model=model_name,
+                    fallback_type="unknown",
+                )
             return {
                 "total_cost": None,
                 "prompt_cost": None,
@@ -387,11 +418,12 @@ def calculate_total_cost(
                 "pricing_source": "unknown",
             }
 
-        logger.warning(
-            f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",
-            model=model_name,
-            fallback_type=fallback_type,
-        )
+        if warn_missing:
+            logger.warning(
+                f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",
+                model=model_name,
+                fallback_type=fallback_type,
+            )
         pricing_source = "fallback" if fallback_pricing else "default"
 
     # Detect pricing type and calculate accordingly

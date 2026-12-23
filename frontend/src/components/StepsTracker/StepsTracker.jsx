@@ -63,7 +63,7 @@ const StepsTracker = ({
               {isValidated ? (
                 <SvgColor
                   src="/assets/icons/ic_check.svg"
-                  sx={{ width: 24, height: 24, color: "common.white" }}
+                  sx={{ width: 22, height: 22, color: "common.white" }}
                 />
               ) : (
                 index + 1
@@ -88,8 +88,8 @@ const StepsTracker = ({
               <SvgColor
                 src="/assets/icons/navbar/ic_nav_close_toggle.svg"
                 sx={{
-                  height: 25,
-                  width: 25,
+                  height: 23,
+                  width: 23,
                   transition: "opacity 0.2s ease",
                   opacity:
                     currentStep === index || validatedSteps[index] ? 1 : 0.3,

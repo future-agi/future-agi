@@ -128,7 +128,7 @@ export function RunTrayDock({ sx }) {
               ? "solar:hourglass-line-linear"
               : "solar:clock-circle-linear"
           }
-          width={14}
+          width={13}
           sx={{
             color: anyWaiting ? "info.main" : "primary.main",
             flexShrink: 0,
@@ -282,7 +282,7 @@ export default function RunTray() {
                   ? "solar:hourglass-line-linear"
                   : "solar:clock-circle-linear"
               }
-              width={16}
+              width={14}
               sx={{ color: waiting.length ? "info.main" : "primary.main" }}
             />
             <Box
@@ -376,7 +376,7 @@ export default function RunTray() {
                     aria-label={`Dismiss ${entry.label} from the tray`}
                     onClick={() => untrack(entry.runId)}
                   >
-                    <Iconify icon="solar:close-linear" width={14} />
+                    <Iconify icon="solar:close-linear" width={13} />
                   </IconButton>
                 </CustomTooltip>
               </Stack>

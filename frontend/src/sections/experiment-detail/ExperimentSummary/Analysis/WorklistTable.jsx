@@ -265,7 +265,7 @@ const WorklistTable = ({
               variant="outlined"
               component={RouterLink}
               to={gridHref}
-              startIcon={<Iconify icon="solar:table-linear" width={16} />}
+              startIcon={<Iconify icon="solar:table-linear" width={14} />}
             >
               {total === 1
                 ? "Open it in the grid"
@@ -277,7 +277,7 @@ const WorklistTable = ({
                 variant="outlined"
                 onClick={() => onReview(ids)}
                 startIcon={
-                  <Iconify icon="solar:user-check-linear" width={16} />
+                  <Iconify icon="solar:user-check-linear" width={14} />
                 }
               >
                 {total === 1 ? "Review this task" : `Review these ${total}`}
@@ -289,7 +289,7 @@ const WorklistTable = ({
               component={RouterLink}
               to={links.addToDataset(current, activeTab)}
               startIcon={
-                <Iconify icon="solar:database-linear" width={16} />
+                <Iconify icon="solar:database-linear" width={14} />
               }
             >
               Add {fmtCount(total, "row")} to dataset…
@@ -562,7 +562,7 @@ const WorklistTable = ({
                           >
                             <Iconify
                               icon="solar:transfer-horizontal-linear"
-                              width={14}
+                              width={13}
                             />
                             Side by side
                           </Link>
@@ -605,7 +605,7 @@ const WorklistTable = ({
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.25 }}
           >
             See all {total} in the grid
-            <Iconify icon="solar:arrow-right-up-linear" width={14} />
+            <Iconify icon="solar:arrow-right-up-linear" width={13} />
           </Link>
         </Stack>
       )}

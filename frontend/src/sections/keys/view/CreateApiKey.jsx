@@ -24,6 +24,9 @@ import { copyToClipboard } from "src/utils/utils";
 import SvgColor from "src/components/svg-color";
 import { handleError } from "src/utils/queryErrorHandler";
 import { replayBlockProps } from "src/utils/replay-block";
+import { useNavigate } from "react-router-dom";
+import { Events, trackEvent } from "src/utils/Mixpanel";
+import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import { expiresAtFromDate } from "./keyExpiry";
 
 // KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
@@ -37,7 +40,10 @@ const CreateApiKey = ({
   refreshGrid,
   onCreated,
   showAccess = true,
+  showTracingHandoff = false,
+  source = "keys_page",
 }) => {
+  const navigate = useNavigate();
   const [keyName, setKeyName] = useState("");
   const [expiryDate, setExpiryDate] = useState(null);
   const [showKeys, setShowKeys] = useState(false);
@@ -76,7 +82,8 @@ const CreateApiKey = ({
     },
     onSuccess: (response) => {
       setShowKeys(true);
-      // trackEvent(Events.saveApiClicked, { [PropertyName.click]: true });
+      trackEvent(Events.onboardingApiKeyCreated, { source });
+      trackPostHogEvent("api_key_created", { source });
       const result = response?.data?.result || {};
       const apiKey = result.api_key || result.apiKey || "";
       const secretKey = result.secret_key || result.secretKey || "";
@@ -117,6 +124,8 @@ const CreateApiKey = ({
       keyResult.masked_secret_key || keyResult.maskedSecretKey || "",
   };
 
+  const envSnippet = `FI_API_KEY="${keys.apiKey || ""}"\nFI_SECRET_KEY="${keys.secretKey || ""}"`;
+
   return (
     <Dialog
       open={open}
@@ -143,7 +152,7 @@ const CreateApiKey = ({
             alignItems="center"
             justifyContent="space-between"
           >
-            <Typography color="text.primary" fontWeight={600} fontSize="16px">
+            <Typography color="text.primary" fontWeight={600} fontSize="14px">
               {isSecretKey ? "Key’s Generated" : "Key Name"}
             </Typography>
             <IconButton onClick={handleClose}>
@@ -233,8 +242,8 @@ const CreateApiKey = ({
                     src="/assets/icons/ic_copy.svg"
                     alt="Copy"
                     sx={{
-                      width: "20px",
-                      height: "20px",
+                      width: "18px",
+                      height: "18px",
                       cursor: "pointer",
                       color: "text.disabled",
                     }}
@@ -270,8 +279,8 @@ const CreateApiKey = ({
                     src="/assets/icons/ic_copy.svg"
                     alt="Copy"
                     sx={{
-                      width: "20px",
-                      height: "20px",
+                      width: "18px",
+                      height: "18px",
                       cursor: "pointer",
                       color: "text.disabled",
                     }}
@@ -284,7 +293,67 @@ const CreateApiKey = ({
                   />
                 </Box>
               </Box>
-              <Divider orientation="horizontal" />
+              {showTracingHandoff && (
+                <>
+                  <Divider orientation="horizontal" />
+                  <Box
+                    sx={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 1,
+                    }}
+                  >
+                    <Typography variant="subtitle2" color="text.primary">
+                      Next: send your first trace
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      Add these environment variables to your app, then follow
+                      the tracing setup guide.
+                    </Typography>
+                    <Box
+                      sx={{
+                        p: 1.5,
+                        borderRadius: 1,
+                        bgcolor: "background.neutral",
+                        border: "1px solid",
+                        borderColor: "divider",
+                        display: "flex",
+                        alignItems: "flex-start",
+                        justifyContent: "space-between",
+                        gap: 1,
+                      }}
+                    >
+                      <Box
+                        component="pre"
+                        data-testid="api-key-env-snippet"
+                        sx={{
+                          m: 0,
+                          fontFamily: "monospace",
+                          fontSize: "0.75rem",
+                          overflowX: "auto",
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-all",
+                        }}
+                      >
+                        {envSnippet}
+                      </Box>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        sx={{ flexShrink: 0 }}
+                        onClick={() => {
+                          copyToClipboard(envSnippet);
+                          enqueueSnackbar("Snippet copied to clipboard", {
+                            variant: "success",
+                          });
+                        }}
+                      >
+                        Copy
+                      </Button>
+                    </Box>
+                  </Box>
+                </>
+              )}
             </Box>
           </ShowComponent>
         </DialogContent>
@@ -308,26 +377,46 @@ const CreateApiKey = ({
         </ShowComponent>
         <ShowComponent condition={isSecretKey}>
           <DialogActions sx={{ padding: 0, marginTop: 4 }}>
-            <Button
-              variant="outlined"
-              fullWidth
-              onClick={handleClose}
-              size="small"
-            >
-              Cancel
-            </Button>
-            <LoadingButton
-              type="button"
-              size="small"
-              fullWidth
-              variant="contained"
-              color="primary"
-              onClick={handleClose}
-              loading={loading}
-              disabled={!keyName}
-            >
-              Done
-            </LoadingButton>
+            {showTracingHandoff ? (
+              <>
+                <Button
+                  variant="outlined"
+                  fullWidth
+                  onClick={handleClose}
+                  size="small"
+                >
+                  Done
+                </Button>
+                <Button
+                  type="button"
+                  size="small"
+                  fullWidth
+                  variant="contained"
+                  color="primary"
+                  onClick={() => {
+                    trackEvent(Events.onboardingNextStepClicked, {
+                      action: "setup_tracing",
+                    });
+                    handleClose();
+                    navigate(
+                      "/dashboard/get-started?tab=SetupObsabilityInApplication",
+                    );
+                  }}
+                >
+                  Set up tracing
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="contained"
+                color="primary"
+                fullWidth
+                onClick={handleClose}
+                size="small"
+              >
+                Done
+              </Button>
+            )}
           </DialogActions>
         </ShowComponent>
       </Box>
@@ -343,4 +432,6 @@ CreateApiKey.propTypes = {
   refreshGrid: PropTypes.func,
   onCreated: PropTypes.func,
   showAccess: PropTypes.bool,
+  showTracingHandoff: PropTypes.bool,
+  source: PropTypes.oneOf(["get_started", "keys_page", "observe_step"]),
 };

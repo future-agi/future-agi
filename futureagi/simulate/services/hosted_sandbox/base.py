@@ -45,6 +45,13 @@ class SandboxCommandRequest:
     steps: tuple[SandboxCommandStep, ...] = ()
     require_isolation: bool = False
     recovery_token: UUID | None = None
+    # When False, the isolated root wrapper skips recursive `chmod -R go-rwx /work`
+    # for a session joining an already locked-down sandbox (so repeat launches or
+    # concurrent builds do not strip handler group read bits on `/work/source`).
+    lock_work: bool = True
+    # Optional extra shell probe required alongside `/opt/alk/process-isolation`
+    # before granting ambient isolation capabilities to harness steps.
+    isolation_probe: str | None = None
 
     def __post_init__(self) -> None:
         if self.require_isolation and not self.steps:

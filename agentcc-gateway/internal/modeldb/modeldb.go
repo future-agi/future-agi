@@ -48,6 +48,8 @@ type ModelInfo struct {
 	// undated is the stored entry a dated copy was made from, whose prices
 	// the bundled extended prices are matched against.
 	undated *ModelInfo
+	// copyOf is the id of the entry listUnderVendor made this one from.
+	copyOf string
 }
 
 // ModelDB is an immutable, thread-safe model metadata database.
@@ -69,11 +71,22 @@ var (
 
 // New creates a ModelDB from bundled data merged with config overrides.
 func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
+	return NewWithExtra(bundled, nil, overrides)
+}
+
+// NewWithExtra is New with the managed providers' models, extra (withManaged). A model
+// that BundledModels, or the table refreshed at runtime (BaseModels), states is
+// free stays so, unless its entry in extra has a rate (statedPrice). New of a
+// merged map would lose what is stated free.
+func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
 	// The legacy constructor also accepts an arbitrary replacement table. Do not
-	// attach bundled declarations to a different catalogue.
+	// attach another catalogue's declarations to it.
 	var zero priceDeclarations
-	if bundled != nil && reflect.ValueOf(bundled).Pointer() == reflect.ValueOf(BundledModels).Pointer() {
-		if len(overrides) == 0 {
+	if base, declared := baseTable(); sameTable(bundled, base) {
+		zero = declared
+	}
+	if sameTable(bundled, BundledModels) {
+		if len(overrides) == 0 && len(extra) == 0 {
 			cachedBundledDBOnce.Do(func() {
 				cachedBundledDB = newWithZero(BundledModels, nil, bundledZero)
 			})
@@ -81,7 +94,11 @@ func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *Mod
 		}
 		zero = bundledZero
 	}
-	return newWithZero(bundled, overrides, zero)
+	return newWithZero(withManaged(bundled, extra), overrides, zero)
+}
+
+func sameTable(a, b map[string]*ModelInfo) bool {
+	return a != nil && reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }
 
 func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {
@@ -194,22 +211,82 @@ func (db *ModelDB) get(id string) (*ModelInfo, bool) {
 // A provider-specific declaration (including a non-free one) wins over a
 // bare key. Never strip a namespace or use a different entry's final segment.
 func (db *ModelDB) StatedFree(model, provider, table string) bool {
-	return db.statedPrice(model, provider, table) == priceFree
+	state, _ := db.statedPriceKey(model, provider, table)
+	return state == priceFree
+}
+
+// StatedFreeKey reports whether model is stated free and returns the exact
+// catalogue key that supplied the free declaration.
+func (db *ModelDB) StatedFreeKey(model, provider, table string) (string, bool) {
+	state, key := db.statedPriceKey(model, provider, table)
+	if state != priceFree {
+		return "", false
+	}
+	return key, true
+}
+
+// StatedFreeForProvider reports whether model has an explicit price override
+// on the bare key or a free declaration under provider, table, or its mapped
+// table prefix. Unlike StatedFree, it does not fall back to an unoverridden
+// bare bundled entry belonging to another vendor (used for customer-chosen
+// deployment names such as Azure deployments).
+func (db *ModelDB) StatedFreeForProvider(model, provider, table string) (string, bool) {
+	if model == "" {
+		return "", false
+	}
+	if db.priceOverridden[model] && !strings.Contains(model, "/") {
+		if m := db.models[model]; m != nil && m.Pricing.HasRate() {
+			return "", false
+		}
+		if db.declared[model] == priceFree {
+			return model, true
+		}
+		return "", false
+	}
+	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+		if name == "" {
+			continue
+		}
+		key := name + "/" + model
+		if m := db.models[key]; m != nil {
+			if m.Pricing.HasRate() {
+				return "", false
+			}
+			if db.declared[key] == priceFree {
+				return key, true
+			}
+			return "", false
+		}
+		if state, exists := db.declared[key]; exists {
+			if state == priceFree {
+				return key, true
+			}
+			return "", false
+		}
+	}
+	if strings.Contains(model, "/") {
+		state, key := db.statedPriceKey(model, provider, table)
+		if state == priceFree {
+			return key, true
+		}
+	}
+	return "", false
 }
 
 // StatedNonzero includes catalogue declarations excluded from the monetary
 // table, such as a zero-token model with a per-image rate.
 func (db *ModelDB) StatedNonzero(model, provider, table string) bool {
-	return db.statedPrice(model, provider, table) == priceNonzero
+	state, _ := db.statedPriceKey(model, provider, table)
+	return state == priceNonzero
 }
 
-func (db *ModelDB) statedPrice(model, provider, table string) priceState {
+func (db *ModelDB) statedPriceKey(model, provider, table string) (priceState, string) {
 	// Do not look past an exact key already selected in the monetary table.
 	if key := db.PriceKey(model, provider, table); db.models[key] != nil {
 		if db.models[key].Pricing.HasRate() {
-			return priceNonzero
+			return priceNonzero, key
 		}
-		return db.declared[key]
+		return db.declared[key], key
 	}
 	for _, name := range []string{provider, table, tableProviderNames[provider]} {
 		if name == "" {
@@ -217,10 +294,35 @@ func (db *ModelDB) statedPrice(model, provider, table string) priceState {
 		}
 		key := name + "/" + model
 		if state, exists := db.declared[key]; exists || db.models[key] != nil {
-			return state
+			return state, key
 		}
 	}
-	return db.declared[model]
+	return db.declared[model], model
+}
+
+// StatedNonzeroExact checks only the exact selected key (without prefix
+// stripping) for a nonzero declaration, so a bare non-token rate does not
+// suppress an exact qualified free declaration.
+func (db *ModelDB) StatedNonzeroExact(model, provider, table string) bool {
+	if model == "" {
+		return false
+	}
+	if key := db.PriceKey(model, provider, table); db.models[key] != nil {
+		if db.models[key].Pricing.HasRate() {
+			return true
+		}
+		return db.declared[key] == priceNonzero
+	}
+	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+		if name == "" {
+			continue
+		}
+		key := name + "/" + model
+		if state, exists := db.declared[key]; exists || db.models[key] != nil {
+			return state == priceNonzero
+		}
+	}
+	return db.declared[model] == priceNonzero
 }
 
 // PriceKey is the key the price table lists a model under.
@@ -332,6 +434,9 @@ func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.T
 			continue
 		}
 		prefixed := name + "/" + dashed
+		if db.priceOverridden[dashed] && !strings.Contains(dashed, "/") && !db.priceOverridden[prefixed] {
+			continue
+		}
 		if m := db.models[prefixed]; m != nil {
 			if db.isSourcedEntry(m, prefixed, dashed, provider, table) {
 				return db.pricingOf(m, at), true
@@ -339,9 +444,21 @@ func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.T
 			return nil, false
 		}
 	}
-	// A Bedrock inference profile prices as its regional model, never as
-	// another provider path's final segment.
+	// A Bedrock inference profile checks any price set on the full profile
+	// before falling back to its regional model, never to another provider
+	// path's final segment.
 	if bedrockInferenceProfile.MatchString(dashed) {
+		for _, full := range []string{db.PriceKey(dashed, provider, table), dashed, strings.TrimPrefix(dashed, "bedrock/")} {
+			if full == "" {
+				continue
+			}
+			if m := db.models[full]; m != nil {
+				if db.isSourcedEntry(m, full, dashed, provider, table) {
+					return db.pricingOf(m, at), true
+				}
+				return nil, false
+			}
+		}
 		regional := dashed[strings.LastIndexByte(dashed, '/')+1:]
 		if m := db.models[regional]; m != nil && m.Provider == "bedrock" && db.isSourcedEntry(m, regional, regional, provider, table) {
 			return db.pricingOf(m, at), true
@@ -735,6 +852,23 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 			m.Capabilities.Reasoning = *c.Reasoning
 		}
 	}
+}
+
+// withManaged lays the managed providers' models over bundled. A model both
+// have keeps bundled's prices: a managed entry has no cache-write and no
+// long-prompt price, and a managed call is priced from the catalog, not from
+// here. Its limits and capabilities are the managed entry's, which a managed
+// call is held and checked by.
+func withManaged(bundled, managed map[string]*ModelInfo) map[string]*ModelInfo {
+	out := WithExtra(bundled, managed)
+	for id, m := range managed {
+		if listed := bundled[id]; listed != nil && listed.Pricing.InputPerToken > 0 {
+			own := *m
+			own.Pricing = listed.Pricing
+			out[id] = &own
+		}
+	}
+	return out
 }
 
 // WithExtra returns the bundled models plus extra, extra winning on a shared

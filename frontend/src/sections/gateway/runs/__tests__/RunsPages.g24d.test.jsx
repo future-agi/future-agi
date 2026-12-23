@@ -109,7 +109,7 @@ describe("Runs numbers (g24d)", () => {
   it("run detail prints no float noise in KPI, timeline or steps", async () => {
     mockGet.mockResolvedValue({ data: { count: 3, results: ROWS } });
     const { container } = renderAt("/dashboard/gateway/runs/run-1");
-    await screen.findByRole("list", { name: "Summary" });
+    await screen.findByRole("group", { name: "Summary" });
     expect(container.textContent).not.toMatch(/\d{9,}/);
     expect(container.textContent).toContain("$0.026");
     expect(container.textContent).toContain("$0.018");

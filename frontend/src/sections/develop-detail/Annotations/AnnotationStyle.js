@@ -46,7 +46,7 @@ export const LabelButton = styled(Typography)(({ theme }) => ({
   borderRadius: "6px",
   color: theme.palette.text.primary,
   cursor: "pointer",
-  fontSize: "12px",
+  fontSize: "11px",
   fontWeight: typography.fontWeightRegular,
   lineHeight: 1.6,
   padding: "6px 8px",
@@ -79,7 +79,7 @@ export const ModalHeader = styled(Box)(() => ({
 }));
 
 export const ModalTitle = styled(Typography)(({ theme }) => ({
-  fontSize: 16,
+  fontSize: 14,
   fontWeight: theme.typography.fontWeightBold,
 }));
 

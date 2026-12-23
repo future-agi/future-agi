@@ -276,9 +276,9 @@ const MultiResult = ({
       cellRendererSelector: false,
       cellEditorSelector: false,
       cellStyle: {
-        lineHeight: "18px",
+        lineHeight: "16px",
         padding: "8px",
-        fontSize: "12px",
+        fontSize: "11px",
       },
     }),
     [],
@@ -355,8 +355,8 @@ const MultiResult = ({
             >
               <SvgColor
                 sx={{
-                  height: 16,
-                  width: 16,
+                  height: 14,
+                  width: 14,
                   color: selectedVersion?.is_draft ? "divider" : "text.primary",
                 }}
                 src="/assets/icons/ic_tag.svg"
@@ -387,8 +387,8 @@ const MultiResult = ({
             >
               <SvgColor
                 sx={{
-                  height: 16,
-                  width: 16,
+                  height: 14,
+                  width: 14,
                   color: selectedVersion?.is_draft ? "divider" : "text.primary",
                 }}
                 src="/assets/icons/ic_template.svg"

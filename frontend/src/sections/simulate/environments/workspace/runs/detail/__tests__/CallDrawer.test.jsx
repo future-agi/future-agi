@@ -1465,4 +1465,47 @@ describe("CallDrawer — an earlier attempt and the next call", () => {
       expect(screen.queryByRole("combobox", { name: "Attempt" })).toBeNull();
     },
   );
+
+  it("deduplicates identical outcomeReason and processing_skip_reason banners in VoiceCallDrawer", () => {
+    const reason =
+      "Call did not connect: provider concurrency limit reached. Reduce concurrent calls or increase the provider concurrency limit and rerun.";
+    useCallExecutionV3Detail.mockReturnValue({
+      data: {
+        id: "voice-concurrency",
+        status: "failed",
+        processing_skipped: true,
+        processing_skip_reason: reason,
+        transcript: [],
+        evaluations: [],
+      },
+      isPending: false,
+    });
+    const { rerender } = render(
+      <CallDrawer
+        task={{
+          id: "voice-concurrency",
+          simulationCallType: "voice",
+          status: "error",
+          outcomeReason: reason,
+        }}
+        agentType="voice"
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getAllByText(reason)).toHaveLength(1);
+
+    rerender(
+      <CallDrawer
+        task={{
+          id: "voice-concurrency",
+          simulationCallType: "voice",
+          status: "error",
+          outcomeReason: null,
+        }}
+        agentType="voice"
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getAllByText(reason)).toHaveLength(1);
+  });
 });

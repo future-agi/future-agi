@@ -159,8 +159,8 @@ const DatasetComparePromptSummary = (props) => {
                       src={item.icon}
                       sx={{
                         backgroundColor: item.color,
-                        width: "24px",
-                        height: "24px",
+                        width: "22px",
+                        height: "22px",
                       }}
                     />
                   </Box>
@@ -235,9 +235,9 @@ const DatasetComparePromptSummary = (props) => {
                 if (datasetIndex != null && datasetIndex != undefined) {
                   const { tagBackground, tagForeground } =
                     getUniqueColorPalette(datasetIndex);
-                  showLabel += `<span style="margin-left: 8px;color:${tagForeground}; background-color:${tagBackground}; width:24px; height:24px; border-radius: 5px; font-size: 12px; font-weight:500; padding: 0px 4px; display: flex; justify-content: center; align-items: center;">${String.fromCharCode(65 + (datasetIndex || 0))}</span>`;
+                  showLabel += `<span style="margin-left: 8px;color:${tagForeground}; background-color:${tagBackground}; width:24px; height:24px; border-radius: 5px; font-size: 11px; font-weight:500; padding: 0px 4px; display: flex; justify-content: center; align-items: center;">${String.fromCharCode(65 + (datasetIndex || 0))}</span>`;
                 }
-                return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;">${showLabel} <span>${escapeHtml(seriesName)}</span></span>`;
+                return `<span style="font-size: 14px;display:flex;gap:8px;align-items: center;">${showLabel} <span>${escapeHtml(seriesName)}</span></span>`;
               },
             }}
             colors={["pink", "orange", "blue", "purple", "green", "red"]}

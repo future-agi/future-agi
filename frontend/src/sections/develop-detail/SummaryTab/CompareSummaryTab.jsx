@@ -133,7 +133,7 @@ const CompareSummaryTab = ({
                     borderRadius: "6px",
                     height: "24px",
                     width: "24px",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 500,
                     paddingX: "4px",
                     display: "flex",

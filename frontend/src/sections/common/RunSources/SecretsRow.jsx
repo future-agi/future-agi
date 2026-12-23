@@ -166,7 +166,7 @@ export default function SecretsRow({
     <Stack direction="row" gap={0.75} alignItems="center">
       <Iconify
         icon="solar:key-minimalistic-linear"
-        width={16}
+        width={14}
         sx={{ color: "text.secondary" }}
       />
       <Typography typography="s2">Model API keys come from:</Typography>

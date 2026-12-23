@@ -25,7 +25,7 @@ import { gatewayNavIcon } from "./gateway-icons";
 // spec pins spacing, not a desktop or phone browser measurement.
 
 // The Future AGI nav's group label (nav-section-vertical): sentence-case
-// 11px/500 in text.secondary on a 20 px row, no divider rule beside it.
+// 10px/500 in text.secondary on an 18px row, no divider rule beside it.
 function GroupHeader({ title }) {
   return (
     <ListSubheader
@@ -39,10 +39,10 @@ function GroupHeader({ title }) {
         p: 0,
         px: 1,
         mx: 0.5,
-        height: 20,
+        height: 18,
         bgcolor: "transparent",
-        fontSize: 11,
-        lineHeight: "16px",
+        fontSize: 10,
+        lineHeight: "14px",
         fontWeight: 500,
         color: "text.secondary",
       }}
@@ -161,7 +161,8 @@ export default function GatewayRail({ groups, collapsed = false }) {
           <Box
             sx={{
               px: 0.5,
-              mb: index === groups.length - 1 ? 0 : "10px",
+              // Same rhythm as the main nav: 6px above each group, none below.
+              mt: !headerShown(group) && index > 0 ? 1 : 0,
               width: "100%",
             }}
           >
@@ -171,18 +172,9 @@ export default function GatewayRail({ groups, collapsed = false }) {
               return (
                 <NavItem
                   key={item.path}
-                  title={
-                    <Box
-                      component="span"
-                      sx={{
-                        fontSize: "13px",
-                        color: isActive ? "primary.main" : "text.secondary",
-                        fontWeight: isActive ? 600 : 500,
-                      }}
-                    >
-                      {item.title}
-                    </Box>
-                  }
+                  // Plain title: the shared nav label style (size, weight,
+                  // active state) applies, same as the main sidebar.
+                  title={item.title}
                   path={item.path}
                   icon={gatewayNavIcon(item.icon)}
                   depth={1}

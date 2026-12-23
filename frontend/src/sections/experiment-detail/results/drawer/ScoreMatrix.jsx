@@ -140,7 +140,7 @@ function TrialGlyphs({ result, evalKey, type }) {
               fontWeight="fontWeightSemiBold"
               sx={{
                 color: GLYPH_COLOR[g] ?? "text.secondary",
-                lineHeight: "18px",
+                lineHeight: "16px",
                 minWidth: 10,
                 textAlign: "center",
               }}
@@ -260,7 +260,7 @@ const ScoreMatrix = ({
                 color: "text.secondary",
                 typography: "s3",
                 fontWeight: 500,
-                lineHeight: "16px",
+                lineHeight: "14px",
               }}
             >
               {ev.type === "check" ? VOCAB.checkChip : VOCAB.judgeChip}

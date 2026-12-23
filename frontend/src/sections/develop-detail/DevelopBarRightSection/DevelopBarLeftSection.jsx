@@ -264,7 +264,7 @@ const DevelopBarLeftSection = ({
               <InputAdornment position="start">
                 <SvgColor
                   src={`/assets/icons/custom/search.svg`}
-                  sx={{ width: "20px", height: "20px", color: "text.disabled" }}
+                  sx={{ width: "18px", height: "18px", color: "text.disabled" }}
                 />
               </InputAdornment>
             ),
@@ -276,7 +276,7 @@ const DevelopBarLeftSection = ({
                     aria-label="Clear search"
                     onClick={() => setSearchExtended("")}
                   >
-                    <Iconify icon="solar:close-linear" width={16} />
+                    <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
                 ) : (
                   <KeyCap>/</KeyCap>
@@ -333,14 +333,14 @@ const DevelopBarLeftSection = ({
                   invisible={!activeFilters}
                   sx={{
                     "& .MuiBadge-badge": {
-                      fontSize: 11,
+                      fontSize: 10,
                       height: 16,
                       minWidth: 16,
                       px: 0.5,
                     },
                   }}
                 >
-                  <Iconify icon="solar:filter-linear" width={18} />
+                  <Iconify icon="solar:filter-linear" width={16} />
                 </Badge>
               }
               sx={{

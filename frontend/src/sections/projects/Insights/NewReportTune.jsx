@@ -140,7 +140,7 @@ export function AttributesEditor({ attributes, onChange, disabled, compact }) {
               disabled={disabled}
               sx={{ mt: 0.5 }}
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Stack>
         );
@@ -149,7 +149,7 @@ export function AttributesEditor({ attributes, onChange, disabled, compact }) {
         <Button
           size="small"
           color="inherit"
-          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
           onClick={() => onChange([...attributes, emptyAttribute()])}
           disabled={disabled || attributes.length >= MAX_ATTRIBUTES}
         >
@@ -197,7 +197,7 @@ export default function NewReportTune({
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={18}
+              width={16}
             />
           }
           sx={{ px: 0.5 }}

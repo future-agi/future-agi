@@ -249,7 +249,7 @@ describe.each(ZONES)(
         const { options } = lastChartProps();
         expect(options.xaxis?.labels?.datetimeUTC).toBe(false);
         expect(options.xaxis?.labels?.formatter).toBeUndefined();
-        expect(options.xaxis?.labels?.style?.fontSize).toBe("12px");
+        expect(options.xaxis?.labels?.style?.fontSize).toBe("11px");
         expect(options.tooltip?.x?.format).toBe(TOOLTIP_TIME_FORMAT);
         expect(options.tooltip?.x?.formatter).toBeUndefined();
         expect(localClock(drawnLine()[0].x)).toBe(firstLabel);
@@ -302,7 +302,7 @@ describe.each(ZONES)(
         expect(drawnLine()[0].x).toBe(FIRST_BUCKET);
         expect(drawnLine().at(-1).x).toBe(NEWEST_BUCKET);
         expect(options.xaxis?.labels?.datetimeUTC).toBe(false);
-        expect(options.xaxis?.labels?.style?.fontSize).toBe("12px");
+        expect(options.xaxis?.labels?.style?.fontSize).toBe("11px");
         expect(options.tooltip?.x?.format).toBe(TOOLTIP_TIME_FORMAT);
         expect(localClock(drawnLine()[0].x)).toBe(firstLabel);
       });

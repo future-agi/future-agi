@@ -33,6 +33,7 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
+    LEGACY_BUDGET_CREDITS_MAX,
     CandidateOutcome,
     CheckRunRequest,
     Ending,
@@ -483,7 +484,8 @@ class TestBudgetPreservationAndContinue:
             notified_at=timezone.now(),
         )
 
-        # Empty body or cap over BUDGET_CREDITS_MAX refused with 400
+        # Empty body or cap over LEGACY_BUDGET_CREDITS_MAX refused with 400; a cap
+        # between BUDGET_CREDITS_MAX and that is read as legacy $0.01 credits.
         assert (
             browser_client.post(
                 f"{BASE}/{fix.id}/continue/", {}, format="json"
@@ -492,10 +494,20 @@ class TestBudgetPreservationAndContinue:
         )
         too_high = browser_client.post(
             f"{BASE}/{fix.id}/continue/",
-            {"budget_credits": BUDGET_CREDITS_MAX + 1},
+            {"budget_credits": LEGACY_BUDGET_CREDITS_MAX + 1},
             format="json",
         )
         assert too_high.status_code == 400
+
+        # A legacy $0.01-credit budget of 1000 is $10: not above the lineage's $10.
+        with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
+            legacy_too_low = browser_client.post(
+                f"{BASE}/{fix.id}/continue/",
+                {"budget_credits": 1000},
+                format="json",
+            )
+            assert legacy_too_low.status_code == 400
+            assert legacy_too_low.data["error"] == "fix_budget_too_low"
 
         # Budget <= current lineage budget refused with 400
         with patch(

@@ -54,7 +54,7 @@ function TrySwitcher({ trial, trials, outcome, onChange }) {
         disabled={trial <= 1}
         onClick={() => onChange(trial - 1)}
       >
-        <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+        <Iconify icon="solar:alt-arrow-left-linear" width={14} />
       </IconButton>
       <Typography
         typography="s2"
@@ -75,7 +75,7 @@ function TrySwitcher({ trial, trials, outcome, onChange }) {
         disabled={trial >= trials}
         onClick={() => onChange(trial + 1)}
       >
-        <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+        <Iconify icon="solar:alt-arrow-right-linear" width={14} />
       </IconButton>
     </Stack>
   );
@@ -274,7 +274,7 @@ const TrajectoryTab = ({
               // empty menu).
               disabled={!pickable.length}
               onClick={(e) => setMenu(e.currentTarget)}
-              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
               sx={{ typography: "s2", flexShrink: 0 }}
               data-testid="compare-with"
             >

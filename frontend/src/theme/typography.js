@@ -34,41 +34,81 @@ export const secondaryFont = "Inter, sans-serif";
 // 12px body, 11px smallest text (and the uppercase overline, `subheader`), weights 400/500/600 — fontWeightBold is 600, so
 // anything asking for bold renders semibold. The legacy custom variants below
 // are snapped onto the same scale so existing screens keep their meaning.
-export const typography = {
-  ...dsTypography,
-  // Typed so `tsc --noEmit` accepts the generated string values as MUI's
-  // TextTransform union (the project type-checks its JS).
-  overline: {
-    ...dsTypography.overline,
-    textTransform: /** @type {"uppercase"} */ (
-      dsTypography.overline.textTransform
-    ),
+// Legacy custom variants: [fontSize px, lineHeight] per density. "compact" is
+// the app-wide 90% scale; "classic" is the pre-density size that
+// <ClassicDensity> (projects list, loading states) keeps.
+const LEGACY_SIZES = {
+  compact: {
+    subheader: [10, "14px"],
+    s1: [11, "16px"],
+    s1_2: [11, "16px"],
+    s2: [10, "14px"],
+    s2_1: [11, "16px"],
+    s3: [10, "14px"],
+    m1: [14, "20px"],
+    m2: [14, "20px"],
+    m3: [11, "16px"],
+    l1: [22, "29px"],
+    l2: [22, "29px"],
+    l3: [18, "25px"],
   },
-  button: {
-    ...dsTypography.button,
-    textTransform: /** @type {"none"} */ (dsTypography.button.textTransform),
+  classic: {
+    subheader: [11, "16px"],
+    s1: [12, "18px"],
+    s1_2: [12, "18px"],
+    s2: [11, "16px"],
+    s2_1: [12, "18px"],
+    s3: [11, "16px"],
+    m1: [15, "22px"],
+    m2: [15, "22px"],
+    m3: [12, "18px"],
+    l1: [24, "32px"],
+    l2: [24, "32px"],
+    l3: [20, "28px"],
   },
-  fontFamily: primaryFont,
-  fontSecondaryFamily: secondaryFont,
-  subheader: {
-    fontSize: pxToRem(11),
-    lineHeight: "16px",
-    fontWeight: 500,
-    letterSpacing: "0.04em",
-  },
-  // Interface and reading text are both 12px; nothing uses 13px.
-  s1: { fontSize: pxToRem(12), lineHeight: "18px" },
-  s1_2: { fontSize: pxToRem(12), lineHeight: "18px" },
-  s2: { fontSize: pxToRem(11), lineHeight: "16px" },
-  s2_1: { fontSize: pxToRem(12), lineHeight: "18px" },
-  s3: { fontSize: pxToRem(11), lineHeight: "16px" },
-  // Page titles: compact, like Linear and PostHog.
-  m1: { fontSize: pxToRem(15), lineHeight: "22px" },
-  m2: { fontSize: pxToRem(15), lineHeight: "22px" },
-  // 15px is only for drawer/dialog titles (m2); m3 was used for body and
-  // card text, so it is the 12px section/body size.
-  m3: { fontSize: pxToRem(12), lineHeight: "18px" },
-  l1: { fontSize: pxToRem(24), lineHeight: "32px" },
-  l2: { fontSize: pxToRem(24), lineHeight: "32px" },
-  l3: { fontSize: pxToRem(20), lineHeight: "28px" },
 };
+
+export function makeTypography(type = dsTypography, density = "compact") {
+  const legacy = LEGACY_SIZES[density];
+  const at = (name) => ({
+    fontSize: pxToRem(legacy[name][0]),
+    lineHeight: legacy[name][1],
+  });
+  return {
+    ...type,
+    // Typed so `tsc --noEmit` accepts the generated string values as MUI's
+    // TextTransform union (the project type-checks its JS).
+    overline: {
+      ...type.overline,
+      textTransform: /** @type {"uppercase"} */ (type.overline.textTransform),
+    },
+    button: {
+      ...type.button,
+      textTransform: /** @type {"none"} */ (type.button.textTransform),
+    },
+    fontFamily: primaryFont,
+    fontSecondaryFamily: secondaryFont,
+    subheader: {
+      ...at("subheader"),
+      fontWeight: 500,
+      letterSpacing: "0.04em",
+    },
+    // Interface and reading text are both 12px; nothing uses 13px.
+    s1: at("s1"),
+    s1_2: at("s1_2"),
+    s2: at("s2"),
+    s2_1: at("s2_1"),
+    s3: at("s3"),
+    // Page titles: compact, like Linear and PostHog.
+    m1: at("m1"),
+    m2: at("m2"),
+    // m2 is only for drawer/dialog titles; m3 was used for body and card
+    // text, so it is the section/body size.
+    m3: at("m3"),
+    l1: at("l1"),
+    l2: at("l2"),
+    l3: at("l3"),
+  };
+}
+
+export const typography = makeTypography();

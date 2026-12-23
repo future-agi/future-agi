@@ -110,7 +110,7 @@ export default function ActorRow({
             bgcolor: "background.neutral",
           }}
         >
-          <Iconify icon="solar:users-group-two-rounded-linear" width={16} />
+          <Iconify icon="solar:users-group-two-rounded-linear" width={14} />
         </Box>
         <Box
           flex={1}
@@ -243,7 +243,7 @@ export default function ActorRow({
                   >
                     <Iconify
                       icon="solar:pen-new-square-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: busy ? "text.disabled" : "text.secondary" }}
                     />
                   </IconButton>
@@ -264,7 +264,7 @@ export default function ActorRow({
                   >
                     <Iconify
                       icon="solar:trash-bin-trash-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: busy ? "text.disabled" : "text.secondary" }}
                     />
                   </IconButton>

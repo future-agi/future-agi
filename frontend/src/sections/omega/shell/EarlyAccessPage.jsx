@@ -171,16 +171,16 @@ export default function EarlyAccessPage() {
       </Helmet>
       <Box sx={{ mb: 2.5 }}>
         <Typography
-          fontSize={16}
-          lineHeight="24px"
+          fontSize={14}
+          lineHeight="22px"
           fontWeight={600}
           color="text.primary"
         >
           Early access
         </Typography>
         <Typography
-          fontSize={13}
-          lineHeight="20px"
+          fontSize={12}
+          lineHeight="18px"
           fontWeight={400}
           color="text.secondary"
         >

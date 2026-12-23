@@ -310,13 +310,30 @@ def _json(installation, context, *args):
 
 
 def _all_containers(installation, context):
-    ids = _command(installation, context, 'ps', '-aq', '--no-trunc').split()
-    _need(len(ids) <= 1024 and all(_ID.fullmatch(cid) for cid in ids), 'daemon_inventory_unbounded')
-    result = []
-    for offset in range(0, len(ids), 16):
-        result.extend(_json(installation, context, 'inspect', *ids[offset:offset + 16]))
-    _need(len(result) == len(ids) and {c['Id'] for c in result} == set(ids), 'daemon_inventory_changed')
-    return result
+    """Every container on the daemon. See docker_host.all_containers for the bounded second listing."""
+    from .docker_host import LISTING_ATTEMPTS
+
+    def listing():
+        ids = _command(installation, context, 'ps', '-aq', '--no-trunc').split()
+        _need(len(ids) <= 1024 and all(_ID.fullmatch(cid) for cid in ids), 'daemon_inventory_unbounded')
+        return ids
+
+    ids = listing()
+    for attempt in range(1, LISTING_ATTEMPTS + 1):
+        result = []
+        try:
+            for offset in range(0, len(ids), 16):
+                result.extend(_json(installation, context, 'inspect', *ids[offset:offset + 16]))
+        except BackupError as exc:
+            if exc.code != 'backup_command_failed' or attempt == LISTING_ATTEMPTS:
+                raise
+            current = listing()
+            if set(ids) <= set(current):
+                raise
+            ids = current
+            continue
+        _need(len(result) == len(ids) and {c['Id'] for c in result} == set(ids), 'daemon_inventory_changed')
+        return result
 
 
 def _identity(container):

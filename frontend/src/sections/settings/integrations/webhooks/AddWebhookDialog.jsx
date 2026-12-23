@@ -76,7 +76,7 @@ export function RequestPreview({ form }) {
           sx={{
             m: 0,
             fontFamily: "monospace",
-            fontSize: 11,
+            fontSize: 10,
             whiteSpace: "pre-wrap",
             wordBreak: "break-all",
           }}

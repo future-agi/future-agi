@@ -117,7 +117,7 @@ const BottomAnnotationsTab = ({
           variant="outlined"
           color="primary"
           size="small"
-          startIcon={<Iconify icon="solar:add-linear" width={16} height={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} height={14} />}
           onClick={() => setAddLabelDrawerOpen(true)}
         >
           Add Label

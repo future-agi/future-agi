@@ -87,8 +87,8 @@ const ScenarioActionMenu = ({ scenario, onEdit, onDelete }) => {
             <SvgColor
               src="/assets/icons/ic_pen.svg"
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 ml: 0.5,
               }}
             />
@@ -96,7 +96,7 @@ const ScenarioActionMenu = ({ scenario, onEdit, onDelete }) => {
           <ListItemText
             primary="Edit"
             primaryTypographyProps={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 400,
             }}
           />
@@ -106,15 +106,15 @@ const ScenarioActionMenu = ({ scenario, onEdit, onDelete }) => {
             <SvgColor
               src="/assets/icons/ic_delete.svg"
               sx={{
-                height: 20,
-                width: 20,
+                height: 18,
+                width: 18,
               }}
             />
           </ListItemIcon>
           <ListItemText
             primary="Delete"
             primaryTypographyProps={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 400,
             }}
           />

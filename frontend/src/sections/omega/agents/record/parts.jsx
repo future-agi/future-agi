@@ -22,7 +22,7 @@ export function Section({ title, children }) {
         component="h2"
         sx={{
           ...dsTypography.title_xs,
-          fontSize: 13,
+          fontSize: 12,
           fontWeight: 600,
           color: "text.primary",
         }}
@@ -107,8 +107,8 @@ export function Tile({ testId, label, value }) {
       <Typography
         sx={{
           ...dsTypography.metric_lg,
-          fontSize: 20,
-          lineHeight: "28px",
+          fontSize: 18,
+          lineHeight: "25px",
           fontWeight: 600,
           mt: 0.25,
           color: "text.primary",

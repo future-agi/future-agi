@@ -542,7 +542,7 @@ export function AgentCard({
         <TableBody>
           {tools.map((name) => (
             <TableRow key={name}>
-              <TableCell sx={{ fontFamily: "monospace", fontSize: 12 }}>
+              <TableCell sx={{ fontFamily: "monospace", fontSize: 11 }}>
                 {name}
               </TableCell>
               {agents.map((a) => {

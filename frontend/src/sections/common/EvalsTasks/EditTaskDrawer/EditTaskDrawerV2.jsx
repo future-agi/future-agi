@@ -115,7 +115,7 @@ const ConfiguredEvalCard = ({ evalItem, onRemove, isEditing }) => {
           onClick={onRemove}
           sx={{ p: 0.25, color: "text.secondary" }}
         >
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       )}
     </Box>
@@ -387,7 +387,7 @@ const EditTaskDrawerV2Content = ({
             variant="h6"
             fontWeight={600}
             noWrap
-            sx={{ fontSize: "16px" }}
+            sx={{ fontSize: "14px" }}
           >
             {selectedRow?.name || "Task Details"}
           </Typography>
@@ -404,7 +404,7 @@ const EditTaskDrawerV2Content = ({
                       ? "solar:check-circle-linear"
                       : "solar:pen-2-linear"
                   }
-                  width={16}
+                  width={14}
                 />
               }
               onClick={() => setIsEditing(!isEditing)}
@@ -413,7 +413,7 @@ const EditTaskDrawerV2Content = ({
             </Button>
           )}
           <IconButton onClick={onClose} size="small" sx={{ p: 0.5 }}>
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Box>
       </Box>
@@ -541,7 +541,7 @@ const EditTaskDrawerV2Content = ({
                         disabled={!project}
                         onClick={() => setEvalPickerOpen(true)}
                         startIcon={
-                          <Iconify icon="solar:add-linear" width={16} />
+                          <Iconify icon="solar:add-linear" width={14} />
                         }
                         sx={{
                           alignSelf: "flex-start",
@@ -581,7 +581,7 @@ const EditTaskDrawerV2Content = ({
                         <Typography
                           variant="body2"
                           color="text.disabled"
-                          sx={{ fontSize: "12px" }}
+                          sx={{ fontSize: "11px" }}
                         >
                           No evaluations configured
                         </Typography>

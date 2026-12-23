@@ -70,7 +70,7 @@ function ApproveButton({ disabled, tip, onClick }) {
           color="primary"
           disabled={disabled}
           onClick={onClick}
-          startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:check-circle-linear" width={13} />}
         >
           {REVIEW_COPY.approve}
         </Button>
@@ -214,7 +214,7 @@ export default function DesignReviewStage({
   };
 
   const remove = async (kind, item, { skipAgentWarning = false } = {}) => {
-    if (kind !== "tool") {
+    if (kind !== "tool" && kind !== "table") {
       commitRemove({ kind, item });
       return;
     }
@@ -231,7 +231,9 @@ export default function DesignReviewStage({
             .filter((useCase) => mentionsAny(useCase.text, affectedNames))
             .map((useCase) => ({ id: useCase.id, text: useCase.text }));
       const agentCalled =
-        !skipAgentWarning && AGENT_TOOL_SOURCES.has(item.source);
+        kind === "tool" &&
+        !skipAgentWarning &&
+        AGENT_TOOL_SOURCES.has(item.source);
       const fullImpact = {
         ...impact,
         use_cases: matchedUseCases,
@@ -754,7 +756,7 @@ export default function DesignReviewStage({
           >
             <Iconify
               icon="solar:danger-triangle-linear"
-              width={16}
+              width={14}
               sx={{ color: "status.warning.fg", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "m3", fontWeight: 500 }}>

@@ -167,7 +167,7 @@ const ColumnMenuItem = ({
             mt: "0px",
             ml: "24px",
             "& .MuiSvgIcon-root": {
-              fontSize: "20px",
+              fontSize: "18px",
             },
           }}
           inputProps={{ "aria-label": "Checkbox Demo" }}
@@ -192,7 +192,7 @@ const ColumnMenuItem = ({
         </IconButton>
 
         <Typography
-          fontSize={12}
+          fontSize={11}
           fontWeight={400}
           color="text.primary"
           marginLeft="4px"

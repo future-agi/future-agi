@@ -83,7 +83,7 @@ export default function BottomDock({
                     ? "solar:check-circle-bold"
                     : "solar:check-circle-linear"
                 }
-                width={16}
+                width={14}
               />
             }
             sx={{
@@ -107,7 +107,7 @@ export default function BottomDock({
             onClick={() => onNotes(!notesOpen)}
             aria-haspopup="dialog"
             aria-expanded={notesOpen}
-            startIcon={<Iconify icon="solar:chat-line-linear" width={16} />}
+            startIcon={<Iconify icon="solar:chat-line-linear" width={14} />}
             sx={{ flexShrink: 0, whiteSpace: "nowrap", px: 1 }}
           >
             {`Notes${notesCount ? ` (${notesCount})` : ""}`}

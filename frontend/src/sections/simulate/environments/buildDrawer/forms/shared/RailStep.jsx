@@ -36,7 +36,7 @@ export default function RailStep({ n, title, body, last = false, children }) {
         )}
       </Stack>
       <Box sx={{ flex: 1, minWidth: 0, pb: last ? 0 : 2 }}>
-        <Typography sx={{ ...T13, fontWeight: 600, lineHeight: "22px" }}>
+        <Typography sx={{ ...T13, fontWeight: 600, lineHeight: "20px" }}>
           {title}
         </Typography>
         <Typography

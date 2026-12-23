@@ -213,8 +213,8 @@ const Conversation = ({
             <SvgColor
               src="/icons/runTest/ic_user.svg"
               sx={{
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
                 bgcolor: "text.secondary",
               }}
             />
@@ -277,8 +277,8 @@ const Conversation = ({
             <SvgColor
               src="/assets/icons/ic_bot.svg"
               sx={{
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
                 bgcolor: "action.hover",
               }}
             />
@@ -345,8 +345,8 @@ const Conversation = ({
               <SvgColor
                 src="/assets/icons/custom/lucide--chevron-down.svg"
                 sx={{
-                  height: 20,
-                  width: 20,
+                  height: 18,
+                  width: 18,
                   rotate: showButton === "human" ? "180deg" : "0deg",
                   bgcolor: "primary.main",
                 }}

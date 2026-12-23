@@ -550,6 +550,9 @@ class Fixture:
         keys["INTEGRATION_ENCRYPTION_KEY"] = base64.urlsafe_b64encode(
             secrets.token_bytes(32)
         ).decode()
+        keys["GATEWAY_POOL_MASTER_KEY"] = base64.urlsafe_b64encode(
+            secrets.token_bytes(32)
+        ).decode()
         self.apply(
             {
                 "apiVersion": "v1",

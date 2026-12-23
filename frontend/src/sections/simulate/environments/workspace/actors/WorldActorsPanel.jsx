@@ -85,7 +85,7 @@ export default function WorldActorsPanel({
           color={variant === "contained" ? "primary" : undefined}
           disabled={edit.isPending || held}
           onClick={addNew}
-          startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
           sx={variant === "outlined" ? OUTLINED : { flexShrink: 0 }}
         >
           {C.add}

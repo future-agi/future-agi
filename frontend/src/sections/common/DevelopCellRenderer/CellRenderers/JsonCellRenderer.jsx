@@ -176,7 +176,7 @@ const JsonCellRenderer = ({
                   dataType="json"
                   bare
                   fallback={
-                    <Box component="span" sx={{ display: "block", fontSize: 12, lineHeight: "18px" }}>
+                    <Box component="span" sx={{ display: "block", fontSize: 11, lineHeight: "16px" }}>
                       {typeof value === "string"
                         ? value
                         : JSON.stringify(value)}

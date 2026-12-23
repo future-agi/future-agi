@@ -74,7 +74,7 @@ const ButtonsEditor = ({ draft, columns, onDraft, kinds, statuses }) => {
               aria-label={`Remove the button ${c.label}`}
               onClick={() => onDraft(putControl(draft, c.id, null))}
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Stack>
         ))}
@@ -203,7 +203,7 @@ const ButtonsEditor = ({ draft, columns, onDraft, kinds, statuses }) => {
       ) : (
         <Button
           size="small"
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => setAdding(blank())}
           disabled={!offered.length}
           data-testid="button-add"

@@ -30,7 +30,7 @@ const RunLinks = ({ run, rowId, datasetId }) => {
               )
             }
           >
-            <Iconify icon="solar:routing-2-linear" width={16} />
+            <Iconify icon="solar:routing-2-linear" width={14} />
           </IconButton>
         </CustomTooltip>
       )}
@@ -50,7 +50,7 @@ const RunLinks = ({ run, rowId, datasetId }) => {
           aria-label={`Open ${run.label}`}
           onClick={() => navigate(href)}
         >
-          <Iconify icon="solar:square-top-down-linear" width={16} />
+          <Iconify icon="solar:square-top-down-linear" width={14} />
         </IconButton>
       </CustomTooltip>
     </>

@@ -3,6 +3,7 @@ import { Box, Skeleton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SectionCard from "../../components/SectionCard";
 import { ACTORS_COPY } from "./actors.constants";
+import { withClassicDensity } from "src/theme/classic-density";
 
 const C = ACTORS_COPY.worldActors;
 const L = ACTORS_COPY.limits;
@@ -155,7 +156,7 @@ function LimitsSkeleton() {
   );
 }
 
-export default function ActorsSkeleton({ locked = false }) {
+function ActorsSkeleton({ locked = false }) {
   return (
     <Box aria-busy="true" sx={{ p: 2 }}>
       <Box role="status" sx={VISUALLY_HIDDEN}>
@@ -183,3 +184,6 @@ export default function ActorsSkeleton({ locked = false }) {
 ActorsSkeleton.propTypes = {
   locked: PropTypes.bool,
 };
+
+// Loading states keep their pre-density look (8px spacing).
+export default withClassicDensity(ActorsSkeleton);

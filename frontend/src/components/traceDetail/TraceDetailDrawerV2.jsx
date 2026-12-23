@@ -41,6 +41,7 @@ import { TraceCustomDisplayCard } from "src/sections/projects/LLMTracing/TraceCu
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
 import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
+import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
 import {
   useGetSavedViews,
   useCreateSavedView,
@@ -230,19 +231,38 @@ export function useTraceSkillsDetail({ traceId, projectId, enabled }) {
     queryKey: ["observe", "trace-skills-detail", projectId, traceId],
     queryFn: async ({ signal }) => {
       const url = traceSkillsEndpoint();
-      const detail = { skills: [], failed: [], contexts: [], linked_not_loaded: [], linked_version_differences: [] };
+      const detail = {
+        skills: [],
+        failed: [],
+        contexts: [],
+        linked_not_loaded: [],
+        linked_version_differences: [],
+      };
       let cursor;
       const seenCursors = new Set();
       do {
-        const response = await axios.post(url, {
-          projection: "detail", project_id: projectId, trace_id: traceId,
-          ...(cursor ? { cursor } : {}),
-        }, { signal });
+        const response = await axios.post(
+          url,
+          {
+            projection: "detail",
+            project_id: projectId,
+            trace_id: traceId,
+            ...(cursor ? { cursor } : {}),
+          },
+          { signal },
+        );
         const page = response.data.result;
-        for (const key of ["skills", "failed", "contexts", "linked_not_loaded"]) {
+        for (const key of [
+          "skills",
+          "failed",
+          "contexts",
+          "linked_not_loaded",
+        ]) {
           detail[key].push(...page[key]);
         }
-        detail.linked_version_differences.push(...(page.linked_version_differences ?? []));
+        detail.linked_version_differences.push(
+          ...(page.linked_version_differences ?? []),
+        );
         detail.coverage = page.coverage;
         cursor = page.next_cursor;
         if (cursor && (seenCursors.has(cursor) || seenCursors.size >= 100)) {
@@ -291,7 +311,7 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
           deleteIcon={
             <Iconify
               icon="solar:refresh-linear"
-              width={14}
+              width={13}
               aria-label={OBSERVE_SKILL_COPY.retry}
             />
           }
@@ -304,7 +324,14 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
   if (!chipText) return null;
   const failedCount = detail.failed.length;
   return (
-    <Box sx={{ px: 2, py: 0.75, borderBottom: "1px solid", borderColor: "divider" }}>
+    <Box
+      sx={{
+        px: 2,
+        py: 0.75,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+      }}
+    >
       <Chip
         size="small"
         clickable
@@ -321,7 +348,7 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={12}
+            width={11}
           />
         }
         sx={{ maxWidth: "100%" }}
@@ -366,13 +393,14 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                   {row.name || OBSERVE_SKILL_COPY.unknownSkill}
                 </Typography>
                 <Chip size="small" label={versionName(row.version)} />
-                {asked && <Chip size="small" variant="outlined" label={asked} />}
+                {asked && (
+                  <Chip size="small" variant="outlined" label={asked} />
+                )}
                 {row.evidence && (
                   <Chip
                     size="small"
                     variant="outlined"
                     label={ownName(EVIDENCE, row.evidence, row.evidence)}
-
                   />
                 )}
                 {row.agent &&
@@ -405,35 +433,37 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                     {OBSERVE_SKILL_COPY.loadsCount(row.loads)}
                   </Typography>
                 )}
-                {row.digestStatus && <Tooltip
-                  title={
-                    row.digestStatus === "mismatch"
-                      ? CONTENTS_MISMATCH
-                      : OBSERVE_SKILL_COPY.digestVerified
-                  }
-                >
-                  <Box component="span" sx={{ display: "inline-flex" }}>
-                    <Iconify
-                      icon={
-                        row.digestStatus === "mismatch"
-                          ? "solar:danger-triangle-linear"
-                          : "solar:check-circle-linear"
-                      }
-                      width={14}
-                      sx={{
-                        color:
+                {row.digestStatus && (
+                  <Tooltip
+                    title={
+                      row.digestStatus === "mismatch"
+                        ? CONTENTS_MISMATCH
+                        : OBSERVE_SKILL_COPY.digestVerified
+                    }
+                  >
+                    <Box component="span" sx={{ display: "inline-flex" }}>
+                      <Iconify
+                        icon={
                           row.digestStatus === "mismatch"
-                            ? "warning.main"
-                            : "text.secondary",
-                      }}
-                      aria-label={
-                        row.digestStatus === "mismatch"
-                          ? CONTENTS_MISMATCH
-                          : OBSERVE_SKILL_COPY.digestVerified
-                      }
-                    />
-                  </Box>
-                </Tooltip>}
+                            ? "solar:danger-triangle-linear"
+                            : "solar:check-circle-linear"
+                        }
+                        width={14}
+                        sx={{
+                          color:
+                            row.digestStatus === "mismatch"
+                              ? "warning.main"
+                              : "text.secondary",
+                        }}
+                        aria-label={
+                          row.digestStatus === "mismatch"
+                            ? CONTENTS_MISMATCH
+                            : OBSERVE_SKILL_COPY.digestVerified
+                        }
+                      />
+                    </Box>
+                  </Tooltip>
+                )}
                 {howHref && (
                   <Typography
                     variant="caption"
@@ -472,8 +502,13 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
           ))}
         </Stack>
         {detail.versionDifferences.map((row) => (
-          <Typography key={JSON.stringify(row)} variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, px: 1 }}>
-            {`${row.name}: loaded ${row.loaded.map(versionName).join(', ')}; ${row.context} ${versionName(row.contextVersion)} links to ${versionName(row.linked)}.`}
+          <Typography
+            key={JSON.stringify(row)}
+            variant="caption"
+            color="text.secondary"
+            sx={{ display: "block", mt: 0.5, px: 1 }}
+          >
+            {`${row.name}: loaded ${row.loaded.map(versionName).join(", ")}; ${row.context} ${versionName(row.contextVersion)} links to ${versionName(row.linked)}.`}
           </Typography>
         ))}
         {detail.linkedNotLoaded.length > 0 && detail.context && (
@@ -505,7 +540,8 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
               to={`/dashboard/skills/contexts/${detail.context.id}`}
               sx={{ color: "primary.main" }}
             >
-              {detail.context.name || OBSERVE_SKILL_COPY.shortId(detail.context.id)}
+              {detail.context.name ||
+                OBSERVE_SKILL_COPY.shortId(detail.context.id)}
               {detail.context.version != null
                 ? ` ${versionName(detail.context.version)}`
                 : ""}
@@ -515,7 +551,6 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                 size="small"
                 variant="outlined"
                 label={`${OBSERVE_SKILL_COPY.connectedApp}: ${detail.context.bindingName || OBSERVE_SKILL_COPY.shortId(detail.context.bindingId)}`}
-
               />
             )}
           </Stack>
@@ -812,73 +847,12 @@ const TraceDetailDrawerV2 = ({
     setShowAgentGraph(DEFAULT_VIEW_CONFIG.showAgentGraph);
   }, []);
 
-  // "Set default for everyone" — make current view project-visible
-  const handleSetDefaultView = useCallback(() => {
+  // "Save as new view…" opens the personal save popover. Sharing stays a
+  // separate, explicit confirmation — nothing here publishes a view.
+  const handleSaveAsNewView = useCallback(() => {
     if (readOnly) return;
-    const onDone = {
-      onSuccess: () =>
-        enqueueSnackbar("View set as default for everyone", {
-          variant: "success",
-        }),
-      onError: (err) =>
-        enqueueSnackbar(
-          getRequestErrorMessage(err, "Failed to set view as default"),
-          { variant: "error" },
-        ),
-    };
-
-    if (activeDrawerTab !== "trace") {
-      // Flip visibility only. This branch handles non-"trace" (imagine) tabs,
-      // whose config is a different shape — resending the trace-shaped config
-      // below would corrupt it (the same reason auto-save skips imagine tabs).
-      updateSavedView({ id: activeDrawerTab, visibility: "project" }, onDone);
-      return;
-    }
-
-    const config = {
-      display: { viewMode, spanTypeFilter, visibleMetrics, showAgentGraph },
-      filters: spanFilters,
-    };
-
-    // Adopt the user's own default for this drawer's tab_type ("traces").
-    // Scoped to the current user so we never overwrite a teammate's shared
-    // default (a blind create would 400 on the name).
-    const existingDefault = findOwnDefaultView(customViews, {
-      tabType: "traces",
-      userId: user?.id,
-    });
-    if (existingDefault) {
-      updateSavedView(
-        { id: existingDefault.id, visibility: "project", config },
-        onDone,
-      );
-      return;
-    }
-
-    createSavedView(
-      {
-        project_id: projectId,
-        name: DEFAULT_VIEW_NAME,
-        tab_type: "traces",
-        visibility: "project",
-        config,
-      },
-      onDone,
-    );
-  }, [
-    activeDrawerTab,
-    viewMode,
-    spanTypeFilter,
-    visibleMetrics,
-    showAgentGraph,
-    spanFilters,
-    projectId,
-    customViews,
-    user,
-    updateSavedView,
-    createSavedView,
-    readOnly,
-  ]);
+    useTabStore.getState().requestSaveAsNew();
+  }, [readOnly]);
 
   // Create new view from current config (called from "+" button or filter save)
   // Save View popover state
@@ -1384,7 +1358,6 @@ const TraceDetailDrawerV2 = ({
     activeDrawerTab === "__new_imagine__" ||
     drawerTabs.find((t) => t.id === activeDrawerTab)?.tabType === "imagine";
 
-
   return (
     // A persistent drawer renders in place, not in a portal. Opened from
     // inside another drawer (a session's View Trace), it would sit inside that
@@ -1398,9 +1371,10 @@ const TraceDetailDrawerV2 = ({
         variant="persistent"
         PaperProps={{
           sx: {
-            width: isFullscreen || isPhone
-              ? `calc(100vw - ${falconOffsetPx}px)`
-              : `${drawerWidth}vw`,
+            width:
+              isFullscreen || isPhone
+                ? `calc(100vw - ${falconOffsetPx}px)`
+                : `${drawerWidth}vw`,
             maxWidth: "100vw",
             height: "100vh",
             position: "fixed",
@@ -1559,7 +1533,7 @@ const TraceDetailDrawerV2 = ({
             showAgentGraph={showAgentGraph}
             onToggleAgentGraph={() => setShowAgentGraph((prev) => !prev)}
             onResetView={handleResetView}
-            onSetDefaultView={handleSetDefaultView}
+            onSaveAsNewView={handleSaveAsNewView}
             hideSetDefault={readOnly}
           />
         )}
@@ -1616,14 +1590,14 @@ const TraceDetailDrawerV2 = ({
                     border: "1px solid",
                     borderColor: "divider",
                     borderRadius: "4px",
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.primary",
                     whiteSpace: "nowrap",
                   }}
                 >
                   <Iconify
                     icon="solar:filter-linear"
-                    width={12}
+                    width={11}
                     color="text.disabled"
                   />
                   <span style={{ fontWeight: 500 }}>{f.field}</span>
@@ -1635,7 +1609,7 @@ const TraceDetailDrawerV2 = ({
                   </span>
                   <Iconify
                     icon="solar:close-linear"
-                    width={12}
+                    width={11}
                     sx={{
                       cursor: "pointer",
                       color: "text.disabled",
@@ -1671,7 +1645,7 @@ const TraceDetailDrawerV2 = ({
                   },
                 }}
               >
-                <Iconify icon="solar:add-linear" width={14} />
+                <Iconify icon="solar:add-linear" width={13} />
               </Box>
             </Box>
 
@@ -1688,7 +1662,7 @@ const TraceDetailDrawerV2 = ({
               <Typography
                 onClick={() => setSpanFilters([])}
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   cursor: "pointer",
                   fontWeight: 500,
@@ -1702,7 +1676,7 @@ const TraceDetailDrawerV2 = ({
                   enqueueSnackbar("View saved", { variant: "success" })
                 }
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   cursor: "pointer",
                   fontWeight: 500,
@@ -1747,32 +1721,32 @@ const TraceDetailDrawerV2 = ({
                   statusCode !== 403 &&
                   statusCode !== 404;
                 return (
-              <Alert
-                severity="error"
-                action={
-                  isRetryableError && (
-                    <Button
-                      color="inherit"
-                      size="small"
-                      onClick={handleRefresh}
-                      disabled={isFetching}
-                    >
-                      {isFetching ? "Retrying…" : "Retry"}
-                    </Button>
-                  )
-                }
-              >
-                <AlertTitle>Unable to load trace</AlertTitle>
-                {statusCode === 401
-                  ? "Sign in again to view this trace."
-                  : statusCode === 403
-                    ? "You do not have permission to view this trace. Ask your workspace administrator for access."
-                    : statusCode === 404
-                      ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
-                      : statusCode === 503
-                        ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
-                        : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
-              </Alert>
+                  <Alert
+                    severity="error"
+                    action={
+                      isRetryableError && (
+                        <Button
+                          color="inherit"
+                          size="small"
+                          onClick={handleRefresh}
+                          disabled={isFetching}
+                        >
+                          {isFetching ? "Retrying…" : "Retry"}
+                        </Button>
+                      )
+                    }
+                  >
+                    <AlertTitle>Unable to load trace</AlertTitle>
+                    {statusCode === 401
+                      ? "Sign in again to view this trace."
+                      : statusCode === 403
+                        ? "You do not have permission to view this trace. Ask your workspace administrator for access."
+                        : statusCode === 404
+                          ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
+                          : statusCode === 503
+                            ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
+                            : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
+                  </Alert>
                 );
               })()}
             </Box>
@@ -2004,20 +1978,22 @@ const TraceDetailDrawerV2 = ({
                   flexDirection: "column",
                 }}
               >
-                {displayTemplate && displayTemplate.enabled !== false && data && (
-                  <TraceCustomDisplayCard
-                    traceData={{
-                      trace: data?.trace,
-                      summary,
-                      span:
-                        selectedSpanData?.observation_span ||
-                        spans?.[0]?.observation_span ||
-                        null,
-                      observation_spans: data?.observation_spans,
-                    }}
-                    displayTemplate={displayTemplate}
-                  />
-                )}
+                {displayTemplate &&
+                  displayTemplate.enabled !== false &&
+                  data && (
+                    <TraceCustomDisplayCard
+                      traceData={{
+                        trace: data?.trace,
+                        summary,
+                        span:
+                          selectedSpanData?.observation_span ||
+                          spans?.[0]?.observation_span ||
+                          null,
+                        observation_spans: data?.observation_spans,
+                      }}
+                      displayTemplate={displayTemplate}
+                    />
+                  )}
                 {selectedSpanData ? (
                   <SpanDetailPane
                     conversationTree={data?.observation_spans}
@@ -2053,10 +2029,10 @@ const TraceDetailDrawerV2 = ({
                   >
                     <Iconify
                       icon="solar:cursor-linear"
-                      width={40}
+                      width={36}
                       sx={{ mb: 1, opacity: 0.5 }}
                     />
-                    <Typography variant="body2" fontSize={12}>
+                    <Typography variant="body2" fontSize={11}>
                       Select a span to view details
                     </Typography>
                     {summary && (
@@ -2108,7 +2084,7 @@ const TraceDetailDrawerV2 = ({
               sx: {
                 minWidth: 240,
                 borderRadius: "8px",
-                "& .MuiMenuItem-root": { fontSize: 12, gap: 1, py: 0.75 },
+                "& .MuiMenuItem-root": { fontSize: 11, gap: 1, py: 0.75 },
               },
             },
           }}
@@ -2147,7 +2123,7 @@ const TraceDetailDrawerV2 = ({
                 }
                 sx={workbenchMarkerSx}
               >
-                <Iconify icon={item.icon} width={16} />
+                <Iconify icon={item.icon} width={14} />
                 {item.id === "workbench" && isCreatingDraft
                   ? "Creating prompt..."
                   : item.id === "playground" && isCreatingGraph

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -34,8 +35,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.models.user import User
+from accounts.permissions import RefusesMcpKey
 from model_hub.models.annotation_queues import (
     FULL_ACCESS_QUEUE_ROLES,
+    PROJECT_SCOPED_QUEUE_FKS,
     SOURCE_TYPE_FK_MAP,
     VALID_STATUS_TRANSITIONS,
     AnnotationExportJob,
@@ -53,6 +56,7 @@ from model_hub.models.annotation_queues import (
     annotation_queue_effective_roles,
     annotation_queue_role_q,
     annotation_queue_scope_users,
+    is_current_queue_scope_member,
     user_has_annotation_queue_admin_access,
 )
 from model_hub.models.choices import (
@@ -1620,14 +1624,25 @@ def _proven_org_span_notes(
             user_id=OuterRef("created_by_user_id"),
         ).exclude(organization_id=org_id)
     )
+    legacy_author_q = (
+        (
+            Q(in_org_membership)
+            | (Q(created_by_user__organization_id=org_id) & ~Q(any_membership))
+        )
+        & (
+            Q(created_by_user__organization_id__isnull=True)
+            | Q(created_by_user__organization_id=org_id)
+        )
+        & ~Q(other_org_membership)
+    )
     qs = SpanNotes.objects.filter(
-        Q(in_org_membership)
-        | (Q(created_by_user__organization_id=org_id) & ~Q(any_membership)),
-        Q(created_by_user__organization_id__isnull=True)
-        | Q(created_by_user__organization_id=org_id),
-        ~Q(other_org_membership),
+        Q(organization_id=org_id) | (Q(organization_id__isnull=True) & legacy_author_q),
         span_id=span_id,
     )
+    if pinned_project_ids is not None:
+        qs = qs.filter(
+            Q(project_id__isnull=True) | Q(project_id__in=pinned_project_ids)
+        )
 
     if workspace is not None:
         from accounts.models.workspace import WorkspaceMembership
@@ -3173,6 +3188,32 @@ def _can_configure_queue(queue, request):
     return _is_queue_manager(queue, user)
 
 
+def _can_pick_default_queue_labels(queue, request):
+    """Workspace writers on a default queue may add or remove its labels.
+
+    The inline "Add label" drawer edits the default queue of a project,
+    dataset or agent. Joining an existing default queue only grants the
+    annotator role, so without this a writer who did not create the queue
+    could not pick its labels. This grants nothing else: archive, restore,
+    delete, settings, rules and the required flag stay with queue managers.
+    """
+    if not getattr(queue, "is_default", False):
+        return False
+    user = request.user
+    workspace = getattr(request, "workspace", None)
+    if workspace is None or not user.can_write_to_workspace(workspace):
+        return False
+    if (
+        queue.workspace_id
+        and queue.workspace_id != workspace.pk
+        and not user.can_write_to_workspace(queue.workspace)
+    ):
+        return False
+    if not is_current_queue_scope_member(queue, user):
+        return False
+    return bool(annotation_queue_effective_roles(queue, user))
+
+
 def _has_queue_role(queue_id, user, *roles):
     normalized_roles = set(roles)
     if not normalized_roles:
@@ -4507,6 +4548,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         detail=True,
         methods=["get"],
         url_path=r"export-jobs/(?P<job_id>[^/.]+)/download",
+        permission_classes=[IsAuthenticated, RefusesMcpKey],
     )
     @primary_required
     def export_download(self, request, pk=None, job_id=None):
@@ -5317,11 +5359,15 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         Queue items are created lazily when someone actually annotates.
         """
         queue = self.get_object()
-        if not _can_configure_queue(queue, request):
-            return self._gm.forbidden_response("Only queue managers can change labels.")
         data = request.validated_data
         label_id = data.get("label_id")
         required = _is_truthy(data.get("required", False))
+        can_configure = _can_configure_queue(queue, request)
+        # Writers may pick default-queue labels; only managers set "required".
+        if not can_configure and (
+            required or not _can_pick_default_queue_labels(queue, request)
+        ):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
 
         # Only marking a label *required* is the gated feature; a plain add
         # (required omitted/false) must never trip the entitlement gate.
@@ -5349,7 +5395,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             deleted=False,
             defaults={"order": max_order + 1, "required": required},
         )
-        if not label_created and ql.required != required:
+        if can_configure and not label_created and ql.required != required:
             ql.required = required
             ql.save(update_fields=["required", "updated_at"])
 
@@ -5389,13 +5435,18 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def remove_label(self, request, pk=None):
         """Remove a label from an annotation queue."""
         queue = self.get_object()
-        if not _can_configure_queue(queue, request):
-            return self._gm.forbidden_response("Only queue managers can change labels.")
         label_id = request.validated_data.get("label_id")
-
-        deleted_count = AnnotationQueueLabel.objects.filter(
+        bindings = AnnotationQueueLabel.objects.filter(
             queue=queue, label_id=label_id, deleted=False
-        ).update(deleted=True, deleted_at=timezone.now())
+        )
+        # Writers may unpick default-queue labels, but not a required one.
+        if not _can_configure_queue(queue, request) and (
+            not _can_pick_default_queue_labels(queue, request)
+            or bindings.filter(required=True).exists()
+        ):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
+
+        deleted_count = bindings.update(deleted=True, deleted_at=timezone.now())
 
         if deleted_count == 0:
             return self._gm.not_found("Label not found in this queue.")
@@ -5766,12 +5817,20 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
 
         # Group by queue and include labels + source info
         results = []
-        seen_queues = set()
+        preferred: dict[Any, QueueItem] = {}
         for item in items:
+            previous = preferred.get(item.queue_id)
+            # Keep queue order and its first eligible item, except when an
+            # exact project stamp supersedes a legacy fallback in a pinned drawer.
+            if previous is None or (
+                pinned_by_type.get(item.source_type)
+                and item.project_id
+                and not previous.project_id
+            ):
+                preferred[item.queue_id] = item
+        seen_queues = set(preferred)
+        for item in preferred.values():
             queue = item.queue
-            if queue.id in seen_queues:
-                continue
-            seen_queues.add(queue.id)
 
             source_fk_id = getattr(
                 item, f"{SOURCE_TYPE_FK_MAP[item.source_type]}_id", None
@@ -6624,6 +6683,15 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             request, queue, items, project_id=data.get("project_id")
         )
 
+    @staticmethod
+    def _lock_queue_for_add(queue_id, request):
+        # All add-items writers lock before reading duplicates or allocating order,
+        # and keep the lock through assignment, status updates and commit. The
+        # workspace-aware manager can add nullable joins: lock only the queue.
+        return AnnotationQueue.objects.select_for_update(of=("self",)).get(
+            pk=queue_id, organization=request.organization, deleted=False
+        )
+
     def _add_items_filter_mode_request(
         self,
         request,
@@ -6636,20 +6704,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
         try:
             with transaction.atomic(), _bounded_add_items_postgres(deadline):
-                # Every page commits independently, and clients may retry a page
-                # after an unknown transport outcome. Serialize all mutations for
-                # one queue before duplicate detection and order allocation so two
-                # managers cannot both observe the same empty suffix and race the
-                # conditional source-identity constraints during bulk_create.
-                # The workspace-aware manager may add nullable workspace joins.
-                # Lock only the queue row: PostgreSQL rejects an unscoped
-                # ``FOR UPDATE`` when the query includes the nullable side of an
-                # outer join.
-                queue = AnnotationQueue.objects.select_for_update(of=("self",)).get(
-                    pk=queue_id,
-                    organization=request.organization,
-                    deleted=False,
-                )
+                queue = self._lock_queue_for_add(queue_id, request)
                 denied = self._require_queue_manager(queue, request)
                 if denied is not None:
                     return denied
@@ -6715,162 +6770,201 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 code="source_resolve_unavailable",
             )
 
-        duplicates = 0
-        errors = []
-        # (source_type, fk_field, source_pk, source_obj), deduped within the payload so
-        # a repeated id can't create two rows (the old per-item .exists() only caught
-        # ids already committed to the DB).
-        candidates = []
-        seen_in_payload = set()
-        pks_by_fk = defaultdict(list)
-        for item_data in items_data:
-            source_type = item_data["source_type"]
-            source_id = str(item_data["source_id"])
-            fk_field = get_fk_field_name(source_type)
+        # Source resolution (potentially many CH reads for unpinned legacy
+        # callers) does not need to hold the queue lock. Recheck the queue and
+        # permissions after acquiring it; do not reuse stale status/assignment.
+        with transaction.atomic():
+            try:
+                queue = self._lock_queue_for_add(queue.pk, request)
+            except AnnotationQueue.DoesNotExist:
+                return self._gm.not_found("Queue not found.")
+            denied = self._require_queue_manager(queue, request)
+            if denied is not None:
+                return denied
 
-            if not fk_field:
-                errors.append(
-                    {
-                        "source_type": source_type,
-                        "source_id": source_id,
-                        "code": "invalid_source_type",
-                        "error": f"Invalid source_type: {source_type}",
-                    }
-                )
-                continue
+            duplicates = 0
+            errors = []
+            # (source_type, fk_field, key, source_obj, orig_source_id, item_metadata),
+            # deduped within the payload so a repeated (project, id) can't create two
+            # rows. Collector IDs are unique only within a project.
+            candidates = []
+            keys_by_fk: defaultdict[str, set[tuple[str | None, str]]] = defaultdict(set)
+            for item_data in items_data:
+                source_type = item_data["source_type"]
+                source_id = str(item_data["source_id"])
+                fk_field = get_fk_field_name(source_type)
 
-            source_obj = resolved.get((source_type, source_id))
-            if not source_obj:
-                errors.append(
-                    {
-                        "source_type": source_type,
-                        "source_id": source_id,
-                        "code": "not_found",
-                        "error": f"Not found: {source_type}={source_id}",
-                    }
-                )
-                continue
-
-            is_available, unavailable_reason = is_source_available_for_annotation(
-                source_type, source_obj
-            )
-            if not is_available:
-                errors.append(
-                    {
-                        "source_type": source_type,
-                        "source_id": source_id,
-                        "code": "unavailable",
-                        "error": unavailable_reason
-                        or "Source is unavailable for annotation.",
-                    }
-                )
-                continue
-
-            # Soft id, not the FK object (CH source isn't a Django instance;
-            # QueueItem FKs are db_constraint=False). Mirrors the serializer.
-            source_pk = str(
-                getattr(source_obj, "pk", None) or getattr(source_obj, "id", None)
-            )
-
-            if (fk_field, source_pk) in seen_in_payload:
-                duplicates += 1
-                continue
-            seen_in_payload.add((fk_field, source_pk))
-            raw_meta = item_data.get("metadata")
-            item_metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
-            candidates.append(
-                (
-                    source_type,
-                    fk_field,
-                    source_pk,
-                    source_obj,
-                    source_id,
-                    item_metadata,
-                )
-            )
-            pks_by_fk[fk_field].append(source_pk)
-
-        # One dup-check IN per FK field (vs a .exists() per item).
-        existing_by_fk = {
-            fk_field: {
-                str(existing)
-                for existing in QueueItem.objects.filter(
-                    queue=queue, deleted=False, **{f"{fk_field}_id__in": pks}
-                ).values_list(f"{fk_field}_id", flat=True)
-            }
-            for fk_field, pks in pks_by_fk.items()
-        }
-
-        max_order = (
-            QueueItem.objects.filter(queue=queue, deleted=False)
-            .order_by("-order")
-            .values_list("order", flat=True)
-            .first()
-            or 0
-        )
-        items_to_create = []
-        for (
-            source_type,
-            fk_field,
-            source_pk,
-            source_obj,
-            orig_source_id,
-            item_metadata,
-        ) in candidates:
-            if source_pk in existing_by_fk.get(fk_field, ()):
-                duplicates += 1
-                continue
-            max_order += 1
-            preview = preview_payload_for_source(source_type, source_obj)
-            qi_metadata = dict(item_metadata) if item_metadata else {}
-            if source_type == QueueItemSourceType.DATASET_ROW.value:
-                exp_payload = _enrich_experiment_result_metadata(
-                    organization=organization,
-                    workspace=workspace or queue.workspace,
-                    row_obj=source_obj,
-                    orig_source_id=orig_source_id,
-                    item_meta=qi_metadata,
-                )
-                if exp_payload:
-                    qi_metadata = {"kind": "experiment_result", **exp_payload}
-                    base_preview = (
-                        preview
-                        if isinstance(preview, dict)
-                        else {
-                            "type": QueueItemSourceType.DATASET_ROW.value,
-                            "dataset_id": str(source_obj.dataset_id),
-                            "dataset_name": getattr(
-                                getattr(source_obj, "dataset", None), "name", ""
-                            ),
-                            "row_order": getattr(source_obj, "order", None),
+                if not fk_field:
+                    errors.append(
+                        {
+                            "source_type": source_type,
+                            "source_id": source_id,
+                            "code": "invalid_source_type",
+                            "error": f"Invalid source_type: {source_type}",
                         }
                     )
-                    preview = {
-                        **base_preview,
-                        "experiment_result": qi_metadata,
-                        "input": exp_payload.get("input"),
-                        "output": exp_payload.get("output"),
-                        "scores": exp_payload.get("scores", {}),
-                    }
-                elif qi_metadata:
-                    qi_metadata = _strip_unverified_experiment_metadata(qi_metadata)
-            items_to_create.append(
-                QueueItem(
-                    queue=queue,
-                    source_type=source_type,
-                    organization=organization,
-                    workspace=workspace or queue.workspace,
-                    project_id=getattr(source_obj, "project_id", None),
-                    metadata=qi_metadata,
-                    # Captured from the source we already resolved above, so the
-                    # items grid never re-reads CH to render this row (TH-7211).
-                    source_preview=preview,
-                    order=max_order,
-                    **{f"{fk_field}_id": source_pk},
-                )
-            )
+                    continue
 
-        added, new_status = _finalize_bulk_add(queue, items_to_create)
+                source_obj = resolved.get((source_type, source_id))
+                if not source_obj:
+                    errors.append(
+                        {
+                            "source_type": source_type,
+                            "source_id": source_id,
+                            "code": "not_found",
+                            "error": f"Not found: {source_type}={source_id}",
+                        }
+                    )
+                    continue
+
+                is_available, unavailable_reason = is_source_available_for_annotation(
+                    source_type, source_obj
+                )
+                if not is_available:
+                    errors.append(
+                        {
+                            "source_type": source_type,
+                            "source_id": source_id,
+                            "code": "unavailable",
+                            "error": unavailable_reason
+                            or "Source is unavailable for annotation.",
+                        }
+                    )
+                    continue
+
+                # Soft id, not the FK object (CH source isn't a Django instance;
+                # QueueItem FKs are db_constraint=False). Mirrors the serializer.
+                source_pk = str(
+                    getattr(source_obj, "pk", None) or getattr(source_obj, "id", None)
+                )
+
+                scope = None
+                if fk_field in PROJECT_SCOPED_QUEUE_FKS:
+                    # Only a verified source project is authoritative. Unpinned
+                    # callers can resolve items from different projects in one add.
+                    resolved_project = getattr(source_obj, "project_id", None)
+                    if not resolved_project or (
+                        project_id and str(resolved_project) != str(project_id)
+                    ):
+                        errors.append(
+                            {
+                                "source_type": source_type,
+                                "source_id": source_id,
+                                "code": "not_found",
+                                "error": f"Not found: {source_type}={source_id}",
+                            }
+                        )
+                        continue
+                    scope = str(resolved_project)
+                key = (scope, source_pk)
+                if key in keys_by_fk[fk_field]:
+                    duplicates += 1
+                    continue
+                keys_by_fk[fk_field].add(key)
+                raw_meta = item_data.get("metadata")
+                item_metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+                candidates.append(
+                    (
+                        source_type,
+                        fk_field,
+                        key,
+                        source_obj,
+                        source_id,
+                        item_metadata,
+                    )
+                )
+
+            # One dup-check per FK even when unpinned IDs span many projects.
+            existing_by_fk = {}
+            for fk_field, keys in keys_by_fk.items():
+                scoped = fk_field in PROJECT_SCOPED_QUEUE_FKS
+                lookup = {f"{fk_field}_id__in": {pk for _, pk in keys}}
+                if scoped:
+                    lookup["project_id__in"] = {
+                        scope for scope, _ in keys if scope is not None
+                    }
+                existing_by_fk[fk_field] = {
+                    (str(pid) if scoped else None, str(pk))
+                    for pid, pk in QueueItem.objects.filter(
+                        queue=queue, deleted=False, **lookup
+                    ).values_list("project_id", f"{fk_field}_id")
+                }
+
+            max_order = (
+                QueueItem.objects.filter(queue=queue, deleted=False)
+                .order_by("-order")
+                .values_list("order", flat=True)
+                .first()
+                or 0
+            )
+            items_to_create = []
+            for (
+                source_type,
+                fk_field,
+                key,
+                source_obj,
+                orig_source_id,
+                item_metadata,
+            ) in candidates:
+                if key in existing_by_fk.get(fk_field, ()):
+                    duplicates += 1
+                    continue
+                scope, source_pk = key
+                max_order += 1
+                preview = preview_payload_for_source(source_type, source_obj)
+                qi_metadata = dict(item_metadata) if item_metadata else {}
+                if source_type == QueueItemSourceType.DATASET_ROW.value:
+                    exp_payload = _enrich_experiment_result_metadata(
+                        organization=organization,
+                        workspace=workspace or queue.workspace,
+                        row_obj=source_obj,
+                        orig_source_id=orig_source_id,
+                        item_meta=qi_metadata,
+                    )
+                    if exp_payload:
+                        qi_metadata = {"kind": "experiment_result", **exp_payload}
+                        base_preview = (
+                            preview
+                            if isinstance(preview, dict)
+                            else {
+                                "type": QueueItemSourceType.DATASET_ROW.value,
+                                "dataset_id": str(source_obj.dataset_id),
+                                "dataset_name": getattr(
+                                    getattr(source_obj, "dataset", None), "name", ""
+                                ),
+                                "row_order": getattr(source_obj, "order", None),
+                            }
+                        )
+                        preview = {
+                            **base_preview,
+                            "experiment_result": qi_metadata,
+                            "input": exp_payload.get("input"),
+                            "output": exp_payload.get("output"),
+                            "scores": exp_payload.get("scores", {}),
+                        }
+                    elif qi_metadata:
+                        qi_metadata = _strip_unverified_experiment_metadata(qi_metadata)
+                items_to_create.append(
+                    QueueItem(
+                        queue=queue,
+                        source_type=source_type,
+                        organization=organization,
+                        workspace=workspace or queue.workspace,
+                        project_id=(
+                            scope
+                            if scope is not None
+                            else getattr(source_obj, "project_id", None)
+                        ),
+                        metadata=qi_metadata,
+                        # Captured from the source we already resolved above, so the
+                        # items grid never re-reads CH to render this row (TH-7211).
+                        source_preview=preview,
+                        order=max_order,
+                        **{f"{fk_field}_id": source_pk},
+                    )
+                )
+
+            added, new_status = _finalize_bulk_add(queue, items_to_create)
 
         result_payload = {
             "added": added,
@@ -7066,12 +7160,15 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
         # Duplicate detection in a single IN query — cheaper than per-row
         # .exists() checks for large resolved sets.
+        source_lookup = {f"{fk_field}_id__in": available_ids}
+        if fk_field in PROJECT_SCOPED_QUEUE_FKS:
+            source_lookup["project_id"] = project_id
         existing_ids = {
             str(source_id)
             for source_id in QueueItem.objects.filter(
                 queue=queue,
                 deleted=False,
-                **{f"{fk_field}_id__in": available_ids},
+                **source_lookup,
             ).values_list(f"{fk_field}_id", flat=True)
         }
         _add_items_deadline_checkpoint(deadline)
@@ -7646,16 +7743,28 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             # Write the soft id directly; the try/except stays defensive.
             from django.db import IntegrityError
 
+            from tracer.models.observation_span import ObservationSpan
+
             target_id = span_notes_target.id
+            target_project = (
+                span_notes_target.project
+                if isinstance(span_notes_target, ObservationSpan)
+                and span_notes_target.project_id is not None
+                else None
+            )
             if item_notes:
                 try:
+                    note_defaults = {
+                        "notes": item_notes,
+                        "created_by_annotator": request.user.email,
+                        "organization": request.organization,
+                    }
+                    if target_project is not None:
+                        note_defaults["project"] = target_project
                     SpanNotes.objects.update_or_create(
                         span_id=target_id,
                         created_by_user=request.user,
-                        defaults={
-                            "notes": item_notes,
-                            "created_by_annotator": request.user.email,
-                        },
+                        defaults=note_defaults,
                     )
                 except IntegrityError as e:
                     logger.warning(

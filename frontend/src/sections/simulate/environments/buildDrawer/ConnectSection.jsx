@@ -53,7 +53,7 @@ function WayRow({ item, onPick, compact, selected = false }) {
         >
           {selected ? (
             <>
-              <Iconify icon="solar:check-circle-linear" width={14} />
+              <Iconify icon="solar:check-circle-linear" width={13} />
               Selected
             </>
           ) : (
@@ -222,7 +222,7 @@ function SearchBox({ value, onChange, items }) {
     >
       <Iconify
         icon="solar:magnifer-linear"
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <InputBase

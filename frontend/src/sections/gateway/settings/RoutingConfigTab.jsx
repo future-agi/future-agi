@@ -10,7 +10,6 @@ import {
   ToggleButton,
   Collapse,
   Divider,
-  Alert,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 // Mutations use the same Owner/Admin gate as the save action. Disclosure
@@ -36,6 +35,7 @@ import { useAvailableModels } from "../hooks/useAvailableModels";
 import { storedRoutingOnly } from "./routingNotApplied";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
+import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
 
 // ---------- Section wrapper for collapsible cards ----------
 // The header is a button that says whether the section is open; Enter or
@@ -80,8 +80,8 @@ const ConfigSection = ({
           <Stack direction="row" alignItems="center" spacing={1} minWidth={0}>
             <Iconify
               icon={icon}
-              width={20}
-              sx={{ color: "primary.main", flexShrink: 0 }}
+              width={18}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Stack minWidth={0}>
               <Typography variant="subtitle2">{title}</Typography>
@@ -96,7 +96,7 @@ const ConfigSection = ({
             icon={
               open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
             }
-            width={20}
+            width={18}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         </Stack>
@@ -389,17 +389,13 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         useFlexGap
         gap={1}
       >
-        <Typography
-          variant="subtitle1"
-          component="h3"
-          sx={{ fontSize: 14, fontWeight: 600 }}
-        >
+        <Typography typography="m3" component="h3">
           Model fallback chains
         </Typography>
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:add-linear" width={18} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
           onClick={handleAddChain}
           disabled={!unusedPrimary}
         >
@@ -414,15 +410,16 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         </Typography>
       )}
 
-      {fallbackEntries.length === 0 && (
-        <Section variant="panel" className="MuiCard-root">
-          <Box sx={{ textAlign: "center" }}>
-            <Typography variant="body2" color="text.secondary">
-              No fallback chains configured. Add one to define model fallback
-              behavior.
-            </Typography>
-          </Box>
-        </Section>
+      {fallbackEntries.length === 0 ? (
+        <Typography typography="s1" color="text.secondary">
+          No fallback chains configured. Add one to define model fallback
+          behavior.
+        </Typography>
+      ) : (
+        <Typography typography="s1" color="text.secondary">
+          Choose a model, then select Add fallback to append it. Only added
+          models are saved.
+        </Typography>
       )}
 
       {fallbackEntries.map(([primary, fbs]) => (
@@ -440,11 +437,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       ))}
 
       <Divider sx={{ my: 1 }} />
-      <Typography
-        variant="subtitle1"
-        component="h3"
-        sx={{ fontSize: 14, fontWeight: 600 }}
-      >
+      <Typography typography="m3" component="h3">
         Advanced routing
       </Typography>
 
@@ -526,7 +519,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   variant="outlined"
                   size="small"
                   onClick={handleAddComplexityTier}
-                  startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 >
                   Add tier
                 </Button>
@@ -544,13 +537,9 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     spacing={1.5}
                     alignItems="center"
                     flexWrap="wrap"
+                    sx={fieldRowSx}
                   >
-                    <Chip
-                      label={name}
-                      size="small"
-                      color="primary"
-                      variant="outlined"
-                    />
+                    <Chip label={name} size="small" variant="outlined" />
                     <TextField
                       size="small"
                       type="number"
@@ -605,8 +594,8 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     >
                       <Iconify
                         icon="solar:trash-bin-trash-linear"
-                        width={18}
-                        color="error.main"
+                        width={16}
+                        color="text.secondary"
                       />
                     </IconButton>
                   </Stack>
@@ -730,6 +719,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     </Typography>
                     <Slider
                       size="small"
+                      aria-label={`${label} weight`}
                       value={Number(signalWeights[key] ?? defaultVal)}
                       min={0}
                       max={1}
@@ -792,7 +782,6 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={p}
                     size="small"
-                    color="success"
                     variant="outlined"
                     onDelete={() =>
                       handleRemoveFromList("allowed_providers", i)
@@ -800,10 +789,15 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
-                  placeholder="Provider name"
+                  label="Provider name"
                   value={newAllowed}
                   onChange={(e) => setNewAllowed(e.target.value)}
                   onKeyDown={(e) => {
@@ -852,16 +846,20 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={p}
                     size="small"
-                    color="error"
                     variant="outlined"
                     onDelete={() => handleRemoveFromList("deny_providers", i)}
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
-                  placeholder="Provider name"
+                  label="Provider name"
                   value={newDenied}
                   onChange={(e) => setNewDenied(e.target.value)}
                   onKeyDown={(e) => {
@@ -892,11 +890,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       </ConfigSection>
 
       <Divider sx={{ my: 1 }} />
-      <Typography
-        variant="subtitle1"
-        component="h3"
-        sx={{ fontSize: 14, fontWeight: 600 }}
-      >
+      <Typography typography="m3" component="h3">
         Reliability and advanced
       </Typography>
 
@@ -958,7 +952,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   value={
                     circuitBreaker.success_threshold ??
                     circuitBreaker.successThreshold ??
-                    3
+                    2
                   }
                   onChange={(e) =>
                     handleNestedChange(
@@ -987,7 +981,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               </Stack>
 
               <Typography variant="body2" fontWeight={500}>
-                Trigger on Status Codes
+                Trigger on status codes
               </Typography>
               <Stack direction="row" spacing={0.5} flexWrap="wrap">
                 {(
@@ -999,17 +993,22 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={code}
                     size="small"
-                    color="error"
                     variant="outlined"
                     onDelete={() => handleRemoveCBStatusCode(i)}
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="flex-start"
+                useFlexGap
+              >
                 <TextField
                   size="small"
                   type="number"
-                  placeholder="Status code (e.g. 429)"
+                  label="Status code"
+                  helperText="e.g. 429"
                   value={newCBStatusCode}
                   onChange={(e) => setNewCBStatusCode(e.target.value)}
                   onKeyDown={(e) => {
@@ -1020,13 +1019,15 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   }}
                   sx={{ width: 180 }}
                 />
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={handleAddCBStatusCode}
-                >
-                  Add
-                </Button>
+                <Box sx={atFieldSx}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={handleAddCBStatusCode}
+                  >
+                    Add
+                  </Button>
+                </Box>
               </Stack>
             </>
           )}
@@ -1145,17 +1146,22 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={code}
                     size="small"
-                    color="warning"
                     variant="outlined"
                     onDelete={() => handleRemoveRetryStatusCode(i)}
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="flex-start"
+                useFlexGap
+              >
                 <TextField
                   size="small"
                   type="number"
-                  placeholder="Status code (e.g. 429, 500)"
+                  label="Status code"
+                  helperText="e.g. 429, 500"
                   value={newRetryStatusCode}
                   onChange={(e) => setNewRetryStatusCode(e.target.value)}
                   onKeyDown={(e) => {
@@ -1166,13 +1172,15 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   }}
                   sx={{ width: 200 }}
                 />
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={handleAddRetryStatusCode}
-                >
-                  Add
-                </Button>
+                <Box sx={atFieldSx}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={handleAddRetryStatusCode}
+                  >
+                    Add
+                  </Button>
+                </Box>
               </Stack>
             </>
           )}
@@ -1186,11 +1194,10 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         icon="solar:clock-circle-linear"
       >
         <Stack spacing={2}>
-          <Alert severity="info" variant="outlined" sx={{ mb: 1 }}>
-            Override the default request timeout for specific models. Useful for
-            models that require longer processing (e.g. vision, code
-            generation).
-          </Alert>
+          <Typography typography="s1" color="text.secondary">
+            Override the request timeout for models that need longer, such as
+            vision or code generation.
+          </Typography>
 
           {Object.keys(modelTimeouts).length === 0 && (
             <Typography variant="body2" color="text.secondary">
@@ -1205,12 +1212,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               spacing={1.5}
               alignItems="center"
             >
-              <Chip
-                label={model}
-                size="small"
-                color="primary"
-                variant="outlined"
-              />
+              <Chip label={model} size="small" variant="outlined" />
               <Typography variant="body2" color="text.secondary">
                 {timeout}
               </Typography>
@@ -1221,14 +1223,14 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               >
                 <Iconify
                   icon="solar:trash-bin-trash-linear"
-                  width={18}
-                  color="error.main"
+                  width={16}
+                  color="text.secondary"
                 />
               </IconButton>
             </Stack>
           ))}
 
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" spacing={1} alignItems="flex-start" useFlexGap>
             <TextField
               select
               size="small"
@@ -1246,7 +1248,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
             <TextField
               size="small"
               label="Timeout"
-              placeholder="e.g. 60s, 2m"
+              helperText="e.g. 60s, 2m"
               value={newTimeoutValue}
               onChange={(e) => setNewTimeoutValue(e.target.value)}
               onKeyDown={(e) => {
@@ -1257,13 +1259,15 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               }}
               sx={{ width: 120 }}
             />
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={handleAddModelTimeout}
-            >
-              Add
-            </Button>
+            <Box sx={atFieldSx}>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={handleAddModelTimeout}
+              >
+                Add
+              </Button>
+            </Box>
           </Stack>
         </Stack>
       </ConfigSection>
@@ -1274,9 +1278,9 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
           color="text.secondary"
           data-testid="routing-stored-not-run"
         >
-          This configuration also stores routing settings this gateway does not
-          run (default model, conditional or scheduled routes, race mode). A
-          save keeps them unchanged.
+          This config also stores routing settings this gateway doesn&apos;t run
+          (default model, conditional or scheduled routes, race mode); saving
+          keeps them.
         </Typography>
       )}
     </Stack>

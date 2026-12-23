@@ -30,10 +30,10 @@ export const TriggerButton = React.forwardRef(
       variant="outlined"
       size="small"
       onClick={onClick}
-      startIcon={icon ? <Iconify icon={icon} width={16} /> : undefined}
+      startIcon={icon ? <Iconify icon={icon} width={14} /> : undefined}
       endIcon={
         value != null ? (
-          <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+          <Iconify icon="solar:alt-arrow-down-linear" width={14} />
         ) : undefined
       }
       sx={{
@@ -142,7 +142,7 @@ CompareRunsButton.propTypes = {
 const Check = ({ on }) => (
   <ListItemIcon sx={{ minWidth: 26 }}>
     {on && (
-      <Iconify icon="solar:check-linear" width={16} sx={{ color: "primary.main" }} />
+      <Iconify icon="solar:check-linear" width={14} sx={{ color: "primary.main" }} />
     )}
   </ListItemIcon>
 );
@@ -199,7 +199,7 @@ export function GroupBySelect({ value, onChange, onExpandAll, onCollapseAll }) {
               sx={{ typography: "s1" }}
             >
               <ListItemIcon>
-                <Iconify icon="solar:chevrons-up-down-linear" width={16} />
+                <Iconify icon="solar:chevrons-up-down-linear" width={14} />
               </ListItemIcon>
               <ListItemText
                 primary="Expand all groups"
@@ -215,7 +215,7 @@ export function GroupBySelect({ value, onChange, onExpandAll, onCollapseAll }) {
               sx={{ typography: "s1" }}
             >
               <ListItemIcon>
-                <Iconify icon="solar:chevrons-down-up-linear" width={16} />
+                <Iconify icon="solar:chevrons-down-up-linear" width={14} />
               </ListItemIcon>
               <ListItemText
                 primary="Collapse all groups"
@@ -296,7 +296,7 @@ export function VersionSelect({ value, versions, onChange }) {
           />
         </MenuItem>
         {tagged.length > 0 && (
-          <ListSubheader sx={{ typography: "s3", lineHeight: "28px" }}>
+          <ListSubheader sx={{ typography: "s3", lineHeight: "25px" }}>
             Tags
           </ListSubheader>
         )}
@@ -313,7 +313,7 @@ export function VersionSelect({ value, versions, onChange }) {
             />
           </MenuItem>
         ))}
-        <ListSubheader sx={{ typography: "s3", lineHeight: "28px" }}>
+        <ListSubheader sx={{ typography: "s3", lineHeight: "25px" }}>
           Versions
         </ListSubheader>
         {versions.map((v) => (
@@ -429,7 +429,7 @@ export function LeaderboardViewButton({
         aria-haspopup="dialog"
         aria-expanded={open}
         data-testid="leaderboard-view-button"
-        startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
+        startIcon={<Iconify icon="solar:tuning-2-linear" width={14} />}
         sx={{
           typography: "s2",
           px: 1.25,

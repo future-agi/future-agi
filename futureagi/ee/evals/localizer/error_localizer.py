@@ -6,13 +6,14 @@ import uuid
 from dataclasses import dataclass, field
 from functools import cached_property
 from io import BytesIO
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 import structlog
 from PIL import Image
 
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from ee.evals.llm.agent_evaluator.evaluator import (
     AgentEvaluator,
     _EvalConversation,
@@ -35,12 +36,33 @@ from tfc.utils.storage import (
 logger = structlog.get_logger(__name__)
 
 
+class LocalizerCost(TypedDict, total=False):
+    """What a localizer run cost, in the form of an LLM object's cost dict.
+
+    ``total_cost`` is ``None`` when a stage's model has no known price (then
+    ``pricing_source`` is ``"unknown"``). The last three keys are set only by
+    the Claude-agent localizer, from what the gateway saw.
+    """
+
+    total_cost: float | None
+    prompt_cost: float | None
+    completion_cost: float | None
+    pricing_source: str
+    model: str
+    token_usage: dict[str, int]
+    requests: int
+
+
+def _zero_cost() -> LocalizerCost:
+    return {"total_cost": 0.0}
+
+
 @dataclass(frozen=True)
 class LocalizerResult:
     analysis: dict[str, Any]
     selected_key: str | None
     skip_reason: str | None = None
-    cost: dict[str, Any] = field(default_factory=lambda: {"total_cost": 0.0})
+    cost: LocalizerCost = field(default_factory=_zero_cost)
 
 
 Modality = Literal["text", "image", "audio"]
@@ -419,7 +441,7 @@ class ErrorLocalizer:
         self.evaluation_explanation = evaluation_explanation
         self.choices = choices
         self.organization_id = organization_id
-        self.cost = {"total_cost": 0.0}
+        self.cost: LocalizerCost = {"total_cost": 0.0}
 
     @cached_property
     def _llm(self) -> LLM:
@@ -430,7 +452,21 @@ class ErrorLocalizer:
             provider=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider,
         )
 
+    def _mark_cost_unknown(self, *, stage: str, source: str) -> None:
+        """A stage's model has no known price: the run's cost is unknown, in the
+        same form as an LLM object's cost (no total, source "unknown"), and stays
+        unknown whatever a later stage adds."""
+        self.cost = {
+            "total_cost": None,
+            "prompt_cost": None,
+            "completion_cost": None,
+            "pricing_source": "unknown",
+        }
+        logger.warning("el_cost_unknown", stage=stage, source=source)
+
     def _accumulate_cost(self, *, stage: str, source: str, contribution: float) -> None:
+        if cost_is_unknown(self.cost):
+            return
         running = float(self.cost.get("total_cost", 0) or 0) + float(contribution or 0)
         self.cost["total_cost"] = running
         logger.debug(
@@ -538,14 +574,17 @@ class ErrorLocalizer:
             input_keys=keys,
             picked=picked,
         )
-        picker_cost = float(
-            (getattr(self._llm, "cost", {}) or {}).get("total_cost", 0) or 0
-        )
-        self._accumulate_cost(
-            stage="picker_llm",
-            source="self._llm.cost.total_cost",
-            contribution=picker_cost,
-        )
+        picker_llm_cost = getattr(self._llm, "cost", {}) or {}
+        if cost_is_unknown(picker_llm_cost):
+            self._mark_cost_unknown(
+                stage="picker_llm", source="self._llm.cost.total_cost"
+            )
+        else:
+            self._accumulate_cost(
+                stage="picker_llm",
+                source="self._llm.cost.total_cost",
+                contribution=float(picker_llm_cost.get("total_cost", 0) or 0),
+            )
         return picked
 
     def _localize(
@@ -669,8 +708,8 @@ class ErrorLocalizer:
         run_id: str,
     ) -> list[dict[str, Any]]:
         from ai_tools.base import ToolContext
+        from ee.agent_runtime import AgentLoop
         from ee.evals.llm.agent_evaluator.context.client import EvalLLMClient
-        from ee.falcon_ai.agent import AgentLoop
 
         try:
             rendered_rule_prompt = AgentEvaluator.render_eval_prompt(
@@ -732,7 +771,7 @@ class ErrorLocalizer:
         )
 
         agent = AgentLoop(
-            ToolContext(user=None, organization=None, workspace=None),
+            ToolContext.unauthenticated(),
             _EvalConversation(),
         )
         agent.MAX_ITERATIONS = 1
@@ -806,6 +845,7 @@ class ErrorLocalizer:
             )
         else:
             agentloop_cost = 0.0
+            agentloop_unknown = False
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -829,16 +869,25 @@ class ErrorLocalizer:
                 calculated = (
                     calculate_total_cost(self._llm.model_name, token_usage) or {}
                 )
+                agentloop_unknown = cost_is_unknown(calculated)
                 agentloop_cost = float(calculated.get("total_cost", 0) or 0)
             except Exception as exc:
+                # No price came back: the cost is unknown, not 0.
+                agentloop_unknown = True
                 logger.warning(
                     "el_cost_token_fallback_failed", run_id=run_id, error=str(exc)
                 )
-            self._accumulate_cost(
-                stage="agentloop_llm",
-                source="token_count_helper.calculate_total_cost",
-                contribution=agentloop_cost,
-            )
+            if agentloop_unknown:
+                self._mark_cost_unknown(
+                    stage="agentloop_llm",
+                    source="token_count_helper.calculate_total_cost",
+                )
+            else:
+                self._accumulate_cost(
+                    stage="agentloop_llm",
+                    source="token_count_helper.calculate_total_cost",
+                    contribution=agentloop_cost,
+                )
         content = result.get("content") if isinstance(result, dict) else None
 
         entries = []

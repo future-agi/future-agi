@@ -5,7 +5,8 @@ import HeaderContent from "./HeaderContent";
 import CreateDatasetLinks from "./CreateDatasetLinks";
 import { useNavigate } from "react-router";
 import PropTypes from "prop-types";
-import { createFirstDatasetLinks } from "../../constant";
+import { createFirstDatasetLinks, getNextStepLabel } from "../../constant";
+import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import ModelRoutes from "../../ModelRoutes";
 
 const CreateFirstDataset = ({ setCurrentLabel }) => {
@@ -24,7 +25,13 @@ const CreateFirstDataset = ({ setCurrentLabel }) => {
           variant="text"
           size="small"
           sx={{ color: "text.secondary" }}
-          onClick={() => setCurrentLabel("createFirstEvaluation")}
+          onClick={() => {
+            trackPostHogEvent("get_started_cta_clicked", {
+              step: "dataset",
+              cta: "skip",
+            });
+            setCurrentLabel(getNextStepLabel("createFirstDataset"));
+          }}
         >
           Skip
         </Button>
@@ -81,7 +88,13 @@ const CreateFirstDataset = ({ setCurrentLabel }) => {
           heading="What you can do"
           descriptions={descriptions}
           buttonTitle="Go to Datasets"
-          buttonAction={() => navigate("/dashboard/develop")}
+          buttonAction={() => {
+            trackPostHogEvent("get_started_cta_clicked", {
+              step: "dataset",
+              cta: "create_dataset",
+            });
+            navigate("/dashboard/develop");
+          }}
           videoPaddingBottom="45.000%"
         />
       </Box>

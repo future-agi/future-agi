@@ -10,7 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 import { format } from "date-fns";
@@ -127,6 +127,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
   const fagiModelsDenied = fagiLocked && !capabilitiesLoading;
   const {
     sourceColumns,
+    excludeModels,
     onSourceColumnSearchChange,
     sourceColumnInventoryControls,
   } = useEvalPickerContext();
@@ -209,27 +210,35 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
   useEffect(() => {
     if (fagiModelsDenied && FAGI_MODEL_VALUES.has(model)) setModel("");
   }, [fagiModelsDenied, model]);
+  const touchedVariablesRef = useRef(new Set());
   const [mapping, setMapping] = useState(() =>
     autoMapVariables(variables, sourceColumns),
   );
 
-  // Re-run auto-mapping when source columns change
+  // Fill in unmapped, untouched variables when source columns load or refresh
   useEffect(() => {
     if (sourceColumns?.length > 0 && variables.length > 0) {
       setMapping((prev) => {
         const auto = autoMapVariables(variables, sourceColumns);
-        // Preserve any user-set mappings, only fill in unmapped variables
-        const merged = { ...auto };
-        for (const [key, val] of Object.entries(prev)) {
-          if (val) merged[key] = val;
+        let changed = false;
+        const next = { ...prev };
+        for (const variable of variables) {
+          if (touchedVariablesRef.current.has(variable)) continue;
+          if (!next[variable] && auto[variable]) {
+            next[variable] = auto[variable];
+            changed = true;
+          }
         }
-        return merged;
+        return changed ? next : prev;
       });
     }
   }, [sourceColumns, variables]);
 
   const handleMappingChange = useCallback((variable, value) => {
-    setMapping((prev) => ({ ...prev, [variable]: value }));
+    touchedVariablesRef.current.add(variable);
+    setMapping((prev) =>
+      prev[variable] === value ? prev : { ...prev, [variable]: value },
+    );
   }, []);
 
   const unmappedCount = variables.filter((v) => !mapping[v]).length;
@@ -297,7 +306,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
         }}
       >
         <IconButton size="small" onClick={onBack} sx={{ p: 0.5 }}>
-          <Iconify icon="solar:arrow-left-linear" width={20} />
+          <Iconify icon="solar:arrow-left-linear" width={18} />
         </IconButton>
         <Typography variant="subtitle1" fontWeight={600}>
           Configure Evaluation
@@ -333,7 +342,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
             value={evalName}
             onChange={(e) => setEvalName(e.target.value)}
             placeholder="Enter evaluation name"
-            sx={{ "& .MuiInputBase-root": { fontSize: "12px" } }}
+            sx={{ "& .MuiInputBase-root": { fontSize: "11px" } }}
           />
         </Box>
 
@@ -356,6 +365,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
               onModeChange={setAgentMode}
               showMode={false}
               showPlus={false}
+              excludeModels={excludeModels}
             />
           </Box>
         )}
@@ -432,7 +442,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
                     <Typography
                       variant="body2"
                       sx={{
-                        fontSize: "12px",
+                        fontSize: "11px",
                         fontFamily: "monospace",
                         color: "primary.main",
                       }}
@@ -443,7 +453,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
 
                   <Iconify
                     icon="solar:arrow-right-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.disabled", flexShrink: 0 }}
                   />
 
@@ -487,7 +497,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
                       onClose={() => onSourceColumnSearchChange?.("")}
                       sx={{
                         flex: 1,
-                        fontSize: "12px",
+                        fontSize: "11px",
                         "& .MuiInputBase-input": { py: "5.5px !important" },
                       }}
                       renderInput={(params) => (
@@ -510,7 +520,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
                       onBlur={() => onSourceColumnSearchChange?.("")}
                       placeholder="Enter column name..."
                       sx={{
-                        "& .MuiInputBase-root": { fontSize: "12px" },
+                        "& .MuiInputBase-root": { fontSize: "11px" },
                         "& .MuiInputBase-input": { py: 0.75 },
                       }}
                     />
@@ -537,7 +547,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
           >
             Evaluation Summary
           </Typography>
-          <Typography variant="body2" sx={{ fontSize: "12px" }}>
+          <Typography variant="body2" sx={{ fontSize: "11px" }}>
             {evalData?.name} ({evalData?.eval_type || "LLM"} eval,{" "}
             {evalData?.output_type || "pass_fail"} output)
           </Typography>

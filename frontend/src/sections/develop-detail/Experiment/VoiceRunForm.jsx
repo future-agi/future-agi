@@ -127,7 +127,7 @@ export default function VoiceRunForm({
       icon={
         <Iconify
           icon="solar:phone-calling-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
       }

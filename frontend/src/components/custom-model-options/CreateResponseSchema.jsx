@@ -315,7 +315,7 @@ export default function CreateResponseSchema({ open, onClose, setValue }) {
                     <SvgColor
                       src="/assets/icons/ic_copy.svg"
                       alt="Copy"
-                      sx={{ width: "12px", height: "12px" }}
+                      sx={{ width: "11px", height: "11px" }}
                     />
                   }
                 />
@@ -342,7 +342,7 @@ export default function CreateResponseSchema({ open, onClose, setValue }) {
                     <SvgColor
                       src="/assets/icons/ic_copy.svg"
                       alt="Copy"
-                      sx={{ width: "12px", height: "12px" }}
+                      sx={{ width: "11px", height: "11px" }}
                     />
                   }
                 />

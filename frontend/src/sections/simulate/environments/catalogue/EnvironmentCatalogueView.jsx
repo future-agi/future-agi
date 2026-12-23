@@ -266,7 +266,7 @@ export default function EnvironmentCatalogueView({
               onClick={onBack}
               sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
             >
-              <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
             </IconButton>
             <Box minWidth={0}>
               <Stack direction="row" alignItems="center" spacing={0.75}>
@@ -311,7 +311,7 @@ export default function EnvironmentCatalogueView({
                 color="inherit"
                 disabled={!canEdit}
                 startIcon={
-                  <Iconify icon="solar:link-round-linear" width={14} />
+                  <Iconify icon="solar:link-round-linear" width={13} />
                 }
                 onClick={() => setAddOpen(true)}
                 sx={{ ...OUTLINED_BTN_SX, borderColor: "divider" }}
@@ -329,7 +329,7 @@ export default function EnvironmentCatalogueView({
             onClick={onClose}
             sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
           >
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         )}
       </Stack>
@@ -364,7 +364,7 @@ export default function EnvironmentCatalogueView({
             >
               <Iconify
                 icon="solar:magnifer-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.disabled", flexShrink: 0 }}
               />
               <InputBase
@@ -384,7 +384,7 @@ export default function EnvironmentCatalogueView({
                   }}
                   sx={{ p: 0.25, color: "text.disabled" }}
                 >
-                  <Iconify icon="solar:close-circle-linear" width={14} />
+                  <Iconify icon="solar:close-circle-linear" width={13} />
                 </IconButton>
               )}
             </Stack>

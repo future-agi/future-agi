@@ -93,7 +93,7 @@ const RunCardShell = ({
             >
               <SvgColor
                 src="/assets/icons/ic_delete.svg"
-                sx={{ width: 16, height: 16, color: "error.main" }}
+                sx={{ width: 14, height: 14, color: "error.main" }}
               />
             </IconButton>
           </CustomTooltip>

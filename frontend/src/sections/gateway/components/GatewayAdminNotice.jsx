@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import SvgColor from "src/components/svg-color";
@@ -67,7 +68,6 @@ function CopyRequestButton() {
     <>
       <Button
         variant="outlined"
-        color="primary"
         size="small"
         onClick={copy}
         sx={{ alignSelf: "flex-start" }}
@@ -80,27 +80,17 @@ function CopyRequestButton() {
           : ""}
       </Box>
       {manualText && (
-        <Box
-          component="textarea"
-          ref={textRef}
-          readOnly
-          rows={3}
+        <TextField
+          label="Request for an Owner or Admin (copy it by hand)"
           value={manualText}
-          aria-label="Request for an Owner or Admin (copy it by hand)"
-          data-testid="gateway-admin-request-text"
-          sx={{
-            width: "100%",
-            maxWidth: 560,
-            resize: "vertical",
-            p: 1,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: 1,
-            bgcolor: "background.paper",
-            color: "text.primary",
-            typography: "s2",
-            fontFamily: "inherit",
-          }}
+          size="small"
+          fullWidth
+          multiline
+          rows={3}
+          inputRef={textRef}
+          InputProps={{ readOnly: true }}
+          inputProps={{ "data-testid": "gateway-admin-request-text" }}
+          sx={{ maxWidth: 560 }}
         />
       )}
     </>
@@ -138,8 +128,8 @@ export default function GatewayAdminNotice({ error = null }) {
         src="/assets/icons/ic_info.svg"
         aria-hidden
         sx={{
-          width: 16,
-          height: 16,
+          width: 14,
+          height: 14,
           flexShrink: 0,
           mt: "2px",
           color: "text.secondary",

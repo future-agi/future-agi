@@ -24,6 +24,7 @@ import SvgColor from "src/components/svg-color";
 import Header from "./Header";
 import Filters from "./Filters";
 import { useParams } from "react-router";
+import { Link as RouterLink } from "react-router-dom";
 import { useTraceDrawerStore } from "./useTraceDrawerStore";
 import { formatMs } from "src/utils/utils";
 import InlineAnnotator from "src/components/InlineAnnotator";
@@ -51,6 +52,7 @@ const TracesDrawer = ({
   rowData,
   userIdForUserMode,
   navigationContext,
+  topic,
 }) => {
   const theme = useTheme();
   const { projectId, observeId } = useParams();
@@ -97,19 +99,16 @@ const TracesDrawer = ({
     ],
     queryFn: ({ pageParam }) => {
       if (!contextInScope) throw new Error("Session list workspace changed");
-      return readQuery(
-        endpoints.project.traceSessionQuery(activeSessionId),
-        {
-          params: {
-            page_number: pageParam,
-            page_size: 10,
-            ...(userIdForUserMode ? { user_id: userIdForUserMode } : {}),
-            ...(navigationContext !== undefined
-              ? { navigation_context: JSON.stringify(navigationContext) }
-              : {}),
-          },
+      return readQuery(endpoints.project.traceSessionQuery(activeSessionId), {
+        params: {
+          page_number: pageParam,
+          page_size: 10,
+          ...(userIdForUserMode ? { user_id: userIdForUserMode } : {}),
+          ...(navigationContext !== undefined
+            ? { navigation_context: JSON.stringify(navigationContext) }
+            : {}),
         },
-      );
+      });
     },
     getNextPageParam: (page, _, pageParams) => {
       return page.data?.result?.next ? pageParams + 1 : null;
@@ -137,9 +136,7 @@ const TracesDrawer = ({
   // Derived, so a close or a session change hides it at once, even before a
   // cancelled run's last page settles.
   const loadingAll =
-    open &&
-    loadAllShown !== null &&
-    loadAllShown.sessionId === activeSessionId;
+    open && loadAllShown !== null && loadAllShown.sessionId === activeSessionId;
   const stopLoadAll = () => {
     loadAllRun.current += 1;
     setLoadAllShown(null);
@@ -338,6 +335,19 @@ const TracesDrawer = ({
               </>
             ) : (
               <>
+                {topic?.name && (
+                  // The conversation's topic, when the opener knows it (an
+                  // Ask answer's row in the Insights hub), leading to it.
+                  <Chip
+                    component={topic.href ? RouterLink : "div"}
+                    to={topic.href || undefined}
+                    clickable={Boolean(topic.href)}
+                    variant="outlined"
+                    size="small"
+                    icon={<Iconify icon="solar:widget-4-linear" width={13} />}
+                    label={`Topic: ${topic.name}`}
+                  />
+                )}
                 <Chip
                   label={
                     <Typography
@@ -351,7 +361,7 @@ const TracesDrawer = ({
                         : "N/A"}
                     </Typography>
                   }
-                  icon={<Iconify icon="solar:clock-circle-linear" width={14} />}
+                  icon={<Iconify icon="solar:clock-circle-linear" width={13} />}
                   sx={{
                     border: "1px solid",
                     borderColor: "divider",
@@ -468,7 +478,7 @@ const TracesDrawer = ({
                         User ID: {sessionMetadata.user_id}
                       </Typography>
                     }
-                    icon={<Iconify icon="solar:user-linear" width={14} />}
+                    icon={<Iconify icon="solar:user-linear" width={13} />}
                     sx={{
                       border: "1px solid",
                       borderColor: "divider",
@@ -495,7 +505,8 @@ const TracesDrawer = ({
               aria-label="session drawer tabs"
               textColor="primary"
               indicatorColor="primary"
-              sx={{ boxShadow: "none",
+              sx={{
+                boxShadow: "none",
                 "& .MuiTab-root": {
                   paddingX: 1.75,
                 },
@@ -504,7 +515,7 @@ const TracesDrawer = ({
               <Tab
                 icon={
                   <SvgColor
-                    sx={{ width: "16px" }}
+                    sx={{ width: "14px" }}
                     src={"/assets/icons/ic_message.svg"}
                   />
                 }
@@ -513,7 +524,7 @@ const TracesDrawer = ({
                 {...a11yProps(0)}
               />
               <Tab
-                icon={<Iconify icon="solar:chart-square-bold" width={16} />}
+                icon={<Iconify icon="solar:chart-square-bold" width={14} />}
                 iconPosition="start"
                 label="Evals"
                 {...a11yProps(1)}
@@ -567,6 +578,8 @@ TracesDrawer.propTypes = {
   rowData: PropTypes.object,
   userIdForUserMode: PropTypes.string,
   navigationContext: PropTypes.object,
+  // The conversation's topic, shown as a chip leading to it: {name, href}.
+  topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
 };
 
 export default TracesDrawer;

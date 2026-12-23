@@ -26,7 +26,7 @@ const AttributeValueChart = ({ data, type: _type }) => {
     dataLabels: {
       enabled: true,
       formatter: (val) => `${val.toFixed(1)}%`,
-      style: { fontSize: "12px" },
+      style: { fontSize: "11px" },
     },
     xaxis: {
       categories: data.map((d) =>
@@ -40,7 +40,7 @@ const AttributeValueChart = ({ data, type: _type }) => {
     yaxis: {
       labels: {
         maxWidth: 160,
-        style: { fontSize: "12px" },
+        style: { fontSize: "11px" },
       },
     },
     colors: [theme.palette.primary.main],

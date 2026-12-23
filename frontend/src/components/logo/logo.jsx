@@ -404,7 +404,7 @@ const Logo = forwardRef(
               sx={{ color: "text.primary" }}
             >
               <SvgColor
-                sx={{ height: "18px", width: "18px" }}
+                sx={{ height: "16px", width: "16px" }}
                 src="/assets/icons/navbar/ic_nav_toggle.svg"
               />
             </IconButton>

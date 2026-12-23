@@ -94,7 +94,7 @@ export function TrustLine({
           Human review{" "}
           <Iconify
             icon="solar:arrow-right-up-linear"
-            width={12}
+            width={11}
             sx={{ verticalAlign: "middle" }}
           />
         </Link>

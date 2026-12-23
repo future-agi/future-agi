@@ -99,7 +99,9 @@ def preview(monkeypatch):
         )
         request.organization = org
         request.workspace = workspace
-        force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+        force_authenticate(
+            request, user=SimpleNamespace(is_authenticated=True, pk="user-1")
+        )
         return playground.EvalPlayGroundAPIView.as_view()(request)
 
     return SimpleNamespace(

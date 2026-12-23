@@ -1044,7 +1044,12 @@ def test_run_eval_hands_the_setting_to_the_evaluator(monkeypatch, evidence):
         lambda _name, params: params,
     )
     monkeypatch.setattr(runner, "extract_raw_result", lambda _raw, _template: {})
-    monkeypatch.setattr(runner, "format_eval_value", lambda _resp, _template: None)
+    seen_format_kwargs: dict = {}
+    monkeypatch.setattr(
+        runner,
+        "format_eval_value",
+        lambda _resp, _template, **kwargs: (seen_format_kwargs.update(kwargs), None)[1],
+    )
     template = SimpleNamespace(name="synthetic", config=dict(AGENT))
 
     runner.run_eval(
@@ -1054,6 +1059,8 @@ def test_run_eval_hands_the_setting_to_the_evaluator(monkeypatch, evidence):
     )
 
     assert evaluator.seen is evidence
+    assert "multi_choice" in seen_format_kwargs
+    assert seen_format_kwargs["multi_choice"] is False
     # The class default is untouched: the setting lives on this instance only.
     assert _Evaluator.context_evidence is True
 

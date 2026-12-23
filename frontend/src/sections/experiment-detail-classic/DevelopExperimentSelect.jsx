@@ -155,7 +155,7 @@ const DevelopExperimentSelect = () => {
             sx={{ paddingX: 1, paddingTop: 1 }}
             color="text.disabled"
             fontWeight={600}
-            fontSize={12}
+            fontSize={11}
           >
             All Experiments
           </Typography>

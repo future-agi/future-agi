@@ -125,6 +125,11 @@ COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-fil
 #    and both the
 #    entrypoint and Django's own startup guard refuse a bare `migrate` without
 #    them.
+#    If PostgreSQL sits behind a transaction-mode PgBouncer pooler, also pass
+#    `-e PG_DIRECT_HOST=<direct-postgres-host> -e PG_DIRECT_PORT=5432` (and
+#    optional `-e PG_MIGRATION_LOCK_TIMEOUT_MS=20000`) so migrations connect
+#    directly via `default_direct` with a connection-level `lock_timeout`
+#    instead of running through PgBouncer.
 $COMPOSE run --rm \
   -e SERVICE_TYPE=bootstrap \
   -e STARTUP_DB_MUTATION_MODE=operator \
@@ -221,10 +226,16 @@ listed under "Your own ClickHouse" in
 
 The production overlay runs the native job inspect-only, so after pulling this
 release that job reports `"ready": false` with
-`"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. Every job
-that waits on it, including `clickhouse-cdc-bootstrap`, then blocks boot until
-you apply it once. With `./bin/update --production`, run it as one of the
-release's initialization jobs, between `apply --stage` and `apply` (see
+`"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. The overlay
+also runs `clickhouse-cdc-bootstrap` inspect-only, and this release adds two
+CDC upgrades, `cdc_006_datasets_experiments_v2_fields.sql` and
+`cdc_007_dataset_status_and_failure_reason.sql`, so that job reports
+`"ready": false` with `"derived_upgrade_required": true` and exits 1 until
+they are applied. Both jobs block boot (the backend and
+`metrics-schema-bootstrap` wait for them) until you apply each one once: the
+native job first, then the CDC job (step 4 of the first-install steps). With
+`./bin/update --production`, run them as the release's initialization jobs,
+after step 1, between `apply --stage` and `apply` (see
 [Upgrading a production install](#upgrading-a-production-install)); the final
 `apply` then restarts onto the release:
 
@@ -236,9 +247,21 @@ $COMPOSE run --rm \
   clickhouse-native-bootstrap --phase native --apply
 $COMPOSE run --rm \
   clickhouse-native-bootstrap --phase native   # expect "ready": true
+# The CDC upgrades: waits for the PeerDB mirrors, then applies them.
+$COMPOSE run --rm \
+  clickhouse-cdc-bootstrap --phase cdc --apply --wait-for-mirrors --timeout 900
+$COMPOSE run --rm \
+  clickhouse-cdc-bootstrap --phase cdc --wait-for-mirrors --timeout 900
+# expect "ready": true from the last command
 # Then restart: ./bin/update --production apply, or, for a manual update
 # without bin/update, $COMPOSE up -d
 ```
+
+The two CDC upgrades add `description`, `metadata`, `tags`, `folder_id`,
+`status` and `failure_reason` to the ClickHouse `model_hub_dataset` table and
+`value_updated_at` to `model_hub_score`, each with `ADD COLUMN IF NOT EXISTS`.
+That is a metadata change: no part is rewritten and no data is backfilled. Each
+is recorded once applied, so running the same command again changes nothing.
 
 The upgrade runs only the packaged `CREATE TABLE IF NOT EXISTS trajectory_items`
 and a six-column `ADD COLUMN IF NOT EXISTS` with constant defaults. That is a
@@ -280,8 +303,14 @@ notice. This does not disable actual filtering over the source records.
 `query_complete: true` means the requested index page was read successfully, not
 that all retained history has been indexed. The API keeps `query_exact: false`;
 an empty page or exhausted cursor is not backfill-completion evidence. Pickers
-do not probe source spans, infer coverage from the oldest observation, or require
+read source spans only to decide whether an indexed value may be shown, so a value
+held by deleted spans alone is left out for text, numbers and models. They do not
+search spans for values, infer coverage from the oldest observation, or require
 an arrival-time index. Actual catalog read failures still return errors.
+
+Deleting a trace or span does not remove its values from the indexes, so they can
+still be suggested. A value that holds a URL is checked against the stored spans
+each time it is read, and is left out once the spans that hold it are deleted.
 
 Run the span backfill for each project over your retention window before you rely
 on the new pickers.
@@ -335,7 +364,13 @@ publication receipts deliberately report `consumer_visibility_verified: false`.
 Resuming with the same `--checkpoint` is safe; a checkpoint written by an older
 oldest-first build is rejected rather than resumed in the wrong direction.
 
-A fresh install needs none of this: there is no history to recover.
+A fresh install needs none of this for spans sent to the collector: there is no
+history to recover. Spans the backend stores itself, created through the REST span
+endpoints (one by one or in bulk) or sent to the Langfuse-compatible ingestion
+endpoint, do not pass through the collector, so the indexes never see them. They
+can be filtered as usual. To have their attributes suggested, run the same
+backfill for those projects, and run it again, with a new checkpoint file, for the
+time range of later spans.
 
 ### Saved tags (041, off by default)
 
@@ -533,7 +568,7 @@ Releases publish every image for `linux/amd64` and `linux/arm64` (built natively
 except the `-gpu` serving variant. The serving image runs PyTorch on the CPU; on
 GPU nodes pin `SERVING_VERSION=<version>-gpu` and reserve the GPU for the service.
 `FUTURE_AGI_VERSION` names the default, feature-complete backend
-(`futureagi/future-agi:<version>`: Debian's ffmpeg, git, the Vertex AI and
+(`futureagi/future-agi:<version>`: the minimal ffmpeg build, git, the Vertex AI and
 hosted-sandbox SDKs); its `-slim` tags are the base of Standalone's app image,
 not for this overlay ([Backend variants](https://docs.futureagi.com/docs/self-hosting/images#backend-variants)).
 Features that need a further optional extra are listed in
@@ -863,6 +898,51 @@ If your `deploy/.env.production` predates the required `BASE_URL`, add it first
 (`BASE_URL=https://<api-host>`, the public HTTPS address of the API): Compose
 refuses to start the production overlay without it.
 
+On a Linux host with AppArmor, `code-executor` now runs unprivileged under the
+`fa-code-executor` AppArmor profile, and Docker does not start it until the
+host has loaded that profile. Load it once from the checkout of the release,
+before you apply: `sudo bash bin/lib/sandbox-profile.sh --no-recreate` (it
+leaves the running `code-executor` to the update). `./bin/update --production`
+and `deploy/setup.sh` refuse to restart while it is not loaded. To opt out, set
+`CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` (once loaded) or
+`unconfined` in `deploy/.env.production`.
+
+The UI (`FRONTEND_PORT`, `3000`) and LLM gateway (`AGENTCC_GATEWAY_PORT`,
+`8090`) now listen on `127.0.0.1` unless `deploy/.env.production` sets
+`FI_UI_BIND` and `FI_GATEWAY_BIND`; releases up to v1.68.0 listened on every
+interface. `./bin/update --production apply --stage` keeps an install that
+listened on every interface as it was: it writes the variables with an empty
+value, which means every IPv4 and IPv6 interface (`0.0.0.0` or `::` when the
+port was published on IPv4 only or IPv6 only), and says so. This manual
+upgrade and `deploy/setup.sh` do not. The manual upgrade says nothing;
+`deploy/setup.sh`, on an existing file, prints a notice naming whichever of the
+two variables the file leaves unset, and writes neither (set it to `127.0.0.1`
+to keep the default and silence the notice).
+
+- **Not affected:** a TLS proxy on the same host that forwards to
+  `localhost:3000` or `127.0.0.1:3000`, as in the Caddy and nginx examples
+  in "Reverse proxy + TLS" above.
+- **Affected:** a proxy or load balancer on another machine; a proxy in a
+  container that reaches the host's port through the Docker bridge or the
+  host's address; SDKs and other clients that call the gateway on `:8090` from
+  another machine. After the upgrade they get connection refused.
+
+To keep the old behaviour, add these lines to `deploy/.env.production` before
+the `up` below (or run `$COMPOSE up -d --no-build` again after adding them):
+
+```
+FI_UI_BIND=0.0.0.0
+FI_GATEWAY_BIND=0.0.0.0   # only if callers on other machines use :8090
+```
+
+Both ports serve plain HTTP, and `0.0.0.0` or an empty value publishes them on
+every interface of the host. Docker's published ports bypass host firewalls
+such as `ufw`, so restrict them to the proxy's address with your cloud
+firewall, security group or the `DOCKER-USER` chain, and keep them off the
+internet (the pre-flight checklist below: the frontend is not exposed publicly
+on port 3000). Leave both unset (or `127.0.0.1`) when the proxy runs on the
+host.
+
 ```bash
 COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
@@ -893,6 +973,13 @@ earlier releases kept in plaintext (API key secrets and monitor delivery URLs),
 and earlier releases cannot read the result. It prints one JSON summary and is
 idempotent, so running it again changes nothing. Before a later rollback, see
 [update/README.md](update/README.md#roll-back).
+
+The step also encrypts gateway webhook headers and signing secrets that earlier
+releases kept only in plaintext. v1.68.0 and earlier read and write only the
+plaintext columns: once this release has created a webhook or changed its
+headers or secret, an earlier release sends that webhook without them. After a
+rollback to such a release, enter the headers and secret of those webhooks
+again.
 
 The step also encrypts Model Hub provider and BYOK credentials that earlier
 releases stored in the reversible legacy encoding, and new and edited

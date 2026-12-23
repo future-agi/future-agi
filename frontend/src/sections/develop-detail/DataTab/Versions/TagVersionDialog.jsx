@@ -256,7 +256,7 @@ const TagVersionDialog = ({ open, datasetId, version, onClose }) => {
                       onClick={() => setRemoving(t)}
                       sx={{ color: "text.secondary" }}
                     >
-                      <Iconify icon="solar:close-linear" width={16} />
+                      <Iconify icon="solar:close-linear" width={14} />
                     </IconButton>
                   </CustomTooltip>
                 )}

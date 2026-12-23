@@ -40,7 +40,7 @@ func enforceCallerMetadata(r *http.Request, registration RouteInspection, key *a
 		// Preserve the handler's body error/size policy. Replaying a partial
 		// read after an I/O error could turn truncated input into a valid call.
 		if err != nil {
-			return "", models.ErrBadRequest("read_error", "Failed to read request body")
+			return "", bodyReadRefusal(err, "read_error", "Failed to read request body")
 		}
 		if int64(len(body)) > maxBodySize {
 			return "", &models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "request_too_large", Message: fmt.Sprintf("Request body exceeds maximum size of %d bytes", maxBodySize)}

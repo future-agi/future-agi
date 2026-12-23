@@ -39,7 +39,7 @@ function ProjectLink({ projectId, origin, children }) {
         color="inherit"
         size="small"
         aria-description={scope}
-        startIcon={<Iconify icon="solar:graph-up-linear" width={15} />}
+        startIcon={<Iconify icon="solar:graph-up-linear" width={14} />}
         sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
       >
         Project changes

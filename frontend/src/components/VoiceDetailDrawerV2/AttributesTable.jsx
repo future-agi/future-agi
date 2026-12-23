@@ -72,7 +72,7 @@ const AttributesTable = ({ attributes, maxHeight = "65vh" }) => {
           minHeight: 120,
         }}
       >
-        <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+        <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
           No attributes available
         </Typography>
       </Box>
@@ -98,7 +98,7 @@ const AttributesTable = ({ attributes, maxHeight = "65vh" }) => {
         >
           <Iconify
             icon="solar:magnifier-linear"
-            width={14}
+            width={13}
             color="text.disabled"
           />
           <Box
@@ -111,7 +111,7 @@ const AttributesTable = ({ attributes, maxHeight = "65vh" }) => {
               border: "none",
               outline: "none",
               bgcolor: "transparent",
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               fontFamily: "inherit",
               py: 0.25,
@@ -121,7 +121,7 @@ const AttributesTable = ({ attributes, maxHeight = "65vh" }) => {
           {query && (
             <Iconify
               icon="solar:close-linear"
-              width={12}
+              width={11}
               onClick={handleClearQuery}
               sx={{
                 cursor: "pointer",
@@ -140,7 +140,7 @@ const AttributesTable = ({ attributes, maxHeight = "65vh" }) => {
               borderColor: "divider",
             }}
           >
-            <Iconify icon="solar:copy-linear" width={14} />
+            <Iconify icon="solar:copy-linear" width={13} />
           </IconButton>
         </Tooltip>
       </Stack>

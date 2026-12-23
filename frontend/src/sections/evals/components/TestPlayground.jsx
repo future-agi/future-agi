@@ -1,8 +1,10 @@
 import {
   Box,
+  Checkbox,
   Chip,
   CircularProgress,
   IconButton,
+  ListItemText,
   Menu,
   MenuItem,
   Select,
@@ -59,6 +61,8 @@ import {
   buildTestMappingPayload,
   reconcileMappingToVariables,
 } from "../utils/evalTestMapping";
+import { parseParamOptions } from "../utils/parseParamOptions";
+import { unsavedDefinitionConfig } from "../utils/unsavedDefinition";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -399,7 +403,7 @@ const CustomJsonInput = ({
                   <Typography
                     variant="body2"
                     color="text.secondary"
-                    sx={{ fontSize: "12px" }}
+                    sx={{ fontSize: "11px" }}
                   >
                     Generating...
                   </Typography>
@@ -422,7 +426,7 @@ const CustomJsonInput = ({
                     flex: 1,
                     border: "none",
                     outline: "none",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     backgroundColor: "transparent",
                     color: "text.primary",
                     "&::placeholder": { color: "text.disabled" },
@@ -433,7 +437,7 @@ const CustomJsonInput = ({
                   variant="body2"
                   sx={{
                     flex: 1,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "text.secondary",
                     fontStyle: "italic",
                   }}
@@ -477,8 +481,8 @@ const CustomJsonInput = ({
                     <SvgColor
                       src="/assets/icons/navbar/ic_falcon_ai.svg"
                       sx={{
-                        width: 16,
-                        height: 16,
+                        width: 14,
+                        height: 14,
                         color: aiPrompt.trim()
                           ? "primary.main"
                           : "text.disabled",
@@ -489,7 +493,7 @@ const CustomJsonInput = ({
                 <IconButton size="small" onClick={handleClose}>
                   <Box
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.disabled",
                       lineHeight: 1,
                     }}
@@ -517,7 +521,7 @@ const CustomJsonInput = ({
                     width: "100%",
                     border: "none",
                     outline: "none",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     backgroundColor: "transparent",
                     color: "text.primary",
                     borderTop: "1px solid",
@@ -558,7 +562,7 @@ const CustomJsonInput = ({
               >
                 <SvgColor
                   src="/assets/icons/navbar/ic_falcon_ai.svg"
-                  sx={{ width: 18, height: 18, color: "primary.main" }}
+                  sx={{ width: 16, height: 16, color: "primary.main" }}
                 />
               </IconButton>
             </Tooltip>
@@ -570,7 +574,7 @@ const CustomJsonInput = ({
         <Typography
           variant="caption"
           color="status.danger.fg"
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
         >
           {jsonError}
         </Typography>
@@ -599,7 +603,7 @@ const CustomJsonInput = ({
               >
                 <Box
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "text.secondary",
                     fontFamily: "monospace",
                   }}
@@ -610,7 +614,7 @@ const CustomJsonInput = ({
                   {variable}
                 </Typography>
               </Box>
-              <Box sx={{ fontSize: "12px", color: "text.disabled" }}>→</Box>
+              <Box sx={{ fontSize: "11px", color: "text.disabled" }}>→</Box>
               <Select
                 size="small"
                 displayEmpty
@@ -633,7 +637,7 @@ const CustomJsonInput = ({
                     /* ignore */
                   }
                 }}
-                sx={{ flex: 1, fontSize: "12px", height: 30 }}
+                sx={{ flex: 1, fontSize: "11px", height: 30 }}
               >
                 <MenuItem value="" disabled>
                   Select column
@@ -706,6 +710,7 @@ const TestPlayground = React.forwardRef(
       // The page's form has changes not saved yet: setting a version as
       // default would load it over them.
       unsavedChanges = false,
+      unsavedDefinition = null,
       // Saved test inputs of the viewed version ({ key, tracing, dataset }
       // from resolveTestMappingSeed). A new key re-seeds the Tracing and
       // Dataset tabs; the page bumps it only when the user loads a version.
@@ -1278,6 +1283,7 @@ const TestPlayground = React.forwardRef(
               ...(runConfig ? { run_config: runConfig } : {}),
               mapping,
               ...(evalType === "code" ? { params } : {}),
+              ...unsavedDefinitionConfig(unsavedDefinition),
             },
           },
         );
@@ -1334,6 +1340,7 @@ const TestPlayground = React.forwardRef(
       executeCompositeAdhoc,
       handleCreditError,
       useWorkingCopy,
+      unsavedDefinition,
     ]);
 
     // Expose runTest and switchToVersion to parent via ref
@@ -1407,7 +1414,7 @@ const TestPlayground = React.forwardRef(
           >
             <Iconify
               icon="solar:play-linear"
-              width={14}
+              width={13}
               sx={{
                 color:
                   activeMainTab === "test" ? "primary.main" : "text.secondary",
@@ -1416,7 +1423,7 @@ const TestPlayground = React.forwardRef(
             <Typography
               variant="body2"
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: activeMainTab === "test" ? 500 : 400,
                 color:
                   activeMainTab === "test" ? "primary.main" : "text.secondary",
@@ -1445,7 +1452,7 @@ const TestPlayground = React.forwardRef(
             >
               <Iconify
                 icon="solar:history-linear"
-                width={14}
+                width={13}
                 sx={{
                   color:
                     activeMainTab === "versions"
@@ -1456,7 +1463,7 @@ const TestPlayground = React.forwardRef(
               <Typography
                 variant="body2"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: activeMainTab === "versions" ? 500 : 400,
                   color:
                     activeMainTab === "versions"
@@ -1650,7 +1657,7 @@ const TestPlayground = React.forwardRef(
                               m: 0,
                               p: 1.5,
                               fontFamily: "monospace",
-                              fontSize: "12px",
+                              fontSize: "11px",
                               lineHeight: 1.5,
                               whiteSpace: "pre-wrap",
                               wordBreak: "break-all",
@@ -1747,6 +1754,7 @@ const TestPlayground = React.forwardRef(
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={useWorkingCopy}
+                    unsavedDefinition={unsavedDefinition}
                     preferredMapping={seededDatasetMapping}
                     onTestMappingChange={handleDatasetMappingChange}
                   />
@@ -1791,6 +1799,7 @@ const TestPlayground = React.forwardRef(
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
                   useWorkingCopy={useWorkingCopy}
+                  unsavedDefinition={unsavedDefinition}
                   evalType={evalType}
                   evalTypeId={evalTypeId}
                   hostsFilter
@@ -1817,6 +1826,7 @@ const TestPlayground = React.forwardRef(
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
                   useWorkingCopy={useWorkingCopy}
+                  unsavedDefinition={unsavedDefinition}
                 />
               )}
 
@@ -1827,77 +1837,158 @@ const TestPlayground = React.forwardRef(
                     <Typography variant="body2" fontWeight={600} sx={{ mb: 1 }}>
                       Parameters
                     </Typography>
-                    {visibleFunctionParamEntries.map(([key, schema]) => (
-                      <Box
-                        key={key}
-                        sx={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 1,
-                          mb: 0.75,
-                        }}
-                      >
-                        <Tooltip
-                          title={
-                            configParamsDesc?.[key] || schema?.description || ""
-                          }
-                          placement="top"
-                        >
-                          <Typography
-                            variant="caption"
-                            sx={{
-                              minWidth: 90,
-                              fontFamily: "monospace",
-                              color: "primary.main",
-                            }}
-                          >
-                            {formatParamLabel(key)}
-                          </Typography>
-                        </Tooltip>
+                    {visibleFunctionParamEntries.map(([key, schema]) => {
+                      const desc =
+                        configParamsDesc?.[key] || schema?.description || "";
+                      const { options, helper } = parseParamOptions(desc);
+
+                      // Params that declare a fixed option set (e.g. detect_types)
+                      // render as a multi-select checkbox dropdown — all options
+                      // selected by default — with the description shown as a
+                      // helper line below instead of a hover tooltip.
+                      if (options.length > 0) {
+                        const raw = codeParams[key];
+                        const selected =
+                          raw === undefined ||
+                          raw === null ||
+                          String(raw).trim() === ""
+                            ? options
+                            : String(raw)
+                                .split(",")
+                                .map((v) => v.trim())
+                                .filter((v) => options.includes(v));
+                        return (
+                          <Box key={key} sx={{ mb: 1 }}>
+                            <Typography
+                              variant="caption"
+                              sx={{
+                                display: "block",
+                                mb: 0.5,
+                                fontFamily: "monospace",
+                                color: "primary.main",
+                              }}
+                            >
+                              {formatParamLabel(key)}
+                            </Typography>
+                            <Select
+                              multiple
+                              size="small"
+                              fullWidth
+                              value={selected}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const next = (
+                                  typeof val === "string"
+                                    ? val.split(",")
+                                    : val
+                                ).filter(Boolean);
+                                handleCodeParamChange(key, next.join(","));
+                              }}
+                              renderValue={(vals) => vals.join(", ")}
+                              sx={{
+                                typography: "caption",
+                                fontFamily: "monospace",
+                                bgcolor: "background.paper",
+                                "& .MuiSelect-select": { py: 0.75 },
+                              }}
+                            >
+                              {options.map((opt) => (
+                                <MenuItem key={opt} value={opt} dense>
+                                  <Checkbox
+                                    size="small"
+                                    checked={selected.includes(opt)}
+                                    sx={{ p: 0.5, mr: 1 }}
+                                  />
+                                  <ListItemText
+                                    primary={opt}
+                                    primaryTypographyProps={{
+                                      variant: "caption",
+                                      fontFamily: "monospace",
+                                    }}
+                                  />
+                                </MenuItem>
+                              ))}
+                            </Select>
+                            {helper && (
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                sx={{ display: "block", mt: 0.5 }}
+                              >
+                                {helper}
+                              </Typography>
+                            )}
+                          </Box>
+                        );
+                      }
+
+                      return (
                         <Box
-                          component="input"
-                          type={
-                            schema?.type === "integer" ||
-                            schema?.type === "number"
-                              ? "number"
-                              : "text"
-                          }
-                          placeholder={
-                            schema?.nullable
-                              ? "optional"
-                              : String(schema?.default ?? "")
-                          }
-                          value={codeParams[key] ?? ""}
-                          onChange={(e) => {
-                            // BE's `type: number` schema rejects strings; coerce here.
-                            const raw = e.target.value;
-                            const isNumeric =
-                              schema?.type === "integer" ||
-                              schema?.type === "number";
-                            let next = raw;
-                            if (isNumeric && raw !== "") {
-                              const n = Number(raw);
-                              if (!Number.isNaN(n)) next = n;
-                            }
-                            handleCodeParamChange(key, next);
-                          }}
+                          key={key}
                           sx={{
-                            flex: 1,
-                            px: 1,
-                            py: 0.5,
-                            fontSize: "12px",
-                            fontFamily: "monospace",
-                            border: "1px solid",
-                            borderColor: "divider",
-                            borderRadius: "6px",
-                            bgcolor: "background.paper",
-                            color: "text.primary",
-                            outline: "none",
-                            "&:focus": { borderColor: "primary.main" },
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 1,
+                            mb: 0.75,
                           }}
-                        />
-                      </Box>
-                    ))}
+                        >
+                          <Tooltip title={desc} placement="top">
+                            <Typography
+                              variant="caption"
+                              sx={{
+                                minWidth: 90,
+                                fontFamily: "monospace",
+                                color: "primary.main",
+                              }}
+                            >
+                              {formatParamLabel(key)}
+                            </Typography>
+                          </Tooltip>
+                          <Box
+                            component="input"
+                            type={
+                              schema?.type === "integer" ||
+                              schema?.type === "number"
+                                ? "number"
+                                : "text"
+                            }
+                            placeholder={
+                              schema?.nullable
+                                ? "optional"
+                                : String(schema?.default ?? "")
+                            }
+                            value={codeParams[key] ?? ""}
+                            onChange={(e) => {
+                              // BE's `type: number` schema rejects strings; coerce here.
+                              const rawVal = e.target.value;
+                              const isNumeric =
+                                schema?.type === "integer" ||
+                                schema?.type === "number";
+                              let next = rawVal;
+                              if (isNumeric && rawVal !== "") {
+                                const n = Number(rawVal);
+                                if (!Number.isNaN(n)) next = n;
+                              }
+                              handleCodeParamChange(key, next);
+                            }}
+                            sx={{
+                              flex: 1,
+                              px: 1,
+                              py: 0.5,
+                              typography: "caption",
+                              fontFamily: "monospace",
+                              border: "1px solid",
+                              borderColor: "divider",
+                              borderRadius: 1,
+                              bgcolor: "background.paper",
+                              color: "text.primary",
+                              outline: "none",
+                              "&:focus": { borderColor: "primary.main" },
+                            }}
+                          />
+                        </Box>
+                      );
+                    })}
                   </Box>
                 )}
             </Box>
@@ -2010,7 +2101,7 @@ const TestPlayground = React.forwardRef(
                           >
                             <Typography
                               sx={{
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 fontWeight: 600,
                                 fontFamily: "'IBM Plex Sans', sans-serif",
                                 color: isSelected
@@ -2048,7 +2139,7 @@ const TestPlayground = React.forwardRef(
                           >
                             <Typography
                               sx={{
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 fontWeight: 500,
                                 fontFamily: "'IBM Plex Sans', sans-serif",
                                 color: "text.primary",
@@ -2062,7 +2153,7 @@ const TestPlayground = React.forwardRef(
                                   px: 0.75,
                                   py: 0.125,
                                   borderRadius: "4px",
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   fontWeight: 600,
                                   fontFamily: "'IBM Plex Sans', sans-serif",
                                   backgroundColor: "status.success.bg",
@@ -2079,7 +2170,7 @@ const TestPlayground = React.forwardRef(
                                   px: 0.75,
                                   py: 0.125,
                                   borderRadius: "4px",
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   fontWeight: 600,
                                   fontFamily: "'IBM Plex Sans', sans-serif",
                                   backgroundColor: "status.discovery.bg",
@@ -2114,7 +2205,7 @@ const TestPlayground = React.forwardRef(
                               >
                                 <Typography
                                   sx={{
-                                    fontSize: "12px",
+                                    fontSize: "11px",
                                     fontWeight: 600,
                                     color: "primary.main",
                                   }}
@@ -2124,7 +2215,7 @@ const TestPlayground = React.forwardRef(
                               </Box>
                               <Typography
                                 sx={{
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   fontWeight: 400,
                                   fontFamily: "'IBM Plex Sans', sans-serif",
                                   color: "text.secondary",
@@ -2158,7 +2249,7 @@ const TestPlayground = React.forwardRef(
                           >
                             <Iconify
                               icon="solar:menu-dots-bold"
-                              width={16}
+                              width={14}
                               sx={{ color: "text.secondary" }}
                             />
                           </IconButton>
@@ -2193,7 +2284,7 @@ const TestPlayground = React.forwardRef(
                     >
                       <Iconify
                         icon="solar:star-bold"
-                        width={16}
+                        width={14}
                         sx={{ color: "status.warning.fg" }}
                       />
                       <Box>
@@ -2216,7 +2307,7 @@ const TestPlayground = React.forwardRef(
                   <MenuItem onClick={handleRestore} sx={{ gap: 1, py: 1 }}>
                     <Iconify
                       icon="solar:restart-bold"
-                      width={16}
+                      width={14}
                       sx={{ color: "info.main" }}
                     />
                     Restore Version
@@ -2254,6 +2345,7 @@ TestPlayground.propTypes = {
   onColumnsLoaded: PropTypes.func,
   onVersionSelect: PropTypes.func,
   unsavedChanges: PropTypes.bool,
+  unsavedDefinition: PropTypes.object,
   errorLocalizerEnabled: PropTypes.bool,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,

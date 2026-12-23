@@ -41,7 +41,7 @@ export const PromptEditor = ({
       sx={{
         "& .MuiInputBase-root": {
           fontFamily: MONO,
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.55,
           bgcolor: "background.neutral",
         },

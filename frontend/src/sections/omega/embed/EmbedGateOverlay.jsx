@@ -163,7 +163,7 @@ export default function EmbedGateOverlay({
           >
             <EmbedGateIcon
               name={ICON[status] || ICON[EMBED_STATUS.timeout]}
-              sx={{ fontSize: 20 }}
+              sx={{ fontSize: 18 }}
             />
           </Box>
           <Stack spacing={0.75}>
@@ -203,7 +203,7 @@ export default function EmbedGateOverlay({
                 color="inherit"
                 onClick={openDirectly}
                 endIcon={
-                  <EmbedGateIcon name="external" sx={{ fontSize: 16 }} />
+                  <EmbedGateIcon name="external" sx={{ fontSize: 14 }} />
                 }
               >
                 {`Open ${label} directly`}

@@ -119,7 +119,7 @@ export default function SigningSecretDialog({
             p: 1.5,
             m: 0,
             bgcolor: "background.neutral",
-            fontSize: 12,
+            fontSize: 11,
             overflow: "auto",
             fontFamily: "monospace",
           }}

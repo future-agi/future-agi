@@ -154,6 +154,12 @@ VIEWER_REFUSALS = [
     ("delete", f"{ENVIRONMENT}actors/caller/", "change actors"),
     ("post", f"{ENVIRONMENT}actor-validation/", "change actors"),
     ("put", f"{ENVIRONMENT}actor-limits/", "change actor limits"),
+    ("post", f"{ENVIRONMENT}drafts/hand-edits/", "edit the environment's contract"),
+    (
+        "post",
+        f"{ENVIRONMENT}drafts/hand-edits/{OTHER.hex}/undo/",
+        "edit the environment's contract",
+    ),
     ("post", f"{ENVIRONMENT}actor-unresolved/accept/", "change actors"),
     ("put", f"{ENVIRONMENT}observability/", "change observability"),
     ("put", f"{ENVIRONMENT}scenario-tags/scenarios/one/", "change scenario tags"),
@@ -232,6 +238,21 @@ VIEWER_REFUSALS = [
         "post",
         f"{ENVIRONMENT}agent-policy/",
         "change whether an environment follows production",
+    ),
+    (
+        "post",
+        f"/simulate/v3/test-executions/{ID}/share/",
+        "share a simulation run",
+    ),
+    (
+        "delete",
+        f"/simulate/v3/test-executions/{ID}/share/",
+        "revoke a simulation run share link",
+    ),
+    (
+        "post",
+        "/simulate/api/run-groups/",
+        "start a run group",
     ),
     (
         "post",

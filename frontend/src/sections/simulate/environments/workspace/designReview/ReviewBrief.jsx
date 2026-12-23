@@ -21,7 +21,7 @@ export function ReviewBanner({ text, cta, onClick }) {
     >
       <Iconify
         icon="solar:danger-triangle-linear"
-        width={16}
+        width={14}
         sx={{ color: "status.warning.fg", flexShrink: 0 }}
       />
       <Typography sx={{ typography: "s1", color: "text.primary", flex: 1 }}>

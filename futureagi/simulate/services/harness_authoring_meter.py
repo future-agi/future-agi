@@ -238,6 +238,8 @@ def _price_request(request):
         request.save(update_fields=["report", "updated_at"])
         return
     try:
+        # Priced when the gateway served it, the instant its usage event
+        # carries, not when the webhook or a replay gets to it.
         record = _authoring_stage_record(
             {
                 "stage": "gateway-authoring",
@@ -245,7 +247,8 @@ def _price_request(request):
                 "tokens_in": request.tokens_in,
                 "tokens_out": request.tokens_out,
                 "tokens_cached": request.tokens_cached,
-            }
+            },
+            at=request.observed_at,
         )
     except HostedHarnessError as exc:
         request.pricing_error = exc.code
@@ -312,27 +315,59 @@ def audit_guest_spend(attempt):
     from simulate.services.harness_usage import priced_authoring_records
 
     requests = HarnessAuthoringRequest.no_workspace_objects.filter(key__attempt=attempt)
-    measured = sum(
-        record["credits"]
+    # A request that is not billable has no record, one not yet priced no report.
+    served = [
+        record
         for report in requests.exclude(report__isnull=True).values_list(
             "report", flat=True
         )
         if report is not None
         for record in report["records"]
-    )
+    ]
+    billed = sum(record["credits"] for record in served)
     metadata = (attempt.job.payload or {}).get("metadata") or {}
     spend = ((metadata.get("harness_spend") or {}).get("attempts") or {}).get(
         str(attempt.attempt_number)
     ) or {}
-    records, _ = priced_authoring_records(spend, at=attempt.created_at)
-    reported = sum(record["credits"] for record in records)
+    ledger, _ = priced_authoring_records(spend, at=attempt.created_at)
+    # The question is whether the ledger reported the tokens served, so both
+    # sides are summed per model and priced by one function at one instant: the
+    # gateway's own per-request rates and roundings would differ from the
+    # ledger's by price alone. The billed total stays in the line.
+    measured = _credits_per_model(served, at=attempt.created_at)
+    reported = _credits_per_model(ledger, at=attempt.created_at)
     if measured > reported + 0.000001:
         logger.warning(
-            "authoring_usage_discrepancy attempt=%s measured_credits=%s reported_credits=%s",
+            "authoring_usage_discrepancy attempt=%s measured_credits=%s "
+            "reported_credits=%s billed_credits=%s",
             attempt.id,
             measured,
             reported,
+            billed,
         )
+
+
+def _credits_per_model(records, *, at):
+    """Credits of `records`' tokens summed per model, each sum priced once at `at`.
+
+    Through the ledger's own pricing, which catches: a model with no price at
+    `at` drops out of the sum instead of raising where the audit runs.
+    """
+    from simulate.services.harness_usage import priced_authoring_records
+
+    totals: dict[str, dict[str, int]] = {}
+    for record in records:
+        counts = totals.setdefault(
+            record["model"], {"tokens_in": 0, "tokens_out": 0, "tokens_cached": 0}
+        )
+        for field in counts:
+            counts[field] += record[field]
+    stages = [
+        {"stage": f"model-{index}", "models": [model], **counts}
+        for index, (model, counts) in enumerate(sorted(totals.items()))
+    ]
+    priced, _ = priced_authoring_records({"stages": stages}, at=at)
+    return sum(record["credits"] for record in priced)
 
 
 def revoke_attempt_keys(attempt_id):

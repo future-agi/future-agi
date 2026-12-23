@@ -320,7 +320,7 @@ export default function AlertConfiguration({
             ...xAxisRange,
             labels: {
               datetimeUTC: false,
-              style: { fontSize: "12px", colors: theme.palette.text.tertiary },
+              style: { fontSize: "11px", colors: theme.palette.text.tertiary },
             },
           },
           tooltip: { ...options.tooltip, x: { format: "dd MMM HH:mm" } },

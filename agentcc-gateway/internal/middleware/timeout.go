@@ -7,22 +7,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// ErrRequestTimeLimit is the cause of a context that the request's own time
-// limit ended: the client's timeout header (here), or its x-agentcc-deadline-ms
-// (the server's attempt contexts). context.Cause reads it, so the gateway can
-// tell that limit from its own timeouts for a model. It is a
-// context.DeadlineExceeded to errors.Is and reads the same, so a caller that
-// sees it where it saw the bare deadline error decides as before.
-var ErrRequestTimeLimit error = requestTimeLimit{}
-
-type requestTimeLimit struct{}
-
-func (requestTimeLimit) Error() string   { return context.DeadlineExceeded.Error() }
-func (requestTimeLimit) Unwrap() error   { return context.DeadlineExceeded }
-func (requestTimeLimit) Timeout() bool   { return true }
-func (requestTimeLimit) Temporary() bool { return true }
+// ErrRequestTimeLimit is models.ErrRequestTimeLimit, the cause of a context
+// that the client's own timeout header ended.
+var ErrRequestTimeLimit = models.ErrRequestTimeLimit
 
 // RequestTimeoutHeader reads the timeout a client asked for on this request.
 // x-agentcc-timeout takes a Go duration ("30s", "500ms"); x-agentcc-request-timeout
@@ -95,12 +86,12 @@ func TimeoutSkipping(maxTimeout time.Duration, exact []string, prefixes []string
 			var cause error
 			if d, ok := RequestTimeoutHeader(r); ok && d < timeout {
 				timeout = d
-				cause = ErrRequestTimeLimit
+				cause = models.RequestTimeLimit(d)
 			}
 
 			setWriteDeadline(w, timeout)
 
-			ctx, cancel := context.WithTimeoutCause(r.Context(), timeout, cause)
+			ctx, cancel := context.WithTimeoutCause(models.WithGatewayTimeout(r.Context()), timeout, cause)
 			defer cancel()
 
 			next.ServeHTTP(w, r.WithContext(ctx))

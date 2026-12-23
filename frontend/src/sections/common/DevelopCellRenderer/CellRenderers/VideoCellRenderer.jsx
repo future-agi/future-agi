@@ -80,7 +80,7 @@ const VideoCellRenderer = ({
                 icon={
                   error ? "solar:danger-circle-linear" : "solar:play-linear"
                 }
-                width={14}
+                width={13}
                 sx={{
                   position: "absolute",
                   left: "50%",
@@ -99,8 +99,8 @@ const VideoCellRenderer = ({
                     bottom: 1,
                     px: 0.375,
                     borderRadius: 0.25,
-                    fontSize: 11,
-                    lineHeight: "13px",
+                    fontSize: 10,
+                    lineHeight: "12px",
                     color: "common.white",
                     bgcolor: "rgba(0,0,0,0.6)",
                   }}

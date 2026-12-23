@@ -23,7 +23,8 @@ import { formatPath } from "src/sections/common/Values/faPath";
 
 const JSON_TYPES = new Set(["json", "array", "object", "conversation"]);
 
-const typeOfSchema = (schema, value) => {
+/** The JSON type a schema (or, without one, a value) describes. Pure. */
+export const typeOfSchema = (schema, value) => {
   const t = Array.isArray(schema?.type)
     ? schema.type.find((x) => x !== "null")
     : schema?.type;
@@ -262,7 +263,7 @@ function Field({ schema, value, steps, name, onChange, disabled }) {
                 )
               }
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Stack>
         ))}
@@ -270,7 +271,7 @@ function Field({ schema, value, steps, name, onChange, disabled }) {
           size="small"
           variant="text"
           disabled={disabled}
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => onChange(steps, [...list, emptyFor(schema?.items)])}
           sx={{ alignSelf: "flex-start", typography: "s2" }}
         >

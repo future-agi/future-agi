@@ -245,8 +245,9 @@ export default function useRowActions({
     meta: { errorHandled: true },
     mutationFn: (column) => {
       setRerunningId(column.id);
+      const runPromptId = column.source_id ?? column.sourceId ?? column.id;
       return axios.post(endpoints.develop.evaluateRunRows(), {
-        run_prompt_ids: [column.id],
+        run_prompt_ids: [runPromptId],
         row_ids: [rowId],
         selected_all_rows: false,
       });

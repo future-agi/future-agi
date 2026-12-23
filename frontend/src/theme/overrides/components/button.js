@@ -5,9 +5,49 @@ import { buttonClasses } from "@mui/material/Button";
 
 const COLORS = ["primary", "secondary", "info", "success", "warning", "error"];
 
+// Button sizes per density. "compact" is the app-wide 90% scale; "classic" is
+// the pre-density size that <ClassicDensity> (projects list, loaders) keeps.
+// Each size: [height, fontSize, lineHeight, paddingX, text-variant paddingX].
+const SIZES = {
+  compact: {
+    small: [26, 10, "14px", 8, 6],
+    medium: [28, 11, "16px", 10, 6],
+    large: [32, 11, "16px", 12, 8],
+    icon: 14,
+    iconGap: 4,
+    iconButtonMediumPadding: 4,
+  },
+  classic: {
+    small: [28, 11, "16px", 10, 8],
+    medium: [32, 12, "18px", 12, 8],
+    large: [36, 12, "18px", 14, 10],
+    icon: 16,
+    iconGap: 6,
+    iconButtonMediumPadding: 6,
+  },
+};
+
 // ----------------------------------------------------------------------
 
-export function button(theme) {
+// Small and medium zero the vertical padding; large keeps MUI's.
+function sizeStyle(
+  [height, fontSize, lineHeight, padX, textPadX],
+  textVariant,
+  zeroY = true,
+) {
+  return {
+    height,
+    fontSize,
+    lineHeight,
+    paddingLeft: padX,
+    paddingRight: padX,
+    ...(zeroY && { paddingTop: 0, paddingBottom: 0 }),
+    ...(textVariant && { paddingLeft: textPadX, paddingRight: textPadX }),
+  };
+}
+
+export function button(theme, density = "compact") {
+  const sizes = SIZES[density];
   const lightMode = theme.palette.mode === "light";
 
   const rootStyles = (ownerState) => {
@@ -100,9 +140,9 @@ export function button(theme) {
         // height: theme.spacing(2),
         // width: theme.spacing(2),
         marginLeft: 0,
-        marginRight: 6,
-        "& .svg-color": { height: 16, width: 16 },
-        "& svg": { height: 16, width: 16 },
+        marginRight: sizes.iconGap,
+        "& .svg-color": { height: sizes.icon, width: sizes.icon },
+        "& svg": { height: sizes.icon, width: sizes.icon },
       },
       "&.Mui-disabled": {
         "& .MuiButton-startIcon, & .MuiButton-endIcon": {
@@ -185,38 +225,13 @@ export function button(theme) {
       },
     };
 
-    // Sizes: 28 / 32 / 36 (design-system controls), 12px label at 500.
+    // Sizes per density (SIZES above), label at 500.
     const size = {
       fontWeight: 500,
       boxShadow: "none",
-      ...(smallSize && {
-        height: 28,
-        fontSize: 11,
-        lineHeight: "16px",
-        paddingLeft: 10,
-        paddingRight: 10,
-        paddingTop: 0,
-        paddingBottom: 0,
-        ...(textVariant && { paddingLeft: 8, paddingRight: 8 }),
-      }),
-      ...(mediumSize && {
-        height: 32,
-        fontSize: 12,
-        lineHeight: "18px",
-        paddingLeft: 12,
-        paddingRight: 12,
-        paddingTop: 0,
-        paddingBottom: 0,
-        ...(textVariant && { paddingLeft: 8, paddingRight: 8 }),
-      }),
-      ...(largeSize && {
-        height: 36,
-        fontSize: 12,
-        lineHeight: "18px",
-        paddingLeft: 14,
-        paddingRight: 14,
-        ...(textVariant && { paddingLeft: 10, paddingRight: 10 }),
-      }),
+      ...(smallSize && sizeStyle(sizes.small, textVariant)),
+      ...(mediumSize && sizeStyle(sizes.medium, textVariant)),
+      ...(largeSize && sizeStyle(sizes.large, textVariant, false)),
       "@media (max-width: 600px) and (pointer: coarse)": {
         minHeight: 44,
         minWidth: 44,
@@ -237,7 +252,13 @@ export function button(theme) {
         },
       };
 
-    return [defaultStyle, ...colorStyle, disabledState, size, outlinedNeutral || {}];
+    return [
+      defaultStyle,
+      ...colorStyle,
+      disabledState,
+      size,
+      outlinedNeutral || {},
+    ];
   };
 
   return {
@@ -258,7 +279,7 @@ export function button(theme) {
           },
         },
         sizeSmall: { padding: 4 },
-        sizeMedium: { padding: 6 },
+        sizeMedium: { padding: sizes.iconButtonMediumPadding },
       },
     },
     MuiButton: {

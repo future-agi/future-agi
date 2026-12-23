@@ -107,7 +107,7 @@ function Step({ icon, value, label }) {
           color: "text.primary",
         }}
       >
-        <Iconify icon={icon} width={16} />
+        <Iconify icon={icon} width={14} />
       </Box>
       <Typography
         variant="l3"
@@ -209,7 +209,7 @@ export default function HubTopicsHow({ projectId, onClose }) {
       >
         <Iconify
           icon="solar:moon-linear"
-          width={14}
+          width={13}
           sx={{ flexShrink: 0, mt: 0.25 }}
         />
         <Typography variant="s3" component="p" sx={{ m: 0 }}>

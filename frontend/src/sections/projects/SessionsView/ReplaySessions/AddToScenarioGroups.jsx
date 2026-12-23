@@ -53,8 +53,8 @@ const ScenarioGroupCard = ({ group, selectedGroup, setSelectedGroup }) => {
         >
           <SvgColor
             sx={{
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
               bgcolor: "text.primary",
             }}
             src={SCENARIO_TYPES[group.scenarioType].icon}

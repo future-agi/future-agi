@@ -55,7 +55,7 @@ export default function RunSelectionMore({ runs, onFilterToSelected }) {
           data-testid="run-selection-more"
           sx={{ flexShrink: 0 }}
         >
-          <Iconify icon="solar:menu-dots-linear" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={16} />
         </IconButton>
       </CustomTooltip>
       <Menu
@@ -75,7 +75,7 @@ export default function RunSelectionMore({ runs, onFilterToSelected }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:tag-linear" width={16} />
+              <Iconify icon="solar:tag-linear" width={14} />
             </ListItemIcon>
             <ListItemText primary="Tag…" />
           </MenuItem>
@@ -87,7 +87,7 @@ export default function RunSelectionMore({ runs, onFilterToSelected }) {
             sx={{ cursor: "not-allowed" }}
           >
             <ListItemIcon sx={{ color: "text.disabled" }}>
-              <Iconify icon="solar:tag-linear" width={16} />
+              <Iconify icon="solar:tag-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Tag…"
@@ -105,7 +105,7 @@ export default function RunSelectionMore({ runs, onFilterToSelected }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:filter-linear" width={16} />
+              <Iconify icon="solar:filter-linear" width={14} />
             </ListItemIcon>
             <ListItemText primary="Filter to selected" />
           </MenuItem>

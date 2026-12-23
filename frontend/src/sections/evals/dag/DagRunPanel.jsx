@@ -20,7 +20,7 @@ import useDagInputs from "./useDagInputs";
 
 // The server runs at most this many rows a run.
 export const RUN_ROWS = 20;
-const fieldSx = { "& .MuiInputBase-root": { fontSize: "13px" } };
+const fieldSx = { "& .MuiInputBase-root": { fontSize: "12px" } };
 
 /** The run request body, or the reasons it cannot be sent yet. Pure. */
 export function runRequestOf({ datasetId, vars, mapping }) {

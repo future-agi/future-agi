@@ -1,8 +1,7 @@
 import React, { memo } from "react";
 import { Box, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
-import SvgColor from "src/components/svg-color";
-import { NODE_TYPE_CONFIG } from "src/sections/agent-playground/utils/constants";
+import NodeTypeIcon from "src/sections/agent-playground/nodeKit/NodeTypeIcon";
 import { EXECUTION_STATUS } from "src/sections/agent-playground/utils/workflowExecution";
 import {
   getStatusBorderColor,
@@ -26,9 +25,6 @@ const ExecutionNode = ({ data }) => {
   const isSkipped = isSkippedExecutionStatus(nodeStatus);
   const isDimmed = isPending || isSkipped;
   const isRunning = nodeStatus?.toLowerCase() === EXECUTION_STATUS.RUNNING;
-
-  const config =
-    NODE_TYPE_CONFIG[frontendNodeType] || NODE_TYPE_CONFIG.llm_prompt || {};
 
   const statusBorderColor = getStatusBorderColor(
     nodeStatus,
@@ -121,14 +117,7 @@ const ExecutionNode = ({ data }) => {
               flexShrink: 0,
             }}
           >
-            <SvgColor
-              src={config.iconSrc ?? "/assets/icons/ic_chat_single.svg"}
-              sx={{
-                width: 16,
-                height: 16,
-                bgcolor: config.color ?? "status.warning.solid",
-              }}
-            />
+            <NodeTypeIcon type={frontendNodeType} />
           </Box>
           <Typography
             typography="s2_1"
@@ -148,7 +137,7 @@ const ExecutionNode = ({ data }) => {
                 borderRadius: 0.5,
                 bgcolor: "error.main",
                 color: "error.contrastText",
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: 600,
                 letterSpacing: "0.04em",
                 lineHeight: 1.4,

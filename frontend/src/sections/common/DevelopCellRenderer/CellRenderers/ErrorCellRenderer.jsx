@@ -151,7 +151,7 @@ const ErrorCellRendererBody = ({
         >
           <Iconify
             icon="solar:lock-linear"
-            width={16}
+            width={14}
             sx={{ flexShrink: 0, color: "text.primary" }}
           />
           <Typography typography="s2">{ctaText}</Typography>

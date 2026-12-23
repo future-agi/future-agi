@@ -37,7 +37,7 @@ it.each([
     { kind: "api_key", mode: "shared" },
     "Disconnect Slate Mail?",
     "Disconnect app",
-    "Future AGI removes the stored key. This does not revoke it at Slate Labs. To revoke it, use your Slate Labs account settings.",
+    "Future AGI removes the stored key but doesn't revoke it. Revoke it in your Slate Labs account settings.",
   ],
   [
     { kind: "none", mode: "none" },
@@ -87,6 +87,6 @@ it("uses the catalog app name if the key vendor is not listed", () => {
     />,
   );
   expect(screen.getByRole("dialog")).toHaveTextContent(
-    "To revoke it, use your Slate Mail account settings.",
+    "Revoke it in your Slate Mail account settings.",
   );
 });

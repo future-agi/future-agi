@@ -8,6 +8,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import RerunScopeField from "../RerunScopeField";
 import {
   EDIT_RUN_PROMPT_BODY,
+  EXPRESSION_COLUMN_BODY,
   RERUN_EVERY_ROW_LINE,
   RERUN_OPERATION_BODY,
   rerunScopeSupported,
@@ -21,7 +22,11 @@ const SWAGGER = JSON.parse(
   ),
 );
 
-const definitions = [RERUN_OPERATION_BODY, EDIT_RUN_PROMPT_BODY];
+const definitions = [
+  RERUN_OPERATION_BODY,
+  EXPRESSION_COLUMN_BODY,
+  EDIT_RUN_PROMPT_BODY,
+];
 const scopes = [
   ["all", "Re-run all rows"],
   ["changed", "Only rows whose inputs changed"],
@@ -32,6 +37,11 @@ const bodies = {
   [RERUN_OPERATION_BODY]: {
     operation_type: "api_call",
     config: { url: "https://example.com", method: "GET" },
+  },
+  [EXPRESSION_COLUMN_BODY]: {
+    name: "Derived",
+    expression: "score > 0.5",
+    column_id: "col-1",
   },
   [EDIT_RUN_PROMPT_BODY]: {
     dataset_id: "dataset",
@@ -125,11 +135,67 @@ describe("selective rerun contracts", () => {
         screen.getByRole("radio", { name: "Only failed cells", exact: true }),
       );
       expect(onChange).toHaveBeenLastCalledWith("failed");
+      expect(
+        screen.queryByRole("radio", {
+          name: "Only rows whose inputs changed",
+          exact: true,
+        }),
+      ).not.toBeInTheDocument();
     } else {
       expect(screen.getByTestId("rerun-scope-line")).toHaveTextContent(
         RERUN_EVERY_ROW_LINE,
       );
       expect(screen.queryAllByRole("radio")).toHaveLength(0);
     }
+  });
+
+  it("renders all three scope options including changed for ExpressionColumnRequest", () => {
+    const onChange = vi.fn();
+    render(
+      <RerunScopeField
+        value="changed"
+        onChange={onChange}
+        definition={EXPRESSION_COLUMN_BODY}
+      />,
+    );
+    const changedRadio = screen.getByRole("radio", {
+      name: "Only rows whose inputs changed",
+      exact: true,
+    });
+    expect(changedRadio).toBeChecked();
+    expect(
+      screen.getByRole("radio", { name: "Re-run all rows", exact: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: "Only failed cells", exact: true }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers all three scopes when editing a Run Prompt column", () => {
+    expect(
+      SWAGGER.definitions?.[EDIT_RUN_PROMPT_BODY]?.properties?.scope?.enum,
+    ).toEqual(["all", "changed", "failed"]);
+    const onChange = vi.fn();
+    render(
+      <RerunScopeField
+        value="all"
+        onChange={onChange}
+        definition={EDIT_RUN_PROMPT_BODY}
+      />,
+    );
+    expect(screen.queryByTestId("rerun-scope-line")).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("radio", {
+        name: "Only rows whose inputs changed",
+        exact: true,
+      }),
+    );
+    expect(onChange).toHaveBeenLastCalledWith("changed");
+    expect(
+      screen.getByRole("radio", { name: "Re-run all rows", exact: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: "Only failed cells", exact: true }),
+    ).toBeInTheDocument();
   });
 });

@@ -95,7 +95,7 @@ export default function CompareWithPicker({
             onClick={(e) => setAnchor(e.currentTarget)}
             sx={{ ml: -0.5 }}
           >
-            <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
           </IconButton>
         </CustomTooltip>
       )}
@@ -113,7 +113,7 @@ export default function CompareWithPicker({
           : {})}
         slotProps={{ paper: { sx: { maxHeight: 360, minWidth: 260 } } }}
       >
-        <ListSubheader sx={{ typography: "s3", lineHeight: "28px" }}>
+        <ListSubheader sx={{ typography: "s3", lineHeight: "25px" }}>
           {`Compare ${run.label} with…`}
           {!sideOn && (
             <Box
@@ -138,7 +138,7 @@ export default function CompareWithPicker({
             ? [
                 <ListSubheader
                   key={`g-${g.key}`}
-                  sx={{ typography: "s3", lineHeight: "28px", pl: 3 }}
+                  sx={{ typography: "s3", lineHeight: "25px", pl: 3 }}
                 >
                   {g.title}
                 </ListSubheader>,
@@ -147,7 +147,7 @@ export default function CompareWithPicker({
             : mine.map(item);
         })}
         {rest.length ? (
-          <ListSubheader sx={{ typography: "s3", lineHeight: "28px" }}>
+          <ListSubheader sx={{ typography: "s3", lineHeight: "25px" }}>
             Other experiments
           </ListSubheader>
         ) : null}
@@ -175,7 +175,7 @@ export default function CompareWithPicker({
             data-testid="compare-with-other-dataset"
           >
             <ListItemIcon>
-              <Iconify icon="solar:key-linear" width={18} />
+              <Iconify icon="solar:key-linear" width={16} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s2" }}>
               {MATCH_LABEL}

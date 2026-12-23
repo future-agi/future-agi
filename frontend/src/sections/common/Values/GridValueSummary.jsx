@@ -43,7 +43,7 @@ const Chip = ({ children, mono = false, tone }) => (
       px: 0.625,
       borderRadius: 0.5,
       typography: "s3",
-      lineHeight: "18px",
+      lineHeight: "16px",
       whiteSpace: "nowrap",
       overflow: "hidden",
       textOverflow: "ellipsis",
@@ -246,7 +246,7 @@ const GridValueSummary = ({ value, dataType, fallback, bare = false }) => {
           <Box
             key={i}
             sx={{
-              lineHeight: "14px",
+              lineHeight: "13px",
               height: 14,
               whiteSpace: "pre",
               overflow: "hidden",
@@ -401,7 +401,7 @@ const GridValueSummary = ({ value, dataType, fallback, bare = false }) => {
             component="span"
             sx={{
               fontFamily: MONO,
-              fontSize: 11,
+              fontSize: 10,
               whiteSpace: "pre-wrap",
               wordBreak: "break-word",
             }}

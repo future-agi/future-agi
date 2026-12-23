@@ -47,8 +47,11 @@ const renderEdit = () =>
     </QueryClientProvider>,
   );
 const saveButton = () => screen.getByRole("button", { name: "Save changes" });
-const typeKey = (value) =>
+const typeKey = (value) => {
+  const updateBtn = screen.queryByRole("button", { name: "Update key" });
+  if (updateBtn) fireEvent.click(updateBtn);
   fireEvent.change(screen.getByLabelText(/^API key/), { target: { value } });
+};
 
 beforeEach(() => {
   updateMutate.mockReset();

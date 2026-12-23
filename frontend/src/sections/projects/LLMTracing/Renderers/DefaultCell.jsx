@@ -63,7 +63,7 @@ const DefaultCell = memo(
     };
 
     const textStyle = {
-      fontSize: "12px",
+      fontSize: "11px",
       fontWeight: 400,
       color: color || "text.primary",
       overflow: "hidden",

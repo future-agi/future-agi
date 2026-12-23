@@ -22,7 +22,7 @@ const ThumbsRatingSelectField = ({
           <Box display="flex" alignItems="center" gap={1}>
             <Iconify
               icon="solar:like-linear"
-              width={24}
+              width={22}
               sx={{ color: "success.main" }}
             />
           </Box>
@@ -34,7 +34,7 @@ const ThumbsRatingSelectField = ({
           <Box display="flex" alignItems="center" gap={1}>
             <Iconify
               icon="solar:dislike-linear"
-              width={24}
+              width={22}
               sx={{ color: "error.main" }}
             />
           </Box>
@@ -124,7 +124,7 @@ const ThumbsRatingSelectField = ({
                     icon={
                       selected ? "solar:like-linear" : "solar:dislike-linear"
                     }
-                    width={24}
+                    width={22}
                     sx={{
                       color: selected ? "success.main" : "error.main",
                     }}

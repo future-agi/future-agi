@@ -48,7 +48,7 @@ export default function SafetyRow({ rule, value = "real", onChange }) {
       >
         <Iconify
           icon="solar:shield-check-linear"
-          width={16}
+          width={14}
           sx={{ color: "success.main", flexShrink: 0, mt: "2px" }}
         />
         <Typography typography="s2">{rule.line}</Typography>

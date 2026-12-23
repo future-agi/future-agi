@@ -169,11 +169,17 @@ class DesignImpactRuleSerializer(serializers.Serializer):
     text = serializers.CharField()
 
 
+class DesignImpactUseCaseSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    text = serializers.CharField()
+
+
 class DesignImpactSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=("table", "tool"))
     id = serializers.CharField()
     tools = DesignImpactToolSerializer(many=True)
     rules = DesignImpactRuleSerializer(many=True)
+    use_cases = DesignImpactUseCaseSerializer(many=True)
 
 
 class ScratchDesignEditRequestSerializer(serializers.Serializer):

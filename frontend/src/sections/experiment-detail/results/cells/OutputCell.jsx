@@ -65,7 +65,7 @@ export const TrialStepper = ({ trial, trials, onChange, size = "small" }) => (
       onClick={() => onChange(trial - 1)}
       sx={{ p: 0 }}
     >
-      <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+      <Iconify icon="solar:alt-arrow-left-linear" width={14} />
     </IconButton>
     <Typography
       typography="s3"
@@ -81,7 +81,7 @@ export const TrialStepper = ({ trial, trials, onChange, size = "small" }) => (
       onClick={() => onChange(trial + 1)}
       sx={{ p: 0 }}
     >
-      <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+      <Iconify icon="solar:alt-arrow-right-linear" width={14} />
     </IconButton>
   </Stack>
 );
@@ -394,7 +394,7 @@ const OutputCell = ({ data, context, runId }) => {
               size="small"
               variant="outlined"
               color="inherit"
-              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+              startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
               onClick={(e) => {
                 e.stopPropagation();
                 ctx.onRerunCell(data, runId);

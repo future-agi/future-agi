@@ -137,7 +137,7 @@ const OptimizeTable = ({
                           // });
                         }}
                         startIcon={
-                          <Iconify icon="solar:info-circle-bold" width="16px" />
+                          <Iconify icon="solar:info-circle-bold" width="14px" />
                         }
                         variant="outlined"
                         size="small"

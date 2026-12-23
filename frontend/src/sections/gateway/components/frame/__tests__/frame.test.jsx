@@ -43,8 +43,8 @@ function renderFrame(ui, mode = "light") {
 }
 
 describe("GatewayPageFrame", () => {
-  // DS foundation adae445253: gateway titles use title_sm (15 px, 600).
-  it("draws an 15 px semibold title, one line of description and actions", async () => {
+  // The gateway title is PageHeader's own title, with no gateway override.
+  it("draws PageHeader's semibold title, one line of description and actions", async () => {
     renderFrame(
       <GatewayPageFrame
         title="Request logs"
@@ -59,7 +59,7 @@ describe("GatewayPageFrame", () => {
       name: "Request logs",
     });
     const style = window.getComputedStyle(title);
-    expect(style.fontSize).toBe("0.9375rem");
+    expect(style.fontSize).toBe("14px");
     expect(style.fontWeight).toBe("600");
     expect(
       screen.getByText("Every request through the gateway"),

@@ -185,7 +185,7 @@ export default function TcGraphView({
             size="small"
             color="inherit"
             onClick={(e) => setMenu(e.currentTarget)}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
             sx={{ typography: "s2", flexShrink: 0 }}
             data-testid="graph-compare-with"
           >
@@ -261,7 +261,7 @@ export default function TcGraphView({
       </CustomTooltip>
       <CustomTooltip show size="small" type="black" title="Fit the graph (0)">
         <IconButton size="small" aria-label="Fit the graph" onClick={fitGraph}>
-          <Iconify icon="solar:maximize-square-linear" width={18} />
+          <Iconify icon="solar:maximize-square-linear" width={16} />
         </IconButton>
       </CustomTooltip>
     </Stack>

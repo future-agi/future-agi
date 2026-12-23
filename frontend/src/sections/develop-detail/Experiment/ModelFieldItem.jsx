@@ -285,8 +285,8 @@ export default function ModelFieldItem({
             <SvgColor
               sx={{
                 bgcolor: "text.secondary",
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
               }}
               src={"/assets/icons/ic_close.svg"}
             />
@@ -314,8 +314,8 @@ export default function ModelFieldItem({
             >
               <SvgColor
                 sx={{
-                  height: "12px",
-                  width: "12px",
+                  height: "11px",
+                  width: "11px",
                   bgcolor: "text.primary",
                 }}
                 src="/assets/icons/ic_voice.svg"
@@ -350,8 +350,8 @@ export default function ModelFieldItem({
             >
               <SvgColor
                 sx={{
-                  height: "16px",
-                  width: "16px",
+                  height: "14px",
+                  width: "14px",
                 }}
                 src={"/assets/icons/custom/lucide--chevron-down.svg"}
               />
@@ -386,8 +386,8 @@ export default function ModelFieldItem({
             >
               <SvgColor
                 sx={{
-                  height: "12px",
-                  width: "12px",
+                  height: "11px",
+                  width: "11px",
                   bgcolor: "text.primary",
                 }}
                 src="/assets/icons/ic_model_settings.svg"
@@ -430,8 +430,8 @@ export default function ModelFieldItem({
             >
               <SvgColor
                 sx={{
-                  height: "16px",
-                  width: "16px",
+                  height: "14px",
+                  width: "14px",
                 }}
                 src={"/assets/icons/custom/lucide--chevron-down.svg"}
               />

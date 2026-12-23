@@ -162,7 +162,7 @@ const BaseColumnDrawer = ({
           >
             <Typography
               id={baseColumnsLabelId}
-              sx={{ fontWeight: 500, fontSize: "16px", color: "text.primary" }}
+              sx={{ fontWeight: 500, fontSize: "14px", color: "text.primary" }}
             >
               Select Base Columns
             </Typography>
@@ -283,7 +283,7 @@ const BaseColumnDrawer = ({
                         sx={{
                           color: "text.primary",
                           fontWeight: 400,
-                          fontSize: "12px",
+                          fontSize: "11px",
                         }}
                       >
                         {val}
@@ -323,7 +323,7 @@ const BaseColumnDrawer = ({
                       sx={{
                         color: "text.primary",
                         fontWeight: 500,
-                        fontSize: "16px",
+                        fontSize: "14px",
                       }}
                     >
                       There are no common columns to compare

@@ -209,7 +209,7 @@ const ByDatasetView = ({
             {leaderboardsShown && draft && (
               <Button
                 size="small"
-                startIcon={<Iconify icon="solar:cup-star-linear" width={16} />}
+                startIcon={<Iconify icon="solar:cup-star-linear" width={14} />}
                 onClick={() => setBoardDraft(draft)}
                 data-testid="by-dataset-save-leaderboard"
                 sx={{ flexShrink: 0 }}
@@ -221,8 +221,8 @@ const ByDatasetView = ({
               <>
                 <Button
                   size="small"
-                  startIcon={<Iconify icon="solar:add-linear" width={16} />}
-                  endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                  endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
                   onClick={(e) => setAnchor(e.currentTarget)}
                   sx={{ flexShrink: 0 }}
                 >

@@ -23,7 +23,7 @@ export default function EmptyState({ icon, title, body, action }) {
           color: "text.subtitle",
         }}
       >
-        <Iconify icon={icon || "solar:box-minimalistic-linear"} width={20} />
+        <Iconify icon={icon || "solar:box-minimalistic-linear"} width={18} />
       </Box>
       <Box>
         <Typography sx={{ typography: "s1_2", fontWeight: 600 }}>

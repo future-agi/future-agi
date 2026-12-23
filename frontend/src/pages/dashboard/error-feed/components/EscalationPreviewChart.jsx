@@ -138,7 +138,7 @@ export default function EscalationPreviewChart({ values, usual, stale }) {
   });
   const textProps = {
     fontFamily: theme.typography.fontFamily,
-    fontSize: 12,
+    fontSize: 11,
     dominantBaseline: "central",
     style: { fontVariantNumeric: "tabular-nums" },
   };

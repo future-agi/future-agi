@@ -133,7 +133,7 @@ export default function ObservabilityToggle({ agent, isCode = false }) {
         >
           <Iconify
             icon="solar:danger-circle-linear"
-            width={16}
+            width={14}
             sx={{ color: "status.danger.fg", mt: 0.125, flexShrink: 0 }}
           />
           <Typography sx={{ typography: "s2", color: "text.primary" }}>

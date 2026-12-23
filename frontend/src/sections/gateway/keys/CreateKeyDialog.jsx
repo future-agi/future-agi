@@ -25,6 +25,7 @@ import AccessListField from "./AccessListField";
 import AllowedProvidersField from "./AllowedProvidersField";
 import { LABEL_ABOVE_STYLE } from "./labelAbove";
 import { useKeyAccessOptions } from "./useKeyAccessOptions";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 // Create an API key. The secret comes back once; the page shows it in the
 // one-time reveal (onCreated), never here.
@@ -225,7 +226,7 @@ const CreateKeyDialog = ({
       onClose={creating ? undefined : handleClose}
       disableEscapeKeyDown={creating}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>Create API key</DialogTitle>
@@ -269,7 +270,7 @@ const CreateKeyDialog = ({
             onChange={(next) => changeDraft(setAllowedModels, next)}
             options={modelOptions}
             disabled={creating}
-            emptyMeaning="Leave empty to allow every model. Console examples use provider/model IDs. Bare model IDs are separate exact grants; neither grants the other."
+            emptyMeaning="Leave empty to allow every model. A provider/model ID and a bare model ID are separate grants."
           />
           <AllowedProvidersField
             gatewayId={gatewayId}
@@ -310,6 +311,7 @@ const CreateKeyDialog = ({
               </Typography>
               <Button
                 size="small"
+                variant="outlined"
                 onClick={clearExpiry}
                 disabled={creating || (!expiry && !expiryIncomplete)}
                 sx={{ flexShrink: 0 }}
@@ -320,8 +322,8 @@ const CreateKeyDialog = ({
           </Stack>
           {timedOut ? (
             <Alert severity="warning">
-              The server did not reply. Your changes are still here. The key may
-              still be created. Check the key list before you try again.
+              The server did not reply, so the key may still be created. Check
+              the key list before you try again.
             </Alert>
           ) : error && !rejectedNameMessage ? (
             <Alert severity="error">{errorMessage}</Alert>

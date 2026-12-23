@@ -69,8 +69,8 @@ export function GroupByMenu({ options, value, onChange, disabled = false }) {
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
-          startIcon={<Iconify icon="solar:layers-linear" width={16} />}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          startIcon={<Iconify icon="solar:layers-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{
             typography: "s2",
@@ -120,7 +120,7 @@ export function GroupByMenu({ options, value, onChange, disabled = false }) {
                 {on ? (
                   <Iconify
                     icon="solar:check-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "primary.main" }}
                   />
                 ) : null}
@@ -214,7 +214,7 @@ function OffFilterMenu({ fields }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+        startIcon={<Iconify icon="solar:filter-linear" width={14} />}
         onClick={(e) => setAnchor(e.currentTarget)}
         sx={offSx}
       >
@@ -264,8 +264,8 @@ function OffGroupByMenu({ options }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        startIcon={<Iconify icon="solar:layers-linear" width={16} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        startIcon={<Iconify icon="solar:layers-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         onClick={(e) => setAnchor(e.currentTarget)}
         sx={offSx}
       >
@@ -305,7 +305,7 @@ function OffGroupByMenu({ options }) {
               <ListItemIcon sx={{ minWidth: 24 }}>
                 <Iconify
                   icon="solar:check-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "primary.main" }}
                 />
               </ListItemIcon>

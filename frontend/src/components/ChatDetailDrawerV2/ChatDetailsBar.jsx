@@ -57,9 +57,9 @@ const MetricChip = ({ label, value }) => {
           borderRadius: "4px",
           minWidth: 64,
           maxWidth: "100%",
-          fontSize: 12,
+          fontSize: 11,
           color: "text.primary",
-          lineHeight: "16px",
+          lineHeight: "14px",
         }}
       >
         <Box component="span" sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>
@@ -138,7 +138,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
     >
       <Iconify
         icon="solar:tag-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled" }}
       />
       {normalized.map((tag, idx) => (
@@ -183,7 +183,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           size="small"
           color="inherit"
           onClick={() => setIsAdding(true)}
-          startIcon={<Iconify icon="solar:add-linear" width={12} />}
+          startIcon={<Iconify icon="solar:add-linear" width={11} />}
           sx={{ color: "text.secondary" }}
         >
           tag

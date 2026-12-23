@@ -33,8 +33,8 @@ const LabelDropdown = ({ version, haveTag }) => {
         >
           <SvgColor
             sx={{
-              height: 20,
-              width: 20,
+              height: 18,
+              width: 18,
               color: "text.primary",
             }}
             src="/assets/icons/ic_tag.svg"

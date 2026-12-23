@@ -118,7 +118,7 @@ export default function LanePicker({
             if (phone) e.currentTarget.focus({ preventScroll: true });
             setAnchor(e.currentTarget);
           }}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           sx={{
             flexShrink: 0,
             color: "text.secondary",
@@ -391,7 +391,7 @@ export default function LanePicker({
                               ? "solar:alt-arrow-up-linear"
                               : "solar:alt-arrow-down-linear"
                           }
-                          width={16}
+                          width={14}
                         />
                       </IconButton>
                     </Stack>
@@ -464,7 +464,7 @@ export default function LanePicker({
                   {!phone ? (
                     <Iconify
                       icon="solar:radar-2-linear"
-                      width={14}
+                      width={13}
                       sx={{ color: "text.secondary" }}
                     />
                   ) : null}
@@ -483,7 +483,7 @@ export default function LanePicker({
               size="small"
               sx={{ mt: phone ? 0 : 1, px: 0.5, ...target }}
               onClick={() => (setAnchor(null), onCards())}
-              startIcon={<Iconify icon="solar:widget-4-linear" width={16} />}
+              startIcon={<Iconify icon="solar:widget-4-linear" width={14} />}
             >
               See all {runs.length} as cards
             </Button>

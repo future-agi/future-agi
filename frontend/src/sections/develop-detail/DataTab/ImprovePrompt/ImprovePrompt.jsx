@@ -20,7 +20,7 @@ import { PromptSection } from "src/components/prompt-section";
 import { copyToClipboard } from "src/utils/utils";
 import {
   handleAuthFailClose,
-  handleWsErrorFrame,
+  handleDirectPromptTerminal,
   runPromptOverSocket,
 } from "src/sections/workbench/createPrompt/common";
 import { enqueueSnackbar } from "notistack";
@@ -226,8 +226,9 @@ const LeftSection = ({
             onMessage: (wsData) => {
               // Surface top-level BE error frames (permission, workspace, etc.)
               // before the type filter so the spinner doesn't hang on 4003/4004.
-              const handled = handleWsErrorFrame({
+              const handled = handleDirectPromptTerminal({
                 wsData,
+                expectedType: "improve_prompt",
                 isSettled,
                 markSettled,
                 cleanup: resetImprovementState,
@@ -240,30 +241,19 @@ const LeftSection = ({
               const current_activity = wsData?.current_activity;
               const status = wsData?.status;
 
-              if (status === "error") {
-                settled = true;
-                enqueueSnackbar(wsData?.error || "Failed to improve prompt", {
-                  variant: "error",
-                });
-                setIsGenerateVisible(false);
-                setStreamedText("");
-                reject(wsData?.error);
-                return;
-              }
-
               if (
                 status === "running" &&
                 current_activity === "generate_refined_prompt"
               ) {
                 // Stream chunks in real-time
                 setStreamedText((prev) => prev + (wsData?.chunk ?? ""));
-              } else if (
-                status === "completed" &&
-                current_activity === "generate_refined_prompt"
-              ) {
+              } else if (status === "completed") {
+                const improvedPrompt =
+                  wsData.prompt ||
+                  (current_activity === "generate_refined_prompt" &&
+                    wsData.chunk);
+                if (!improvedPrompt) return;
                 settled = true;
-                // Set final improved prompt
-                const improvedPrompt = wsData?.chunk;
                 const prompt = [userPrompt];
                 prompt.push({
                   role: "assistant",
@@ -290,7 +280,9 @@ const LeftSection = ({
               }
             },
             onError: (err) => {
-              settled = true;
+              if (settled) return;
+              markSettled();
+              resetImprovementState();
               enqueueSnackbar(
                 typeof err === "string"
                   ? err
@@ -299,8 +291,6 @@ const LeftSection = ({
                   variant: "error",
                 },
               );
-              setIsGenerateVisible(false);
-              setStreamedText("");
               reject(err);
             },
             onClose: (event) => {
@@ -457,7 +447,7 @@ const LeftSection = ({
       >
         <Typography
           fontWeight={600}
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
           color="text.primary"
         >
           Improve AI
@@ -479,7 +469,7 @@ const LeftSection = ({
         >
           <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
             {/* <Iconify icon="solar:info-circle-bold" color="text.secondary" /> */}
-            <Typography fontSize="12px" color="text.secondary">
+            <Typography fontSize="11px" color="text.secondary">
               You can generate a structured prompt by sharing basic details
               about your task
             </Typography>
@@ -523,7 +513,7 @@ const LeftSection = ({
                     name={"improvement_requirements"}
                   />
                 ) : (
-                  <Typography sx={{ fontSize: "12px" }}>
+                  <Typography sx={{ fontSize: "11px" }}>
                     {promptData}
                   </Typography>
                 )}
@@ -574,7 +564,7 @@ const LeftSection = ({
             paddingBottom: "10px",
           }}
         >
-          <Typography sx={{ fontSize: "12px" }}>
+          <Typography sx={{ fontSize: "11px" }}>
             To run the Improvement, It has to be run prompt only.
           </Typography>
         </Box>
@@ -613,8 +603,8 @@ const LeftSection = ({
                           icon="codex:loader"
                           sx={{
                             color: "primary.main",
-                            width: "40px",
-                            height: "40px",
+                            width: "36px",
+                            height: "36px",
                           }}
                         />
                       </InputAdornment>
@@ -701,7 +691,7 @@ const RightSection = ({
       >
         <Typography
           fontWeight={600}
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
           color="text.secondary"
         >
           Prompt Improvement
@@ -752,8 +742,8 @@ const RightSection = ({
           padding: "10px",
           paddingTop: isGenerateVisible && "0px",
           overflow: "auto",
-          lineHeight: "24px",
-          fontSize: "12px",
+          lineHeight: "22px",
+          fontSize: "11px",
           // paddingBottom: "10px",
           borderRadius: "8px",
           backgroundColor: "background.neutral",
@@ -779,7 +769,7 @@ const AllInputField = ({ label, ...rest }) => {
       {label && (
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: "600",
             lineHeight: "18.2px",
             letterSpacing: "0.02em",

@@ -75,14 +75,14 @@ export function MetadataRows({ rows, onChange, idPrefix }) {
             aria-label={`Remove ${r.key || `row ${i + 1}`}`}
             onClick={() => onChange(rows.filter((_, j) => j !== i))}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
       ))}
       <Box>
         <Button
           size="small"
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => onChange([...rows, blank()])}
         >
           Add
@@ -210,7 +210,7 @@ export default function MetadataDialog({ open, datasets, onClose, onDone }) {
             value={yaml}
             onChange={(e) => setYaml(e.target.value)}
             inputProps={{ "aria-label": "Metadata as YAML", spellCheck: false }}
-            sx={{ "& textarea": { fontFamily: "monospace", fontSize: 13 } }}
+            sx={{ "& textarea": { fontFamily: "monospace", fontSize: 12 } }}
           />
         )}
         {!single && across.length > 0 && (

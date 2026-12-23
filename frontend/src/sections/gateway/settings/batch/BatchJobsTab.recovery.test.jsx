@@ -90,7 +90,15 @@ function navigateToJob(batchId) {
 }
 
 const details = () => screen.getByRole("dialog", { name: /Batch details/ });
-const stat = (label) => within(details()).getByText(label, { exact: true }).parentElement;
+// MetricStrip labels are <dt>s; the status badge can share their text.
+const stat = (label) =>
+  within(details()).getAllByText(label, { exact: true }).find((el) => el.tagName === "DT").parentElement;
+const badge = (text) =>
+  within(details()).getAllByText(text, { exact: true }).find((el) => el.tagName !== "DT");
+const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+// Row actions live in one menu.
+const openRowMenu = (scope = screen) =>
+  fireEvent.click(within(scope).getByRole("button", { name: "Actions for this batch job" }));
 const advance = async (ms) => {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 };
@@ -130,7 +138,7 @@ describe("BP2-06 batch job recovery", () => {
     expect(await within(details()).findByText("Recovered answer")).toBeInTheDocument();
     fireEvent.click(within(details()).getByRole("button", { name: "Close batch details" }));
     expect(screen.getByText("Jobs submitted in this view")).toBeInTheDocument();
-    expect(screen.getByText(/No batch jobs submitted in this view/)).toBeInTheDocument();
+    expect(screen.getByText("No batch jobs yet")).toBeInTheDocument();
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -151,7 +159,8 @@ describe("BP2-06 batch job recovery", () => {
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel job" }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/agentcc/gateways/gateway-1/cancel-batch/", { batch_id: "job-1" }));
     const reopenedDetails = await screen.findByRole("dialog", { name: /Batch details/ });
-    expect(await within(reopenedDetails).findByText("cancelled", { exact: true })).toBeInTheDocument();
+    expect(reopenedDetails).toBeInTheDocument();
+    await waitFor(() => expect(badge("Cancelled")).toBeInTheDocument());
     expect(post).toHaveBeenCalledTimes(1);
   });
 
@@ -168,7 +177,7 @@ describe("BP2-06 batch job recovery", () => {
   it.each(["completed", "failed", "cancelled"])("R3-CONTROLS-06 offers no cancellation for a terminal %s job", async (status) => {
     get.mockResolvedValue(answer({ ...completed(), status }));
     mount();
-    await within(details()).findByText(status, { exact: true });
+    await waitFor(() => expect(badge(cap(status))).toBeInTheDocument());
     expect(within(details()).queryByRole("button", { name: "Cancel job" })).not.toBeInTheDocument();
   });
 
@@ -266,7 +275,7 @@ describe("BP2-06 batch job recovery", () => {
     let resolve;
     get.mockReturnValue(new Promise((done) => { resolve = done; }));
     mount();
-    expect(within(details()).getByRole("status")).toHaveTextContent(/loading batch job/i);
+    expect(within(details()).getByRole("status", { name: /loading batch job/i })).toBeInTheDocument();
     expect(within(details()).queryByText("Completed", { exact: true })).not.toBeInTheDocument();
     await act(async () => resolve(answer(completed())));
     expect(await within(details()).findByText("Recovered answer")).toBeInTheDocument();
@@ -297,7 +306,7 @@ describe("BP2-06 batch job recovery", () => {
     }));
     mount();
     expect(await within(details()).findByRole("alert")).toHaveTextContent(/completion unknown/i);
-    expect(within(details()).getByText("failed", { exact: true })).toBeInTheDocument();
+    expect(badge("Failed")).toBeInTheDocument();
     expect(stat("Completed")).toHaveTextContent("Not reported");
     expect(stat("Failed")).toHaveTextContent("Not reported");
     expect(stat("Tokens")).toHaveTextContent("Not reported");
@@ -319,7 +328,7 @@ describe("BP2-06 batch job recovery", () => {
     get.mockResolvedValue(answer({ status: "completed", total: 3, error: "Its results and summary are gone; this status was recorded when it finished." }));
     mount();
     expect(await within(details()).findByRole("alert")).toHaveTextContent(/results and summary are gone/i);
-    expect(within(details()).getByText("completed", { exact: true })).toBeInTheDocument();
+    expect(badge("Completed")).toBeInTheDocument();
     expect(stat("Completed")).toHaveTextContent("Not reported");
     expect(within(details()).queryByRole("progressbar")).not.toBeInTheDocument();
   });
@@ -346,7 +355,7 @@ describe("BP2-06 batch job recovery", () => {
     expect(within(details()).getByText(/"choices"/)).toBeVisible();
     navigateToJob("job-3");
     expect(within(details()).queryByText("New job answer")).not.toBeInTheDocument();
-    expect(within(details()).getByRole("status")).toHaveTextContent(/loading batch job/i);
+    expect(within(details()).getByRole("status", { name: /loading batch job/i })).toBeInTheDocument();
     setGateway("gateway-2");
     expect(await within(details()).findByText("New gateway answer")).toBeInTheDocument();
     expect(within(details()).getByText(/"choices"/)).not.toBeVisible();
@@ -363,7 +372,7 @@ describe("BP2-06 batch job recovery", () => {
     get.mockResolvedValue(answer({ ...completed(), status }));
     mount();
     await advance(50);
-    expect(within(details()).getByText(status, { exact: true })).toBeInTheDocument();
+    expect(badge(cap(status))).toBeInTheDocument();
     await advance(12000);
     expect(get).toHaveBeenCalledTimes(1);
     expect(post).not.toHaveBeenCalled();
@@ -441,13 +450,13 @@ describe("BP2-06 batch job recovery", () => {
     // after React commits the mutation's close update.
     await advance(500);
     expect(screen.getByText("Jobs submitted in this view")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "View details" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Actions for this batch job" })).toBeInTheDocument();
     expect(get).toHaveBeenCalledTimes(1);
     await advance(12000);
     expect(get).toHaveBeenCalledTimes(1);
     setGateway("gateway-2");
-    expect(screen.queryByRole("button", { name: "View details" })).not.toBeInTheDocument();
-    expect(screen.getByText(/No batch jobs submitted in this view/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Actions for this batch job" })).not.toBeInTheDocument();
+    expect(screen.getByText("No batch jobs yet")).toBeInTheDocument();
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0][0]).toBe("/agentcc/gateways/gateway-1/submit-batch/");
   });
@@ -472,10 +481,13 @@ describe("submitted job rows", () => {
     await advance(50);
     await advance(500);
     const table = screen.getByRole("table");
-    expect(within(table).getByText("processing", { exact: true })).toBeInTheDocument();
+    expect(within(table).getByText("Processing", { exact: true })).toBeInTheDocument();
     expect(within(table).getByRole("progressbar")).toBeInTheDocument();
     expectChecked(table, submittedAt);
-    expect(within(table).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    openRowMenu(table);
+    expect(screen.getByRole("menuitem", { name: "Cancel job" })).not.toHaveAttribute("aria-disabled");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await advance(500);
 
     // The job finishes on the gateway while its row stays closed.
     get.mockResolvedValue(answer({ ...completed(), batch_id: "submitted-here" }));
@@ -484,13 +496,17 @@ describe("submitted job rows", () => {
 
     const checkedAt = new Date(2026, 10, 9, 10, 47, 30, 0);
     vi.setSystemTime(checkedAt);
-    fireEvent.click(within(table).getByRole("button", { name: "Check status" }));
+    openRowMenu(table);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Check status" }));
     await advance(50);
-    expect(within(table).getByText("completed", { exact: true })).toBeInTheDocument();
-    expect(within(table).queryByText("processing", { exact: true })).not.toBeInTheDocument();
+    expect(within(table).getByText("Completed", { exact: true })).toBeInTheDocument();
+    expect(within(table).queryByText("Processing", { exact: true })).not.toBeInTheDocument();
     expect(within(table).queryByRole("progressbar")).not.toBeInTheDocument();
     expectChecked(table, checkedAt);
-    expect(within(table).queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    await advance(500);
+    openRowMenu(table);
+    // Disabled, not hidden, once the job has finished.
+    expect(screen.getByRole("menuitem", { name: "Cancel job" })).toHaveAttribute("aria-disabled", "true");
     expect(get).toHaveBeenCalledTimes(2);
     expect(get).toHaveBeenLastCalledWith("/agentcc/gateways/gateway-1/get-batch/", {
       params: { batch_id: "submitted-here" },

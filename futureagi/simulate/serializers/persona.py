@@ -561,7 +561,7 @@ class PersonaCreateSerializer(serializers.Serializer):
                 }
             )
 
-        # Validate custom_properties keys and values are non-empty strings
+        # Validate custom_properties keys and values (non-empty string or non-empty list of non-empty strings)
         metadata = attrs.get("metadata")
         if metadata and isinstance(metadata, dict):
             for key, value in metadata.items():
@@ -571,7 +571,18 @@ class PersonaCreateSerializer(serializers.Serializer):
                             "custom_properties": "Property keys must be non-empty strings."
                         }
                     )
-                if not value or not str(value).strip():
+                if isinstance(value, list):
+                    if not value or any(
+                        not isinstance(item, str) or not item.strip() for item in value
+                    ):
+                        raise serializers.ValidationError(
+                            {
+                                "custom_properties": (
+                                    f"Values for property '{key}' must be non-empty strings."
+                                )
+                            }
+                        )
+                elif not isinstance(value, str) or not value.strip():
                     raise serializers.ValidationError(
                         {
                             "custom_properties": f"Value for property '{key}' must be a non-empty string."

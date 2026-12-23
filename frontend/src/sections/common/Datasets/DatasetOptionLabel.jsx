@@ -27,7 +27,7 @@ export default function DatasetOptionLabel({
         >
           <Iconify
             icon="solar:star-bold"
-            width={14}
+            width={13}
             sx={{ color: "warning.main" }}
           />
         </Box>

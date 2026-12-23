@@ -172,7 +172,7 @@ export default function AccountChangePassword({
             <Stack component="span" direction="row" alignItems="center">
               <Iconify
                 icon="eva:info-fill"
-                width={16}
+                width={14}
                 sx={{ mr: 0.5 }}
               />{" "}
               At least 8 characters with a letter and a number or symbol

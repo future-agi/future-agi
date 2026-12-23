@@ -81,7 +81,7 @@ function Fallback({ error, resetErrorBoundary, datasetId, report }) {
       <Stack spacing={1.25} alignItems="center" sx={{ maxWidth: 520 }}>
         <Iconify
           icon="solar:danger-circle-linear"
-          width={28}
+          width={25}
           sx={{ color: "error.main" }}
         />
         <Typography variant="subtitle1" fontWeight={600}>
@@ -107,7 +107,7 @@ function Fallback({ error, resetErrorBoundary, datasetId, report }) {
                 variant="outlined"
                 disabled={!traceId}
                 onClick={() => setTraceOpen(true)}
-                startIcon={<Iconify icon="solar:folder-tree-linear" width={16} />}
+                startIcon={<Iconify icon="solar:folder-tree-linear" width={14} />}
               >
                 Open raw trace
               </Button>
@@ -118,7 +118,7 @@ function Fallback({ error, resetErrorBoundary, datasetId, report }) {
             variant="contained"
             color="primary"
             onClick={back}
-            startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={16} />}
+            startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={14} />}
           >
             Back to the list
           </Button>

@@ -69,7 +69,7 @@ const EvalsGrid = forwardRef(
         suppressHeaderContextMenu: true,
         cellStyle: {
           padding: "0px 20px",
-          fontSize: "12px",
+          fontSize: "11px",
           height: "100%",
         },
       }),

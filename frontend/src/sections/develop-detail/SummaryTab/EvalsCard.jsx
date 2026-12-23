@@ -174,7 +174,7 @@ const EvalCard = ({ setCurrentTab, datasetId = null }) => {
     title: {
       text: undefined,
       style: {
-        fontSize: "16px",
+        fontSize: "14px",
       },
     },
     tooltip: {
@@ -246,7 +246,7 @@ const EvalCard = ({ setCurrentTab, datasetId = null }) => {
               Pass rate{" "}
               <span
                 style={{
-                  fontSize: "20px",
+                  fontSize: "18px",
                   fontWeight: "600",
                   color: theme.palette.success.main,
                 }}
