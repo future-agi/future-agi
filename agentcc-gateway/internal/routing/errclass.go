@@ -34,6 +34,9 @@ func ClassifyError(err error, status int) (models.ErrorClass, models.ErrorOrigin
 		if reason == models.ReasonSkippedInsufficientCredits {
 			return models.ErrClassInsufficientCredits, models.OriginGateway
 		}
+		if reason == models.ReasonSkippedBudget {
+			return models.ErrClassBudget, models.OriginGateway
+		}
 		return models.ErrClassPolicy, models.OriginGateway
 	}
 	if errors.Is(err, ErrCircuitOpen) {

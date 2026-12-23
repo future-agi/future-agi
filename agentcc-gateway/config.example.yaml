@@ -906,6 +906,7 @@ guardrails:
 #   enabled: true
 #   default_period: "monthly"       # daily | weekly | monthly | total
 #   warn_threshold: 0.8              # notify at 80% of limit
+#   default_hold_usd: 0.10           # for an org's budgets, also with enabled: false: what a call holds while it runs when its cost cannot be estimated (a transcription, OCR, a text call to OpenRouter, Perplexity or xAI for a model with no price); 0 holds nothing
 #   org:
 #     limit: 10000.0                 # USD
 #     hard: true                     # hard=true rejects once limit hit
