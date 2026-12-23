@@ -24,10 +24,10 @@ import (
 //     is that name ("foo-7b" for "vendor/foo-7b").
 //
 // A bare name more than one catalogue id ends in is ambiguous: the request
-// is refused with a 400 that names every candidate, never routed to one of
-// them by guess. A name with a variant suffix (":free", ":online") is served
-// only as the exact catalogue id it is; it is never read as the model it
-// decorates.
+// is refused with a 400 that names the candidates the key may call, never
+// routed to one of them by guess. A name with a variant suffix (":free",
+// ":online") is served only as the exact catalogue id it is; it is never read
+// as the model it decorates.
 
 // managedCatalogID is the managed catalogue id model stands for, "" when it
 // stands for none. candidates lists, sorted, every id a bare name matched
@@ -104,17 +104,19 @@ func (h *Handlers) ambiguousManagedModel(rc *models.RequestContext, orgCfg *tena
 		model, strings.Join(callable, ", ")))
 }
 
-// managedCallable reports whether a managed catalogue offers id to the org and
-// rc's key may call it there.
+// managedCallable reports whether the org is offered id on the managed provider
+// that would serve it (ResolveManaged), and rc's key may call it there.
 func (h *Handlers) managedCallable(rc *models.RequestContext, orgCfg *tenant.OrgConfig, id string) bool {
+	p, _, ok := h.registry.ResolveManaged(id, h.catalogHas)
+	if !ok || !h.keyMayCall(rc, p.ID(), id) {
+		return false
+	}
 	cat := h.catalog.Load()
 	for _, snap := range cat.Snapshots() {
-		if !h.registry.IsManaged(snap.ProviderID) || !cat.Has(snap.ProviderID, id) || !h.keyMayCall(rc, snap.ProviderID, id) {
-			continue
-		}
-		offer := catalog.Listing{ProviderID: snap.ProviderID, Source: snap.CatalogSource, Model: snap.Models[id]}
-		if _, ok := managedOffer(offer, orgCfg, h.catalog.Now(), false, h); ok {
-			return true
+		if snap.ProviderID == p.ID() && cat.Has(snap.ProviderID, id) {
+			offer := catalog.Listing{ProviderID: snap.ProviderID, Source: snap.CatalogSource, Model: snap.Models[id]}
+			_, offered := managedOffer(offer, orgCfg, h.catalog.Now(), false, h)
+			return offered
 		}
 	}
 	return false
