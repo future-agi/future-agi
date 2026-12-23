@@ -79,6 +79,7 @@ def test_gateway_client_mcp_call_tool_enforces_org_id_and_posts_payload():
             "vs": "vs-1",
         },
         timeout=30.0,
+        repeatable=False,
     )
 
     with pytest.raises(ValueError, match="org_id"):

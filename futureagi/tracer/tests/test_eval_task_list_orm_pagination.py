@@ -456,3 +456,77 @@ def test_list_rows_carry_the_saved_sampling_policy(
     assert rows["Cohort"]["sampling_rate"] == 100
     assert rows["Legacy"]["sampling_policy"] is None
     assert rows["Legacy"]["sampling_rate"] == 40
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_list_eval_tasks_source_type_dataset(auth_client, project, custom_eval_config):
+    """list_eval_tasks?source_type=dataset returns only non-continuous dataset tasks."""
+    _tasks(
+        project,
+        custom_eval_config,
+        [
+            {
+                "name": "Span Task",
+                "run_type": RunType.CONTINUOUS,
+                "filters": {"project_id": str(project.id)},
+            },
+            {
+                "name": "Continuous Dataset Filters Task",
+                "run_type": RunType.CONTINUOUS,
+                "filters": {
+                    "project_id": str(project.id),
+                    "source_type": "dataset",
+                    "dataset_id": "00000000-0000-0000-0000-000000000001",
+                },
+            },
+            {
+                "name": "Historical Dataset Task",
+                "run_type": RunType.HISTORICAL,
+                "filters": {
+                    "project_id": str(project.id),
+                    "source_type": "dataset",
+                    "dataset_id": "00000000-0000-0000-0000-000000000002",
+                },
+            },
+        ],
+    )
+
+    filtered = auth_client.get(
+        "/tracer/eval-task/list_eval_tasks/",
+        {
+            "project_id": str(project.id),
+            "page_number": 0,
+            "page_size": 10,
+            "source_type": "dataset",
+        },
+    )
+    assert filtered.status_code == 200, filtered.json()
+    filtered_names = [row["name"] for row in _result(filtered)["table"]]
+    assert filtered_names == ["Historical Dataset Task"]
+
+    unfiltered = auth_client.get(
+        "/tracer/eval-task/list_eval_tasks/",
+        {
+            "project_id": str(project.id),
+            "page_number": 0,
+            "page_size": 10,
+        },
+    )
+    assert unfiltered.status_code == 200, unfiltered.json()
+    unfiltered_names = {row["name"] for row in _result(unfiltered)["table"]}
+    assert unfiltered_names == {
+        "Span Task",
+        "Continuous Dataset Filters Task",
+        "Historical Dataset Task",
+    }
+
+    with_project_name = auth_client.get(
+        "/tracer/eval-task/list_eval_tasks_with_project_name/",
+        {
+            "page_number": 0,
+            "page_size": 10,
+            "source_type": "dataset",
+        },
+    )
+    assert with_project_name.status_code == 400
