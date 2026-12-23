@@ -40,6 +40,7 @@ from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerialize
         "[z-a]",
         "[^9-0]",
         "[a-z9-0]",
+        r"[\x2a-9z-a]",
     ],
 )
 def test_bounded_pattern_errors_are_rejected_without_raw_pattern(pattern):
@@ -96,6 +97,14 @@ def test_bounded_pattern_errors_are_rejected_without_raw_pattern(pattern):
         "[-a]",
         "[+--]",
         r"[z\-a]",
+        r"[\x2a-9]",
+        r"[\047-/]",
+        r"[\pL-.]",
+        r"[\t-z-_]",
+        r"[a-\x7a-0]",
+        "[Q-[:p[:]",
+        "[[:alnum:](?&=]",
+        "[[:digit:]{1001}]",
     ],
 )
 def test_go_specific_and_escaped_syntax_is_not_rejected_by_foreign_regex_engine(

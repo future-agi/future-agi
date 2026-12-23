@@ -110,7 +110,11 @@ def _string_array(value):
 # punctuation is always a literal; anything else is an error.
 _GO_ESCAPES = frozenset("dDsSwWpPafnrtvx01234567")
 _GO_ESCAPES_OUTSIDE_CLASS = _GO_ESCAPES | frozenset("AbBzQ")
-_BRACED_ESCAPE = re.compile(r"\\[pPx]\{[^{}]*\}")
+_ESCAPE = re.compile(
+    r"\\(?:[pPx]\{[^{}]*\}|[pP][A-Za-z]|x[0-9A-Fa-f]{2}|[0-7]{1,3}|.)", re.DOTALL
+)
+# Escapes that stand for a set of characters, so they start no class range.
+_GO_SET_ESCAPES = frozenset("dDsSwWpP")
 _GROUP_OPENING = re.compile(r"\((?:\?(?:P?<[^>]*>|[imsU-]*[:)])?)?")
 # Go reads any other brace, such as {,5} or {01}, as a literal.
 _QUANTIFIER = re.compile(r"(?:[*+?]|\{(0|[1-9][0-9]*)(?:,(0|[1-9][0-9]*)?)?\})\??")
@@ -120,6 +124,11 @@ _GO_MAX_REPETITION = 1000
 def _over_go_maximum(bound):
     # Sliced so that a very long number is never converted.
     return bool(bound) and int(bound[:5]) > _GO_MAX_REPETITION
+
+
+def _starts_class_range(pattern, i):
+    """Whether the class character that ends at i starts a range, as Go reads it."""
+    return pattern[i : i + 1] == "-" and pattern[i + 1 : i + 2] not in ("", "]")
 
 
 def _scan_go_pattern(pattern):
@@ -141,6 +150,8 @@ def _scan_go_pattern(pattern):
     depth = 0
     in_class = False
     class_first = False
+    range_open = False  # whether the next class character ends a range
+    range_low = None  # where that range starts, None for an escape
     operand = False  # whether there is something for a repetition to repeat
     repeated = False  # whether the previous token was a repetition
     i = 0
@@ -182,12 +193,25 @@ def _scan_go_pattern(pattern):
             known = _GO_ESCAPES if in_class else _GO_ESCAPES_OUTSIDE_CLASS
             if escaped not in known and (escaped.isalnum() or not escaped.isascii()):
                 return "pattern uses an escape unsupported by Go"
-            braced = _BRACED_ESCAPE.match(pattern, i)
-            i = braced.end() if braced else i + 2
+            i = _ESCAPE.match(pattern, i).end()
             operand = True
             class_first = False
+            if in_class:
+                range_open = (
+                    not range_open
+                    and escaped not in _GO_SET_ESCAPES
+                    and _starts_class_range(pattern, i)
+                )
+                range_low = None
+                i += range_open
             continue
         if in_class:
+            if range_open:
+                if range_low is not None and char < range_low:
+                    return "pattern has a character range in the wrong order"
+                range_open = False
+                i += 1
+                continue
             if char == "[" and pattern.startswith("[:", i):
                 # A complete POSIX class is one class element, not its closing ].
                 end = pattern.find(":]", i + 2)
@@ -197,14 +221,10 @@ def _scan_go_pattern(pattern):
                     continue
             if char == "]" and not class_first:
                 in_class = False
-            elif (
-                pattern.startswith("-", i + 1)
-                and (high := pattern[i + 2 : i + 3])
-                and high not in "]\\["
-            ):
-                if high < char:
-                    return "pattern has a character range in the wrong order"
-                i += 2
+            elif _starts_class_range(pattern, i + 1):
+                range_open = True
+                range_low = char
+                i += 1
             class_first = False
         elif char == "[":
             in_class = True
@@ -238,7 +258,9 @@ def _scan_go_pattern(pattern):
 
 # Literal text, escapes and character classes, blanked before looking for syntax.
 _NOT_SYNTAX = re.compile(
-    r"\\Q.*?(?:\\E|$)|\\[pPx]\{[^{}]*\}|\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", re.DOTALL
+    r"\\Q.*?(?:\\E|$)|\\[pPx]\{[^{}]*\}|\\."
+    r"|\[\^?\]?(?:\[:\^?[a-z]+:\]|\\.|[^\]\\])*\]",
+    re.DOTALL,
 )
 # Atomic, conditional and comment groups, and flags Go does not have.
 _UNSUPPORTED_GROUP = re.compile(r"\(\?(?!P?<|[imsU]*(?:-[imsU]+)?[:)])")
