@@ -102,3 +102,23 @@ def retire_merged_session_copies_task(
         cutoff=committed_at,
         fenced_at=committed_at,
     )
+
+
+@temporal_activity(
+    max_retries=_OUTLAST_CLICKHOUSE, retry_delay=60, time_limit=300, queue="tasks_s"
+)
+def retire_thread_results_task(project_id: str, session_id: str, cutoff: str):
+    """Finish a public delete of a whole session that could not remove the eval
+    results stored on the session itself, or ask ClickHouse which ids it was
+    merged with. A failure raises so the activity is retried, and a repeat
+    finds nothing left. ``cutoff`` (ISO 8601) is when the last trace was
+    deleted: a result stored since is of a session sent again, and is kept."""
+    from datetime import datetime
+
+    from tracer.models.project import Project
+    from tracer.services.trace_delete import retire_results_of_thread
+
+    project = Project.no_workspace_objects.filter(id=project_id).first()
+    if project is None:
+        return
+    retire_results_of_thread(project, session_id, cutoff=datetime.fromisoformat(cutoff))

@@ -282,6 +282,56 @@ def retire_results_of_sessions(project_id, session_ids) -> None:
 
 
 @primary_required
+def retire_results_of_thread(project, session_id, *, cutoff: datetime) -> None:
+    """Soft-delete what was scored by ``cutoff`` of a session as a whole, once
+    the public API has deleted every trace of it (each trace's own results
+    went with the trace).
+
+    A thread is one stored session id. When the session was merged with others,
+    its results can be stored under another id of the group: those go too, but
+    only when no trace is left under any of them. ClickHouse is asked for the
+    group, after what needs no answer has gone: with none this raises, and a
+    repeat finishes it.
+    """
+    from tracer.services.analysis_retention import _uuids, equivalent_session_ids
+    from tracer.services.public_query.session_traces import live_session_trace_ids
+
+    own = _uuids([session_id])
+    _sweep_results_alone(project.id, Q(trace_session_id__in=own), cutoff=cutoff)
+    group = _uuids([*own, *equivalent_session_ids(own)])
+    if group == own or any(live_session_trace_ids(project, of, 1) for of in group):
+        return
+    _sweep_results_alone(project.id, Q(trace_session_id__in=group), cutoff=cutoff)
+
+
+def retire_thread_results(project, session_id) -> None:
+    """``retire_results_of_thread`` for the request that deleted the thread. The
+    delete has committed, so a failure is logged and left to a queued retry,
+    never raised."""
+    from tracer.tasks.trace_delete_cascade import retire_thread_results_task
+
+    cutoff = timezone.now()
+    try:
+        retire_results_of_thread(project, session_id, cutoff=cutoff)
+    except Exception as exc:  # noqa: BLE001 - the delete has committed; log and queue the rest
+        logger.error(
+            "public_session_delete_results_failed",
+            project_id=str(project.id),
+            error_type=type(exc).__name__,
+        )
+        try:
+            retire_thread_results_task.delay(
+                str(project.id), str(session_id), cutoff.isoformat()
+            )
+        except Exception as error:  # noqa: BLE001 - never a 500 after the delete
+            logger.error(
+                "public_session_delete_results_retry_not_queued",
+                project_id=str(project.id),
+                error_type=type(error).__name__,
+            )
+
+
+@primary_required
 def _retire_ch_only_dependents(
     project, ch_ids: list[str], *, cutoff=None, span_ids=()
 ) -> None:

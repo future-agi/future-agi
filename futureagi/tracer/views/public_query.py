@@ -118,6 +118,7 @@ from tracer.services.trace_delete import (  # noqa: F401 - names kept for caller
     _retire_ch_only_dependents,
     audit_deletion,
     delete_traces,
+    retire_thread_results,
 )
 from tracer.services.trace_tags import audit_tagging, tag_traces
 from tracer.views.observation_span import _project_workspace_scope_q
@@ -1619,6 +1620,8 @@ class PublicSessionDeleteView(_PublicQueryView):
         body = {"deleted": deleted, "failed": failed}
         if failed:
             return Response(body, status=status.HTTP_207_MULTI_STATUS)
+        # The traces' own results went with them.
+        retire_thread_results(project, session_id)
         return Response(body)
 
     def _read_failed(self, exc: Exception):

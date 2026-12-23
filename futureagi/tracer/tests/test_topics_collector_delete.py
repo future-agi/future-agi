@@ -47,6 +47,7 @@ from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
 from tracer.tests.test_observe_api_gaps import _api_key_client, _mint_api_key
+from tracer.views import public_query
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -379,6 +380,7 @@ def test_a_run_that_has_ended_leaves_no_result_on_a_trace_deleted_after_it(
 WAITS_FOR_CLICKHOUSE = (
     trace_delete_cascade.retire_ch_only_session_copies_task,
     trace_delete_cascade.retire_merged_session_copies_task,
+    trace_delete_cascade.retire_thread_results_task,
 )
 RETRIES = (trace_delete_cascade.retire_ch_only_dependents_task, *WAITS_FOR_CLICKHOUSE)
 
@@ -1017,3 +1019,93 @@ def test_a_session_job_that_stops_after_its_tombstones_is_finished_by_its_retry(
 
     job()
     assert _gone([result]) == {True}
+
+
+@pytest.mark.parametrize("where", ["clickhouse", "postgres"])
+@pytest.mark.parametrize("stored_by", [_task, _asked_of], ids=["eval-task", "ask-run"])
+def test_a_deleted_thread_leaves_no_result_on_the_session_as_a_whole(
+    observe_project, organization, user, custom_eval_config, delete, where, stored_by
+):
+    session, other = (
+        TraceSession.objects.create(project=observe_project) for _ in "ab"
+    )
+    for of in (session, session, other):
+        _stored(observe_project, of, where)
+    task = stored_by(observe_project, "sessions")
+    foreign = _task(elsewhere(organization, user), "sessions")
+    result, *others = (
+        _scored(by, custom_eval_config, session_id=str(of.id))
+        for by, of in ((task, session), (task, other), (foreign, session))
+    )
+
+    delete("public-thread", str(session.id), [])
+
+    assert _gone([result]) == {True}
+    assert _gone(others) == {False}
+
+
+def test_a_thread_deleted_in_part_keeps_the_results_of_the_session(
+    observe_project, custom_eval_config, key_client, monkeypatch
+):
+    """What is left of it is still a session, and deleting that finishes it."""
+    session_id = str(uuid.uuid4())
+    for _ in range(2):
+        _trace(observe_project, session_id)
+    task = _task(observe_project, "sessions")
+    result = _scored(task, custom_eval_config, session_id=session_id)
+    path = f"/tracer/public/v1/projects/{observe_project.id}/threads/{session_id}"
+    remove, asked = public_query.delete_traces, []
+
+    def failing_once(*args, **options):
+        asked.append(args)
+        if len(asked) == 2:
+            raise ConnectionError("down")
+        return remove(*args, **options)
+
+    def post():
+        return key_client.post(f"{path}/delete/", {"confirm": True}, format="json")
+
+    monkeypatch.setattr(public_query, "CHUNK", 1)
+    monkeypatch.setattr(public_query, "delete_traces", failing_once)
+
+    assert post().status_code == status.HTTP_207_MULTI_STATUS
+    assert _gone([result]) == {False}
+    assert post().status_code == status.HTTP_200_OK
+    assert _gone([result]) == {True}
+
+
+@pytest.mark.parametrize("left", [False, True], ids=["all-deleted", "one-left"])
+def test_a_deleted_threads_results_under_a_merged_id_go_with_its_last_trace(
+    observe_project, custom_eval_config, delete, queued, monkeypatch, left
+):
+    """The session was merged into another id, under which it was scored. While
+    ClickHouse can't say so, what is stored under its own id still goes, and
+    the retry finds the rest: unless a trace is left under the other id. A
+    result stored since the delete is of the session sent again."""
+    session_id, merged = str(uuid.uuid4()), str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    if left:
+        _trace(observe_project, merged)
+
+    def scored():
+        task = _task(observe_project, "sessions")
+        return [
+            _scored(task, custom_eval_config, session_id=of)
+            for of in (session_id, merged)
+        ]
+
+    own, other = scored()
+    with _down(monkeypatch, analysis_retention, "_session_aliases"):
+        delete("public-thread", session_id, [trace_id])
+    assert _gone([own]) == {True}
+    assert _gone([other]) == {False}
+    since = scored()
+
+    aliases = {session_id: merged, merged: merged}
+    monkeypatch.setattr(analysis_retention, "_session_aliases", lambda ids: aliases)
+    assert len(queued) == 2
+    for retry in list(queued):
+        retry()
+
+    assert _gone([other]) == {not left}
+    assert _gone(since) == {False}
