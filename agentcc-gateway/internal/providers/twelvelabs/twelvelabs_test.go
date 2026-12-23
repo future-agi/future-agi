@@ -356,6 +356,72 @@ func TestCreateEmbedding_RoundTrip(t *testing.T) {
 	}
 }
 
+func TestTranslateAnalyzeRequest_RejectsUnrecognizedModel(t *testing.T) {
+	msg := userMessage(t, []map[string]any{
+		{"type": "text", "text": "Describe."},
+		{"type": "video_url", "video_url": map[string]string{"url": "https://e.com/v.mp4"}},
+	})
+
+	for _, bad := range []string{"gpt-4o", "marengo3.0", "twelvelabs/unknown-model"} {
+		_, err := translateAnalyzeRequest(&models.ChatCompletionRequest{
+			Model:    bad,
+			Messages: []models.Message{msg},
+		})
+		if err == nil {
+			t.Fatalf("model %q: expected 400 error, got nil", bad)
+		}
+		apiErr, ok := err.(*models.APIError)
+		if !ok {
+			t.Fatalf("model %q: expected *models.APIError, got %T (%v)", bad, err, err)
+		}
+		if apiErr.Status != http.StatusBadRequest {
+			t.Errorf("model %q: status = %d, want %d", bad, apiErr.Status, http.StatusBadRequest)
+		}
+	}
+
+	// Empty model still falls back to defaultPegasusModel.
+	areq, err := translateAnalyzeRequest(&models.ChatCompletionRequest{
+		Model:    "",
+		Messages: []models.Message{msg},
+	})
+	if err != nil {
+		t.Fatalf("empty model: unexpected error: %v", err)
+	}
+	if areq.ModelName != defaultPegasusModel {
+		t.Errorf("empty model: ModelName = %q, want %q", areq.ModelName, defaultPegasusModel)
+	}
+}
+
+func TestCreateEmbedding_RejectsUnrecognizedModel(t *testing.T) {
+	upstreamCalled := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	p := newTestProvider(t, srv.URL)
+	for _, bad := range []string{"text-embedding-3-small", "pegasus1.5", "twelvelabs/unknown-embed"} {
+		_, err := p.CreateEmbedding(context.Background(), &models.EmbeddingRequest{
+			Model: bad,
+			Input: json.RawMessage(`"hello"`),
+		})
+		if err == nil {
+			t.Fatalf("model %q: expected 400 error, got nil", bad)
+		}
+		apiErr, ok := err.(*models.APIError)
+		if !ok {
+			t.Fatalf("model %q: expected *models.APIError, got %T (%v)", bad, err, err)
+		}
+		if apiErr.Status != http.StatusBadRequest {
+			t.Errorf("model %q: status = %d, want %d", bad, apiErr.Status, http.StatusBadRequest)
+		}
+	}
+	if upstreamCalled {
+		t.Error("expected unrecognized embedding model to be rejected before any upstream call")
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Live test (opt-in via TWELVELABS_API_KEY). Skipped in CI without a key.
 // ---------------------------------------------------------------------------
