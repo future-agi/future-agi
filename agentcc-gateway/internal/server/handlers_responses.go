@@ -863,14 +863,14 @@ relay:
 				}
 				flusher.Flush()
 			}
-			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) ||
-				(!responsesAPIEvent(ev) && !bytes.HasPrefix(bytes.TrimLeft(ev.Raw, " \t\r\n"), []byte(":"))) {
+			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) || responsesNonLifecycleFrame(ev) {
 				sawTerminal = true
 			}
 		}
 		if readErr == io.EOF {
-			ended = true
-			if !sawTerminal {
+			if sawTerminal {
+				ended = true
+			} else {
 				streamErr = responsesStreamEndError(ctx, streamCallCtx, rc, incompleteStreamError())
 			}
 			break relay
