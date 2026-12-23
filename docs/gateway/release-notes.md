@@ -43,7 +43,10 @@ In a failover, a refused provider no longer uses one of `max_attempts`:
 
 An error of the Gemini routes from a key, model or rule check now gives its
 reason in `error.details[0].metadata.reason`, for every organization. An
-organization with neither rule sees no other change.
+organization with neither rule sees two other changes, both for a key with
+its own lists. In chat over the organization's own providers, a provider
+outside the key's provider list uses no attempt. In a failover where the key
+may use no target, the answer is the key's 403 in any order of the targets.
 
 **Limits**
 
@@ -69,8 +72,10 @@ Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
 `TestOrgRulesNeverMoveACallToCredits`.
 
 **Who notices:** an organization with a provider lock or a data policy that
-calls these endpoints, or runs scheduled jobs with failover. **What to do:**
-before the upgrade, check that the lock allows each provider these calls use.
+calls these endpoints, or runs scheduled jobs with failover. A key with its
+own provider list, in chat over the organization's own providers with a
+strategy or failover, gets fewer 503 answers. **What to do:** before the
+upgrade, check that the lock allows each provider these calls use.
 Remove a model from the providers that the lock denies, so that routing picks
 an allowed one.
 For `zdr` and `data_collection: deny` on your own keys, mark the provider as
