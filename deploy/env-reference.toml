@@ -2229,7 +2229,7 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     keys = ["AGENTCC_STATE_DIR"]
     default = { S = "`/data/gateway`, on the `app-data` volume", D = "unset: in memory" }
     setups = ["S", "D"]
-    text = "Folder in which an LLM gateway without Redis (`AGENTCC_REDIS_ADDRESS`) keeps uploaded files (`/v1/files`) and stored responses (`/v1/responses`), so that they survive a restart. Unset or empty: they are kept in memory, and a restart loses them. In Distributed, mount a volume that uid 65532 can write into the gateway container and name a folder on it here. One gateway uses a folder; several replicas need Redis. A move to Redis does not take the folder's files along. Erasing an organization in the app removes its files and responses here too. The folder holds what callers upload and what models answer: protect it, and its backups, as you do the database."
+    text = "Folder in which an LLM gateway without Redis (`AGENTCC_REDIS_ADDRESS`) keeps uploaded files (`/v1/files`) and stored responses (`/v1/responses`), so that they survive a restart. Unset or empty: they are kept in memory, and a restart loses them. In Distributed, mount a volume that uid 65532 can write into the gateway container and name a folder on it here. One gateway uses a folder; several replicas need Redis. A move to Redis does not take the folder's files along. The `hard_erase_organization` command removes the organization's files and responses here too. The folder holds what callers upload and what models answer: protect it, and its backups, as you do the database."
 
     [[part.section.row]]
     keys = ["AGENTCC_STATE_DIR_MAX_MB"]

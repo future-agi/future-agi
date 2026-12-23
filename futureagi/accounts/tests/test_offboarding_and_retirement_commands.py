@@ -16,7 +16,6 @@ from django.core.management import CommandError, call_command
 from django.test import RequestFactory, override_settings
 from rest_framework.exceptions import AuthenticationFailed
 
-from accounts.admin import OrganizationAdmin
 from accounts.api_key_policy import (
     APIKeyRetired,
     authenticate_api_key,
@@ -29,7 +28,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.services.hard_erase import _GUARD_STATE, HardEraseRefused
+from accounts.services.hard_erase import _GUARD_STATE
 from accounts.services.hard_erase_admin import HardEraseAdminMixin
 from accounts.services.service_grants import issue_person_grant
 from agentcc.services.gateway_client import GatewayClientError
@@ -435,29 +434,3 @@ class TestShippedRetireAndHardEraseCommands:
         remove.assert_not_called()
         assert json.loads(out.getvalue())["gateway"] == "skipped"
         assert not Organization.objects.filter(pk=org.pk).exists()
-
-    def test_the_admin_site_erases_an_organization_only_with_the_gateway(self):
-        first, _ws, _owner, _member = _make_org_with_owner_and_member(
-            uuid.uuid4().hex[:8]
-        )
-        second, _ws, _owner, _member = _make_org_with_owner_and_member(
-            uuid.uuid4().hex[:8]
-        )
-        site = OrganizationAdmin(Organization, admin.site)
-        down = GatewayClientError("no connection")
-        with patch(REMOVE_STORED_CONTENT, side_effect=down):
-            with pytest.raises(HardEraseRefused):
-                site.delete_model(None, Organization.objects.get(pk=first.pk))
-            with pytest.raises(HardEraseRefused):
-                site.delete_queryset(None, Organization.objects.filter(pk=second.pk))
-        ids = {first.pk, second.pk}
-        assert Organization.objects.filter(pk__in=ids).count() == 2
-
-        with patch(REMOVE_STORED_CONTENT, return_value={}) as remove:
-            site.delete_model(None, Organization.objects.get(pk=first.pk))
-            site.delete_queryset(None, Organization.objects.filter(pk=second.pk))
-        assert [call.args for call in remove.call_args_list] == [
-            (str(first.pk),),
-            (str(second.pk),),
-        ]
-        assert not Organization.objects.filter(pk__in=ids).exists()

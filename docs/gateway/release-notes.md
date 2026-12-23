@@ -56,10 +56,9 @@ match the new ones.
   is kept in memory, as before.
 - With Redis the folder is not used. A move to Redis does not take its files
   and responses along.
-- Erasing an organization in the app (`hard_erase_organization`, or the delete
-  in its admin site) removes its files and responses from the gateway too. When
-  the gateway does not confirm that, nothing is erased, and the command says so:
-  run it again when the gateway is up. `--skip-gateway` is for an install that
+- The app's `hard_erase_organization` command removes the organization's files
+  and responses from the gateway too. When the gateway does not confirm that,
+  nothing is erased, and the command says so: run it again when the gateway is up. `--skip-gateway` is for an install that
   has no gateway. The gateway's admin route for it is
   `DELETE /-/orgs/{org_id}/stored-content`. On a Standalone install the command is:
 
