@@ -33,6 +33,33 @@ def _locked_by_other(submission: Submission, user) -> bool:
     )
 
 
+def _refuse_if_held(submission: Submission, user) -> None:
+    """A review somebody else is in the middle of is theirs until the lock ends or
+    Take over, which is recorded."""
+    if _locked_by_other(submission, user):
+        raise HubError(
+            "OMEGA_HUB_REVIEW_LOCKED",
+            409,
+            f"{submission.reviewer.email} is reviewing this submission.",
+            extra={"reviewer": str(submission.reviewer_id)},
+        )
+
+
+_DECIDED = {
+    Submission.Status.APPROVED: "approved this submission",
+    Submission.Status.REJECTED: "rejected this submission",
+    Submission.Status.CHANGES_REQUESTED: "requested changes on this submission",
+}
+
+
+def _already_decided(submission: Submission, user) -> str | None:
+    """Who was faster, for the maintainer whose decision came second."""
+    if submission.decided_by_id is None or submission.status not in _DECIDED:
+        return None
+    who = "You" if submission.decided_by_id == user.pk else submission.decided_by.email
+    return f"{who} already {_DECIDED[submission.status]}."
+
+
 @transaction.atomic
 def start_review(
     user, submission: Submission, *, take_over: bool = False
@@ -43,12 +70,8 @@ def start_review(
         Submission.Status.CHECK_ERROR,
     ):
         raise HubError("OMEGA_HUB_BAD_STATE", 409)
-    if _locked_by_other(submission, user) and not take_over:
-        raise HubError(
-            "OMEGA_HUB_REVIEW_LOCKED",
-            409,
-            extra={"reviewer": str(submission.reviewer_id)},
-        )
+    if not take_over:
+        _refuse_if_held(submission, user)
     previous = submission.reviewer_id
     submission.reviewer = user
     submission.review_started_at = timezone.now()
@@ -136,7 +159,8 @@ def decide(
         .get(pk=submission.pk)
     )
     if submission.status != Submission.Status.IN_REVIEW:
-        raise HubError("OMEGA_HUB_BAD_STATE", 409)
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, _already_decided(submission, user))
+    _refuse_if_held(submission, user)
     decision = payload.get("decision")
     if decision not in Submission.Decision.values:
         raise HubError(
@@ -241,6 +265,8 @@ def decide(
 @transaction.atomic
 def recheck(user, submission: Submission) -> Submission:
     submission = Submission.objects.select_for_update().get(pk=submission.pk)
+    if submission.status == Submission.Status.IN_REVIEW:
+        _refuse_if_held(submission, user)  # new checks throw a review away
     if submission.status not in (
         Submission.Status.IN_REVIEW,
         Submission.Status.CHECK_ERROR,

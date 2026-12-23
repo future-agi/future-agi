@@ -158,6 +158,17 @@ export function isSubmitter(viewer, submittedBy) {
   return Boolean(viewer.email) && viewer.email === submittedBy.email;
 }
 
+// A review somebody started is theirs for two hours (the server's LOCK). Who
+// holds it, or null when the viewer does, nobody does, or the time is over.
+const HELD_MS = 2 * 3600 * 1000;
+export function reviewHeldBy(submission, viewerEmail) {
+  const { reviewer, reviewStartedAt } = submission;
+  if (!reviewer || reviewer === viewerEmail || !reviewStartedAt) return null;
+  return Date.now() - new Date(reviewStartedAt).getTime() < HELD_MS
+    ? reviewer
+    : null;
+}
+
 export function approveBlockers({
   flags,
   acknowledged,

@@ -17,7 +17,7 @@ import {
   useReviewSubmission,
   useStartReview,
 } from "./api/queries";
-import { flagGroups, formatStamp } from "./lib/decision";
+import { flagGroups, formatStamp, reviewHeldBy } from "./lib/decision";
 import { formatDateTime, timeAgo } from "./lib/format";
 import {
   NO_CHECKER_RUNNING,
@@ -87,12 +87,7 @@ const PANEL_SX = {
 
 function LockBar({ submission, meEmail }) {
   const start = useStartReview(submission.id);
-  const lockedByOther =
-    submission.reviewer &&
-    submission.reviewer !== meEmail &&
-    submission.reviewStartedAt &&
-    Date.now() - new Date(submission.reviewStartedAt).getTime() <
-      2 * 3600 * 1000;
+  const lockedByOther = Boolean(reviewHeldBy(submission, meEmail));
   if (submission.reviewer === meEmail) {
     return (
       <Typography
@@ -691,13 +686,14 @@ export default function HubReviewPage() {
         />
         {reviewable ? (
           <DecisionForm
-            key={row.id}
+            key={`${row.id} ${row.job?.id || ""}`}
             submission={row}
             viewer={me.data?.user}
             approveDisabled={diff.isPending || diff.isError}
             diffError={diff.isError ? diff.error : null}
             diffLoading={diff.isFetching}
             onRetryDiff={() => diff.refetch()}
+            onLocked={() => review.refetch()}
             onOpenFile={openFile}
             onDecided={() =>
               navigate(hubPaths.review, {
