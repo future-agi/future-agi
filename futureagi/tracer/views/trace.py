@@ -182,7 +182,10 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
-from tracer.services.clickhouse.skill_replay_errors import is_skill_replay_overflow
+from tracer.services.clickhouse.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    is_skill_replay_overflow,
+)
 from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.query_builders.agent_graph import (
     AgentGraphQueryBuilderV2,
@@ -213,6 +216,7 @@ from tracer.services.clickhouse.v2.trace_detail_reads import (
     TraceDetailReadUnavailable,
     read_trace_detail,
 )
+from tracer.services.clickhouse.v2.trace_writer import mirror_traces_on_commit
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.eval_tiles import (
     build_eval_rollup,
@@ -310,12 +314,6 @@ _VOICE_CALL_ROW_CORE_KEYS = frozenset(TraceVoiceCallRowSerializer._declared_fiel
 _TRAJECTORY_READ_ERRORS = (
     _trajectory_hydration.TrajectoryHydrationUnavailable,
     _trajectory_hydration.TrajectoryContentUnavailable,
-)
-
-# The trace lists' answer when a SKILL filter needs more skill load keys than
-# one exact replay admits; the graph and Skills hub refuse the same overflow.
-_SKILL_LIST_TOO_LARGE_MESSAGE = (
-    "Too many skill matches. Narrow the time range or filters."
 )
 
 # Leaves out a Why re-score's own pinned copies of an eval (configs holding
@@ -2674,12 +2672,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             row["project"] = serializer.instance.project
         try:
             scrub_pii_in_trace_rows([row])
-            serializer.save(**row)
+            trace = serializer.save(**row)
         except (OperationalError, InterfaceError):
             raise
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_write_failed", error_type=type(exc).__name__)
             raise APIException("The trace could not be stored.") from None
+        mirror_traces_on_commit([trace.id])
 
     def perform_create(self, serializer):
         self._save_trace(serializer)
@@ -3439,6 +3438,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if trace is not None:
                 trace.tags = tags
                 trace.save(update_fields=["tags", "updated_at"])
+                mirror_traces_on_commit([trace.id])
             write_saved_tags(
                 project_id=project.id,
                 entity_type=ENTITY_TRACE,
@@ -3460,7 +3460,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
     def _update_tags_postgres_only(self, request, **kwargs):
         """The trace tags edit while ``FI_SAVED_TAGS_ENABLED`` is off: the
-        Postgres row only, with no saved-tags read or write."""
+        Postgres row and its ClickHouse copy, which the trace list reads tags
+        from, with no saved-tags read or write."""
         try:
             trace_id = kwargs.get("pk")
             traces = self.get_queryset().using("default").select_related("project")
@@ -3469,6 +3470,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             scrub_pii_in_trace_rows([row])
             trace.tags = row["tags"]
             trace.save(update_fields=["tags", "updated_at"])
+            mirror_traces_on_commit([trace.id])
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
         except Trace.DoesNotExist:
             return self._gm.bad_request("Trace not found")
@@ -3734,7 +3736,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
-                    _SKILL_LIST_TOO_LARGE_MESSAGE,
+                    SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
             if is_clickhouse_api_read_unavailable_error(exc):
@@ -4089,6 +4091,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         "Workspace access is not permitted"
                     )
                 added_traces = Trace.objects.bulk_create(traces)
+                mirror_traces_on_commit([trace.id for trace in added_traces])
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
@@ -4809,7 +4812,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
-                    _SKILL_LIST_TOO_LARGE_MESSAGE,
+                    SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
             if is_clickhouse_api_read_unavailable_error(exc):
@@ -4954,6 +4957,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         except _TRAJECTORY_READ_ERRORS:
             raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
+            if is_skill_replay_overflow(exc):
+                # The same fixed size refusal as on the trace lists.
+                logger.warning(
+                    "voice_call_list_skill_replay_too_large",
+                    error_type=type(exc).__name__,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    SKILL_LIST_TOO_LARGE_MESSAGE,
+                    code="runtime_read_too_large",
+                )
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 logger.warning(
                     "voice_call_list_query_unavailable",
@@ -9597,11 +9611,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             try:
                 self._withhold_trace_rows(request, [response.data])
             except TraceRowRecordingsUnavailable:
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Trace data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
+                # The trace is saved, and a retry would create a second one:
+                # answer with it, in strict mode.
+                strict_mode_payload(response.data)
             _serve_trace_rows_without_attachments([response.data])
         return response
 
@@ -9640,17 +9652,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 instance.metadata = strict_mode_value(instance.metadata)
                 instance.error = strict_mode_value(instance.error)
                 instance.save(update_fields=["input", "output", "metadata", "error"])
+                # The ClickHouse copy was written with the values just replaced.
+                mirror_traces_on_commit([instance.id])
             if isinstance(response.data, dict):
                 strict_mode_payload(response.data)
         elif isinstance(response.data, dict):
             try:
                 self._withhold_trace_rows(request, [response.data])
             except TraceRowRecordingsUnavailable:
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Trace data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
+                # The change is saved: answer with the trace, in strict mode.
+                strict_mode_payload(response.data)
         if isinstance(response.data, dict):
             _serve_trace_rows_without_attachments([response.data])
         return response

@@ -52,19 +52,20 @@ def retire_ch_only_session_copies_task(
 ):
     """Finish the cascade of a public trace delete that could not ask
     ClickHouse which sessions the traces were in, or which ids those were
-    merged with: remove what was read from them. A failure raises so the
-    activity is retried, and a repeat finds nothing left. It fences nothing,
-    so whatever was begun since the delete goes on. An Ask run or report made
-    since ``cutoff`` (the deletion time) and a Topics reading begun since
-    ``fenced_at`` (ISO 8601 both) are kept."""
+    merged with, or could not mark the traces' own ClickHouse rows: remove
+    what was read from the sessions and mark those rows. A failure raises so
+    the activity is retried, and a repeat finds nothing left. It fences
+    nothing, so whatever was begun since the delete goes on. An Ask run,
+    report or trace row made since ``cutoff`` (the deletion time) and a Topics
+    reading begun since ``fenced_at`` (ISO 8601 both) are kept."""
     from datetime import datetime
 
     from tracer.models.project import Project
-    from tracer.services.trace_delete import retire_sessions_of_ch_traces
+    from tracer.services.trace_delete import finish_ch_only_cascade
 
     if not Project.no_workspace_objects.filter(id=project_id).exists():
         return
-    retire_sessions_of_ch_traces(
+    finish_ch_only_cascade(
         project_id,
         list(trace_ids),
         cutoff=datetime.fromisoformat(cutoff),

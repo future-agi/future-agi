@@ -597,9 +597,15 @@ def test_a_clickhouse_failure_is_logged_without_content_and_not_raised(
     assert "private prompt text" not in json.dumps(logs, default=str)
 
 
-def test_the_shared_writer_client_has_no_session(monkeypatch):
+@pytest.mark.parametrize(
+    "module", ["trace_writer", "curated_writer", "saved_tags_writer"]
+)
+def test_the_shared_writer_client_has_no_session(monkeypatch, module):
+    import importlib
+
     import clickhouse_connect
 
+    writer = importlib.import_module(f"tracer.services.clickhouse.v2.{module}")
     client = object()
     calls: list[dict] = []
 
@@ -614,10 +620,14 @@ def test_the_shared_writer_client_has_no_session(monkeypatch):
         "password": "",
         "database": "default",
     }
-    monkeypatch.setattr(trace_writer, "_client", None)
-    monkeypatch.setattr(trace_writer, "get_v2_config", lambda: config)
+    # The saved-tags writer keeps its client in a dict, the others in a global.
+    if module == "saved_tags_writer":
+        monkeypatch.setattr(writer, "_client_cache", {})
+    else:
+        monkeypatch.setattr(writer, "_client", None)
+    monkeypatch.setattr(writer, "get_v2_config", lambda: config)
     monkeypatch.setattr(clickhouse_connect, "get_client", get_client)
-    assert trace_writer._get_client() is client
+    assert writer._get_client() is client
     (kwargs,) = calls
     assert kwargs["autogenerate_session_id"] is False
 
@@ -1562,6 +1572,32 @@ def test_the_session_tombstone_task_is_registered_with_the_worker():
     assert _ACTIVITY_REGISTRY[tombstone_session_spans_task.name]["queue"] == "tasks_s"
 
 
+def test_the_tombstone_tasks_are_retried_for_over_two_hours():
+    # Nothing on a schedule queues them again, so the attempts have to outlast
+    # a ClickHouse outage or a slow rolling upgrade.
+    from tfc.temporal.drop_in.workflow import TaskRunnerInput, _resolve_retry_policy
+    from tracer.tasks import span_tombstones
+
+    for task in (
+        span_tombstones.tombstone_trace_spans_task,
+        span_tombstones.tombstone_session_spans_task,
+    ):
+        policy = _resolve_retry_policy(
+            TaskRunnerInput(
+                activity_name=task.name,
+                args=[],
+                kwargs={},
+                max_retries=task._metadata["max_retries"],
+                retry_delay=task._metadata["retry_delay"],
+            )
+        )
+        waits = [
+            min(policy.initial_interval * 2**attempt, policy.maximum_interval)
+            for attempt in range(policy.maximum_attempts - 1)
+        ]
+        assert sum(waits, timedelta()) > timedelta(hours=2)
+
+
 @pytest.mark.django_db
 def test_a_delete_is_queued_once_per_chunk_of_distinct_trace_ids(
     span_ch, tombstones, django_capture_on_commit_callbacks, monkeypatch
@@ -1647,6 +1683,148 @@ def test_a_failed_tombstone_task_raises_without_the_error_text(monkeypatch):
     assert raised.value.__cause__ is None
     (event,) = [e for e in logs if e["event"] == "span_dual_write_tombstone_failed"]
     assert (event["n_traces"], event["error_type"]) == (1, "RuntimeError")
+
+
+def test_the_tombstone_task_marks_trace_rows_before_their_spans(monkeypatch):
+    from tracer.tasks.span_tombstones import tombstone_trace_spans_task
+
+    done: list[tuple] = []
+
+    def mark_rows(project_id, trace_ids):
+        if "t2" in trace_ids:
+            raise RuntimeError("private trace text")
+        done.append(("rows", project_id, list(trace_ids)))
+
+    def mark_spans(project_id, trace_ids, *, limit):
+        done.append(("spans", project_id, list(trace_ids)))
+        return 1
+
+    monkeypatch.setattr(span_writer, "_TOMBSTONE_TRACE_CHUNK", 1)
+    monkeypatch.setattr(collector_tombstones, "tombstone_trace_rows", mark_rows)
+    monkeypatch.setattr(collector_tombstones, "tombstone_spans", mark_spans)
+    monkeypatch.setattr(collector_tombstones, "live_span_counts", lambda *a: {})
+    with pytest.raises(RuntimeError) as raised:
+        tombstone_trace_spans_task._original_func(PROJECT, ["t1", "t2"])
+    assert "private trace text" not in str(raised.value)
+    # t2's row was refused, so its spans stay live: the retry of a session
+    # delete finds its traces by them and marks the row then.
+    assert done == [("rows", PROJECT, ["t1"]), ("spans", PROJECT, ["t1"])]
+
+
+class _TraceRowReads:
+    """Stands in for ``collector_tombstones.V2AnalyticsQueryService`` over the
+    live ``traces`` rows of a project, given as column dicts."""
+
+    def __init__(self, *rows):
+        self.rows = rows
+        self.calls: list[tuple] = []
+
+    def __call__(self):
+        return self
+
+    def execute_ch_query(self, query, params, **kwargs):
+        self.calls.append((query, params))
+        # The columns the statement itself asks for, in its order.
+        columns = re.search(r"tuple\((.+?)\)", query).group(1).split(", ")
+        return SimpleNamespace(
+            data=[
+                {"trace_row": tuple(row[column] for column in columns)}
+                for row in self.rows
+                if row["id"] in params["trace_ids"]
+            ]
+        )
+
+
+def _trace_row(version):
+    """A stored ``traces`` row of ``TRACE``, as a column dict."""
+    row = dict.fromkeys(trace_writer._TRACE_COLUMNS)
+    row.update(
+        id=TRACE,
+        project_id=PROJECT,
+        name="checkout",
+        external_id="order-1",
+        metadata='{"plan": "pro"}',
+        created_at=START,
+        updated_at=START,
+        is_deleted=0,
+        _version=version,
+    )
+    return row
+
+
+def test_a_trace_row_tombstone_repeats_the_row_and_outranks_it(span_ch, monkeypatch):
+    # A stored version ahead of this clock (another writer's) is still beaten.
+    ahead = time.time_ns() + 3_600_000_000_000
+    stored = _trace_row(ahead)
+    reads = _TraceRowReads(stored)
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    # An id that is not a UUID has no ``traces`` row and is not asked for.
+    assert collector_tombstones.tombstone_trace_rows(PROJECT, [TRACE, "t1"]) == 1
+    ((table, rows, columns),) = span_ch.inserts
+    assert table == "traces"
+    (sent,) = [dict(zip(columns, row, strict=True)) for row in rows]
+    assert sent["updated_at"] > START
+    # Everything but the content, which a deleted trace has no use for.
+    content = {"metadata", "input", "output", "error"}
+    kept = {name: value for name, value in stored.items() if name not in content}
+    assert sent == {
+        **kept,
+        "is_deleted": 1,
+        "updated_at": sent["updated_at"],
+        "_version": ahead + 1,
+    }
+    ((query, params),) = reads.calls
+    assert params == {"project_id": PROJECT, "trace_ids": (TRACE,)}
+    assert "written_before" not in query
+
+
+def test_a_trace_row_written_after_the_deletion_is_left_to_the_read(
+    span_ch, monkeypatch
+):
+    reads = _TraceRowReads()
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    assert (
+        collector_tombstones.tombstone_trace_rows(
+            PROJECT, [TRACE], written_before=START
+        )
+        == 0
+    )
+    assert span_ch.inserts == []
+    ((query, params),) = reads.calls
+    assert "max(_version) <= %(written_before)s" in query
+    assert params["written_before"] == calendar.timegm(START.timetuple()) * 10**9
+
+
+@pytest.mark.django_db
+def test_a_trace_delete_that_cannot_mark_its_trace_rows_queues_the_retry(
+    observe_project, django_capture_on_commit_callbacks, monkeypatch
+):
+    from tracer.services import trace_delete
+    from tracer.tasks.trace_delete_cascade import retire_ch_only_session_copies_task
+
+    asked: list[tuple] = []
+    queued: list[tuple] = []
+
+    def refuse(project_id, trace_ids, *, written_before):
+        asked.append((project_id, trace_ids, written_before))
+        raise RuntimeError("clickhouse unavailable")
+
+    monkeypatch.setattr(collector_tombstones, "tombstone_trace_rows", refuse)
+    monkeypatch.setattr(collector_tombstones, "session_ids_of_traces", lambda *a: [])
+    monkeypatch.setattr(
+        retire_ch_only_session_copies_task,
+        "delay",
+        lambda *args, **kwargs: queued.append((args, kwargs)),
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        trace_delete._retire_ch_only_dependents_logged(
+            observe_project, [TRACE], cutoff=START
+        )
+    assert asked == [(observe_project.id, [TRACE], START)]
+    # The retry keeps the deletion time, so it cannot touch a re-sent trace.
+    (((project_id, trace_ids, cutoff, _fenced_at), kwargs),) = queued
+    assert (project_id, trace_ids) == (str(observe_project.id), [TRACE])
+    assert (cutoff, kwargs) == (START.isoformat(), {})
 
 
 def _ch_span(**overrides):

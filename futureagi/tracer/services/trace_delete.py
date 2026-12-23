@@ -340,8 +340,9 @@ def _retire_ch_only_dependents(
     ``EvalLogger.trace``, ``Score.trace`` and ``TraceAnnotation.trace`` carry
     no DB constraint, so eval tasks and annotations write rows for collector
     traces that have no Postgres ``Trace`` row. They follow the trace as in
-    the Postgres soft delete; analysis copies and the Observe comments on
-    the traces and their spans are retired too.
+    the Postgres soft delete; analysis copies, the Observe comments on the
+    traces and their spans, and the traces' ClickHouse ``traces`` rows are
+    retired too.
 
     A collector trace id is client-chosen and only proven live in this
     project, so every match is scoped to it: eval results by the project's
@@ -356,13 +357,14 @@ def _retire_ch_only_dependents(
     are the spans of these traces: a score kept on a span (its trace left
     empty) is retired with them.
 
-    What was read from the traces' sessions goes too, as in the Postgres soft
-    delete, in a step of its own (``retire_sessions_of_ch_traces``) once
-    everything found by trace id has been retired: it asks ClickHouse, which
-    may not answer. It is then queued alone, since everything above has
-    committed, and running that again would end the work begun in the project
-    since. When it can't be queued either, that raises, and the caller has the
-    whole cascade run again rather than lose it.
+    The traces' own ClickHouse rows, and what was read from the traces'
+    sessions, as in the Postgres soft delete, go in a step of their own
+    (``finish_ch_only_cascade``) once everything Postgres finds by trace id
+    has been retired: it needs ClickHouse, which may not answer. It is then
+    queued alone, since everything above has committed, and running that again
+    would end the work begun in the project since. When it can't be queued
+    either, that raises, and the caller has the whole cascade run again rather
+    than lose it.
     """
     from model_hub.models.score import Score
     from tracer.models.trace_annotation import TraceAnnotation
@@ -400,10 +402,8 @@ def _retire_ch_only_dependents(
     fenced_at = timezone.now()
     cutoff = cutoff or fenced_at
     try:
-        retire_sessions_of_ch_traces(
-            project.id, ch_ids, cutoff=cutoff, fenced_at=fenced_at
-        )
-    except Exception as exc:  # noqa: BLE001 - what is found by trace is gone; log and queue the rest
+        finish_ch_only_cascade(project.id, ch_ids, cutoff=cutoff, fenced_at=fenced_at)
+    except Exception as exc:  # noqa: BLE001 - what Postgres finds by trace is gone; log and queue the rest
         logger.error(
             "trace_delete_session_copies_failed",
             project_id=str(project.id),
@@ -412,6 +412,27 @@ def _retire_ch_only_dependents(
         )
         retire_ch_only_session_copies_task.delay(
             str(project.id), list(ch_ids), cutoff.isoformat(), fenced_at.isoformat()
+        )
+
+
+def finish_ch_only_cascade(
+    project_id, ch_ids: list[str], *, cutoff: datetime, fenced_at: datetime
+) -> None:
+    """What ``_retire_ch_only_dependents`` needs ClickHouse for, once the
+    Postgres rows are committed: the traces' own rows in ClickHouse
+    ``traces``, which the span tombstones do not touch, and what was read
+    from their sessions (``retire_sessions_of_ch_traces``).
+
+    Neither waits for the other: when the first fails the second still runs.
+    Any failure raises, and a repeat does what is left; it leaves alone a
+    trace row written since ``cutoff``."""
+    try:
+        collector_tombstones.tombstone_trace_rows(
+            project_id, ch_ids, written_before=cutoff
+        )
+    finally:
+        retire_sessions_of_ch_traces(
+            project_id, ch_ids, cutoff=cutoff, fenced_at=fenced_at
         )
 
 

@@ -1746,12 +1746,15 @@ def _store_otel_span(
             trace.input = input_val
         if output_val:
             trace.output = output_val
+    # Whether this span gave the trace tags or a session it did not have yet.
+    trace_changed = False
     span_tags = getattr(observation_span, "tags", None)
     if span_tags:
         from tracer.utils.trace_ingestion import _merge_trace_tags
 
         merged_tags = _merge_trace_tags(getattr(trace, "tags", None), span_tags)
         if merged_tags:
+            trace_changed = merged_tags != trace.tags
             trace.tags = merged_tags
     trace.save()
 
@@ -1769,6 +1772,7 @@ def _store_otel_span(
         ts_id = deterministic_trace_session_id(
             observation_span.project.id, parsed_data["session_name"]
         )
+        trace_changed = trace_changed or str(trace.session_id) != str(ts_id)
         trace.session_id = ts_id
         trace.save()
         _ch_session = CuratedSession(
@@ -1785,9 +1789,11 @@ def _store_otel_span(
     # CH25: mirror the trace into the CH `traces` table (the app-level
     # replacement for the removed PeerDB CDC path that fed trace_dict). Gate on
     # the ROOT span — it carries the trace's identity + input/output, so this
-    # fires ~once per trace instead of once per span. Post-commit + best-effort
-    # so a CH hiccup never breaks PG ingestion.
-    if observation_span.parent_span_id is None:
+    # fires ~once per trace instead of once per span — or on a child span that
+    # changed the trace, which can arrive after the root was mirrored.
+    # Post-commit + best-effort so a CH hiccup never breaks PG ingestion.
+    is_root = observation_span.parent_span_id is None
+    if is_root or trace_changed:
         from tracer.services.clickhouse.v2.trace_writer import (
             mirror_traces_to_clickhouse,
         )
@@ -1796,6 +1802,7 @@ def _store_otel_span(
             lambda tid=str(trace.id): mirror_traces_to_clickhouse([tid])
         )
 
+    if is_root:
         # CH25 (P3b flip): mirror the curated EndUser / TraceSession into CH
         # `end_users` / `trace_sessions`, keyed by the DETERMINISTIC id stamped
         # above (_ch_end_user ~L80, _ch_session ~L165). The PG get_or_create is

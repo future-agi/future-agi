@@ -3,7 +3,9 @@
 Also the core of the public bulk tag route: ``tag_traces`` adds and removes
 tags on one project's traces, through the Postgres row when the trace has one
 and through the ClickHouse ``traces`` row (the same read and insert as the
-Observe UI's tag edit) when it is collector-only.
+Observe UI's tag edit) when it is collector-only. While saved tags are on, the
+edit starts from the trace's saved tags and is saved there too, because every
+reader shows those in place of the others.
 """
 
 from __future__ import annotations
@@ -19,6 +21,18 @@ from django.db import connection, transaction
 
 from tracer.services.clickhouse.v2 import collector_tombstones, trace_writer
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+from tracer.services.clickhouse.v2.saved_tags_guard import read_saved_tags_tolerant
+from tracer.services.clickhouse.v2.saved_tags_overlay import (
+    build_saved_tags_query,
+    saved_tags_from_rows,
+)
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_TRACE,
+    SavedTagsError,
+    normalize_tag_items,
+    write_saved_tags_batch,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -134,6 +148,44 @@ def read_collector_trace_tags(analytics, *, trace_id, project_id):
     return json.loads(rows[0]["tags"] or "[]")
 
 
+def collector_trace_tag_names(project_id, trace_ids) -> dict[str, list[str]]:
+    """``{trace id: tag names}`` of the project's live tagged ``traces`` rows.
+
+    For a producer that sends a stored trace again: the collector writes the
+    ``traces`` row whole, so a tag it is not given is lost. A trace with no
+    row or no tag is absent. Reads the tags only, never the trace's content.
+    """
+    if not trace_ids:
+        return {}
+    rows = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            """
+        SELECT toString(id) AS trace_id, argMax(tags, _version) AS latest_tags
+        FROM traces
+        PREWHERE project_id = %(tag_project_id)s
+          AND id IN %(tag_trace_ids)s
+        GROUP BY project_id, id
+        HAVING argMax(is_deleted, _version) = 0
+        """,
+            {"tag_project_id": str(project_id), "tag_trace_ids": tuple(trace_ids)},
+            timeout_ms=_TAG_READ_TIMEOUT_MS,
+            settings={"max_threads": 1},
+            server_execution_cap_ms=_TAG_READ_TIMEOUT_MS,
+        )
+        .data
+    )
+    found: dict[str, list[str]] = {}
+    for row in rows or []:
+        trace_id = str(row["trace_id"])
+        tags = _collector_tags({"id": trace_id, "tags": row["latest_tags"]})
+        names = [_tag_name(tag) for tag in tags]
+        kept = [name for name in names if isinstance(name, str) and name]
+        if kept:
+            found[trace_id] = kept
+    return found
+
+
 # ---------------------------------------------------------------------------
 # add and remove (the public bulk tag route)
 # ---------------------------------------------------------------------------
@@ -186,6 +238,67 @@ def _collector_tags(row):
         logger.warning("collector_trace_tags_unreadable", trace_id=str(row["id"]))
         return []
     return tags
+
+
+def _saved_trace_tags(project_id, trace_ids) -> dict[str, list]:
+    """``{trace id: saved tags}`` of the traces with a live saved row; empty
+    while saved tags are off.
+
+    Raises ``SavedTagsError`` when the read fails: an edit that started from
+    any other list would drop the saved tags.
+    """
+    if not trace_ids or not saved_tags_enabled():
+        return {}
+    query, params = build_saved_tags_query(
+        project_id=project_id, entity_type=ENTITY_TRACE, entity_ids=trace_ids
+    )
+
+    def read():
+        return (
+            V2AnalyticsQueryService()
+            .execute_ch_query(
+                query,
+                params,
+                timeout_ms=_TAG_READ_TIMEOUT_MS,
+                settings={"max_threads": 1},
+                server_execution_cap_ms=_TAG_READ_TIMEOUT_MS,
+            )
+            .data
+        )
+
+    try:
+        rows: list[dict] = read_saved_tags_tolerant(read, default=[])
+    except Exception as exc:
+        raise SavedTagsError("saved tags could not be read") from exc
+    return saved_tags_from_rows((row["entity_id"], row["latest_tags"]) for row in rows)
+
+
+def _savable_tags(tags):
+    """``tags`` as a saved row holds them: names and ``{name, color}`` objects."""
+    items = []
+    for tag in tags:
+        name = _tag_name(tag)
+        if not isinstance(name, str) or not name:
+            continue
+        color = tag.get("color") if isinstance(tag, dict) else None
+        items.append({"name": name, "color": color} if isinstance(color, str) else name)
+    return items
+
+
+def _save_trace_tags(project, edited, updated_by):
+    """Save the new tags of the ``edited`` traces, while saved tags are on."""
+    if not edited or not saved_tags_enabled():
+        return
+    write_saved_tags_batch(
+        project_id=project.id,
+        entity_type=ENTITY_TRACE,
+        tags_by_entity={
+            trace_id: _savable_tags(tags) for trace_id, tags in edited.items()
+        },
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        updated_by=updated_by,
+    )
 
 
 def _read_collector_trace_rows(*, project_id, trace_ids) -> dict[str, dict]:
@@ -245,14 +358,16 @@ def _lock_project_collector_tags(project_id):
         )
 
 
-def _tag_collector_traces(project_id, trace_ids, add, remove, outcome):
+def _tag_collector_traces(project, trace_ids, add, remove, outcome, updated_by):
     """Tag the collector-only traces among ``trace_ids``; record each in ``outcome``.
 
-    At most one span read, one row read and one insert. Ids with no live span
-    (never ingested, deleted, or of another project) and ids with no
-    ``traces`` row are not found. The first ClickHouse error ends the
-    ClickHouse work of the call: the ids it left undone are ``failed``.
+    At most one span read, one row read and one insert, and one more read and
+    insert while saved tags are on. Ids with no live span (never ingested,
+    deleted, or of another project) and ids with no ``traces`` row are not
+    found. The first ClickHouse error ends the ClickHouse work of the call:
+    the ids it left undone are ``failed``.
     """
+    project_id = str(project.id)
     if not trace_ids or not collector_tombstones.clickhouse_reads_enabled():
         # Without ClickHouse there are no collector-only traces to find.
         return
@@ -274,24 +389,30 @@ def _tag_collector_traces(project_id, trace_ids, add, remove, outcome):
             # Taken before the rows read and held through the insert.
             _lock_project_collector_tags(project_id)
             stage = "read"
+            saved = _saved_trace_tags(project_id, candidates)
             rows = _read_collector_trace_rows(
                 project_id=project_id, trace_ids=candidates
             )
+            edited = {}
             for trace_id in candidates:
                 row = rows.get(trace_id)
                 if row is None:
                     continue
-                old = _collector_tags(row)
+                old = saved.get(trace_id)
+                if old is None:
+                    old = _collector_tags(row)
                 merged = merge_tags(old, add, remove)
                 if merged == old:
                     unchanged.append(trace_id)
                     continue
+                edited[trace_id] = merged
                 # CH consumers expect tag names, not PG's rich objects.
                 changed.append(
                     (trace_id, _with_tags(row, [_tag_name(tag) for tag in merged]))
                 )
             if changed:
                 _insert_trace_rows([row for _, row in changed])
+                _save_trace_tags(project, edited, updated_by)
     except Exception as exc:  # noqa: BLE001 - reported per id in ``failed``
         if rows is None:
             # A lock wait that timed out, or the rows read.
@@ -332,53 +453,80 @@ def _result(trace_ids, outcome) -> TagTracesResult:
     return result
 
 
-def tag_traces(project, trace_ids, *, add, remove, on_done=None) -> TagTracesResult:
+def tag_traces(
+    project, trace_ids, *, add, remove, on_done=None, updated_by=None
+) -> TagTracesResult:
     """Add and remove tags on ``project``'s live traces among ``trace_ids``.
 
     ``trace_ids`` are distinct canonical UUID strings. A trace with a Postgres
-    row in the project is edited there, as the Observe UI's tag edit does; a
-    deleted one is not found and never looked up in ClickHouse. Any other id
-    is looked up in ClickHouse, scoped to this project only (see
-    ``_tag_collector_traces``). An id found in neither is in none of the
-    result's lists. Each list keeps the order of ``trace_ids``.
+    row in the project is edited there, and copied to ClickHouse ``traces`` once
+    committed, as the Observe UI's tag edit does; a deleted one is not found
+    and never looked up in ClickHouse. Any other id is looked up in ClickHouse,
+    scoped to this project only (see ``_tag_collector_traces``). An id found in
+    neither is in none of the result's lists. Each list keeps the order of
+    ``trace_ids``.
 
     ``on_done(result)`` runs once with what was done, also when a later step
     raises, so Postgres changes that committed are always reported (audited).
+
+    While saved tags are on, ``add`` takes only the names they accept
+    (``InvalidTagsError`` otherwise, before anything is read), and a trace
+    whose saved row cannot be read or written is ``failed`` and unchanged in
+    Postgres. ``updated_by`` is recorded on the saved rows.
     """
     from tracer.models.trace import Trace
 
+    if saved_tags_enabled():
+        add = normalize_tag_items(list(add))
     outcome: dict[str, str | None] = {}
     try:
         postgres: dict[str, str | None] = {}
-        with transaction.atomic():
-            # Every row of the project, deleted ones too: a deleted trace is
-            # not found here and must not fall through to ClickHouse.
-            traces = (
-                Trace._base_manager.select_for_update(of=("self",))
-                .filter(project=project, id__in=trace_ids)
-                .order_by("id")
-            )
-            for trace in traces:
-                trace_id = str(trace.id)
-                if trace.deleted:
-                    postgres[trace_id] = None
-                    continue
-                old = trace.tags if isinstance(trace.tags, list) else []
-                merged = merge_tags(old, add, remove)
-                if merged == old:
-                    postgres[trace_id] = "unchanged"
-                    continue
-                trace.tags = merged
-                trace.save(update_fields=["tags", "updated_at"])
-                postgres[trace_id] = "updated"
+        live: list[str] = []
+        edited: dict[str, list] = {}
+        try:
+            with transaction.atomic():
+                # Every row of the project, deleted ones too: a deleted trace is
+                # not found here and must not fall through to ClickHouse.
+                traces = list(
+                    Trace._base_manager.select_for_update(of=("self",))
+                    .filter(project=project, id__in=trace_ids)
+                    .order_by("id")
+                )
+                postgres.update((str(t.id), None) for t in traces if t.deleted)
+                live = [str(t.id) for t in traces if not t.deleted]
+                saved = _saved_trace_tags(project.id, live)
+                for trace in traces:
+                    trace_id = str(trace.id)
+                    if trace.deleted:
+                        continue
+                    old = saved.get(trace_id)
+                    if old is None:
+                        old = trace.tags if isinstance(trace.tags, list) else []
+                    merged = merge_tags(old, add, remove)
+                    if merged == old:
+                        postgres[trace_id] = "unchanged"
+                        continue
+                    trace.tags = merged
+                    trace.save(update_fields=["tags", "updated_at"])
+                    postgres[trace_id] = "updated"
+                    edited[trace_id] = merged
+                _save_trace_tags(project, edited, updated_by)
+        except SavedTagsError as exc:
+            # Rolled back. A failed write undid the edits; a failed read came
+            # before any of them.
+            _failed(postgres, list(edited) or live, project.id, "saved_tags", exc)
         # Recorded only once committed.
         outcome.update(postgres)
+        trace_writer.mirror_traces_on_commit(
+            trace_id for trace_id, state in postgres.items() if state == "updated"
+        )
         _tag_collector_traces(
-            str(project.id),
+            project,
             [trace_id for trace_id in trace_ids if trace_id not in outcome],
             add,
             remove,
             outcome,
+            updated_by,
         )
     finally:
         result = _result(trace_ids, outcome)

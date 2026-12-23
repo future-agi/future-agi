@@ -10141,7 +10141,22 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 )
 
                 recalc_org = organization
-                detect_uuid = bool(config.get("is_futureagi_eval", True))
+                # Only a deterministic evaluator reads a bare id in its inputs
+                # as a knowledge base. The template says which one runs again:
+                # the log's flag also covers another type, and can be missing.
+                template_config = None
+                if log.source_id:
+                    template_config = (
+                        EvalTemplate.no_workspace_objects.filter(id=log.source_id)
+                        .values_list("config", flat=True)
+                        .first()
+                    )
+                eval_type_id = (template_config or {}).get("eval_type_id")
+                detect_uuid = (
+                    eval_type_id == "DeterministicEvaluator"
+                    if eval_type_id
+                    else bool(config.get("is_futureagi_eval", True))
+                )
                 try:
                     validate_scoped_knowledge_bases(
                         config,
@@ -10156,18 +10171,29 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 except KnowledgeBaseUnavailable as exc:
                     return self._gm.bad_request(str(exc))
 
+            # The feedback belongs to the workspace of its run: that workspace
+            # lists it, and later runs there can use it as an example.
+            run_workspace = getattr(request, "workspace", None)
+            feedback_workspace_id = log.workspace_id or getattr(
+                run_workspace, "id", None
+            )
             try:
-                feedback = Feedback.objects.get(
+                # No workspace filter: the log is already checked, and feedback
+                # saved without a workspace would be missed and saved twice.
+                feedback = Feedback.no_workspace_objects.filter(
                     source_id=log_id,
                     source=SourceChoices.EVAL_PLAYGROUND.value,
                     organization=organization,
-                )
+                ).latest("created_at")
                 feedback.value = value
                 if explanation:
                     feedback.explanation = explanation
                 if action_type:
                     feedback.action_type = action_type
-                feedback.save(update_fields=["value", "explanation", "action_type"])
+                feedback.workspace_id = feedback.workspace_id or feedback_workspace_id
+                feedback.save(
+                    update_fields=["value", "explanation", "action_type", "workspace"]
+                )
                 # print(f"[FEEDBACK] Updated existing feedback id={feedback.id} source_id={log_id} value='{value}' explanation='{explanation}' action_type='{action_type}'", flush=True)
 
             except Feedback.DoesNotExist:
@@ -10191,7 +10217,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                     explanation=explanation,
                     action_type=action_type,
                     organization=organization,
-                    workspace=None,
+                    workspace_id=feedback_workspace_id,
                 )
                 print(
                     f"[FEEDBACK] Created new feedback id={feedback.id} source_id={log_id} eval_template={eval_template.id if eval_template else None} value='{value}' explanation='{explanation}' action_type='{action_type}'",
@@ -10214,7 +10240,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                     inputs_formater=required_keys,
                     insert=True,
                     organization_id=org_for_embedding,
-                    workspace_id=None,
+                    workspace_id=feedback.workspace_id,
                 )
             except Exception:
                 import traceback

@@ -585,18 +585,26 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             )
             if ordering == "total_cost":
                 sessions = sessions_qs.order_by(
-                    F("total_cost").asc(nulls_last=True), "-last_request_at"
+                    F("total_cost").asc(nulls_last=True),
+                    "-last_request_at",
+                    "session_id",
                 )
             elif ordering == "-total_cost":
                 sessions = sessions_qs.order_by(
-                    F("total_cost").desc(nulls_last=True), "-last_request_at"
+                    F("total_cost").desc(nulls_last=True),
+                    "-last_request_at",
+                    "session_id",
                 )
             else:
-                sessions = sessions_qs.order_by(ordering)
+                sessions = sessions_qs.order_by(ordering, "session_id")
 
-            page = self.paginate_queryset(list(sessions))
+            # Page on the ids, so only the sort key is computed for every session
+            # and the other columns only for the sessions of the page.
+            page = self.paginate_queryset(sessions.values_list("session_id", flat=True))
             if page is not None:
-                serializer = AgentccSessionSerializer(page, many=True)
+                serializer = AgentccSessionSerializer(
+                    sessions.filter(session_id__in=page), many=True
+                )
                 return self.get_paginated_response(serializer.data)
 
             result = list(sessions)

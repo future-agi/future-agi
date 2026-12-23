@@ -190,6 +190,10 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
+from tracer.services.clickhouse.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    is_skill_replay_overflow,
+)
 from tracer.services.clickhouse.v2 import span_writer
 from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.physical_span_detail_reads import (
@@ -390,6 +394,7 @@ _SpanListReason = Literal[
     "bounded_statement_failed",
     "bounded_read_incomplete",
     "filter_unsupported",
+    "skill_replay_too_large",
     "recording_verdict_unavailable",
     "unclassified",
 ]
@@ -2843,6 +2848,22 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             status.HTTP_503_SERVICE_UNAVAILABLE, message, code=code
         )
 
+    def _span_list_skill_overflow(self, exc):
+        """A SKILL filter over more load keys than one exact replay admits.
+
+        A fixed size refusal, answered as on the trace lists: retrying cannot
+        help, narrowing the request can.
+        """
+        return self._span_list_503(
+            _SpanListFailure(
+                "skill_replay_too_large",
+                clickhouse_error_code(exc),
+                type(exc).__name__,
+            ),
+            SKILL_LIST_TOO_LARGE_MESSAGE,
+            code="runtime_read_too_large",
+        )
+
     @bounded_list_request(
         wall_ms=SPAN_LIST_WALL_DEADLINE_MS,
         resource="prototype_spans",
@@ -2923,6 +2944,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 code="service_unavailable",
             )
         except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
+            if is_skill_replay_overflow(exc):
+                return self._span_list_skill_overflow(exc)
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 logger.warning(
                     "span_list_query_unavailable",
@@ -3434,6 +3457,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except _TRAJECTORY_READ_ERRORS:
             raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
+            if is_skill_replay_overflow(exc):
+                return self._span_list_skill_overflow(exc)
             # A recording verdict not reached makes the page unavailable, as a
             # read that did not finish does; it is not a ClickHouse outcome.
             if isinstance(exc, (RecordingLookupUnavailable, TraceEvidenceUnavailable)):
