@@ -191,6 +191,38 @@ def test_a_stored_tools_section_the_gateway_refuses_does_not_block_the_org(
         write_config_version(organization, {"cache": {"enabled": False}}, user=user)
 
 
+def test_an_empty_switch_does_not_hide_the_old_one(
+    auth_client, organization, workspace
+):
+    _stored(organization, tools={"managed": None}, tool_policy=OFF)
+
+    response = auth_client.get(f"{SETTINGS_URL}?workspace={workspace.pk}")
+
+    assert response.status_code == 200, response.content
+    assert response.json()["org_enabled"] is False
+    assert _served(organization)["tools"] == OFF
+
+
+@pytest.mark.parametrize(
+    "sections",
+    [
+        {"tools": ["managed"]},
+        {"tools": {"managed": "off"}},
+        {"tool_policy": {"managed": "off"}},
+    ],
+)
+def test_clearing_an_override_does_not_turn_on_a_switch_the_gateway_refuses(
+    auth_client, organization, workspace, sections
+):
+    _stored(organization, **sections)
+    assert _served(organization)["tools"] == OFF
+
+    response = _put(auth_client, workspace, workspace_override=None)
+
+    assert response.status_code == 200, response.content
+    assert _served(organization)["tools"] == OFF
+
+
 def _save_beside_the_switch(organization, workspace, user, run):
     """Call ``run(start)`` and save the switch in another connection when it
     calls ``start``, which returns once that save waits for a lock."""
