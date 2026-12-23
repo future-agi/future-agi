@@ -168,7 +168,7 @@ func (g *ToolGuard) JudgePre(toolName, serverID string, arguments map[string]int
 
 	// Check injection in arguments.
 	if g.validateInputs && len(arguments) > 0 {
-		checked = g.withPatternChecks(checked, mcp.CheckValidateInputs)
+		checked = append(checked, mcp.CheckValidateInputs)
 		// json.Marshal escapes <, > and & to \u003c etc., which hides them from the patterns.
 		var buf bytes.Buffer
 		enc := json.NewEncoder(&buf)
@@ -178,22 +178,15 @@ func (g *ToolGuard) JudgePre(toolName, serverID string, arguments map[string]int
 		if containsInjection(s) {
 			return blocked(mcp.CheckValidateInputs, fmt.Sprintf("injection pattern detected in arguments for %q", toolName))
 		}
+		if len(g.customPatterns) > 0 {
+			checked = append(checked, mcp.CheckCustomPatterns)
+		}
 		if g.containsCustomInjection(s) {
 			return blocked(mcp.CheckCustomPatterns, fmt.Sprintf("custom injection pattern detected in arguments for %q", toolName))
 		}
 	}
 
 	return mcp.GuardVerdict{Checked: checked}
-}
-
-// withPatternChecks adds the checks of a text scan to checked: the built-in
-// patterns, under the setting that switches the scan on, and the operator's.
-func (g *ToolGuard) withPatternChecks(checked []string, builtIn string) []string {
-	checked = append(checked, builtIn)
-	if len(g.customPatterns) > 0 {
-		checked = append(checked, mcp.CheckCustomPatterns)
-	}
-	return checked
 }
 
 // CheckPost validates a tool call result after receiving from upstream.
@@ -207,7 +200,7 @@ func (g *ToolGuard) JudgePost(toolName, _ string, result *mcp.ToolCallResult) mc
 	if !g.validateOutputs || result == nil {
 		return mcp.GuardVerdict{}
 	}
-	checked := g.withPatternChecks(nil, mcp.CheckValidateOutputs)
+	checked := []string{mcp.CheckValidateOutputs}
 
 	// Check content parts for injection patterns.
 	for _, part := range result.Content {
@@ -215,6 +208,9 @@ func (g *ToolGuard) JudgePost(toolName, _ string, result *mcp.ToolCallResult) mc
 			if containsInjection(part.Text) {
 				return mcp.GuardVerdict{Checked: checked, Blocked: mcp.CheckValidateOutputs,
 					Reason: fmt.Sprintf("injection pattern detected in output of %q", toolName)}
+			}
+			if len(g.customPatterns) > 0 && len(checked) == 1 {
+				checked = append(checked, mcp.CheckCustomPatterns)
 			}
 			if g.containsCustomInjection(part.Text) {
 				return mcp.GuardVerdict{Checked: checked, Blocked: mcp.CheckCustomPatterns,

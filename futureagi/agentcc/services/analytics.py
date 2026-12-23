@@ -1364,7 +1364,7 @@ def get_guardrail_rules(queryset, start, end):
         avg_lat = (
             round(data["total_latency_ms"] / data["latency_samples"], 2)
             if data["latency_samples"] > 0
-            else 0.0
+            else None
         )
         result_list.append(
             {

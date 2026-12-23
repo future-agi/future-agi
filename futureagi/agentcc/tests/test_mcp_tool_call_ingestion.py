@@ -304,23 +304,30 @@ class TestMcpToolCallIngestion:
         logs = AgentccRequestLog.no_workspace_objects.filter(organization=organization)
         assert set(logs.values_list("error_category", flat=True)) == {"denied"}
         listed = result_of("/agentcc/request-logs/?guardrail_triggered=true")
-        assert {row["request_id"] for row in listed["results"]} == {
-            "mcp_call",
-            "mcp_result",
-            "mcp_old_gateway",
+        rule_and_action = {
+            row["request_id"]: (
+                row["metadata"].get("guardrail_name"),
+                row["metadata"].get("guardrail_action"),
+            )
+            for row in listed["results"]
         }
-        assert dict(logs.values_list("request_id", "guardrail_results")) == {
-            "mcp_access": None,
-            "mcp_approval": None,
-            "mcp_limit": None,
-            "mcp_call": [{"name": "blocked_tools", "action": "block"}],
-            "mcp_result": [{"name": "validate_outputs", "action": "block"}],
-            "mcp_old_gateway": None,
+        assert rule_and_action == {
+            "mcp_call": ("blocked_tools", "blocked"),
+            "mcp_result": ("validate_outputs", "blocked"),
+            "mcp_old_gateway": (None, "blocked"),
         }
+        access = logs.get(request_id="mcp_access")
+        assert access.guardrail_results is None
+        assert "guardrail_action" not in access.metadata
         overview = result_of("/agentcc/analytics/guardrail-overview/")["result"]
         assert overview["total_requests"] == len(refusals)
         assert overview["guardrail_triggered"] == 3
         assert overview["block_count"] == 2
+        rules = result_of("/agentcc/analytics/guardrail-rules/")["result"]["rules"]
+        assert {rule["rule"]: rule["avg_latency_ms"] for rule in rules} == {
+            "blocked_tools": None,
+            "validate_outputs": None,
+        }
 
     def test_webhook_gateway_id_envelope_applies_only_when_unset(
         self, api_client, organization

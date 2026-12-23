@@ -37,11 +37,11 @@ func TestToolGuardVerdictNamesItsChecks(t *testing.T) {
 		{"server", g.JudgePre("slack_post", "slack", nil), lists[:1], mcp.CheckAllowedServers, true},
 		{"tool", g.JudgePre("github_delete_repo", "github", nil), lists, mcp.CheckBlockedTools, true},
 		{"rate limit", g.JudgePre("github_limited", "github", nil), lists, "", true},
-		{"arguments", g.JudgePre("github_read", "github", args(injection)), inputs, mcp.CheckValidateInputs, true},
+		{"arguments", g.JudgePre("github_read", "github", args(injection)), inputs[:3], mcp.CheckValidateInputs, true},
 		{"arguments, own pattern", g.JudgePre("github_read", "github", args(custom)), inputs, mcp.CheckCustomPatterns, true},
 		{"clean arguments", g.JudgePre("github_read", "github", args("hello")), inputs, "", false},
 		{"no arguments", g.JudgePre("github_read", "github", nil), lists, "", false},
-		{"result", g.JudgePost("github_read", "github", result(injection)), outputs, mcp.CheckValidateOutputs, true},
+		{"result", g.JudgePost("github_read", "github", result(injection)), outputs[:1], mcp.CheckValidateOutputs, true},
 		{"result, own pattern", g.JudgePost("github_read", "github", result(custom)), outputs, mcp.CheckCustomPatterns, true},
 		{"clean result", g.JudgePost("github_read", "github", result("hello")), outputs, "", false},
 	} {

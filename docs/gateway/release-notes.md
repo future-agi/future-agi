@@ -356,7 +356,8 @@ success rate was 0%. Now a call is a block only when a guardrail blocked it. A
 call refused for another reason counts under errors: an access rule, a missing
 approval, a rate limit, a budget, missing credits, the run guard, a missing
 sign-in, or a tool that is quarantined or not listed. Recent calls shows such a
-call as "Denied". Calls that are already stored are counted correctly too.
+call as "Denied". Each call counts once: as a success, an error or a block.
+Calls that are already stored are counted correctly too.
 
 Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 
@@ -376,22 +377,22 @@ for those other reasons. **What to do:** nothing.
   names are the settings of `mcp.guardrails`: `allowed_servers`,
   `blocked_tools`, `validate_inputs`, `validate_outputs` and `custom_patterns`.
   No text of the call is in these lists. The details of the call, and
-  Guardrails > Logs and Analytics, show the name. `masked` and `shadow` stay
-  empty: no check of a tool call masks, or runs in shadow. A tool's rate limit
-  is a limit, not a check, and is in no list.
-- `avg_guardrail_latency_ms` of `GET /agentcc/analytics/guardrail-overview/` is
-  `null` when no check was timed, not `0`. The console then leaves the Avg
-  latency tile out.
+  Guardrails > Logs and Analytics, show the name, and the rule filter of Logs
+  finds it. `masked` and `shadow` stay empty: no check of a tool call masks, or
+  runs in shadow. A tool's rate limit is a limit, not a check, and is in no list.
+- `avg_guardrail_latency_ms` of `GET /agentcc/analytics/guardrail-overview/`, and
+  `avg_latency_ms` of a rule in `.../guardrail-rules/`, are `null` when no check
+  was timed, not `0`. The console then leaves the Avg latency tile out.
 
 **Who notices:** an organization with MCP access rules: fewer guardrail matches.
 Request logs that were stored before the update keep their old mark. So the days
 before it keep the old number in Guardrails > Analytics until your log retention
 removes these logs; without a retention setting they stay. A script that reads
-`avg_guardrail_latency_ms` can now get `null`. **What to do:** update the gateway
+one of these latencies can now get `null`. **What to do:** update the gateway
 too, so that a block names its check.
 
 Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
-`test_guardrail_overview_latency_is_null_when_nothing_was_timed`,
+`test_guardrail_latency_is_null_when_nothing_was_timed`,
 `TestToolCallRecordNamesItsGuardrailChecks`, `TestToolGuardVerdictNamesItsChecks`.
 
 ### Threshold alert emails are sent, and Try again sends old webhook events

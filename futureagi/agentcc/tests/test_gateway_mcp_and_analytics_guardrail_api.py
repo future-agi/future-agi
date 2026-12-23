@@ -412,7 +412,7 @@ class TestAnalyticsGuardrail:
         [([], None), ([None], None), ([0], 0.0), ([10, None, 20], 15.0)],
         ids=["no-check", "not-timed", "timed-at-zero", "timed"],
     )
-    def test_guardrail_overview_latency_is_null_when_nothing_was_timed(
+    def test_guardrail_latency_is_null_when_nothing_was_timed(
         self, auth_client, user, latencies, average
     ):
         checks = [
@@ -430,6 +430,11 @@ class TestAnalyticsGuardrail:
         response = auth_client.get("/agentcc/analytics/guardrail-overview/")
         assert response.status_code == 200
         assert response.json()["result"]["avg_guardrail_latency_ms"] == average
+
+        response = auth_client.get("/agentcc/analytics/guardrail-rules/")
+        assert response.status_code == 200
+        rules = response.json()["result"]["rules"]
+        assert [rule["avg_latency_ms"] for rule in rules] == [average] * bool(checks)
 
     def test_guardrail_rules_pins_top_level_shape(self, auth_client):
         response = auth_client.get("/agentcc/analytics/guardrail-rules/")

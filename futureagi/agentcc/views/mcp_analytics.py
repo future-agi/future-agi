@@ -468,10 +468,10 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
     )
     is_block_q = Q(_error_code__in=GUARDRAIL_BLOCK_CODES) | guardrail_flagged_q
     is_success_q = Q(_outcome="success") & Q(is_error=False) & ~is_block_q
-    is_error_call_q = ~is_success_q & (
-        Q(_outcome__in=_ERROR_OUTCOMES)
-        | Q(is_error=True)
-        | (Q(_outcome="denied") & ~is_block_q)
+    is_error_call_q = (
+        ~is_success_q
+        & ~is_block_q
+        & (Q(_outcome__in=_ERROR_OUTCOMES) | Q(is_error=True) | Q(_outcome="denied"))
     )
     is_managed_oauth_q = (
         Q(_billing_mode="managed")

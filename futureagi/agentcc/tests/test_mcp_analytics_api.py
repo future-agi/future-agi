@@ -840,6 +840,15 @@ class TestMCPAnalyticsSecurityAndIsolation:
                 },
                 "denied",
             ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "tool_result_blocked",
+                    "is_error": True,
+                },
+                "blocked",
+            ),
             ({"outcome": "timeout"}, "error"),
         ],
         ids=[
@@ -854,6 +863,7 @@ class TestMCPAnalyticsSecurityAndIsolation:
             "guardrail-blocks-the-result",
             "named-check",
             "access-policy",
+            "guardrail-blocks-an-error-result",
             "timeout",
         ],
     )
@@ -879,6 +889,7 @@ class TestMCPAnalyticsSecurityAndIsolation:
             denied_by=row.get("denied_by", ""),
             error_code=row.get("error_code", ""),
             guardrail=guardrail,
+            is_error=row.get("is_error", False),
             latency_ms=20,
         )
 

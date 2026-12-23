@@ -210,6 +210,7 @@ def _project_denials(organization, calls):
         if cutoff is not None and call.started_at < cutoff:
             continue
         guardrail_blocked = call.error_code in GUARDRAIL_BLOCK_CODES
+        checks = _blocking_checks(call) if guardrail_blocked else []
         metadata = {
             "mcp_tool_call_id": call.event_id,
             "mcp_tool": call.tool,
@@ -223,6 +224,9 @@ def _project_denials(organization, calls):
             "agent_run_id": call.agent_run_id,
             "agent_parent_run_id": call.agent_parent_run_id,
             "agent_root_run_id": call.agent_root_run_id,
+            # As the gateway writes them for a request that a guardrail blocked.
+            "guardrail_action": "blocked" if guardrail_blocked else "",
+            "guardrail_name": ",".join(checks),
         }
         logs.append(
             AgentccRequestLog(
@@ -234,7 +238,8 @@ def _project_denials(organization, calls):
                 is_error=True,
                 error_message=call.error_message or call.error_code,
                 guardrail_triggered=guardrail_blocked,
-                guardrail_results=_blocking_checks(call) if guardrail_blocked else None,
+                guardrail_results=[{"name": name, "action": "block"} for name in checks]
+                or None,
                 error_code=call.error_code or None,
                 error_source="gateway",
                 error_category="denied",
@@ -257,18 +262,11 @@ def _project_denials(organization, calls):
 
 
 def _blocking_checks(call):
-    """The checks that blocked a call, in the request log's form for checks.
-
-    ``None`` when the gateway named none, as older gateways do.
-    """
+    """The names of the checks that blocked a call; an older gateway sends none."""
     names = (call.guardrail or {}).get("blocked")
     if not isinstance(names, list):
-        return None
-    return [
-        {"name": name, "action": "block"}
-        for name in names
-        if isinstance(name, str) and name
-    ] or None
+        return []
+    return [name for name in names if isinstance(name, str) and name]
 
 
 _ROW_REJECTIONS = (DataError, IntegrityError, RecursionError)
