@@ -29,6 +29,10 @@ from tracer.models.project import Project
 
 # A report over more calls than this is refused, with the count.
 MAX_CALLS = 500
+# Default preview picks up to 3 readable calls from the oldest finished
+# calls, scanning at most this many candidates so reads stay bounded.
+PREVIEW_LIMIT = 3
+PREVIEW_CANDIDATES = 30
 NOT_FINISHED = "This run hasn't finished. Run a report once it has."
 NO_CALLS = "This run has no finished calls to report on."
 NO_AGENT = "This run has no agent, so a report can't be kept for it."
@@ -158,6 +162,56 @@ def finished_call_count(scope: RunScope) -> int:
     """How many calls a report on the run reads: a saved setup shows this, never
     Observe's default sample."""
     return _finished(scope).count()
+
+
+def _has_transcript_text(turns: Any) -> bool:
+    return any(
+        isinstance(turn, dict) and str(turn.get("text") or "").strip()
+        for turn in (turns or ())
+    )
+
+
+def preview_call_ids(
+    scope: RunScope,
+    *,
+    limit: int = PREVIEW_LIMIT,
+    max_candidates: int = PREVIEW_CANDIDATES,
+) -> list[str]:
+    """Up to ``limit`` oldest finished calls that have a non-empty transcript,
+    scanning at most ``max_candidates`` calls with one shared evidence memo."""
+    from simulate.services.call_evidence import (
+        CallRefused,
+        Kind,
+        State,
+        read_call_evidence,
+    )
+
+    candidates = (
+        _finished(scope)
+        .select_related("test_execution__run_test")
+        .order_by("created_at", "id")[:max_candidates]
+    )
+    picked: list[str] = []
+    shared: dict[str, Any] = {}
+    for call in candidates:
+        try:
+            evidence = read_call_evidence(
+                call,
+                [Kind.TRANSCRIPT],
+                organization_id=scope.organization.id,
+                workspace_id=scope.workspace_id,
+                shared=shared,
+            )[Kind.TRANSCRIPT]
+        except CallRefused:
+            continue
+        if evidence.state != State.PRESENT:
+            continue
+        if not _has_transcript_text(evidence.content):
+            continue
+        picked.append(str(call.id))
+        if len(picked) >= limit:
+            break
+    return picked
 
 
 def population_for(scope: RunScope) -> list[tuple[str, Any]]:
