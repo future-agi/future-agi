@@ -138,7 +138,6 @@ func responsesUntypedErrorFrame(ev streaming.Event) bool {
 		(payload.Type == "" && isSet(payload.Response.Error))
 }
 
-
 // redactResponsesStreamEvent is ev, one event of a native Responses stream as
 // the upstream sent it, with the URL credentials removed from the upstream's
 // failure text in it; failure is responsesStreamEvent's verdict on it.
