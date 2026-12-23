@@ -56,7 +56,7 @@ test('GW-E2E-070: A gateway admin who mistypes an address in the IP allow list i
     await editor.getByRole('tab', { name: 'Security', exact: true }).click({ timeout: UI_READY });
     await editor.getByRole('checkbox', { name: 'Enable IP ACL' }).check({ timeout: UI_READY });
     // The allow list's field comes before the deny list's; Enter adds the entry.
-    const address = editor.getByLabel('IP or CIDR').first();
+    const address = editor.getByPlaceholder('IP or CIDR').first();
     await address.fill(BAD_ENTRY);
     await address.press('Enter');
     await expect(editor.getByText(BAD_ENTRY, { exact: true })).toBeVisible({ timeout: UI_READY });

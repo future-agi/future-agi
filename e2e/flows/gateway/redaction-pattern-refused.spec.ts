@@ -54,9 +54,9 @@ test('GW-E2E-071: A gateway admin who adds a redaction pattern the gateway canno
   const editor = page.getByRole('dialog', { name: 'Edit organization config' });
   await editor.getByRole('tab', { name: 'Security', exact: true }).click({ timeout: UI_READY });
   await editor.getByRole('checkbox', { name: 'Enable privacy mode' }).check({ timeout: UI_READY });
-  await editor.getByLabel('Pattern name').fill(NAME);
-  await editor.getByLabel('Regex pattern').fill(PATTERN);
-  await editor.getByLabel('Regex pattern').press('Enter');
+  await editor.getByPlaceholder('Pattern name').fill(NAME);
+  await editor.getByPlaceholder('Regex pattern').fill(PATTERN);
+  await editor.getByPlaceholder('Regex pattern').press('Enter');
   await expect(editor.getByText(PATTERN, { exact: true })).toBeVisible({ timeout: UI_READY });
 
   const saved = page.waitForResponse(
