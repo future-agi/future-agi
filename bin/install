@@ -2200,7 +2200,7 @@ if [[ -n "$AUTO_UPDATE_MODE" ]]; then
 fi
 
 # ---------------- Omega's own readiness ----------------
-if omega_is_selected; then omega_wait_ready 180; fi
+if omega_is_selected; then omega_wait_ready 180 "http://localhost:${frontend_port}"; fi
 
 # ---------------- done ----------------
 print_summary "$frontend_port" "$backend_port"
