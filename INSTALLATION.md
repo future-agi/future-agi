@@ -1946,7 +1946,11 @@ again. After a rollback the triggers go on noting which hours change, a few
 small rows per batch of sessions, and the hours are counted when you upgrade
 again. While any of those triggers is missing or switched off, no hour is
 counted, the pages read every session as before, and the workers log
-`topics_hours_unmarked` with the triggers' names.
+`topics_hours_unmarked` with the triggers' names. To repair that, run the
+command below with `--install-triggers` in place of `--check`: it puts the
+missing triggers back while everything runs, counts the hours again, and
+prints the `ALTER TABLE … ENABLE TRIGGER` line for any that was switched off.
+Do not reverse the migration for it: the running app reads its tables.
 
 To count everything at once, or to check the counts against the sessions (in
 Standalone, use `app` in place of `backend`):

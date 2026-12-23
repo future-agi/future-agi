@@ -1389,8 +1389,15 @@ def test_no_count_is_used_once_a_change_could_go_unmarked(rolled, neighbour):
         halted = {"hours": 0, "left": "triggers"}
         assert hour_counts.roll_up(project.id) == halted
         hour_counts._mark_every_hour(str(project.id))
-        with pytest.raises(CommandError, match=name):
-            call_command("backfill_topic_hour_counts", stdout=StringIO())
+        # The command says what switches it on; putting triggers back is for
+        # those that are gone, and leaves this one off.
+        assert hour_counts.gone() == []
+        for args in ([], ["--install-triggers"]):
+            with pytest.raises(CommandError) as said:
+                call_command("backfill_topic_hour_counts", *args, stdout=StringIO())
+            line = f"ALTER TABLE tracer_topic_assignment ENABLE TRIGGER {name};"
+            assert line in str(said.value)
+            assert "--install-triggers" not in str(said.value)
         assert _marks(project) == {}
         assert hour_counts.reading(project, "want", WINDOW) is None
     finally:
