@@ -49,6 +49,8 @@ import {
   formatLatency,
   formatPercent,
   formatSentiment,
+  keptWhy,
+  unitsRead,
 } from "./insightsFormat";
 import { sortNotable } from "./insightsNotable";
 import { useReport } from "./reportContext";
@@ -747,9 +749,12 @@ export default function CategoryTable({
     writeColumnPrefs(reportId, next);
   };
 
+  // The totals are of the ones the report is about: where its lens left some
+  // of those it read out (they had no failure), it is not all of them.
+  const partial = unitsRead(run) > (totals.count ?? 0);
   const totalsRow = {
     id: "__all__",
-    name: `All ${plural} analysed`,
+    name: `All ${plural} ${partial ? keptWhy(reportLens) : "analysed"}`,
     stats: {
       ...totals,
       share: 1,

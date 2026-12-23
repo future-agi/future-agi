@@ -3,7 +3,8 @@ import {
   formatCount,
   formatDayRange,
   humanizeKey,
-  leftOutWhy,
+  keptWhy,
+  unitsRead,
 } from "./insightsFormat";
 
 // Plain-language facts about a completed run, shared by the report header,
@@ -22,7 +23,9 @@ export function runDayRange(run) {
 
 /**
  * The meta line under the report's question:
- * "108 sessions sampled of 108 · 76 analysed (32 had no failure) · 39 users · Oct 8–15"
+ * "108 sessions sampled of 108 · 108 analysed · 76 with a failure, from 39 users · Oct 8–15"
+ * A lens that leaves units out counts the users of the ones it kept, so they
+ * are said beside those, never beside the sample.
  */
 export function reportMetaParts(run, lens) {
   if (!run) return [];
@@ -30,17 +33,21 @@ export function reportMetaParts(run, lens) {
   const unit = run.unit;
   const sample = result.sample_size ?? run.sample_size ?? 0;
   const population = result.population_size ?? run.population_size ?? 0;
-  const analysed = result.totals?.count ?? run.analysed_count ?? 0;
-  const excluded = Number(result.excluded) || 0;
+  const read = unitsRead(run);
+  const kept = result.totals?.count ?? run.analysed_count ?? 0;
   const parts = [
     `${formatCount(sample)} ${unitWord(unit, sample)} sampled of ${formatCount(population)}`,
+    `${formatCount(read)} analysed`,
   ];
-  parts.push(
-    `${formatCount(analysed)} analysed${excluded > 0 ? ` (${formatCount(excluded)} ${leftOutWhy(lens)})` : ""}`,
-  );
-  const users = result.totals?.users;
-  if (unit !== "users" && Number.isFinite(users))
-    parts.push(`${formatCount(users)} ${users === 1 ? "user" : "users"}`);
+  const users =
+    unit !== "users" && Number.isFinite(result.totals?.users)
+      ? `${formatCount(result.totals.users)} ${result.totals.users === 1 ? "user" : "users"}`
+      : null;
+  if (read > kept)
+    parts.push(
+      `${formatCount(kept)} ${keptWhy(lens)}${users ? `, from ${users}` : ""}`,
+    );
+  else if (users) parts.push(users);
   const range = runDayRange(run);
   if (range) {
     const [from, to] = range.map((day) =>

@@ -536,7 +536,7 @@ describe("InsightsView", () => {
         () =>
           expect(
             screen.getAllByText(
-              "11 analysed (4 had no failure) · 1 couldn't be read · 0 skipped",
+              "15 analysed (4 had no failure) · 1 couldn't be read · 0 skipped",
             ),
           ).toHaveLength(2),
         { timeout: 5000 },
@@ -1052,7 +1052,7 @@ describe("InsightsView", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "108 sessions sampled of 108 · 72 analysed (34 had no failure) · 39 users · Oct 9–15",
+        "108 sessions sampled of 108 · 106 analysed · 72 with a failure, from 39 users · Oct 9–15",
       ),
     ).toBeInTheDocument();
     // The first sentence of a key point is its headline.
@@ -1077,7 +1077,7 @@ describe("InsightsView", () => {
       within(table).getAllByText("Sentiment 4.0 vs 2.0").length,
     ).toBeGreaterThan(0);
     expect(
-      within(table).getByText("All sessions analysed: 72"),
+      within(table).getByText("All sessions with a failure: 72"),
     ).toBeInTheDocument();
     // No previous run: no Change column and no change cards.
     expect(within(table).queryByText("Change")).toBeNull();

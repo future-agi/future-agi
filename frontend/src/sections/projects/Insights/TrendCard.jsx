@@ -57,7 +57,7 @@ function TrendTooltip({ row, series, afresh }) {
         component="div"
         sx={{ mb: 0.75 }}
       >
-        {formatCount(row.n)} analysed · click to open this run
+        {formatCount(row.n)} in the report · click to open this run
       </Typography>
       {afresh && (
         <Typography

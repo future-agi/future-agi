@@ -49,6 +49,7 @@ import {
   relativeTime,
   runOutcome,
   runReadAny,
+  unitsRead,
 } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
 import { summaryIncomplete } from "./insightsReport";
@@ -83,6 +84,11 @@ const lensLabel = (key) => {
   const lens = lensFor(key);
   return lens.key === "custom" ? "Custom" : lens.title;
 };
+
+// How many units a finished run read, those its lens left out with them; its
+// whole sample when the run doesn't say.
+const readOf = (run) =>
+  Number.isFinite(run.analysed_count) ? unitsRead(run) : run.sample_size;
 
 // The run's own legend entries: every named category largest first, then
 // what no category took as one trailing Other. Ranked from the run itself,
@@ -553,10 +559,10 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
           <Typography
             variant="caption"
             color="text.secondary"
-            title={`${formatCount(run.analysed_count ?? run.sample_size)} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)} analysed`}
+            title={`${formatCount(readOf(run))} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)} analysed`}
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {`${formatCount(run.analysed_count ?? run.sample_size)} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)}`}
+            {`${formatCount(readOf(run))} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)}`}
           </Typography>
         ) : (
           <Typography
@@ -564,8 +570,7 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
             color="text.secondary"
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {formatCount(run.analysed_count ?? run.sample_size)} of{" "}
-            {formatCount(run.sample_size)}{" "}
+            {formatCount(readOf(run))} of {formatCount(run.sample_size)}{" "}
             {unitWord(config.unit, run.sample_size)} analysed
           </Typography>
         ))}
