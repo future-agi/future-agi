@@ -46,7 +46,10 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
           {
             ...sampleDeployment,
             metrics: { reqPerMin: 42 },
-            replicas: { ready: 2 },
+            replicas: [
+              { index: 0, state: "serving", revision: 3 },
+              { index: 1, state: "serving", revision: 3 },
+            ],
           },
         ]}
         deployableFrameworks={["Omega", "LangGraph.js"]}
@@ -55,9 +58,11 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     const strip = screen.getByTestId("deploy-instrument-strip");
     expect(strip).toBeTruthy();
     expect(screen.getByText(/1 live/)).toBeTruthy();
-    expect(screen.getByText(/1 active canary/)).toBeTruthy();
-    expect(screen.getByText("Canary traffic split: 25%")).toBeTruthy();
-    expect(screen.getByText(/42 req\/min/)).toBeTruthy();
+    expect(
+      screen.getByText("2 ready replicas across 1 deployment"),
+    ).toBeTruthy();
+    // No server sends a canary split or a request rate with the list.
+    expect(strip.textContent).not.toMatch(/canar|req\/min|Request rate/i);
     const frameworks = screen.getByTestId("deploy-instrument-frameworks");
     expect(frameworks.textContent).toContain("2 frameworks");
     expect(frameworks.textContent).toContain("Omega · LangGraph.js");
@@ -77,10 +82,9 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     );
     const strip = screen.getByTestId("deploy-instrument-strip");
     expect(strip.textContent).toContain("0 live · 0 rolling · 0 stopped");
-    expect(strip.textContent).toContain("No active canaries");
+    expect(strip.textContent).toContain("Last change failed1");
     expect(strip.textContent).not.toMatch(UNREPORTED_COPY);
     expect(screen.queryByTestId("deploy-instrument-frameworks")).toBeNull();
-    expect(screen.queryByTestId("deploy-instrument-routing")).toBeNull();
 
     // A framework on a deployment record is not what the install can deploy:
     // without an install fact the framework tile stays absent.
@@ -94,20 +98,6 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     expect(
       screen.getByTestId("deploy-instrument-strip").textContent,
     ).not.toMatch(/LangGraph/);
-
-    // An active canary without a reported split names no routing strategy.
-    rerender(
-      <DeployInstrumentStrip
-        deployments={[
-          { ...failed, status: "live", canary: { status: "active" } },
-        ]}
-      />,
-    );
-    expect(screen.getByText(/1 active canary/)).toBeTruthy();
-    expect(screen.queryByTestId("deploy-instrument-routing")).toBeNull();
-    expect(
-      screen.getByTestId("deploy-instrument-strip").textContent,
-    ).not.toMatch(UNREPORTED_COPY);
   });
 
   it("renders AnyAgentFrameworkPanel with the projects that deploy, the file check and controlled tracing", () => {
