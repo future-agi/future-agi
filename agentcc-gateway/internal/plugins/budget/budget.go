@@ -678,11 +678,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 		switch judgeHold(c.limit, spend, held, holdAmt, strict) {
 		case limitSpent:
-			msg := fmt.Sprintf("org budget exceeded: spent $%s of $%s %s limit", usdAmount(spend), usdAmount(c.limit), c.period)
-			if c.level != "org" {
-				msg = fmt.Sprintf("%s '%s' budget exceeded: spent $%s of $%s %s limit", c.level, c.key, usdAmount(spend), usdAmount(c.limit), c.period)
-			}
-			if err := past(msg); err != nil {
+			if err := past(spentMessage(c.level, c.key, "", spend, c.limit, c.period)); err != nil {
 				return err
 			}
 		case overWorstCase:
@@ -722,8 +718,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			}
 			switch judgeHold(modelLimit, ms, modelHeld[cm], holdAmt, strict) {
 			case limitSpent:
-				msg := fmt.Sprintf("%s '%s' per-model budget exceeded: %s spent $%s of $%s %s limit", c.level, c.key, named, usdAmount(ms), usdAmount(modelLimit), c.period)
-				if err := past(msg); err != nil {
+				if err := past(spentMessage(c.level, c.key, named, ms, modelLimit, c.period)); err != nil {
 					return err
 				}
 			case overWorstCase:

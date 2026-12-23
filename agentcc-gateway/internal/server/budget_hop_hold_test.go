@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -331,26 +332,31 @@ func TestAsyncJobThatSentNothingFailsWithTheCallsError(t *testing.T) {
 		targets []orgPolicyTarget // none: one provider, no failover
 		headers map[string]string
 		want    string
+		rules   *tenant.RoutingConfig
+		key     string // orgPolicyKey if unset
 	}{
-		{"deadline", nil, map[string]string{"x-agentcc-deadline-ms": "5"}, "504 deadline_exceeded"},
-		{"no_target_may_run", []orgPolicyTarget{{"allowed-a", ok}, {"allowed-b", ok}}, map[string]string{}, "503 all_providers_unavailable"},
+		{"deadline", nil, map[string]string{"x-agentcc-deadline-ms": "5"}, "504 deadline_exceeded", nil, ""},
+		{"no_target_may_run", []orgPolicyTarget{{"allowed-a", ok}, {"allowed-b", ok}}, map[string]string{}, "503 all_providers_unavailable", nil, ""},
+		{"a_rule_refuses_every_target", []orgPolicyTarget{{"refused-a", ok}, {"refused-b", ok}}, map[string]string{}, "403 model_not_permitted", &orgPolicyFailoverRules[0].routing, ""},
+		{"the_key_may_use_no_target", []orgPolicyTarget{{"allowed-a", ok}, {"allowed-b", ok}}, map[string]string{}, "503 all_providers_unavailable", nil, orgPolicyWithoutBKey},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv, hosts, _ := newOrgPolicyFailoverGateway(t, nil, tc.targets, "")
+			srv, hosts, _ := newOrgPolicyFailoverGateway(t, tc.rules, tc.targets, "")
 			srv.handlers.SetBilling(noCredits{providers: []string{"allowed-a", "allowed-b"}})
 			srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), r7AgentSleepPlugin{20 * time.Millisecond})
+			key := cmp.Or(tc.key, orgPolicyKey)
 			body := fmt.Sprintf(failoverRoutes[0].body, orgPolicyModel, false)
 
-			w := objCall(t, srv, http.MethodPost, "/v1/chat/completions", orgPolicyKey, body, tc.headers)
+			w := objCall(t, srv, http.MethodPost, "/v1/chat/completions", key, body, tc.headers)
 			if got := failoverAnswer(w); !strings.HasPrefix(got, tc.want+" ") {
 				t.Errorf("the call: %s, want %s", got, tc.want)
 			}
 			tc.headers["x-agentcc-async"] = "true"
-			w = objCall(t, srv, http.MethodPost, "/v1/chat/completions", orgPolicyKey, body, tc.headers)
+			w = objCall(t, srv, http.MethodPost, "/v1/chat/completions", key, body, tc.headers)
 			if w.Code != http.StatusAccepted {
 				t.Fatalf("answer %d %s, want 202", w.Code, w.Body)
 			}
-			job := waitAsyncJob(t, srv, orgPolicyKey, mediaDecode(t, w)["job_id"].(string))
+			job := waitAsyncJob(t, srv, key, mediaDecode(t, w)["job_id"].(string))
 			apiErr, _ := job["error"].(map[string]any)
 			if got := fmt.Sprint(apiErr["Status"], " ", apiErr["Code"]); job["status"] != "failed" || got != tc.want {
 				t.Errorf("job %v, want failed with %s", job, tc.want)
@@ -553,6 +559,34 @@ func TestAttemptLimitErrorOfABudgetSkip(t *testing.T) {
 	}
 	if got := status(models.AcquireRequestContext(), models.ReasonPolicy); got != http.StatusServiceUnavailable {
 		t.Errorf("a policy skip and no budget refusal: %d, want 503", got)
+	}
+}
+
+// Only a run that sent nothing for want of budget room is judged as a 429: one
+// that a rule or the attempt limit ended moves on to no fallback model.
+func TestOnlyNoBudgetRoomIsJudgedAsA429(t *testing.T) {
+	fo := routing.NewFailover(config.FailoverConfig{Enabled: true, OnStatusCodes: []int{http.StatusTooManyRequests}}, nil, nil, nil)
+	badRequest := &models.APIError{Status: http.StatusBadRequest}
+	refusal := &models.APIError{Status: http.StatusTooManyRequests, Code: "budget_throttled"}
+	for _, tc := range []struct {
+		name    string
+		refusal *models.APIError // the budget's, if it refused a target
+		err     error
+		want    bool
+	}{
+		{"no room", refusal, routing.SkipHop(nil, models.ReasonSkippedBudget), true},
+		{"no room, and a rule refuses the other target", refusal, routing.SkipHop(nil, models.ReasonPolicy), true},
+		{"a rule refuses every target", nil, routing.SkipHop(nil, models.ReasonPolicy), false},
+		{"the attempt limit", refusal, routing.SkipHop(nil, models.ReasonAttemptBudget), false},
+		{"the deadline", refusal, routing.SkipHop(nil, models.ReasonDeadline), false},
+		{"no room after an error that allows no fallback", refusal, routing.SkipHop(badRequest, models.ReasonSkippedBudget), false},
+		{"an error that allows no fallback after no room", refusal, badRequest, false},
+	} {
+		rc := models.AcquireRequestContext()
+		rc.BudgetHopRefusal = tc.refusal
+		if got := shouldTryModelFallback(fo, rc, nil, tc.err); got != tc.want {
+			t.Errorf("%s: fallback %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }
 

@@ -135,6 +135,23 @@ func TestUnpricedAnswerUnderALevelThatOnlyWarns(t *testing.T) {
 	wantSpend(t, p, 0)
 }
 
+// An internal key's call to a managed provider has no billing mode when no
+// credits pay for it, so its estimate counts.
+func TestUnpricedAnswerOfAnInternalKeyIsBookedAtItsEstimate(t *testing.T) {
+	for mode, want := range map[string]float64{"": 1, models.BillingModeManaged: 0} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+				p := build(keyBudget(&tenant.BudgetLevelConfig{Limit: 5}), fixedEstimate(1))
+				rc := admit(t, p, holdRulesRC("listed"))
+				rc.Metadata["key_type"], rc.Metadata["billing_mode"] = "internal", mode
+				rc.AddAttempt(models.Attempt{CredentialType: models.CredentialManaged, Outcome: models.OutcomeSuccess})
+				settle(p, rc, "")
+				wantSpend(t, p, want)
+			})
+		})
+	}
+}
+
 // Future AGI credits charge nothing for a call with no price, so a budget books
 // nothing for it. Who paid is read from the attempt that answered.
 func TestUnpricedAnswerPaidWithCreditsIsBookedAtNothing(t *testing.T) {

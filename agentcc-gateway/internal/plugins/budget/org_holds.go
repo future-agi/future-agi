@@ -173,7 +173,9 @@ func servedOnCredits(rc *models.RequestContext) bool {
 			paid = a.CredentialType
 		}
 	}
-	return paid == models.CredentialManaged
+	// An internal key may call a managed provider with no credits involved.
+	return paid == models.CredentialManaged &&
+		(rc.Metadata["key_type"] != "internal" || rc.Metadata["billing_mode"] == models.BillingModeManaged)
 }
 
 // roll starts the counter's current period when a new one has begun. What is
@@ -418,39 +420,57 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 	if h.model != "" {
 		modelOthers[h.model] -= h.amount
 	}
-	if limit > 0 {
-		switch judgeHold(limit, spend, others, amount, strict) {
+	refusal := func(v holdVerdict, limit, spent float64, named string) *models.APIError {
+		switch v {
 		case holdFits:
+			return nil
+		case limitSpent:
+			return blockedMove(rc, h, spentMessage(h.level, h.key, named, spent, limit, h.period), now)
 		case overWorstCase:
-			return worstCaseRefusal(rc, h, amount, limit-spend, "", now)
-		default:
-			return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
+			msg := worstCaseMessage(h.level, h.key, float64(amount)/1e6, limit-spent)
+			if named != "" {
+				msg += " (" + named + " per-model budget)"
+			}
+			return blockedMove(rc, h, msg, now)
+		}
+		return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
+	}
+	if limit > 0 {
+		if err := refusal(judgeHold(limit, spend, others, amount, strict), limit, spend, ""); err != nil {
+			return err
 		}
 	}
 	if modelLimit > 0 {
-		switch judgeHold(modelLimit, modelSpend[model], modelOthers[model], amount, strict) {
-		case holdFits:
-		case overWorstCase:
-			// As at admission, the model named is the one the caller asked for.
-			named := " (model '" + rc.Model + "'"
-			if model != budgetpkg.CanonicalModel(rc.Model) {
-				named += " as routed"
-			}
-			return worstCaseRefusal(rc, h, amount, modelLimit-modelSpend[model], named+" per-model budget)", now)
-		default:
-			return holdsFullRefusal(rc, h.level, h.key, h.period, modelLimit, now)
+		// As at admission, the model named is the one the caller asked for.
+		named := "model '" + rc.Model + "'"
+		if model != budgetpkg.CanonicalModel(rc.Model) {
+			named += " as routed"
 		}
+		return refusal(judgeHold(modelLimit, modelSpend[model], modelOthers[model], amount, strict), modelLimit, modelSpend[model], named)
 	}
 	return nil
 }
 
-// worstCaseRefusal is the refusal of a move that alone costs more than is left:
-// the one a new call gets (checkLevel). It asks for no retry, since no call in
-// flight gives back what it needs.
-func worstCaseRefusal(rc *models.RequestContext, h *orgHold, amount int64, left float64, named string, now time.Time) *models.APIError {
+// blockedMove is the refusal of a move that no call in flight can make room
+// for, as the limit is spent or the move alone costs more than is left: the one
+// a new call gets (checkLevel), which asks for no retry.
+func blockedMove(rc *models.RequestContext, h *orgHold, detail string, now time.Time) *models.APIError {
 	period := budgetpkg.RefusalPeriod(h.period)
 	start := budgetpkg.PeriodStart(period, now)
 	rc.Metadata["org_budget_blocked"] = "true"
 	stampRefusal(rc, budgetpkg.RefusalLevel(h.level, h.key), period, start, tenant.BudgetActionBlock)
-	return orgBudgetBlock(orgScope(h.level, h.key), worstCaseMessage(h.level, h.key, float64(amount)/1e6, left)+named, period, start, now)
+	return orgBudgetBlock(orgScope(h.level, h.key), detail, period, start, now)
+}
+
+// spentMessage says that a limit is spent: the level's, or with named the one
+// it has for that model.
+func spentMessage(level, key, named string, spent, limit float64, period string) string {
+	of := fmt.Sprintf("spent $%s of $%s %s limit", usdAmount(spent), usdAmount(limit), period)
+	switch {
+	case named != "":
+		return fmt.Sprintf("%s '%s' per-model budget exceeded: %s %s", level, key, named, of)
+	case level != "org":
+		return fmt.Sprintf("%s '%s' budget exceeded: %s", level, key, of)
+	}
+	return "org budget exceeded: " + of
 }

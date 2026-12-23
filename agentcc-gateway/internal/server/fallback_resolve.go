@@ -166,13 +166,17 @@ func (h *Handlers) useProviderFailover(ctx context.Context, fo *routing.Failover
 // (including auth, billing, missing/invalid model, 429, 5xx, timeout, and open
 // circuit) even when the org configured no failover or a narrower status list:
 // its runners-up are part of the auto decision. A run that no target had budget
-// room for is judged as a 429 (noRoomAs429): a fallback model may cost less.
+// room for is judged as a 429 (noRoomAs429), as a fallback model may cost less,
+// unless the org turned its fallbacks off.
 func shouldTryModelFallback(fo *routing.Failover, rc *models.RequestContext, orgCfg *tenant.OrgConfig, err error) bool {
 	if isGatewayToolRequestError(err) {
 		return false
 	}
 	if trigger, decided := requestFallbackDecision(rc, orgCfg, err); decided {
 		return trigger
+	}
+	if noBudgetRoom(rc, err) && !requestFallbacksEnabled(orgCfg) {
+		return false
 	}
 	err = noRoomAs429(rc, err)
 	if requestFallbackErr(rc, orgCfg, err) { // the request's own models[]

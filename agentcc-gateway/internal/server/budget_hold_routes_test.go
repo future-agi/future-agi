@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -318,6 +319,11 @@ func TestNoBudgetRoomKeepsTheRulesOfTheModelFallback(t *testing.T) {
 	const customer, gateway = orgPolicyCustomerKey, orgPolicyKey
 	both := []string{"allowed-a", "allowed-b"}
 	on500 := &tenant.RoutingConfig{Failover: &tenant.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{500}}}
+	off := &tenant.RoutingConfig{}
+	if err := json.Unmarshal([]byte(`{"fallback_enabled":false}`), off); err != nil {
+		t.Fatal(err)
+	}
+	two := &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: map[string][]string{orgPolicyModel: {"fallback-model", "second-model"}}}
 	noChain := &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: map[string][]string{orgPolicyModel: {}}}
 	refuseBoth := &tenant.RoutingConfig{ProviderLock: &tenant.ProviderLockConfig{Enabled: true, DenyProviders: both}}
 	for _, tc := range []struct {
@@ -331,6 +337,11 @@ func TestNoBudgetRoomKeepsTheRulesOfTheModelFallback(t *testing.T) {
 		{"the request's list has no 429", []string{customer, gateway}, noRoomFallbackCall{full: both, config: `{"fallback":{"on_status_codes":[500]}}`}, "429 budget_throttled", ""},
 		{"the request's list has 429", []string{customer, gateway}, noRoomFallbackCall{full: both, config: `{"fallback":{"on_status_codes":[429]}}`}, "200", "allowed-fallback"},
 		{"the org's chain for the model is empty", []string{customer, gateway}, noRoomFallbackCall{full: both, rules: noChain}, "429 budget_throttled", ""},
+		{"the org turns fallback off", []string{customer}, noRoomFallbackCall{full: both, rules: off}, "429 budget_throttled", ""},
+		{"no room at the first of two fallbacks", []string{customer}, noRoomFallbackCall{full: append(both, "allowed-fallback"), rules: two}, "200", "allowed-routed"},
+		{"the first of two fallbacks fails", []string{customer}, noRoomFallbackCall{full: both, statusFallback: http.StatusInternalServerError, rules: two}, "200", "allowed-fallback allowed-routed"},
+		{"the first of two fallbacks fails and the other has no room", []string{customer},
+			noRoomFallbackCall{full: append(both, "allowed-routed"), statusFallback: http.StatusInternalServerError, rules: two}, "502 provider_500", "allowed-fallback"},
 		{"the org's list has no 429", []string{customer}, noRoomFallbackCall{full: both, rules: on500}, "429 budget_throttled", ""},
 		{"the other target answers an error that allows none", []string{customer}, noRoomFallbackCall{full: both[:1], statusB: http.StatusBadRequest}, "400", "allowed-b"},
 		{"a rule refuses the targets", []string{customer}, noRoomFallbackCall{rules: refuseBoth}, "403", ""},
@@ -351,14 +362,17 @@ func TestNoBudgetRoomKeepsTheRulesOfTheModelFallback(t *testing.T) {
 }
 
 // noRoomFallbackCall is a chat call whose failover targets are allowed-a and
-// allowed-b, with a model fallback on allowed-fallback.
+// allowed-b, with fallback-model on allowed-fallback and second-model on
+// allowed-routed.
 type noRoomFallbackCall struct {
 	key     string
 	stream  bool
-	full    []string              // the providers the budget has no room for
-	statusB int                   // what allowed-b answers, 200 if unset
-	config  string                // the request's x-agentcc-config
-	rules   *tenant.RoutingConfig // the org's routing, with a failover of its own unless it has one
+	full    []string // the providers the budget has no room for
+	statusB int      // what allowed-b answers, 200 if unset
+	// what allowed-fallback answers, 200 if unset
+	statusFallback int
+	config         string                // the request's x-agentcc-config
+	rules          *tenant.RoutingConfig // the org's routing, with a failover of its own unless it has one
 }
 
 // noRoomFallbackAnswer sends c and returns its answer and the providers called.
@@ -374,7 +388,9 @@ func noRoomFallbackAnswer(t *testing.T, c noRoomFallbackCall) (answer, calls str
 		routing.Failover = own
 	}
 	srv, hosts, _ := newOrgPolicyFailoverGateway(t, routing, []orgPolicyTarget{{"allowed-a", http.StatusOK}, {"allowed-b", cmp.Or(c.statusB, http.StatusOK)}}, "allowed-fallback")
+	hosts["allowed-fallback"].status = cmp.Or(c.statusFallback, http.StatusOK)
 	org := *srv.handlers.tenantStore.Get(orgPolicyOrg)
+	org.Providers["allowed-routed"].Models = []string{"second-model"}
 	org.Providers["allowed-a"].Models = []string{orgPolicyModel}
 	org.Providers["allowed-b"].Models = []string{orgPolicyModel}
 	org.Providers["allowed-fallback"].Models = []string{"fallback-model"}

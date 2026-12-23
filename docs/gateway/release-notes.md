@@ -517,13 +517,14 @@ a start or at a new budget period.
   the provider before it.
 - When no failover target has room, chat and Messages try the model fallback,
   also on a stream. A customer key's own failover does so too, with and without
-  streaming, unless the organization's or the request's list of status codes
-  leaves out 429. If the fallback is called and fails, the caller gets its
-  error. When no provider was called, the caller gets 429 `budget_throttled`,
-  also when another target was skipped for credits.
-- In strict mode, a target that alone costs more than what is left is refused
-  like a new call: 429 `org_budget_exceeded` with no `Retry-After`. When another
-  target only waits for room, the answer is `budget_throttled`.
+  streaming, unless the organization turned its fallbacks off, or its or the
+  request's list of status codes leaves out 429. If the fallback is called and
+  fails, the caller gets its error. When no provider was called, the caller gets
+  429 `budget_throttled`, also when another target was skipped for credits.
+- A target is refused like a new call, with 429 `org_budget_exceeded` and no
+  `Retry-After`, when the limit is spent, and in strict mode also when it alone
+  costs more than what is left. When another target only waits for room, the
+  answer is `budget_throttled`.
 - An async job that called no provider because of its deadline, its credits or
   a policy ends with the error that the same call gets when it is not async.
   Before, it ended with `internal_error`.

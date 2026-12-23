@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -281,7 +282,7 @@ func TestHoldAttemptUnderStrictAdmission(t *testing.T) {
 		cfg.AdmissionEstimate = true
 		p := build(cfg, priceList(map[string]float64{"cheap": 0.1, "dear": 5}))
 		rc := admit(t, p, holdRulesRC("cheap"))
-		wantTooDear(t, moveTo(p, rc, "dear"), "worst-case cost $5.00 exceeds the $1.00 left")
+		wantNoRetry(t, moveTo(p, rc, "dear"), "worst-case cost $5.00 exceeds the $1.00 left")
 		if err := moveTo(p, rc, "in-house"); err == nil || err.Code != "budget_unenforceable" {
 			t.Errorf("a model with no price: %+v, want budget_unenforceable", err)
 		}
@@ -289,9 +290,9 @@ func TestHoldAttemptUnderStrictAdmission(t *testing.T) {
 	})
 }
 
-// wantTooDear checks that a refusal says what the call costs and asks for no
-// retry: no call in flight gives back what it needs.
-func wantTooDear(t *testing.T, err *models.APIError, detail string) {
+// wantNoRetry checks that a refusal says detail and asks for no retry: no call
+// in flight gives back what the move needs.
+func wantNoRetry(t *testing.T, err *models.APIError, detail string) {
 	t.Helper()
 	if err == nil {
 		t.Fatal("the move was not refused")
@@ -301,6 +302,34 @@ func wantTooDear(t *testing.T, err *models.APIError, detail string) {
 	}
 	if !strings.Contains(err.Message, detail) {
 		t.Errorf("message %q, want %q in it", err.Message, detail)
+	}
+}
+
+// Once a limit is spent no call in flight gives anything back, so a move gets
+// the refusal of a new call, strict or not.
+func TestHoldAttemptOnceTheLimitIsSpentAsksForNoRetry(t *testing.T) {
+	prices := map[string]float64{"cheap": 0.1, "dear": 0.5}
+	for _, tc := range []struct {
+		name  string
+		level tenant.BudgetLevelConfig
+		want  string
+	}{
+		{"the level's limit", tenant.BudgetLevelConfig{Limit: 1}, "budget exceeded: spent $1.00 of $1.00 daily limit"},
+		{"the model's own limit", tenant.BudgetLevelConfig{PerModel: map[string]float64{"cheap": 5, "dear": 1}},
+			"per-model budget exceeded: model 'cheap' as routed spent $1.00 of $1.00 daily limit"},
+	} {
+		for _, strict := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/strict=%t", tc.name, strict), func(t *testing.T) {
+				onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+					cfg := keyBudget(&tc.level)
+					cfg.AdmissionEstimate = strict
+					p := build(cfg, priceList(prices))
+					moving, beside := admit(t, p, holdRulesRC("cheap")), admit(t, p, holdRulesRC("dear"))
+					settle(p, beside, "1.00")
+					wantNoRetry(t, moveTo(p, moving, "dear"), tc.want)
+				})
+			})
+		}
 	}
 }
 
@@ -330,7 +359,7 @@ func TestHoldAttemptUnderStrictAdmissionSaysWhetherWaitingHelps(t *testing.T) {
 				} else {
 					wantRetry(t, moveTo(p, rc, "fits alone"))
 				}
-				wantTooDear(t, moveTo(p, rc, "dear"), tc.tooDear)
+				wantNoRetry(t, moveTo(p, rc, "dear"), tc.tooDear)
 			})
 		})
 	}
