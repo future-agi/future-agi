@@ -28,7 +28,7 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 					},
 				},
 			},
-			metadata: map[string]string{"key_org_id": "org-1", "key_name": "key-1"},
+			metadata: map[string]string{"key_org_id": "org-1", "auth_key_name": "key-1"},
 		},
 		{
 			name: "team",
@@ -58,7 +58,7 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 					},
 				},
 			},
-			metadata: map[string]string{"key_org_id": "org-1", "key_user": "alice"},
+			metadata: map[string]string{"key_org_id": "org-1", "auth_key_owner": "alice"},
 		},
 		{
 			name: "tag",
@@ -73,7 +73,7 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 					},
 				},
 			},
-			metadata: map[string]string{"key_org_id": "org-1", "key_tags": "env:prod"},
+			metadata: map[string]string{"key_org_id": "org-1", "tag:env": "prod"},
 		},
 	}
 
