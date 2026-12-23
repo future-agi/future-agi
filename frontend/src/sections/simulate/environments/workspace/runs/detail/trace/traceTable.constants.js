@@ -131,6 +131,15 @@ export const neutralCheckboxSx = {
   "&.MuiCheckbox-indeterminate": { color: "text.primary" },
 };
 
+// A row that takes the focus, so the keyboard can open or fold it.
+export const rowFocusSx = {
+  "&:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "border.focus",
+    outlineOffset: "-2px",
+  },
+};
+
 export const TOOLBAR_COMPACT = "@container (max-width: 1240px)";
 
 export const toolbarButtonSx = {

@@ -89,18 +89,18 @@ RerunOption.propTypes = {
  */
 export default function RerunSelectionBar({
   selectedCalls,
-  scenarioCount = null,
+  scenarioCount,
   allMatching = false,
   runTrials = 1,
   trialsInPlan = false,
-  disabledReason = null,
+  disabledReason,
   resolveSelection,
   onRerun,
-  onRerunInRun = null,
-  onRerunEvalsInRun = null,
-  onAsk = null,
-  askDisabledReason = null,
-  selectionKey = null,
+  onRerunInRun,
+  onRerunEvalsInRun,
+  onAsk,
+  askDisabledReason,
+  selectionKey,
   onClear,
 }) {
   const [anchor, setAnchor] = useState(null);
@@ -245,7 +245,12 @@ export default function RerunSelectionBar({
                   : `Re-run ${plural(scenarios, "scenario")}`}
             </Typography>
             {read.isError && (
-              <Button variant="outlined" size="small" onClick={() => read.mutate()} sx={{ minWidth: 0 }}>
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => read.mutate()}
+                sx={{ minWidth: 0 }}
+              >
                 Try again
               </Button>
             )}

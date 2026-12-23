@@ -1,49 +1,35 @@
 import PropTypes from "prop-types";
-import React, { useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Box,
-  Checkbox,
-  Fade,
-  Stack,
-  Typography,
   Table,
   TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
   tableBodyClasses,
   tableCellClasses,
   tableHeadClasses,
   tableRowClasses,
   useMediaQuery,
 } from "@mui/material";
-
-import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
+import { useEventCallback } from "@mui/material/utils";
 
 import {
-  CALL_DETAILS_COL_WIDTH,
-  CHECKBOX_COL_WIDTH,
-  EVAL_COL_MIN_WIDTH,
-  defaultTraceColumns,
-  headCellSx,
-  bandCellSx,
-  GROUP_BAND_PX,
-  TRACE_COLUMNS,
-  HEAD_ROW_PX,
-  GROUP_ROW_PX,
-  bodyCellSx,
-  callDetailsWidthSx,
   CLOSED_GROUP_VIEW,
-  metricColWidthSx,
-  neutralCheckboxSx,
-  pinnedEdgeSx,
-  pinnedLeftSx,
+  GROUP_BAND_PX,
+  HEAD_ROW_PX,
   LIVE_CALL_STATUSES,
   TRACE_CELL_KEYS,
-  TRACE_HEAD_WIDTH,
+  defaultTraceColumns,
 } from "./traceTable.constants";
-import { EvalCell, TraceCell } from "./traceRowCells";
 import TraceGroupHeaderRow from "./TraceGroupHeaderRow";
+import TraceRow from "./TraceRow";
+import TraceTableHead from "./TraceTableHead";
 
 // The theme hides every border on a table's last row, which here is the head
 // row and the final call row. The column dividers are cell left borders, so put
@@ -61,38 +47,8 @@ const lastRowDividersSx = {
     { borderBottomColor: "divider" },
 };
 
-// The narrow first column that holds a call's tick when rows can be selected.
-const checkboxCellSx = {
-  ...bodyCellSx,
-  ...pinnedLeftSx,
-  zIndex: 1,
-  width: CHECKBOX_COL_WIDTH,
-  minWidth: CHECKBOX_COL_WIDTH,
-  maxWidth: CHECKBOX_COL_WIDTH,
-  px: 1,
-  textAlign: "center",
-};
-// The head row centres its labels, so its box is centred too, level with
-// "Use case" rather than at the top like the call rows' boxes.
-const checkboxHeadSx = {
-  width: CHECKBOX_COL_WIDTH,
-  minWidth: CHECKBOX_COL_WIDTH,
-  maxWidth: CHECKBOX_COL_WIDTH,
-  px: 1,
-  textAlign: "center",
-  verticalAlign: "middle",
-};
-// The row's open-call tint, layered over the opaque base of sticky cells.
-const activeTintSx = {
-  backgroundImage: (th) =>
-    `linear-gradient(${th.palette.action.selected}, ${th.palette.action.selected})`,
-};
-// 360px header cell minus 12px left/right padding and 1px left divider.
-const callDetailsHeadInnerSx = {
-  maxWidth: CALL_DETAILS_COL_WIDTH - 25,
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-};
+const NO_SUB_GOALS = [];
+
 /**
  * The per-call traces, as a grouped table. Real data only: rows read the mapped
  * `RunTask` scalars (no mock derivations); each evaluation renders as a heat-
@@ -102,7 +58,7 @@ export default function TraceTable({
   groups,
   rows = null,
   evals,
-  subGoalEvals = [],
+  subGoalEvals = NO_SUB_GOALS,
   firstColumnLabel = "Run details",
   onOpen,
   columns,
@@ -130,41 +86,22 @@ export default function TraceTable({
   // stays collapsed across refetches.
   const ownExpandedForRef = useRef(null);
   const expandedForRef = expandedForRefProp || ownExpandedForRef;
-  const visible = columns || defaultTraceColumns();
-  const show = (key) => visible.has(key);
-  const showCallDetails = show("callDetails");
-  const callDetailsLeft = selection ? CHECKBOX_COL_WIDTH : 0;
-  const pinnedCallDetailsHeadSx = {
-    ...callDetailsWidthSx,
-    ...pinnedLeftSx,
-    ...pinnedEdgeSx,
-    left: callDetailsLeft,
-    zIndex: 4,
-  };
+  // The rows and group rows are memoised, so what they are handed keeps its
+  // identity until it changes.
+  const visible = useMemo(() => columns || defaultTraceColumns(), [columns]);
+  const show = useCallback((key) => visible.has(key), [visible]);
+  const cellKeys = useMemo(() => TRACE_CELL_KEYS.filter(show), [show]);
   const showSubGoalEvals = show("subGoalEvals");
-  const scoredColumns = [
-    ...(showSubGoalEvals
-      ? subGoalEvals.map((column) => ({ ...column, kind: "sub_goal" }))
-      : []),
-    ...evals,
-  ];
-  // The band above the head row: one segment per run of columns sharing a
-  // group, in column order, then the scored columns under their own names.
-  const bandSegments = TRACE_COLUMNS.filter(
-    (c) => c.key !== "subGoalEvals" && show(c.key),
-  ).reduce((acc, c) => {
-    const groupName =
-      isBenchmark && c.group === "Scenario details" ? "Task details" : c.group;
-    const last = acc[acc.length - 1];
-    if (last && last.name === groupName) last.span += 1;
-    else acc.push({ name: groupName, span: 1, pinned: c.key === "callDetails" });
-    return acc;
-  }, []);
-  if (showSubGoalEvals && subGoalEvals.length)
-    bandSegments.push({ name: "Sub-goal Results", span: subGoalEvals.length });
-  if (evals.length)
-    bandSegments.push({ name: "Evaluations", span: evals.length });
-  const headSx = { ...headCellSx, top: GROUP_BAND_PX };
+  const scoredColumns = useMemo(
+    () => [
+      ...(showSubGoalEvals
+        ? subGoalEvals.map((column) => ({ ...column, kind: "sub_goal" }))
+        : []),
+      ...evals,
+    ],
+    [showSubGoalEvals, subGoalEvals, evals],
+  );
+  const openRow = useEventCallback((task) => onOpen?.(task));
   // The server's group figures can't tell a call still running from one with no
   // value. So a group counts as still coming while one of its calls here is
   // live, or, while the run goes on, while some of its calls are on other pages.
@@ -174,7 +111,7 @@ export default function TraceTable({
 
   const isOpen = (label) => groupView.all || groupView.expanded.has(label);
   // Closing a group ends Expand all, but the groups it opened stay open.
-  const toggleGroup = (label) =>
+  const toggleGroup = useEventCallback((label) =>
     setGroupView((prev) => {
       const expanded = new Set(prev.expanded);
       if (prev.all || expanded.has(label)) {
@@ -184,7 +121,8 @@ export default function TraceTable({
       }
       expanded.add(label);
       return { ...prev, expanded };
-    });
+    }),
+  );
   // Under Expand all, groups that turn up from another filter or page open
   // too. Record them, so closing one later leaves these open.
   useEffect(() => {
@@ -229,65 +167,25 @@ export default function TraceTable({
   }, [activeCallId, activeGroupLabel, activeGroupCollapsed]);
 
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const renderRow = (t) => {
-    const active = isActive(t);
-    const callDetailsCellSx = {
-      ...pinnedLeftSx,
-      ...pinnedEdgeSx,
-      left: callDetailsLeft,
-      zIndex: 1,
-      ...(active && activeTintSx),
-    };
-    return (
-      <TableRow
-        key={t.id}
-        ref={active ? activeRowRef : undefined}
-        aria-selected={active}
-        sx={{
-          cursor: "pointer",
-          bgcolor: active ? "action.selected" : "transparent",
-          // Scrolled into view below the pinned head and group rows, not under.
-          scrollMarginTop: GROUP_BAND_PX + HEAD_ROW_PX + GROUP_ROW_PX,
-        }}
-      >
-        {selection && (
-          // The tick is its own control: this cell has no open-the-call click,
-          // and a row click elsewhere opens the call without touching it.
-          <TableCell
-            sx={{
-              ...checkboxCellSx,
-              ...(!showCallDetails && pinnedEdgeSx),
-              ...(active && activeTintSx),
-            }}
-          >
-            {selection.canSelect(t) && (
-              <Checkbox
-                size="small"
-                checked={selection.isSelected(t.id)}
-                onChange={() => selection.onToggle(t)}
-                inputProps={{ "aria-label": `Select ${t.scenario}` }}
-                sx={{ p: 0.25, ...neutralCheckboxSx }}
-              />
-            )}
-          </TableCell>
-        )}
-        {TRACE_CELL_KEYS.filter(show).map((key) => (
-          <TraceCell
-            key={key}
-            columnKey={key}
-            task={t}
-            onOpen={onOpen}
-            cellSx={key === "callDetails" ? callDetailsCellSx : null}
-            chatRun={chatRun}
-            isBenchmark={isBenchmark}
-          />
-        ))}
-        {scoredColumns.map((e) => (
-          <EvalCell key={e.id} column={e} task={t} onOpen={onOpen} />
-        ))}
-      </TableRow>
-    );
-  };
+  const renderRow = (t, groupOpen) => (
+    <TraceRow
+      key={t.id}
+      task={t}
+      cellKeys={cellKeys}
+      scoredColumns={scoredColumns}
+      onOpen={onOpen ? openRow : undefined}
+      active={isActive(t)}
+      activeRowRef={activeRowRef}
+      tickColumn={!!selection}
+      canTick={!!selection?.canSelect(t)}
+      ticked={!!selection?.isSelected(t.id)}
+      onTick={selection?.onToggle}
+      groupOpen={groupOpen}
+      reduceMotion={reduceMotion}
+      chatRun={chatRun}
+      isBenchmark={isBenchmark}
+    />
+  );
 
   // The table scrolls both ways in its own box, so the head and group rows
   // stick to it rather than to the page.
@@ -295,172 +193,44 @@ export default function TraceTable({
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
       <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         <Table size="small" sx={lastRowDividersSx}>
-          <TableHead>
-            {bandSegments.length > 0 && (
-              <TableRow>
-                {selection && (
-                  <TableCell
-                    sx={{
-                      ...bandCellSx,
-                      ...pinnedLeftSx,
-                      ...(!showCallDetails && pinnedEdgeSx),
-                      width: CHECKBOX_COL_WIDTH,
-                      minWidth: CHECKBOX_COL_WIDTH,
-                      maxWidth: CHECKBOX_COL_WIDTH,
-                      px: 1,
-                      zIndex: 4,
-                    }}
-                  />
-                )}
-                {bandSegments.map((segment) => (
-                  <TableCell
-                    key={segment.name}
-                    colSpan={segment.span}
-                    sx={{
-                      ...bandCellSx,
-                      ...(segment.pinned && pinnedCallDetailsHeadSx),
-                    }}
-                  >
-                    {segment.pinned ? (
-                      <Box sx={callDetailsHeadInnerSx}>{segment.name}</Box>
-                    ) : (
-                      segment.name
-                    )}
-                  </TableCell>
-                ))}
-              </TableRow>
-            )}
-            <TableRow>
-              {selection && (
-                <TableCell
-                  sx={{
-                    ...headSx,
-                    ...checkboxHeadSx,
-                    ...pinnedLeftSx,
-                    ...(!showCallDetails && pinnedEdgeSx),
-                    zIndex: 4,
-                  }}
-                >
-                  <Checkbox
-                    size="small"
-                    checked={selection.pageChecked}
-                    indeterminate={selection.pageIndeterminate}
-                    disabled={!selection.pageSelectable}
-                    onChange={(e) => selection.onTogglePage(e.target.checked)}
-                    inputProps={{
-                      "aria-label": "Select all calls on this page",
-                    }}
-                    sx={{ p: 0.25, ...neutralCheckboxSx }}
-                  />
-                </TableCell>
-              )}
-              {TRACE_CELL_KEYS.filter(show).map((key) => {
-                const colLabel =
-                  key === "callDetails"
-                    ? firstColumnLabel
-                    : isBenchmark && key === "scenario"
-                      ? "Task"
-                      : TRACE_COLUMNS.find((c) => c.key === key).label;
-                const metricSx = metricColWidthSx(key);
-                return (
-                  <TableCell
-                    key={key}
-                    sx={{
-                      ...headSx,
-                      width: TRACE_HEAD_WIDTH[key],
-                      ...(metricSx && metricSx),
-                      ...(key === "callDetails" && pinnedCallDetailsHeadSx),
-                    }}
-                  >
-                    {key === "callDetails" ? (
-                      <Box sx={callDetailsHeadInnerSx}>{colLabel}</Box>
-                    ) : (
-                      colLabel
-                    )}
-                  </TableCell>
-                );
-              })}
-              {scoredColumns.map((e) => {
-                // Sub-goal columns share this row but aren't evals, so only
-                // an eval's own column gets the action.
-                const action =
-                  renderEvalHeaderAction && evals.includes(e)
-                    ? renderEvalHeaderAction(e)
-                    : null;
-                const name = (
-                  <OverflowTooltip title={e.name}>
-                    <Typography
-                      noWrap
-                      sx={{
-                        typography: "s2",
-                        fontWeight: "fontWeightMedium",
-                        color: "text.secondary",
-                        ...(action && { flex: 1, minWidth: 0 }),
-                      }}
-                    >
-                      {e.name}
-                    </Typography>
-                  </OverflowTooltip>
-                );
-                return (
-                  <TableCell
-                    key={e.id}
-                    sx={{
-                      ...headSx,
-                      width: EVAL_COL_MIN_WIDTH,
-                      minWidth: EVAL_COL_MIN_WIDTH,
-                    }}
-                  >
-                    {action ? (
-                      <Stack direction="row" alignItems="center" spacing={0.5}>
-                        {name}
-                        <Box sx={{ flexShrink: 0 }}>{action}</Box>
-                      </Stack>
-                    ) : (
-                      name
-                    )}
-                  </TableCell>
-                );
-              })}
-            </TableRow>
-          </TableHead>
+          <TraceTableHead
+            cellKeys={cellKeys}
+            scoredColumns={scoredColumns}
+            evals={evals}
+            firstColumnLabel={firstColumnLabel}
+            renderEvalHeaderAction={renderEvalHeaderAction}
+            selection={selection}
+            isBenchmark={isBenchmark}
+          />
           <TableBody>
             {rows
-              ? rows.map(renderRow)
-              : groups.map((g) => (
-                  <React.Fragment key={g.label}>
-                    <TraceGroupHeaderRow
-                      group={g}
-                      loading={groupLive(g)}
-                      collapsed={!isOpen(g.label)}
-                      onToggle={() => toggleGroup(g.label)}
-                      top={GROUP_BAND_PX + HEAD_ROW_PX}
-                      show={show}
-                      showEvals={scoredColumns.length > 0}
-                      evals={scoredColumns}
-                      leadingCell={!!selection}
-                      checkbox={
-                        selection && {
-                          ...selection.groupState(g),
-                          onChange: () => selection.onToggleGroup(g),
-                        }
-                      }
-                      chatRun={chatRun}
-                      isBenchmark={isBenchmark}
-                    />
-                    {g.rows.map((t) => (
-                      <Fade
-                        key={t.id}
-                        in={isOpen(g.label)}
-                        appear={false}
-                        timeout={reduceMotion ? 0 : undefined}
-                        unmountOnExit
-                      >
-                        {renderRow(t)}
-                      </Fade>
-                    ))}
-                  </React.Fragment>
-                ))}
+              ? rows.map((t) => renderRow(t))
+              : groups.map((g) => {
+                  const open = isOpen(g.label);
+                  const tick = selection?.groupState(g);
+                  return (
+                    <Fragment key={g.label}>
+                      <TraceGroupHeaderRow
+                        group={g}
+                        loading={groupLive(g)}
+                        collapsed={!open}
+                        onToggle={toggleGroup}
+                        top={GROUP_BAND_PX + HEAD_ROW_PX}
+                        show={show}
+                        showEvals={scoredColumns.length > 0}
+                        evals={scoredColumns}
+                        leadingCell={!!selection}
+                        canTick={tick?.selectable}
+                        ticked={tick?.checked}
+                        partlyTicked={tick?.indeterminate}
+                        onTick={selection?.onToggleGroup}
+                        chatRun={chatRun}
+                        isBenchmark={isBenchmark}
+                      />
+                      {g.rows.map((t) => renderRow(t, open))}
+                    </Fragment>
+                  );
+                })}
           </TableBody>
         </Table>
       </Box>

@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import { memo } from "react";
 import {
   Box,
   Checkbox,
@@ -26,6 +27,7 @@ import {
   neutralCheckboxSx,
   pinnedEdgeSx,
   pinnedLeftSx,
+  rowFocusSx,
 } from "./traceTable.constants";
 import { CellSkeleton } from "./traceCells";
 import SubGoalTooltip from "./SubGoalTooltip";
@@ -179,10 +181,9 @@ function groupEvalSummary(
     (item) => item.verdict === SUB_GOAL_VERDICT.FAILED,
   ).length;
   const judgedCount = passedCount + failedCount;
-  const representative =
-    candidates.find(
-      (item) => item.verdict === SUB_GOAL_VERDICT.FAILED && item.reason.trim(),
-    ) ||
+  const representative = candidates.find(
+    (item) => item.verdict === SUB_GOAL_VERDICT.FAILED && item.reason.trim(),
+  ) ||
     candidates.find(
       (item) => item.verdict === SUB_GOAL_VERDICT.PASSED && item.reason.trim(),
     ) ||
@@ -422,10 +423,12 @@ const evalFillSx = {
   py: 1.5,
 };
 
+// Memoised, so ticking a call renders only its own group's row: every prop has
+// to keep its identity between renders.
 // The collapsible group header: chevron + label on the first descriptive
 // column, a per-column aggregate summary on the rest, and a heat-tinted mean
 // score per eval column. Clicking anywhere toggles the group.
-export default function TraceGroupHeaderRow({
+function TraceGroupHeaderRow({
   group,
   collapsed,
   onToggle,
@@ -435,7 +438,10 @@ export default function TraceGroupHeaderRow({
   top = HEAD_ROW_PX,
   loading = false,
   leadingCell = false,
-  checkbox = null,
+  canTick = false,
+  ticked = false,
+  partlyTicked = false,
+  onTick,
   chatRun = false,
   isBenchmark = false,
 }) {
@@ -574,8 +580,23 @@ export default function TraceGroupHeaderRow({
     </Stack>
   );
 
+  const toggle = () => onToggle(group.label);
+  const toggleOnKey = (event) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    // Space would scroll the table.
+    event.preventDefault();
+    toggle();
+  };
+
   return (
-    <TableRow onClick={onToggle}>
+    <TableRow
+      onClick={toggle}
+      tabIndex={0}
+      onKeyDown={toggleOnKey}
+      aria-expanded={!collapsed}
+      sx={rowFocusSx}
+    >
       {/* Keeps the grid aligned under the call rows' checkbox column. */}
       {leadingCell && (
         <TableCell
@@ -591,14 +612,14 @@ export default function TraceGroupHeaderRow({
             textAlign: "center",
           }}
         >
-          {checkbox?.selectable && (
+          {canTick && (
             <Checkbox
               size="small"
-              checked={checkbox.checked}
-              indeterminate={checkbox.indeterminate}
+              checked={ticked}
+              indeterminate={partlyTicked}
               // Ticks the group's calls; folding is the rest of the row's job.
               onClick={(e) => e.stopPropagation()}
-              onChange={checkbox.onChange}
+              onChange={() => onTick(group)}
               inputProps={{ "aria-label": `Select calls in ${displayLabel}` }}
               sx={{ p: 0.25, ...neutralCheckboxSx }}
             />
@@ -701,6 +722,7 @@ export default function TraceGroupHeaderRow({
 TraceGroupHeaderRow.propTypes = {
   group: PropTypes.object,
   collapsed: PropTypes.bool,
+  // Called with the group's label.
   onToggle: PropTypes.func,
   show: PropTypes.func,
   showEvals: PropTypes.bool,
@@ -708,13 +730,14 @@ TraceGroupHeaderRow.propTypes = {
   top: PropTypes.number,
   loading: PropTypes.bool,
   leadingCell: PropTypes.bool,
-  // The group's tick: whether it has calls to tick, and their state.
-  checkbox: PropTypes.shape({
-    selectable: PropTypes.bool,
-    checked: PropTypes.bool,
-    indeterminate: PropTypes.bool,
-    onChange: PropTypes.func,
-  }),
+  // The group's tick: whether it has calls to tick, and their state. `onTick`
+  // is called with the group.
+  canTick: PropTypes.bool,
+  ticked: PropTypes.bool,
+  partlyTicked: PropTypes.bool,
+  onTick: PropTypes.func,
   chatRun: PropTypes.bool,
   isBenchmark: PropTypes.bool,
 };
+
+export default memo(TraceGroupHeaderRow);
