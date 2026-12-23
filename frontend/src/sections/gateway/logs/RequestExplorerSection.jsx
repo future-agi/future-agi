@@ -445,7 +445,8 @@ function ExportDialog({ format, filters, onClose }) {
             <Typography typography="s1">{countSentence(count)}</Typography>
           )}
           <Typography variant="caption" color="text.secondary">
-            Times in the file are in UTC.
+            The file holds every column the table can show, hidden ones too, and
+            the API key of each request. Times in the file are in UTC.
           </Typography>
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
