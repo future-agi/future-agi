@@ -27,6 +27,66 @@ pytestmark = pytest.mark.django_db
 QUEUE_URL = "/model-hub/annotation-queues/"
 
 
+def _add_member_rows(member, organization, workspace):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=member,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.WORKSPACE_MEMBER,
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    return member
+
+
+@pytest.fixture
+def second_user(organization, workspace):
+    """Second user for assignment tests."""
+    from accounts.models.user import User
+    from tfc.constants.roles import OrganizationRoles
+
+    member = User.objects.create_user(
+        email="annotator2@futureagi.com",
+        password="testpassword123",
+        name="Annotator Two",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    return _add_member_rows(member, organization, workspace)
+
+
+@pytest.fixture
+def third_user(organization, workspace):
+    """Third user for assignment tests."""
+    from accounts.models.user import User
+    from tfc.constants.roles import OrganizationRoles
+
+    member = User.objects.create_user(
+        email="annotator3@futureagi.com",
+        password="testpassword123",
+        name="Annotator Three",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    return _add_member_rows(member, organization, workspace)
+
+
 def _skip_url(queue_id, item_id):
     return f"{QUEUE_URL}{queue_id}/items/{item_id}/skip/"
 
