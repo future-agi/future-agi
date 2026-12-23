@@ -223,10 +223,9 @@ const reachedIn = (budget, period) =>
   Boolean(budget.last_triggered_at?.startsWith(period));
 
 // Why the server refused a budget, where it says so.
-const refusalText = (error, fallback) => {
-  const reason = error?.response?.data?.result;
-  return typeof reason === "string" && reason ? reason : fallback;
-};
+// The shared request code rejects with the body of the reply.
+const refusalText = (error, fallback) =>
+  typeof error?.result === "string" && error.result ? error.result : fallback;
 
 // A budget that lists recipients of its own is e-mailed to them; only one
 // that lists none relies on the package's own recipients.
@@ -335,6 +334,7 @@ export default function BudgetManager() {
       enqueueSnackbar(refusalText(error, "Failed to create budget"), {
         variant: "error",
       }),
+    meta: { errorHandled: true },
   });
 
   const updateMutation = useMutation({
@@ -353,6 +353,7 @@ export default function BudgetManager() {
       enqueueSnackbar(refusalText(error, "Failed to update budget"), {
         variant: "error",
       }),
+    meta: { errorHandled: true },
   });
 
   const deleteMutation = useMutation({

@@ -183,7 +183,9 @@ describe("a budget the server refuses", () => {
 
   it("says why, where the server does", async () => {
     state.post.mockRejectedValue({
-      response: { data: { status: false, result: "Not counted for you." } },
+      status: false,
+      result: "Not counted for you.",
+      statusCode: 400,
     });
     expect(await save()).toBe("Not counted for you.");
   });
