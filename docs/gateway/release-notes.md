@@ -345,6 +345,22 @@ that backed off and retried on 429 `rate_limit_error` for a budget block must
 stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
 and the console say "Budget exceeded" for these refusals.
 
+### Revoking a key holds when the gateway breaks the connection
+
+When the gateway closed or reset the connection in the middle of its answer,
+for example during a restart, Revoke in the console answered an error and the
+key stayed active on the platform. The key is now revoked on the platform at
+once, the answer carries the warning that the gateway could not be reached, and
+the platform sends the revoke again until the gateway confirms it. The
+platform's other reads, updates and deletes on the gateway now also treat such
+a break as a gateway that does not answer. Calls that create something keep
+their old answer, because the gateway may have done the work.
+
+Proof: `agentcc/tests/test_gateway_client_broken_connection.py`.
+
+**Who notices:** a person who revokes a key while the gateway restarts.
+**What to do:** nothing.
+
 ### Guardrail checks fail closed by default
 
 `guardrails.fail_open` now defaults to `false`: a guardrail check that errors

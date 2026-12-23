@@ -164,6 +164,13 @@ class GatewayClient:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
         except httpx.TimeoutException as e:
             raise GatewayClientError(f"Gateway request timed out: {e}") from e
+        except (httpx.NetworkError, httpx.RemoteProtocolError) as e:
+            # The gateway may have done the work before the connection broke. A
+            # POST may have made something, and callers read GatewayClientError
+            # as "nothing was made"; the other methods are safe to repeat.
+            if method == "POST":
+                raise
+            raise GatewayClientError(f"Gateway connection failed: {e}") from e
 
     # --- Health ---
 
