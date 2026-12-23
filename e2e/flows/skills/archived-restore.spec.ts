@@ -117,12 +117,12 @@ test('SKILLS-E2E-014: an admin archives a skill and restores it with its version
   const memberPage = await memberContext.newPage();
   memberPage.setDefaultTimeout(UI_READY);
   await memberPage.goto(LIBRARY);
-  await expect(memberPage.getByRole('heading', { name: 'Skills', exact: true })).toBeVisible();
+  await expect(memberPage.getByRole('heading', { name: 'Skills', exact: true })).toBeVisible({ timeout: UI_READY });
   const more = memberPage.getByRole('button', { name: 'More Skills pages' });
   if (await more.count()) {
     await more.click();
     await expect(memberPage.getByRole('menuitem', { name: 'Archived skills' })).toHaveCount(0);
   }
   await memberPage.goto(`${LIBRARY}/archived`);
-  await expect(memberPage.getByText('Only workspace or organization admins can see archived skills.')).toBeVisible();
+  await expect(memberPage.getByText('Only workspace or organization admins can see archived skills.')).toBeVisible({ timeout: UI_READY });
 });

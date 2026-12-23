@@ -45,7 +45,7 @@ test('SIM-E2E-038: a reviewed draft saves only the accepted change, and only thr
   }),
 }, async ({ actor, probe }, testInfo) => {
   // Seeding runs three docker exec scripts; everything else is synchronous API calls.
-  test.setTimeout(120_000);
+  test.setTimeout(240_000);
   const environment = seedHarnessEnvironment({
     organizationId: actor.organizationId, workspaceId: actor.workspaceId, refunds: 1, lookups: 0,
     refuseSourceAtLaunch: true, // proveCandidates supplies the validation result, not a sandbox.
