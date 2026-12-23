@@ -37,13 +37,20 @@ from tracer.views.topics.overview import (
     TopicChangesView,
     TopicMeasuresView,
     TopicOverviewView,
+    TopicsApiView,
 )
 
 OVERVIEW = "/tracer/topics/overview/"
 MEASURES = "/tracer/topics/measures/"
 CHANGES = "/tracer/topics/changes/"
+PUBLIC = "/tracer/v1/projects/{}/topics/"
 
 urlpatterns = [
+    path(
+        "tracer/v1/projects/<uuid:project_id>/topics/",
+        TopicsApiView.as_view(),
+        name="topics-api-list-under-test",
+    ),
     path(
         "tracer/topics/overview/",
         TopicOverviewView.as_view(),
@@ -169,7 +176,9 @@ def test_the_catalog_works_while_topics_is_off(auth_client, observe_project):
     assert response.status_code == status.HTTP_200_OK, response.content
     result = response.json()["result"]
     assert result["default"] == "ended_badly"
-    assert result["groups"][0]["id"] == "builtin"
+    # Falls short's own measure leads, under This grouping.
+    assert result["groups"][0]["id"] == "grouping"
+    assert result["groups"][1]["id"] == "builtin"
 
 
 # ─── Validation ─────────────────────────────────────────────────────────────
@@ -185,7 +194,8 @@ def test_the_catalog_works_while_topics_is_off(auth_client, observe_project):
         {"start": "2026-12-09T00:00:00Z", "end": "2026-12-09T00:00:00Z"},
         {"start": "2026-12-09T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
         {"start": "2026-08-01T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
-        {"sort": "unresolved"},
+        # "unresolved" is a sort now (Most unresolved): a name no sort has.
+        {"sort": "loudest"},
     ],
     ids=[
         "unknown_lens",
@@ -229,6 +239,32 @@ def test_the_overview_of_a_live_lens(auth_client, observe_project):
     assert result["topics"][0]["name"] == "Refunds"
     assert result["topics"][0]["measure"]["value"] == pytest.approx(0.5)
     assert result["filters_note"] is None
+
+
+def test_the_overview_draws_the_measure_a_day_only_when_asked(
+    auth_client, observe_project
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    fact(observe_project, refunds)
+    fact(observe_project, refunds, outcome="unresolved")
+
+    response = read(auth_client, OVERVIEW, observe_project, lens="want")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["topics"][0]["measure_daily"] == []
+
+    # Over time's read: each topic's measure a day, beside its sessions.
+    response = read(
+        auth_client, OVERVIEW, observe_project, lens="want", daily_measure="true"
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    row = response.json()["result"]["topics"][0]
+    assert row["name"] == "Refunds"
+    read_days = [p["value"] for p in row["measure_daily"] if p["value"] is not None]
+    assert read_days == [pytest.approx(0.5)]
+    assert [p["date"] for p in row["measure_daily"]] == [
+        p["date"] for p in row["sparkline"]
+    ]
 
 
 def test_filters_narrow_the_overview_and_are_described(
@@ -369,6 +405,80 @@ def test_the_overview_answers_an_api_key_pair(observe_project):
     )
     response = read(client, OVERVIEW, observe_project)
     assert response.status_code == status.HTTP_200_OK, response.content
+
+
+# ─── The public Topics read (Copy API call) ────────────────────────────────
+def _key_client(project) -> _Client:
+    key = OrgApiKey.no_workspace_objects.create(
+        name="Topics key",
+        organization=project.organization,
+        type="system",
+        enabled=True,
+        api_key=uuid.uuid4().hex,
+        secret_key=uuid.uuid4().hex,
+    )
+    OrgApiKey.no_workspace_objects.filter(id=key.id).update(workspace=project.workspace)
+    key.refresh_from_db()
+    client = _Client()
+    client.credentials(
+        HTTP_X_API_KEY=key.api_key,
+        HTTP_X_SECRET_KEY=key.secret_key,
+        HTTP_X_WORKSPACE_ID=str(project.workspace_id),
+    )
+    return client
+
+
+@pytest.mark.parametrize("days", [7, 30])
+def test_the_public_topics_read_lists_a_relative_range(
+    observe_project, monkeypatch, days
+):
+    # The copied command reads the latest list whenever it runs: its range
+    # ends on the next whole hour, as the Topics page's window does.
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    fact(observe_project, refunds)
+    fact(observe_project, refunds, outcome="unresolved")
+    seen = {}
+    overview = analytics.overview
+
+    def spy(project, lens, **kwargs):
+        seen.update(kwargs, lens=lens)
+        return overview(project, lens, **kwargs)
+
+    monkeypatch.setattr(analytics, "overview", spy)
+    before = timezone.now()
+    response = _key_client(observe_project).get(
+        PUBLIC.format(observe_project.id),
+        {"lens": "want", "measure": "resolution_rate", "range": f"{days}d"},
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["source"] == "live"
+    assert result["topics"][0]["name"] == "Refunds"
+    assert result["topics"][0]["measure"]["value"] == pytest.approx(0.5)
+    start, end = seen["window"]
+    assert end - start == timedelta(days=days)
+    assert (end.minute, end.second, end.microsecond) == (0, 0, 0)
+    assert before <= end <= before + timedelta(hours=1)
+    assert seen["lens"] == "want"
+    assert seen["measure_id"] == "resolution_rate"
+    assert seen["compare"] == "prev7"
+
+
+@pytest.mark.parametrize("bad", ["0d", "93d", "week", "7"])
+def test_the_public_topics_read_refuses_a_bad_range(auth_client, observe_project, bad):
+    live(observe_project)
+    response = auth_client.get(PUBLIC.format(observe_project.id), {"range": bad})
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+
+
+def test_the_public_topics_read_keeps_to_the_callers_projects(
+    auth_client, organization, user
+):
+    other = elsewhere(organization, user)
+    live(other)
+    response = auth_client.get(PUBLIC.format(other.id), {"range": "7d"})
+    assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 # ─── E09 ────────────────────────────────────────────────────────────────────

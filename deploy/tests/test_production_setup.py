@@ -739,8 +739,13 @@ else:
         retained = b"# retained\n" + RETAINED_PEPPER_LINE + RETAINED_EXECUTOR_TOKEN_LINE
         cases = (
             ("neither", b"", {}, ("FI_UI_BIND", "FI_GATEWAY_BIND")),
-            ("empty", b"FI_UI_BIND=\nFI_GATEWAY_BIND=''\n", {},
+            ("commented", b"# FI_UI_BIND=\n#FI_GATEWAY_BIND=0.0.0.0\n", {},
              ("FI_UI_BIND", "FI_GATEWAY_BIND")),
+            # Empty is every interface (bin/update writes it to keep such a
+            # bind), so the notice about 127.0.0.1 would be wrong.
+            ("empty", b"FI_UI_BIND=\nFI_GATEWAY_BIND=''\n", {}, ()),
+            ("ui empty", b"FI_UI_BIND=\n", {}, ("FI_GATEWAY_BIND",)),
+            ("ui exported empty", b"", {"FI_UI_BIND": ""}, ("FI_GATEWAY_BIND",)),
             ("ui set", b"FI_UI_BIND=0.0.0.0\n", {}, ("FI_GATEWAY_BIND",)),
             ("ui exported", b"", {"FI_UI_BIND": "0.0.0.0"}, ("FI_GATEWAY_BIND",)),
             ("both set", b"FI_UI_BIND=0.0.0.0\nFI_GATEWAY_BIND=127.0.0.1\n", {}, ()),

@@ -416,9 +416,10 @@ export const answerRamp = (hue, mode = "light") => [
 /** A quoted answer: “No”. */
 export const quoted = (answer) => `“${answer}”`;
 
-export function Swatch({ color, hollow, size = 10, sx }) {
+export function Swatch({ color, hollow, size = 10, sx, ...rest }) {
   return (
     <Box
+      {...rest}
       component="span"
       aria-hidden
       sx={{

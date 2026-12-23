@@ -201,6 +201,7 @@ def _apply_resolved(
         result = ReconcileResult(created=created, skipped=tally.skipped)
     else:
         requeued, dropped = _requeue_and_drop(task, resolved=resolved)
+        requeued += _requeue_spend_skipped(task, resolved=resolved)
         result = ReconcileResult(
             created=created,
             requeued=requeued,
@@ -224,7 +225,8 @@ def _stamp_last_run(task: EvalTask, now: datetime) -> None:
     if not isinstance(task, EvalTask):
         return
     task.last_run = now
-    EvalTask.objects.filter(id=task.id).update(last_run=now)
+    task.updated_at = now
+    EvalTask.objects.filter(id=task.id).update(last_run=now, updated_at=now)
 
 
 def _stamp_reclassified_revision(task: EvalTask) -> None:
@@ -259,6 +261,52 @@ def _advance_continuous_cursor(task: EvalTask, now: datetime) -> None:
         return
     task.continuous_cursor = parked
     EvalTask.objects.filter(id=task.id).update(continuous_cursor=parked)
+
+
+def _requeue_spend_skipped(task: EvalTask, *, resolved: ResolvedRowSet) -> int:
+    """Put the entries the weekly spend limit skipped back to pending once it
+    no longer blocks the task: the limit was removed or raised above this
+    week's recorded spend, or a new week began. An entry skipped because the
+    week's spend was unknown was never evaluated either, so it comes back too.
+    Entries skipped for any other reason stay skipped, and so do entries of an
+    eval no longer on the task or of a row this pass proved out of scope:
+    requeueing those would pay for work the task no longer wants."""
+    from tracer.services.eval_tasks.gates import SPEND_SKIP_REASONS, spend_gate
+
+    if spend_gate(task) is not None:
+        return 0
+    desired = set(resolved.matched_ids)
+    candidates = set(resolved.candidate_ids)
+    entries = EvalLogger.objects.using("default").filter(
+        eval_task_id=str(task.id),
+        status=EvalEntryStatus.SKIPPED,
+        skipped_reason__in=SPEND_SKIP_REASONS,
+        custom_eval_config_id__in=[cfg.id for cfg in task.evals.all()],
+    )
+    ids = []
+    for entry in entries.iterator():
+        identity = _entry_identity(entry, task.row_type)
+        in_scope = (
+            identity in desired
+            if resolved.full_state
+            else identity in desired or identity not in candidates
+        )
+        if in_scope:
+            ids.append(entry.id)
+    requeued = 0
+    for chunk_start in range(0, len(ids), _REQUEUE_CHUNK):
+        requeued += EvalLogger.objects.filter(
+            id__in=ids[chunk_start : chunk_start + _REQUEUE_CHUNK],
+            status=EvalEntryStatus.SKIPPED,
+            skipped_reason__in=SPEND_SKIP_REASONS,
+        ).update(
+            status=EvalEntryStatus.PENDING,
+            next_attempt_at=None,
+            error=False,
+            error_message=None,
+            skipped_reason=None,
+        )
+    return requeued
 
 
 def _live_count(task: EvalTask) -> int:

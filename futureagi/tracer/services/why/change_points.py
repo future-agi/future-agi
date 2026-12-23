@@ -6,7 +6,7 @@ loads on first use, not when the URLconf imports the views.
 """
 
 import math
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import pairwise
 
 import numpy as np
@@ -17,6 +17,18 @@ import numpy as np
 ALPHA = 0.01
 MIN_SEGMENT = 3
 BAND_WEEKS = 4
+# A break whose move, with the weekly or daily rhythm set aside, is under
+# this share of the move it showed is that rhythm, not a change.
+RHYTHM_SHARE = 0.5
+# A break the plain test misses stands with the rhythm set aside only when
+# it moved the points by at least this many of their own spreads around
+# their slots, so the best of many splits of noise is never one.
+RESIDUAL_EFFECT = 2.0
+# A point just after a break that reads as its own weekday did before it,
+# within this share of the move, is rhythm, not the change (``_refined``);
+# the onset moves past such points for up to a week.
+REFINE_SHARE = 0.25
+REFINE_SPAN = timedelta(weeks=1)
 NO_BAND = {"lo": None, "hi": None, "method": "none"}
 
 
@@ -45,16 +57,192 @@ def _p_value(left, right) -> float:
     return float(p)
 
 
-def _test(values, lo, k, hi, min_effect) -> tuple[float, float, bool]:
+def _times(times) -> list[datetime] | None:
+    """The points' times as datetimes (an ISO text is read), or None when
+    any cannot be read."""
+    if times is None:
+        return None
+    read = []
+    for t in times:
+        if isinstance(t, str):
+            try:
+                t = datetime.fromisoformat(t.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        if not isinstance(t, datetime):
+            return None
+        read.append(t)
+    return read
+
+
+def _week_slot(t) -> tuple:
+    return (t.weekday(), t.hour, t.minute)
+
+
+def _day_slot(t) -> tuple:
+    return (t.hour, t.minute)
+
+
+def _matched(times, values, lo, k, hi, slot) -> list[float]:
+    """Each point from ``k`` to ``hi`` less the mean of the points before
+    ``k`` (from ``lo``) in the same ``slot``: the same weekday and hour, or
+    the same hour of the day. Points with no such earlier point are left
+    out."""
+    earlier: dict = {}
+    for j in range(lo, k):
+        earlier.setdefault(slot(times[j]), []).append(values[j])
+    return [
+        float(values[j] - np.mean(earlier[slot(times[j])]))
+        for j in range(k, hi)
+        if slot(times[j]) in earlier
+    ]
+
+
+def _only_rhythm(times, values, lo, k, hi, delta, min_effect) -> bool:
+    """Whether the move at ``k`` is only the series' own weekly or daily
+    rhythm. The points after it, each against the same weekday and hour
+    before it (else the same hour of the day), show what moved once the
+    rhythm is set aside; when that is under RHYTHM_SHARE of the move the
+    plain test saw (or under ``min_effect``), or the other way, the rhythm
+    made the move. A Sunday that is always slow is not a change. False when
+    too few points after it have an earlier one to stand against: the plain
+    test stands. Only that positive evidence vetoes a break, so a real step
+    in the last few buckets is never lost to a test on a handful of
+    points."""
+    times = _times(times)
+    if times is None:
+        return False
+    for slot in (_week_slot, _day_slot):
+        diffs = _matched(times, values, lo, k, hi, slot)
+        if len(diffs) >= MIN_SEGMENT:
+            break
+    else:
+        return False
+    shift = float(np.mean(diffs))
+    if shift * delta <= 0:
+        return True
+    rhythm: bool = abs(shift) < max(min_effect, RHYTHM_SHARE * abs(delta))
+    return rhythm
+
+
+def _residuals(times, values, lo, k, hi):
+    """``(before, after)`` with the series' weekly (else daily) rhythm set
+    aside: each point before ``k`` (from ``lo``) less the mean of its slot
+    before ``k``, for the slots seen there twice or more, and each point
+    from ``k`` to ``hi`` less the mean of its slot before ``k``, for the
+    slots seen there. None when the span holds one slot only, which is no
+    rhythm, or either side has under MIN_SEGMENT points."""
+    for slot in (_week_slot, _day_slot):
+        earlier: dict = {}
+        for j in range(lo, k):
+            earlier.setdefault(slot(times[j]), []).append(values[j])
+        if len(earlier) < 2:
+            continue
+        means = {key: float(np.mean(items)) for key, items in earlier.items()}
+        before = [
+            float(values[j] - means[slot(times[j])])
+            for j in range(lo, k)
+            if len(earlier[slot(times[j])]) >= 2
+        ]
+        after = [
+            float(values[j] - means[slot(times[j])])
+            for j in range(k, hi)
+            if slot(times[j]) in means
+        ]
+        if len(before) >= MIN_SEGMENT and len(after) >= MIN_SEGMENT:
+            return np.array(before), np.array(after)
+    return None
+
+
+def _past_rhythm(times, values, lo, k, hi, delta, min_effect) -> float | None:
+    """The p-value of a break at ``k`` that stands once the series' weekly
+    or daily rhythm is set aside (``_residuals``), or None when it does not.
+    The points after it, each against its own slot before it, moved the way
+    the plain test saw, by ``min_effect`` at least and by RESIDUAL_EFFECT
+    of the points' own spread around their slots, and apart from the points
+    before it at ALPHA. A real step smaller than the weekly swing is found so,
+    however the weekdays and weekends fall on its two sides."""
+    times = _times(times)
+    if times is None:
+        return None
+    found = _residuals(times, values, lo, k, hi)
+    if found is None:
+        return None
+    before, after = found
+    shift = float(after.mean() - before.mean())
+    if shift * delta <= 0 or abs(shift) < min_effect:
+        return None
+    spread = math.sqrt((float(before.var()) + float(after.var())) / 2)
+    if abs(shift) < RESIDUAL_EFFECT * spread:
+        return None
+    p = _p_value(before, after)
+    return p if p < ALPHA else None
+
+
+def _test(values, lo, k, hi, min_effect, times=None) -> tuple[float, float, bool]:
     """Mean shift and Welch p-value of ``values[k:hi]`` against
-    ``values[lo:k]``, and whether a break at ``k`` passes."""
+    ``values[lo:k]``, and whether a break at ``k`` passes: significant, at
+    least ``min_effect``, and, with the points' ``times``, not only the
+    series' weekly or daily rhythm. A break the plain test does not pass
+    passes when it stands with the rhythm set aside (``_past_rhythm``), with
+    that test's p-value."""
     left, right = values[lo:k], values[k:hi]
     delta = float(right.mean() - left.mean())
     p = _p_value(left, right)
-    return delta, p, bool(p < ALPHA and abs(delta) >= min_effect)
+    passes = p < ALPHA and abs(delta) >= min_effect
+    if passes and _only_rhythm(times, values, lo, k, hi, delta, min_effect):
+        passes = False
+    if not passes and abs(delta) >= min_effect:
+        past = _past_rhythm(times, values, lo, k, hi, delta, min_effect)
+        if past is not None:
+            p, passes = past, True
+    return delta, p, bool(passes)
 
 
-def _prune(values, breaks: list[int], min_effect) -> list[int]:
+def _deseasoned(values, times, lo, hi):
+    """``values`` with ``values[lo:hi]`` each less the mean of its own slot
+    over that span: the same weekday and hour when every such slot is seen
+    twice or more there, else the same hour of the day. None when neither
+    holds more than one slot, each seen twice: there is no rhythm to set
+    aside."""
+    times = _times(times)
+    if times is None:
+        return None
+    for slot in (_week_slot, _day_slot):
+        groups: dict = {}
+        for j in range(lo, hi):
+            groups.setdefault(slot(times[j]), []).append(values[j])
+        if len(groups) < 2 or min(len(items) for items in groups.values()) < 2:
+            continue
+        means = {key: float(np.mean(items)) for key, items in groups.items()}
+        out = values.astype(float)
+        for j in range(lo, hi):
+            out[j] = values[j] - means[slot(times[j])]
+        return out
+    return None
+
+
+def _candidate(values, lo, hi, min_effect, times=None):
+    """The segment's best split and its test: ``(k, p, passes)``, or None
+    when it is too short to split. The plain series' best split is tried
+    first; when it does not pass, as a split the series' own rhythm makes
+    can, the best split of the series with its rhythm set aside is tried
+    too, so a real step the rhythm hides is still found where it is."""
+    k = _best_split(values, lo, hi)
+    if k is None:
+        return None
+    _, p, passes = _test(values, lo, k, hi, min_effect, times)
+    if passes:
+        return k, p, True
+    residual = _deseasoned(values, times, lo, hi)
+    other = _best_split(residual, lo, hi) if residual is not None else None
+    if other is None or other == k:
+        return k, p, False
+    _, p, passes = _test(values, lo, other, hi, min_effect, times)
+    return other, p, passes
+
+
+def _prune(values, breaks: list[int], min_effect, times=None) -> list[int]:
     """Test every break against its neighbouring segments and drop the weakest
     one that fails, until all pass. A later break can shrink the segment an
     earlier one was accepted against."""
@@ -62,7 +250,8 @@ def _prune(values, breaks: list[int], min_effect) -> list[int]:
         bounds = [0, *breaks, len(values)]
         failing = []
         for i, k in enumerate(breaks, start=1):
-            _, p, passes = _test(values, bounds[i - 1], k, bounds[i + 1], min_effect)
+            lo, hi = bounds[i - 1], bounds[i + 1]
+            _, p, passes = _test(values, lo, k, hi, min_effect, times)
             if not passes:
                 failing.append((p, k))
         if not failing:
@@ -72,22 +261,63 @@ def _prune(values, breaks: list[int], min_effect) -> list[int]:
     return breaks
 
 
-def _breaks(values, min_effect, max_breaks) -> list[int]:
+def _refined(values, lo: int, k: int, hi: int, times=None) -> int:
+    """The onset of the break at ``k`` moved past the points just after it
+    that are only the weekly rhythm: a split can land on the low weekend
+    before a step down (or the high one before a step up), since those days
+    already look like the step. Each such point reads as its own weekday and
+    hour did before ``k``, within REFINE_SHARE of the move the points after
+    ``k`` show against their own slots, and its slot sits in the direction
+    of that move by RHYTHM_SHARE of it at least. The first point that is not
+    so is the onset, up to a week on, always leaving MIN_SEGMENT points
+    after it. ``k`` when there is no weekly history to read."""
+    times = _times(times)
+    if times is None or k - lo < MIN_SEGMENT:
+        return k
+    earlier: dict = {}
+    for j in range(lo, k):
+        earlier.setdefault(_week_slot(times[j]), []).append(values[j])
+    means = {key: float(np.mean(items)) for key, items in earlier.items()}
+    residuals = [
+        float(values[j] - means[_week_slot(times[j])])
+        for j in range(k, hi)
+        if _week_slot(times[j]) in means
+    ]
+    if len(residuals) < MIN_SEGMENT:
+        return k
+    shift = float(np.mean(residuals))
+    usual = float(np.mean(values[lo:k]))
+    if shift == 0:
+        return k
+    onset = k
+    for j in range(k, hi - MIN_SEGMENT):
+        slot = _week_slot(times[j])
+        if slot not in means or times[j] - times[k] >= REFINE_SPAN:
+            break
+        own = abs(values[j] - means[slot]) <= REFINE_SHARE * abs(shift)
+        rhythm = (means[slot] - usual) * shift >= RHYTHM_SHARE * shift * shift
+        if not (own and rhythm):
+            break
+        onset = j + 1
+    return onset
+
+
+def _breaks(values, min_effect, max_breaks, times=None) -> list[int]:
     """Split the segment whose best split is most significant, until no split
     passes or ``max_breaks`` are found."""
     breaks: list[int] = []
     for _ in range(max_breaks):
         best = None
         for lo, hi in pairwise([0, *breaks, len(values)]):
-            k = _best_split(values, lo, hi)
-            if k is None:
+            found = _candidate(values, lo, hi, min_effect, times)
+            if found is None:
                 continue
-            _, p, passes = _test(values, lo, k, hi, min_effect)
+            k, p, passes = found
             if passes and (best is None or p < best[1]):
                 best = (k, p)
         if best is None:
             break
-        breaks = _prune(values, sorted([*breaks, best[0]]), min_effect)
+        breaks = _prune(values, sorted([*breaks, best[0]]), min_effect, times)
     return breaks
 
 
@@ -141,13 +371,25 @@ def detect(points, min_effect=0.0, max_breaks=3, same_weekday=True) -> dict:
     if not points:
         return {"onset": None, "segments": [], "normal_band": NO_BAND, "is_noise": True}
     values = np.array([float(p["value"]) for p in points])
-    breaks = _breaks(values, min_effect, max_breaks)
+    # The points' times: a move that is only the weekly or daily rhythm is
+    # not a break.
+    times = [p["t"] for p in points]
+    breaks = _breaks(values, min_effect, max_breaks, times)
+    if breaks:
+        # A first break that landed on the weekend before a step starts at
+        # the step, when the break still passes there.
+        hi = breaks[1] if len(breaks) > 1 else len(values)
+        k = _refined(values, 0, breaks[0], hi, times)
+        if k != breaks[0] and _test(values, 0, k, hi, min_effect, times)[2]:
+            breaks = [k, *breaks[1:]]
     bounds = [0, *breaks, len(values)]
     segments = [_segment(points, values, lo, hi) for lo, hi in pairwise(bounds)]
     onset = None
     if breaks:
         k = breaks[0]
-        delta, p, _ = _test(values, 0, k, bounds[2], min_effect)
+        # Read as the break was kept, so a break that stands only with the
+        # rhythm set aside keeps that test's p-value.
+        delta, p, _ = _test(values, 0, k, bounds[2], min_effect, times)
         onset = {
             "t": points[k]["t"],
             "direction": "up" if delta > 0 else "down",

@@ -2,6 +2,7 @@ from typing import Any
 
 from django.db.models import Q, QuerySet
 
+from model_hub.utils.workspace_scope import stored_workspace_filter
 from tfc.utils.base_viewset import (
     no_rows_q,
     reads_no_workspace_rows,
@@ -71,6 +72,13 @@ def project_queryset_for_request(request):
     return manager.filter(
         project_workspace_scope_q(request, project_prefix=""),
         deleted=False,
+    )
+
+
+def project_queryset_for_stored_workspace(workspace) -> QuerySet[Project]:
+    """Read projects for a trusted stored job scope after reloading its workspace."""
+    return Project.no_workspace_objects.filter(
+        stored_workspace_filter(workspace), deleted=False
     )
 
 

@@ -25,7 +25,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("ensureDraft: create-version response", () => {
-  it("applies server-derived ports to generic nodes and leaves override nodes", async () => {
+  it("applies server-derived ports and config to generic nodes and leaves override nodes", async () => {
     useAgentPlaygroundStore.setState({
       currentAgent: { id: "g1", version_id: "v1", is_draft: false },
       nodes: [
@@ -78,7 +78,12 @@ describe("ensureDraft: create-version response", () => {
           result: {
             version_id: "v-new",
             nodes: [
-              { id: branchId, ports: [outputPort("if", { id: "srv-if" })] },
+              {
+                id: branchId,
+                // The server may fill config in (eval steps pin versions).
+                config: { branches: [{ id: "if", label: "If" }] },
+                ports: [outputPort("if", { id: "srv-if" })],
+              },
               { id: askId, ports: [] },
             ],
           },
@@ -92,6 +97,9 @@ describe("ensureDraft: create-version response", () => {
     expect(nodes.find((n) => n.id === branchId).data.ports).toEqual([
       expect.objectContaining({ id: "srv-if", display_name: "if" }),
     ]);
+    expect(nodes.find((n) => n.id === branchId).data.config).toEqual({
+      branches: [{ id: "if", label: "If" }],
+    });
     expect(
       nodes.find((n) => n.id === askId).data.ports.map((p) => p.id),
     ).toEqual(["port-response"]);

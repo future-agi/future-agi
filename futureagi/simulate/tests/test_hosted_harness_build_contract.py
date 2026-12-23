@@ -135,7 +135,15 @@ def test_a_missing_or_different_echo_fails_the_attempt(organization, echoed):
     ).attempt
 
     with pytest.raises(HostedHarnessError) as refused:
-        _check_subfolder_echo(attempt, _document(echoed))
+        provision_scenarios(
+            attempt,
+            {
+                **_document(echoed),
+                "operation": "provision",
+                "name": "Support",
+                "personas": [{"scenario_key": "support", "name": "Support"}],
+            },
+        )
 
     assert refused.value.code == "subfolder_ignored"
     assert refused.value.status_code == 422

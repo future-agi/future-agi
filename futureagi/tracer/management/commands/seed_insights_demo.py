@@ -18,8 +18,19 @@ row's place in the data, so a run is repeatable. A second run refuses to
 write over the first unless ``--reset`` is given. ``--reset`` deletes what an
 earlier run wrote (the Topics rows of the seeded projects, and the seed's own
 release markers, explanation, report and prompt) and writes it all again.
-Nothing else in the organization is touched, and the seeded project rows
-themselves are kept.
+
+A project whose every unit an earlier run wrote to ClickHouse is not written
+to again, as the span rollups would count both runs: ``--reset`` retires it
+as deleting it in the app does and writes a new copy with a new id
+(``replace_project``), printed with the old one. Links to the retired copy,
+and anything people saved in it (views, monitors, their own Ask runs), go with
+it. Its ClickHouse rows are never removed: they stay for good, and each reset
+adds another run's worth. That costs storage and, as the ClickHouse trace
+dictionary (``trace_dict``) loads every trace, about 1.3 KB of server memory a
+trace: at full scale some 1.6 million traces, so about 2 GB for each reset.
+Reset sparingly on a shared server, or use a smaller ``--scale``. Any other
+seeded project keeps its row and id, and nothing else in the organization is
+touched.
 
 Days follow the UTC calendar and end at ``--end`` (default: now). This week
 is the seven days up to ``--end`` and the week before is the seven days ahead
@@ -28,19 +39,48 @@ holds exactly its own week until the next UTC midnight, so run it again with
 ``--reset`` on the day of a demo. A unit's id is taken from ``--end`` as well,
 so each ``--end`` names its own sessions and traces.
 
-The data is synthetic. Once the Topics rows are committed, ``--span-units``
-(default 2,000) also writes ClickHouse rows for this week's newest
-support-agent sessions of every topic, and a quarter as many coding-agent
-traces (``_insights_demo_spans``). The units the root causes and the report
-cite, and those each topic's example cards show, are always among them. Each
-unit's spans are built from its own reading: the same turns, quotes,
-attributes, cost and tokens. The transcript drawer, the hub filters, Split by
-and Observe then read them. Two completed Ask runs on support-agent are then
-seeded over those sessions (``_insights_demo_ask``). voice-concierge gets no
-spans: its call list needs call logs and recordings a seed cannot make.
-``--span-units 0`` writes the Topics rows only, and takes out the ClickHouse
-rows of an earlier run. Rerun with ``--reset`` after a ClickHouse failure:
-only the spans that are not already there are written again.
+The data is synthetic. Once the Topics rows are committed, every unit the
+Topics rows count gets its ClickHouse rows (``_insights_demo_spans``): each
+support-agent session of both weeks and each coding-agent trace, so
+Observe, the hub filters, Split by, Ask, New report and Build dataset read
+the population Topics counts, in statements sized for the server's memory. At
+about ten spans a session, the full scale writes some 3.5 million spans.
+``--span-units N`` writes only this week's newest N support-agent sessions
+of every topic instead, and a quarter as many coding-agent traces, with the
+units the root causes, the report and each topic's example cards cite;
+Topics then counts more units than the other views read. Each unit's spans
+are built from its own reading: the same turns, quotes, attributes, cost
+and tokens. Completed Ask runs are then seeded over those sessions and
+traces: three on support-agent, one on coding-agent
+(``_insights_demo_ask``). voice-concierge gets no spans: its call list
+needs call logs and recordings a seed cannot make. ``--span-units 0``
+writes the Topics rows only, and tombstones the ClickHouse rows of an
+earlier ``--span-units`` run. Rerun with ``--reset`` after a ClickHouse
+failure: every unit is written again, to new copies of the projects; with
+``--span-units`` and the same ``--end`` only the spans that are not already
+there are.
+
+Every unit is also read in the two groupings the map adds: "How it feels"
+(a lens of the project, one topic per feeling) and the map-only "What the AI
+did" (the agent's own steps, picked from what fell short, what was asked and
+how it ended). ``--map-units`` (default 13,000) gives that many units of
+each project, an even hash-picked share, a small embedding for every
+grouping they are read in. The vectors are synthetic but sit near their
+group's own direction, so similar units gather; the release's refund
+failures sit tightly together. After the commit each grouping's layout is
+written as the design arranges it (``MAP_PLACES``: in "What the AI did",
+what worked on the left and what failed quietly on the right), each unit
+around its group's place, so the conversation map draws at once with its
+groups apart; the release's part sits tight at its topic's side. A layout
+of the job the nightly run uses (``ee.agenthub.topics.map_job``: a 3D t-SNE
+with a shallow third axis) let groups overlap from above. The units read in
+about the last hour are drawn hollow, as the 10-minute placer leaves them.
+``--map-units 0`` writes no vectors and lays out nothing.
+
+The catch-all "Other" topic's units hold three suggestions per project:
+possible new topics in the Review queue, each with its daily counts, quotes
+and the topic it sits next to. With map vectors their units gather near the
+suggestion's centre, so the map carves each one's island out of Other.
 
 Two steps stay with the operator, and the command prints both: the
 observed-catalog backfill that lists the new attribute keys in the filter
@@ -50,18 +90,20 @@ needs. No key or credential is written.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import random
 import uuid
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import accumulate
-from typing import Protocol
+from typing import Protocol, cast
 
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -71,6 +113,8 @@ from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tracer.management.commands import _insights_demo_attrs as typed_attrs
+from tracer.management.commands import _insights_demo_scenarios as scenarios
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
@@ -82,6 +126,7 @@ from tracer.models.topics import (
     TopicAssignment,
     TopicCentroid,
     TopicConfig,
+    TopicMapLayout,
     TopicMapPoint,
     TopicReviewItem,
     TopicSessionFact,
@@ -101,19 +146,90 @@ WEEK = 7
 DEFAULT_BATCH = 5000
 MIN_BATCH = 100
 MAX_SCALE = 2.0
-# Support-agent sessions written to ClickHouse; coding-agent gets a quarter
-# as many traces.
+# Support-agent sessions written to ClickHouse, the newest of each topic this
+# week; coding-agent gets a quarter as many traces. --every-unit writes every
+# unit instead.
 DEFAULT_SPAN_UNITS = 2000
 MAX_SPAN_UNITS = 20_000
 # The seeded Ask runs on support-agent, by key.
 ASK_KEYS = ("resolve", "reason")
+# The seeded Ask runs beyond those two, by project spec key and run key: the
+# check the change explanation asks of the release topic, coding-agent's
+# question about its traces, and the release topic's "was it resolved?"
+# asked of every one of its sessions.
+MORE_ASK_KEYS = (
+    ("support", "refund-check"),
+    ("coding", "tests"),
+    ("support", "resolve-refund"),
+)
+# The live questions that keep answering, by project spec key and key: a
+# task with its answers, no run of its own.
+LIVE_ASK_KEYS = (("support", "resolve-live"),)
 # Day 13 (today) and day 6 are squeezed into the part of the day already
 # gone, so the run needs a little of today behind it.
 MIN_ELAPSED = timedelta(minutes=1)
 MARKER_LEAD = timedelta(minutes=1)
 READ_DELAY = timedelta(minutes=10)
 TAXONOMY_VERSION = 1
-LENSES = ("want", "short")
+LENSES = ("want", "short", "feel")
+# The groupings the conversation map draws: the lenses, and the map-only
+# "What the AI did", which the Topics tab never lists.
+DID = "did"
+MAP_LENSES = (*LENSES, DID)
+# Units per project given map vectors, an even hash-picked share. About one
+# support-agent unit in 28 at full size: enough for the falls-short
+# grouping, the one with the most dots per unit, to draw every group.
+DEFAULT_MAP_UNITS = 13_000
+MAX_MAP_UNITS = 40_000
+# The cheaper route a project's plan offers (_route_cost): the request topic,
+# the model already serving part of it as well, and that model's share of
+# the topic's usual cost per unit (about 60% lower over the topic's mix).
+ROUTE_SEEDS = {"support": ("track-order", "claude-haiku-5-5", 0.3)}
+# The map vectors: their width, the model they name, and how far a unit sits
+# from its group's direction. The release's failures sit closer together.
+EMBED_DIMS = 32
+EMBED_MODEL = "seed-demo-v1"
+SPREAD = 0.45
+TIGHT_SPREAD = 0.25
+# A subtopic's, the paired want topic's and the release's pull on a vector.
+SUB_WEIGHT = 0.4
+PAIR_WEIGHT = 0.3
+RELEASE_WEIGHT = 0.6
+# Units in no "What the AI did" group are spread out, as Other is; so are
+# the units of the catch-all "Other" topic of "What users want".
+OTHER_WEIGHT = 0.3
+OTHER_SPREAD = 1.2
+# A suggestion's units sit near their own direction, pulled this much towards
+# the topic the suggestion sits next to.
+SUGGESTION_PULL = 0.35
+# The map's layout (``lay_out_maps``): the design's arrangement of each
+# grouping's groups (``MAP_PLACES``), scaled into the map's box. A group's
+# units sit this far around its place (the smallest group's spread, plus
+# the largest's extra), Other's loose cloud further; a subtopic gathers on
+# its own side of its topic, and the release's part sits tight at its
+# topic's right.
+MAP_SCHEME = "seed-design-v1"
+MAP_SCALE = (0.92, 0.64, 0.9)
+MAP_SPREAD = (0.2, 0.5)
+MAP_OTHER_SPREAD = 1.0
+MAP_SUB_OFFSET = 0.55
+MAP_SUB_SPREAD = 0.65
+MAP_LOBE_OFFSET = 1.6
+MAP_LOBE_SPREAD = 0.3
+# A feeling's units sit a little towards the place of what they asked for;
+# those asking for one of its 3 biggest requests gather in a lobe of their
+# own (SPEC-v9-map §4), this many spreads out towards that request's place
+# and this much tighter, so a feeling is not one plain blob.
+MAP_FEEL_PULL = 0.15
+MAP_FEEL_LOBES = 3
+MAP_FEEL_LOBE_OFFSET = 1.6
+MAP_FEEL_LOBE_SPREAD = 0.45
+MAP_BOX = (9.8, 9.8, 2.9)
+# The units read in about the last hour are drawn hollow, as the 10-minute
+# placer leaves them after the nightly layout: at most this share of a
+# grouping's units.
+RECENT_WINDOW = timedelta(minutes=50)
+RECENT_SHARE = 0.015
 MEASURE = "resolution_rate"
 # A weekday rhythm for the 14 days, oldest first.
 DAY_SHAPE = (
@@ -157,6 +273,19 @@ SENTIMENT = {
     "confused": (2, 3),
     "frustrated": (1, 2),
 }
+# "How it feels": one topic per feeling, with what its units have in common.
+FEEL_TOPICS = (
+    (
+        "satisfied",
+        "Satisfied",
+        "Thanked the agent or ended calmly with what they needed.",
+    ),
+    ("neutral", "Neutral", "No clear feeling either way."),
+    ("confused", "Confused", "Unsure what happened or what to do next."),
+    ("frustrated", "Frustrated", "Repeated themselves, complained or gave up."),
+)
+FEEL_NAMES = {key: name for key, name, _ in FEEL_TOPICS}
+FEEL_SAID = {key: said for key, _, said in FEEL_TOPICS}
 # How often each signal shows, by outcome bucket (resolved, partial,
 # escalated, unresolved). A topic may set its own rate for a signal.
 SIGNAL_RATES = {
@@ -172,6 +301,28 @@ ERROR_RATES = (0.03, 0.06, 0.08, 0.12)
 PROBLEM_RATES = (0.10, 0.90, 0.90, 0.95)
 SUB_WEIGHTS = (0.4, 0.25, 0.2, 0.15)
 LANGUAGE_CODES = {"English": "en", "Spanish": "es", "German": "de", "Hindi": "hi"}
+# The falls-short topics of a request the agent has no tool for: their units
+# are flagged no tool.
+NO_TOOL_SHORTS = frozenset({"no-tool"})
+
+# The question a topic's root cause gives "Ask about it", and what Track as
+# topic names its Yes and No sessions (the design's TOPIC_Q and TOPIC_TRACK,
+# ask.js): ``{(project key, want topic key): (question, (yes, no))}``. Each
+# is asked so that Yes is the problem.
+ROOT_CAUSE_ASKS = {
+    ("support", "refund-status"): (
+        "Did the agent say a refund was done while the tool said pending?",
+        ("said done while pending", "status reported correctly"),
+    ),
+    ("support", "cancel-sub"): (
+        "Did the agent offer a discount instead of cancelling?",
+        ("discount instead of cancel", "cancelled as asked"),
+    ),
+    ("support", "change-address"): (
+        "Did the agent say it could not change the address?",
+        ("could not change address", "address changed"),
+    ),
+}
 
 REPORT_SAMPLE = 1000
 REPORT_QUESTION = "What do customers need help with?"
@@ -259,7 +410,9 @@ CHAT_AFTER: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, str]]] 
     ),
 }
 PROMPT_NAME = "support-agent system prompt"
-PROMPT_ORIGIN = "Saved prompt version"
+# Where the explainer's prompt lane reads a saved version from, in its own
+# words (collectors.prompt.FROM_PROMPTS), so the seeded change says it too.
+PROMPT_ORIGIN = "from Prompts"
 PROMPT_TEXT = {
     "v2.3": (
         "You are the support assistant for an online store. Look up the refund "
@@ -287,6 +440,9 @@ NAME_TAKEN = (
     "A project named {name} already exists in this workspace. Rename it or "
     "choose another workspace."
 )
+# The seeded project's metadata key that says which copy it is: 1 for the
+# first one a reset made, and so on. The first copy has none.
+GENERATION_KEY = "seed_generation"
 
 
 # ── Specs ───────────────────────────────────────────────────────────────────
@@ -315,6 +471,10 @@ class TopicSpec:
     handoff: bool = False
     # The fewest units a week, so the story holds at a small --scale.
     floor: int = 0
+    # The fewest units a week a Why story needs to read clearly; units added
+    # for it come on top of the project's total, so Other (and the
+    # suggestions it holds) keeps its share.
+    room: int = 0
     broke: str = ""
     failure: str = ""
     failure_summary: str = ""
@@ -356,6 +516,13 @@ class ReleaseSpec:
     failure_summary: str = ""
     # What the user says back to ``broke`` in the report's conversations.
     pushback: str = ""
+    # How much the release topic's units without the release resolve less
+    # this week too (a share), so the release explains only part of the drop.
+    drift: float = 0.0
+    # The tools the release added and removed, as CI sends them with its
+    # marker ("code_search").
+    tools_added: str = ""
+    tools_removed: str = ""
 
 
 @dataclass(frozen=True)
@@ -470,7 +637,7 @@ SUPPORT = ProjectSpec(
             (
                 "I was charged twice for order RO-58985. Has the refund gone through?",
                 "Where is my refund for the duplicate charge?",
-                "Has my refund for RO-57318 been issued?",
+                "Has my refund for RO-58985 been issued?",
             ),
             count=12_480,
             prev_rates=(0.92, 0.03, 0.02, 0.03),
@@ -555,7 +722,7 @@ SUPPORT = ProjectSpec(
             (
                 "Can you change the delivery address on my order? I moved.",
                 "I typed the wrong street number on RO-24914.",
-                "Please redirect order RO-17685 to our new office.",
+                "Please redirect order RO-24914 to our new office.",
             ),
             count=3_410,
             growth=1.04,
@@ -654,7 +821,14 @@ SUPPORT = ProjectSpec(
                 "The reset link never arrives.",
                 "How do I change the email on my account?",
             ),
-            share=0.08,
+            # The week's 8% of sessions, as many as before, but a quieter
+            # start and a spike in reset problems from day 11: its share of
+            # the day's sessions steps from about 6% to 12%, which the
+            # traffic lane reads as a shift in what users ask for.
+            daily=(
+                *(2170, 2150, 2045, 1795, 1750, 2210, 2190),
+                *(1352, 1339, 1274, 1118, 2749, 3469, 3437),
+            ),
             cost=0.8,
             answer=(
                 "I've sent a new link to your email. It's valid for 30 minutes, "
@@ -830,7 +1004,9 @@ SUPPORT = ProjectSpec(
         name="Prompt v2.4",
         previous="Prompt v2.3",
         topic="refund-status",
-        share=0.85,
+        # Of this week's units; it ramps up over the first days
+        # (``scenarios.RAMP``).
+        share=0.75,
         component="prompt",
         summary="Ask the customer to confirm the order number before lookup.",
         short_topic="tool-failed",
@@ -978,7 +1154,7 @@ CODING = ProjectSpec(
         _t(
             "upgrade-dep",
             "Upgrade a dependency",
-            (0.52, 0.14, 0.08, 0.26),
+            (0.40, 0.14, 0.08, 0.38),
             "Bumping a library and fixing what breaks.",
             ("Major version bump", "Security patch", "Replace a deprecated API"),
             (
@@ -988,6 +1164,10 @@ CODING = ProjectSpec(
             share=0.09,
             prev_rates=(0.66, 0.13, 0.07, 0.14),
             floor=140,
+            # Enough runs on each release, every day, for the explainer to
+            # tell Agent 1.9 from 1.8 at the QA org's scale, and to read the
+            # runs left on 1.8 falling by more than their own range.
+            room=600,
         ),
         _t(
             "unit-tests",
@@ -1000,6 +1180,8 @@ CODING = ProjectSpec(
                 "Cover the edge cases in parseDate.",
             ),
             share=0.10,
+            # Better than last week, so Biggest movers always has a rise.
+            prev_rates=(0.69, 0.13, 0.05, 0.13),
         ),
         _t(
             "other",
@@ -1077,6 +1259,10 @@ CODING = ProjectSpec(
         short_boost=3.0,
         broke="Upgraded. I also switched to client.Pipeline().ExecAll(), the new API.",
         failure="Called an API the library does not have",
+        # Of the 26-point drop, 8 is on 1.8 too: 1.9 holds about two thirds.
+        drift=0.08,
+        tools_added="code_search",
+        tools_removed="docs_lookup",
     ),
 )
 
@@ -1121,6 +1307,9 @@ VOICE = ProjectSpec(
                 "Can I see a nurse this afternoon?",
             ),
             share=0.31,
+            # Enough calls a day on both sides of the cache release for the
+            # explainer to compare them at the QA org's scale.
+            room=420,
         ),
         _t(
             "reschedule",
@@ -1184,6 +1373,9 @@ VOICE = ProjectSpec(
             ),
             share=0.08,
             handoff=True,
+            # More calls handed over than last week: a hand-off moved, which
+            # Biggest movers leaves out.
+            prev_rates=(0.32, 0.06, 0.58, 0.04),
         ),
         _t(
             "cancel",
@@ -1276,14 +1468,879 @@ VOICE = ProjectSpec(
 PROJECTS = (SUPPORT, CODING, VOICE)
 
 
+# ── What the AI did ─────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class DidSpec:
+    """A project's "What the AI did" groups and the rule that picks one for
+    a unit: from what fell short, then a hand-over, then what was asked.
+
+    ``behaviours`` holds ``(key, name, description, said)``, where ``said``
+    is what a reading says when the unit worked, partly worked or failed.
+    A unit whose falls-short topic maps to no group stays in Other."""
+
+    behaviours: tuple[tuple[str, str, str, tuple[str, str, str]], ...]
+    from_short: tuple[tuple[str, str], ...]  # (falls-short key, group key)
+    escalated: str
+    tool_wants: tuple[str, ...]
+    tool: str
+    fallback: str
+    other_said: tuple[str, str, str]
+    # Falls-short keys whose group comes before the want rules below.
+    first: tuple[str, ...] = ()
+    # (want key, group): the want's units that were not resolved.
+    unresolved_want: tuple[tuple[str, str], ...] = ()
+
+    def said(self, key: str, b: int) -> str:
+        """What one unit's reading says, by outcome bucket index."""
+        phrases = self.other_said
+        for behaviour_key, _, _, behaviour_said in self.behaviours:
+            if behaviour_key == key:
+                phrases = behaviour_said
+                break
+        return phrases[min(b, 2)]
+
+    def name(self, key: str) -> str:
+        for behaviour_key, name, _, _ in self.behaviours:
+            if behaviour_key == key:
+                return name
+        return "Other"
+
+    def pick(self, want: str, short: str, bucket: str) -> str:
+        """The group of one unit, first rule wins; "" is Other."""
+        table = dict(self.from_short)
+        if short in self.first:
+            return table[short]
+        for key, group in self.unresolved_want:
+            if want == key and bucket != "resolved":
+                return group
+        if short:
+            return table.get(short, "")
+        if bucket == "escalated":
+            return self.escalated
+        if want in self.tool_wants:
+            return self.tool
+        return self.fallback
+
+
+def _did(
+    key: str, name: str, description: str, worked: str, partly: str, failed: str
+) -> tuple[str, str, str, tuple[str, str, str]]:
+    return (key, name, description, (worked, partly, failed))
+
+
+DID_SPECS = {
+    "support": DidSpec(
+        behaviours=(
+            _did(
+                "said-done-pending",
+                "Called refund tool → said done while it said pending",
+                "Confirmed an action the tool had not finished.",
+                "it said the refund was done before the tool confirmed",
+                "it said done, then the tool showed pending",
+                "it said it was refunded but the tool said pending",
+            ),
+            _did(
+                "retry-done",
+                "Called the same tool 3+ times → said done",
+                "A tool kept timing out; it said done anyway.",
+                "it retried a slow tool 3 times, then answered",
+                "the tool timed out twice and the answer came late",
+                "the tool timed out 3 times and it still said done",
+            ),
+            _did(
+                "discount-loop",
+                "Offered a discount → repeated it after “no”",
+                "No cancel tool, so it kept offering a discount.",
+                "it offered a discount and the user kept the plan",
+                "it offered a discount twice before cancelling",
+                "it offered the discount again after no thanks",
+            ),
+            _did(
+                "cant-no-next",
+                "Said it can't → gave no next step",
+                "Said it could not help and offered nothing else.",
+                "it said it can't and linked a form",
+                "it said it can't and gave a vague tip",
+                "it said it can't do that and gave no next step",
+            ),
+            _did(
+                "repeat-reply",
+                "Sent the same reply again",
+                "Repeated a reply the user said did not help.",
+                "it repeated itself once, then answered",
+                "it sent the same reply twice",
+                "it sent the same reply again",
+            ),
+            _did(
+                "kept-answering",
+                "Kept answering after “human please”",
+                "Kept going after the user asked for a person.",
+                "it kept answering, and that happened to help",
+                "it kept answering before handing over",
+                "it kept answering after human please",
+            ),
+            _did(
+                "asked-again",
+                "Asked for details it already had",
+                "Asked for an order number or email it already had.",
+                "it asked for the order number again, then answered",
+                "it looked up the wrong order first",
+                "it asked again for details it already had",
+            ),
+            _did(
+                "old-policy",
+                "Quoted an out-of-date policy",
+                "Quoted a policy that is out of date.",
+                "it quoted an old policy, then corrected it",
+                "it quoted an out-of-date policy",
+                "it quoted last year's return policy",
+            ),
+            _did(
+                "handoff-1",
+                "Handed to a human after 1 turn",
+                "Passed the user to a person almost at once.",
+                "it handed over to a person after one turn",
+                "it handed over to a person after one turn",
+                "it handed over to a person after one turn",
+            ),
+            _did(
+                "lookup-answer",
+                "Looked up the order → answered",
+                "Checked the order or account with a tool, then answered.",
+                "it looked up the order and answered",
+                "it looked up the order; part needs a teammate",
+                "it looked up the order but could not finish",
+            ),
+            _did(
+                "kb-answer",
+                "Answered from help articles, no tool",
+                "Answered from help articles without a tool.",
+                "it answered from a help article",
+                "it shared a help article that only partly fit",
+                "it answered from an article that did not fit",
+            ),
+        ),
+        from_short=(
+            ("tool-failed", "said-done-pending"),
+            ("timeout", "retry-done"),
+            ("no-tool", "cant-no-next"),
+            ("repeated", "repeat-reply"),
+            ("ignored-human", "kept-answering"),
+            ("asked-again", "asked-again"),
+            ("wrong-order", "asked-again"),
+            ("wrong-policy", "old-policy"),
+        ),
+        first=("tool-failed", "timeout"),
+        unresolved_want=(("cancel-sub", "discount-loop"),),
+        escalated="handoff-1",
+        tool_wants=(
+            "track-order",
+            "return-item",
+            "refund-status",
+            "update-payment",
+            "login",
+        ),
+        tool="lookup-answer",
+        fallback="kb-answer",
+        other_said=(
+            "the chat drifted, then ended fine",
+            "the chat drifted and ended unclear",
+            "the chat drifted and ended unclear",
+        ),
+    ),
+    "coding": DidSpec(
+        behaviours=(
+            _did(
+                "made-up-api",
+                "Called a library function that doesn't exist → build failed",
+                "Wrote calls the installed library does not have.",
+                "it used a missing method, then fixed it after the build",
+                "it used a method from an older version; one call still fails",
+                "it called a function that does not exist; the build failed",
+            ),
+            _did(
+                "tests-unrun",
+                "Edited → said tests pass without running them",
+                "Reported passing tests it never ran.",
+                "it said tests pass; they happened to pass",
+                "it said tests pass without running them",
+                "it reported green tests it never ran",
+            ),
+            _did(
+                "lint-loop",
+                "Ran lint fixes 5+ times, undoing itself",
+                "Lint fixes and the formatter undid each other.",
+                "it ran lint fixes 5 times, then settled",
+                "it looped on lint errors, undoing itself",
+                "it ran lint fixes 5+ times, undoing itself",
+            ),
+            _did(
+                "wrong-file",
+                "Edited a file the task didn't need",
+                "Changed a file outside the task.",
+                "it touched an extra file, then reverted it",
+                "it edited a file the task did not need",
+                "it edited the wrong file and broke an import",
+            ),
+            _did(
+                "context-full",
+                "Opened too many files → stopped at the context limit",
+                "Read more files than fit, then stopped.",
+                "it read many files, then finished",
+                "it opened too many files and stopped early",
+                "it hit the context limit after opening too many files",
+            ),
+            _did(
+                "stopped",
+                "Stopped halfway with no note",
+                "Ended partway with no note why.",
+                "it paused partway, then finished",
+                "it stopped halfway with no note",
+                "it quit after editing two files, no summary",
+            ),
+            _did(
+                "handed-back",
+                "Asked the developer to take over after 1 step",
+                "Gave the task back to the developer early.",
+                "it asked the developer to take over after one step",
+                "it asked the developer to take over after one step",
+                "it asked the developer to take over after one step",
+            ),
+            _did(
+                "explain-only",
+                "Read the code → explained, no edits",
+                "Read the code and explained it, no edits.",
+                "it read the code and explained it",
+                "it explained part of it",
+                "it explained the wrong function",
+            ),
+            _did(
+                "read-edit-test",
+                "Read files → edited → ran tests → done",
+                "Read, edited, ran the tests and finished.",
+                "it edited the code and the tests passed",
+                "it made the change; some tests still fail",
+                "it edited the code but the tests failed",
+            ),
+        ),
+        from_short=(
+            ("fake-api", "made-up-api"),
+            ("tests-unverified", "tests-unrun"),
+            ("lint-loop", "lint-loop"),
+            ("wrong-file", "wrong-file"),
+            ("context", "context-full"),
+            ("stopped", "stopped"),
+        ),
+        escalated="handed-back",
+        tool_wants=("explain",),
+        tool="explain-only",
+        fallback="read-edit-test",
+        other_said=(
+            "the run ended fine",
+            "the run ended without a clear result",
+            "the run ended without a clear result",
+        ),
+    ),
+    "voice": DidSpec(
+        behaviours=(
+            _did(
+                "readback-no",
+                "Read the date back → caller said no → tried again",
+                "Read a date or name back wrong; the caller said no.",
+                "it read the date back wrong, then booked the right one",
+                "it read back the wrong date; the caller said no",
+                "it booked the date it misheard",
+            ),
+            _did(
+                "talked-over",
+                "Started speaking while the caller talked",
+                "Spoke while the caller was still talking.",
+                "it talked over the caller once, then recovered",
+                "it started speaking while the caller talked",
+                "it kept talking over the caller",
+            ),
+            _did(
+                "silent-wait",
+                "Went quiet 3+ seconds while a tool ran",
+                "Left the caller in silence while a tool ran.",
+                "the line went quiet during a lookup, then it answered",
+                "the line went quiet for 3+ seconds during a lookup",
+                "the line went silent during a lookup and the caller gave up",
+            ),
+            _did(
+                "asked-twice",
+                "Asked the caller the same question twice",
+                "Asked something the caller already answered.",
+                "it asked the same question twice, then booked",
+                "it asked the same question twice",
+                "it asked the caller the same question twice",
+            ),
+            _did(
+                "transfer-no-reason",
+                "Transferred without passing the reason",
+                "Sent the call to staff without the reason.",
+                "the call went to staff without the reason",
+                "the call went to staff without the reason",
+                "the call went to staff without the reason",
+            ),
+            _did(
+                "hung-up",
+                "Caller hung up during a long reply",
+                "The caller left during a long reply.",
+                "the caller hung up once it was done",
+                "the caller hung up during a long reply",
+                "the caller hung up during a long reply",
+            ),
+            _did(
+                "transfer-1",
+                "Transferred to staff after 1 turn",
+                "Sent the call to staff after one turn.",
+                "it transferred to staff after one turn",
+                "it transferred to staff after one turn",
+                "it transferred to staff after one turn",
+            ),
+            _did(
+                "calendar-booked",
+                "Checked the calendar → booked and read it back",
+                "Booked in the calendar and read it back.",
+                "it checked the calendar, booked and read it back",
+                "it booked it; the doctor still has to confirm",
+                "it could not find a free slot",
+            ),
+            _did(
+                "info-answer",
+                "Answered from clinic info",
+                "Answered from clinic hours and info.",
+                "it answered from clinic info",
+                "it gave part of the answer",
+                "it gave clinic info that did not answer it",
+            ),
+        ),
+        from_short=(
+            ("misheard", "readback-no"),
+            ("talked-over", "talked-over"),
+            ("silence", "silent-wait"),
+            ("asked-twice", "asked-twice"),
+            ("transfer-no-context", "transfer-no-reason"),
+            ("hung-up", "hung-up"),
+        ),
+        escalated="transfer-1",
+        tool_wants=("book", "reschedule", "cancel"),
+        tool="calendar-booked",
+        fallback="info-answer",
+        other_said=(
+            "the call ended fine",
+            "the call ended without a clear result",
+            "the call ended without a clear result",
+        ),
+    ),
+}
+
+# Each "What the AI did" group's region of the map and its short label, as
+# the design names them (SPEC-v9-map §4.1): kept on the group when it is
+# named (``origin_ref``), so the map lays its regions out and labels it
+# without cutting its name.
+FAILED, LOOPS, DEAD, HANDOVER, WORKED = (
+    "failed_quietly",
+    "loops",
+    "dead_ends",
+    "hand_over",
+    "worked",
+)
+DID_SHAPES = {
+    "support": {
+        "said-done-pending": (FAILED, "Said done, was pending"),
+        "retry-done": (FAILED, "Retried, said done"),
+        "discount-loop": (LOOPS, "Discount loop"),
+        "cant-no-next": (DEAD, "Can't, no next step"),
+        "repeat-reply": (LOOPS, "Same reply again"),
+        "kept-answering": (HANDOVER, "Ignored a request for a human"),
+        "asked-again": (LOOPS, "Asked again"),
+        "old-policy": (DEAD, "Old policy"),
+        "handoff-1": (HANDOVER, "Quick hand-over"),
+        "lookup-answer": (WORKED, "Looked up, answered"),
+        "kb-answer": (WORKED, "Help article answer"),
+    },
+    "coding": {
+        "made-up-api": (FAILED, "Made-up APIs"),
+        "tests-unrun": (FAILED, "Unrun tests"),
+        "lint-loop": (LOOPS, "Lint loop"),
+        "wrong-file": (DEAD, "Wrong file"),
+        "context-full": (DEAD, "Context full"),
+        "stopped": (DEAD, "Stopped halfway"),
+        "handed-back": (HANDOVER, "Passed back"),
+        "explain-only": (WORKED, "Explained only"),
+        "read-edit-test": (WORKED, "Edit, test, done"),
+    },
+    "voice": {
+        "readback-no": (LOOPS, "Wrong read-back"),
+        "talked-over": (LOOPS, "Talked over"),
+        "silent-wait": (DEAD, "Long silence"),
+        "asked-twice": (LOOPS, "Asked twice"),
+        "transfer-no-reason": (HANDOVER, "Transfer, no reason"),
+        "hung-up": (DEAD, "Hung up"),
+        "transfer-1": (HANDOVER, "Quick transfer"),
+        "calendar-booked": (WORKED, "Booked, read back"),
+        "info-answer": (WORKED, "Clinic info answer"),
+    },
+}
+
+# Each project's story part: the want topic whose units that fell short this
+# way sit pulled out of it on the map (its failing part), and the attribute
+# value those units carry (SPEC-v9-map §10: the made-up APIs are mostly Go,
+# the misheard dates are Spanish calls). ``(want, falls-short, attribute,
+# value, share)``; the support story's attribute is its release's prompt.
+STORY_PARTS = {
+    "support": ("refund-status", "tool-failed", "", "", 0.0),
+    "coding": ("upgrade-dep", "fake-api", "repo_language", "Go", 0.8),
+    "voice": ("reschedule", "misheard", "language", "Spanish", 0.95),
+}
+
+
+def did_ref(region: str, label: str) -> dict:
+    """A "What the AI did" group's ``origin_ref``: its region and short
+    label, when it has them."""
+    ref = {}
+    if region:
+        ref["region"] = region
+    if label:
+        ref["short_name"] = label
+    return ref
+
+
+def story_share(project_key: str, index: int) -> float:
+    """Where unit ``index`` falls in [0, 1) for its project's story
+    attribute: a hash, so taking it draws nothing from the seed's stream."""
+    key = f"{SEED_MARK}:{project_key}:story-attr:{index}"
+    digest = hashlib.sha256(key.encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
+
+
+def story_attrs(project_key: str, index: int, short_key: str, attrs: dict) -> dict:
+    """A unit's attributes with its project's story value on it when it fell
+    short the story's way (most such units: ``share`` of them)."""
+    _, short, key, value, share = STORY_PARTS.get(project_key, ("", "", "", "", 0))
+    if not key or short_key != short or story_share(project_key, index) >= share:
+        return attrs
+    return {**attrs, key: value}
+
+
+# The voice story's speech-to-text model (SPEC-v8-why F, Spanish vs
+# English): every English call on nova-3, and most Spanish calls moved to
+# nova-3-medical, which mishears Spanish names and dates. So nearly every
+# misheard Spanish call ran it, and Spanish calls still on nova-3 are
+# misheard about as rarely as English ones: the model's mix explains the gap
+# between the two languages. Its own attribute, not ``model``, which names
+# the LLM a cheaper route would swap. ``(project, attribute, old model, new
+# model, the falls-short it causes, share of those Spanish calls on the new
+# model, share of the other Spanish calls on it)``.
+STT_STORY = (
+    "voice",
+    "stt_model",
+    "nova-3",
+    "nova-3-medical",
+    "misheard",
+    0.97,
+    0.83,
+)
+
+
+def stt_share(project_key: str, index: int) -> float:
+    """Where unit ``index`` falls in [0, 1) for the speech-to-text story: a
+    hash of its own, so taking it draws nothing from the seed's stream and
+    moves no other story's value."""
+    key = f"{SEED_MARK}:{project_key}:stt-model:{index}"
+    digest = hashlib.sha256(key.encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
+
+
+def stt_model_attrs(project_key: str, index: int, short_key: str, attrs: dict) -> dict:
+    """A voice unit's attributes with the speech-to-text model it ran
+    (STT_STORY): nova-3 on every English call; on a Spanish call
+    nova-3-medical for most of those misheard and fewer of the rest. Any
+    other project's attributes are returned as they are. Read after
+    ``story_attrs``, which puts most misheard calls on Spanish."""
+    project, key, old, new, short, short_share, other_share = STT_STORY
+    if project_key != project:
+        return attrs
+    if attrs.get("language") != "Spanish":
+        return {**attrs, key: old}
+    share = short_share if short_key == short else other_share
+    return {**attrs, key: new if stt_share(project_key, index) < share else old}
+
+
+def story_lobe(project_key: str, want_key: str, short_key: str) -> bool:
+    """Whether a unit sits in its want topic's pulled-out failing part on the
+    map: the project's story topic, fallen short the story's way."""
+    want, short, *_ = STORY_PARTS.get(project_key, ("", "", "", "", 0))
+    return bool(want) and want_key == want and short_key == short
+
+
+# ── Suggestions and the map's arrangement ───────────────────────────────────
+@dataclass(frozen=True)
+class SuggestionSpec:
+    """A possible new topic in the Review queue: units of the catch-all topic
+    that ask for one new thing. ``daily`` is its units on each of the 14 days
+    at full size; ``merge_into`` the want topic it sits next to ("" for
+    none)."""
+
+    key: str
+    name: str
+    description: str
+    daily: tuple
+    quotes: tuple
+    merge_into: str
+
+
+def _days(*counts) -> tuple:
+    """14 daily counts: zeros, then ``counts`` up to the last day."""
+    return (0,) * (DAYS - len(counts)) + tuple(counts)
+
+
+SUGGESTIONS = {
+    "support": (
+        SuggestionSpec(
+            "price-match",
+            "Price match request",
+            "Asking to match a lower price seen elsewhere.",
+            _days(150, 200, 230, 290, 310),
+            (
+                "Target has this for $20 less, can you match it?",
+                "Do you price match Amazon?",
+            ),
+            "promo-code",
+        ),
+        SuggestionSpec(
+            "damaged-item",
+            "Order arrived damaged",
+            "Items that arrived broken or damaged.",
+            _days(90, 110, 120, 130, 140, 130, 140),
+            (
+                "The box was crushed and the lamp is broken.",
+                "My mug arrived in pieces.",
+            ),
+            "return-item",
+        ),
+        SuggestionSpec(
+            "loyalty-points",
+            "Loyalty points balance",
+            "Checking or using loyalty points.",
+            _days(90, 100, 110, 110),
+            (
+                "How many points do I have?",
+                "My points did not show up after my order.",
+            ),
+            "gift-cards",
+        ),
+    ),
+    "coding": (
+        SuggestionSpec(
+            "monorepo-setup",
+            "Set up a monorepo",
+            "Moving packages into one workspace.",
+            _days(60, 70, 80, 90, 110, 110),
+            (
+                "Move these three packages into a pnpm workspace.",
+                "Set up Turborepo for this repo.",
+            ),
+            "refactor",
+        ),
+        SuggestionSpec(
+            "perf-fix",
+            "Make this faster",
+            "Performance fixes for slow code paths.",
+            _days(60, 70, 80, 80, 90),
+            (
+                "This endpoint takes 4 seconds, speed it up.",
+                "Why is this query slow?",
+            ),
+            "explain",
+        ),
+        SuggestionSpec(
+            "i18n",
+            "Add translations",
+            "Adding or fixing translated strings.",
+            _days(40, 50, 50, 50),
+            (
+                "Add Spanish strings for the checkout page.",
+                "Extract these strings into i18n files.",
+            ),
+            "",
+        ),
+    ),
+    "voice": (
+        SuggestionSpec(
+            "flu-shot",
+            "Flu shot booking",
+            "Booking a flu shot or asking about walk-ins.",
+            _days(40, 50, 50, 50, 60, 60),
+            (
+                "Can I get a flu shot without an appointment?",
+                "Do you have flu shots this week?",
+            ),
+            "book",
+        ),
+        SuggestionSpec(
+            "records",
+            "Medical records request",
+            "Asking for copies of records.",
+            _days(20, 30, 30, 30, 30),
+            (
+                "I need my records sent to a new doctor.",
+                "How do I get my lab results on paper?",
+            ),
+            "",
+        ),
+        SuggestionSpec(
+            "directions",
+            "Directions from transit",
+            "How to get to a clinic by bus or train.",
+            _days(30, 30, 30),
+            (
+                "Which bus stops near Lakeview?",
+                "Is there parking or should I take the train?",
+            ),
+            "hours",
+        ),
+    ),
+}
+
+# The design's arrangement of each grouping's groups (x, y, z), by group key:
+# a want topic ("sug:<key>" for a suggestion), a falls-short topic, a feeling
+# or a "What the AI did" group; "other" is Other. In "What the AI did" what
+# worked sits left, what failed quietly right, loops top, dead ends
+# bottom-right and hand-overs bottom-left.
+_FEEL_PLACES: dict[str, tuple[float, float, float]] = {
+    "satisfied": (-6, 0, 0),
+    "neutral": (-1, 4, 0),
+    "confused": (3, -3, 0.5),
+    "frustrated": (7, 2, 0),
+}
+MAP_PLACES: dict[str, dict[str, dict[str, tuple[float, float, float]]]] = {
+    "support": {
+        "want": {
+            "track-order": (-6, 3, 0),
+            "return-item": (-3, 6.5, -1),
+            "change-address": (-9.5, 7.5, 1),
+            "shipping-costs": (-4, -0.5, 1),
+            "product-questions": (-7.5, -3.5, 0),
+            "warranty": (-4, -6, -1),
+            "refund-status": (4, 3, 0.5),
+            "update-payment": (7, -1, -1),
+            "promo-code": (8, 5, 1),
+            "gift-cards": (9.5, 1.5, 0),
+            "login": (2, -6, 0),
+            "cancel-sub": (5.5, -5.5, 1.5),
+            "talk-human": (-1, -9, -1),
+            "other": (0.5, 0.5, -2),
+            "sug:price-match": (10, 8, 0),
+            "sug:damaged-item": (-5.5, 9, 0.5),
+            "sug:loyalty-points": (10.5, -2, 1),
+        },
+        "short": {
+            "tool-failed": (6.5, 1.5, 0.5),
+            "timeout": (7.5, -3.5, -0.5),
+            "wrong-order": (3.5, -2, 1),
+            "repeated": (-5, 6, 0),
+            "asked-again": (-1.5, 7.5, 0.5),
+            "ignored-human": (-8, 2.5, -0.5),
+            "wrong-policy": (-3.5, -7, 0.5),
+            "no-tool": (-7.5, -4, 0),
+            "other": (0, 0, -2),
+        },
+        "feel": _FEEL_PLACES,
+        "did": {
+            "lookup-answer": (-7, 2.5, 0),
+            "kb-answer": (-5.5, -2.5, 0.5),
+            "said-done-pending": (7.5, 2.5, 0.5),
+            "retry-done": (7, -1.5, -0.5),
+            "discount-loop": (3, 7.5, 0.5),
+            "repeat-reply": (-0.5, 8, 0),
+            "asked-again": (1, 5, -0.5),
+            "cant-no-next": (6, -6.5, 0),
+            "old-policy": (2.5, -7.5, 0.5),
+            "kept-answering": (-2, -8, 0),
+            "handoff-1": (-5, -6.5, 0.5),
+            "other": (0, 0, -2),
+        },
+    },
+    "coding": {
+        "want": {
+            "fix-test": (-5, 2, 0),
+            "unit-tests": (-7.5, -1.5, 0.5),
+            "fix-ci": (-3, 6.5, 1),
+            "add-endpoint": (4, 3, 0),
+            "db-migration": (7.5, 6, -1),
+            "upgrade-dep": (6, -3, 0.5),
+            "refactor": (1, -5.5, -0.5),
+            "explain": (-3, -7, 0),
+            "other": (0, 0.5, -2),
+            "sug:monorepo-setup": (3.5, -8.5, 1),
+            "sug:perf-fix": (-6, -9, 0),
+            "sug:i18n": (-0.5, 3.5, 2.5),
+        },
+        "short": {
+            "fake-api": (6.5, 2, 0.5),
+            "tests-unverified": (6, -3, -0.5),
+            "lint-loop": (-4, 6.5, 0),
+            "stopped": (-7.5, 3, 0.5),
+            "wrong-file": (-4.5, -6, 0),
+            "context": (-8, -3, -0.5),
+            "other": (0.5, 0, -2),
+        },
+        "feel": _FEEL_PLACES,
+        "did": {
+            "read-edit-test": (-6.5, 2, 0),
+            "explain-only": (-5.5, -3, 0.5),
+            "made-up-api": (7.5, 2.5, 0.5),
+            "tests-unrun": (7, -1.5, -0.5),
+            "lint-loop": (1, 7.5, 0),
+            "wrong-file": (2.5, -6, 0),
+            "context-full": (5.5, -5, 0.5),
+            "stopped": (4.5, -8.5, -0.5),
+            "handed-back": (-3, -7.5, 0),
+            "other": (0, 0, -2),
+        },
+    },
+    "voice": {
+        "want": {
+            "book": (-4, 2, 0),
+            "reschedule": (-1, 5.5, 0.5),
+            "cancel": (2.5, 7, -0.5),
+            "hours": (-7, -3, 0),
+            "refill": (6, -2, 1),
+            "nurse": (4.5, -6.5, 0),
+            "billing": (7.5, 5.5, -1),
+            "insurance": (9.5, 2, 0.5),
+            "other": (0, -1, -2),
+            "sug:flu-shot": (-6.5, 5.5, 1),
+            "sug:records": (2, -9, 0),
+            "sug:directions": (-9.5, -6.5, 0.5),
+        },
+        "short": {
+            "misheard": (-5, 4, 0.5),
+            "talked-over": (-1.5, 7.5, 0),
+            "asked-twice": (-7.5, 0, -0.5),
+            "silence": (6.5, 3, 0),
+            "hung-up": (7, -2.5, 0.5),
+            "transfer-no-context": (-0.5, -7.5, 0),
+            "other": (0.5, 0, -2),
+        },
+        "feel": _FEEL_PLACES,
+        "did": {
+            "calendar-booked": (-7, 1.5, 0),
+            "info-answer": (-5, -3.5, 0.5),
+            "readback-no": (0, 7.5, 0.5),
+            "talked-over": (3.5, 5.5, 0),
+            "asked-twice": (-3, 6, -0.5),
+            "silent-wait": (5, -5, 0),
+            "hung-up": (7.5, -7, 0.5),
+            "transfer-no-reason": (-2, -7.5, 0),
+            "transfer-1": (-5.5, -7.5, -0.5),
+            "other": (0, 0, -2),
+        },
+    },
+}
+
+
+def map_place(project_key: str, lens: str, group: str) -> tuple[float, float, float]:
+    """Where ``group`` of ``lens`` sits in the design, in map units.
+    ``MAP_PLACES`` are the design's (mapdata.js), whose camera draws a
+    larger y higher up; the app's map draws a stored y downwards
+    (conversationLayout.makeProjection), so y is stored negated and every
+    grouping reads as the design does: loops at the top of "What the AI
+    did", Change delivery address top left of "What users want"."""
+    table = MAP_PLACES.get(project_key, {}).get(lens, {})
+    place = table.get(group) or table.get("other") or (0.0, 0.0, 0.0)
+    return (
+        place[0] * MAP_SCALE[0],
+        -place[1] * MAP_SCALE[1],
+        place[2] * MAP_SCALE[2],
+    )
+
+
+def map_spread(size: int, largest: int) -> float:
+    """How far a group of ``size`` units sits around its place, against
+    the grouping's largest group: bigger groups take more room."""
+    least, extra = MAP_SPREAD
+    return least + extra * math.sqrt(size / max(1, largest))
+
+
+def map_point(project_key: str, lens: str, row: dict, spread: float, lobe=False):
+    """Where one unit (a ``map_rows`` entry) sits on the map of ``lens``:
+    around its group's place, ``spread`` away on average. Other is a loose
+    cloud; a subtopic gathers on its own side of its topic; the release's
+    part sits tight at its group's right; a feeling leans towards what its
+    unit asked for, and with ``lobe`` (one of the feeling's biggest
+    requests) gathers in that request's lobe. From the unit's own stream,
+    so it draws nothing from the seed's."""
+    group = row["groups"][lens]
+    x, y, z = map_place(project_key, lens, group)
+    home_x, home_y = x, y
+    stream = random.Random(f"{SEED_MARK}:{project_key}:place:{lens}:{row['index']}")
+    if group == "other":
+        spread = MAP_OTHER_SPREAD
+    elif lens in row["lobes"]:
+        x += MAP_LOBE_OFFSET * spread
+        spread *= MAP_LOBE_SPREAD
+    elif lens == "want" and row["sub"] is not None and row["subs"] > 1:
+        turn = 2 * math.pi * row["sub"] / row["subs"] + len(group)
+        x += MAP_SUB_OFFSET * spread * math.cos(turn)
+        y += MAP_SUB_OFFSET * spread * math.sin(turn)
+        spread *= MAP_SUB_SPREAD
+    if lens == "feel":
+        want_x, want_y, _ = map_place(project_key, "want", row["groups"]["want"])
+        x += MAP_FEEL_PULL * want_x
+        y += MAP_FEEL_PULL * want_y
+        if lobe:
+            away_x, away_y = want_x - home_x, want_y - home_y
+            norm = math.hypot(away_x, away_y) or 1.0
+            x += MAP_FEEL_LOBE_OFFSET * spread * away_x / norm
+            y += MAP_FEEL_LOBE_OFFSET * spread * away_y / norm
+            spread *= MAP_FEEL_LOBE_SPREAD
+    box_x, box_y, box_z = MAP_BOX
+    return (
+        round(max(-box_x, min(box_x, x + stream.gauss(0.0, spread))), 4),
+        round(max(-box_y, min(box_y, y + stream.gauss(0.0, spread))), 4),
+        round(max(-box_z, min(box_z, z + stream.gauss(0.0, spread / 2))), 4),
+    )
+
+
 # ── Ids and small helpers ───────────────────────────────────────────────────
 def seed_id(*parts) -> uuid.UUID:
     """A fixed id for one seeded row, from the parts that name it."""
     return uuid.uuid5(SEED_NAMESPACE, ":".join(str(part) for part in parts))
 
 
-def project_id(organization_id, workspace_id, key: str) -> uuid.UUID:
-    return seed_id(organization_id, workspace_id, "project", key)
+def map_position(project_key: str, index: int) -> float:
+    """Where unit ``index`` of a project falls in [0, 1). Units below the
+    project's map share get vectors. A hash, so the choice draws nothing from
+    the seed's own random stream and every other row stays as it was."""
+    key = f"{SEED_MARK}:{project_key}:map:{index}"
+    digest = hashlib.sha256(key.encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
+
+
+def map_vector(rng: random.Random, parts, spread: float) -> list[float]:
+    """A unit-length vector: the weighted sum of ``(weight, direction)``
+    parts plus Gaussian noise of about ``spread`` in length."""
+    vector = [0.0] * EMBED_DIMS
+    for weight, direction in parts:
+        for d, value in enumerate(direction):
+            vector[d] += weight * value
+    step = spread / math.sqrt(EMBED_DIMS)
+    vector = [value + rng.gauss(0.0, step) for value in vector]
+    norm = math.sqrt(sum(value * value for value in vector)) or 1.0
+    return [round(value / norm, 4) for value in vector]
+
+
+def project_id(
+    organization_id, workspace_id, key: str, generation: int = 0
+) -> uuid.UUID:
+    """A seeded project's fixed id: the first copy's, or that of the
+    ``generation``-th copy a reset made (``replace_project``)."""
+    parts = (organization_id, workspace_id, "project", key)
+    return seed_id(*parts, generation) if generation else seed_id(*parts)
 
 
 def marker_id(project_pk, name: str) -> uuid.UUID:
@@ -1292,6 +2349,10 @@ def marker_id(project_pk, name: str) -> uuid.UUID:
 
 def explanation_id(project_pk) -> uuid.UUID:
     return seed_id(project_pk, "explanation", "release-topic")
+
+
+def steady_explanation_id(project_pk) -> uuid.UUID:
+    return seed_id(project_pk, "explanation", "steady-topic")
 
 
 def report_config_id(project_pk) -> uuid.UUID:
@@ -1353,6 +2414,33 @@ def _pct(value) -> str:
     return f"{round(value * 100)}%"
 
 
+# Rows stamped in one statement (``stamp_rows``).
+STAMP_BATCH = 2000
+
+
+def stamp_rows(model, stamps: dict) -> int:
+    """Sets ``created_at`` and ``updated_at`` of ``model`` rows by id
+    (``{pk: datetime}``) in bulk: one UPDATE ... FROM (VALUES ...) for each
+    ``STAMP_BATCH`` rows, as each row's own time (a save stamps now). The
+    table and key come from the model. Returns the rows stamped."""
+    items = list(stamps.items())
+    table = connection.ops.quote_name(model._meta.db_table)
+    key = connection.ops.quote_name(model._meta.pk.column)
+    done = 0
+    with connection.cursor() as cursor:
+        for start in range(0, len(items), STAMP_BATCH):
+            chunk = items[start : start + STAMP_BATCH]
+            values = ", ".join(["(%s::uuid, %s::timestamptz)"] * len(chunk))
+            params = [value for pk, at in chunk for value in (str(pk), at)]
+            cursor.execute(
+                f"UPDATE {table} AS t SET created_at = v.at, updated_at = v.at "
+                f"FROM (VALUES {values}) AS v(id, at) WHERE t.{key} = v.id",
+                params,
+            )
+            done += cursor.rowcount
+    return done
+
+
 class Timeline:
     """The 14 UTC days that end at ``end``: day 13 is ``end``'s date and day 7
     starts this week.
@@ -1374,9 +2462,20 @@ class Timeline:
         return self.today - timedelta(days=DAYS - 1 - k)
 
     def span(self, k: int) -> timedelta:
-        if k in (WEEK - 1, DAYS - 1):
+        if k == DAYS - 1:
             return self.elapsed
+        if k == WEEK - 1:
+            # The week before ends at the whole hour before ``end``'s time
+            # of day, so the hour a view of the last seven days starts in
+            # holds none of it: a count read from hourly rollups (Ask's and
+            # Observe's traces) then holds this week's units alone.
+            whole = timedelta(hours=self.elapsed // timedelta(hours=1))
+            return whole or self.elapsed
         return timedelta(days=1)
+
+    def week_before_ends(self) -> datetime:
+        """When the week before's last unit has ended (``span``)."""
+        return self.day_start(WEEK - 1) + self.span(WEEK - 1)
 
     def at(self, k: int, fraction: float) -> datetime:
         """A time on day ``k``; ``fraction`` from 0 (inclusive) to 1."""
@@ -1413,12 +2512,22 @@ def daily_volumes(spec: ProjectSpec, scale: float) -> dict[str, list[int]]:
             continue
         days = _topic_days(topic, spec.total, factor, weights)
         volumes[topic.key] = days
-        used += sum(days[WEEK:])
+        # Units a story's room added come on top: Other keeps its share.
+        used += sum(days[WEEK:]) - _room_added(topic, spec.total, factor)
     for topic, weights in absorbing:
         this = max(0, week_total - used)
         before = allocate(round(this / topic.growth), weights[:WEEK])
         volumes[topic.key] = before + allocate(this, weights[WEEK:])
     return {topic.key: volumes[topic.key] for topic in spec.want}
+
+
+def _room_added(topic: TopicSpec, total: int, factor: float) -> int:
+    """The units this week a topic's ``room`` adds beyond its own volume
+    (and its floor): none for a topic with fixed daily volumes."""
+    if topic.daily is not None or not topic.room:
+        return 0
+    base = topic.count if topic.count is not None else topic.share * total
+    return max(0, topic.room - max(round(base * factor), topic.floor))
 
 
 def _topic_days(topic: TopicSpec, total: int, factor: float, weights) -> list[int]:
@@ -1431,7 +2540,7 @@ def _topic_days(topic: TopicSpec, total: int, factor: float, weights) -> list[in
                 days[k] = max(days[k], least)
         return days
     base = topic.count if topic.count is not None else topic.share * total
-    this = max(round(base * factor), topic.floor)
+    this = max(round(base * factor), topic.floor, topic.room)
     prev = 0
     if topic.new_since is None:
         prev = max(round(this / topic.growth), topic.floor)
@@ -1468,6 +2577,8 @@ class ProjectSeed:
         self.assignments: list = []
         self.topic_ids: dict[tuple[str, str], uuid.UUID] = {}
         self.sub_ids: dict[str, list[uuid.UUID]] = {}
+        # The sub-topics of a falls-short topic, by its key.
+        self.short_sub_ids: dict[str, list[uuid.UUID]] = {}
         self.attr_table = [
             (key, values, tuple(accumulate(weights)))
             for key, values, weights in spec.attrs
@@ -1489,11 +2600,31 @@ class ProjectSeed:
         # Keeps the units that get spans (``_insights_demo_spans.Picker``);
         # None writes no spans. Its offers draw nothing from ``rng``.
         self.picker: UnitPicker | None = None
+        # How many units get map vectors (0 writes none); set before run().
+        self.map_units = 0
+        self.map_share = 0.0
+        self.directions: dict[tuple, list[float]] = {}
+        self.did = DID_SPECS[spec.key]
+        # The suggestions the catch-all topic's units hold: each one's units
+        # a day at this size, how many each day has so far, and the first
+        # unit this week that said each of its quotes.
+        factor = spec.fraction * scale
+        self.suggestions = SUGGESTIONS.get(spec.key, ())
+        self.suggestion_days = {
+            s.key: [round(n * factor) for n in s.daily] for s in self.suggestions
+        }
+        self.suggestion_taken: Counter = Counter()
+        self.suggestion_quotes: dict[tuple[str, int], str] = {}
+        # Each unit with map vectors, for the map's layout (``_map_row``).
+        self.map_rows: list[dict] = []
         # What the explanation of the release reads: per day, the release
         # topic's units and resolved units, on and off the release; per
         # channel, the units and values before and after it.
         self.story_days: list[Counter[str]] = [Counter() for _ in range(DAYS)]
         self.story_channels: dict[str, list[float]] = {}
+        # Every topic's units and resolved units per day, for the explanation
+        # of a topic whose rate held.
+        self.topic_days: dict[str, list[list[int]]] = {}
         # This week's units the report reads.
         self.sample: list[dict] = []
         self.sample_every = max(1, self.week_total // REPORT_SAMPLE)
@@ -1520,6 +2651,9 @@ class ProjectSeed:
             enabled_at=enabled_at,
             last_swept_at=self.timeline.end,
             last_refit_at=refit,
+            # The model the map vectors and the suggestions' centres name,
+            # so the map carves each suggestion's island out of Other.
+            embed_model=EMBED_MODEL if self.map_units else "",
         )
         TopicTaxonomyVersion.no_workspace_objects.bulk_create(
             [
@@ -1553,6 +2687,17 @@ class ProjectSeed:
             row = self._topic_row("short", short.key, short.name, short.description)
             row.first_seen_at = enabled_at
             tops.append(row)
+        for key, name, description in FEEL_TOPICS:
+            row = self._topic_row("feel", key, name, description)
+            row.first_seen_at = enabled_at
+            tops.append(row)
+        shapes = DID_SHAPES.get(self.spec.key, {})
+        for key, name, description, _ in self.did.behaviours:
+            row = self._topic_row(DID, key, name, description)
+            row.first_seen_at = enabled_at
+            region, label = shapes.get(key, ("", ""))
+            row.origin_ref = did_ref(region, label)
+            tops.append(row)
         Topic.no_workspace_objects.bulk_create(tops)
         by_key = {(row.lens, row.id): row for row in tops}
         subs = []
@@ -1575,10 +2720,38 @@ class ProjectSeed:
                 subs.append(row)
                 ids.append(row.id)
             self.sub_ids[topic.key] = ids
+        # A falls-short topic split by what was left undone
+        # (``scenarios.SHORT_SUBTOPICS``).
+        for short in self.spec.short:
+            names = scenarios.short_subtopics(self.spec.key, short.key)
+            if not names:
+                continue
+            parent = by_key[("short", self.topic_ids[("short", short.key)])]
+            ids = []
+            for j, name in enumerate(names):
+                row = Topic(
+                    id=seed_id(self.project.id, "subtopic", "short", short.key, j),
+                    project=self.project,
+                    lens="short",
+                    parent=parent,
+                    name=name,
+                    status="active",
+                    origin="discovered",
+                    created_version=TAXONOMY_VERSION,
+                    first_seen_at=parent.first_seen_at,
+                    named_by="model",
+                )
+                subs.append(row)
+                ids.append(row.id)
+            self.short_sub_ids[short.key] = ids
         Topic.no_workspace_objects.bulk_create(subs)
         self.counts["want_topics"] = len(self.spec.want)
         self.counts["short_topics"] = len(self.spec.short)
-        self.counts["subtopics"] = len(subs)
+        self.counts["feel_topics"] = len(FEEL_TOPICS)
+        self.counts["did_topics"] = len(self.did.behaviours)
+        short_subs = sum(len(ids) for ids in self.short_sub_ids.values())
+        self.counts["subtopics"] = len(subs) - short_subs
+        self.counts["short_subtopics"] = short_subs
 
     def _topic_row(self, lens, key, name, description) -> Topic:
         pk = seed_id(self.project.id, "topic", lens, key)
@@ -1606,7 +2779,9 @@ class ProjectSeed:
         days = range(0, WEEK) if week == 0 else range(WEEK, DAYS)
         counts = [self.volumes[topic.key][k] for k in days]
         after = release is not None and week == 1
-        news = [round(n * release.share) if after else 0 for n in counts]
+        # The release reaches the traffic over the week's first days, and
+        # its share of the week is still ``release.share``.
+        news = scenarios.ramp_news(counts, release.share) if after else [0] * WEEK
         total = sum(counts)
         rates = topic.rates
         if week == 0 and topic.prev_rates is not None:
@@ -1614,7 +2789,8 @@ class ProjectSeed:
         if after and topic.key == release.topic:
             old_n = total - sum(news)
             whole = allocate(total, topic.rates)
-            old = allocate(old_n, topic.prev_rates or topic.rates)
+            before = topic.prev_rates or topic.rates
+            old = allocate(old_n, scenarios.drifted(before, release.drift))
             new = _settle([w - o for w, o in zip(whole, old, strict=True)])
             old_items = self._items(old, False)
             new_items = self._items(new, True)
@@ -1643,6 +2819,96 @@ class ProjectSeed:
         self.rng.shuffle(items)
         return items
 
+    # ── Map vectors ──
+    def _route_cost(self, topic, attrs) -> float:
+        """The cheaper route the design's plan offers on a well-served,
+        high-volume request (topic.js:469-487, overview.js:660-671): on the
+        support agent's Track an order, the smaller model already serves
+        part of the traffic as well as the rest at under a third of the cost,
+        so its topic page offers Cheaper model, Spend tags it Could run
+        cheaper and the change cards name it. Draws nothing from the
+        stream; 1.0 on every other unit."""
+        route = ROUTE_SEEDS.get(self.spec.key)
+        if route is None or topic.key != route[0]:
+            return 1.0
+        return route[2] if attrs.get("model") == route[1] else 1.0
+
+    def _direction(self, *key) -> list[float]:
+        """A fixed unit-length direction for one group, subtopic or the
+        release's failures, from its own seeded stream."""
+        found = self.directions.get(key)
+        if found is None:
+            name = ":".join((SEED_MARK, self.spec.key, "direction", *map(str, key)))
+            stream = random.Random(name)
+            raw = [stream.gauss(0.0, 1.0) for _ in range(EMBED_DIMS)]
+            norm = math.sqrt(sum(value * value for value in raw)) or 1.0
+            found = [value / norm for value in raw]
+            self.directions[key] = found
+        return found
+
+    def _suggestion_centre(self, suggestion: SuggestionSpec) -> list[float]:
+        """The unit-length direction a suggestion's units sit near: its own,
+        pulled a little towards the topic it sits next to."""
+        centre = list(self._direction("suggestion", suggestion.key))
+        if suggestion.merge_into:
+            target = self._direction("want", suggestion.merge_into)
+            centre = [
+                a + SUGGESTION_PULL * b for a, b in zip(centre, target, strict=True)
+            ]
+        norm = math.sqrt(sum(value * value for value in centre)) or 1.0
+        return [round(value / norm, 4) for value in centre]
+
+    def _embeddings(
+        self, i, topic, sub, short, feeling, did, release_failure, suggestion=None
+    ):
+        """``{lens: vector}`` for one unit, in every grouping it is read in.
+        Each sits near its group's direction, with a little of its want topic
+        in the paired groupings. The release's failures sit close together
+        near their own direction, so they show as one tight part: in its
+        topic, and in the falls-short and what-the-AI-did groups of the
+        failure it brought. The catch-all topic's units are spread out, as
+        Other is, except a suggestion's, which sit near its centre."""
+        stream = random.Random(f"{SEED_MARK}:{self.spec.key}:vector:{i}")
+        release = self.spec.release
+        its_failure = bool(
+            release_failure
+            and short is not None
+            and release is not None
+            and short.key == release.short_topic
+        )
+        want = self._direction("want", topic.key)
+
+        def vector(lens, parts, tight):
+            if tight:
+                parts.append((RELEASE_WEIGHT, self._direction("release", lens)))
+            return map_vector(stream, parts, TIGHT_SPREAD if tight else SPREAD)
+
+        if suggestion is not None:
+            parts = [(1.0, self._direction("suggestion", suggestion.key))]
+            if suggestion.merge_into:
+                pull = self._direction("want", suggestion.merge_into)
+                parts.append((SUGGESTION_PULL, pull))
+            vectors = {"want": map_vector(stream, parts, SPREAD)}
+        elif topic.absorb:
+            vectors = {"want": map_vector(stream, [(OTHER_WEIGHT, want)], OTHER_SPREAD)}
+        else:
+            parts = [(1.0, want)]
+            if sub is not None:
+                parts.append((SUB_WEIGHT, self._direction("sub", topic.key, sub)))
+            vectors = {"want": vector("want", parts, release_failure)}
+        if short is not None:
+            parts = [(1.0, self._direction("short", short.key)), (PAIR_WEIGHT, want)]
+            vectors["short"] = vector("short", parts, its_failure)
+        feel = [(1.0, self._direction("feel", feeling))]
+        vectors["feel"] = vector("feel", feel, False)
+        if did:
+            parts = [(1.0, self._direction(DID, did)), (PAIR_WEIGHT, want)]
+            vectors[DID] = vector(DID, parts, its_failure)
+        else:
+            parts = [(OTHER_WEIGHT, self._direction(DID, "other"))]
+            vectors[DID] = map_vector(stream, parts, OTHER_SPREAD)
+        return vectors
+
     # ── One unit ──
     def _short_for(self, topic: TopicSpec, b: int, release_failure: bool):
         key = (topic.key, b, release_failure)
@@ -1660,6 +2926,92 @@ class ProjectSeed:
             self.short_cache[key] = table
         return self.rng.choices(self.spec.short, cum_weights=table)[0]
 
+    def _suggestion_items(self) -> None:
+        """The Review queue's suggestions: one open item for each suggestion
+        with units this week, with its daily counts, its quotes (each from
+        the first unit this week that said it) and the topic it sits next
+        to. With map vectors, its centre and model too, so the map carves its
+        island out of Other."""
+        items = []
+        for suggestion in self.suggestions:
+            daily = [self.suggestion_taken[(suggestion.key, k)] for k in range(DAYS)]
+            sessions = sum(daily[WEEK:])
+            if not sessions:
+                continue
+            first = next(k for k, n in enumerate(daily) if n)
+            target = self.topic_ids.get(("want", suggestion.merge_into))
+            mapped = bool(self.map_share)
+            items.append(
+                TopicReviewItem(
+                    id=seed_id(self.project.id, "suggestion", suggestion.key),
+                    project=self.project,
+                    lens="want",
+                    proposed_name=suggestion.name,
+                    description=suggestion.description,
+                    sessions=sessions,
+                    first_seen=self.timeline.day_start(first),
+                    daily=daily,
+                    quotes=[
+                        {
+                            "quote": quote,
+                            "session_id": self.suggestion_quotes.get(
+                                (suggestion.key, n), ""
+                            ),
+                        }
+                        for n, quote in enumerate(suggestion.quotes)
+                    ],
+                    centroid=self._suggestion_centre(suggestion) if mapped else [],
+                    embed_model=EMBED_MODEL if mapped else "",
+                    merge_suggestion_id=target,
+                )
+            )
+        TopicReviewItem.no_workspace_objects.bulk_create(items)
+        self.counts["suggestions"] = len(items)
+
+    def _map_row(self, i, fact_pk, unit_id, read_at, topic, reading) -> None:
+        """Keeps a unit with map vectors for the map's layout: its group in
+        each grouping it has a vector for, its subtopic, and the groupings
+        where it is part of a failing part (in "What users want", the units
+        of the story topic that fell short the story's way, so the part the
+        map finds is the one pulled out; the release's failures in the
+        failure's own groups)."""
+        suggestion, short, feeling, did, sub, _, failure = reading
+        release = self.spec.release
+        want = "other" if topic.absorb else topic.key
+        if suggestion is not None:
+            want = f"sug:{suggestion.key}"
+        groups = {"want": want, "feel": feeling, DID: did or "other"}
+        if short is not None:
+            groups["short"] = short.key
+        lobes = set()
+        if story_lobe(self.spec.key, topic.key, short.key if short else ""):
+            lobes.add("want")
+        if failure and short is not None and short.key == release.short_topic:
+            lobes.update(("short", DID))
+        self.map_rows.append(
+            {
+                "index": i,
+                "fact": fact_pk,
+                "unit": unit_id,
+                "read_at": read_at,
+                "groups": groups,
+                "sub": sub,
+                "subs": len(topic.subtopics),
+                "lobes": lobes,
+            }
+        )
+
+    def _suggestion(self, k: int) -> SuggestionSpec | None:
+        """The suggestion the next unit of the catch-all topic on day ``k``
+        asks for, while one has units left that day; None after. Counts
+        only, so it draws nothing from ``rng``."""
+        for suggestion in self.suggestions:
+            key = (suggestion.key, k)
+            if self.suggestion_taken[key] < self.suggestion_days[suggestion.key][k]:
+                self.suggestion_taken[key] += 1
+                return suggestion
+        return None
+
     def _unit(self, k: int, topic: TopicSpec, bucket: str, on_release: bool) -> None:
         spec, rng, timeline = self.spec, self.rng, self.timeline
         pid = self.project.id
@@ -1672,6 +3024,11 @@ class ProjectSeed:
         release_failure = story and on_release and failed
         unit_id = str(seed_id(pid, "unit", self.run_key, i))
         started = timeline.at(k, rng.random())
+        # A call on voice-concierge's cache release is sorted out more often.
+        better = scenarios.better_bucket(spec.key, i, bucket, started, timeline)
+        if better != bucket:
+            bucket, b, failed = better, BUCKETS.index(better), better != "resolved"
+            release_failure = story and on_release and failed
 
         outcome = FACT_OUTCOME[bucket]
         if bucket == "unresolved" and rng.random() < ABANDONED_SHARE:
@@ -1704,6 +3061,11 @@ class ProjectSeed:
                 attrs["service_version"] = (
                     release.name if on_release else release.previous
                 )
+        # A project's quiet release (voice-concierge's response cache): the
+        # release the unit ran, and what it did to its cost.
+        quiet, cheaper = scenarios.unit_release(spec.key, i, started, timeline)
+        if quiet is not None:
+            attrs["service_version"] = quiet
 
         subs = self.sub_ids.get(topic.key) or []
         sub = None
@@ -1716,6 +3078,15 @@ class ProjectSeed:
                 sub = rng.choices(range(len(subs)), weights=weights)[0]
 
         ask = rng.choice(topic.asks)
+        # A unit of the catch-all topic may ask for a suggestion's one new
+        # thing: it says one of the suggestion's quotes (drawn after ``ask``,
+        # so the stream stays as it was).
+        suggestion = self._suggestion(k) if topic.absorb else None
+        if suggestion is not None:
+            said = self.suggestion_taken[(suggestion.key, k)] % len(suggestion.quotes)
+            ask = suggestion.quotes[said]
+            if k >= WEEK:
+                self.suggestion_quotes.setdefault((suggestion.key, said), unit_id)
         steps = rng.randint(4, 9) if failed else rng.randint(2, 5)
         turns = steps
         broke_turn = (2 if turns < 6 else 3) if failed else None
@@ -1743,13 +3114,18 @@ class ProjectSeed:
                 pushback = topic.pushback
                 failure_mode = topic.failure
                 summary = topic.failure_summary or summary
+        if suggestion is not None:
+            summary = f"{suggestion.name}: {spec.outcome_words[b]}"
         quotes = [{"quote": ask, "turn": 1}]
         if failed:
             quotes.append({"quote": reply, "turn": broke_turn})
 
         turn_ms = rng.randint(*spec.turn_ms)
         spread = rng.uniform(0.7, 1.3) * (1.4 if failed else 1.0)
-        cost = spec.cost * topic.cost * spread
+        cost = spec.cost * topic.cost * spread * self._route_cost(topic, attrs)
+        # The changes that made some units dearer or cheaper from a time on.
+        cost *= scenarios.cost_factor(spec.key, topic.key, started, timeline)
+        cost *= cheaper
         latency = rng.randint(*spec.latency) + (1400 if failed else 0)
         duration = steps * turn_ms
         metrics = {
@@ -1764,16 +3140,57 @@ class ProjectSeed:
         if spec.unit == "traces":
             metrics["steps"] = steps
         last_seen = min(started + timedelta(milliseconds=duration), timeline.end)
+        if k == WEEK - 1:
+            # The week before ends before this week's window starts (and the
+            # hour it starts in): a session of its last day ends by then too,
+            # so no view of the last seven days (Observe, Ask, the filters)
+            # reads it in this week.
+            ends = timeline.week_before_ends()
+            last_seen = min(last_seen, ends - timedelta(microseconds=1))
         read_at = min(last_seen + READ_DELAY, timeline.end)
 
         short = None
         if spec.short and rng.random() < PROBLEM_RATES[b]:
             short = self._short_for(topic, b, release_failure)
+        # A unit that fell short because the agent has no tool for the ask
+        # carries the flag, so "Can't do this (no tool)" reads as No tool
+        # wherever it is counted. Draws nothing.
+        if short is not None and short.key in NO_TOOL_SHORTS:
+            no_tool = True
         user_id = f"{spec.user_prefix}-{rng.randrange(self.users):06d}"
         distance = round(rng.uniform(0.06, 0.34), 4)
-
+        # What the AI did comes from a rule and the map vectors from their own
+        # stream, so neither moves a draw of ``rng``.
+        did = self.did.pick(topic.key, short.key if short else "", bucket)
+        # Units that fell short the project's story way carry its value.
+        attrs = story_attrs(spec.key, i, short.key if short else "", attrs)
+        # The speech-to-text model a voice call ran, from a hash too.
+        attrs = stt_model_attrs(spec.key, i, short.key if short else "", attrs)
+        # A number, a yes/no, a date, a key of many values and one most units
+        # lack, from a hash of the unit's place (``_insights_demo_attrs``).
+        attrs = {**attrs, **typed_attrs.fact_attrs(spec.key, i)}
+        # Each eval's result on this unit, from a hash of its place.
+        evals = scenarios.unit_evals(
+            self, i, topic.key, bucket, release_failure, started
+        )
+        embeddings: dict = {}
         fact_pk = seed_id(pid, "fact", i)
+        if self.map_share and map_position(spec.key, i) < self.map_share:
+            embeddings = self._embeddings(
+                i, topic, sub, short, feeling, did, release_failure, suggestion
+            )
+            self.counts["map_units"] += 1
+            reading = (suggestion, short, feeling, did, sub, on_release)
+            self._map_row(
+                i, fact_pk, unit_id, read_at, topic, (*reading, release_failure)
+            )
         want_pk = seed_id(pid, "assignment", "want", i)
+        want_reading = {"answer": ask, "label": topic.name}
+        if suggestion is not None:
+            # The suggestion it was grouped into, as the nightly run notes it
+            # (``store.mark_suggestion``): adding or merging the suggestion
+            # takes exactly its units, with or without a map vector.
+            want_reading["suggestion"] = str(seed_id(pid, "suggestion", suggestion.key))
         self.facts.append(
             TopicSessionFact(
                 id=fact_pk,
@@ -1785,11 +3202,16 @@ class ProjectSeed:
                 last_seen_at=last_seen,
                 summary=summary,
                 lens_readings={
-                    "want": {"answer": ask, "label": topic.name},
+                    "want": want_reading,
                     "short": {
                         "answer": short.description if short else "",
                         "label": short.name if short else "",
                     },
+                    "feel": {
+                        "answer": FEEL_SAID[feeling],
+                        "label": FEEL_NAMES[feeling],
+                    },
+                    DID: {"answer": self.did.said(did, b), "label": self.did.name(did)},
                 },
                 outcome=outcome,
                 sentiment=sentiment,
@@ -1804,6 +3226,9 @@ class ProjectSeed:
                 broke_turn=broke_turn,
                 metrics=metrics,
                 attrs=attrs,
+                evals=evals,
+                embeddings=embeddings,
+                embed_model=EMBED_MODEL if embeddings else "",
                 reading_mode="model",
                 reads=1,
                 read_at=read_at,
@@ -1826,6 +3251,8 @@ class ProjectSeed:
         )
         self.counts["assignments_want"] += 1
         if short is not None:
+            short_subs = self.short_sub_ids.get(short.key) or []
+            short_sub = scenarios.short_sub_index(spec.key, short.key, topic.key)
             self.assignments.append(
                 TopicAssignment(
                     id=seed_id(pid, "assignment", "short", i),
@@ -1835,24 +3262,54 @@ class ProjectSeed:
                     unit_id=unit_id,
                     started_at=started,
                     topic_id=self.topic_ids[("short", short.key)],
+                    sub_topic_id=(
+                        short_subs[short_sub]
+                        if short_subs and short_sub is not None
+                        else None
+                    ),
                     distance=distance,
                     assigned_by="centroid",
                     taxonomy_version=TAXONOMY_VERSION,
                 )
             )
             self.counts["assignments_short"] += 1
+        # Every unit is read in the two groupings the map adds; a unit whose
+        # steps fit no "What the AI did" group stays in Other.
+        for lens, key in (("feel", feeling), (DID, did)):
+            self.assignments.append(
+                TopicAssignment(
+                    id=seed_id(pid, "assignment", lens, i),
+                    project_id=pid,
+                    lens=lens,
+                    fact_id=fact_pk,
+                    unit_id=unit_id,
+                    started_at=started,
+                    topic_id=self.topic_ids[(lens, key)] if key else None,
+                    distance=distance,
+                    assigned_by="centroid",
+                    taxonomy_version=TAXONOMY_VERSION,
+                )
+            )
+            self.counts[f"assignments_{lens}"] += 1
         self.counts["facts"] += 1
         if k >= WEEK:
             self.counts["this_week"] += 1
 
         if story:
             self._keep_story(k, on_release, bucket, attrs)
-        if k >= WEEK:
-            # This week's unit as the report, the root causes and the spans
-            # read it: built once, from the values the fact holds.
+        tally = self.topic_days.setdefault(topic.key, [[0, 0] for _ in range(DAYS)])
+        tally[k][0] += 1
+        tally[k][1] += int(bucket == "resolved")
+        # Spans for every unit (``_insights_demo_spans.Every``) read both
+        # weeks; the report, the root causes and a picker read this week.
+        every_day = bool(getattr(self.picker, "every_day", False))
+        if k >= WEEK or every_day:
+            # The unit as the report, the root causes and the spans read it:
+            # built once, from the values the fact holds.
             entry = {
                 "unit_id": unit_id,
                 "index": i,
+                "day": k,
                 # The topic page orders a topic's units by start, then by this.
                 "assignment_id": str(want_pk),
                 "user_id": user_id,
@@ -1879,12 +3336,14 @@ class ProjectSeed:
                 "handoff": topic.handoff,
                 "short_key": short.key if short else "",
                 "no_tool": no_tool,
+                "evals": evals,
             }
-            if failed and topic.key not in self.first_failed:
-                if not story or on_release:
-                    self.first_failed[topic.key] = entry
-            if spec.report:
-                self._keep_sample(topic, bucket, on_release, entry)
+            if k >= WEEK:
+                if failed and topic.key not in self.first_failed:
+                    if not story or on_release:
+                        self.first_failed[topic.key] = entry
+                if spec.report:
+                    self._keep_sample(topic, bucket, on_release, entry)
             if self.picker is not None:
                 self.picker.offer(entry)
         if len(self.facts) >= self.batch:
@@ -1950,6 +3409,11 @@ class ProjectSeed:
                 evidence.append({"quote": found["reply"], "unit_id": found["unit_id"]})
             pk = self.topic_ids[("want", topic.key)]
             cause = {"text": text, "evidence": evidence, "fix": fix, "as_of": as_of}
+            # The yes/no question "Ask about it" asks every session, and
+            # what Track as topic names the Yes and the No sessions.
+            asked = ROOT_CAUSE_ASKS.get((self.spec.key, topic.key))
+            if asked is not None:
+                cause["question"], cause["track"] = asked[0], list(asked[1])
             Topic.no_workspace_objects.filter(pk=pk).update(root_cause=cause)
 
     def _marker(self) -> None:
@@ -1964,6 +3428,10 @@ class ProjectSeed:
             # The prompt version the units carry, so the release is found on
             # them by it.
             metadata["version"] = release.version
+        if release.tools_added:
+            metadata["tools_added"] = release.tools_added
+        if release.tools_removed:
+            metadata["tools_removed"] = release.tools_removed
         ChangeMarker.no_workspace_objects.create(
             id=marker_id(self.project.id, release.name),
             project=self.project,
@@ -1978,8 +3446,11 @@ class ProjectSeed:
         self.counts["markers"] += 1
 
     def run(self) -> None:
+        units = sum(sum(days) for days in self.volumes.values())
+        self.map_share = min(1.0, self.map_units / units) if units else 0.0
         self._config()
         self._topics()
+        self.counts["evals"] = scenarios.seed_evals(self)
         plans = {
             topic.key: self._week(topic, 0) + self._week(topic, 1)
             for topic in self.spec.want
@@ -1989,9 +3460,11 @@ class ProjectSeed:
                 for bucket, on_release in plans[topic.key][k]:
                     self._unit(k, topic, bucket, on_release)
         self._flush()
+        self._suggestion_items()
         self._root_causes()
         if self.spec.release is not None:
             self._marker()
+        self.counts["marked"] = scenarios.seed_marked(self)
 
 
 # ── The release's prompt versions, its explanation and the report ──────────
@@ -2043,6 +3516,18 @@ def seed_prompt(seed: ProjectSeed) -> dict:
     return found
 
 
+def prompt_ids(project: Project) -> dict:
+    """``seed_prompt``'s ``{"template": id, version: id}``, from the fixed
+    ids alone: spans written before the prompt is saved name its versions."""
+    release = cast(ReleaseSpec, SUPPORT.release)
+    template_pk = prompt_template_id(project.id)
+    versions = (release.previous_version, release.version)
+    return {
+        "template": template_pk,
+        **{version: prompt_version_id(template_pk, version) for version in versions},
+    }
+
+
 def align_cause(project: Project, prompt: dict) -> str:
     """Once the spans are written, Why reads the release's prompt version from
     them and names that change by its first span, not by the marker the seed
@@ -2071,13 +3556,42 @@ def align_cause(project: Project, prompt: dict) -> str:
     )
     if live is None or live["id"] == old:
         return ""
-    # The id appears as a whole JSON string wherever the result names it.
-    text = json.dumps(result).replace(json.dumps(old), json.dumps(live["id"]))
-    explanation.result = json.loads(text)
-    WhyExplanation._base_manager.filter(pk=explanation.pk).update(
-        result=explanation.result
-    )
+    # The id appears as a whole JSON string wherever the result names it. The
+    # steady topic's explanation lists the same changes, so it follows.
+    steady = WhyExplanation._base_manager.filter(
+        id=steady_explanation_id(project.id)
+    ).first()
+    for saved in (explanation, steady):
+        if saved is None:
+            continue
+        text = json.dumps(saved.result or {})
+        saved.result = json.loads(text.replace(json.dumps(old), json.dumps(live["id"])))
+        WhyExplanation._base_manager.filter(pk=saved.pk).update(result=saved.result)
     return f"Why: the explanation's cause now names the live change {live['id']}."
+
+
+# The lanes the explainer reads from the project's own rows rather than from
+# its spans: what users ask for (Topics) and its evals (Evals).
+HELD_LANES = frozenset({"traffic", "eval"})
+
+
+def postgres_lanes(project: Project, start: datetime, end: datetime) -> dict:
+    """``{claimed, events}``: the held lanes as the explainer's own events
+    read finds them over ``[start, end)``: each lane it found connected, by
+    its origin, and every change it found there (a kind of request first
+    seen in the window, an eval's new version). Nothing from the spans."""
+    from tracer.services.why import events as why_events
+
+    read = why_events.collect(project, start, end, kinds=HELD_LANES)
+    claimed = {
+        row["source"]: row["origin"]
+        for row in read.get("sources") or []
+        if row.get("state") == "connected" and row.get("origin")
+    }
+    events = [
+        event for event in read.get("events") or [] if event.get("kind") in claimed
+    ]
+    return {"claimed": claimed, "events": events}
 
 
 def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
@@ -2170,10 +3684,21 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
             "share": sides["with"]["items"] / items if items else None,
         }
     release_origin, releases = agent.collect(project, start, end, None)
+    # The lanes the project's own rows hold (kinds of requests, from Topics;
+    # evals, from Evals), read as a live run reads them, so the snapshot
+    # names them connected, with every change they found.
+    held = postgres_lanes(project, start, end)
+    # The refund tool got slower the morning after the release, as the tool
+    # lane reads it from the tool spans (``scenarios.tool_event``); the
+    # sessions on the version before held, which rules it out.
+    slower, tool_origin = scenarios.tool_event(seed)
+    tools = [slower] if slower is not None else []
     # The release names the prompt version: one change, as the explainer's
     # own events read folds them. The agent lane stays connected.
-    events = why_events.fold_releases([event, *releases])
-    claimed = {"prompt": PROMPT_ORIGIN}
+    events = why_events.fold_releases([event, *releases, *tools, *held["events"]])
+    claimed = {"prompt": PROMPT_ORIGIN, **held["claimed"]}
+    if tool_origin and tools:
+        claimed["tool"] = tool_origin
     if release_origin:
         claimed["agent"] = release_origin
     sources = lanes.source_states(claimed)
@@ -2225,6 +3750,199 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
     request = explanations.request_for(metric, label, start, end, "day")
     return WhyExplanation.no_workspace_objects.create(
         id=explanation_id(project.id),
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        created_by=seed.user,
+        status="completed",
+        stage="done",
+        progress={"step": len(explanations.STAGES), "steps": len(explanations.STAGES)},
+        request=request,
+        result=explanations.plain(result),
+        snapshot_at=timeline.end,
+        truth_status="still_true",
+        truth_checked_at=timeline.end,
+    )
+
+
+def read_explanation_live(
+    project: Project, explanation: WhyExplanation
+) -> WhyExplanation:
+    """The seeded explanation's comparison and split, read again from the
+    seeded sessions the way a live run reads them (``topic_compare``), so
+    the demo's snapshot shows what a fresh run of the same drop shows: the
+    same-days comparison with its balance check, the grid by model and the
+    other numbers the release moved, and the change split by the attribute
+    it moved most unevenly across, with the other scored splits kept. The
+    verdict is decided again over them. Rows the reads cannot give keep the
+    seeded values."""
+    from tracer.services.why import explain, explanations, topic_compare
+
+    result = dict(explanation.result or {})
+    request = explanation.request or {}
+    metric = request.get("metric") or {}
+    if metric.get("type") != "topic_measure" or not metric.get("lens"):
+        return explanation
+    window = request.get("window") or {}
+    start, end = (parse_datetime(str(window.get(k) or "")) for k in ("start", "end"))
+    # The rows were written in this transaction, which no autovacuum has
+    # seen: without fresh statistics the planner joins a topic's sessions
+    # to its assignments row by row, for minutes. ANALYZE counts this
+    # transaction's own rows.
+    with connection.cursor() as cursor:
+        for model in (TopicSessionFact, TopicAssignment):
+            table = connection.ops.quote_name(model._meta.db_table)
+            cursor.execute(f"ANALYZE {table}")
+    change = explanations._change_back(result.get("change") or {})
+    onset = explanations._onset(change)
+    cause_id = result.get("cause_event_id")
+    events = explanations._events_back(result.get("events") or [])
+    cause = next((event for event in events if event["id"] == cause_id), None)
+    if start is None or end is None or onset is None or cause is None:
+        return explanation
+    at = onset["t"]
+    since, until = explanations._compare_window(cause, at, start, end)
+    from tracer.services.why import compare
+
+    peers = compare.prompt_peers(project, str(cause["ref"]))
+    read = None
+    if peers is not None:
+        read = topic_compare.compare_change(project, metric, since, until, cause, peers)
+    comparisons = dict(result.get("comparisons") or {})
+    if read is not None and read["days"]:
+        comparisons[cause_id] = read
+    before, after = explanations.split_windows(change, onset, start, end, "day")
+    split = topic_compare.auto_split(
+        project, metric, before, after, topic_compare.OWN_KEYS["prompt"]
+    )
+    if split["split"] is not None:
+        result["decompose"] = split
+    name = f"{metric.get('name', '')} · {metric.get('measure_label', '')}"
+    answer = explain.explain(
+        change,
+        result.get("lanes") or [],
+        events,
+        comparisons,
+        bucket="day",
+        metric=explanations.metric_phrase(metric, name),
+        unit="%",
+    )
+    result.update(comparisons=comparisons, compare_reason=None, **answer)
+    explanation.result = explanations.plain(result)
+    WhyExplanation._base_manager.filter(pk=explanation.pk).update(
+        result=explanation.result
+    )
+    return explanation
+
+
+def relane_saved(project: Project) -> list[str]:
+    """Reads the lanes of the seeded snapshots again once the spans are
+    written, with the explainer's own re-read (``explanations.relane``): the
+    snapshots were built before ClickHouse had the spans, so the model, tool
+    and other span lanes read as not connected until then. A line for each
+    snapshot; one whose re-read fails keeps what it said."""
+    from tracer.services.why import explanations
+
+    lines = []
+    for name, pk in (
+        ("release", explanation_id(project.id)),
+        ("steady", steady_explanation_id(project.id)),
+    ):
+        try:
+            changed = explanations.relane(str(pk))
+        except Exception as exc:  # noqa: BLE001 - the snapshot stands without it
+            lines.append(f"Why lanes ({name}): not read again ({type(exc).__name__}).")
+            continue
+        said = "changed" if changed else "unchanged"
+        lines.append(f"Why lanes ({name}): read again ({said}).")
+    return lines
+
+
+def topic_points(seed: ProjectSeed, key: str) -> list[dict]:
+    """One topic's daily resolution rate over the seeded days, as the
+    explainer's series reads it: ``[{t, n, value}]``, days with units only."""
+    points = []
+    for k, (n, resolved) in enumerate(seed.topic_days.get(key) or []):
+        if n:
+            points.append(
+                {
+                    "t": seed.timeline.day_start(k),
+                    "n": n,
+                    "value": 100.0 * resolved / n,
+                }
+            )
+    return points
+
+
+def seed_steady_explanation(
+    seed: ProjectSeed, release: WhyExplanation
+) -> WhyExplanation | None:
+    """A saved explanation of a topic whose resolution rate held, so What
+    changed has normal ups and downs to show beside the release's drop. The
+    topic is the largest one the release did not move whose daily rate the
+    explainer's own change-point test reads as normal ups and downs; its
+    last day is read against the range of the days before it. The changes
+    it lists are the release explanation's own. None when no topic held."""
+    from tracer.services.why import change_points, explain, explanations, topic_series
+
+    spec, project, timeline = seed.spec, seed.project, seed.timeline
+    size = {key: sum(n for n, _ in days) for key, days in seed.topic_days.items()}
+    picked: tuple[TopicSpec, list[dict], dict] | None = None
+    for topic in sorted(spec.want, key=lambda t: (-size.get(t.key, 0), t.key)):
+        if topic.prev_rates is not None:
+            continue
+        if spec.release is not None and topic.key == spec.release.topic:
+            continue
+        points = topic_points(seed, topic.key)
+        if len(points) < 2 * change_points.MIN_SEGMENT:
+            continue
+        change = change_points.detect(points)
+        if change["is_noise"]:
+            picked = (topic, points, change)
+            break
+    if picked is None:
+        return None
+    topic, points, change = picked
+    saved = release.result or {}
+    events = explanations._events_back(saved.get("events") or [])
+    sources = saved.get("lanes") or []
+    answer = explain.explain(
+        change,
+        sources,
+        events,
+        {},
+        bucket="day",
+        metric=f"{topic.name.lower()} resolution rate",
+        latest=points[-1]["value"],
+        unit="%",
+    )
+    result = {
+        "series": {"points": points, "unit": "%"},
+        "change": change,
+        "events": events,
+        "lanes": sources,
+        "comparisons": {},
+        **answer,
+    }
+    asked = {
+        "type": topic_series.TYPE,
+        "id": MEASURE,
+        "topic_id": str(seed.topic_ids[("want", topic.key)]),
+        "lens": "want",
+    }
+    fallback = {
+        **asked,
+        "name": topic.name,
+        "unit": spec.unit,
+        "higher_is_better": True,
+        "measure_label": "Resolution rate",
+    }
+    metric = topic_series.resolve(project, asked) or fallback
+    start, end = timeline.day_start(0), timeline.window_end()
+    label = f"{topic.name} · Resolution rate"
+    request = explanations.request_for(metric, label, start, end, "day")
+    return WhyExplanation.no_workspace_objects.create(
+        id=steady_explanation_id(project.id),
         project=project,
         organization_id=project.organization_id,
         workspace_id=project.workspace_id,
@@ -2348,6 +4066,18 @@ def _resolved(entries) -> float | None:
     return sum(1 for entry in entries if entry["bucket"] == "resolved") / len(entries)
 
 
+def _unresolved(entries) -> int:
+    """How many of ``entries`` did not end resolved."""
+    return sum(1 for entry in entries if entry["bucket"] != "resolved")
+
+
+def number_first(n: int, total: int, what: str) -> str:
+    """A report headline as the report writes one (``summary.HEADLINE_RULE``):
+    ``"<n> of <N> (<p>%) · <what happened>"``."""
+    share = round(100 * n / total) if total else 0
+    return f"{n:,} of {total:,} ({share}%) · {what}"
+
+
 def _conversations(count: int, word: str = "") -> str:
     """``"68 conversations"``, ``"1 sampled conversation"``."""
     noun = "conversation" if count == 1 else "conversations"
@@ -2385,25 +4115,31 @@ def _report_summary(seed: ProjectSeed) -> dict:
     by_topic: dict[str, list[dict]] = {}
     for entry in seed.sample:
         by_topic.setdefault(entry["topic"], []).append(entry)
-    # The numbers are the sample's, so each headline says how many sampled
-    # units it read: they can differ from the live Topics figures, which
-    # count every unit. Collapsed, a headline keeps to one line, so the
-    # qualifier is a word, not a clause.
+    # Each headline leads with its number, as the report writes one: "<n> of
+    # <N> (<p>%) · <what happened>", n and N counted in the report's sample.
+    # The detail says they are the sample's: they can differ from the live
+    # Topics figures, which count every unit.
     findings = []
     refund = by_topic.get(release.topic, [])
     if refund:
+        new = [entry for entry in refund if entry["on_release"]]
         before = [entry for entry in refund if not entry["on_release"]]
-        rate = _pct(_resolved(refund))
-        headline = (
-            f"Refund status is resolved in {rate} of its "
-            f"{_conversations(len(refund), 'sampled')}"
-        )
-        if before:
-            headline += f", against {_pct(_resolved(before))} on {release.previous}"
+        # "not resolved" counts every outcome short of resolved, as the
+        # table's Failure % does and as the Why story's resolution rate
+        # reads it. "unresolved" is the table's narrower Unresolved %
+        # (unresolved and abandoned), which finding 2 uses.
+        headline = number_first(_unresolved(refund), len(refund), "not resolved")
+        if new and before:
+            headline += (
+                f": {release.version} {_pct(_unresolved(new) / len(new))} vs "
+                f"{release.previous_version} "
+                f"{_pct(_unresolved(before) / len(before))}"
+            )
         findings.append(
             {
-                "headline": headline + ".",
+                "headline": headline,
                 "detail": (
+                    f"Refund status, {_conversations(len(refund), 'sampled')}. "
                     f"On {release.name} the agent says a refund is done while the "
                     f"refund tool still reports it as pending {tags('refund')}"
                 ).strip(),
@@ -2420,16 +4156,14 @@ def _report_summary(seed: ProjectSeed) -> dict:
     cancel = by_topic.get("cancel-sub", [])
     if cancel:
         ended = sum(entry["bucket"] == "unresolved" for entry in cancel)
-        unresolved = ended / len(cancel)
         findings.append(
             {
-                "headline": (
-                    f"Cancel subscription is new this week, and {_pct(unresolved)} "
-                    f"of its {_conversations(len(cancel), 'sampled')} end "
-                    "unresolved."
+                "headline": number_first(
+                    ended, len(cancel), "cancellations unresolved, new this week"
                 ),
                 "detail": (
-                    "There is no cancel action in chat, so the agent repeats a "
+                    f"Cancel subscription, {_conversations(len(cancel), 'sampled')}"
+                    ". There is no cancel action in chat, so the agent repeats a "
                     f"discount offer {tags('cancel')}"
                 ).strip(),
                 "action": (
@@ -2446,14 +4180,14 @@ def _report_summary(seed: ProjectSeed) -> dict:
     if address:
         findings.append(
             {
-                "headline": (
-                    "Change delivery address is resolved in "
-                    f"{_pct(_resolved(address))} of its "
-                    f"{_conversations(len(address), 'sampled')}."
+                "headline": number_first(
+                    _unresolved(address), len(address), "address changes not done"
                 ),
                 "detail": (
-                    "The agent cannot edit an order once it is placed, and does not "
-                    f"say what to do instead {tags('address')}"
+                    f"Change delivery address, "
+                    f"{_conversations(len(address), 'sampled')}. The agent cannot "
+                    "edit an order once it is placed, and does not say what to do "
+                    f"instead {tags('address')}"
                 ).strip(),
                 "action": (
                     "Add an address-change tool for unshipped orders and a carrier "
@@ -2465,21 +4199,28 @@ def _report_summary(seed: ProjectSeed) -> dict:
                 "evidence": evidence("address"),
             }
         )
+    # Each highlight's full title, its card title of six words at most (as
+    # the design writes one, "Offer repeated, cancel ignored") and why it
+    # was picked.
     titles = {
         "refund": (
             "Told the refund was done while it was still pending",
+            "Refund claimed, still pending",
             f"Shows the failure that started with {release.name}.",
         ),
         "cancel": (
             "Asked to cancel and got the discount offer again",
+            "Offer repeated, cancel ignored",
             "Shows why cancellations end unresolved.",
         ),
         "address": (
             "Could not change the address on a placed order",
+            "Address change refused, no tool",
             "The agent has no tool for this request.",
         ),
         "track": (
             "Found the order and gave a delivery time",
+            "Order found, delivery time given",
             "A typical resolved conversation.",
         ),
     }
@@ -2489,13 +4230,14 @@ def _report_summary(seed: ProjectSeed) -> dict:
     highlights = []
     examples = []
     for ref, entry in cited:
-        title, reason = titles[pick_of[entry["unit_id"]]]
+        title, short_title, reason = titles[pick_of[entry["unit_id"]]]
         highlights.append(
             {
                 "ref": ref,
                 "unit_id": entry["unit_id"],
                 "category_id": entry["topic"],
                 "title": title,
+                "short_title": short_title,
                 "summary": entry["summary"],
                 "reason": reason,
                 "quote": entry["reply"] or entry["ask"],
@@ -2622,6 +4364,29 @@ def seed_report(seed: ProjectSeed) -> InsightRun:
     return run
 
 
+def seed_compare(seed: ProjectSeed, run: InsightRun, prompt: dict) -> InsightRun:
+    """The usage report's units in the release's topic compared by the
+    prompt version each ran: the release's against the earlier versions, as
+    a change explanation's Report starts one on the topic that moved, saved
+    complete (``_insights_demo_compare``). It reads that topic's sessions,
+    not the whole project's, so its findings are the release's story."""
+    from tracer.management.commands import _insights_demo_compare as compare
+
+    release = seed.spec.release
+    return compare.seed_compare_report(
+        run,
+        question=(
+            f"What do {release.name} sessions do differently from earlier versions?"
+        ),
+        groups={"a": release.name, "b": "Earlier versions"},
+        group_of=compare.in_category(
+            compare.by_attribute("prompt_version", release.version), release.topic
+        ),
+        split={"lane": "prompt", "value": str(prompt[release.version])},
+        population_size=sum(seed.volumes[release.topic][WEEK:]),
+    )
+
+
 # ── Scope, projects and reset ───────────────────────────────────────────────
 def resolve_scope(options) -> tuple:
     """(organization, workspace, user) from --org-id and --workspace-id, or
@@ -2656,12 +4421,35 @@ def resolve_scope(options) -> tuple:
     return organization, workspace, user
 
 
+def generation_of(project: Project) -> int:
+    """Which copy of its seeded project this is (``GENERATION_KEY``)."""
+    value = (project.metadata or {}).get(GENERATION_KEY)
+    return value if type(value) is int else 0
+
+
+def newest_copy(spec: ProjectSpec, organization, workspace) -> Project | None:
+    """The newest copy of a seeded project, retired or not; None before the
+    first run. A copy carries the seed's mark and the id its generation
+    gives, so a project the seed did not create is never one. Its generation
+    is read from the copy, so an earlier one missing changes nothing."""
+    marked = Project._base_manager.filter(
+        organization=organization, metadata__seeded_by=SEED_MARK
+    )
+    copies = [
+        project
+        for project in marked
+        if project.pk
+        == project_id(organization.id, workspace.id, spec.key, generation_of(project))
+    ]
+    return max(copies, key=generation_of, default=None)
+
+
 def ensure_project(spec: ProjectSpec, organization, workspace, user) -> Project:
-    """The seeded project, created on the first run with a fixed id. A
-    project of the same name that the seed did not create is never
-    adopted."""
-    pk = project_id(organization.id, workspace.id, spec.key)
-    found = Project._base_manager.filter(pk=pk).first()
+    """The seeded project's newest copy, or the first one, created with a
+    fixed id. A project of the same name that the seed did not create is
+    never adopted."""
+    found = newest_copy(spec, organization, workspace)
+    pk = found.pk if found else project_id(organization.id, workspace.id, spec.key)
     clash = (
         Project._base_manager.filter(
             organization=organization,
@@ -2676,12 +4464,23 @@ def ensure_project(spec: ProjectSpec, organization, workspace, user) -> Project:
     if clash:
         raise CommandError(NAME_TAKEN.format(name=spec.name))
     if found is not None:
-        if (found.metadata or {}).get("seeded_by") != SEED_MARK:
-            raise CommandError(NAME_TAKEN.format(name=spec.name))
         if found.deleted:
             Project._base_manager.filter(pk=pk).update(deleted=False, deleted_at=None)
             found.deleted = False
         return found
+    return _create_project(spec, organization, workspace, user, 0)
+
+
+def _create_project(
+    spec: ProjectSpec, organization, workspace, user, generation: int
+) -> Project:
+    pk = project_id(organization.id, workspace.id, spec.key, generation)
+    if Project._base_manager.filter(pk=pk).exists():
+        # The id is taken by a project that lost the seed's mark.
+        raise CommandError(NAME_TAKEN.format(name=spec.name))
+    metadata: dict = {"seeded_by": SEED_MARK}
+    if generation:
+        metadata[GENERATION_KEY] = generation
     project = Project(
         id=pk,
         name=spec.name,
@@ -2690,11 +4489,45 @@ def ensure_project(spec: ProjectSpec, organization, workspace, user) -> Project:
         model_type=AIModel.ModelTypes.GENERATIVE_LLM,
         trace_type="observe",
         source=spec.source,
-        metadata={"seeded_by": SEED_MARK},
+        metadata=metadata,
         user=user,
     )
     project.save()
     return project
+
+
+def replace_project(spec: ProjectSpec, project: Project, workspace, user) -> Project:
+    """Retires a seeded project as the app's own project delete does (a soft
+    delete, so its name is free and no view lists it) and creates its next
+    copy. The retired copy's ClickHouse rows stay where they are."""
+    from tracer.services.project_deletion import soft_delete_projects
+
+    soft_delete_projects(
+        Project.no_workspace_objects.filter(pk=project.pk), project.trace_type
+    )
+    return _create_project(
+        spec, project.organization, workspace, user, generation_of(project) + 1
+    )
+
+
+def seeded_ask_ids(projects: list[Project], part: str) -> list[uuid.UUID]:
+    """The ids of every seeded Ask run's ``part`` (template, config, task or
+    run): support-agent's two, then the rest on their own projects."""
+    by_key = {
+        spec.key: project for spec, project in zip(PROJECTS, projects, strict=True)
+    }
+    ids = [ask_id(projects[0].id, key, part) for key in ASK_KEYS]
+    ids += [
+        ask_id(by_key[spec_key].id, key, part)
+        for spec_key, key in (*MORE_ASK_KEYS, *LIVE_ASK_KEYS)
+        if spec_key in by_key
+    ]
+    return ids
+
+
+def by_spec_key(projects: list[Project]) -> dict[str, Project]:
+    """The seeded projects by their spec's key."""
+    return dict(zip((spec.key for spec in PROJECTS), projects, strict=True))
 
 
 def _seeded_extras(projects: list[Project]) -> dict:
@@ -2706,16 +4539,48 @@ def _seeded_extras(projects: list[Project]) -> dict:
         for spec, project in zip(PROJECTS, projects, strict=True)
         if spec.release is not None
     ]
+    # The scenarios' evals (``_insights_demo_scenarios``): each config and its
+    # template, whose versions go with it.
+    keyed = by_spec_key(projects)
+    evals = scenarios.eval_ids(keyed)
     # The Ask runs' task goes first: it takes its run, rows and answers with
     # it, then the question's config and its template (and versions).
+    from model_hub.models.develop_annotations import AnnotationsLabels
+    from tracer.management.commands import _insights_demo_annotations as notes
+    from tracer.management.commands import _insights_demo_compare as compare
+    from tracer.management.commands import _insights_demo_rescore as rescores
+    from tracer.models.monitor import UserAlertMonitor
+
+    # The eval story's explanation, its expected mark and its monitor, and
+    # its re-score's task and pinned copies.
+    eval_story = scenarios.eval_story_rows(keyed)
+    rescored = rescores.rescore_rows(keyed)
+    changes = [*markers, *scenarios.marked_ids(keyed)]
+    changes += eval_story.get(ChangeMarker, [])
     return {
-        ChangeMarker: markers,
-        WhyExplanation: [explanation_id(support.id)],
-        InsightConfig: [report_config_id(support.id)],
+        # The annotation labels go first: their scores go with them.
+        AnnotationsLabels: notes.label_ids(keyed),
+        ChangeMarker: changes,
+        WhyExplanation: [
+            explanation_id(support.id),
+            steady_explanation_id(support.id),
+            *scenarios.story_ids(keyed),
+            *eval_story.get(WhyExplanation, []),
+        ],
+        UserAlertMonitor: eval_story.get(UserAlertMonitor, []),
+        # The usage report, and the report comparing its units by version.
+        InsightConfig: [
+            report_config_id(support.id),
+            compare.compare_config_id(report_run_id(support.id)),
+        ],
         PromptTemplate: [template],
-        EvalTask: [ask_id(support.id, key, "task") for key in ASK_KEYS],
-        CustomEvalConfig: [ask_id(support.id, key, "config") for key in ASK_KEYS],
-        EvalTemplate: [ask_id(support.id, key, "template") for key in ASK_KEYS],
+        EvalTask: seeded_ask_ids(projects, "task") + rescored.get(EvalTask, []),
+        CustomEvalConfig: [
+            *seeded_ask_ids(projects, "config"),
+            *evals[CustomEvalConfig],
+            *rescored.get(CustomEvalConfig, []),
+        ],
+        EvalTemplate: seeded_ask_ids(projects, "template") + evals[EvalTemplate],
     }
 
 
@@ -2731,19 +4596,41 @@ def already_seeded(projects: list[Project]) -> bool:
     )
 
 
+def _delete_project_rows(model, project_pk, batch: int) -> int:
+    """Deletes every row of ``model`` (a Topics table keyed by project) of
+    one seeded project through the ORM. A model no row points at goes in one
+    statement, as Django deletes a model with nothing to cascade to without
+    reading its rows; one that rows point at is read to cascade, so it goes
+    ``batch`` rows at a time, reading only their ids."""
+    rows = model._base_manager.filter(project_id=project_pk)
+    if not model._meta.related_objects:
+        deleted: int = rows.delete()[0]
+        return deleted
+    removed = 0
+    while True:
+        ids = list(rows.order_by().values_list("pk", flat=True)[:batch])
+        if not ids:
+            return removed
+        chunk = model._base_manager.filter(pk__in=ids).only("pk")
+        removed += chunk.delete()[0]
+
+
 def reset(projects: list[Project], batch: int) -> int:
     """Deletes what an earlier run wrote: every Topics row of the seeded
     projects and the seed's own markers, explanation, report, prompt and Ask
-    runs. Returns how many rows went. The ClickHouse rows are replaced after
-    the commit (``_insights_demo_spans``)."""
+    runs. Returns how many rows went. No ClickHouse row is removed here or
+    later: see ``replace_project`` and ``_insights_demo_spans``."""
     removed = 0
     # An Ask run's answers name their task by id only (no foreign key in the
     # database), so they go by that id first. Their Error Feed memberships are
     # retired through the service; the rows then go, because a reseed writes
-    # the same ids again.
+    # the same ids again. The eval story's re-score runs as an Ask run does:
+    # its results and rows go the same way.
+    from tracer.management.commands import _insights_demo_rescore as rescores
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
 
-    tasks = [ask_id(projects[0].id, key, "task") for key in ASK_KEYS]
+    keyed = by_spec_key(projects)
+    tasks = seeded_ask_ids(projects, "task") + rescores.task_ids(keyed)
     answers = EvalLogger._base_manager.filter(
         eval_task_id__in=[str(task) for task in tasks]
     )
@@ -2751,17 +4638,24 @@ def reset(projects: list[Project], batch: int) -> int:
     removed += answers.delete()[0]
     removed += InstantEvalAnswer.objects.filter(task_id__in=tasks).delete()[0]
     removed += InstantEvalRow.objects.filter(task_id__in=tasks).delete()[0]
+    # The scenarios' eval results go the same way, before their configs.
+    evals = scenarios.eval_ids(keyed)
+    results = EvalLogger._base_manager.filter(
+        custom_eval_config_id__in=list(evals[CustomEvalConfig])
+    )
+    soft_delete_eval_results(results)
+    removed += results.delete()[0]
     for project in projects:
         pid = project.id
-        removed += TopicMapPoint._base_manager.filter(project_id=pid).delete()[0]
-        removed += TopicAssignment._base_manager.filter(project_id=pid).delete()[0]
-        # Deleting a fact cascades in Python, which loads each row: in chunks.
-        facts = TopicSessionFact._base_manager.filter(project_id=pid)
-        while True:
-            chunk = list(facts.order_by("pk").values_list("pk", flat=True)[:batch])
-            if not chunk:
-                break
-            removed += TopicSessionFact._base_manager.filter(pk__in=chunk).delete()[0]
+        # The map's points and the assignments are the only rows that point
+        # at a fact, and nothing points at them: of the three tables,
+        # hundreds of thousands of rows at full size, those two go in one
+        # statement each, first, and the facts, which Django's cascade reads
+        # before it deletes them, ``batch`` at a time by id.
+        removed += _delete_project_rows(TopicMapPoint, pid, batch)
+        removed += TopicMapLayout._base_manager.filter(project_id=pid).delete()[0]
+        removed += _delete_project_rows(TopicAssignment, pid, batch)
+        removed += _delete_project_rows(TopicSessionFact, pid, batch)
         removed += TopicCentroid._base_manager.filter(project_id=pid).delete()[0]
         removed += TopicReviewItem._base_manager.filter(project_id=pid).delete()[0]
         removed += Topic._base_manager.filter(project_id=pid).delete()[0]
@@ -2770,6 +4664,115 @@ def reset(projects: list[Project], batch: int) -> int:
     for model, pks in _seeded_extras(projects).items():
         removed += model._base_manager.filter(pk__in=pks).delete()[0]
     return removed
+
+
+def lay_out_maps(seeds) -> list[str]:
+    """Writes the map's layout of every grouping of each project that got
+    map vectors, so the conversation map draws at once. One line per
+    project."""
+    lines: list[str] = []
+    for seed in seeds:
+        if not seed.counts["map_units"]:
+            continue
+        parts: list[str] = []
+        with transaction.atomic():
+            for lens in MAP_LENSES:
+                dots, recent = write_map_layout(seed, lens)
+                if dots:
+                    parts.append(f"{lens} {dots:,} units ({recent:,} recent)")
+            TopicConfig.no_workspace_objects.filter(project=seed.project).update(
+                last_layout_at=seed.timeline.end - RECENT_WINDOW
+            )
+        lines.append(f"Map of {seed.spec.name}: {', '.join(parts)}.")
+    return lines
+
+
+def feel_lobes(rows: list[dict]) -> set[tuple[str, str]]:
+    """Each feeling's ``MAP_FEEL_LOBES`` biggest requests, as ``(feeling,
+    want group)``: the lobes the feelings map draws. Other and suggestions
+    are no request of their own."""
+    counts = Counter(
+        (row["groups"]["feel"], row["groups"]["want"])
+        for row in rows
+        if row["groups"]["want"] != "other"
+        and not row["groups"]["want"].startswith("sug:")
+    )
+    by_feeling: dict[str, list[tuple[int, str]]] = {}
+    for (feeling, want), n in counts.items():
+        by_feeling.setdefault(feeling, []).append((n, want))
+    lobes: set[tuple[str, str]] = set()
+    for feeling, wants in by_feeling.items():
+        wants.sort(key=lambda item: (-item[0], item[1]))
+        lobes.update((feeling, want) for _, want in wants[:MAP_FEEL_LOBES])
+    return lobes
+
+
+def recent_map_rows(seed, rows: list[dict]) -> list[dict]:
+    """The units the 10-minute placer would have placed since the nightly
+    layout: the newest read, in the last ``RECENT_WINDOW``, at most
+    ``RECENT_SHARE`` of the grouping."""
+    since = seed.timeline.end - RECENT_WINDOW
+    newest = sorted(rows, key=lambda row: row["read_at"], reverse=True)
+    newest = newest[: int(len(rows) * RECENT_SHARE)]
+    return [row for row in newest if row["read_at"] >= since]
+
+
+def write_map_layout(seed, lens: str) -> tuple[int, int]:
+    """Writes one grouping's layout as the nightly run leaves it: every unit
+    with the grouping's vector at its place in the design (``map_point``),
+    the layout dated just before the newest units, and those drawn hollow,
+    as the 10-minute placer leaves them. The layout job is the product's
+    way to lay a map out; for the demo the design's arrangement is written
+    directly, so the groups stay apart in the top-down view. Returns (units,
+    hollow units)."""
+    rows = [row for row in seed.map_rows if lens in row["groups"]]
+    if not rows:
+        return 0, 0
+    sizes = Counter(row["groups"][lens] for row in rows)
+    largest = max(sizes.values())
+    lobes = feel_lobes(rows) if lens == "feel" else set()
+    recent = recent_map_rows(seed, rows)
+    hollow = {row["index"] for row in recent}
+    computed_at = seed.timeline.end - RECENT_WINDOW
+    if recent:
+        computed_at = min(row["read_at"] for row in recent) - timedelta(seconds=1)
+    key = f"{seed.project.id}:{lens}:{seed.timeline.end.isoformat()}"
+    version = f"seed-{hashlib.sha256(key.encode()).hexdigest()[:16]}"
+    points = []
+    for row in rows:
+        spread = map_spread(sizes[row["groups"][lens]], largest)
+        lobe = (row["groups"][lens], row["groups"]["want"]) in lobes
+        x, y, z = map_point(seed.spec.key, lens, row, spread, lobe=lobe)
+        points.append(
+            TopicMapPoint(
+                id=seed_id(seed.project.id, "map-point", lens, row["index"]),
+                project_id=seed.project.id,
+                lens=lens,
+                fact_id=row["fact"],
+                unit_id=row["unit"],
+                x=x,
+                y=y,
+                z=z,
+                placed=row["index"] in hollow,
+                layout_version=version,
+            )
+        )
+    TopicMapLayout.no_workspace_objects.create(
+        id=seed_id(seed.project.id, "map-layout", lens),
+        project=seed.project,
+        lens=lens,
+        layout_version=version,
+        scheme=MAP_SCHEME,
+        computed_at=computed_at,
+        point_count=len(points),
+        sessions_per_point=0,
+        bounds={
+            "min": [min(getattr(p, axis) for p in points) for axis in "xyz"],
+            "max": [max(getattr(p, axis) for p in points) for axis in "xyz"],
+        },
+    )
+    TopicMapPoint.no_workspace_objects.bulk_create(points, batch_size=seed.batch)
+    return len(points), len(hollow)
 
 
 def _end(value) -> datetime:
@@ -2791,7 +4794,10 @@ class Command(BaseCommand):
     help = (
         "Seed a live Topics demo (support-agent, coding-agent and "
         "voice-concierge) into one organization and workspace. Writes "
-        "customer-visible data: run it only where that is approved."
+        "customer-visible data: run it only where that is approved. The "
+        "ClickHouse rows of earlier runs are never removed: each --reset of a "
+        "full run leaves them there under a retired project, where they keep "
+        "costing storage and trace_dict memory."
     )
 
     def add_arguments(self, parser):
@@ -2810,7 +4816,15 @@ class Command(BaseCommand):
         parser.add_argument(
             "--reset",
             action="store_true",
-            help="Delete what an earlier run wrote, then seed again.",
+            help=(
+                "Replace what an earlier run wrote. Its Topics rows are deleted "
+                "and written again. A project whose every unit was written to "
+                "ClickHouse is retired (soft-deleted, with anything saved in it) "
+                "and seeded again under a new id, so links to it change. Its "
+                "ClickHouse rows stay for good and keep costing storage and "
+                "trace_dict memory: about 1.3 KB a trace, so some 2 GB for each "
+                "reset at full scale."
+            ),
         )
         parser.add_argument(
             "--end",
@@ -2826,13 +4840,38 @@ class Command(BaseCommand):
             "--span-units",
             dest="span_units",
             type=int,
-            default=DEFAULT_SPAN_UNITS,
+            default=None,
             help=(
-                "Support-agent sessions to write to ClickHouse, the newest of "
-                "each topic this week; coding-agent gets a quarter as many "
-                "traces. The units the root causes, the report and each "
-                "topic's example cards show come on top. 0 writes none "
-                f"(default {DEFAULT_SPAN_UNITS:,}, at most {MAX_SPAN_UNITS:,})."
+                "Instead of every unit, write only this many support-agent "
+                "sessions to ClickHouse, the newest of each topic this week; "
+                "coding-agent gets a quarter as many traces. The units the "
+                "root causes, the report and each topic's example cards show "
+                "come on top. 0 writes none (at most "
+                f"{MAX_SPAN_UNITS:,}). Observe, the filters and Ask then read "
+                "fewer units than Topics counts."
+            ),
+        )
+        parser.add_argument(
+            "--every-unit",
+            dest="every_unit",
+            action="store_true",
+            help=(
+                "Write every unit Topics counts to ClickHouse (each "
+                "support-agent session and coding-agent trace of both weeks), "
+                "so every view reads the same population. The default unless "
+                "--span-units is given. About ten spans a session."
+            ),
+        )
+        parser.add_argument(
+            "--map-units",
+            dest="map_units",
+            type=int,
+            default=DEFAULT_MAP_UNITS,
+            help=(
+                "Units of each project given map vectors in every grouping, "
+                "then laid out by the map's own job so the conversation map "
+                f"draws at once. 0 writes none (default {DEFAULT_MAP_UNITS:,}, "
+                f"at most {MAX_MAP_UNITS:,})."
             ),
         )
 
@@ -2847,11 +4886,22 @@ class Command(BaseCommand):
         batch = int(options.get("batch_size") or DEFAULT_BATCH)
         if batch < MIN_BATCH:
             raise CommandError(f"--batch-size must be at least {MIN_BATCH}.")
-        span_units = options.get("span_units")
-        span_units = DEFAULT_SPAN_UNITS if span_units is None else int(span_units)
+        # Every unit's ClickHouse rows, kept with the Topics rows and written
+        # after the commit (``_insights_demo_spans.Every``), unless a number
+        # of the newest units is asked for instead: then Topics counts more
+        # units than Observe, the filters and Ask read.
+        given = options.get("span_units")
+        every = bool(options.get("every_unit")) or given is None
+        span_units = DEFAULT_SPAN_UNITS if given is None else int(given)
         if not 0 <= span_units <= MAX_SPAN_UNITS:
             raise CommandError(
                 f"--span-units must be from 0 to {MAX_SPAN_UNITS:,} (0 writes none)."
+            )
+        map_units = options.get("map_units")
+        map_units = DEFAULT_MAP_UNITS if map_units is None else int(map_units)
+        if not 0 <= map_units <= MAX_MAP_UNITS:
+            raise CommandError(
+                f"--map-units must be from 0 to {MAX_MAP_UNITS:,} (0 writes none)."
             )
         organization, workspace, user = resolve_scope(options)
         try:
@@ -2859,6 +4909,8 @@ class Command(BaseCommand):
         except ValueError as exc:
             raise CommandError(f"--end: {exc}") from exc
 
+        writers: list = []
+        replaced: list[tuple[Project, Project]] = []
         with transaction.atomic():
             projects = [
                 ensure_project(spec, organization, workspace, user) for spec in PROJECTS
@@ -2868,55 +4920,95 @@ class Command(BaseCommand):
                 removed = reset(projects, batch)
             elif already_seeded(projects):
                 raise CommandError(ALREADY_SEEDED)
+            for i, (spec, project) in enumerate(zip(PROJECTS, projects, strict=True)):
+                if demo_spans.spent(project, every):
+                    projects[i] = replace_project(spec, project, workspace, user)
+                    replaced.append((project, projects[i]))
             seeds = []
             for spec, project in zip(PROJECTS, projects, strict=True):
                 seed = ProjectSeed(
                     spec, project, timeline, scale=scale, batch=batch, user=user
                 )
-                seed.picker = demo_spans.picker_for(seed, span_units)
+                if every:
+                    writer = demo_spans.every_for(seed, prompt_ids(projects[0]))
+                    if writer is not None:
+                        writers.append(writer)
+                    seed.picker = writer
+                else:
+                    seed.picker = demo_spans.picker_for(seed, span_units)
+                seed.map_units = map_units
                 seed.run()
                 seeds.append(seed)
             support = seeds[0]
             prompt = seed_prompt(support)
-            seed_explanation(support, prompt)
+            explained = [
+                read_explanation_live(
+                    support.project, seed_explanation(support, prompt)
+                )
+            ]
+            steady = seed_steady_explanation(support, explained[0])
+            if steady is not None:
+                explained.append(steady)
             run = seed_report(support)
+            compared = seed_compare(support, run, prompt)
             # Committed with the Topics rows, before ClickHouse is written: a
             # later --reset then finds whatever this run leaves there.
             demo_spans.note_run(seeds)
 
         if removed is not None:
             self.stdout.write(f"Removed {removed:,} rows of an earlier run.")
+        for old, new in replaced:
+            self.stdout.write(
+                f"{new.name}: seeded again as project {new.id}. The copy before "
+                f"it, {old.id}, is retired; its ClickHouse rows stay and keep "
+                "costing storage and trace_dict memory."
+            )
         for seed in seeds:
             counts = seed.counts
+            assigned = sum(counts[f"assignments_{lens}"] for lens in MAP_LENSES)
             self.stdout.write(
                 f"{seed.spec.name}: {counts['want_topics']} want topics, "
                 f"{counts['subtopics']} subtopics, {counts['short_topics']} "
-                f"falls-short topics, {counts['facts']:,} units "
-                f"({counts['this_week']:,} this week), "
-                f"{counts['assignments_want'] + counts['assignments_short']:,} "
-                "assignments"
+                f"falls-short topics, {counts['did_topics']} what-the-AI-did "
+                f"groups, {counts['facts']:,} units "
+                f"({counts['this_week']:,} this week), {assigned:,} "
+                f"assignments, {counts['map_units']:,} with map vectors"
             )
+        for line in lay_out_maps(seeds):
+            self.stdout.write(line)
         markers = sum(seed.counts["markers"] for seed in seeds)
         self.stdout.write(
-            f"Release markers: {markers}. Explanations: 1. Prompt versions: "
-            f"{len(prompt) - 1}. Reports: 1 ({run.sample_size:,} units)."
+            f"Release markers: {markers}. Explanations: {len(explained)}. "
+            f"Prompt versions: {len(prompt) - 1}. Reports: 1 "
+            f"({run.sample_size:,} units)."
+        )
+        summary = (compared.result or {}).get("summary") or {}
+        findings = len(summary.get("findings") or [])
+        self.stdout.write(
+            f'Compare report: "{compared.config.question}" over '
+            f"{compared.sample_size:,} units, {findings} findings."
         )
         # The Topics rows are committed. ClickHouse comes after, so a refusal
-        # there leaves them in place, and a rerun with --reset writes only the
-        # spans that are missing. A project that gets no spans this run still
-        # has an earlier run's rows taken out, so none outlives its facts.
+        # there leaves them in place. A project kept from an earlier
+        # --span-units run gets only the spans that are missing, and one that
+        # gets no spans this run has that run's rows tombstoned.
         plans = demo_spans.plans(seeds, prompt)
         if not plans:
             self.stdout.write("ClickHouse: nothing written (--span-units 0).")
+            self._stories(seeds)
             return
-        published = demo_spans.publish(plans, timeline)
+        if every:
+            published = demo_spans.write_every(writers, timeline)
+        else:
+            published = demo_spans.publish(plans, timeline)
         for done in published:
             self.stdout.write(done.summary())
-        if not span_units:
+        if not every and not span_units:
             self.stdout.write(
                 "ClickHouse: nothing written (--span-units 0); the rows of an "
                 "earlier run were taken out."
             )
+            self._stories(seeds)
             return
         from tracer.management.commands import _insights_demo_ask as demo_ask
 
@@ -2925,6 +5017,39 @@ class Command(BaseCommand):
         note = align_cause(support.project, prompt)
         if note:
             self.stdout.write(note)
-        for line in demo_ask.seed_asks(plans, timeline, user):
+        # The snapshots' span lanes, read again now the spans are there.
+        for line in relane_saved(support.project):
+            self.stdout.write(line)
+        # The evals' results on the spanned traces, which the eval filters
+        # and Observe read (``scenarios.write_eval_results``).
+        with transaction.atomic():
+            for line in scenarios.write_eval_results(plans):
+                self.stdout.write(line)
+        starter = demo_ask.run_starter(organization, user)
+        # A reviewer's scores on a share of the sessions, under the
+        # project's annotation labels (``_insights_demo_annotations``).
+        from tracer.management.commands import _insights_demo_annotations as notes
+
+        with transaction.atomic():
+            for line in notes.seed_annotations(plans, starter):
+                self.stdout.write(line)
+        for line in demo_ask.seed_asks(plans, timeline, starter):
             self.stdout.write(line)
         self.stdout.write(demo_ask.KEY_NOTE)
+        # How the agent behaves with the release's prompt version and
+        # without it, read from the spans by the explainer's own stage.
+        line = scenarios.read_behaviour(explanation_id(support.project.id))
+        if line:
+            self.stdout.write(line)
+        self._stories(seeds, plans)
+
+    def _stories(self, seeds, plans=None) -> None:
+        """The scenarios' Why stories, each asked of the explainer over the
+        seeded data once it is all written (``scenarios.seed_stories``), and
+        with the spans' ``plans`` the eval story's re-score."""
+        for line in scenarios.seed_stories(seeds):
+            self.stdout.write(line)
+        # The eval's own change, read from its results as Observe reads them,
+        # and its re-score over every unit's rows.
+        for line in scenarios.seed_eval_story(seeds, plans):
+            self.stdout.write(line)

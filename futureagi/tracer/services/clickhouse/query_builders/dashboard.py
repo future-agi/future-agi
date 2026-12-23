@@ -3616,6 +3616,7 @@ class DashboardQueryBuilder:
         deadline: "ReadDeadline | None" = None,
         trace_execute: "EvidenceExecute | None" = None,
         memo: dict[Any, Any] | None = None,
+        degrade_on_lookup_error: bool = False,
     ) -> list[tuple[dict, list[dict]]]:
         """Gate URL-bearing dashboard breakdown labels by trace recording verdicts.
 
@@ -3626,6 +3627,10 @@ class DashboardQueryBuilder:
         slots, a failed or timed-out lookup, a read-only lane) are dropped. The
         metric keeps its completeness, so the widget still renders every other
         row instead of failing the whole query.
+
+        With ``degrade_on_lookup_error`` (the exact-snapshot worker), a metric
+        whose lookup failed or timed out is marked degraded instead, so the
+        snapshot is not published and the refresh is retried.
         """
         if not self.breakdowns or not metric_results:
             return metric_results
@@ -3684,6 +3689,7 @@ class DashboardQueryBuilder:
                 parsed_rows.append((row, True, parts if row_checkable else None))
 
             served_by_slot: dict[int, frozenset[str]] = {}
+            lookup_errored = False
             for (slot_idx, slot_kind, slot_key), candidates in needed.items():
                 attribute_key: str | None = None
                 use_tag_array = False
@@ -3720,6 +3726,7 @@ class DashboardQueryBuilder:
                     memo=active_memo,
                 )
                 served_by_slot[slot_idx] = verdicts.served
+                lookup_errored = lookup_errored or verdicts.errored
 
             filtered_rows: list[dict] = []
             for row, is_url_row, row_parts in parsed_rows:
@@ -3735,7 +3742,14 @@ class DashboardQueryBuilder:
                 ):
                     filtered_rows.append(row)
 
-            gated_results.append((metric_info, filtered_rows))
+            if lookup_errored and degrade_on_lookup_error:
+                updated_info = dict(metric_info)
+                updated_info["query_complete"] = False
+                updated_info["query_status"] = "degraded"
+                updated_info["query_error_code"] = "query_failed"
+                gated_results.append((updated_info, filtered_rows))
+            else:
+                gated_results.append((metric_info, filtered_rows))
 
         return gated_results
 
@@ -4865,13 +4879,14 @@ class DashboardQueryBuilder:
                         raise InvalidMetricCombinationError(
                             "Range filters require numeric annotation output"
                         )
-                    json_key = "value" if output_type == "thumbs_up_down" else "text"
                     filter_expr = (
-                        f"JSONExtract({annotation_alias}.value, '{json_key}', "
+                        f"JSONExtract({annotation_alias}.value, 'text', "
                         "'Nullable(String)')"
                     )
                     filter_value = _coerce_string_filter_value(val, op)
                     if output_type == "thumbs_up_down":
+                        # The vote the annotation metric counts, however stored.
+                        filter_expr = thumbs_vote_sql_expr(f"{annotation_alias}.value")
                         thumb_tokens = {
                             "thumbs up": "up",
                             "thumbs down": "down",
@@ -4900,11 +4915,19 @@ class DashboardQueryBuilder:
                             filter_value = thumb_tokens.get(
                                 filter_value.strip().lower(), filter_value
                             )
-                    filter_condition = f"{filter_expr} IS NOT NULL AND " + (
-                        f"notEmpty({filter_expr})"
-                        if is_presence
-                        else f"{filter_expr} {op_symbol} %({val_key})s"
-                    )
+                    if output_type == "thumbs_up_down":
+                        # A blank or unknown vote matches no filter, negative included.
+                        filter_condition = f"{filter_expr} IN ('up', 'down')"
+                        if not is_presence:
+                            filter_condition += (
+                                f" AND {filter_expr} {op_symbol} %({val_key})s"
+                            )
+                    else:
+                        filter_condition = f"{filter_expr} IS NOT NULL AND " + (
+                            f"notEmpty({filter_expr})"
+                            if is_presence
+                            else f"{filter_expr} {op_symbol} %({val_key})s"
+                        )
                 else:
                     raise InvalidMetricCombinationError(
                         f"'{leaf_column}' annotations of type "

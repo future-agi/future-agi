@@ -132,6 +132,15 @@ func TestStreamChecker_DisclaimerMode(t *testing.T) {
 	if res.Disclaimer == "" {
 		t.Fatal("expected disclaimer text")
 	}
+	// Finish with no new text since the chunk check must still return the
+	// pending disclaimer so stream handlers never drop it at stream end.
+	fin := sc.Finish(context.Background())
+	if fin.Blocked {
+		t.Fatal("disclaimer mode Finish should not block")
+	}
+	if fin.Disclaimer != res.Disclaimer {
+		t.Fatalf("Finish disclaimer = %q, want %q", fin.Disclaimer, res.Disclaimer)
+	}
 }
 
 func TestStreamChecker_IntervalRespected(t *testing.T) {

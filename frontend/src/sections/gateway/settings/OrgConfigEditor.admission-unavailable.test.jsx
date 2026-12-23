@@ -139,7 +139,7 @@ describe("stored daily admission caps while the switch can't be turned on", () =
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
-        { cost_tracking: { enabled: true } },
+        { cost_tracking: { enabled: true }, expected_version: 4 },
         expect.anything(),
       );
       // The stored switch is untouched: no admission write, still on.

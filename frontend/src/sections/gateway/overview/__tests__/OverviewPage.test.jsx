@@ -574,6 +574,7 @@ describe("AI Gateway overview", () => {
     ["Cost", "/dashboard/gateway/analytics/cost"],
     ["Avg latency", "/dashboard/gateway/analytics/latency"],
     ["Error rate", "/dashboard/gateway/analytics/errors"],
+    ["Cache hit rate", "/dashboard/gateway/providers/cache"],
   ])("opens Analytics from the %s figure", async (label, href) => {
     renderPage();
     const kpis = within(screen.getByTestId("overview-kpis"));
