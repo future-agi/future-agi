@@ -1,0 +1,184 @@
+import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
+import axios from "src/utils/axios";
+
+import AddProviderDialog from "./AddProviderDialog";
+
+vi.mock("./providerDiscovery", () => ({
+  PROVIDER_MODEL_DISCOVERY_ENABLED: true,
+}));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+// The real hooks run; only the HTTP client is replaced. It rejects with the
+// error body itself, as the axios interceptor in src/utils/axios.js does.
+vi.mock("src/utils/axios", () => ({
+  default: { get: vi.fn(), post: vi.fn() },
+  endpoints: {
+    gateway: {
+      config: () => "/config/",
+      providers: () => "/providers/",
+      updateProvider: () => "/update-provider/",
+      providerCredentials: { fetchModels: "/fetch_models/" },
+    },
+  },
+}));
+
+const LOOKUP_REFUSED = {
+  status: false,
+  code: "provider_auth_rejected",
+  message: "Provider denied model lookup. Check the API key and permissions.",
+  statusCode: 502,
+};
+const LOOKUP_FAILED = {
+  status: false,
+  code: "error",
+  message:
+    "Could not load the provider's models. Check the base URL or enter model IDs manually.",
+  statusCode: 502,
+};
+const SAVED = {
+  name: "openai",
+  config: { base_url: "https://api.openai.com", api_format: "openai" },
+};
+const REFUSED_TEXT = /The provider refused this key/;
+const REPLACE_TITLE = "Replace the saved key with a refused one?";
+// The dialog's 600 ms fetch debounce plus a loaded host.
+const DEBOUNCED = { timeout: 4000 };
+
+let typedLookup;
+
+const postsTo = (url) =>
+  axios.post.mock.calls.filter(([calledUrl]) => calledUrl === url);
+const savedConfig = () => postsTo("/update-provider/")[0][1].config;
+const keyField = () => screen.getByLabelText(/^API key/);
+const typeKey = (value) => fireEvent.change(keyField(), { target: { value } });
+const press = (name) => userEvent.click(screen.getByRole("button", { name }));
+
+function openDialog(props = {}) {
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+      }
+    >
+      <AddProviderDialog open onClose={vi.fn()} gatewayId="gw-1" {...props} />
+    </QueryClientProvider>,
+  );
+}
+
+async function replaceKeyWith(value) {
+  openDialog({ provider: SAVED });
+  fireEvent.click(await screen.findByTestId("update-provider-key-btn"));
+  typeKey(value);
+}
+
+beforeEach(() => {
+  typedLookup = () => Promise.reject(LOOKUP_REFUSED);
+  axios.post.mockReset();
+  axios.post.mockImplementation((url, body) => {
+    if (url === "/update-provider/") {
+      return Promise.resolve({ data: { result: { gateway_synced: true } } });
+    }
+    if (body.api_key) return typedLookup(body);
+    return Promise.resolve({ data: { result: { models: ["gpt-4o"] } } });
+  });
+});
+
+describe("AddProviderDialog with a key the provider refuses", () => {
+  it("says so on the key field and keeps the saved key until the user confirms", async () => {
+    await replaceKeyWith("sk-refused");
+
+    expect(
+      await screen.findByText(REFUSED_TEXT, {}, DEBOUNCED),
+    ).toHaveTextContent("The saved key stays in use until you save a new one.");
+    expect(keyField()).toHaveAttribute("aria-invalid", "true");
+
+    await press("Save changes");
+    const confirm = (await screen.findByText(REPLACE_TITLE)).closest(
+      '[role="dialog"]',
+    );
+    expect(postsTo("/update-provider/")).toHaveLength(0);
+
+    await userEvent.click(
+      within(confirm).getByRole("button", { name: "Go back" }),
+    );
+    await waitFor(() => expect(screen.queryByText(REPLACE_TITLE)).toBeNull());
+    expect(postsTo("/update-provider/")).toHaveLength(0);
+    expect(keyField()).toHaveValue("sk-refused");
+  });
+
+  it("saves the refused key once the user confirms, for a key that may not list models", async () => {
+    await replaceKeyWith("sk-limited");
+    await screen.findByText(REFUSED_TEXT, {}, DEBOUNCED);
+
+    await press("Save changes");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Save this key anyway" }),
+    );
+
+    await waitFor(() => expect(postsTo("/update-provider/")).toHaveLength(1));
+    expect(savedConfig()).toMatchObject({
+      api_key: "sk-limited",
+      models: ["gpt-4o"],
+    });
+  });
+
+  it("drops the refusal as soon as the key is changed", async () => {
+    await replaceKeyWith("sk-refused");
+    await screen.findByText(REFUSED_TEXT, {}, DEBOUNCED);
+
+    typedLookup = () =>
+      Promise.resolve({ data: { result: { models: ["gpt-4o"] } } });
+    typeKey("sk-good");
+    expect(screen.queryByText(REFUSED_TEXT)).toBeNull();
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeEnabled(),
+      DEBOUNCED,
+    );
+
+    await press("Save changes");
+    await waitFor(() => expect(postsTo("/update-provider/")).toHaveLength(1));
+    expect(screen.queryByText(REPLACE_TITLE)).toBeNull();
+    expect(savedConfig().api_key).toBe("sk-good");
+  });
+
+  it("does not ask when the lookup failed without a verdict on the key", async () => {
+    typedLookup = () => Promise.reject(LOOKUP_FAILED);
+    await replaceKeyWith("sk-unknown");
+    await screen.findByText(LOOKUP_FAILED.message, {}, DEBOUNCED);
+
+    expect(screen.queryByText(REFUSED_TEXT)).toBeNull();
+    await press("Save changes");
+    await waitFor(() => expect(postsTo("/update-provider/")).toHaveLength(1));
+    expect(screen.queryByText(REPLACE_TITLE)).toBeNull();
+  });
+
+  it("asks before it adds a provider with a refused key and hand-typed models", async () => {
+    openDialog();
+    typeKey("sk-refused");
+    expect(
+      await screen.findByText(REFUSED_TEXT, {}, DEBOUNCED),
+    ).not.toHaveTextContent("saved key");
+
+    const models = screen.getByLabelText("Model ID");
+    fireEvent.change(models, { target: { value: "gpt-4o" } });
+    fireEvent.keyDown(models, { key: "Enter" });
+    await press("Add provider");
+
+    expect(
+      await screen.findByText("Save a key the provider refused?"),
+    ).toBeVisible();
+    expect(postsTo("/update-provider/")).toHaveLength(0);
+  });
+});

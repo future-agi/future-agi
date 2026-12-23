@@ -730,4 +730,137 @@ describe("WorkspaceBreakdown", () => {
     expect(screen.getByText("1 to 26 GB")).toBeInTheDocument();
     expect(screen.getByText("Hide pricing tiers")).toBeInTheDocument();
   });
+
+  it("derives full multi-month billing period end and scales CSV export for 3M/6M/12M", async () => {
+    const {
+      default: UsageSummaryV2,
+      resolveEffectiveBillingPeriodEnd,
+      buildUsageCSV,
+      buildUsageCSVFilename,
+      formatBillingPeriodRange,
+    } = await import("../UsageSummaryV2");
+
+    // Helper unit assertions: when API returns only the start month's end date,
+    // extend to the last calendar day of period_end (including leap years).
+    expect(resolveEffectiveBillingPeriodEnd("2026-10-31", "2026-12")).toBe(
+      "2026-12-31",
+    );
+    expect(resolveEffectiveBillingPeriodEnd("2026-01-31", "2026-12")).toBe(
+      "2026-12-31",
+    );
+    expect(resolveEffectiveBillingPeriodEnd("2024-01-31", "2024-02")).toBe(
+      "2024-02-29",
+    );
+    expect(resolveEffectiveBillingPeriodEnd("2026-12-31", undefined)).toBe(
+      "2026-12-31",
+    );
+    expect(resolveEffectiveBillingPeriodEnd("2026-12-31", "2026-12")).toBe(
+      "2026-12-31",
+    );
+
+    // CSV filename reflects multi-month ranges while preserving single-month naming.
+    expect(buildUsageCSVFilename("2026-12", undefined)).toBe(
+      "usage-2026-12.csv",
+    );
+    expect(buildUsageCSVFilename("2026-10", "2026-12")).toBe(
+      "usage-2026-10-to-2026-12.csv",
+    );
+    expect(buildUsageCSVFilename("2026-01", "2026-12")).toBe(
+      "usage-2026-01-to-2026-12.csv",
+    );
+
+    // CSV rows include Period column and scale Free Allowance by periodMonthCount,
+    // making 3M and 12M exports distinct even when usage is zero.
+    const sampleDims = [
+      {
+        display_name: "Simulations",
+        current_usage: 0,
+        display_unit: "runs",
+        free_allowance: 10,
+        projected_usage: 0,
+        estimated_cost: 0,
+      },
+    ];
+    const csv3m = buildUsageCSV(sampleDims, {
+      period: "2026-10",
+      periodEnd: "2026-12",
+      periodMonthCount: 3,
+      billingPeriodStart: "2026-10-01",
+      billingPeriodEnd: "2026-12-31",
+    });
+    const csv12m = buildUsageCSV(sampleDims, {
+      period: "2026-01",
+      periodEnd: "2026-12",
+      periodMonthCount: 12,
+      billingPeriodStart: "2026-01-01",
+      billingPeriodEnd: "2026-12-31",
+    });
+    expect(csv3m).not.toBe(csv12m);
+    expect(csv3m).toContain(
+      '"Period","Dimension","Current Usage","Unit","Free Allowance","Projected","Estimated Cost"',
+    );
+    expect(csv3m).toContain(
+      '"2026-10-01 to 2026-12-31","Simulations","0","runs","30","0","0"',
+    );
+    expect(csv12m).toContain(
+      '"2026-01-01 to 2026-12-31","Simulations","0","runs","120","0","0"',
+    );
+
+    // Rendered component test: when API returns only start-month billing_period_end
+    // on 3M, UI still renders the full 3M range and non-zero days remaining.
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth() + 1;
+    const endYYYYMM = `${curYear}-${String(curMonth).padStart(2, "0")}`;
+    const startDate = new Date(curYear, now.getMonth() - 2, 1);
+    const startYear = startDate.getFullYear();
+    const startMonth = startDate.getMonth() + 1;
+    const startLastDay = new Date(startYear, startMonth, 0).getDate();
+    const startFirstIso = `${startYear}-${String(startMonth).padStart(2, "0")}-01`;
+    const startLastIso = `${startYear}-${String(startMonth).padStart(2, "0")}-${String(startLastDay).padStart(2, "0")}`;
+    const expectedEndIso = resolveEffectiveBillingPeriodEnd(
+      startLastIso,
+      endYYYYMM,
+    );
+    const expectedRangeText = formatBillingPeriodRange(
+      startFirstIso,
+      expectedEndIso,
+    );
+
+    mockGet.mockImplementation((url, config) => {
+      if (url === "/usage/v2/usage-overview/") {
+        if (config?.params?.period_end) {
+          return Promise.resolve({
+            data: {
+              result: {
+                ...BASE_OVERVIEW,
+                plan: "payg",
+                plan_display_name: "Pay-as-you-go",
+                period: config.params.period,
+                billing_period_start: startFirstIso,
+                billing_period_end: startLastIso,
+              },
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            result: {
+              ...BASE_OVERVIEW,
+              plan: "payg",
+              plan_display_name: "Pay-as-you-go",
+            },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: { result: { banners: [], series: [], workspaces: [] } },
+      });
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+    await userEvent.click(await screen.findByRole("button", { name: "3M" }));
+
+    expect(await screen.findByText(expectedRangeText)).toBeInTheDocument();
+  });
 });

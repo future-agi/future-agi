@@ -133,17 +133,18 @@ export default function RunTab({ sandbox }) {
   // page header's Resume is the one Resume either way.
   const waking = sandbox.state === "hibernated" && sandbox.autoResume === true;
   if (sandbox.state !== "active" && !waking && !live) {
+    const stopped = ["hibernated", "paused"].includes(sandbox.state);
     const asleep = (
       <StatePanel
         compact
         icon="pause"
         title={
-          sandbox.state === "hibernated"
-            ? "This sandbox is hibernated"
+          stopped
+            ? `This sandbox is ${sandbox.state}`
             : "This sandbox isn't running"
         }
         description={
-          sandbox.state === "hibernated"
+          stopped
             ? "Commands run in its container, which starts again when you resume it. Its files are kept."
             : "Commands run in its container, which is not running."
         }

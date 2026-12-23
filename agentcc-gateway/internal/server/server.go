@@ -71,6 +71,12 @@ type Server struct {
 	listenAddrs          map[string]string
 	stopCertReload       context.CancelFunc
 	shuttingDown         bool
+	reqBaseCtx           context.Context
+	cancelRequests       context.CancelCauseFunc
+	inFlightMu           sync.Mutex
+	inFlight             int
+	inFlightZero         chan struct{}
+	shutdownCancelGrace  time.Duration
 	internalServer       *http.Server
 	internalInitErr      error
 	router               *Router
@@ -305,6 +311,14 @@ func (s *Server) servedBy(rc *models.RequestContext) (providers.Provider, bool) 
 func (s *Server) SetKeyRevocationPublisher(pub KeyRevocationPublisher) {
 	if s.keyHandlers != nil {
 		s.keyHandlers.SetRevocationPublisher(pub)
+	}
+}
+
+// SetSharedCreatedKeyStore attaches a shared store for newly created keys so
+// keys minted on one replica can immediately authenticate on another.
+func (s *Server) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
+	if s.keyHandlers != nil {
+		s.keyHandlers.SetSharedCreatedKeyStore(store)
 	}
 }
 
@@ -955,8 +969,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// through this server's own chain under an in-process delegated person:
 	// its own request id, the batch trace, org config, providers, guardrails,
 	// budgets, credits and request log. No key is minted or forwarded. A
-	// cluster node with Redis keeps its batches there.
-	s.batchProcessor = s.newBatchProcessor(redisClient)
+	// cluster node with Redis keeps its batches there, on the state stores'
+	// own circuit breaker so large batch traffic cannot trip the main breaker.
+	s.batchProcessor = s.newBatchProcessor(stateRedis)
 	s.registerInternalInspection("internal.batch", "batch executor has no authenticated inspection context")
 	adminRouter.Handle("POST", "/-/delegated/v1/chat/completions", s.delegatedChatHandler)
 	adminRouter.Handle("POST", "/-/batches", s.submitBatchHandler)
@@ -975,6 +990,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		s.keyHandlers = NewKeyHandlers(keyStore, cfg.Admin.Token)
 		s.keyHandlers.SetAdminAuth(s.matchAdminBearer)
 		s.keyHandlers.authoringMeterReady = cfg.Auth.Enabled && redisClient != nil && cfg.ControlPlane.URL != "" && cfg.ControlPlane.WebhookSecret != ""
+		if stateRedis != nil {
+			sharedKeys := redisstate.NewSharedKeyStore(stateRedis, redisPrefix+"created_key:")
+			keyStore.SetSharedKeyLookup(sharedKeys.Lookup)
+			s.keyHandlers.SetSharedCreatedKeyStore(sharedKeys)
+		}
 		adminRouter.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		adminRouter.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
 		adminRouter.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)
@@ -1233,7 +1253,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		})
 		slog.Info("scheduled completions enabled", "workers", cfg.Routing.Scheduled.WorkerCount)
 	}
+	sessionStreams := newSessionStreamRoutes(cfg)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
+	// Bound total and per-org in-flight request body bytes after key auth has
+	// resolved the org identity and before any middleware reads r.Body.
+	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,
@@ -1243,6 +1267,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// KeyAuth applies the pipeline's IP rules on every gated path, with its
 	// own ip_acl instance (keyGateIPACL). It also applies a scoped key's
 	// scope on every route (key_scope.go).
+	// Per-org in-flight cap runs right after KeyAuthScoped so one organization's
+	// slow or retrying upstream cannot fill the global MaxInFlight gate.
+	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), sessionStreams.match)(handler)
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
@@ -1251,7 +1278,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
 	// GETs (session_streams.go).
-	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, newSessionStreamRoutes(cfg).match)(handler)
+	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, sessionStreams.match)(handler)
 	// Every IP rule (KeyAuth's and the pipeline's, through ClientIP) reads the
 	// client IP this resolves: the TCP peer, or with server.trusted_proxies
 	// the X-Forwarded-For entry its trusted proxies vouch for. With neither
@@ -1294,8 +1321,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		handler = serviceAuth.Observe(handler)
 	}
 	handler = router.preserveEscapedRoutePath(handler)
+	s.reqBaseCtx, s.cancelRequests = context.WithCancelCause(context.Background())
+
 	handler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(handler)
 	handler = middleware.Recovery(handler)
+	handler = s.trackInFlight(handler)
 
 	s.httpServer = &http.Server{
 		Addr:              cfg.Addr(),
@@ -1331,6 +1361,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		adminHandler = middleware.RequestID(adminHandler)
 		adminHandler = middleware.Recovery(adminHandler)
 		adminHandler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(adminHandler)
+		adminHandler = s.trackInFlight(adminHandler)
 		s.adminServer = &http.Server{
 			Addr:              adminAddr,
 			Handler:           adminHandler,
@@ -1564,7 +1595,7 @@ func (s *Server) MarkInitialSyncDone() {
 }
 
 // SetStateStoreDurability records the startup Redis durability probe result so
-// GET /readyz can include it without querying Redis on each readiness poll.
+// the admin's GET /-/health can show it without querying Redis again.
 func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
 	if report == nil {
 		s.stateStoreDurability.Store(nil)
@@ -1590,6 +1621,9 @@ func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
 // ("control_plane": "pre-733", auth.KeyStore.ControlPlanePre733) until the
 // first 733 answer latches 733 key semantics, so ops can see it.
 // Liveness (/healthz, /livez) does not wait.
+// Anyone can read the answer, so it has neither what the start-up probe found
+// of Redis's settings nor the text of an account pool error: the admin's
+// /-/health has both.
 // Every 503 it answers carries Retry-After, as the early listener's does
 // while the connector catalog loads, so a caller can tell a gateway that is
 // starting from one that failed (OME-1643).
@@ -1597,21 +1631,13 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	w = notReadyRetryAfter{w}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	report := s.stateStoreDurability.Load()
 	writeBody := func(code int, body map[string]any) {
-		if report != nil {
-			body["state_store"] = report
-		}
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(body)
 	}
 	if !s.ready.Load() {
-		if report == nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"not_ready"}`))
-			return
-		}
-		writeBody(http.StatusServiceUnavailable, map[string]any{"status": "not_ready"})
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"status":"not_ready"}`))
 		return
 	}
 	// Redis is reported, not gated on. /readyz is the Kubernetes readiness probe
@@ -1633,38 +1659,16 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		writeBody(http.StatusServiceUnavailable, map[string]any{
 			"status": "not_ready",
 			"reason": "account_pool_vault_unavailable",
-			"detail": s.accountPoolInitErr.Error(),
 		})
 	case s.hosted && !s.hostedDependenciesReady(r.Context()):
-		if report == nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"not_ready","reason":"hosted_dependencies"}`))
-			return
-		}
-		writeBody(http.StatusServiceUnavailable, map[string]any{
-			"status": "not_ready",
-			"reason": "hosted_dependencies",
-		})
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"status":"not_ready","reason":"hosted_dependencies"}`))
 	case s.delegated != nil && s.cfg.Admin.Token != "" && !s.delegated.Ready(time.Now()):
-		if report == nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"not_ready","reason":"delegated nonce epoch warming"}`))
-			return
-		}
-		writeBody(http.StatusServiceUnavailable, map[string]any{
-			"status": "not_ready",
-			"reason": "delegated nonce epoch warming",
-		})
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"status":"not_ready","reason":"delegated nonce epoch warming"}`))
 	case s.waitForKeyList && !s.keyStore.KeyListLoaded() && !s.keyStore.AppHasNoKeyTable():
-		if report == nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"not_ready","reason":"waiting for the first key sync from the control plane"}`))
-			return
-		}
-		writeBody(http.StatusServiceUnavailable, map[string]any{
-			"status": "not_ready",
-			"reason": "waiting for the first key sync from the control plane",
-		})
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"status":"not_ready","reason":"waiting for the first key sync from the control plane"}`))
 	case s.waitForKeyList && !s.TenantStore.OrgConfigsLoaded() && !s.keyStore.AppHasNoKeyTable():
 		writeBody(http.StatusServiceUnavailable, map[string]any{
 			"status": "not_ready",

@@ -400,7 +400,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 			h.recordProviderRateLimitRejection(rc, rlErr)
 			return rlErr
 		}
-		respBody, statusCode, callErr = gp.GenerateContent(callCtx, model, body, headers)
+		respBody, statusCode, callErr = gp.GenerateContent(models.WithRemovedErrorSecretsSink(callCtx, rc), model, body, headers)
 		if callErr != nil {
 			hold.Rollback()
 			return callErr
@@ -828,7 +828,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 			return rlErr
 		}
 		var callErr error
-		respBody, statusCode, callErr = call(ctx)
+		respBody, statusCode, callErr = call(models.WithRemovedErrorSecretsSink(ctx, rc))
 		if callErr != nil {
 			hold.Rollback()
 			return callErr
@@ -923,8 +923,9 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 					return
 				}
 			}
-			status, body, ct := translator.ErrorFromCanonical(apiErr)
 			h.setAgentccErrorHeaders(w, rc)
+			apiErr = inspectionError(w, apiErr)
+			status, body, ct := translator.ErrorFromCanonical(apiErr)
 			models.SetRetryAfter(w, apiErr)
 			w.Header().Set("Content-Type", ct)
 			w.WriteHeader(status)
