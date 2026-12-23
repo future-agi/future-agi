@@ -17,6 +17,7 @@ import {
   isRouteRefusedByGateway,
   isSandboxRouteEnabled,
 } from "../lib/routeCapabilities";
+import { richResult, showsSomething } from "../lib/richResult";
 import CodeResult from "./CodeResult";
 
 function shellSingleQuote(value) {
@@ -147,7 +148,7 @@ function normalizeCodeResponse(res, fallbackDurationMs) {
     : res?.result !== undefined
       ? [res.result]
       : [];
-  const results = rawResults.filter((result) => result != null);
+  const results = rawResults.map(richResult).filter(showsSomething);
   const errorText = formatErrorObject(res?.error);
   const failure = typeof res?.failure === "string" ? res.failure : "";
   const timedOut = Boolean(res?.timedOut);

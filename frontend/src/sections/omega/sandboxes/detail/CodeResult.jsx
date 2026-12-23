@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -6,7 +6,6 @@ import Typography from "@mui/material/Typography";
 
 import SandboxIcon from "../components/SandboxIcon";
 import { CODE_FONT } from "../lib/codeCells";
-import { richResult } from "../lib/richResult";
 
 /** Printed text of a cell. Wide lines scroll, so columns stay in line. */
 export function CodeText({ children, testId, color = "text.primary", sx }) {
@@ -34,6 +33,35 @@ CodeText.propTypes = {
   testId: PropTypes.string,
   color: PropTypes.string,
   sx: PropTypes.object,
+};
+
+const PICTURE = PropTypes.shape({
+  src: PropTypes.string.isRequired,
+  extension: PropTypes.string.isRequired,
+  // Too much to draw in the page: only the download is offered.
+  large: PropTypes.bool,
+});
+
+function DownloadPicture({ image, name }) {
+  return (
+    <Button
+      component="a"
+      href={image.src}
+      download={`${name}.${image.extension}`}
+      size="small"
+      color="inherit"
+      startIcon={<SandboxIcon name="download" size={14} />}
+      data-testid="code-cell-download"
+      sx={{ alignSelf: "flex-start" }}
+    >
+      Download
+    </Button>
+  );
+}
+
+DownloadPicture.propTypes = {
+  image: PICTURE.isRequired,
+  name: PropTypes.string.isRequired,
 };
 
 function ResultImage({ image, text, name }) {
@@ -72,26 +100,13 @@ function ResultImage({ image, text, name }) {
           borderRadius: 0.5,
         }}
       />
-      <Button
-        component="a"
-        href={image.src}
-        download={`${name}.${image.extension}`}
-        size="small"
-        color="inherit"
-        startIcon={<SandboxIcon name="download" size={14} />}
-        data-testid="code-cell-download"
-      >
-        Download
-      </Button>
+      <DownloadPicture image={image} name={name} />
     </Box>
   );
 }
 
 ResultImage.propTypes = {
-  image: PropTypes.shape({
-    src: PropTypes.string.isRequired,
-    extension: PropTypes.string.isRequired,
-  }).isRequired,
+  image: PICTURE.isRequired,
   text: PropTypes.string,
   name: PropTypes.string.isRequired,
 };
@@ -156,29 +171,51 @@ ResultTable.propTypes = {
   }).isRequired,
 };
 
-/** One result of a cell: a chart, a table or text. */
-export default function CodeResult({ result, name }) {
-  const { image, table, text, omitted } = useMemo(
-    () => richResult(result),
-    [result],
-  );
+/** One result of a cell, as `richResult` gives it: a chart, a table or text. */
+function CodeResult({ result, name }) {
+  const { image, table, text, note } = result;
+  const [asText, setAsText] = useState(false);
+  const drawn = image && !image.large;
+  // The text form has every row, unless it is only the name of an object.
+  const hasMoreRows =
+    table?.more > 0 && text.split("\n").length > table.rows.length;
   return (
     <>
-      {image && <ResultImage image={image} text={text} name={name} />}
-      {!image && table && <ResultTable table={table} />}
-      {!image && !table && text && (
+      {drawn && <ResultImage image={image} text={text} name={name} />}
+      {!drawn && table && !asText && <ResultTable table={table} />}
+      {!drawn && (!table || asText) && text && (
         <CodeText testId="code-cell-result">{text}</CodeText>
       )}
-      {omitted && (
+      {hasMoreRows && (
+        <Button
+          size="small"
+          color="inherit"
+          onClick={() => setAsText((before) => !before)}
+          data-testid="code-cell-as-text"
+          sx={{ alignSelf: "flex-start" }}
+        >
+          {asText ? "Show as table" : "Show all rows as text"}
+        </Button>
+      )}
+      {note && (
         <Typography typography="s2" color="text.secondary">
-          {omitted}
+          {note}
         </Typography>
       )}
+      {image?.large && <DownloadPicture image={image} name={name} />}
     </>
   );
 }
 
 CodeResult.propTypes = {
-  result: PropTypes.any,
+  result: PropTypes.shape({
+    image: PICTURE,
+    table: PropTypes.object,
+    text: PropTypes.string,
+    note: PropTypes.string,
+  }).isRequired,
   name: PropTypes.string.isRequired,
 };
+
+// Typing in the cell above must not draw every table on the page again.
+export default React.memo(CodeResult);
