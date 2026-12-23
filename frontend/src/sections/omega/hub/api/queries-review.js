@@ -119,7 +119,7 @@ export const useRemovePick = () =>
 
 export const usePublisherAction = () =>
   useReviewMutation(
-    ({ handle, action, note }) => hubPost(R.publisherAction(handle, action), { note }),
+    ({ handle, action, ...data }) => hubPost(R.publisherAction(handle, action), data),
     [reviewAll, publicAll],
   );
 

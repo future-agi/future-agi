@@ -1,0 +1,14 @@
+A Future AGI maintainer ended the suspension of {{ handle }}. You can publish again.
+{% if restored %}
+These entries are back as they were:
+{% for ref in restored %}
+- {{ ref }}{% endfor %}
+{% endif %}{% if removed %}
+These entries are still removed:
+{% for ref in removed %}
+- {{ ref }}{% endfor %}
+
+Reply to this email to ask for them back.
+{% endif %}
+The suspension revoked your publishing tokens. Create new ones in Hub settings:
+{{ app_url }}/settings

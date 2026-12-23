@@ -1,0 +1,96 @@
+import React from "react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import me from "../__fixtures__/me-maintainer.json";
+import HubPublishersReviewPage from "../HubPublishersReviewPage";
+import { calls, respond } from "./mockAxios";
+import { renderAt } from "./render";
+
+vi.mock("src/utils/axios", () => import("./mockAxios"));
+
+// Unsuspend offers to bring back what the suspension removed: ticked, with
+// the names, and never done without saying so.
+
+const BASE = "/omega-hub/v1/review/publishers";
+const maker = (removedBySuspension) => ({
+  handle: "maker",
+  displayName: "Maker",
+  tier: "community",
+  suspended: true,
+  removedBySuspension,
+});
+const posted = () => calls.find((call) => call.method === "post")?.data;
+
+async function pressUnsuspend(names) {
+  let current = maker(names);
+  respond([
+    ["get", "/omega-hub/v1/me", me],
+    ["get", BASE, () => [current]],
+    [
+      "post",
+      `${BASE}/maker/unsuspend`,
+      () => {
+        current = { ...maker([]), suspended: false };
+        return current;
+      },
+    ],
+  ]);
+  renderAt(<HubPublishersReviewPage />);
+  const row = await screen.findByTestId("hub-publisher-review-row");
+  fireEvent.change(within(row).getByLabelText("Note (not saved)"), {
+    target: { value: "The wrong publisher." },
+  });
+  fireEvent.click(within(row).getByRole("button", { name: "Unsuspend" }));
+}
+
+describe("Unsuspend", () => {
+  it("names the removed entries and brings them back by default", async () => {
+    await pressUnsuspend(["first-agent", "notes-plugin"]);
+    const box = await screen.findByRole("dialog");
+    expect(box).toHaveTextContent("first-agent, notes-plugin");
+    expect(
+      within(box).getByLabelText(
+        "Bring back the 2 entries that the suspension removed",
+      ),
+    ).toBeChecked();
+    expect(posted()).toBeUndefined();
+    fireEvent.click(
+      within(box).getByRole("button", { name: "Unsuspend publisher" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posted()).toEqual({
+      note: "The wrong publisher.",
+      restoreEntries: true,
+    });
+  });
+
+  it("leaves them removed when the box is cleared", async () => {
+    await pressUnsuspend(["first-agent"]);
+    const box = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(box).getByLabelText(
+        "Bring back the entry that the suspension removed",
+      ),
+    );
+    fireEvent.click(
+      within(box).getByRole("button", { name: "Unsuspend publisher" }),
+    );
+    await waitFor(() => expect(posted()?.restoreEntries).toBe(false));
+  });
+
+  it("needs no box when nothing was removed", async () => {
+    await pressUnsuspend([]);
+    await waitFor(() =>
+      expect(posted()).toEqual({ note: "The wrong publisher." }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shortens a long list of names", async () => {
+    await pressUnsuspend(Array.from({ length: 11 }, (_, i) => `entry-${i}`));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "entry-7 and 3 more",
+    );
+  });
+});

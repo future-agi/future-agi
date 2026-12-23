@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from django.db import transaction
 from django.utils import timezone
 
 from omega_hub.errors import HubError
-from omega_hub.models import Entry, Publisher, Version
+from omega_hub.models import AuditEvent, Entry, Publisher, Version
 from omega_hub.services import audit, blocklist, cache_keys, notify, tokens
 from omega_hub.services.publish import refresh_entry
 
@@ -17,6 +19,8 @@ UNRANK_REASONS = (
     "under investigation",
     "other",
 )
+# The nightly retention run deletes a removed entry's files after this many days.
+REMOVED_DAYS = 90
 
 
 def text(value, name: str, low: int = 1, high: int = 2000) -> str:
@@ -164,6 +168,7 @@ def remove_entry(
     )
     if entry.status == Entry.Status.REMOVED:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "already removed")
+    was = entry.status
     entry.status = Entry.Status.REMOVED
     entry.removed_category, entry.removed_note, entry.removed_by, entry.removed_at = (
         category,
@@ -179,7 +184,7 @@ def remove_entry(
         target_id=entry.pk,
         actor=user,
         publisher=entry.publisher,
-        data={"ref": entry.ref, "category": category},
+        data={"ref": entry.ref, "category": category, "was": was},
     )
     blocklist.block_entry(entry, user, category, note)
     if notify_publisher:
@@ -260,12 +265,38 @@ def suspend_publisher(user, publisher: Publisher, note) -> Publisher:
     return publisher
 
 
+def removed_by_suspension(publisher: Publisher) -> list[Entry]:
+    """The entries this suspension removed: while it lasts nothing else can remove or restore
+    one. None once the retention run may have deleted their files."""
+    since = publisher.suspended_at
+    if since is None or timezone.now() - since >= timedelta(days=REMOVED_DAYS):
+        return []
+    return list(
+        Entry.objects.select_related("publisher")
+        .filter(publisher=publisher, status=Entry.Status.REMOVED, removed_at__gte=since)
+        .order_by("name")
+    )
+
+
+def _was_unlisted(entry: Entry) -> bool:
+    """Whether the publisher had unlisted the entry before it was removed."""
+    events = AuditEvent.objects.filter(target_type="entry", target_id=str(entry.pk))
+    removed = events.filter(action="entry.removed").order_by("-at").first()
+    was = (removed.data or {}).get("was") if removed is not None else None
+    if was is None:  # removed before the state was written down
+        return events.filter(action="entry.unlisted").exists()
+    return was == Entry.Status.UNLISTED
+
+
 @transaction.atomic
-def unsuspend_publisher(user, publisher: Publisher, note) -> Publisher:
-    text(note, "note")
+def unsuspend_publisher(
+    user, publisher: Publisher, note, *, restore_entries: bool = False
+) -> Publisher:
+    note = text(note, "note")
     publisher = Publisher.objects.select_for_update().get(pk=publisher.pk)
     if publisher.suspended_at is None:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "not suspended")
+    entries = removed_by_suspension(publisher)
     publisher.suspended_at, publisher.suspended_reason = None, ""
     publisher.save()
     audit.record(
@@ -274,7 +305,23 @@ def unsuspend_publisher(user, publisher: Publisher, note) -> Publisher:
         target_id=publisher.pk,
         actor=user,
         publisher=publisher,
-        data={"handle": publisher.handle},
+        data={
+            "handle": publisher.handle,
+            "entriesRemoved": len(entries),
+            "entriesRestored": len(entries) if restore_entries else 0,
+        },
+    )
+    if restore_entries:
+        for entry in entries:
+            unlisted = _was_unlisted(entry)
+            restore_entry(user, entry, note)
+            if unlisted:
+                unlist_entry(user, entry, "unlisted before the suspension")
+    refs = [entry.ref for entry in entries]
+    notify.unsuspended(
+        publisher,
+        restored=refs if restore_entries else [],
+        removed=[] if restore_entries else refs,
     )
     return publisher
 

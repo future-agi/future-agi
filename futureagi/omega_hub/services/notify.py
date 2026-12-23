@@ -134,6 +134,15 @@ def moderation(
     )
 
 
+def unsuspended(publisher, *, restored: list[str], removed: list[str]) -> None:
+    """The suspension ended: which entries are back, and which are still removed."""
+    _send(
+        "unsuspended",
+        publisher_emails(publisher),
+        {"handle": publisher.handle, "restored": restored, "removed": removed},
+    )
+
+
 def report_resolved(report, action_taken: bool) -> None:
     _send(
         "report_resolved",
