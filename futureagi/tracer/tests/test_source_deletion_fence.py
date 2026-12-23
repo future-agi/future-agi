@@ -323,6 +323,89 @@ def test_buffered_reconcile_cannot_write_after_retirement(
     assert_retired(source)
 
 
+@pytest.fixture
+def delete_collector_trace(source, monkeypatch):
+    """The delete of a trace known only by its id: a collector's trace has no
+    Postgres row, but Ask runs and eval results that point at it."""
+    from tracer.services import trace_delete
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    monkeypatch.setattr(collector_tombstones, "session_ids_of_traces", lambda *args: [])
+    return lambda: trace_delete._retire_ch_only_dependents(
+        source.project, [str(source.trace.id)]
+    )
+
+
+def _results(source, **filters):
+    return EvalLogger._base_manager.filter(trace=source.trace, **filters)
+
+
+def test_a_collector_delete_takes_the_project_before_what_it_looks_for(
+    source, delete_collector_trace
+):
+    """An Ask run that read the trace while the delete waited goes with the
+    rest, results and all."""
+    add_membership(source)
+    ready, pid = Event(), []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            Project._base_manager.select_for_update(no_key=True).get(
+                pk=source.project.pk
+            )
+            result = pool.submit(worker, delete_collector_trace, ready, pid)
+            assert ready.wait(5)
+            assert Project._meta.db_table in blocked_query(pid[0])
+            assert_no_descendant_writes(
+                pid[0],
+                (EvalLogger, EvalTask, InstantEvalRun, InsightRun, TraceAnnotation),
+            )
+            late, _, _ = instant(
+                source.project, timezone.now(), row_id=str(source.trace.id)
+            )
+            _failing_eval(source.config, source.span, str(late.id))
+        result.result(timeout=10)
+    late.refresh_from_db()
+    assert late.deleted
+    assert _results(source, deleted=True).count() == 2
+
+
+def test_a_collector_delete_takes_the_results_of_the_ask_run_it_ends(
+    source, delete_collector_trace
+):
+    """Ending the run marks its eval task deleted: its results are still
+    found, and go with it."""
+    entry, _ = add_membership(source)
+
+    delete_collector_trace()
+
+    source.task.refresh_from_db()
+    entry.refresh_from_db()
+    assert source.task.deleted and entry.deleted
+
+
+def test_a_result_stored_during_a_collector_delete_is_swept_with_the_rest(
+    source, delete_collector_trace
+):
+    """A reconcile that holds the Ask run's task stores the result it has
+    read. The delete waits for it, so its sweep must come after that wait."""
+    ready, pid, pending = Event(), [], []
+    root_response = source.reader.list_root_spans_by_trace_ids.return_value
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def roots(*args, **kwargs):
+            pending.append(pool.submit(worker, delete_collector_trace, ready, pid))
+            assert ready.wait(5)
+            assert EvalTask._meta.db_table in blocked_query(pid[0])
+            return root_response
+
+        source.reader.list_root_spans_by_trace_ids.side_effect = roots
+        assert reconciler.reconcile(source.task).created == 1
+        pending[0].result(timeout=10)
+
+    assert _results(source, deleted=True).count() == 1
+    assert not _results(source, deleted=False).exists()
+
+
 @pytest.mark.parametrize("edge", ["trace", "version"])
 def test_lost_worker_recovery_releases_entry_before_answer_copy(
     source, monkeypatch, edge

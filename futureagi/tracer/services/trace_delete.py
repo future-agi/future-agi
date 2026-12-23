@@ -224,6 +224,7 @@ def _retire_ch_only_dependents(
     from model_hub.models.score import Score
     from tracer.models.eval_task import EvalTask
     from tracer.models.observation_span import EvalLogger
+    from tracer.models.project import Project
     from tracer.models.trace_annotation import TraceAnnotation
     from tracer.services.analysis_retention import retire_analysis_sources
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
@@ -233,12 +234,25 @@ def _retire_ch_only_dependents(
     until = {"created_at__lte": cutoff} if cutoff is not None else {}
     span_ids = list(span_ids)
     with transaction.atomic():
+        # The project first, as every removal takes it.
+        list(
+            Project._base_manager.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk=project.id)
+            .values_list("pk", flat=True)
+        )
+        # Before the retirement: it marks tasks deleted, and those are not
+        # listed here any more.
         task_ids = [
             str(task_id)
             for task_id in EvalTask.no_workspace_objects.filter(
                 project_id=project.id
             ).values_list("id", flat=True)
         ]
+        # The Ask runs end before their results are swept, as in the Postgres
+        # delete: a result being stored is waited for and swept with the rest,
+        # and none is stored after it.
+        retire_analysis_sources(project_id=project.id, trace_ids=ch_ids, cutoff=cutoff)
         soft_delete_eval_results(
             EvalLogger.no_workspace_objects.filter(
                 trace_id__in=ch_ids, eval_task_id__in=task_ids, **until
@@ -260,7 +274,6 @@ def _retire_ch_only_dependents(
             deleted=False,
             **until,
         ).update(deleted=True, deleted_at=now)
-        retire_analysis_sources(project_id=project.id, trace_ids=ch_ids, cutoff=cutoff)
         # In the cascade, so a failure here is retried with the rest.
         _retire_comments(project, ch_ids, span_ids=span_ids, cutoff=cutoff)
     fenced_at = timezone.now()
