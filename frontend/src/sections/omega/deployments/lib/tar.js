@@ -125,13 +125,47 @@ function checksumOk(block) {
   return sum === stored;
 }
 
+/** The records of a pax header ("<length> <key>=<value>\n"), as an object. */
+function readPax(data) {
+  const records = {};
+  let offset = 0;
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset);
+    const length = Number(decoder.decode(data.subarray(offset, space)));
+    if (space === -1 || !Number.isSafeInteger(length) || length < 5) break;
+    const record = decoder.decode(data.subarray(space + 1, offset + length));
+    const equals = record.indexOf("=");
+    if (equals > 0) {
+      records[record.slice(0, equals)] = record
+        .slice(equals + 1)
+        .replace(/\n$/, "");
+    }
+    offset += length;
+  }
+  return records;
+}
+
 /**
- * Walk a ustar archive the way the control plane checks it: every member is a
+ * Walk a tar archive the way the control plane checks it: every member is a
  * regular file or a directory at a plain relative path. Returns the regular
- * files as { path, data }. Throws TarError naming the first problem.
+ * files as { path, data, executable }. Throws TarError naming the first problem.
+ *
+ * Common tools add members that carry no project content, which the control
+ * plane refuses: `tar -C project .` starts with the folder "./" itself, macOS
+ * tar and `git archive` write pax headers, and GNU tar writes long names and
+ * long link targets as members. Those are read here and `plain` is false, so
+ * the caller packs the files again (writeTar) instead of sending the archive as
+ * it came. A file stored with holes in it is refused by its own name: its member
+ * holds a map and the pieces, not the file.
+ *
+ * `leaveOut(path)` gives the reason a path does not belong in a bundle; the
+ * member then carries it as `reason`, and may be a link (node_modules/.bin).
  */
-export function readTarMembers(tar) {
+export function readTar(tar, leaveOut = () => undefined) {
   const files = [];
+  let plain = true;
+  let longName = null;
+  let holes = false;
   let offset = 0;
   while (offset + BLOCK <= tar.length) {
     const block = tar.subarray(offset, offset + BLOCK);
@@ -143,14 +177,45 @@ export function readTarMembers(tar) {
     const name = readText(block, 0, 100);
     const ustar = String.fromCharCode(...block.subarray(257, 262)) === "ustar";
     const prefix = ustar ? readText(block, 345, 155) : "";
-    const path = prefix === "" ? name : `${prefix}/${name}`;
+    const path = longName ?? (prefix === "" ? name : `${prefix}/${name}`);
     const size = readOctal(block, 124, 12);
     const type = String.fromCharCode(block[156]);
-    const start = offset + BLOCK;
+    let start = offset + BLOCK;
+    // GNU tar writes a long map of a file's holes into extra header blocks, each
+    // saying whether another follows. The size does not count them.
+    let more = type === "S" && block[482] !== 0;
+    while (more) {
+      more = tar[start + 504] > 0;
+      start += BLOCK;
+    }
     if (size === undefined || start + size > tar.length)
       throw new TarError(
         `The archive member ${JSON.stringify(path)} is truncated.`,
       );
+    const next = start + Math.ceil(size / BLOCK) * BLOCK;
+    if (["x", "g", "L", "K"].includes(type)) {
+      const data = tar.subarray(start, start + size);
+      if (type === "x") {
+        const records = readPax(data);
+        longName = records["GNU.sparse.name"] ?? records.path ?? null;
+        holes = Object.keys(records).some((key) =>
+          key.startsWith("GNU.sparse."),
+        );
+      }
+      // "K" is a long link target. It stands before or after the name ("L").
+      if (type === "L") longName = readText(data, 0, data.length);
+      plain = false;
+      offset = next;
+      continue;
+    }
+    const withHoles = holes || type === "S";
+    longName = null;
+    holes = false;
+    if (type === "5" && /^\.\/*$/.test(path)) {
+      plain = false;
+      offset = next;
+      continue;
+    }
     const trimmed = path.replace(/\/+$/, "").replace(/^\.\//, "");
     if (
       trimmed === "" ||
@@ -164,14 +229,29 @@ export function readTarMembers(tar) {
         `The archive member ${JSON.stringify(path.slice(0, 200))} is not a plain relative path.`,
       );
     }
+    const reason = leaveOut(trimmed);
+    if (withHoles && !reason)
+      throw new TarError(
+        `${JSON.stringify(trimmed)} is stored in this archive as a file with holes (sparse), which can't be read here. Choose the project folder instead of an archive.`,
+      );
     if (type === "0" || type === "\0") {
-      files.push({ path: trimmed, data: tar.subarray(start, start + size) });
+      files.push({
+        path: trimmed,
+        data: tar.subarray(start, start + size),
+        executable: ((readOctal(block, 100, 8) ?? 0) & 0o111) !== 0,
+        reason,
+      });
+    } else if (type !== "5" && reason) {
+      plain = false;
     } else if (type !== "5") {
       throw new TarError(
         `The archive member ${JSON.stringify(path)} is a link or special file; a bundle holds only files and folders.`,
       );
     }
-    offset = start + Math.ceil(size / BLOCK) * BLOCK;
+    offset = next;
   }
-  return files;
+  return { files, plain };
 }
+
+/** Only the files of an archive (see readTar). */
+export const readTarMembers = (tar) => readTar(tar).files;
