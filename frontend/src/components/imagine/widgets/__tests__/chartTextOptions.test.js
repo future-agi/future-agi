@@ -9,7 +9,7 @@ import {
 
 const HTML_TEXT = `<b data-x="1">label & 'view'</b>`;
 const ESCAPED_HTML_TEXT =
-  "&lt;b data-x=&quot;1&quot;&gt;label &amp; &#39;view&#39;&lt;/b&gt;";
+  "&lt;b data-x=&quot;1&quot;&gt;label &amp; &#039;view&#039;&lt;/b&gt;";
 
 describe("chartTextOptions", () => {
   it("formats strings, arrays, and numbers as escaped plain text", () => {
