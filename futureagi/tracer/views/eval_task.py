@@ -19,6 +19,7 @@ from django.db.models import (
     OuterRef,
     Prefetch,
     Q,
+    Subquery,
     Sum,
     Value,
 )
@@ -579,7 +580,7 @@ def _bounded_usage_aggregation_candidates_queryset(base_qs):
 def _bounded_usage_aggregation_rows(base_qs):
     """Read a deterministic, finite newest-first aggregation candidate page.
 
-    Candidate IDs are materialized before any ObservationSpan join. Date
+    Candidate IDs are materialized before any ObservationSpan read. Date
     filters applied by the caller can therefore inspect at most 5,000 point
     identities rather than scanning an eval task's entire history.
     """
@@ -624,10 +625,14 @@ def _hydrate_usage_aggregation_rows(candidate_ids, *, span_start=None, span_end=
     )
     if span_start is not None or span_end is not None:
         # The collector stores spans in ClickHouse only, so most results have no
-        # Postgres span to join. Those are placed by their own creation time,
-        # the clock the rest of this endpoint uses.
+        # Postgres span. Those are placed by their own creation time, the clock
+        # the rest of this endpoint uses. The span is read in a subquery because
+        # the null check above makes Django inner join it, which drops them.
+        span_created_at = ObservationSpan._base_manager.filter(
+            pk=OuterRef("observation_span_id")
+        ).values("created_at")
         rows_qs = rows_qs.alias(
-            usage_row_time=Coalesce("observation_span__created_at", "created_at")
+            usage_row_time=Coalesce(Subquery(span_created_at), "created_at")
         )
     # In a Q, because mypy's Django plugin rejects an alias as a filter keyword.
     if span_start is not None:
@@ -2927,7 +2932,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             # the data. For compatibility, optional explicit bounds apply
             # inclusively to the linked span's created_at, or to the result's
             # own when the span has no Postgres row. With no explicit bounds
-            # this stays task-wide and avoids a span join entirely.
+            # this stays task-wide and reads no span at all.
             #
             # Spans-only semantics: session-target rows (``observation_span_id
             # IS NULL``) are excluded from both aggregations so the row set

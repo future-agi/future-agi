@@ -16,6 +16,7 @@ from model_hub.models.error_localizer_model import (
 from model_hub.models.evals_metric import EvalSettings, EvalTemplate, Feedback
 from model_hub.serializers.contracts import EvalApiLogTableQuerySerializer
 from model_hub.views.separate_evals import create_column_config_playground
+from tfc.middleware.workspace_context import restored_workspace_context
 
 usage_models = pytest.importorskip("ee.usage.models.usage", reason="requires ee/")
 APICallLog = usage_models.APICallLog
@@ -280,15 +281,19 @@ def test_playground_feedback_belongs_to_the_workspace_of_its_run(
 def test_playground_feedback_saved_without_a_workspace_takes_its_runs_workspace(
     private_run, user
 ):
-    saved = Feedback.objects.create(
-        source=SourceChoices.EVAL_PLAYGROUND.value,
-        source_id=str(private_run.log.log_id),
-        eval_template=private_run.template,
-        user=user,
-        value="failed",
-        organization=user.organization,
-        workspace=None,
-    )
+    # A new row takes the bound workspace. It stays without one only when none is
+    # bound, as for an organization Admin with no default workspace.
+    with restored_workspace_context(workspace=None):
+        saved = Feedback.objects.create(
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            source_id=str(private_run.log.log_id),
+            eval_template=private_run.template,
+            user=user,
+            value="failed",
+            organization=user.organization,
+            workspace=None,
+        )
+    assert Feedback.no_workspace_objects.get(id=saved.id).workspace_id is None
 
     assert private_run.post("passed") == str(saved.id)
 
