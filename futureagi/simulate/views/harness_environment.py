@@ -1,7 +1,9 @@
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from django.core.paginator import Paginator
 from django.utils import timezone
+from django.utils.functional import cached_property
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -21,9 +23,10 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
 from simulate.selectors.agent_environments import (
-    deduplicate_environment_rows,
     environment_jobs,
+    listed_environment_scope,
     listed_under_any,
+    still_listed_ids,
 )
 from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
 from simulate.selectors.agent_fix_outside import (
@@ -296,7 +299,7 @@ from simulate.services.harness_environment import (
     environment_rows,
     eval_modality,
     filter_for_list,
-    status_counts,
+    listed_status_counts,
     with_version_contract,
 )
 from simulate.services.harness_provider import (
@@ -588,6 +591,15 @@ class HarnessEnvironmentDetailAutoSchema(ManagementAPIAutoSchema):
             HarnessEnvironmentDetailV2Serializer()
         )
         return responses
+
+
+def _counted_paginator(count: int) -> type[Paginator]:
+    class CountedPaginator(Paginator):
+        @cached_property
+        def count(self) -> int:
+            return count
+
+    return CountedPaginator
 
 
 class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
@@ -3679,18 +3691,29 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         query = request.validated_query_data
-        scoped = deduplicate_environment_rows(self._scoped_jobs(request, designs=True))
+        scope = listed_environment_scope(organization, request_workspace(request))
         # Filter and paginate on lightweight ids first so COUNT(*) and page slicing
         # avoid joins, subqueries and JSONB detoasting on non-page rows.
         predicates = EnvironmentStatusPredicates()
+        counts, listed_total = listed_status_counts(
+            scope.candidates, predicates=predicates
+        )
+        search = query.get("search")
         filtered = filter_for_list(
-            scoped,
+            scope.listed,
             predicates=predicates,
-            search=query.get("search"),
+            search=search,
             status=query.get("status"),
             agent_type=query.get("agent_type"),
         )
         agent_definition_id = query.get("agent_definition_id")
+        unfiltered = (
+            not (search or "").strip()
+            and not query.get("status")
+            and not query.get("agent_type")
+            and agent_definition_id is None
+            and query.get("project_id") is None
+        )
         if agent_definition_id is not None:
             # The agent's own environments, plus tenant-scoped failed/canceled
             # builds linked only via payload.metadata.agent_definition_id.
@@ -3700,29 +3723,32 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             # Environments of the agents whose production traffic is the project.
             filtered = listed_under_any(filtered, list(linked_agent_ids(project_id)))
         paginator = self.pagination_class()
+        if unfiltered:
+            paginator.django_paginator_class = _counted_paginator(listed_total)
         page_id_qs: Any = filtered.order_by("-created_at").values_list("id", flat=True)
         page_ids: list[UUID] = list(
             paginator.paginate_queryset(page_id_qs, request, view=self) or []
         )
         if page_ids:
+            shown_ids = still_listed_ids(page_ids)
             hydrated_by_id = {
                 job.id: job
                 for job in with_version_contract(
                     annotate_for_list(
-                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids),
-                        predicates=predicates,
+                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
                     )
                 )
             }
             page = [
                 hydrated_by_id[job_id]
-                for job_id in page_ids
+                for job_id in shown_ids
                 if job_id in hydrated_by_id
             ]
         else:
             page = []
         response = paginator.get_paginated_response(environment_rows(page))
-        response.data["status_counts"] = status_counts(scoped, predicates=predicates)
+        response.data["status_counts"] = counts
+        response.data["listed_total"] = listed_total
         return response
 
     @validated_request(

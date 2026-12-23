@@ -37,6 +37,8 @@ _BUDGET_PERIODS = ("daily", "weekly", "monthly", "total")
 # agent: names the administrative binding, never a caller-supplied run scope.
 _BUDGET_LEVEL_PREFIXES = ("team:", "user:", "key:", "tag:", "agent:", "key_id:")
 MAX_BUDGET_LEVEL_LEN = 256
+# The callers choose the model names, so one batch can hold any number of them.
+MAX_UNPRICED_MODELS_LOGGED = 20
 # A period start later than the request itself (beyond clock skew) is not the
 # request's period; the entry falls back to the per-day key.
 _BUDGET_PERIOD_SKEW = timedelta(days=1)
@@ -653,7 +655,25 @@ def _sanitize_headers(headers):
     return {k: "***" if k.lower() in sensitive_keys else v for k, v in headers.items()}
 
 
-def _compute_cost(entry):
+def _warn_unpriced_models(org, models: set[str]) -> None:
+    """Name the models of a batch that have no known price, in one warning.
+
+    A warning for each request made a batch wait for the log handler's lock.
+    """
+    if models:
+        logger.warning(
+            "gateway_unknown_model_pricing",
+            org_id=str(org.id),
+            model_count=len(models),
+            models=sorted(models)[:MAX_UNPRICED_MODELS_LOGGED],
+        )
+
+
+def _compute_cost(entry, unpriced_models: set[str] | None = None):
+    """Return the cost of one request, 0 when nothing prices it.
+
+    A model without a known price is added to ``unpriced_models``.
+    """
     gateway_cost = entry.get("cost", 0)
     metadata = entry.get("metadata") or {}
     if not isinstance(metadata, dict):
@@ -768,19 +788,22 @@ def _compute_cost(entry):
             token_usage["quality"] = quality
 
         try:
-            result = calculate_total_cost(model, token_usage, at=priced_at) or {}
+            result = (
+                calculate_total_cost(
+                    model, token_usage, at=priced_at, warn_missing=False
+                )
+                or {}
+            )
             # Do not store generic default fallback estimates (such as the
             # $15/1M character TTS default) as a known request cost; leave
             # unpriced requests at 0 so they stay marked unpriced.
-            if result.get("pricing_source") == "default":
+            is_default = result.get("pricing_source") == "default"
+            if is_default or cost_is_unknown(result):
+                if unpriced_models is not None:
+                    unpriced_models.add(str(model))
                 continue
             total = result.get("total_cost")
-            if cost_is_unknown(result):
-                logger.warning(
-                    "gateway_unknown_model_pricing model=%s pricing_source=unknown",
-                    model,
-                )
-            elif total:
+            if total:
                 return total
         except Exception:
             pass
@@ -1220,6 +1243,7 @@ def _ingest_org_logs(org, logs):
 
     objects = []
     entries = []
+    unpriced_models: set[str] = set()
     for entry in logs:
         try:
             is_cache_hit = bool(entry.get("cache_hit", False))
@@ -1249,7 +1273,7 @@ def _ingest_org_logs(org, logs):
                     entry.get("completion_tokens") or entry.get("output_tokens") or 0
                 ),
                 total_tokens=int(entry.get("total_tokens", 0)),
-                cost=_compute_cost(entry),
+                cost=_compute_cost(entry, unpriced_models),
                 status_code=int(entry.get("status_code", 0)),
                 is_stream=bool(entry.get("is_stream", False)),
                 is_error=_entry_is_error(entry),
@@ -1285,6 +1309,8 @@ def _ingest_org_logs(org, logs):
                 ),
                 model=entry.get("model", "") if isinstance(entry, dict) else "",
             )
+
+    _warn_unpriced_models(org, unpriced_models)
 
     if objects:
         _save_request_logs(org, objects)
@@ -1376,13 +1402,15 @@ def _ingest_unstored_logs(org, logs):
     entries = request_metrics.first_sighting(
         org, [e for e in logs if isinstance(e, dict)]
     )
+    unpriced_models: set[str] = set()
     request_metrics.record_unstored_requests(
         org,
         entries,
         parse_datetime=_parse_datetime,
-        compute_cost=_compute_cost,
+        compute_cost=lambda e: _compute_cost(e, unpriced_models),
         key_id_of=lambda e: _entry_key_id(e) or "",
     )
+    _warn_unpriced_models(org, unpriced_models)
     metering_keys = _non_billed_platform_key_ids(
         _entry_key_id(e) or "" for e in entries
     )

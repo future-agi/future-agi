@@ -505,6 +505,9 @@ class HarnessEnvironmentListResponseSerializer(serializers.Serializer):
     current_page = serializers.IntegerField()
     results = HarnessEnvironmentSerializer(many=True)
     status_counts = HarnessEnvironmentStatusCountsSerializer()
+    listed_total = serializers.IntegerField(
+        help_text="Every environment the list shows, before search and filters."
+    )
 
 
 class HarnessEnvironmentRunLinkSerializer(serializers.Serializer):
