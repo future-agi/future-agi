@@ -3,9 +3,9 @@ import { Box, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import { rlRunCountOf } from "../../_mock/rlRuns";
-import { benchGraderOf } from "../../_mock/rlBenchmark";
 import RlTrainingGuide from "./RlTrainingGuide";
 import { TextLink } from "./RlParts";
+import { RL_COPY } from "./rlCopy";
 
 /*
   The RL training drawer, opened from the header's RL training button (next
@@ -24,7 +24,6 @@ export default function RlTrainingDrawer({
   onSeeRuns,
 }) {
   const count = rlRunCountOf(envState) || 0;
-  const bench = benchGraderOf(env);
   return (
     <SideDrawer open={open} onClose={onClose} width={{ xs: "100%", md: 640 }}>
       <Stack sx={{ height: "100%" }}>
@@ -35,21 +34,15 @@ export default function RlTrainingDrawer({
           sx={{ px: 2.5, py: 2, borderBottom: 1, borderColor: "divider" }}
         >
           <Box flex={1} minWidth={0}>
-            <Typography
-              sx={{ fontSize: 16, lineHeight: "24px", fontWeight: 600 }}
-            >
-              RL training
+            <Typography component="h2" sx={{ typography: "m1", fontWeight: 600 }}>
+              {RL_COPY.title}
             </Typography>
-            <Typography
-              sx={{ fontSize: 13, lineHeight: "20px", color: "text.tertiary" }}
-            >
-              {bench
-                ? `Train a model with your own trainer. ${bench.name}'s grader scores each attempt.`
-                : "Train a model with your own trainer. Each attempt scores 1 if it passes, 0 if not."}
+            <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
+              {RL_COPY.subtitle}
             </Typography>
           </Box>
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
 
@@ -76,12 +69,10 @@ export default function RlTrainingDrawer({
           <Typography
             sx={{ typography: "s2", color: "text.secondary", flex: 1 }}
           >
-            {count
-              ? `${count} training run${count === 1 ? "" : "s"}`
-              : "Runs your trainer sends show in Runs › Training runs"}
+            {count ? RL_COPY.footer.count(count) : RL_COPY.footer.none}
           </Typography>
           <TextLink onClick={onSeeRuns} sx={{ typography: "s2" }}>
-            See training runs
+            {RL_COPY.footer.seeRuns}
           </TextLink>
         </Stack>
       </Stack>

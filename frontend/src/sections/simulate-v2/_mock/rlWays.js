@@ -92,3 +92,20 @@ export const trainableTasksOf = (env, envState, drive) => {
   const fit = driveFitOf(env, envState);
   return drive === "whole_agent" && fit.refused > 0 ? fit.runnable : fit.total;
 };
+
+/**
+ * The train scenarios the trainer's own agent can't play over ORS, with why
+ * (dev's support/ unserved_scenarios): [{ scenario, reason }].
+ */
+export const unservedScenariosOf = (env, envState) => {
+  const trainIds = envState?.lockedRelease?.splits?.train || [];
+  const rows = envState?.scenarios || [];
+  const callers = callerCastOf(env, envState);
+  return trainIds
+    .map((id) => rows.find((r) => r.id === id))
+    .filter((row) => row && subActorsOf(row, callers, env).length > 0)
+    .map((row) => ({
+      scenario: row.title || row.name || row.id,
+      reason: "has simulated actors",
+    }));
+};

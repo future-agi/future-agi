@@ -1,10 +1,21 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Collapse,
+  MenuItem,
+  Select,
+  Stack,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import LocalSteps from "../../environments/LocalSteps";
 import {
-  RL_SCALE,
   activeKeyOf,
   canLockSplit,
   checksStateOf,
@@ -12,34 +23,52 @@ import {
   rlKeyPatch,
 } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
-import { rlEndpointOf, rlCommandOf, nextRunNameOf } from "../../_mock/rlRuns";
-import { rlAgentNameOf } from "../../_mock/rlBrowser";
+import { envSlugOf } from "../../_mock/rlRuns";
+import { rlWaysOf, unservedScenariosOf } from "../../_mock/rlWays";
 import { useRoleGates } from "../../_mock/previewRole";
 import RlLockDialog from "./RlLockDialog";
 import RlUnlockDialog from "./RlUnlockDialog";
 import { RlNewKeyDialog } from "./RlKeyDialogs";
 import { Gate, TextLink } from "./RlParts";
 import { dateText, permReasonsOf } from "./rlFormat";
-import useRlRuns from "./useRlRuns";
+import {
+  RL_BASE_URL,
+  RL_COPY,
+  RUN_WAYS,
+  SNIPPETS,
+  snippetValues,
+} from "./rlCopy";
 
+const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
+const BOX = { border: 1, borderColor: "divider", borderRadius: 1 };
 const OUTLINE = {
   color: "text.primary",
   borderColor: "divider",
   flexShrink: 0,
 };
-const mono = { fontFamily: "ui-monospace, Menlo, monospace" };
+const KEY = RL_COPY.key;
+
+const randomOf = (n) =>
+  Array.from({ length: n }, () =>
+    "abcdefghijklmnopqrstuvwxyz0123456789".charAt(
+      Math.floor(Math.random() * 36),
+    ),
+  ).join("");
 
 /*
-  How to train on this environment, as plain instructions (user, 8 Dec: "clean
-  like Run from code"): the release it trains on, then numbered steps with the
-  command to copy, then the few facts a trainer needs. Runs land in
-  Runs › Training runs.
+  How to train on this environment, as dev ships it: the lock it trains on,
+  numbered steps with the commands to copy, the facts a trainer needs, and
+  which ways to train work here.
 */
 export default function RlTrainingGuide({ env, envState, patch, onGo }) {
   const perm = permReasonsOf(useRoleGates());
-  const runs = useRlRuns(env, envState);
   const [dialog, setDialog] = useState(null);
-  const [revealed, setRevealed] = useState(null);
+  const [scope, setScope] = useState("workspace");
+  const [way, setWay] = useState(RUN_WAYS[0].id);
+  // Keys made here, one per scope, fill the commands while their scope is
+  // picked, until the drawer closes; the secret isn't kept anywhere else.
+  const [createdKeys, setCreatedKeys] = useState({});
+  const [shownKey, setShownKey] = useState(null);
   const shown = (label) => envLabelOf(env, envState, label);
   const locked = envState?.lockedRelease || null;
   const st = checksStateOf(env, envState);
@@ -47,50 +76,67 @@ export default function RlTrainingGuide({ env, envState, patch, onGo }) {
   const canLock = !!patch && st.ready && !unsaved && canLockSplit(envState);
   const key = activeKeyOf(envState);
   const keyLive = !!key && !key.revokedAt;
-  const slugRun = nextRunNameOf(runs, "agent", rlAgentNameOf(env, envState));
-  const trainCmd = rlCommandOf("agent", env, slugRun).split("\n").at(-1);
-  const keyCmd =
-    revealed && keyLive && revealed.id === key.id
-      ? `export FI_API_KEY=${revealed.api} FI_SECRET_KEY=${revealed.secret}`
-      : "export FI_API_KEY=… FI_SECRET_KEY=…";
+  const createdKey = createdKeys[scope];
+  const values = {
+    ...snippetValues(envSlugOf(env)),
+    ...(createdKey && {
+      apiKey: createdKey.apiKey,
+      secretKey: createdKey.secretKey,
+    }),
+  };
 
   const createKey = () => {
-    const rand = (n) =>
-      Array.from({ length: n }, () =>
-        "abcdefghijklmnopqrstuvwxyz0123456789".charAt(
-          Math.floor(Math.random() * 36),
-        ),
-      ).join("");
-    const api = `fi_rl_${rand(24)}`;
-    const secret = `fi_sk_${rand(32)}`;
-    const p = rlKeyPatch(envState, "train", api.slice(-4));
-    patch(p);
-    setRevealed({ id: p.rlKeys[0].id, api, secret });
+    const made = {
+      apiKey: `fi_rl_${randomOf(24)}`,
+      secretKey: `fi_sk_${randomOf(32)}`,
+      scope,
+    };
+    patch(rlKeyPatch(envState, "train", made.apiKey.slice(-4)));
+    setCreatedKeys((keys) => ({ ...keys, [scope]: made }));
+    setShownKey(made);
     setDialog("key");
   };
 
-  const keyReason = !locked ? "Lock a release first" : perm.key || "";
-
-  const steps = [
-    {
-      title: "Install the kit",
-      body: "Once per machine where your trainer runs.",
-      cmd: "pip install agent-learning-kit",
-    },
-    {
-      title: "Add your trainer key",
-      body: "One key works on every RL environment in this workspace. The secret shows once.",
-      extra: patch ? (
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Typography
+  const keyReason = !locked ? KEY.lockFirst : perm.key || "";
+  const keyStep = (
+    <Box sx={{ mb: 1 }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{ minHeight: 30 }}
+      >
+        <Typography
+          sx={{
+            typography: "s3",
+            ...(keyLive && { fontFamily: MONO }),
+            color: "text.secondary",
+            flexShrink: 0,
+          }}
+        >
+          {keyLive ? key.masked : KEY.none}
+        </Typography>
+        {patch && (
+          <Select
+            size="small"
+            value={scope}
+            onChange={(event) => setScope(event.target.value)}
+            inputProps={{ "aria-label": KEY.scopeLabel }}
             sx={{
-              typography: "s3",
-              color: keyLive ? "text.secondary" : "text.tertiary",
-              ...mono,
+              flex: "0 1 300px",
+              minWidth: 0,
+              "& .MuiSelect-select": { typography: "s2", py: 0.5 },
             }}
           >
-            {keyLive ? key.masked : key ? "Key revoked" : "No key yet"}
-          </Typography>
+            <MenuItem value="workspace" sx={{ typography: "s2" }}>
+              {KEY.scopeWorkspace}
+            </MenuItem>
+            <MenuItem value="environment" sx={{ typography: "s2" }}>
+              {KEY.scopeEnvironment(env.name)}
+            </MenuItem>
+          </Select>
+        )}
+        {patch && (
           <Tooltip arrow title={keyReason}>
             <span>
               <Button
@@ -100,54 +146,104 @@ export default function RlTrainingGuide({ env, envState, patch, onGo }) {
                 onClick={createKey}
                 sx={OUTLINE}
               >
-                {keyLive ? "New key" : "Create key"}
+                {keyLive ? KEY.renew : KEY.create}
               </Button>
             </span>
           </Tooltip>
-        </Stack>
-      ) : null,
-      cmd: keyCmd,
+        )}
+      </Stack>
+      {patch && keyLive && (
+        <Typography sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}>
+          {KEY.earlier}
+        </Typography>
+      )}
+    </Box>
+  );
+
+  const steps = [
+    {
+      title: RL_COPY.steps.install.title,
+      body: RL_COPY.steps.install.body,
+      cmd: SNIPPETS.install(),
     },
     {
-      title: "Run your trainer on this environment",
-      body: "Each attempt gets one task from the train split and is graded when it ends.",
-      cmd: trainCmd,
+      title: RL_COPY.steps.key.title,
+      body: RL_COPY.steps.key.body(scope, env.name),
+      extra: keyStep,
+      cmd: SNIPPETS.keys(values),
     },
     {
-      title: "Name runs and rounds",
-      body: "Send with every attempt. With model_address, each checkpoint is tested when it finishes.",
-      cmd: 'run="<name>", step=<round>, model_address="https://…"',
+      title: RL_COPY.steps.run.title,
+      body: RL_COPY.steps.run.body,
+      extra: (
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          value={way}
+          onChange={(_, next) => next && setWay(next)}
+          aria-label={RL_COPY.steps.run.title}
+          sx={{ mb: 1 }}
+        >
+          {RUN_WAYS.map((one) => (
+            <ToggleButton key={one.id} value={one.id}>
+              {one.label}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+      ),
+      cmd: SNIPPETS[way](values),
+    },
+    {
+      title: RL_COPY.steps.labels.title,
+      body: RL_COPY.steps.labels.body,
+      cmd: SNIPPETS.labels(values),
+    },
+    {
+      title: RL_COPY.steps.heldOut.title,
+      body: RL_COPY.steps.heldOut.body,
+      cmd: SNIPPETS.heldOut(values),
     },
   ];
 
+  const lockedLine =
+    locked &&
+    RL_COPY.lock.lockedLine(
+      locked.splits.train.length,
+      locked.splits.test.length,
+      rewardLabelOf(locked.rewardVersion),
+    );
+
   return (
     <Stack spacing={2.5}>
-      {/* The release it trains on — the one thing to have first. */}
       <Stack
         direction="row"
         spacing={1.25}
         alignItems="flex-start"
-        sx={{ p: 1.5, border: 1, borderColor: "divider", borderRadius: 1 }}
+        sx={{ ...BOX, p: 1.5 }}
       >
         <Iconify
           icon="solar:lock-keyhole-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography
-            sx={{ fontSize: 13, lineHeight: "20px", fontWeight: 500 }}
-          >
+          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
             {locked
-              ? `Trains on ${shown(locked.version)}, locked ${dateText(locked.at)}`
-              : "Lock a release first"}
+              ? RL_COPY.lock.lockedTitle(
+                  shown(locked.version),
+                  dateText(locked.at),
+                )
+              : RL_COPY.lock.openTitle}
           </Typography>
           <Typography
-            sx={{ fontSize: 12, lineHeight: "18px", color: "text.tertiary" }}
+            noWrap={!!locked}
+            sx={{ typography: "s1", color: "text.tertiary" }}
           >
             {locked
-              ? `Train ${locked.splits.train.length} · Test ${locked.splits.test.length} · Reward ${rewardLabelOf(locked.rewardVersion)}. Test tasks never reach your trainer.`
-              : "Locking fixes the tasks, the train/test split and the scorer, so rewards stay comparable."}
+              ? lockedLine
+              : canLock
+                ? RL_COPY.lock.openLine
+                : RL_COPY.lock.cantLock}
           </Typography>
         </Box>
         {locked
@@ -171,70 +267,64 @@ export default function RlTrainingGuide({ env, envState, patch, onGo }) {
                     color="primary"
                     disabled={!!perm.lock}
                     onClick={() => setDialog("lock")}
+                    startIcon={
+                      <Iconify icon="solar:lock-keyhole-linear" width={13} />
+                    }
+                    sx={{ flexShrink: 0 }}
                   >
-                    {`Lock ${shown(st.version)}`}
+                    Lock versions
                   </Button>
                 </span>
               </Tooltip>
             ) : (
-              <TextLink onClick={() => onGo("overview")}>View checks</TextLink>
+              <TextLink onClick={() => onGo("overview")}>
+                {RL_COPY.lock.viewChecks}
+              </TextLink>
             ))}
       </Stack>
 
       <LocalSteps steps={steps} />
 
-      {/* What a trainer may need to know. */}
       <Box
-        sx={{
-          border: 1,
-          borderColor: "divider",
-          borderRadius: 1,
-          "& > * + *": { borderTop: 1, borderColor: "divider" },
-        }}
+        sx={{ ...BOX, "& > * + *": { borderTop: 1, borderColor: "divider" } }}
       >
         {[
-          ["Endpoint", rlEndpointOf(env), true],
-          [
-            "Tool format",
-            "ORS by default · OpenAI tools, Anthropic tools or MCP with ?format=",
-          ],
-          [
-            "Limits",
-            `${RL_SCALE.limit} sessions at once · ${RL_SCALE.maxHours} h per session · ${RL_SCALE.creditsPerSession} credits per session`,
-          ],
-        ].map(([k, v, isCode]) => (
+          [RL_COPY.facts.endpoint, RL_BASE_URL, true],
+          [RL_COPY.facts.toolFormat, RL_COPY.facts.toolFormatValue],
+        ].map(([label, value, code]) => (
           <Stack
-            key={k}
+            key={label}
             direction="row"
+            alignItems="flex-start"
             spacing={1.5}
             sx={{ px: 1.5, py: 0.75 }}
           >
             <Typography
               sx={{
-                fontSize: 12,
-                lineHeight: "18px",
+                typography: "s1",
                 color: "text.tertiary",
                 width: 96,
                 flexShrink: 0,
               }}
             >
-              {k}
+              {label}
             </Typography>
             <Typography
               sx={{
-                fontSize: 12,
-                lineHeight: "18px",
+                typography: "s1",
                 color: "text.secondary",
                 minWidth: 0,
                 wordBreak: "break-all",
-                ...(isCode && mono),
+                ...(code && { fontFamily: MONO }),
               }}
             >
-              {v}
+              {value}
             </Typography>
           </Stack>
         ))}
       </Box>
+
+      <WaysToTrain env={env} envState={envState} />
 
       {dialog === "lock" && (
         <RlLockDialog
@@ -253,10 +343,11 @@ export default function RlTrainingGuide({ env, envState, patch, onGo }) {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog === "key" && revealed && (
+      {dialog === "key" && shownKey && (
         <RlNewKeyDialog
-          apiKey={revealed.api}
-          secretKey={revealed.secret}
+          apiKey={shownKey.apiKey}
+          secretKey={shownKey.secretKey}
+          body={RL_COPY.dialog.body(shownKey.scope, env.name)}
           onClose={() => setDialog(null)}
         />
       )}
@@ -269,4 +360,115 @@ RlTrainingGuide.propTypes = {
   /* Null for a read-only viewer: no lock, unlock or key. */
   patch: PropTypes.func,
   onGo: PropTypes.func.isRequired,
+};
+
+const WAYS = RL_COPY.ways;
+
+const wayStatus = (way) => {
+  if (way.enabled) return WAYS.supported;
+  return way.reason ? `${WAYS.notSupported}. ${way.reason}` : WAYS.notSupported;
+};
+
+// What each way needs, and whether it works here.
+function WaysToTrain({ env, envState }) {
+  const [open, setOpen] = useState(false);
+  const ways = rlWaysOf(env, envState);
+  const outside = ways.find((w) => w.id === "whole_agent");
+  const hosted = ways.find((w) => w.id === "train_my_model");
+  const cell = { px: 1.5, py: 0.75, typography: "s3", minWidth: 0 };
+  const rows = [
+    [WAYS.needs, WAYS.needsOutside, WAYS.needsHosted],
+    [WAYS.worksWhen, WAYS.worksOutside, WAYS.worksHosted],
+    [WAYS.here, wayStatus(outside), wayStatus(hosted)],
+  ];
+  const unplayable = unservedScenariosOf(env, envState);
+  return (
+    <Box>
+      <Typography sx={{ typography: "s1", fontWeight: 600, mb: 1 }}>
+        {WAYS.title}
+      </Typography>
+      <Box
+        sx={{ ...BOX, display: "grid", gridTemplateColumns: "96px 1fr 1fr" }}
+      >
+        <Box sx={cell} />
+        {[WAYS.outside, WAYS.hosted].map((head) => (
+          <Typography key={head} sx={{ ...cell, fontWeight: 500 }}>
+            {head}
+          </Typography>
+        ))}
+        {rows.flatMap(([label, ...values]) => [
+          <Typography
+            key={label}
+            sx={{
+              ...cell,
+              color: "text.secondary",
+              borderTop: 1,
+              borderColor: "divider",
+            }}
+          >
+            {label}
+          </Typography>,
+          ...values.map((value, index) => (
+            <Box
+              key={`${label}-${index}`}
+              sx={{
+                ...cell,
+                color: "text.primary",
+                borderTop: 1,
+                borderColor: "divider",
+              }}
+            >
+              {value}
+            </Box>
+          )),
+        ])}
+      </Box>
+      <Typography sx={{ typography: "s3", color: "text.secondary", mt: 1 }}>
+        {WAYS.rules}
+      </Typography>
+      {unplayable.length > 0 && (
+        <Box sx={{ mt: 1.5 }}>
+          <ButtonBase
+            onClick={() => setOpen((was) => !was)}
+            aria-expanded={open}
+            sx={{
+              gap: 0.5,
+              borderRadius: 0.5,
+              typography: "s3",
+              fontWeight: 500,
+            }}
+          >
+            {WAYS.unplayable(unplayable.length)}
+            <Iconify
+              icon="solar:alt-arrow-down-linear"
+              width={13}
+              sx={{
+                transform: open ? "rotate(180deg)" : "none",
+                transition: (theme) => theme.transitions.create("transform"),
+                "@media (prefers-reduced-motion: reduce)": {
+                  transition: "none",
+                },
+              }}
+            />
+          </ButtonBase>
+          <Collapse in={open} unmountOnExit>
+            <Stack spacing={0.25} sx={{ pt: 0.5 }}>
+              {unplayable.map((row) => (
+                <Typography
+                  key={row.scenario}
+                  sx={{ typography: "s3", color: "text.secondary" }}
+                >
+                  {`${row.scenario} · ${row.reason}`}
+                </Typography>
+              ))}
+            </Stack>
+          </Collapse>
+        </Box>
+      )}
+    </Box>
+  );
+}
+WaysToTrain.propTypes = {
+  env: PropTypes.object.isRequired,
+  envState: PropTypes.object.isRequired,
 };

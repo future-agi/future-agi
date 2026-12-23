@@ -52,7 +52,7 @@ KeyLine.propTypes = {
   one chance to copy it; the command on the page has it filled in until the
   page is left.
 */
-export function RlNewKeyDialog({ apiKey, secretKey, onClose }) {
+export function RlNewKeyDialog({ apiKey, secretKey, body, onClose }) {
   return (
     <ClosableDialog
       open
@@ -64,9 +64,8 @@ export function RlNewKeyDialog({ apiKey, secretKey, onClose }) {
       </DialogTitle>
       <DialogContent>
         <Typography sx={{ typography: "s2", color: "text.secondary", mb: 1.5 }}>
-          You won&apos;t see the secret again. It&apos;s also filled into the
-          command on this page, and it works on every RL environment in this
-          workspace.
+          {body ||
+            "You won't see the secret again. It's also filled into the command on this page, and it works on every RL environment in this workspace."}
         </Typography>
         <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
           <KeyLine label="API key" value={apiKey} />
@@ -91,6 +90,8 @@ export function RlNewKeyDialog({ apiKey, secretKey, onClose }) {
 RlNewKeyDialog.propTypes = {
   apiKey: PropTypes.string.isRequired,
   secretKey: PropTypes.string.isRequired,
+  /* The line above the key; dev's says which environments it works on. */
+  body: PropTypes.string,
   onClose: PropTypes.func.isRequired,
 };
 
