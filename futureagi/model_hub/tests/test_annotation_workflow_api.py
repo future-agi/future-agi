@@ -2023,7 +2023,6 @@ class TestReviewItem:
         assert third_ids == [str(overall.id)]
         assert str(targeted.id) not in third_ids
 
-
     def test_review_rejects_legacy_label_comment_aliases(
         self,
         auth_client,
