@@ -30,6 +30,7 @@ import LiveKitCredentialFields from "../fields/LiveKitCredentialFields";
 import { ObservabilityCheckbox } from "../fields/ObservabilityFields";
 import { ProviderSyncButton, ProviderSyncStatus } from "../fields/ProviderSync";
 import { useObservability } from "../fields/useObservability";
+import { useFormLiveKitCheck } from "../fields/useLiveKitCheck";
 import { hasProvider, useProviderSync } from "../fields/useProviderSync";
 import {
   AssistantIdField,
@@ -85,6 +86,7 @@ const EditAgentDetails = ({
     agentDefinitionId,
     onSynced: () => setLastSyncedAt(new Date()),
   });
+  const livekitCheck = useFormLiveKitCheck(control, agentDefinitionId);
   const observesProvider = !isSourceAgent && observability.isOn;
   const keysRequired = observesProvider || inbound === false;
 
@@ -259,7 +261,7 @@ const EditAgentDetails = ({
               <LiveKitManualCheck
                 control={control}
                 required={!isSourceAgent}
-                agentDefinitionId={agentDefinitionId}
+                check={livekitCheck}
               />
             </LiveKitCredentialFields>
           )}

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
-import { FormProvider, useForm } from "react-hook-form";
+import { FormProvider, useForm, useFormContext } from "react-hook-form";
 import {
   afterAll,
   afterEach,
@@ -76,6 +76,17 @@ beforeAll(async () => {
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
+function NextStep() {
+  const { control, trigger } = useFormContext();
+  return (
+    <NextStepButton
+      control={control}
+      step={1}
+      onNext={() => trigger(stepFields[1])}
+    />
+  );
+}
+
 /** The wizard's second step: its form, its own Next button and a full check. */
 function VoiceStep({ values }: { values: Partial<AgentFormValues> }) {
   const methods = useForm<AgentFormValues>({
@@ -90,13 +101,7 @@ function VoiceStep({ values }: { values: Partial<AgentFormValues> }) {
   return (
     <FormProvider {...methods}>
       <AgentVoiceForm />
-      <NextStepButton
-        control={methods.control}
-        step={1}
-        onNext={() =>
-          methods.trigger(stepFields[1] as (keyof AgentFormValues)[])
-        }
-      />
+      <NextStep />
       <button onClick={methods.handleSubmit(() => {})}>Submit</button>
     </FormProvider>
   );

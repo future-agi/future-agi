@@ -5,17 +5,12 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { useEffect } from "react";
-import { useWatch, type Control, type UseFormSetValue } from "react-hook-form";
-import {
-  useLivekitCheck,
-  type LivekitCheckStatus,
-} from "src/api/agents/livekitCheck";
+import type { Control } from "react-hook-form";
+import type { LivekitCheckStatus } from "src/api/agents/livekitCheck";
 import SvgColor from "src/components/svg-color";
 import type { AgentFormValues } from "../agentDefinitionSchema";
 import FormTextInput from "./FormTextInput";
-
-const AUTO_CHECK_DELAY_MS = 1500;
+import type { FormLiveKitCheck } from "./useLiveKitCheck";
 
 interface AgentNameFieldProps {
   control: Control<AgentFormValues>;
@@ -33,31 +28,6 @@ const AgentNameField = ({ control, required }: AgentNameFieldProps) => (
     size="small"
   />
 );
-
-function useFormLivekitCheck(
-  control: Control<AgentFormValues>,
-  agentDefinitionId?: string,
-) {
-  const [livekitUrl, livekitApiKey, livekitApiSecret, livekitAgentName] =
-    useWatch({
-      control,
-      name: [
-        "livekitUrl",
-        "livekitApiKey",
-        "livekitApiSecret",
-        "livekitAgentName",
-      ],
-    });
-  const check = useLivekitCheck({
-    livekitUrl,
-    livekitApiKey,
-    livekitApiSecret,
-    livekitAgentName,
-    agentDefinitionId,
-  });
-  const hasKeys = Boolean(livekitUrl && livekitApiKey && livekitApiSecret);
-  return { ...check, hasKeys, hasAgentName: Boolean(livekitAgentName) };
-}
 
 const BUTTON_LOOK: Record<
   LivekitCheckStatus,
@@ -86,20 +56,15 @@ const BUTTON_LOOK: Record<
 };
 
 interface LiveKitManualCheckProps extends AgentNameFieldProps {
-  /** The saved agent being edited, whose secret may be shown masked. */
-  agentDefinitionId?: string;
+  check: FormLiveKitCheck;
 }
 
 /** Checks the credentials when asked; the button itself says how it went. */
 export function LiveKitManualCheck({
   control,
   required,
-  agentDefinitionId,
+  check: { status, error, run, hasKeys, hasAgentName },
 }: LiveKitManualCheckProps) {
-  const { status, error, run, hasKeys, hasAgentName } = useFormLivekitCheck(
-    control,
-    agentDefinitionId,
-  );
   const { label, color, borderColor } = BUTTON_LOOK[status];
   return (
     <>
@@ -165,27 +130,14 @@ function CheckResult({
 
 interface LiveKitAutoCheckProps {
   control: Control<AgentFormValues>;
-  setValue: UseFormSetValue<AgentFormValues>;
+  check: FormLiveKitCheck;
 }
 
-/** Checks the credentials once they are filled in and typing has paused. */
-export function LiveKitAutoCheck({ control, setValue }: LiveKitAutoCheckProps) {
-  const { status, error, run, hasKeys, hasAgentName } =
-    useFormLivekitCheck(control);
-  const isFilled = hasKeys && hasAgentName;
-
-  // `run` changes with the credentials, so each edit restarts the wait.
-  useEffect(() => {
-    if (!isFilled || status !== "idle") return undefined;
-    const timer = setTimeout(run, AUTO_CHECK_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [isFilled, status, run]);
-
-  // The wizard's Next button reads this from the form.
-  useEffect(() => {
-    setValue("_livekitCredentialsValid", status === "valid");
-  }, [status, setValue]);
-
+/** Shows how the automatic check went, and a button to check sooner. */
+export function LiveKitAutoCheck({
+  control,
+  check: { status, error, run, hasKeys },
+}: LiveKitAutoCheckProps) {
   return (
     <>
       <Stack direction="row" spacing={1.5} alignItems="flex-start">

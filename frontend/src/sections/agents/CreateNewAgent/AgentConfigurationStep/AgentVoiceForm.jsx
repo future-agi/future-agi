@@ -20,6 +20,7 @@ import { LiveKitAutoCheck } from "../../fields/LiveKitCheck";
 import LiveKitCredentialFields from "../../fields/LiveKitCredentialFields";
 import { ObservabilityCard } from "../../fields/ObservabilityFields";
 import { ProviderSyncStatus } from "../../fields/ProviderSync";
+import { useAutoLiveKitCheck } from "../../fields/useLiveKitCheck";
 import { useObservability } from "../../fields/useObservability";
 import { useProviderSync } from "../../fields/useProviderSync";
 import {
@@ -59,6 +60,7 @@ export default function AgentVoiceForm() {
       setError("assistantId", { type: "manual", message: reason });
     },
   });
+  const livekitCheck = useAutoLiveKitCheck(control, setValue);
   const keysRequired = observability.isOn || inbound === false;
 
   const switchProvider = (nextProvider) => {
@@ -70,7 +72,6 @@ export default function AgentVoiceForm() {
     );
     setValue("apiKey", "");
     setValue("assistantId", "");
-    setValue("_livekitCredentialsValid", false);
     clearErrors(["apiKey", "assistantId"]);
     sync.hideSynced();
   };
@@ -126,7 +127,7 @@ export default function AgentVoiceForm() {
             required
             urlHelperText="Paste your LiveKit project URL — wss:// works too."
           >
-            <LiveKitAutoCheck control={control} setValue={setValue} />
+            <LiveKitAutoCheck control={control} check={livekitCheck} />
           </LiveKitCredentialFields>
         )}
         {supportsConcurrency(provider) && (

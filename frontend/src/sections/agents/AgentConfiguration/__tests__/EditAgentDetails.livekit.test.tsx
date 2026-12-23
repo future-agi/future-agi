@@ -88,6 +88,11 @@ function EditForm({ apiKey = "good-key" }: { apiKey?: string }) {
 const button = (name: string) => screen.getByRole("button", { name });
 const testConnection = () => userEvent.click(button("Test Connection"));
 
+async function pickProvider(name: string) {
+  await userEvent.click(screen.getByLabelText(/^Provider\b(?! API)/));
+  await userEvent.click(await screen.findByRole("menuitem", { name }));
+}
+
 describe("checking a saved agent's LiveKit credentials", () => {
   it.each([
     ["the server URL", /^LiveKit Server URL/],
@@ -101,6 +106,27 @@ describe("checking a saved agent's LiveKit credentials", () => {
     await userEvent.type(screen.getByLabelText(label), "x");
 
     await waitFor(() => expect(button("Test Connection")).toBeEnabled());
+    expect(bodies).toHaveLength(1);
+  });
+
+  it("remembers the answer while another provider is picked", async () => {
+    render(<EditForm />);
+    await testConnection();
+    await screen.findByRole("button", { name: "Connected" });
+
+    await pickProvider("Vapi");
+    await pickProvider("LiveKit");
+    for (const [label, value] of [
+      [/^LiveKit Server URL/, "wss://project.example.test"],
+      [/^LiveKit API Key/, "good-key"],
+      [/^LiveKit API Secret/, "secret"],
+      [/^Agent Name/, "support"],
+    ] as const) {
+      const fields = screen.getAllByLabelText(label);
+      await userEvent.type(fields[fields.length - 1], value);
+    }
+
+    expect(button("Connected")).toBeEnabled();
     expect(bodies).toHaveLength(1);
   });
 
