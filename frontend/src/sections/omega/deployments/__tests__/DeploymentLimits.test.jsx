@@ -54,12 +54,24 @@ const PLAN_TABLE = {
   effectiveMaxReplicas: 2,
 };
 
+/** What a server says to the app when its list of paths does not have this one. */
+const NOT_OFFERED = [
+  403,
+  {
+    error: "host_delegation_scope_denied",
+    reason: "route_not_in_manifest",
+    code: "host_delegation_scope_denied",
+    message: "The presented credential may not perform this operation.",
+  },
+];
+
 /**
  * The real client over an engine that says its `limits`, or says nothing: for a
  * new deployment beside the plan's table, for an existing one in its detail.
- * `state.limits` changes both later; `silent` leaves out one of them.
+ * `state.limits` changes both later; `silent` leaves out one of them, and
+ * `refused` is the whole answer about a new one.
  */
-function engineWith({ limits, refusal, detail, silent } = {}) {
+function engineWith({ limits, refusal, detail, silent, refused } = {}) {
   const creates = [];
   const state = { limits };
   const { api } = realApi((route, init = {}) => {
@@ -73,7 +85,7 @@ function engineWith({ limits, refusal, detail, silent } = {}) {
     const said = (name, where) =>
       state.limits && silent !== where ? { [name]: state.limits } : {};
     if (route === "/workspace/deployments/limits")
-      return [200, { ...PLAN_TABLE, ...said("server", "answer") }];
+      return refused || [200, { ...PLAN_TABLE, ...said("server", "answer") }];
     if (route === `/workspace/deployments/${ID}` && detail)
       return [200, { ...detail, ...said("limits", "detail") }];
     if (route === "/workspace/credentials") return [200, { credentials: [] }];
@@ -132,19 +144,25 @@ describe("How many replicas the form allows", () => {
     expect(replicaCapOf({ limit: null, plan: "team" }).off).toBe(true);
   });
 
-  it("sets no limit of its own when neither the server nor a plan names one", async () => {
-    const engine = engineWith();
-    await openSettings(engine);
+  it.each([
+    ["it answers with the plan's table only", undefined],
+    ["it does not offer that answer to the app", NOT_OFFERED],
+  ])(
+    "sets no limit of its own when neither the server nor a plan names one: %s",
+    async (_case, refused) => {
+      const engine = engineWith({ refused });
+      await openSettings(engine);
 
-    // What the server gives a deployment that asks for nothing.
-    expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(1);
-    expect(maxBox()).toHaveValue(1);
-    type(maxBox(), "7");
-    expect(screen.queryByText(/plan cap/i)).toBeNull();
-    expect(next()).toBeEnabled();
+      // What the server gives a deployment that asks for nothing.
+      expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(1);
+      expect(maxBox()).toHaveValue(1);
+      type(maxBox(), "7");
+      expect(screen.queryByText(/plan cap/i)).toBeNull();
+      expect(next()).toBeEnabled();
 
-    expect((await deploy(engine)).scale).toEqual({ min: 1, max: 7 });
-  });
+      expect((await deploy(engine)).scale).toEqual({ min: 1, max: 7 });
+    },
+  );
 
   it("leaves scaling out of an untouched request there, so a small server takes it", async () => {
     const engine = engineWith();
