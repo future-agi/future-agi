@@ -12,6 +12,8 @@ Covers:
   ``grant`` / ``debit_usage`` contract parity with ``ee#320``.
 - OME-1595: ``metering.check_usage`` Cloud V2 admission delegation +
   ``get_free_allowance_or_none`` explicit 0 vs unconfigured handling.
+- The monthly allowances a free organization from before Pricing V2 keeps, in
+  ``metering.check_usage`` and the published quotas.
 """
 
 from __future__ import annotations
@@ -682,3 +684,191 @@ class TestOME1595MeteringV2AdmissionAndZeroAllowance:
                 assert float(metering._eval_check_quota(usage_key, -1.0, 1.0)) == 0.0
             finally:
                 client.delete(usage_key)
+
+
+# ---------------------------------------------------------------------------
+# A free organization from before Pricing V2 keeps its monthly allowances
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestExistingFreeOrgKeepsMonthlyAllowances:
+    KEPT = {
+        "storage": Decimal("50"),
+        "ai_credits": Decimal("2000"),
+        "gateway_requests": Decimal("100000"),
+        "voice_sim_minutes": Decimal("60"),
+    }
+
+    @pytest.fixture
+    def cloud(self, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+        """Cloud with ``org-existing`` from before V2 and every other org new."""
+
+        def _dimension(unit: str, divisor: int = 1) -> DimensionConfig:
+            return DimensionConfig(
+                display_name=unit,
+                native_unit=unit,
+                display_unit="GB" if divisor > 1 else unit,
+                native_to_display_divisor=divisor,
+                aggregation="sum",
+            )
+
+        cfg = BillingConfig(
+            BillingConfigSchema(
+                plans={
+                    "free": PlanConfig(
+                        display_name="Free", platform_fee=Decimal("0"), usage_caps="hard"
+                    ),
+                    "payg": PlanConfig(
+                        display_name="Payg", platform_fee=Decimal("0"), usage_caps="soft"
+                    ),
+                },
+                dimensions={
+                    "storage": _dimension("bytes", 1024**3),
+                    "ai_credits": _dimension("credits"),
+                    "gateway_requests": _dimension("requests"),
+                    "voice_sim_minutes": _dimension("minutes"),
+                },
+                pricing_tiers={},
+                entitlements={
+                    "free_storage_gb": {"free": 1, "payg": 50},
+                    "free_ai_credits": {"free": 0, "payg": 2000},
+                    "free_gateway_requests": {"free": -1, "payg": 100000},
+                    "free_voice_sim_minutes": {"free": 0, "payg": 60},
+                },
+                api_call_types={
+                    "falcon_ai_chat": ApiCallTypeConfig(
+                        dimension="ai_credits", per_call=1
+                    ),
+                    "voice_call": ApiCallTypeConfig(
+                        dimension="voice_sim_minutes", amount_from="duration_minutes"
+                    ),
+                },
+                ee_bands={},
+                ai_credit_models={},
+            )
+        )
+        state = SimpleNamespace(v2_calls=[], counters={}, checked=[], published={})
+
+        def _v2_admission(_org, dimension, amount=1, *, period=None):
+            state.v2_calls.append(dimension)
+            return {"allowed": False, "error_code": "DEVELOPER_CREDITS_EXHAUSTED"}
+
+        _install_fake_cloud_module(
+            monkeypatch,
+            "ee.cloud.billing.entitlements_v2",
+            {
+                "check_v2_usage_admission": _v2_admission,
+                "existing_free_allowances": lambda org_id: (
+                    dict(self.KEPT) if org_id == "org-existing" else {}
+                ),
+                "contract_sets_limits": lambda org_id: org_id == "org-contract",
+            },
+        )
+        _install_fake_cloud_module(
+            monkeypatch,
+            "ee.cloud.billing.pricing_v2",
+            {"V2_RETIRED_LEGACY_DIMENSIONS": frozenset({"voice_sim_minutes"})},
+        )
+
+        fake_redis = MagicMock()
+        fake_redis.get.side_effect = state.counters.get
+
+        def _quota_script(usage_key: str, limit: float, amount: float) -> float:
+            state.checked.append(usage_key)
+            used = float(state.counters.get(usage_key) or 0)
+            return -1 if limit >= 0 and used + amount > limit else used
+
+        monkeypatch.setattr(metering.BillingConfig, "get", lambda: cfg)
+        monkeypatch.setattr(metering, "get_redis", lambda: fake_redis)
+        monkeypatch.setattr(metering, "get_cached_plan", lambda _org: "free")
+        monkeypatch.setattr(
+            metering, "_get_cached_billing_status", lambda _org: "active"
+        )
+        monkeypatch.setattr(metering, "_eval_check_quota", _quota_script)
+        monkeypatch.setattr(
+            metering,
+            "publish_quota",
+            lambda _org, dim, limit: state.published.__setitem__(dim, limit),
+        )
+        monkeypatch.setattr(
+            "ee.usage.services.balance_cache.admission_refusal", lambda *_a: None
+        )
+        return state
+
+    def test_ai_use_needs_no_credit_and_stops_at_the_monthly_allowance(
+        self, cloud: SimpleNamespace
+    ) -> None:
+        month_key = metering.monthly_usage_key("org-existing", "ai_credits")
+        lifetime_key = metering.lifetime_usage_key("org-existing", "ai_credits")
+        cloud.counters[month_key] = "1999"
+        cloud.counters[lifetime_key] = "900000"
+
+        assert metering.check_usage("org-existing", "falcon_ai_chat").allowed is True
+
+        cloud.counters[month_key] = "2000"
+        refused = metering.check_usage("org-existing", "falcon_ai_chat")
+        assert refused.allowed is False
+        assert refused.error_code == "FREE_TIER_LIMIT"
+        assert refused.limit == 2000.0
+        assert refused.upgrade_cta is not None and refused.upgrade_cta.plan == "team"
+
+        assert cloud.checked == [month_key, month_key]
+        assert cloud.v2_calls == []
+
+    def test_voice_simulation_is_limited_in_minutes(
+        self, cloud: SimpleNamespace
+    ) -> None:
+        month_key = metering.monthly_usage_key("org-existing", "voice_sim_minutes")
+        cloud.counters[month_key] = "59"
+        assert metering.check_usage("org-existing", "voice_call", amount=1).allowed
+        refused = metering.check_usage("org-existing", "voice_call", amount=2)
+        assert refused.allowed is False
+        assert refused.dimension == "voice_sim_minutes"
+        assert cloud.v2_calls == []
+
+    def test_a_new_free_org_follows_pricing_v2(self, cloud: SimpleNamespace) -> None:
+        refused = metering.check_usage("org-new", "falcon_ai_chat")
+        assert refused.allowed is False
+        assert refused.error_code == "DEVELOPER_CREDITS_EXHAUSTED"
+        assert cloud.v2_calls == ["ai_credits"]
+        assert cloud.checked == []
+
+    def test_published_limits(self, cloud: SimpleNamespace) -> None:
+        metering.publish_quotas_for_org("org-existing")
+        assert cloud.published == {
+            "storage": 50.0 * 1024**3,
+            "ai_credits": 2000.0,
+            "gateway_requests": 100000.0,
+            "voice_sim_minutes": 60.0,
+        }
+
+        metering.publish_quotas_for_org("org-new")
+        assert cloud.published["gateway_requests"] == -1.0
+        assert cloud.published["storage"] == 1.0 * 1024**3
+        assert cloud.published["ai_credits"] == 0.0
+
+        metering.publish_quotas_for_org("org-existing", plan="payg")
+        assert set(cloud.published.values()) == {-1.0}
+
+    def test_a_contract_org_stored_as_free_gets_no_free_limit(
+        self, cloud: SimpleNamespace
+    ) -> None:
+        """A contract leaves the stored plan alone. V2 admits the org by its
+        contract, so the gateway and the collector must not cap it as free."""
+        metering.publish_quotas_for_org("org-contract")
+        assert set(cloud.published) == {
+            "storage",
+            "ai_credits",
+            "gateway_requests",
+            "voice_sim_minutes",
+        }
+        assert set(cloud.published.values()) == {-1.0}
+
+    def test_only_an_org_on_the_free_plan_keeps_it(
+        self, cloud: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert metering.keeps_existing_free_plan("org-existing") is True
+        assert metering.keeps_existing_free_plan("org-new") is False
+        monkeypatch.setattr(metering, "get_cached_plan", lambda _org: "payg")
+        assert metering.keeps_existing_free_plan("org-existing") is False

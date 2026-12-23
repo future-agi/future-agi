@@ -16,10 +16,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const (
-	defaultFreeGatewayLimit = 100000
-	redisCmdTimeout         = 200 * time.Millisecond
-)
+const redisCmdTimeout = 200 * time.Millisecond
 
 type RedisClient interface {
 	Get(ctx context.Context, key string) *redis.StringCmd
@@ -59,8 +56,6 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	period := time.Now().UTC().Format("2006-01")
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
 	usageKey := fmt.Sprintf("usage:%s:gateway_requests:%s", orgID, period)
-	// The non-expiring Developer lifetime counter EE writes (OME-1595).
-	lifetimeKey := fmt.Sprintf("usage:%s:gateway_requests:lifetime", orgID)
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
 	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
 
@@ -70,7 +65,6 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	pipe := p.rdb.Pipeline()
 	quotaCmd := pipe.Get(ctx, quotaKey)
 	usageCmd := pipe.Get(ctx, usageKey)
-	lifetimeCmd := pipe.Get(ctx, lifetimeKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
 	_, err := pipe.Exec(ctx)
@@ -102,40 +96,41 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		})
 	}
 
-	limit := int64(defaultFreeGatewayLimit)
-	if quotaVal, err := quotaCmd.Result(); err == nil {
-		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(quotaVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			parsed := int64(f)
-			if parsed < 0 {
-				return pipeline.ResultContinue()
-			}
-			limit = parsed
-		}
+	// The published limit expires an hour after the org's last usage event, for
+	// paid plans too, so a missing one says nothing about the plan. Admit the
+	// request: metering it publishes the limit again.
+	limit, known := parseCount(quotaCmd)
+	if !known || limit < 0 {
+		return pipeline.ResultContinue()
 	}
 
-	var current int64
-	// Prefer the lifetime counter over the monthly key when EE has written it,
-	// so a Developer org's allowance does not reset at the month boundary.
-	if lifetimeVal, err := lifetimeCmd.Result(); err == nil && strings.TrimSpace(lifetimeVal) != "" {
-		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(lifetimeVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			current = int64(f)
-		}
-	} else if usageVal, err := usageCmd.Result(); err == nil {
-		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(usageVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			current = int64(f)
-		}
-	}
+	// The limit is a monthly allowance, so only this month's requests count.
+	current, _ := parseCount(usageCmd)
 
 	if current >= limit {
 		return pipeline.ResultError(&models.APIError{
 			Status:  http.StatusTooManyRequests,
 			Type:    models.ErrTypeRateLimit,
 			Code:    "quota_exceeded",
-			Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan or add credits to continue.", current, limit),
+			Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan to continue.", current, limit),
 		})
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// parseCount reads a whole number that the billing service stores as a float
+// string ("100000.0"). ok is false for a missing or unreadable value.
+func parseCount(cmd *redis.StringCmd) (count int64, ok bool) {
+	raw, err := cmd.Result()
+	if err != nil {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return int64(f), true
 }
 
 func (p *Plugin) ProcessResponse(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {

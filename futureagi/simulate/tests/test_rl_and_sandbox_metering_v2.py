@@ -33,7 +33,17 @@ def test_emit_rl_environment_model_usage_emits_provider_micros():
     assert emitted[0].amount == 500_000
 
 
-def test_emit_harness_usage_provider_cost_does_not_double_bill():
+@pytest.mark.parametrize(
+    ("keeps_old_free_plan", "event_type", "amount"),
+    [
+        (False, "rl_environment_model_micros", 500_000),
+        # Limited in tokens a month, so the call must use up those tokens.
+        (True, "text_call", 1000),
+    ],
+)
+def test_emit_harness_usage_provider_cost_does_not_double_bill(
+    keeps_old_free_plan, event_type, amount
+):
     emitted = []
     job = SimpleNamespace(
         id=uuid4(),
@@ -75,12 +85,21 @@ def test_emit_harness_usage_provider_cost_does_not_double_bill():
             "simulate.services.harness_usage._expected_harness_call_action",
             return_value="text_call",
         ),
+        patch(
+            "ee.usage.services.metering.keeps_existing_free_plan",
+            return_value=keeps_old_free_plan,
+        ),
+        # The stub attempt has no created_at to bound the event time with.
+        patch(
+            "simulate.services.harness_usage._bounded_usage_timestamp",
+            return_value=rec["occurred_at"],
+        ),
     ):
         harness_usage.emit_harness_usage(attempt, {"records": [rec]})
 
     assert len(emitted) == 1
-    assert emitted[0].event_type == "rl_environment_model_micros"
-    assert emitted[0].amount == 500_000
+    assert emitted[0].event_type == event_type
+    assert emitted[0].amount == amount
 
 
 def test_harness_usage_record_serializer_accepts_provider_cost_and_rl_action():

@@ -48,6 +48,23 @@ var dimensionEntitlements = map[string]dimensionEntitlementSpec{
 	},
 }
 
+// existingOrgMarkerFeatures are the PlanEntitlement features whose
+// "grandfathered" rows only the Python usage migration 0044 writes, for every
+// organization that existed before Pricing V2 (has_saml_sso is not one of them:
+// later organizations can get that row too). Such an organization keeps the free
+// allowances from before Pricing V2, which are freeTierAllowances. Keep the list
+// equal to EXISTING_ORG_MARKER_FEATURES in ee.cloud.billing.entitlements_v2.
+var existingOrgMarkerFeatures = []string{
+	"has_scim",
+	"has_audit_logs",
+	"has_custom_roles",
+	"has_data_masking",
+	"retention_traces_days",
+	"retention_gateway_logs_days",
+	"retention_eval_results_days",
+	"retention_sim_recordings_days",
+}
+
 // parseQuotaAllowance parses a numeric quota limit from Redis (matching
 // publish_quotas_for_org float strings like "50000.0", "-1.0", "1e+09", "0").
 // Rejects empty strings, non-numbers, NaN, and Inf.
@@ -116,7 +133,9 @@ func allowanceCacheKey(orgID, plan, dimension string) string {
 //     honoring explicit 0 as strict zero cap and <0 as unlimited).
 //  2. Process-level static overrides (FI_FREE_TIER_ALLOWANCES_JSON / SetAllowanceOverrides).
 //  3. Canonical PostgreSQL usage_planentitlement (per-org override -> plan default),
-//     cached in Redis under allowance:{org}:{plan}:{dimension} for 5 minutes.
+//     cached in Redis under allowance:{org}:{plan}:{dimension} for 5 minutes. An
+//     organization from before Pricing V2 gets freeTierAllowances instead of the
+//     plan default.
 //  4. Static freeTierAllowances fallback when no external source defines a cap.
 func (m *Metering) resolveHardCapAllowance(
 	ctx context.Context,
@@ -172,7 +191,14 @@ func (m *Metering) lookupEntitlementAllowance(
 		}
 	}
 
-	const q = `SELECT value_int FROM usage_planentitlement
+	const q = `SELECT value_int,
+			organization_id IS NULL AND EXISTS (
+				SELECT 1 FROM usage_planentitlement marker
+				WHERE marker.organization_id = $3
+				  AND marker.plan = 'grandfathered'
+				  AND marker.feature = ANY($5)
+			)
+		FROM usage_planentitlement
 		WHERE deleted = false
 		  AND value_int IS NOT NULL
 		  AND feature = ANY($1)
@@ -181,9 +207,13 @@ func (m *Metering) lookupEntitlementAllowance(
 		ORDER BY (organization_id IS NOT NULL) DESC, (plan = $4) DESC, updated_at DESC
 		LIMIT 1`
 
-	var valueInt int64
+	var (
+		valueInt         int64
+		keepsOldFreePlan bool
+	)
 	pgCtx, pgCancel := context.WithTimeout(ctx, planLookupTimeout)
-	err = m.pg.QueryRow(pgCtx, q, spec.features, entitlementPlanCandidates(plan), orgID, plan).Scan(&valueInt)
+	err = m.pg.QueryRow(pgCtx, q, spec.features, entitlementPlanCandidates(plan), orgID, plan,
+		existingOrgMarkerFeatures).Scan(&valueInt, &keepsOldFreePlan)
 	pgCancel()
 	if err != nil {
 		if isUndefinedTableError(err) {
@@ -201,6 +231,9 @@ func (m *Metering) lookupEntitlementAllowance(
 	}
 
 	allowance := scaleEntitlementValue(valueInt, spec.multiplier)
+	if kept, ok := freeTierAllowances[dimension]; keepsOldFreePlan && ok {
+		allowance = kept
+	}
 	setCtx, setCancel := context.WithTimeout(ctx, redisRequestTimeout)
 	_ = m.rdb.SetEx(setCtx, cacheKey, strconv.FormatInt(allowance, 10), allowanceCacheTTL).Err()
 	setCancel()

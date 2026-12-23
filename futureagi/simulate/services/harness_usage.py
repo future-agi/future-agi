@@ -1688,6 +1688,14 @@ def _mark_emitted_record_ids(attempt_id: Any, record_ids: Sequence[str]) -> None
         return
 
 
+def _limits_calls_in_tokens_and_minutes(organization_id: Any) -> bool:
+    """A free organization from before Pricing V2 keeps simulation allowances in
+    tokens and minutes: a call counted by its model cost would not use them."""
+    from ee.usage.services.metering import keeps_existing_free_plan
+
+    return keeps_existing_free_plan(str(organization_id))
+
+
 def emit_harness_usage(
     attempt: HostedHarnessAttempt,
     report: dict,
@@ -1746,6 +1754,7 @@ def emit_harness_usage(
                 raw_provider_cost is not None
                 and str(item.get("funding") or "").lower() != "byok"
                 and Decimal(str(raw_provider_cost)) > 0
+                and not _limits_calls_in_tokens_and_minutes(job.organization_id)
             ):
                 # Platform-funded RL model call with measured provider cost: emit
                 # rl_environment_model_micros only so the call is never double-billed

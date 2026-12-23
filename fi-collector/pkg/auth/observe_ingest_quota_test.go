@@ -275,7 +275,7 @@ func TestPeriodKeyParityAndSingleCountPerPeriod(t *testing.T) {
 		t.Fatalf("expected 49999+2 > 50000 denied, got %+v", res)
 	}
 
-	// When both monthly and lifetime keys exist, CheckUsage reads lifetime once
+	// When both monthly and lifetime keys exist, CheckUsage reads one of them
 	// (no double-counting monthly + lifetime).
 	orgBoth := "org-dev-both-keys"
 	_ = mr.Set("plan:"+orgBoth, "developer")

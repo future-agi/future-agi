@@ -186,7 +186,8 @@ func (f *fakeQuotaRedis) Pipeline() redis.Pipeliner {
 	return &fakeQuotaPipe{kv: f.kv}
 }
 
-func TestQuotaHonorsLifetimeCounterAndZeroFloatAllowance(t *testing.T) {
+func TestQuotaCountsThisMonthOnly(t *testing.T) {
+	usageKey := "usage:org-1:gateway_requests:" + time.Now().UTC().Format("2006-01")
 	rdb := &fakeQuotaRedis{kv: map[string]string{
 		"quota:org-1:gateway_requests":          "0.0",
 		"usage:org-1:gateway_requests:lifetime": "5",
@@ -195,20 +196,55 @@ func TestQuotaHonorsLifetimeCounterAndZeroFloatAllowance(t *testing.T) {
 	rc := &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"}}
 	res := p.ProcessRequest(context.Background(), rc)
 	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests || res.Error.Code != "quota_exceeded" {
-		t.Fatalf("expected 429 quota_exceeded for zero-allowance lifetime counter, got %+v", res)
+		t.Fatalf("expected 429 quota_exceeded for a published zero allowance, got %+v", res)
 	}
 
-	rdb.kv["quota:org-1:gateway_requests"] = "10"
-	rdb.kv["usage:org-1:gateway_requests:lifetime"] = "10"
+	// A free org far past 100,000 requests over its life keeps its monthly allowance.
+	rdb.kv["quota:org-1:gateway_requests"] = "100000.0"
+	rdb.kv["usage:org-1:gateway_requests:lifetime"] = "5000000"
+	rdb.kv[usageKey] = "99999"
+	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatalf("expected request 100000 of the month allowed, got %+v", res.Error)
+	}
+	rdb.kv[usageKey] = "100000"
 	res2 := p.ProcessRequest(context.Background(), rc)
 	if res2.Error == nil || res2.Error.Code != "quota_exceeded" {
-		t.Fatalf("expected lifetime counter exhaustion to block across month rollover, got %+v", res2)
+		t.Fatalf("expected the monthly allowance to block at 100000, got %+v", res2)
 	}
 
-	rdb.kv["usage:org-1:gateway_requests:lifetime"] = "0"
+	rdb.kv[usageKey] = "0"
 	rdb.kv["pause:org-1:total_spend"] = "1"
 	res3 := p.ProcessRequest(context.Background(), rc)
 	if res3.Error == nil || res3.Error.Code != "usage_paused" {
 		t.Fatalf("expected usage_paused when pause:{org}:total_spend=1, got %+v", res3)
+	}
+}
+
+// The published limit expires an hour after an org's last usage event. A paid
+// org ("-1") must not fall back to the free limit then.
+func TestQuotaMissingOrUnreadableLimitAdmits(t *testing.T) {
+	period := time.Now().UTC().Format("2006-01")
+	for name, quota := range map[string]string{"missing": "", "unreadable": "not-a-number"} {
+		t.Run(name, func(t *testing.T) {
+			kv := map[string]string{
+				"usage:org-paid:gateway_requests:lifetime":  "5000000",
+				"usage:org-paid:gateway_requests:" + period: "250000",
+			}
+			if quota != "" {
+				kv["quota:org-paid:gateway_requests"] = quota
+			}
+			p := New(&fakeQuotaRedis{kv: kv}, true)
+			rc := &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-paid"}}
+			if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+				t.Fatalf("expected request admitted without a known limit, got %+v", res.Error)
+			}
+
+			// A pause still refuses, whatever the limit.
+			kv["pause:org-paid:total_spend"] = "1"
+			res := p.ProcessRequest(context.Background(), rc)
+			if res.Error == nil || res.Error.Code != "usage_paused" {
+				t.Fatalf("expected usage_paused, got %+v", res)
+			}
+		})
 	}
 }
