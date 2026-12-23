@@ -75,13 +75,17 @@ func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *Mod
 }
 
 // NewWithExtra is New with extra's entries over bundled's (WithExtra). A model
-// that BundledModels states is free stays so, unless its entry in extra has a
-// rate (statedPrice). New of a merged map would lose what is stated free.
+// that BundledModels, or the table refreshed at runtime (BaseModels), states is
+// free stays so, unless its entry in extra has a rate (statedPrice). New of a
+// merged map would lose what is stated free.
 func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
 	// The legacy constructor also accepts an arbitrary replacement table. Do not
-	// attach bundled declarations to a different catalogue.
+	// attach another catalogue's declarations to it.
 	var zero priceDeclarations
-	if bundled != nil && reflect.ValueOf(bundled).Pointer() == reflect.ValueOf(BundledModels).Pointer() {
+	if base, declared := baseTable(); sameTable(bundled, base) {
+		zero = declared
+	}
+	if sameTable(bundled, BundledModels) {
 		if len(overrides) == 0 && len(extra) == 0 {
 			cachedBundledDBOnce.Do(func() {
 				cachedBundledDB = newWithZero(BundledModels, nil, bundledZero)
@@ -91,6 +95,10 @@ func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]Mod
 		zero = bundledZero
 	}
 	return newWithZero(WithExtra(bundled, extra), overrides, zero)
+}
+
+func sameTable(a, b map[string]*ModelInfo) bool {
+	return a != nil && reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }
 
 func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {

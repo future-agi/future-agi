@@ -1,6 +1,7 @@
 package modeldb
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -57,6 +58,10 @@ type liteLLMEntry struct {
 	Read512k      *float64     `json:"cache_read_input_token_cost_above_512k_tokens"`
 	Write512k     *float64     `json:"cache_creation_input_token_cost_above_512k_tokens"`
 	Tiers         []promptTier `json:"tiered_pricing"`
+
+	// OpenAI's longer write lifetime, in the place of Anthropic's hour.
+	HalfDayWrite     *float64 `json:"cache_creation_input_token_cost_above_12hr"`
+	HalfDayWrite272k *float64 `json:"cache_creation_input_token_cost_above_12hr_above_272k_tokens"`
 
 	InputCostPerToken               float64  `json:"input_cost_per_token"`
 	OutputCostPerToken              float64  `json:"output_cost_per_token"`
@@ -171,7 +176,7 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 				CachedInputPerToken: rateOr(entry.CacheReadInputTokenCost, 0),
 				cachedInputSet:      entry.CacheReadInputTokenCost != nil,
 				writeRate:           entry.CacheWriteInputTokenCost,
-				hourWriteRate:       entry.HourWriteInputTokenCost,
+				hourWriteRate:       cmp.Or(entry.HourWriteInputTokenCost, entry.HalfDayWrite),
 				tiers:               entry.promptTiers(),
 				BatchInputPerToken:  entry.InputCostPerTokenBatches,
 				BatchOutputPerToken: entry.OutputCostPerTokenBatches,
@@ -304,7 +309,7 @@ func (e *liteLLMEntry) promptTiers() []promptTier {
 	tiers = appendFlatTier(tiers, 128_000, e.Input128k, e.Output128k, e.Read128k, e.Write128k, nil)
 	tiers = appendFlatTier(tiers, 200_000, e.Input, e.Output, e.Read, e.Write, e.HourWrite)
 	tiers = appendFlatTier(tiers, 256_000, e.Input256k, e.Output256k, e.Read256k, e.Write256k, nil)
-	tiers = appendFlatTier(tiers, 272_000, e.Input272k, e.Output272k, e.Read272k, e.Write272k, nil)
+	tiers = appendFlatTier(tiers, 272_000, e.Input272k, e.Output272k, e.Read272k, e.Write272k, e.HalfDayWrite272k)
 	tiers = appendFlatTier(tiers, 512_000, e.Input512k, e.Output512k, e.Read512k, e.Write512k, nil)
 	return append(tiers, e.Tiers...)
 }
@@ -323,7 +328,7 @@ func (e *liteLLMEntry) rates() []*float64 {
 		e.Input100k, e.Output100k, e.Read100k, e.Write100k, e.HourWrite100k,
 		e.Input128k, e.Output128k, e.Read128k, e.Write128k,
 		e.Input256k, e.Output256k, e.Read256k, e.Write256k,
-		e.Input272k, e.Output272k, e.Read272k, e.Write272k,
+		e.Input272k, e.Output272k, e.Read272k, e.Write272k, e.HalfDayWrite, e.HalfDayWrite272k,
 		e.Input512k, e.Output512k, e.Read512k, e.Write512k,
 	}
 	for _, t := range e.Tiers {

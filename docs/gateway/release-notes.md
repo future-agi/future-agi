@@ -213,6 +213,38 @@ an allowed one.
 For `zdr` and `data_collection: deny` on your own keys, mark the provider as
 `zdr_attested`. For `allowed_regions`, set its `data_region`.
 
+### Own-key prices: chat models that can draw, 12-hour cache writes, and price refreshes
+
+- A model with a price per output image, such as `gemini-3.1-pro-preview` on
+  Vertex AI, gets a cost for an answer that holds no image. It was recorded
+  as `unpriced`. This applies on chat, completions, messages and Gemini
+  `generateContent`, and to Gemini streams. An answer with an image, a stream
+  from an OpenAI-format provider, and a native Gemini answer with any inline
+  data stay `unpriced`: the token price alone would be too low.
+- OpenAI cache writes kept for 12 hours on `/v1/responses` are charged at
+  their own rate, 2.5 times the input price. They were charged at the
+  30-minute rate.
+- `mistral-large-latest` and `mistral-large` are priced as Mistral Large 4,
+  the model both names serve now: $0.70 per million input tokens, $0.07 for
+  cached ones and $2.10 for output.
+- A refresh of the managed providers' models keeps the daily price list, and
+  the daily fetch and a config reload keep the managed models. Each dropped
+  the other's before.
+- After `POST /-/modeldb/refresh`, a model the new list prices at zero is
+  still recorded as free, and a config reload keeps the new list. Such a call
+  was recorded as `unpriced`.
+
+Proof: `TestVertexGeminiIsPricedOnEachRouteWhenItsAnswerHasNoImage`,
+`TestEachListedChatModelPricesATextCall`,
+`TestAnOutputImagePriceNeedsAnAnswerWithNoImage`,
+`TestResponsesChargesCacheWritesByLifetime`,
+`TestBundledPricesMatchTheVendorsPage`, `TestAPriceRefreshKeepsTheOtherLayers`,
+`TestAnAdminPriceRefreshStaysAndKeepsWhatIsFree`.
+
+**Who notices:** an organization that calls these models with its own provider
+key. Its recorded cost goes up, and that cost counts toward its budgets.
+**What to do:** check the limit of a budget that covers these models.
+
 ### Alerts are sent in the background
 
 - A request no longer waits for the alert channels of the rules it fires. A
