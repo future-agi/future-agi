@@ -533,8 +533,8 @@ func (f *LogFlusher) encodeLogs(records []TraceRecord, events []json.RawMessage)
 // It writes the bytes json.Marshal would for the whole batch, and like that
 // call it fails as a whole when one record or event cannot be encoded.
 func (f *LogFlusher) encodeLogsPaced(records []TraceRecord, events []json.RawMessage, pace *encodePacer) ([]byte, error) {
-	pace.begin()
-	defer pace.end()
+	turn := pace.begin()
+	defer turn.end()
 	f.mu.Lock()
 	states := make([]*requestState, len(records))
 	for i, rec := range records {
@@ -565,13 +565,13 @@ func (f *LogFlusher) encodeLogsPaced(records []TraceRecord, events []json.RawMes
 		if err := add(entry); err != nil {
 			return nil, err
 		}
-		pace.step()
+		turn.step()
 	}
 	for _, e := range events {
 		if err := add(e); err != nil {
 			return nil, err
 		}
-		pace.step()
+		turn.step()
 	}
 	buf.WriteString(logBatchClose)
 	return buf.Bytes(), nil
@@ -935,8 +935,8 @@ func splitChunksByBytes(chunks [][]TraceRecord, maxBytes int) [][]TraceRecord {
 // the bytes. A body the log entry will leave out stays as it is. It stops when
 // ctx ends: nothing is sent after that.
 func (f *LogFlusher) serializeBodies(ctx context.Context, records []TraceRecord, pace *encodePacer) {
-	pace.begin()
-	defer pace.end()
+	turn := pace.begin()
+	defer turn.end()
 	f.mu.Lock()
 	skip := make([]bool, len(records))
 	for i, rec := range records {
@@ -962,7 +962,7 @@ func (f *LogFlusher) serializeBodies(ctx context.Context, records []TraceRecord,
 				rec.ResponseBodyJSON, rec.ResponseBody = raw, nil
 			}
 		}
-		pace.step()
+		turn.step()
 	}
 }
 
