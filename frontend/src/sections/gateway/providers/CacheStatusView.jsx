@@ -244,7 +244,8 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
             </Button>
           </Stack>
         </Stack>
-        {!overviewFailed && (
+        {/* Nothing while the figures load: they are not known to be 0 yet. */}
+        {overview && (
           <Typography typography="s2" color="text.secondary" mb={1.5}>
             {servedFromCache
               ? `The gateway served ${Number(cacheHits).toLocaleString()} responses from cache in the last 7 days.`

@@ -241,6 +241,21 @@ describe("CacheStatusView", () => {
     ).toBeInTheDocument();
   });
 
+  it("does not say that nothing was served from cache while the figures load", () => {
+    overview.data = undefined;
+    const { unmount } = render(
+      <CacheStatusView config={CONFIG} gatewayId="default" />,
+    );
+    expect(screen.queryByText(/from cache in the last 7 days/)).toBeNull();
+    unmount();
+
+    overview.data = { total_requests: 3, cache_hits: 0, total_cost: "1" };
+    render(<CacheStatusView config={CONFIG} gatewayId="default" />);
+    expect(
+      screen.getByText("No response was served from cache in the last 7 days."),
+    ).toBeInTheDocument();
+  });
+
   it("says that streamed answers are never cached, and so Try it is not", () => {
     render(<CacheStatusView config={CONFIG} gatewayId="default" />);
     expect(
