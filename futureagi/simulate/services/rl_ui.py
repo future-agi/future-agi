@@ -145,12 +145,14 @@ def _resolve_run_filter(
                 environment=target.environment,
             )
         elif target.suite_release is not None:
-            org = getattr(request, "organization", None) or getattr(
-                request.user, "organization", None
-            )
-            if org is None:
+            if target.organization is None or target.workspace is None:
                 raise _run_not_found()
-            qs = qs.filter(organization=org, suite_release=target.suite_release)
+            qs = qs.filter(
+                Q(suite_release=target.suite_release)
+                | Q(target_key=target.run_target_key),
+                organization=target.organization,
+                workspace=target.workspace,
+            )
         else:
             raise _run_not_found()
         training_run = qs.first()

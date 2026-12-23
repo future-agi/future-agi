@@ -116,6 +116,10 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 		h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, model)
 		return ctx, nil, models.ReasonPolicy
 	}
+	if h.holdAttemptBudget(ctx, rc, kind, providerID, model) != nil {
+		h.observeHook(hookFinishAttempt, rc)
+		return ctx, nil, models.ReasonSkippedBudget
+	}
 	if !h.sealOwnedHop(rc) {
 		h.recordSkippedHop(rc, kind, models.ReasonSkippedInsufficientCredits, providerID, model)
 		return ctx, nil, models.ReasonSkippedInsufficientCredits
@@ -229,6 +233,35 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 			release()
 		}
 	}, ""
+}
+
+// holdAttemptBudget holds the attempt's cost against the org's budgets in place
+// of the one before it. With no room the attempt is recorded as skipped, and
+// the refusal is kept for a request that sends no other (attemptLimitError). A
+// 429 stays: with room for that attempt a retry is served, whatever refused
+// the next one.
+func (h *Handlers) holdAttemptBudget(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, providerID, model string) error {
+	refusal := h.engine.HoldAttempt(ctx, rc, kind, providerID, model)
+	if refusal == nil {
+		return nil
+	}
+	if kept := rc.BudgetHopRefusal; kept == nil || kept.Status != http.StatusTooManyRequests {
+		rc.BudgetHopRefusal = refusal
+	}
+	h.recordSkippedHop(rc, kind, models.ReasonSkippedBudget, providerID, model)
+	return routing.SkipHop(nil, models.ReasonSkippedBudget)
+}
+
+// budgetHopError is the error of a run that sent nothing because the org's
+// budgets had no room for it: the budget's own refusal, also when the run
+// skipped other targets that may not serve the call. Any other error is
+// returned as it is.
+func budgetHopError(rc *models.RequestContext, err error) error {
+	reason, prev, skipped := routing.SkippedHop(err)
+	if skipped && prev == nil && rc.BudgetHopRefusal != nil && (reason == models.ReasonSkippedBudget || reason == models.ReasonPolicy) {
+		return rc.BudgetHopRefusal
+	}
+	return err
 }
 
 // attemptRun is one attempt between beginAttempt and its finish.

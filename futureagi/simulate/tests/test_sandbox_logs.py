@@ -680,7 +680,12 @@ class TestEphemeralSandboxCapture:
 
         @contextmanager
         def _fake_sandbox(*_a, **_kw):
-            yield _FakeSandbox(), {"AGENTCC_API_KEY": "secret-env-key-98765"}, 60
+            yield agent_reading_sandbox._ReadyReadingSandbox(
+                sandbox=_FakeSandbox(),
+                env={"AGENTCC_API_KEY": "secret-env-key-98765"},
+                timeout_seconds=60,
+                secrets_material={},
+            )
 
         monkeypatch.setattr(
             agent_reading_sandbox, "require_harness_authoring", lambda _o: None
