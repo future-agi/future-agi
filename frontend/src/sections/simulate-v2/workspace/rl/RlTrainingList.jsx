@@ -149,6 +149,49 @@ FilterSelect.propTypes = {
   which opens its setup guide. A run's menu opens, compares or deletes it.
   `?empty=1` shows the page as it is before any run.
 */
+/* Dev's EmptyState (simulate/environments/components/EmptyState), as its
+   RL training page shows it with no environments: a muted icon tile, title
+   and body, no action. */
+function NoEnvironments() {
+  return (
+    <Stack
+      alignItems="center"
+      justifyContent="center"
+      spacing={1.5}
+      sx={{ py: 8, px: 3, textAlign: "center" }}
+    >
+      <Box
+        sx={{
+          width: 40,
+          height: 40,
+          borderRadius: "8px",
+          display: "grid",
+          placeItems: "center",
+          bgcolor: "background.neutral",
+          color: "text.subtitle",
+        }}
+      >
+        <Iconify icon="solar:tuning-2-linear" width={18} />
+      </Box>
+      <Box>
+        <Typography sx={{ typography: "s1_2", fontWeight: 600 }}>
+          No chat environments yet
+        </Typography>
+        <Typography
+          sx={{
+            typography: "s1",
+            color: "text.subtitle",
+            maxWidth: 420,
+            mt: 0.5,
+          }}
+        >
+          RL training runs on chat environments. Build one in Environment.
+        </Typography>
+      </Box>
+    </Stack>
+  );
+}
+
 export default function RlTrainingList() {
   const { state, dispatch } = useSimStore();
   const navigate = useNavigate();
@@ -441,19 +484,9 @@ export default function RlTrainingList() {
       />
 
       {!envs.length ? (
-        <Box
-          sx={{
-            flex: 1,
-            display: "grid",
-            placeItems: "center",
-            minHeight: 360,
-          }}
-        >
-          <EmptyContent
-            icon="solar:tuning-2-linear"
-            title="No chat environments yet"
-            description="RL training runs on chat environments. Build one in Environment."
-          />
+        // Dev's frame: the skeleton's height, right under the header.
+        <Box sx={{ height: 340, display: "grid" }}>
+          <NoEnvironments />
         </Box>
       ) : (
         <>
