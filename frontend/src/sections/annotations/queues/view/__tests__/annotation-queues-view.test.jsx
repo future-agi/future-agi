@@ -36,9 +36,17 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
 
 // The real table renders through AG Grid; this stand-in shows each queue
 // name and, in the archived view, the Restore action the row menu offers.
-function MockAnnotationQueueTable({ data, archivedView, onRestore }) {
+function MockAnnotationQueueTable({
+  data,
+  archivedView,
+  onRestore,
+  onPageChange,
+}) {
   return (
     <div data-testid="queue-table">
+      <button type="button" onClick={() => onPageChange?.(1)}>
+        Go to page 2
+      </button>
       {data.map((queue) => (
         <div key={queue.id}>
           <span>{queue.name}</span>
@@ -57,6 +65,7 @@ MockAnnotationQueueTable.propTypes = {
   data: PropTypes.array.isRequired,
   archivedView: PropTypes.bool,
   onRestore: PropTypes.func,
+  onPageChange: PropTypes.func,
 };
 
 vi.mock("../../annotation-queue-table", () => ({
@@ -118,6 +127,76 @@ describe("AnnotationQueuesView: archiving the last active queue", () => {
     expect(mocks.restoreQueue).toHaveBeenCalledWith(
       "queue-archived-1",
       expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+  });
+});
+
+describe("AnnotationQueuesView: clamping to server current_page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("moves back to the clamped page returned by the server once settled", async () => {
+    const user = userEvent.setup();
+    mocks.useAnnotationQueuesList.mockImplementation((params) => ({
+      data: {
+        results: [ARCHIVED_QUEUE],
+        count: 10,
+        total_pages: 1,
+        current_page: params?.page === 2 ? 1 : params?.page || 1,
+      },
+      isLoading: false,
+      isFetching: false,
+    }));
+
+    render(<AnnotationQueuesView />);
+    await user.click(screen.getByRole("button", { name: "Go to page 2" }));
+
+    expect(mocks.useAnnotationQueuesList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1 }),
+    );
+  });
+
+  it("does not clamp on stale cached data while a page fetch is still in flight", async () => {
+    const user = userEvent.setup();
+    let fetchingPage2 = true;
+    mocks.useAnnotationQueuesList.mockImplementation((params) => {
+      if (params?.page === 2) {
+        return {
+          data: {
+            results: [ARCHIVED_QUEUE],
+            count: 11,
+            total_pages: 2,
+            current_page: fetchingPage2 ? 1 : 2,
+          },
+          isLoading: false,
+          isFetching: fetchingPage2,
+        };
+      }
+      return {
+        data: {
+          results: [ARCHIVED_QUEUE],
+          count: 11,
+          total_pages: 2,
+          current_page: 1,
+        },
+        isLoading: false,
+        isFetching: false,
+      };
+    });
+
+    const { rerender } = render(<AnnotationQueuesView />);
+    await user.click(screen.getByRole("button", { name: "Go to page 2" }));
+
+    expect(mocks.useAnnotationQueuesList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 2 }),
+    );
+
+    fetchingPage2 = false;
+    rerender(<AnnotationQueuesView />);
+
+    expect(mocks.useAnnotationQueuesList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 2 }),
     );
   });
 });
