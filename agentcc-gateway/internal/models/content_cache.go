@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"unsafe"
+	"weak"
 )
 
 // ContentKind classifies a Message.Content JSON value.
@@ -46,7 +46,7 @@ type parsedContentCache struct {
 }
 
 type contentCacheKey struct {
-	addr uintptr
+	base weak.Pointer[byte]
 	len  int
 }
 
@@ -57,7 +57,7 @@ func registerContentCache(raw json.RawMessage) {
 		return
 	}
 	base := &raw[0]
-	key := contentCacheKey{addr: uintptr(unsafe.Pointer(base)), len: len(raw)}
+	key := contentCacheKey{base: weak.Make(base), len: len(raw)}
 	entry := &parsedContentCache{}
 	if _, loaded := contentCacheRegistry.LoadOrStore(key, entry); !loaded {
 		runtime.AddCleanup(base, func(k contentCacheKey) {
@@ -68,12 +68,14 @@ func registerContentCache(raw json.RawMessage) {
 
 // ParsedContent returns a cached single-pass summary of m.Content.
 // Messages decoded through ChatCompletionRequest.UnmarshalJSON share one cache
-// across value copies (keyed by the backing Content slice) without adding
-// hidden fields to Message, so reflect.DeepEqual on Message values stays exact.
+// across value copies (keyed by a weak pointer to the backing Content slice)
+// without adding hidden fields to Message, so reflect.DeepEqual on Message
+// values stays exact and recycled heap addresses can never collide.
 // If m.Content is replaced with a different slice, the new slice is parsed.
 func (m Message) ParsedContent() *ParsedMessageContent {
 	if len(m.Content) > 0 {
-		key := contentCacheKey{addr: uintptr(unsafe.Pointer(&m.Content[0])), len: len(m.Content)}
+		base := &m.Content[0]
+		key := contentCacheKey{base: weak.Make(base), len: len(m.Content)}
 		if v, ok := contentCacheRegistry.Load(key); ok {
 			c := v.(*parsedContentCache)
 			c.once.Do(func() {
