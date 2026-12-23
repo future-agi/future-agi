@@ -12,22 +12,31 @@ import TableSortLabel from "@mui/material/TableSortLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import { OMEGA_STATE } from "src/sections/omega/shared";
 
-import { useFileList, useFileWatch, useSandboxList } from "../api/queries";
+import {
+  sandboxKeys,
+  useFileList,
+  useFileWatch,
+  useSandboxList,
+  useScope,
+} from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import DeletedPanel from "./DeletedPanel";
 import SandboxErrorState, { errorCopy } from "../components/SandboxErrorState";
 import SandboxIcon from "../components/SandboxIcon";
 import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
+import { useDraftPaths, useFileDrafts } from "../lib/fileDrafts";
 import {
   fileErrorMessage,
   joinPath as join,
   newFilePath,
   newFilePathProblem,
+  parentOf,
 } from "../lib/files";
 import { formatBytes } from "../lib/format";
 import {
@@ -495,10 +504,61 @@ ReplaceDialog.propTypes = {
   onReplace: PropTypes.func.isRequired,
 };
 
+/**
+ * The files with text that was typed here and not saved, each a way back to
+ * it: they may be in another folder, or not in the list yet (a new file).
+ */
+function UnsavedFiles({ paths, onOpen }) {
+  if (paths.length === 0) return null;
+  return (
+    <Box
+      data-testid="files-unsaved"
+      sx={{ p: 1, borderBottom: "1px solid", borderColor: "divider" }}
+    >
+      <Alert severity="warning">
+        Not saved yet:{" "}
+        {paths.map((path, index) => (
+          <React.Fragment key={path}>
+            {index > 0 && ", "}
+            <Link
+              component="button"
+              type="button"
+              color="inherit"
+              onClick={() => onOpen(path)}
+              sx={SEGMENT_SX}
+            >
+              {path}
+            </Link>
+          </React.Fragment>
+        ))}
+      </Alert>
+    </Box>
+  );
+}
+
+UnsavedFiles.propTypes = {
+  paths: PropTypes.arrayOf(PropTypes.string).isRequired,
+  onOpen: PropTypes.func.isRequired,
+};
+
 export default function FilesTab({ sandbox }) {
   const live = sandbox.state === "active";
-  const [dir, setDir] = useState("");
-  const [open, setOpen] = useState(null);
+  const queryClient = useQueryClient();
+  const scope = useScope();
+  const drafts = useFileDrafts(sandbox.id);
+  const unsaved = useDraftPaths(sandbox.id);
+  // A file with unsaved text opens on that text; one that isn't in the sandbox
+  // yet is still a new file.
+  const target = (path, size) => ({
+    path,
+    isNew: drafts.read(path)?.base === null,
+    size,
+  });
+  // Coming back to this tab returns to the text typed in last.
+  const [open, setOpen] = useState(() =>
+    unsaved.length > 0 ? target(unsaved[unsaved.length - 1]) : null,
+  );
+  const [dir, setDir] = useState(() => (open ? parentOf(open.path) : ""));
   const [adding, setAdding] = useState(false);
   const [dragging, setDragging] = useState(false);
   // An upload that would replace files in the list, waiting for Replace.
@@ -560,6 +620,11 @@ export default function FilesTab({ sandbox }) {
     onEvent: (event) => {
       const summary = formatWatchEventSummary(event);
       if (summary) setWatchEvent(summary);
+      // The list is read again by the watch itself; so is the open file.
+      if (open && [event.path, event.previousPath].includes(open.path))
+        void queryClient.invalidateQueries({
+          queryKey: sandboxKeys.sub(scope, sandbox.id, "file", open.path),
+        });
     },
   });
 
@@ -580,7 +645,7 @@ export default function FilesTab({ sandbox }) {
         }
         description={
           hibernated
-            ? "Resume it to browse and edit them."
+            ? `Resume it to browse and edit them.${unsaved.length > 0 ? ` Your unsaved text in ${unsaved.join(", ")} is kept here too.` : ""}`
             : "Its files can be browsed while it runs."
         }
       />
@@ -637,6 +702,8 @@ export default function FilesTab({ sandbox }) {
   ];
   // Keep the open file in step with a rename, move or delete from the list.
   const onChanged = (change) => {
+    if (change.kind === "moved") drafts.move(change.from, change.to);
+    if (change.kind === "deleted") drafts.drop(change.path);
     if (!open) return;
     if (change.kind === "moved" && open.path === change.from)
       setOpen({ ...open, path: change.to });
@@ -770,6 +837,14 @@ export default function FilesTab({ sandbox }) {
           </Box>
         </Box>
         <UploadStatus uploads={uploads} />
+        <UnsavedFiles
+          paths={unsaved.filter((path) => path !== open?.path)}
+          onOpen={(path) => {
+            setDir(parentOf(path));
+            setAdding(false);
+            setOpen(target(path));
+          }}
+        />
         {adding && (
           <Box
             sx={{ p: 1.5, borderBottom: "1px solid", borderColor: "divider" }}
@@ -841,7 +916,7 @@ export default function FilesTab({ sandbox }) {
                   onClick={() =>
                     entry.directory
                       ? openDir(path)
-                      : setOpen({ path, isNew: false, size: entry.size })
+                      : setOpen(target(path, entry.size))
                   }
                   sx={{
                     all: "unset",
@@ -917,6 +992,7 @@ export default function FilesTab({ sandbox }) {
       >
         {open ? (
           <FileViewer
+            key={open.path}
             sandboxId={sandbox.id}
             path={open.path}
             isNew={open.isNew}
@@ -925,6 +1001,7 @@ export default function FilesTab({ sandbox }) {
             size={open.size}
             download={download}
             onSaved={() => setOpen({ path: open.path, isNew: false })}
+            onClose={() => setOpen(null)}
           />
         ) : (
           <Typography typography="s1" color="text.secondary">

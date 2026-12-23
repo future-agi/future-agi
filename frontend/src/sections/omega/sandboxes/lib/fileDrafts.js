@@ -1,0 +1,98 @@
+import { useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { useScope } from "../api/queries";
+
+/**
+ * Text typed in a sandbox's file editor and not saved yet, kept per file until
+ * it is saved or discarded. It lives in the page's memory next to the data
+ * read from the server (never in the browser's storage, a file may hold a
+ * secret), so another file, another tab or another page of the app doesn't
+ * lose it, and signing out clears it with everything else. While any is left,
+ * the browser asks before the window is closed or reloaded.
+ *
+ * One draft is { text, base, crlf }: what was typed, the content it was typed
+ * over (null for a file that isn't there yet) and whether the file's lines end
+ * in \r\n.
+ */
+const ROOT = "omega-sandbox-drafts";
+const NONE = Object.freeze({});
+const keyOf = (scope, sandboxId) => [ROOT, scope, sandboxId];
+
+const guarded = new WeakSet();
+
+const anyDraft = (queryClient) =>
+  queryClient
+    .getQueriesData({ queryKey: [ROOT] })
+    .some(([, drafts]) => drafts && Object.keys(drafts).length > 0);
+
+/** One listener per app, which looks for drafts at the moment of leaving. */
+function askBeforeClosing(queryClient) {
+  if (guarded.has(queryClient)) return;
+  guarded.add(queryClient);
+  window.addEventListener("beforeunload", (event) => {
+    // A reload that fetches a new version of the app is not held up.
+    if (window.__RELOADING_FOR_VITE_PRELOAD_ERROR) return;
+    if (!anyDraft(queryClient)) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
+}
+
+const paths = Object.keys;
+const isUnder = (path, folder) =>
+  path === folder || path.startsWith(`${folder}/`);
+
+/** The files of a sandbox with unsaved text, the one typed in last at the end. */
+export function useDraftPaths(sandboxId) {
+  const scope = useScope();
+  const { data } = useQuery({
+    queryKey: keyOf(scope, sandboxId),
+    queryFn: () => NONE,
+    enabled: false,
+    initialData: NONE,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    // Typing changes a draft, not this list, so the page isn't drawn again.
+    select: Object.keys,
+  });
+  return data;
+}
+
+/** Read and change the drafts of a sandbox; using this redraws nothing. */
+export function useFileDrafts(sandboxId) {
+  const scope = useScope();
+  const queryClient = useQueryClient();
+  return useMemo(() => {
+    const key = keyOf(scope, sandboxId);
+    const all = () => queryClient.getQueryData(key) ?? NONE;
+    const set = (entries) =>
+      queryClient.setQueryData(key, Object.fromEntries(entries));
+    return {
+      read: (path) => all()[path] ?? null,
+      keep(path, draft) {
+        askBeforeClosing(queryClient);
+        const others = Object.entries(all()).filter(([own]) => own !== path);
+        set([...others, [path, draft]]);
+      },
+      /** Forget the draft of a file, or of everything in a folder. */
+      drop(path) {
+        if (paths(all()).some((own) => isUnder(own, path)))
+          set(Object.entries(all()).filter(([own]) => !isUnder(own, path)));
+      },
+      /** A file or folder was renamed or moved: its drafts go with it. */
+      move(from, to) {
+        if (paths(all()).some((own) => isUnder(own, from)))
+          set(
+            Object.entries(all()).map(([own, draft]) => [
+              isUnder(own, from) ? `${to}${own.slice(from.length)}` : own,
+              draft,
+            ]),
+          );
+      },
+      clear() {
+        if (paths(all()).length > 0) set([]);
+      },
+    };
+  }, [queryClient, scope, sandboxId]);
+}

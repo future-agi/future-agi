@@ -263,7 +263,8 @@ export function useSandboxMetrics(id, enabled = true) {
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "metrics"),
     queryFn: ({ signal }) => api.metrics(id, { signal }),
-    enabled: Boolean(id) && Boolean(enabled) && typeof api.metrics === "function",
+    enabled:
+      Boolean(id) && Boolean(enabled) && typeof api.metrics === "function",
     refetchInterval: pollIntervalUnlessGatewayRefused(5_000, enabled),
     retry: false,
   });
@@ -622,6 +623,31 @@ export function useSandboxMutation(run, options = {}) {
     onSuccess: async (data, variables, context) => {
       await queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
       await options.onSuccess?.(data, variables, context);
+    },
+  });
+}
+
+/**
+ * Save of one text file. `run` answers { file, saved }: the file as it is in
+ * the sandbox now (null when there is none), and whether this save wrote it.
+ * The page has that file at once: every other read is refreshed too, but on a
+ * busy machine that takes seconds, and the person who pressed Save isn't kept
+ * waiting for it.
+ */
+export function useSaveFile(sandboxId, path, run, { onSaved } = {}) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables) => run(api, variables),
+    onSuccess: ({ file, saved }, variables) => {
+      if (file)
+        queryClient.setQueryData(
+          sandboxKeys.sub(scope, sandboxId, "file", path),
+          file,
+        );
+      if (saved) onSaved?.(file, variables);
+      void queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
     },
   });
 }
