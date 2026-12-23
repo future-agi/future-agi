@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const useRenameEnvironment = vi.fn();
@@ -7,7 +13,9 @@ vi.mock("src/api/simulate-environments/environments", () => ({
   useRenameEnvironment: (...args) => useRenameEnvironment(...args),
 }));
 
-const { default: RenameEnvironmentDialog } = await import("../RenameEnvironmentDialog");
+const { default: RenameEnvironmentDialog } = await import(
+  "../RenameEnvironmentDialog"
+);
 
 const env = { id: "env-1", name: "Support" };
 
@@ -24,7 +32,10 @@ describe("RenameEnvironmentDialog", () => {
     await userEvent.type(field, "Renamed{Enter}");
 
     await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
-    expect(mutate.mock.calls[0][0]).toMatchObject({ id: "env-1", name: "Renamed" });
+    expect(mutate.mock.calls[0][0]).toMatchObject({
+      id: "env-1",
+      name: "Renamed",
+    });
   });
 
   it("does not double-submit on Enter while a rename is already in flight", async () => {
@@ -39,5 +50,29 @@ describe("RenameEnvironmentDialog", () => {
     });
 
     expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("closes from Escape, a click outside and Cancel", async () => {
+    useRenameEnvironment.mockReturnValue({ mutate: vi.fn(), isPending: false });
+    const onClose = vi.fn();
+    render(<RenameEnvironmentDialog open env={env} onClose={onClose} />);
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await userEvent.click(document.querySelector(".MuiDialog-container"));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("stays open while the rename is saving", async () => {
+    useRenameEnvironment.mockReturnValue({ mutate: vi.fn(), isPending: true });
+    const onClose = vi.fn();
+    render(<RenameEnvironmentDialog open env={env} onClose={onClose} />);
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await userEvent.click(document.querySelector(".MuiDialog-container"));
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

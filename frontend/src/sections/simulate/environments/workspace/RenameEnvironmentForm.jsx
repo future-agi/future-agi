@@ -4,7 +4,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import { useRenameEnvironment } from "src/api/simulate-environments/environments";
 import { validateEnvName, MAX_ENV_NAME } from "./renameEnvironment";
 
 const schema = z.object({
@@ -14,8 +13,12 @@ const schema = z.object({
   }),
 });
 
-export default function RenameEnvironmentForm({ env, onClose, onSave }) {
-  const rename = useRenameEnvironment();
+export default function RenameEnvironmentForm({
+  env,
+  rename,
+  onClose,
+  onSave,
+}) {
   const { control, handleSubmit, setError } = useForm({
     resolver: zodResolver(schema),
     defaultValues: { name: env?.name || "" },
@@ -72,6 +75,10 @@ export default function RenameEnvironmentForm({ env, onClose, onSave }) {
 
 RenameEnvironmentForm.propTypes = {
   env: PropTypes.shape({ id: PropTypes.string, name: PropTypes.string }),
+  rename: PropTypes.shape({
+    mutate: PropTypes.func.isRequired,
+    isPending: PropTypes.bool,
+  }).isRequired,
   onClose: PropTypes.func,
   onSave: PropTypes.func,
 };
