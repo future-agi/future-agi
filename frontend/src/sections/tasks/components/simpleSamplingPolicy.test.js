@@ -224,5 +224,8 @@ describe("timezone-aware ISO window normalization", () => {
     expect(toSamplingIsoTimestamp("2026-10-01 00:00:00")).toBe(
       new Date("2026-10-01T00:00:00").toISOString(),
     );
+    expect(toSamplingIsoTimestamp("2026-10-01T00:00:00Z")).toBe(
+      "2026-10-01T00:00:00Z",
+    );
   });
 });
