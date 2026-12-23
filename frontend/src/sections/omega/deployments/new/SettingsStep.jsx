@@ -320,7 +320,7 @@ export default function SettingsStep({
         problems={checks.tracingProblems}
         onChange={(tracing, how) => onChange({ ...value, tracing }, how)}
       />
-      {value.tracingLeftOut && (
+      {value.name && value.tracingLeftOut && (
         <Alert severity="info" data-testid="tracing-left-out">
           You changed tracing before this name was chosen. That change does not
           apply to {value.name}; make it here if you want it.
