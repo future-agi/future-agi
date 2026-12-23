@@ -31,6 +31,7 @@ from tfc.licensing.types import (
 from tfc.utils.base_viewset import has_no_workspace_access
 from tracer.services.collector_ingest import collector_grants_enabled
 from tracer.services.derived_metrics.feature_flag import metrics_enabled
+from tracer.services.export_destination import private_export_storage_refusal
 
 logger = structlog.get_logger(__name__)
 
@@ -112,6 +113,21 @@ class CapabilitiesView(APIView):
                 if huggingface_available
                 else {"reason": HUGGINGFACE_IMPORT_UNAVAILABLE}
             ),
+        }
+
+        # Observe exports need file storage that keeps them private; this is the
+        # check that refuses the export request, so the app never offers one.
+        export_refusal = private_export_storage_refusal()
+        features["observe_exports"] = {
+            "kind": FEATURE_KIND_SERVICE,
+            "display_name": "Observe exports",
+            "allowed": export_refusal is None,
+            "reason_code": None
+            if export_refusal is None
+            else DenialReason.SERVICE_UNAVAILABLE.value,
+            "requires_network": False,
+            "oss_baseline": True,
+            **({} if export_refusal is None else {"reason": export_refusal}),
         }
 
         response_data: dict[str, object] = {

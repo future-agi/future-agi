@@ -40,7 +40,11 @@ import BulkExportButton from "./BulkExportButton";
 import EvaluateMenu from "./InstantEval/EvaluateMenu";
 import { unitMeta } from "./InstantEval/instantEvalUnits";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
-import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import {
+  CAPABILITY,
+  useFeatureAllowed,
+  useFeatureDenied,
+} from "src/hooks/useCapabilities";
 import { pillSx } from "./toolbarStyles";
 import { useTabStoreShallow } from "./tabStore";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
@@ -113,6 +117,19 @@ PhoneEvaluationAction.propTypes = {
   feature: PropTypes.string.isRequired,
   onClick: PropTypes.func.isRequired,
 };
+
+// Only the server's explicit "no" takes the export away. While its answer is
+// loading or could not be read, a refused export request shows the reason.
+function ObserveExport(props) {
+  const { allowed, isKnown, reason } = useFeatureAllowed(
+    CAPABILITY.OBSERVE_EXPORTS,
+  );
+  const unavailableReason =
+    isKnown && !allowed
+      ? reason || "This installation cannot store private export files."
+      : undefined;
+  return <BulkExportButton {...props} unavailableReason={unavailableReason} />;
+}
 
 // Views whose rows Instant eval can ask about (traces mode covers the Spans
 // tab too). Insights runs on all of them but spans.
@@ -1117,7 +1134,7 @@ const ObserveToolbar = ({
                 },
               }}
             >
-              <BulkExportButton
+              <ObserveExport
                 projectId={bulkExport.projectId}
                 rowType={bulkExport.rowType}
                 filters={bulkExport.filters}

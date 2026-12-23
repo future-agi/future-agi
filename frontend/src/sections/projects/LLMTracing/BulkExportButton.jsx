@@ -18,6 +18,7 @@ export default function BulkExportButton({
   bookmarkedOnly = false,
   compact = false,
   onOpenDialog,
+  unavailableReason,
 }) {
   const [format, setFormat] = useState("csv");
   const [fields, setFields] = useState([]);
@@ -199,30 +200,40 @@ export default function BulkExportButton({
           : { display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }
       }
     >
-      <Select
-        size="small"
-        value={format}
-        onChange={(event) => setFormat(event.target.value)}
-        inputProps={{ "aria-label": "Export format" }}
-        disabled={creating || isPending(job)}
-      >
-        <MenuItem value="csv">CSV</MenuItem>
-        <MenuItem value="parquet">Parquet</MenuItem>
-      </Select>
-      <Button
-        size="small"
-        onClick={createExport}
-        disabled={!projectId || creating || downloading || isPending(job)}
-      >
-        Export all rows
-      </Button>
-      <Button
-        size="small"
-        onClick={() => openOptions("export")}
-        disabled={!projectId || creating || isPending(job)}
-      >
-        Export options
-      </Button>
+      {/* Only one-shot exports need the installation's own private storage;
+          saved schedules write to the customer's destination. */}
+      {unavailableReason ? (
+        <Typography variant="caption" role="status">
+          {unavailableReason}
+        </Typography>
+      ) : (
+        <>
+          <Select
+            size="small"
+            value={format}
+            onChange={(event) => setFormat(event.target.value)}
+            inputProps={{ "aria-label": "Export format" }}
+            disabled={creating || isPending(job)}
+          >
+            <MenuItem value="csv">CSV</MenuItem>
+            <MenuItem value="parquet">Parquet</MenuItem>
+          </Select>
+          <Button
+            size="small"
+            onClick={createExport}
+            disabled={!projectId || creating || downloading || isPending(job)}
+          >
+            Export all rows
+          </Button>
+          <Button
+            size="small"
+            onClick={() => openOptions("export")}
+            disabled={!projectId || creating || isPending(job)}
+          >
+            Export options
+          </Button>
+        </>
+      )}
       {/* No "Schedule export" button: nothing runs export schedules yet. The
           ones already saved can still be seen, switched off and deleted. */}
       <Button
@@ -308,4 +319,5 @@ BulkExportButton.propTypes = {
   bookmarkedOnly: PropTypes.bool,
   compact: PropTypes.bool,
   onOpenDialog: PropTypes.func,
+  unavailableReason: PropTypes.string,
 };

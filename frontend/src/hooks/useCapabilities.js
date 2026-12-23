@@ -55,6 +55,7 @@ export const CAPABILITY = Object.freeze({
   // Service states reported directly by the capabilities view.
   CUSTOM_CODE_EVALS: "custom_code_evals",
   HUGGING_FACE_IMPORT: "huggingface_import",
+  OBSERVE_EXPORTS: "observe_exports",
   DATASET_METADATA: "dataset_metadata",
   AUDIT_LOGS: "audit_logs",
   SCIM: "scim",

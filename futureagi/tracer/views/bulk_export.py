@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tracer.models.bulk_export import BulkExportJob
 from tracer.serializers.bulk_export import (
@@ -23,8 +24,10 @@ from tracer.services.bulk_export import (
     fail_export,
 )
 from tracer.services.export_destination import (
+    EXPORT_STORAGE_UNAVAILABLE_CODE,
     ExportConfigurationError,
     get_export_destination,
+    private_export_storage_refusal,
 )
 from tracer.tasks.bulk_export import process_bulk_export
 from tracer.utils.workspace_scope import project_queryset_for_request
@@ -85,6 +88,14 @@ class BulkExportCreateView(APIView):
         project = get_object_or_404(
             project_queryset_for_request(request), pk=data["project_id"]
         )
+        # Refused before a job exists: the job would read every row first and
+        # only then find that it has nowhere to store the file.
+        refusal = private_export_storage_refusal()
+        if refusal is not None:
+            return Response(
+                build_error_envelope(refusal, code=EXPORT_STORAGE_UNAVAILABLE_CODE),
+                status=400,
+            )
         with transaction.atomic():
             job = BulkExportJob.objects.create(
                 project=project,

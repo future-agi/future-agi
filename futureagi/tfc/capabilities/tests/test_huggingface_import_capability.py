@@ -1,6 +1,7 @@
 """The service-state entries of GET /api/capabilities/: huggingface_import
 says whether this install can import the datasets package, custom_code_evals
-follows the deployment's custom code pause. Neither is a license grant."""
+follows the deployment's custom code pause, observe_exports whether its file
+storage can keep an export private. None is a license grant."""
 
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -111,6 +112,33 @@ def test_custom_code_evals_capability_reads_the_deployment_setting(oss_view, pau
         response = _get()
 
     assert response.data["features"]["custom_code_evals"]["allowed"] is not paused
+
+
+@pytest.mark.parametrize(
+    ("backend", "available"), [("s3", True), ("minio", True), ("gcs", False)]
+)
+def test_observe_exports_capability_follows_the_file_storage(
+    oss_view, backend, available
+):
+    with override_settings(STORAGE_BACKEND=backend):
+        response = _get()
+
+    assert response.status_code == 200
+    assert CapabilitiesResponseSerializer(data=response.data).is_valid()
+    feature = response.data["features"]["observe_exports"]
+    assert feature["kind"] == "service"
+    assert feature["display_name"] == "Observe exports"
+    assert feature["allowed"] is available
+    assert feature["reason_code"] == (None if available else "SERVICE_UNAVAILABLE")
+    assert feature["requires_network"] is False
+    assert feature["oss_baseline"] is True
+    if available:
+        assert "reason" not in feature
+    else:
+        assert feature["reason"] == (
+            "This installation cannot store private export files. "
+            "Exports need S3 or MinIO file storage."
+        )
 
 
 def test_feature_serializer_rejects_unknown_kind():

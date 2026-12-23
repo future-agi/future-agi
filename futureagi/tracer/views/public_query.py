@@ -1306,9 +1306,21 @@ class PublicExportStartView(_PublicQueryView):
             expire_queued_export,
             fail_export,
         )
+        from tracer.services.export_destination import (
+            EXPORT_STORAGE_UNAVAILABLE_CODE,
+            private_export_storage_refusal,
+        )
         from tracer.tasks.bulk_export import process_bulk_export
 
         project = request.public_project
+        # The app's rule: no job when its file could not be stored at the end.
+        refusal = private_export_storage_refusal()
+        if refusal is not None:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST,
+                refusal,
+                code=EXPORT_STORAGE_UNAVAILABLE_CODE,
+            )
         data = request.validated_data
         filters = _window_filter(data["from"], data["to"])
         # The standard 400 body, with no internal field names in it.
