@@ -437,7 +437,6 @@ def _derive_splits_and_rl_access(
     *,
     can_run: bool,
     release_lock: Mapping[str, Any] | None = None,
-    evaluation_only: bool = False,
     trainer_splits: Mapping[str, Any] | None = None,
 ) -> tuple[list[str], dict[str, int], str]:
     """Read split counts from manifest, trainer-ready splits, or release lock, and derive RL access."""
@@ -456,11 +455,7 @@ def _derive_splits_and_rl_access(
     if not can_run:
         return splits, split_counts, "not_runnable"
 
-    rl_access = (
-        "rl_ready"
-        if parsed_trainer_splits.get("train", 0) > 0 and not evaluation_only
-        else "eval_only"
-    )
+    rl_access = "rl_ready" if parsed_trainer_splits.get("train", 0) > 0 else "eval_only"
     return splits, split_counts, rl_access
 
 
@@ -637,11 +632,6 @@ def _serialize_release_entry(
                 "attribution": None,
             }
 
-    evaluation_only = bool(
-        (base_suite or {}).get("evaluation_only")
-        or (catalog_meta or {}).get("evaluation_only")
-        or benchmark_release.get("test_only")
-    )
     release_lock = base_suite.get("lock") if base_suite is not None else None
     base_suite_id = str(base_suite.get("id") or "") if base_suite is not None else ""
     trainer_splits = (
@@ -653,7 +643,6 @@ def _serialize_release_entry(
         manifest,
         can_run=can_run,
         release_lock=release_lock,
-        evaluation_only=evaluation_only,
         trainer_splits=trainer_splits,
     )
 
@@ -767,8 +756,6 @@ def _safe_trainable_ready_splits(
     workspace,
     *,
     suite_ids: Collection[str],
-    catalog_by_name: Mapping[str, dict[str, Any]],
-    catalog_by_suite_digest: Mapping[str, dict[str, Any]],
 ) -> dict[str, dict[str, int]]:
     """Resolve trainer-ready split counts fail-soft so RL errors never 500 the catalogue."""
     if not suite_ids:
@@ -780,8 +767,6 @@ def _safe_trainable_ready_splits(
             organization,
             workspace,
             suite_ids=suite_ids,
-            catalog_by_name=catalog_by_name,
-            catalog_by_suite_digest=catalog_by_suite_digest,
         )
     except Exception:
         logger.exception(
@@ -817,8 +802,6 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
         organization,
         workspace,
         suite_ids=base_suite_ids,
-        catalog_by_name=catalog_by_name,
-        catalog_by_suite_digest=catalog_by_suite_digest,
     )
 
     entries: list[dict[str, Any]] = []

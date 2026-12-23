@@ -1107,17 +1107,39 @@ class TestCatalogueReleaseLockSplits:
         assert entry["split_counts"] == {"train": 160, "validation": 20, "test": 40}
         assert entry["rl_access"] == "rl_ready"
 
-    def test_evaluation_only_entry_never_reports_rl_ready(
+    def test_evaluation_only_corpus_never_reports_rl_ready(
         self, organization, workspace
     ):
-        # End-to-end check across both /catalogue/ and /rl-access/ready/<id>/ with RlCatalogEntry(evaluation_only=True).
+        # End-to-end check across both /catalogue/ and /rl-access/ready/<id>/ for a corpus
+        # with corpus metadata evaluation_only=True (refused by rl_sessions.open_session_for).
         client = _member_client(organization, workspace)
-        _, suite = _create_release(
+        env, _ = _create_release(
             "eval_only_corpus",
             title="Eval Only Corpus",
-            scenario_count=30,
+            scenario_count=None,
         )
-        assert suite is not None
+        suite_digest = _digest(f"eval-only-corpus:{env.digest}")
+        with _system_release_context(None):
+            suite = HarnessSuiteRelease.no_workspace_objects.create(
+                organization=None,
+                environment=env,
+                name="eval_only_corpus_base",
+                digest=suite_digest,
+                object_key="harness-releases/test/eval_only_corpus.tar.gz",
+                manifest={
+                    "schema_version": "futureagi.suite-release.v1",
+                    "name": "eval_only_corpus_base",
+                    "source": "corpus",
+                    "corpus": {
+                        "snapshot": "sha256:" + "b" * 64,
+                        "evaluation_only": True,
+                        "groups": [{"key": "g0", "split": "test", "count": 30}],
+                        "blind": [f"{'b' * 12}.test.g0.{i}" for i in range(6)],
+                        "license": {"spdx": "Apache-2.0", "commercial_use": True},
+                    },
+                },
+                personas=[],
+            )
         _create_release_lock(suite, train=0, test=30)
         RlCatalogEntry.objects.create(
             name="eval_only_corpus",
@@ -1315,20 +1337,94 @@ class TestCatalogueReleaseLockSplits:
         assert tiny_suite is not None
         _create_release_lock(tiny_suite, train=5, test=3)
 
-        _, eval_only_suite = _create_release(
-            "eval_only_ready", title="Eval Only Ready", scenario_count=30
+        # Corpus with corpus metadata evaluation_only=True (refused by trainer door).
+        eval_only_env, _ = _create_release(
+            "eval_only_corpus_ready",
+            title="Eval Only Corpus Ready",
+            scenario_count=None,
         )
-        assert eval_only_suite is not None
+        with _system_release_context(None):
+            eval_only_suite = HarnessSuiteRelease.no_workspace_objects.create(
+                organization=None,
+                environment=eval_only_env,
+                name="eval_only_corpus_ready_base",
+                digest=_digest(f"eval-only-corpus-ready:{eval_only_env.digest}"),
+                object_key="harness-releases/test/eval_only_corpus_ready.tar.gz",
+                manifest={
+                    "schema_version": "futureagi.suite-release.v1",
+                    "name": "eval_only_corpus_ready_base",
+                    "source": "corpus",
+                    "corpus": {
+                        "snapshot": "sha256:" + "c" * 64,
+                        "evaluation_only": True,
+                        "groups": [{"key": "g0", "split": "test", "count": 30}],
+                        "blind": [f"{'c' * 12}.test.g0.{i}" for i in range(6)],
+                        "license": {"spdx": "Apache-2.0", "commercial_use": True},
+                    },
+                },
+                personas=[],
+            )
         _create_release_lock(eval_only_suite, train=0, test=30)
+
+        # Non-corpus ready release with catalog-only RlCatalogEntry(evaluation_only=True):
+        # base ReadyRlAccessView and open_session_for still serve it, so catalogue agrees.
+        _, catalog_flag_non_corpus_suite = _create_release(
+            "catalog_flag_non_corpus",
+            title="Catalog Flag Non Corpus",
+            scenario_count=30,
+        )
+        assert catalog_flag_non_corpus_suite is not None
         RlCatalogEntry.objects.create(
-            name="eval_only_ready",
+            name="catalog_flag_non_corpus",
             spdx="Apache-2.0",
             commercial_use=True,
             evaluation_only=True,
             backed_task_count=30,
             upstream_total_tasks=30,
-            suite_digest=eval_only_suite.digest,
-            suite=eval_only_suite,
+            suite_digest=catalog_flag_non_corpus_suite.digest,
+            suite=catalog_flag_non_corpus_suite,
+        )
+
+        # Corpus with corpus metadata evaluation_only=False but RlCatalogEntry(evaluation_only=True):
+        # selector has one branch regardless of caller, so catalogue and ReadyRlAccessView agree.
+        catalog_flag_corpus_env, _ = _create_release(
+            "catalog_flag_corpus",
+            title="Catalog Flag Corpus",
+            scenario_count=None,
+        )
+        with _system_release_context(None):
+            catalog_flag_corpus_suite = HarnessSuiteRelease.no_workspace_objects.create(
+                organization=None,
+                environment=catalog_flag_corpus_env,
+                name="catalog_flag_corpus_base",
+                digest=_digest(f"catalog-flag-corpus:{catalog_flag_corpus_env.digest}"),
+                object_key="harness-releases/test/catalog_flag_corpus.tar.gz",
+                manifest={
+                    "schema_version": "futureagi.suite-release.v1",
+                    "name": "catalog_flag_corpus_base",
+                    "source": "corpus",
+                    "corpus": {
+                        "snapshot": "sha256:" + "d" * 64,
+                        "evaluation_only": False,
+                        "groups": [
+                            {"key": "g0", "split": "train", "count": 12},
+                            {"key": "g1", "split": "test", "count": 6},
+                        ],
+                        "blind": [f"{'d' * 12}.test.g1.{i}" for i in range(6)],
+                        "license": {"spdx": "Apache-2.0", "commercial_use": True},
+                    },
+                },
+                personas=[],
+            )
+        RlCatalogEntry.objects.create(
+            name="catalog_flag_corpus",
+            spdx="Apache-2.0",
+            commercial_use=True,
+            evaluation_only=True,
+            backed_task_count=18,
+            upstream_total_tasks=18,
+            suite_digest=catalog_flag_corpus_suite.digest,
+            suite=catalog_flag_corpus_suite,
         )
 
         org_env, org_suite = _create_release(
@@ -1390,7 +1486,9 @@ class TestCatalogueReleaseLockSplits:
             ("futureagi:withheld_live", withheld_live_suite, True),
             ("futureagi:child_ready", child_suite, False),
             ("futureagi:tiny_ready", tiny_suite, False),
-            ("futureagi:eval_only_ready", eval_only_suite, False),
+            ("futureagi:eval_only_corpus_ready", eval_only_suite, False),
+            ("futureagi:catalog_flag_non_corpus", catalog_flag_non_corpus_suite, True),
+            ("futureagi:catalog_flag_corpus", catalog_flag_corpus_suite, True),
             (f"release:{org_env.digest}", org_suite, False),
         ]
 
