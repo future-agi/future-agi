@@ -269,18 +269,54 @@ func TestThreeReplicasUnestimatedCalls(t *testing.T) {
 // budgets.admission_estimate refuses a chat call it has no estimate for, and no
 // other endpoint's.
 func TestUnestimatedCallsUnderAdmissionEstimate(t *testing.T) {
-	cfg := keyBudget(&tenant.BudgetLevelConfig{Limit: 100})
-	cfg.AdmissionEstimate = true
-	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
-	p.SetAdmissionEstimator(stateEstimate(Unestimated))
-	for _, endpoint := range []string{"transcription", "translation", "ocr"} {
-		rc := holdRulesRC("scan")
-		rc.EndpointType = endpoint
-		admit(t, p, rc) // stays in flight
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		cfg := keyBudget(&tenant.BudgetLevelConfig{Limit: 100})
+		cfg.AdmissionEstimate = true
+		p := build(cfg, stateEstimate(Unestimated))
+		for _, endpoint := range []string{"transcription", "translation", "ocr"} {
+			rc := holdRulesRC("scan")
+			rc.EndpointType = endpoint
+			admit(t, p, rc) // stays in flight
+		}
+		if err := refuse(t, p, holdRulesRC("m")); err.Code != "budget_unenforceable" {
+			t.Errorf("chat with no estimate: code = %s, want budget_unenforceable", err.Code)
+		}
+	})
+}
+
+// Strict admission refuses a call for what it may cost. A call whose cost
+// nothing tells is not refused for its default hold: alone, it passes, and so
+// does its move to such a model.
+func TestLoneUnestimatedCallUnderAdmissionEstimate(t *testing.T) {
+	estimate := func(_ context.Context, rc *models.RequestContext, a Attempt) CallEstimate {
+		if a.Model == "" {
+			a.Model = rc.Model
+		}
+		if a.Model == "listed" {
+			return CallEstimate{State: Estimated, USD: 0.01, Model: a.Model}
+		}
+		return CallEstimate{State: Unestimated, Model: a.Model}
 	}
-	if err := refuse(t, p, holdRulesRC("m")); err.Code != "budget_unenforceable" {
-		t.Errorf("chat with no estimate: code = %s, want budget_unenforceable", err.Code)
-	}
+	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+		cfg := keyBudget(&tenant.BudgetLevelConfig{Limit: 0.05})
+		cfg.AdmissionEstimate = true
+		p := build(cfg, estimate)
+		p.SetDefaultHold(0.1)
+		call := func(model string) *models.RequestContext {
+			rc := holdRulesRC(model)
+			rc.EndpointType = "transcription"
+			return rc
+		}
+		first := admit(t, p, call("by-the-second"))
+		wantRetry(t, refuse(t, p, call("by-the-second")))
+		settle(p, first, "0.01")
+
+		moved := admit(t, p, call("listed"))
+		if err := moveTo(p, moved, "by-the-second"); err != nil {
+			t.Fatalf("the move of a lone call was refused: %s", err.Message)
+		}
+		wantRetry(t, refuse(t, p, call("listed")))
+	})
 }
 
 // The default rule on the shared ledger: a lone call larger than the limit

@@ -146,7 +146,7 @@ func TestUnreadableBodiesHoldTheDefault(t *testing.T) {
 	broken := func() *models.RequestContext {
 		return nativeRC(burstModel, "anthropic", "anthropic_messages", toolview.Anthropic([]byte(strings.Repeat("[", 10))))
 	}
-	if got := burst(t, burstPlugin(1, false), 40, broken); got != 9 && got != 10 { // $0.10 each, in floating point
+	if got := burst(t, burstPlugin(1, false), 40, broken); got != 10 {
 		t.Errorf("admitted %d calls of $0.10 on a $1 limit, want 10", got)
 	}
 }

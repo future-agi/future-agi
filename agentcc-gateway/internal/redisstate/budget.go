@@ -530,10 +530,11 @@ redis.call('HINCRBY', held_key, 'total', amount)
 if model_field ~= '' then
     redis.call('HINCRBY', held_key, model_field, amount)
 end
-if meta_ttl > 0 then
-    redis.call('EXPIRE', holds_key, meta_ttl)
-    redis.call('EXPIRE', holdexp_key, meta_ttl)
-    redis.call('EXPIRE', held_key, meta_ttl)
+-- Only ever made longer: a longer call's hold is in the same keys.
+for _, k in ipairs({holds_key, holdexp_key, held_key}) do
+    if redis.call('TTL', k) < meta_ttl then
+        redis.call('EXPIRE', k, meta_ttl)
+    end
 end
 return spent + held_total + amount
 `)

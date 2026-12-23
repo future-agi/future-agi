@@ -2,7 +2,6 @@ package budget
 
 import (
 	"context"
-	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -56,12 +55,12 @@ func moveTo(p *Plugin, rc *models.RequestContext, model string) *models.APIError
 func wantHeld(t *testing.T, p *Plugin, total float64, perModel map[string]float64) {
 	t.Helper()
 	held, byModel := p.getOrgHierarchy(holdRulesOrg).getOrCreateCounter("key", holdRulesKey).currentHeld("daily", p.clock())
-	if math.Abs(held-total) > 1e-9 {
-		t.Errorf("held $%v, want $%v", held, total)
+	if held != models.SpendMicros(total) {
+		t.Errorf("held %d micros, want $%v", held, total)
 	}
 	for model, want := range perModel {
-		if math.Abs(byModel[model]-want) > 1e-9 {
-			t.Errorf("held $%v for %s, want $%v", byModel[model], model, want)
+		if byModel[model] != models.SpendMicros(want) {
+			t.Errorf("held %d micros for %s, want $%v", byModel[model], model, want)
 		}
 	}
 }
@@ -263,8 +262,8 @@ func TestHoldAttemptRefusedAtOneLevelChangesNone(t *testing.T) {
 		}
 		wantHeld(t, p, 0.6, nil)
 		org := p.getOrgHierarchy(holdRulesOrg).getOrCreateCounter("org", "")
-		if held, _ := org.currentHeld("daily", p.clock()); math.Abs(held-0.6) > 1e-9 {
-			t.Errorf("the org level holds $%v, want $0.6", held)
+		if held, _ := org.currentHeld("daily", p.clock()); held != 600_000 {
+			t.Errorf("the org level holds %d micros, want 600000", held)
 		}
 		second.RunFinalizers()
 		if err := moveTo(p, first, "dear"); err != nil {

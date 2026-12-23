@@ -1589,7 +1589,8 @@ type BudgetsConfig struct {
 	Hold          BudgetHoldConfig             `yaml:"hold" json:"hold"`
 	// DefaultHoldUSD is what a call holds of an org's blocking budgets while
 	// it is in flight when it has a price but its cost cannot be estimated
-	// before it is sent (a transcription, a page count).
+	// before it is sent (a transcription, a page count). It does not cover a
+	// call with no price, which holds nothing.
 	DefaultHoldUSD float64 `yaml:"default_hold_usd" json:"default_hold_usd"`
 }
 

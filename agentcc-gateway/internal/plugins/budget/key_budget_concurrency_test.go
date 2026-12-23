@@ -174,7 +174,7 @@ func TestOME1801_HardBudgetBoundedUnderConcurrentBurst(t *testing.T) {
 			bc := hc.getOrCreateCounter("key", keyID)
 			held, _ := bc.currentHeld("daily", p.clock())
 			if held != 0 {
-				t.Fatalf("heldSpend after settlement = %g, want 0", held)
+				t.Fatalf("heldSpend after settlement = %d, want 0", held)
 			}
 		})
 	}

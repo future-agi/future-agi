@@ -31,6 +31,11 @@ type CallEstimate struct {
 	Model string
 }
 
+// strict reports whether the call is held to budgets.admission_estimate (admit):
+// it needs an estimate, and only a call for text is refused without one
+// (requireEstimate).
+func (e CallEstimate) strict(admit bool) bool { return admit && e.State == Estimated }
+
 // Attempt is the call to estimate. Provider and Model are what it is sent to;
 // an empty Model is the one the request names.
 type Attempt struct {

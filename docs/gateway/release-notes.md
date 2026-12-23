@@ -9,6 +9,11 @@ no test is not listed here as a feature.
 
 ### An organization's budget holds what each call in flight can cost
 
+Versions v1.68.0 and v1.68.1 are affected, and no version before them: one
+call in flight could hold an organization's whole limit, so other calls were
+refused with a budget error although little was spent, most often right after
+a start or at a new budget period.
+
 - Every call counts against a blocking budget while it runs, at an estimate
   of its cost, on every replica that shares Redis. The estimate uses the
   price the call is recorded at: the organization's own, else the catalogue.
@@ -39,6 +44,17 @@ Spend can pass a hard limit by one call that runs alone, plus, for each
 parallel call, what it costs above its hold: the error of the token estimate,
 output above 4,096 tokens, or a cost above the default hold. Without Redis
 this is so on each replica.
+
+The hold prices the whole prompt at the normal input rate. A call that writes
+to the provider's prompt cache costs more than that, so it can pass the limit
+by the difference: for Claude, a quarter of the input price, or the full input
+price for the one-hour cache. The real cost is booked when the call ends.
+
+Content that the request only names counts almost nothing in the hold: an
+earlier response, a conversation, a file id, a video link. The gateway cannot
+read its size before the call. A call that runs over the end of a period is
+held in the period it started in; other replicas do not count it in the new
+one.
 
 Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
 `TestUnpricedCallHoldsAndBooksNothing`; `internal/plugins/cost`

@@ -204,6 +204,7 @@ func TestOrgAdmissionEstimatorCapsTheOutput(t *testing.T) {
 		{"strict, a high limit", 16000, 0, true, 4096, 16000},
 		{"strict, no limit", 0, 0, true, 4096, 4096},
 		{"no default set", 16000, 0, false, 0, 4096},
+		{"strict, no limit and no default set", 0, 0, true, 0, 16384}, // the model's own, as a credit hold counts
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rc := estimateRC("gpt-4o", "openai", models.BillingModeBYOK, "chat")

@@ -288,3 +288,17 @@ func TestReserveHoldLeftBehindExpires(t *testing.T) {
 		t.Fatal("the hold outlived its time")
 	}
 }
+
+// The holds of a level share their keys. A short call's hold does not cut the
+// life of a longer one's.
+func TestAShortHoldLeavesALongOneItsLife(t *testing.T) {
+	r := newRollingBudget(t)
+	if !r.newReserve("long", 0.4, 30*time.Minute, true) || !r.newReserve("short", 0.4, time.Minute, true) {
+		t.Fatal("want both holds admitted")
+	}
+	for _, key := range r.keys()[1:] {
+		if ttl := r.rdb.TTL(context.Background(), key).Val(); ttl <= 30*time.Minute {
+			t.Errorf("%s expires in %v, before the 30-minute hold in it", key, ttl)
+		}
+	}
+}

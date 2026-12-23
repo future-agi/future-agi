@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -179,5 +180,71 @@ func TestAttemptLimitErrorOfABudgetSkip(t *testing.T) {
 	down := errors.New("down")
 	if err := h.attemptLimitError(httptest.NewRecorder(), rc, routing.SkipHop(down, models.ReasonSkippedBudget)); err != down {
 		t.Errorf("after a provider's error: %v, want that error", err)
+	}
+}
+
+// noRetry lets no retry on one provider be sent, as a refused hold does.
+type noRetry struct {
+	attemptsCapture
+	provider string
+}
+
+func (n *noRetry) HoldAttempt(_ context.Context, _ *models.RequestContext, kind models.AttemptKind, provider, _ string) *models.APIError {
+	if kind == models.AttemptRetry && provider == n.provider {
+		return &models.APIError{Status: http.StatusTooManyRequests, Code: "budget_throttled"}
+	}
+	return nil
+}
+
+// A provider that failed keeps that failure on its circuit when its retry is
+// not sent: the skipped retry says nothing about the provider, the try before
+// it does.
+func TestSkippedRetryLeavesTheProvidersFailure(t *testing.T) {
+	for _, down := range []string{"probe", "fallback-down"} { // called first, called as the model fallback
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%t", down, stream), func(t *testing.T) {
+				var calls atomic.Int32
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodPost {
+						calls.Add(1)
+					}
+					w.WriteHeader(http.StatusBadGateway)
+				}))
+				t.Cleanup(upstream.Close)
+				chains := map[string][]string{}
+				if down != "probe" {
+					chains["primary"] = []string{"second"}
+				}
+				srv, gateway, _ := newFallbackAdmissionServerWith(t, stream, false, chains, nil, func(cfg *config.Config) {
+					if down == "probe" {
+						cfg.Providers["probe"] = config.ProviderConfig{BaseURL: upstream.URL, APIFormat: "openai", Models: []string{"primary"}}
+					} else {
+						cfg.Providers[down] = config.ProviderConfig{BaseURL: upstream.URL, APIFormat: "openai", Models: []string{"second"}}
+					}
+					cfg.Routing.CircuitBreaker.FailureThreshold = 2
+					cfg.Routing.CircuitBreaker.Cooldown = time.Minute
+				})
+				srv.handlers.tenantStore.Set("fallback-org", &tenant.OrgConfig{Routing: &tenant.RoutingConfig{Retry: &tenant.RetryConfig{
+					Enabled: true, MaxRetries: 1, InitialDelay: "1ms", MaxDelay: "1ms", OnStatusCodes: []int{502, 503},
+				}}})
+				skip := &noRetry{provider: down}
+				srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), skip)
+
+				// Two failures open the circuit: one from each request. The budget
+				// is asked for the first retry; the open circuit may refuse the second.
+				for i, want := range []routing.CircuitState{routing.StateClosed, routing.StateOpen} {
+					if status, body := probeRequest(t, gateway, "primary", fallbackAdmissionKey, stream); status == http.StatusOK {
+						t.Fatalf("body = %s, want an error", body)
+					}
+					attempts, _, _, _ := skip.last()
+					if int(calls.Load()) != i+1 || (i == 0 && skippedForBudget(attempts) != 1) {
+						t.Fatalf("%d calls after %d requests, attempts = %+v; want one call each and the retry skipped", calls.Load(), i+1, attempts)
+					}
+					if state := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get(down).State(); state != want {
+						t.Errorf("the circuit is %v after %d failures, want %v", state, i+1, want)
+					}
+				}
+			})
+		}
 	}
 }

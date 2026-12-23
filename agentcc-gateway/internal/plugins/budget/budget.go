@@ -272,8 +272,8 @@ type orgBudgetCounter struct {
 	mu          sync.Mutex
 	totalSpend  float64
 	modelSpend  map[string]float64
-	heldSpend   float64
-	modelHeld   map[string]float64
+	heldSpend   int64 // micro-dollars, as the shared ledger holds them: a sum of floats need not return to 0
+	modelHeld   map[string]int64
 	periodStart time.Time
 
 	// The level's throttle (K9): the wall-clock minute and the requests
@@ -481,8 +481,10 @@ type orgLevelCheck struct {
 	// closed and a block level counts an estimated worst case against what
 	// is left.
 	admit    bool
-	estimate func() CallEstimate // read only by a level that blocks
+	estimate CallEstimate // set when a level blocks
 }
+
+func (c orgLevelCheck) blocks() bool { return c.action == tenant.BudgetActionBlock }
 
 // enforcedLevel reports whether lc has a limit to hold calls to: its own, or
 // one for a model.
@@ -513,12 +515,53 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 	}
 	warnThreshold := budgets.WarnFraction()
 
-	// Read once, and only when a level needs it: it reads the whole request.
-	estimate := sync.OnceValue(func() CallEstimate {
-		return p.callEstimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: budgets.AdmissionEstimate})
-	})
+	var checks []orgLevelCheck
+	// Org-level budget (backward compat: use OrgLimit if set).
+	if budgets.OrgLimit > 0 {
+		checks = append(checks, orgLevelCheck{
+			orgID: orgID, level: "org", period: orgBudgetPeriod(budgets), limit: budgets.OrgLimit,
+			action: budgets.OrgBudgetAction(), rpm: budgets.OrgThrottleRPM(), warn: warnThreshold,
+			admit: budgets.AdmissionEstimate,
+		})
+	}
+	level := func(name, key string, lc *tenant.BudgetLevelConfig) {
+		if !enforcedLevel(lc) {
+			return
+		}
+		period := lc.Period
+		if period == "" {
+			period = defaultPeriod
+		}
+		checks = append(checks, orgLevelCheck{
+			orgID: orgID, level: name, key: key, period: period, limit: lc.Limit,
+			action: lc.LevelAction(), rpm: lc.LevelThrottleRPM(),
+			warn: lc.LevelWarnFraction(warnThreshold), perModel: lc.PerModel,
+			admit: budgets.AdmissionEstimate,
+		})
+	}
+	if id.team != "" {
+		level("team", id.team, budgets.Teams[id.team])
+	}
+	// The request's user and the key's owner (K4).
+	for _, user := range id.users {
+		level("user", user, budgets.Users[user])
+	}
+	// Key name, gateway key ID, and key prefix.
+	for _, keyKey := range id.keyKeys() {
+		level("key", keyKey, budgets.Keys[keyKey])
+	}
+	for _, tagKey := range id.tagKeys() {
+		level("tag", tagKey, budgets.Tags[tagKey])
+	}
+
+	// Read before the lock, and only when it is needed: it reads the whole
+	// request, and one large body must not hold up the org's other calls.
+	var estimate CallEstimate
+	if budgets.AdmissionEstimate || slices.ContainsFunc(checks, orgLevelCheck.blocks) {
+		estimate = p.callEstimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: budgets.AdmissionEstimate})
+	}
 	if budgets.AdmissionEstimate {
-		if err := requireEstimate(rc, estimate()); err != nil {
+		if err := requireEstimate(rc, estimate); err != nil {
 			return err
 		}
 	}
@@ -530,64 +573,10 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 	hc.reserveMu.Lock()
 	defer hc.reserveMu.Unlock()
 
-	// Check org-level budget (backward compat: use OrgLimit if set).
-	if budgets.OrgLimit > 0 {
-		if err := p.checkLevel(hc, rc, &lowestRemaining, &throttled, &holds, now, orgLevelCheck{
-			orgID: orgID, level: "org", period: orgBudgetPeriod(budgets), limit: budgets.OrgLimit,
-			action: budgets.OrgBudgetAction(), rpm: budgets.OrgThrottleRPM(), warn: warnThreshold,
-			admit: budgets.AdmissionEstimate, estimate: estimate,
-		}); err != nil {
+	for _, c := range checks {
+		c.estimate = estimate
+		if err := p.checkLevel(hc, rc, &lowestRemaining, &throttled, &holds, now, c); err != nil {
 			return err
-		}
-	}
-
-	level := func(name, key string, lc *tenant.BudgetLevelConfig) *models.APIError {
-		if !enforcedLevel(lc) {
-			return nil
-		}
-		period := lc.Period
-		if period == "" {
-			period = defaultPeriod
-		}
-		return p.checkLevel(hc, rc, &lowestRemaining, &throttled, &holds, now, orgLevelCheck{
-			orgID: orgID, level: name, key: key, period: period, limit: lc.Limit,
-			action: lc.LevelAction(), rpm: lc.LevelThrottleRPM(),
-			warn: lc.LevelWarnFraction(warnThreshold), perModel: lc.PerModel,
-			admit: budgets.AdmissionEstimate, estimate: estimate,
-		})
-	}
-
-	// Check team budget.
-	if id.team != "" && budgets.Teams != nil {
-		if err := level("team", id.team, budgets.Teams[id.team]); err != nil {
-			return err
-		}
-	}
-
-	// Check user budgets: the request's user and the key's owner (K4).
-	if budgets.Users != nil {
-		for _, user := range id.users {
-			if err := level("user", user, budgets.Users[user]); err != nil {
-				return err
-			}
-		}
-	}
-
-	// Check key budgets (key name, gateway key ID, and key prefix).
-	if budgets.Keys != nil {
-		for _, keyKey := range id.keyKeys() {
-			if err := level("key", keyKey, budgets.Keys[keyKey]); err != nil {
-				return err
-			}
-		}
-	}
-
-	// Check tag budgets.
-	if budgets.Tags != nil {
-		for _, tagKey := range id.tagKeys() {
-			if err := level("tag", tagKey, budgets.Tags[tagKey]); err != nil {
-				return err
-			}
 		}
 	}
 
@@ -601,9 +590,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 	// Atomically place in-flight holds on all blocking levels before releasing
 	// reserveMu so concurrent bursts cannot overshoot a hard budget.
 	if len(holds) > 0 {
-		e := estimate()
-		first := Attempt{Provider: rc.Provider, Model: e.Model, FullOutput: budgets.AdmissionEstimate}
-		if err := p.placeOrgHolds(ctx, rc, holds, first, p.holdAmount(rc.Provider, e), now); err != nil {
+		if err := p.placeOrgHolds(ctx, rc, holds, estimate, budgets.AdmissionEstimate, now); err != nil {
 			return err
 		}
 	}
@@ -637,18 +624,16 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	}
 	bc := hc.getOrCreateCounter(c.level, c.key)
 	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(bc, c.orgID, c.level, c.key, c.period, now)
-	if c.admit && !ledgerOK && c.action == tenant.BudgetActionBlock {
+	if c.admit && !ledgerOK && c.blocks() {
 		return ledgerUnreadableRefusal(c.level, c.key)
 	}
 	held, modelHeld := bc.currentHeld(c.period, now)
 
-	blocks := c.action == tenant.BudgetActionBlock
 	strict := false
-	holdAmt := 0.0
-	if blocks {
-		e := c.estimate()
-		strict = c.admit && e.State == Estimated
-		holdAmt = p.holdAmount(rc.Provider, e)
+	var holdAmt int64
+	if c.blocks() {
+		strict = c.estimate.strict(c.admit)
+		holdAmt = p.holdAmount(rc.Provider, c.estimate)
 	}
 	refusalLevel := budgetpkg.RefusalLevel(c.level, c.key)
 	period := budgetpkg.RefusalPeriod(c.period)
@@ -700,7 +685,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 				return err
 			}
 		case overWorstCase:
-			if err := past(worstCaseMessage(c.level, c.key, holdAmt, c.limit-spend)); err != nil {
+			if err := past(worstCaseMessage(c.level, c.key, c.estimate.USD, c.limit-spend)); err != nil {
 				return err
 			}
 		case holdsFull:
@@ -741,7 +726,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 					return err
 				}
 			case overWorstCase:
-				if err := past(worstCaseMessage(c.level, c.key, holdAmt, modelLimit-ms) + " (" + named + " per-model budget)"); err != nil {
+				if err := past(worstCaseMessage(c.level, c.key, c.estimate.USD, modelLimit-ms) + " (" + named + " per-model budget)"); err != nil {
 					return err
 				}
 			case holdsFull:
@@ -750,7 +735,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 	}
 
-	if blocks {
+	if c.blocks() {
 		h := &orgHold{counter: bc, orgID: c.orgID, level: c.level, key: c.key, period: c.period,
 			limit: max(c.limit, 0), perModel: c.perModel}
 		h.model = h.bookedModel(rc)

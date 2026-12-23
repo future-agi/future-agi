@@ -32,10 +32,6 @@ func orgAdmissionEstimator(
 	if markupPercent > 0 {
 		markup = int(math.Round(markupPercent * 100))
 	}
-	if reserveDefaultOutput <= 0 {
-		// 0 sets no default for credit holds; here it would hold no output.
-		reserveDefaultOutput = config.DefaultReserveOutputTokens
-	}
 	return func(ctx context.Context, rc *models.RequestContext, a budgetplugin.Attempt) budgetplugin.CallEstimate {
 		if !charged(rc.EndpointType) {
 			return budgetplugin.CallEstimate{State: budgetplugin.Estimated}
@@ -77,7 +73,12 @@ func orgAdmissionEstimator(
 		}
 		sized, output := *req, 0
 		if !embeds(rc.EndpointType) {
-			output = billing.DefaultMaxOut(maxOut, reserveDefaultOutput)
+			reserve := reserveDefaultOutput
+			if reserve <= 0 && !a.FullOutput {
+				// 0 sets no default for credit holds; here it would hold no output.
+				reserve = config.DefaultReserveOutputTokens
+			}
+			output = billing.DefaultMaxOut(maxOut, reserve)
 			if !a.FullOutput {
 				held := min(billing.OutputCap(req, output), output)
 				sized.MaxTokens, sized.MaxCompletionTokens = &held, nil

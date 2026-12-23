@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -251,13 +252,103 @@ func TestNewPeriodKeepsTheLocalHoldsInFlight(t *testing.T) {
 
 	now = now.Add(2 * time.Minute)
 	bc := p.getOrgHierarchy(holdRulesOrg).getOrCreateCounter("key", holdRulesKey)
-	if held, _ := bc.currentHeld("daily", now); held != 0.4 {
-		t.Fatalf("after the roll-over held $%v, want $0.4", held)
+	if held, _ := bc.currentHeld("daily", now); held != 400_000 {
+		t.Fatalf("after the roll-over held %d micros, want 400000", held)
 	}
 	admit(t, p, holdRulesRC("m")) // 0.4 + 0.4
 	wantRetry(t, refuse(t, p, holdRulesRC("m")))
 	old.RunFinalizers()
-	if held, _ := bc.currentHeld("daily", now); held != 0.4 {
-		t.Fatalf("held $%v after the old call ended, want the new call's $0.4", held)
+	if held, _ := bc.currentHeld("daily", now); held != 400_000 {
+		t.Fatalf("held %d micros after the old call ended, want the new call's 400000", held)
+	}
+}
+
+// A call whose answer a policy removed after the provider wrote it is booked at
+// the tokens the provider counted, like one whose answer is delivered, and its
+// hold ends.
+func TestRemovedAnswerIsBookedAtItsUsage(t *testing.T) {
+	usage := func() *models.Usage { return &models.Usage{PromptTokens: 1_000_000, CompletionTokens: 1_000_000} }
+	spend := func(finish func(rc *models.RequestContext)) float64 {
+		p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, keyBudget(&tenant.BudgetLevelConfig{Limit: 1000})))
+		p.SetAdmissionEstimator(fixedEstimate(900))
+		rc := admit(t, p, holdRulesRC("gpt-4o"))
+		finish(rc)
+		p.ProcessResponse(context.Background(), rc)
+		rc.RunFinalizers()
+		wantHeld(t, p, 0, nil)
+		return keySpend(p)
+	}
+	want := spend(func(rc *models.RequestContext) { rc.Response = &models.ChatCompletionResponse{Usage: usage()} })
+	if want <= 0 {
+		t.Fatalf("a delivered answer booked $%v", want)
+	}
+	for name, finish := range map[string]func(rc *models.RequestContext){
+		"withheld by a guardrail": func(rc *models.RequestContext) { rc.WithheldUsage = usage() },
+		"removed after the usage was read": func(rc *models.RequestContext) {
+			rc.Response = &models.ChatCompletionResponse{Usage: usage()}
+			rc.CaptureProviderUsage()
+			rc.Response = nil
+		},
+	} {
+		if got := spend(finish); got != want {
+			t.Errorf("%s: booked $%v, want $%v", name, got, want)
+		}
+	}
+}
+
+// Holds of many sizes that overlap leave nothing behind once all have ended,
+// however they were ordered: a rest above 0 would refuse a call that runs
+// alone.
+func TestOverlappingHoldsLeaveNothingBehind(t *testing.T) {
+	const calls = 200
+	n := 0
+	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, keyBudget(&tenant.BudgetLevelConfig{Limit: 1e6, PerModel: map[string]float64{"m": 1e6}})))
+	p.SetAdmissionEstimator(func(context.Context, *models.RequestContext, Attempt) CallEstimate {
+		n++
+		return CallEstimate{State: Estimated, USD: 0.01 + float64(n%37)/7}
+	})
+	var running []*models.RequestContext
+	for range calls {
+		running = append(running, admit(t, p, holdRulesRC("m")))
+	}
+	for i := range calls {
+		running[i*89%calls].RunFinalizers()
+	}
+	held, byModel := p.getOrgHierarchy(holdRulesOrg).getOrCreateCounter("key", holdRulesKey).currentHeld("daily", p.clock())
+	if held != 0 || byModel["m"] != 0 {
+		t.Errorf("held %v in all and %v for the model with no call in flight", held, byModel["m"])
+	}
+}
+
+// The estimate reads the whole request. While one call's is read, the org's
+// other calls go on.
+func TestAnEstimateDoesNotHoldUpTheOrgsOtherCalls(t *testing.T) {
+	reading, read := make(chan struct{}), make(chan struct{})
+	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, keyBudget(&tenant.BudgetLevelConfig{Limit: 5})))
+	p.SetAdmissionEstimator(func(_ context.Context, rc *models.RequestContext, _ Attempt) CallEstimate {
+		if rc.Model == "large" {
+			close(reading)
+			<-read
+		}
+		return CallEstimate{State: Estimated, USD: 0.1}
+	})
+	send := func(model string) <-chan pipeline.PluginResult {
+		done := make(chan pipeline.PluginResult, 1)
+		go func() { done <- p.ProcessRequest(context.Background(), holdRulesRC(model)) }()
+		return done
+	}
+	large := send("large")
+	<-reading
+	select {
+	case res := <-send("small"):
+		if res.Error != nil {
+			t.Errorf("refused: %s", res.Error.Message)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("a call waited for another one's estimate")
+	}
+	close(read)
+	if res := <-large; res.Error != nil {
+		t.Errorf("the large call was refused: %s", res.Error.Message)
 	}
 }
