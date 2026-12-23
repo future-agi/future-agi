@@ -114,6 +114,17 @@ def _evidence_element(attributes):
     return (tuple(sorted(links)), provider_call_id or "", 0, (), 0, (), (), (), "")
 
 
+def _neutral_evidence_settings() -> dict[str, object]:
+    return {
+        **{name: "throw" for name, _ in simulation_recordings.PROBE_OVERFLOW_SETTINGS},
+        "ev_final": 0,
+        "ev_table_filters": "{}",
+        "ev_limit": 0,
+        "ev_offset": 0,
+        "ev_result_filter": "",
+    }
+
+
 class _TraceStore:
     """The trace store the trace responses decide the traces of their rows
     from, with the evidence read: each trace's spans by trace id, and every
@@ -138,14 +149,15 @@ class _TraceStore:
 
         class _Client:
             def execute_read(self, query, params=None, timeout_ms=None, settings=None):
-                store.calls.append(
-                    {
-                        "sql": query,
-                        "params": params,
-                        "settings": settings,
-                        "timeout_ms": timeout_ms,
-                    }
-                )
+                if store.kind(query) != "setting_check":
+                    store.calls.append(
+                        {
+                            "sql": query,
+                            "params": params,
+                            "settings": settings,
+                            "timeout_ms": timeout_ms,
+                        }
+                    )
                 if store.error is not None:
                     raise store.error
                 rows = store.answer(query, params or {})
@@ -166,6 +178,11 @@ class _TraceStore:
         evidence read ``sql`` is, read without the ``SETTINGS`` clause it is
         sent with."""
         statement = sql.rpartition("\nSETTINGS ")[0] or sql
+        setting_check = (
+            f"SELECT {simulation_recordings._statement_setting_scalar_columns_sql()}"
+        )
+        if statement == setting_check:
+            return "setting_check"
         if statement == simulation_recordings.resource_mark_statement():
             return "resource_mark"
         if statement == simulation_recordings.probe_statement():
@@ -181,18 +198,22 @@ class _TraceStore:
 
     def answer(self, sql, params):
         """The rows of ``sql`` over the traces ``params`` list."""
+        kind = self.kind(sql)
+        neutral = _neutral_evidence_settings()
+        if kind == "setting_check":
+            return [neutral]
         held = [
             (project_id, trace_id)
             for project_id, trace_id in params["ev_pairs"]
             if self.spans.get(trace_id)
         ]
-        kind = self.kind(sql)
         if kind == "resource_mark":
             return [
                 {
                     "ev_project_id": project_id,
                     "ev_trace_id": trace_id,
                     "ev_resource_mark": int(trace_id in self.resource_marked),
+                    **neutral,
                 }
                 for project_id, trace_id in held
             ]
@@ -202,6 +223,7 @@ class _TraceStore:
                     "ev_project_id": project_id,
                     "ev_trace_id": trace_id,
                     "ev_rows": len(self.spans[trace_id]),
+                    **neutral,
                 }
                 for project_id, trace_id in held
             ]
@@ -221,6 +243,7 @@ class _TraceStore:
                     "ev_trace_id": trace_id,
                     "evidence_rows": len(found),
                     "evidence": list(dict.fromkeys(found)),
+                    **neutral,
                 }
             )
         return rows

@@ -2916,10 +2916,29 @@ class _SourceDriver:
                 ("sv_last", "DateTime64(6, 'UTC')"),
             ]
             return [(self.value, self.project, self.trace, _AT)], columns
+        setting_values = (
+            *("throw" for _ in simulation_recordings.PROBE_OVERFLOW_SETTINGS),
+            0, "{}", 0, 0, "",
+        )
+        setting_columns = [
+            (name, "String")
+            for name, _ in (
+                *simulation_recordings.PROBE_OVERFLOW_SETTINGS,
+                *simulation_recordings.PROBE_ROW_SETTINGS,
+            )
+        ]
         if "AS ev_rows" in query:
-            return [(self.project, self.trace, 1)], [*keys, ("ev_rows", "UInt64")]
-        columns = [*keys, ("evidence_rows", "UInt64"), ("evidence", "Array(String)")]
-        return [(self.project, self.trace, 0, [])], columns
+            return (
+                [(self.project, self.trace, 1, *setting_values)],
+                [*keys, ("ev_rows", "UInt64"), *setting_columns],
+            )
+        columns = [
+            *keys,
+            ("evidence_rows", "UInt64"),
+            ("evidence", "Array(String)"),
+            *setting_columns,
+        ]
+        return [(self.project, self.trace, 0, [], *setting_values)], columns
 
 
 def _settings_named(clause):

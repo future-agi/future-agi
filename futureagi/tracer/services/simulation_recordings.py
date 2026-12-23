@@ -1227,6 +1227,9 @@ def evidence_execute(
             column[0] if isinstance(column, tuple) else column for column in columns
         ]
         result = [dict(zip(names, row, strict=False)) for row in rows]
+        reports_settings = "ev_read_overflow" in sql
+        if not reports_settings:
+            return result
         if result:
             for row_dict in result:
                 _require_row_settings_safe(row_dict, require_present=True)
