@@ -92,7 +92,7 @@ describe("Keyed deployment mutations and conflict handling", () => {
     expect(dialog).toHaveTextContent("Redeploy revision 2?");
     // The switch stops the serving container first, so the dialog says so.
     expect(within(dialog).getByTestId("switchover-note")).toHaveTextContent(
-      "The agent is without service for about 3 seconds while revision 2 starts",
+      "The agent gives no answers while revision 2 starts",
     );
 
     await userEvent.click(within(dialog).getByTestId("confirm-redeploy"));
