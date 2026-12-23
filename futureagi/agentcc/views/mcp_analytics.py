@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
+from django.db import transaction
 from django.db.models import (
     BigIntegerField,
     BooleanField,
@@ -68,6 +69,7 @@ from agentcc.services.attribution_enrichment import (
     user_info_for,
 )
 from agentcc.services.percentile import OrderedPercentile
+from agentcc.services.read_time_limit import limit_read_time
 from tfc.utils.api_contracts import validated_request
 
 _RECENT_CALLS_LIMIT = 50
@@ -264,14 +266,16 @@ def _load_org_mcp_hints(org, filter_gateway_id: str) -> tuple[set[str], set[str]
     match_ids = {filter_gateway_id} if filter_gateway_id else set()
     personal_servers: set[str] = set()
     try:
-        mcp = (
-            AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
+        # A failed query must not break the transaction that the view runs in.
+        with transaction.atomic():
+            mcp = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                .order_by("-version")
+                .values_list("mcp", flat=True)
+                .first()
             )
-            .order_by("-version")
-            .values_list("mcp", flat=True)
-            .first()
-        )
         if isinstance(mcp, dict):
             if filter_gateway_id:
                 vservers = mcp.get("virtual_servers")
@@ -330,9 +334,12 @@ def _credential_scopes_for_org(org_id) -> dict[str, str]:
     otherwise classify servers with user or end_user credentials as personal.
     """
     try:
-        rows = AgentccMCPCredential.objects.filter(organization_id=org_id).values(
-            "server_id", "scope"
-        )
+        with transaction.atomic():
+            rows = list(
+                AgentccMCPCredential.objects.filter(organization_id=org_id).values(
+                    "server_id", "scope"
+                )
+            )
         scopes: dict[str, str] = {}
         for row in rows:
             sid = str(row["server_id"] or "").strip()
@@ -445,13 +452,21 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
         ),
     )
 
+    # The gateway sends the guardrail lists with every call, and leaves them
+    # empty also when it blocked the call: denied_by names what refused it. So
+    # an object with an empty "blocked" says nothing.
     guardrail_flagged_q = (
         Q(_gr_action__in=_GUARDRAIL_BLOCK_ACTIONS)
         | (
             Q(guardrail__has_key="blocked")
-            & ~Q(_gr_blocked_text__in=("", "false", "0"))
+            & ~Q(_gr_blocked_text__in=("", "false", "0", "[]"))
         )
-        | (Q(_outcome="denied") & Q(guardrail__isnull=False) & ~Q(guardrail={}))
+        | (
+            Q(_outcome="denied")
+            & Q(guardrail__isnull=False)
+            & ~Q(guardrail={})
+            & ~Q(guardrail__has_key="blocked")
+        )
     )
     is_block_q = (
         Q(_denied_by__in=_GUARDRAIL_DENIED_BY)
@@ -631,6 +646,7 @@ class MCPAnalyticsView(APIView):
             403: MCPAnalyticsErrorResponseSerializer,
         },
     )
+    @limit_read_time(answer=_error_response)
     def get(self, request, gateway_id: str | None = None):
         org, err_resp = _resolve_verified_org(request)
         if err_resp is not None or org is None:
