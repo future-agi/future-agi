@@ -287,14 +287,29 @@ def set_verified(user, publisher: Publisher, verified: bool, note) -> Publisher:
         raise HubError(
             "OMEGA_HUB_FORBIDDEN", 403, "the Official tier is set by the seed only"
         )
+    # "Not verified" on a waiting request turns it down; there was no badge to take away.
+    declined = (
+        not verified
+        and publisher.tier == Publisher.Tier.COMMUNITY
+        and publisher.verification_request is not None
+    )
     publisher.tier = Publisher.Tier.VERIFIED if verified else Publisher.Tier.COMMUNITY
     publisher.verified_at = timezone.now() if verified else None
     publisher.verified_by = user if verified else None
     publisher.verification_note = note
     publisher.verification_request = None
     publisher.save()
+    if verified:
+        action, told = "publisher.verified", "verified publisher"
+    elif declined:
+        action, told = (
+            "publisher.verification_declined",
+            "verification request declined",
+        )
+    else:
+        action, told = "publisher.unverified", "verification removed"
     audit.record(
-        "publisher.verified" if verified else "publisher.unverified",
+        action,
         target_type="publisher",
         target_id=publisher.pk,
         actor=user,
@@ -302,7 +317,7 @@ def set_verified(user, publisher: Publisher, verified: bool, note) -> Publisher:
         data={"handle": publisher.handle},
     )
     notify.moderation(
-        "verified publisher" if verified else "verification removed",
+        told,
         publisher=publisher,
         ref=publisher.handle,
         note=note,

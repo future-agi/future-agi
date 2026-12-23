@@ -91,8 +91,9 @@ GRAPH_RESULT_BYTES = settings.DASHBOARD_ROLLUP_MAX_RESULT_BYTES
 # ``path_edges`` were always empty, before observed sibling order was published.
 # An older worker taking a version-8 job mid-deploy ignores the version, so a
 # snapshot is also served only when it carries ``path_ordering_basis``
-# (``_snapshot_publishes_path_order``).
-AGENT_GRAPH_PAYLOAD_VERSION = 8
+# (``_snapshot_publishes_path_order``). 9: retires snapshots whose nodes
+# carried blank span names.
+AGENT_GRAPH_PAYLOAD_VERSION = 9
 # The same, for the exact system-metric snapshots (observe-system-graph,
 # observe-session-system-graph, observe-user-system-graph). The version
 # rotates the identity, and with it the cache, alias, refresh-lock and
@@ -1026,6 +1027,75 @@ def _without_exact_window_bounds(payload: Any) -> Any:
     return payload
 
 
+EVAL_CHOICE_DENOMINATOR_FIELD = "choice_denominator"
+EVAL_CHOICE_DENOMINATOR_COMPLETED = "completed"
+_EVAL_CHART_NAMESPACES = frozenset({"observe-eval-graph", "observe-eval-chart-series"})
+
+
+def stamp_eval_choice_denominator(namespace: str, payload: Any) -> Any:
+    """Mark eval-chart payloads computed with completed-choice denominators."""
+
+    if namespace == "observe-eval-graph" and isinstance(payload, dict):
+        return {
+            **payload,
+            EVAL_CHOICE_DENOMINATOR_FIELD: EVAL_CHOICE_DENOMINATOR_COMPLETED,
+        }
+    if namespace == "observe-eval-chart-series" and isinstance(payload, list):
+        return [
+            (
+                {
+                    **item,
+                    EVAL_CHOICE_DENOMINATOR_FIELD: EVAL_CHOICE_DENOMINATOR_COMPLETED,
+                }
+                if isinstance(item, dict)
+                else item
+            )
+            for item in payload
+        ]
+    return payload
+
+
+def _snapshot_counts_completed_choices(namespace: str, payload: Any) -> bool:
+    """Whether a cached eval-chart snapshot uses completed-choice denominators."""
+
+    if namespace not in _EVAL_CHART_NAMESPACES:
+        return True
+    if namespace == "observe-eval-graph":
+        return (
+            isinstance(payload, dict)
+            and payload.get(EVAL_CHOICE_DENOMINATOR_FIELD)
+            == EVAL_CHOICE_DENOMINATOR_COMPLETED
+        )
+    return isinstance(payload, list) and all(
+        isinstance(item, dict)
+        and item.get(EVAL_CHOICE_DENOMINATOR_FIELD) == EVAL_CHOICE_DENOMINATOR_COMPLETED
+        for item in payload
+    )
+
+
+def _without_eval_choice_denominator(payload: Any) -> Any:
+    if isinstance(payload, dict) and EVAL_CHOICE_DENOMINATOR_FIELD in payload:
+        return {
+            key: value
+            for key, value in payload.items()
+            if key != EVAL_CHOICE_DENOMINATOR_FIELD
+        }
+    if isinstance(payload, list):
+        return [
+            (
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key != EVAL_CHOICE_DENOMINATOR_FIELD
+                }
+                if isinstance(item, dict) and EVAL_CHOICE_DENOMINATOR_FIELD in item
+                else item
+            )
+            for item in payload
+        ]
+    return payload
+
+
 def _snapshot_has_monetary_coverage(
     namespace: str, metric_id: str | None, payload: Any
 ) -> bool:
@@ -1111,9 +1181,10 @@ def _read_or_refresh_exact_graph(
             and _snapshot_has_monetary_coverage(namespace, metric_id, payload)
             and _snapshot_publishes_path_order(namespace, payload)
             and _snapshot_reads_exact_window_bounds(namespace, payload)
+            and _snapshot_counts_completed_choices(namespace, payload)
         ),
     )
-    return _without_exact_window_bounds(served)
+    return _without_eval_choice_denominator(_without_exact_window_bounds(served))
 
 
 def _pending_graph_payload(metric_id: str, **extra: Any) -> dict[str, Any]:

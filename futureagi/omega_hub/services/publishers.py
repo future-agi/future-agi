@@ -178,6 +178,8 @@ def set_avatar(
             data={"fields": ["avatar"]},
         )
         transaction.on_commit(lambda: storage.get_store().purge(other_key))
+    # The kept export names the picture's address.
+    cache_keys.invalidate_listing()
     return publisher
 
 
