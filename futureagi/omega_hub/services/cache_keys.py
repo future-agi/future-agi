@@ -2,7 +2,7 @@
 
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import TypeVar
 
 from django.core.cache import cache
 from django.db import transaction
@@ -12,18 +12,19 @@ BLOCKLIST = "omega_hub:blocklist"
 TRENDING = "omega_hub:trending"
 CODE_HASHES = "omega_hub:code_hashes"
 KEPT_SECONDS = 300
+T = TypeVar("T")
 
 
 def _mark(name: str) -> str:
     return f"{name}:mark"
 
 
-def kept(name: str, build: Callable[[], Any]) -> Any:
+def kept(name: str, build: Callable[[], T]) -> T:
     """What `build` returns, kept for five minutes or until `name` is invalidated. The mark is read
     before building, so a copy made from rows older than an invalidation is kept under the old mark,
     where nobody looks for it."""
     mark = cache.get_or_set(_mark(name), lambda: uuid.uuid4().hex, None)
-    copy = cache.get(f"{name}:{mark}")
+    copy: T | None = cache.get(f"{name}:{mark}")
     if copy is None:
         copy = build()
         cache.set(f"{name}:{mark}", copy, KEPT_SECONDS)
