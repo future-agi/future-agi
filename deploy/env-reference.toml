@@ -2220,6 +2220,12 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     text = "The most `AGENTCC_STATE_DIR` may take, in MB. Uploaded files get half of it, and one organization's files at most a quarter; past that an upload is refused with `file_storage_full` until files are deleted. Stored responses get a fifth, and expire 24 hours after they were made; past that a new one is kept in memory only, and the gateway's log says so."
 
     [[part.section.row]]
+    keys = ["AGENTCC_CACHE_MAX_SIZE_BYTES", "AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES"]
+    default = { "S H" = "a quarter of the gateway's `GOMEMLIMIT` (`768MiB`): 192 MiB each", D = "a fifth of the memory the gateway container may use: the host's, unless you limit it" }
+    setups = ["S", "D", "H"]
+    text = "Memory, in bytes, that the stored replies of the gateway's response cache may hold: the exact cache and the semantic cache, each with its own limit. Only for the `memory` backends, and only when the gateway config turns the cache on. The least recently used replies go first, and a reply larger than the limit is not stored. At least 64 MiB when unset; a negative value turns the limit off. The names in the gateway config are `cache.max_size_bytes` and `cache.semantic.max_size_bytes`. Helm: `agentccGateway.config.cache` or `agentccGateway.extraEnv`."
+
+    [[part.section.row]]
     keys = ["FI_COLLECTOR_GOMEMLIMIT"]
     default = "`512MiB`"
     setups = ["S"]
