@@ -82,7 +82,10 @@ branch other than `main`, add `--from-source`; see
 
 1. Copies `.env.example` to `.env` if missing, generates the secrets of a fresh
    install (see [Secrets](#secrets-that-must-be-changed)) and records the
-   setup. Nothing else in `.env` is required for a local install.
+   setup. Nothing else in `.env` is required for a local install. On Linux and
+   macOS, `.env` is kept private (`0600`); if `.env` is a symlink, re-running
+   the installer replaces the link itself with a private regular file
+   containing the preserved values rather than following the symlink target.
 2. Checks the host ports, the Docker VM's memory, CPUs and architecture, and
    that Docker can see the checkout.
 3. Pulls the images, or builds them with `--from-source`.

@@ -181,6 +181,22 @@ if (-not (Test-Path '.env.example')) {
   Die ".env.example missing -- are you running this from the repo root?"
 }
 
+$envPath = Join-Path (Get-Location) '.env'
+$envItem = Get-Item -LiteralPath $envPath -Force -ErrorAction SilentlyContinue
+if ($null -ne $envItem) {
+  if ($envItem.PSIsContainer -and $null -eq $envItem.LinkType) {
+    Die ".env is a directory, not a file; remove or rename it and re-run .\bin\install.ps1"
+  }
+  if ($null -ne $envItem.LinkType) {
+    if (Test-Path -LiteralPath $envPath -PathType Container) {
+      Die ".env points to a directory, not a file; remove or fix it and re-run .\bin\install.ps1"
+    }
+    if (-not (Test-Path -LiteralPath $envPath -PathType Leaf)) {
+      Die ".env is a broken symlink; remove or fix it and re-run .\bin\install.ps1"
+    }
+  }
+}
+
 if (-not (Test-Path '.env')) {
   # Written through Write-EnvLines (no inherited BOM, owner-only on Linux and macOS).
   Write-EnvLines ([System.IO.File]::ReadAllLines((Join-Path (Get-Location) '.env.example')))
