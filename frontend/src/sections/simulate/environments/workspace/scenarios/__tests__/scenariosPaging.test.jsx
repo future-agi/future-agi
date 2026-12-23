@@ -203,6 +203,34 @@ describe("ScenariosStep — pagination", () => {
     // rather than requesting a 404'd page 3 forever.
     expect(await screen.findByText(/Showing 26–40 of 40/)).toBeInTheDocument();
   });
+
+  it("goes back to the first page when the server no longer has the current one", async () => {
+    let rowCount = 60;
+    listScenarios.mockImplementation((jobId, params) => {
+      if ((params.page - 1) * params.limit >= rowCount)
+        return Promise.reject(
+          Object.assign(new Error("Invalid page."), { statusCode: 404 }),
+        );
+      return queryScenarioFixture(params, makeServerRows(rowCount));
+    });
+    amendScenarios.mockImplementation(async () => {
+      rowCount = 40;
+      return { receipts: [] };
+    });
+    renderStep(makeServerRows(60));
+
+    fireEvent.click(await screen.findByLabelText("Go to page 3"));
+    expect(await screen.findByText(/Showing 51–60 of 60/)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^More actions for / })[0],
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Remove from environment" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText(/Showing 1–25 of 40/)).toBeInTheDocument();
+  });
 });
 
 describe("ScenariosStep — select all matching", () => {

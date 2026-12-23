@@ -53,14 +53,19 @@ export default function useScenarioPage({
       lastPage.current = { jobId, page, data: query.data };
     }
   }, [jobId, page, query.data, query.isPlaceholderData]);
+  const pageGone =
+    page > 0 &&
+    query.isError &&
+    (query.error?.statusCode ?? query.error?.response?.status) === 404;
   const previous =
     query.isError &&
     !query.data &&
-    (query.error?.statusCode ?? query.error?.response?.status) !== 404 &&
+    !pageGone &&
     lastPage.current?.jobId === jobId
       ? lastPage.current
       : null;
-  const data = previous?.data ?? query.data;
+  // A failed refetch keeps its old rows, so a page that is gone drops them here.
+  const data = pageGone ? undefined : previous?.data ?? query.data;
   // keepPreviousData keeps a page change on screen; a new search, filter,
   // suite or grouping has no rows yet, so the views show the loading spinner instead.
   const listKey = JSON.stringify([search, filters, groupBy, ordering]);
