@@ -640,21 +640,54 @@ a rollout or the drain of a node waits 40 seconds longer for a gateway pod.
 **What to do:** nothing with the default. If you set your own value, it stays:
 keep it at least the preStop wait plus `server.shutdown_timeout` plus 45 s.
 
+### Guardrails: a tool call that an access rule refused is not a match, and a block names its check
+
+- A tool call that an access rule refused (`tool_denied`), or that needs an
+  approval, counted as a guardrail match under Guardrails > Analytics and was
+  listed in its Logs as "Rule not recorded". Now only a call that a guardrail
+  blocked counts (`tool_call_blocked`, `tool_result_blocked`). The refused call
+  still shows as Denied in the request logs.
+- The record of a tool call names the guardrail checks that ran (`checked`) and
+  the one that blocked it (`blocked`), on the arguments and on the result. The
+  names are the settings of `mcp.guardrails`: `allowed_servers`,
+  `blocked_tools`, `validate_inputs`, `validate_outputs` and `custom_patterns`.
+  No text of the call is in these lists. Guardrails > Logs and Analytics show the
+  name, and the rule filter of Logs finds it. In the request logs, the details of
+  the call have it on the Metadata tab. `masked` and `shadow` stay empty: no check
+  of a tool call masks, or runs in shadow. A tool's rate limit is a limit, not a
+  check, and is in no list.
+- `avg_guardrail_latency_ms` of `GET /agentcc/analytics/guardrail-overview/`, and
+  `avg_latency_ms` of a rule in `.../guardrail-rules/`, are `null` when no check
+  was timed, not `0`. The console then leaves the Avg latency tile out.
+
+**Who notices:** an organization with MCP access rules: fewer guardrail matches.
+Request logs that were stored before the update keep their old mark. So the days
+before it keep the old number in Guardrails > Analytics until your log retention
+removes these logs; without a retention setting they stay. A script that reads
+one of these latencies can now get `null`. **What to do:** update the gateway
+too, so that a block names its check.
+
+Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
+`test_guardrail_latency_is_null_when_nothing_was_timed`,
+`TestToolCallRecordNamesItsGuardrailChecks`, `TestToolGuardVerdictNamesItsChecks`.
+
 ### MCP analytics: a good tool call is not shown as "Blocked"
 
 The analytics of Connectors & MCP counted every tool call as a guardrail block,
 because the gateway sends an empty list of blocking checks with each call. The
-success rate was 0%. Now a call is a block only when a guardrail or a rule of the
-organization refused it. A call refused for another reason counts under errors:
-a rate limit, a budget, missing credits, the run guard, a missing sign-in, or a
-tool that is quarantined or not listed. Calls that are already stored are counted
-correctly too.
+success rate was 0%. Now a call is a block only when a guardrail blocked it. A
+call refused for another reason counts under errors: an access rule, a rate
+limit, a budget, missing credits, the run guard, a missing sign-in, or a tool
+that is quarantined or not listed. Recent calls shows such a call as "Denied". A
+call that waits for an approval reads "Held for approval", as in the list of tool
+calls, and is in the total only: it is not a success, an error or a block. Every
+other call counts once. Calls that are already stored are counted correctly too.
 
-Proof: `test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it`.
+Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 
 **Who notices:** everyone who reads MCP analytics, also for past days. The success
-rate goes up and the guardrail blocks go down. Errors go up by the calls refused
-for those other reasons. **What to do:** nothing.
+rate goes up and the guardrail blocks go down. Errors can go up by the calls
+refused for those other reasons. **What to do:** nothing.
 
 ### Alert rules count the requests that the gateway refuses before routing
 
