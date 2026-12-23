@@ -255,3 +255,14 @@ def test_a_database_error_in_the_lookup_keeps_the_saved_version(org, user, pushe
     assert pushes == []
     assert saved.version == before + 1
     assert _active(org).version == saved.version
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_version_the_contract_refuses_is_not_saved(org, user, pushes):
+    _create(org, user)
+    before = _active(org).version
+    pushes.clear()
+    with pytest.raises(config_push.OrgConfigRejected):
+        write_config_version(org, {"budgets": {"org_limit": "inf"}})
+    assert pushes == []
+    assert _active(org).version == before

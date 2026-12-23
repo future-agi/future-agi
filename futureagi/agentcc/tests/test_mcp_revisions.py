@@ -244,8 +244,8 @@ def _tick(org, *records):
         return mcp_revisions.pull(org)
 
 
-def _approve(org, row, admin):
-    with patch("agentcc.services.config_push.push_org_config", return_value=True):
+def _approve(org, row, admin, *, synced=True):
+    with patch("agentcc.services.config_push.push_org_config", return_value=synced):
         return mcp_revisions.approve(org, row.pk, admin)
 
 
@@ -305,9 +305,16 @@ def test_an_accepted_revision_can_be_accepted_again_after_a_config_restore():
         activate_config_version(first)
     assert (_row(org, REV_B).status, _pinned(org)) == ("approved", REV_A)
 
+    held["diff"] = [{"field": "description", "before": "A", "after": "B"}]
     _tick(org, held)
     row = _row(org, REV_B)
     assert (row.status, row.decided_by, row.decided_at) == ("pending", None, None)
+    assert (row.previous_revision, row.diff) == (REV_A, held["diff"])
+    rows = list(AgentccMCPToolRevision.objects.filter(organization=org).values())
+    _tick(org, held)
+    assert rows == list(
+        AgentccMCPToolRevision.objects.filter(organization=org).values()
+    )
     _approve(org, row, admin)
     assert _pinned(org) == REV_B
 
@@ -329,7 +336,7 @@ def test_a_tick_before_the_gateway_has_the_new_pin_keeps_the_accepted_revision()
     _seed_mcp_config(org, pins={"srv-1/search": "0" * 64})
     before = [_revision_record(org, revision=r) for r in (REV_A, REV_B)]
     _tick(org, *before)
-    _approve(org, _row(org, REV_B), admin)
+    assert not _approve(org, _row(org, REV_B), admin, synced=False)["gateway_synced"]
 
     _tick(org, *before)
     row = _row(org, REV_B)

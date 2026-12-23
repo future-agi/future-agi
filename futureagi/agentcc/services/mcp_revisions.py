@@ -713,7 +713,8 @@ def _supersede_others(org, accepted: list[AgentccMCPToolRevision]) -> None:
 def approve(org: Organization, revision_id: int, actor: User) -> dict[str, object]:
     """Accept one held revision: its pin is written and pushed, so the
     gateway serves the tool as it is now. A pending or rejected revision can
-    be accepted; an accepted or superseded one is ``mcp_revision_decided``."""
+    be accepted; an accepted or superseded one is ``mcp_revision_decided``,
+    until the gateway holds it again and a pull makes it pending."""
     with transaction.atomic():
         lock_org(org.pk)
         row = _locked_row(org, revision_id)
