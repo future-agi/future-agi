@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
@@ -179,15 +179,16 @@ describe("SettingsPanel — rename (§8)", () => {
     expect(save).toBeEnabled();
   });
 
-  it("rejects a blank name without calling the mutation", () => {
+  it("rejects a blank name without calling the mutation", async () => {
     renderPanel();
     const input = screen.getByRole("textbox", { name: "Environment name" });
     fireEvent.change(input, { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: /^Rename$/ }));
+    expect(await screen.findByText("Name can't be blank.")).toBeInTheDocument();
     expect(mutate).not.toHaveBeenCalled();
   });
 
-  it("calls the rename mutation with a trimmed name on a valid save", () => {
+  it("calls the rename mutation with a trimmed name on a valid save", async () => {
     renderPanel();
     fireEvent.change(
       screen.getByRole("textbox", { name: "Environment name" }),
@@ -196,13 +197,13 @@ describe("SettingsPanel — rename (§8)", () => {
       },
     );
     fireEvent.click(screen.getByRole("button", { name: /^Rename$/ }));
-    expect(mutate).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
     expect(mutate.mock.calls[0][0]).toEqual({ id: "env-1", name: "New name" });
   });
 });
 
 describe("SettingsPanel — additional egress domains", () => {
-  it("seeds existing domains and saves normalized hostnames via PATCH mutation", () => {
+  it("seeds existing domains and saves normalized hostnames via PATCH mutation", async () => {
     renderPanel({
       detail: {
         ...DETAIL,
@@ -227,14 +228,14 @@ describe("SettingsPanel — additional egress domains", () => {
     expect(saveBtn).toBeEnabled();
     fireEvent.click(saveBtn);
 
-    expect(updateEgressMutate).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(updateEgressMutate).toHaveBeenCalledTimes(1));
     expect(updateEgressMutate.mock.calls[0][0]).toEqual({
       id: "env-1",
       allowedEgressDomains: ["api.acme.com", "turn.acme.com"],
     });
   });
 
-  it("rejects malformed hostnames inline without calling the mutation", () => {
+  it("rejects malformed hostnames inline without calling the mutation", async () => {
     renderPanel();
     const input = screen.getByRole("textbox", {
       name: "Additional egress domains",
@@ -244,10 +245,10 @@ describe("SettingsPanel — additional egress domains", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /^Save domains$/ }));
 
-    expect(updateEgressMutate).not.toHaveBeenCalled();
     expect(
-      screen.getByText(/Enter public hostnames only/),
+      await screen.findByText(/Enter public hostnames only/),
     ).toBeInTheDocument();
+    expect(updateEgressMutate).not.toHaveBeenCalled();
   });
 });
 
