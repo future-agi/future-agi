@@ -2,8 +2,8 @@
 
 The gateway refuses such a call with 403 ``model_not_permitted`` and the rule in
 ``metadata.reason``. No caller may then send the call to the provider itself. A
-403 for a limit of the platform key keeps the direct call. The gateway client is
-a real OpenAI SDK client on a mock transport, so the error is the SDK's own.
+403 about the platform key keeps the direct call. The gateway client is a real
+OpenAI SDK client on a mock transport, so the error is the SDK's own.
 """
 
 import asyncio
@@ -29,15 +29,30 @@ ORG_ID = "00000000-0000-0000-0000-000000000001"
 MESSAGES = [{"role": "user", "content": "hi"}]
 TOOLS = [{"type": "function", "function": {"name": "lookup", "parameters": {}}}]
 RULE_MESSAGE = "your organization's provider lock does not allow provider openai"
-ORG_RULE = "org_provider_denied"
-KEY_LIMIT = "key_model_denied"
+ORG_RULE = {
+    "code": "model_not_permitted",
+    "metadata": {"reason": "org_provider_denied"},
+}
+# The gateway's other 403s: they are about the platform key, not about a rule.
+KEY_REFUSALS = {
+    "key-model": {
+        "code": "model_not_permitted",
+        "metadata": {"reason": "key_model_denied"},
+    },
+    "key-provider": {"code": "permission_denied"},
+    "org-mismatch": {"code": "org_mismatch"},
+    "key-scope": {"code": "key_scope_denied"},
+}
+each_key_refusal = pytest.mark.parametrize(
+    "key_refusal", KEY_REFUSALS.values(), ids=KEY_REFUSALS
+)
 
 
 class _Gateway:
-    """A gateway that answers every call with the 403 of ``reason``."""
+    """A gateway that answers every call with a 403 of ``refusal``."""
 
-    def __init__(self, reason):
-        self.reason = reason
+    def __init__(self, refusal):
+        self.refusal = refusal
         self.calls = 0
         self.sync = openai.OpenAI(
             base_url="http://gateway.test/v1",
@@ -68,8 +83,7 @@ class _Gateway:
                     "message": RULE_MESSAGE,
                     "type": "permission_error",
                     "param": None,
-                    "code": "model_not_permitted",
-                    "metadata": {"reason": self.reason},
+                    **self.refusal,
                 }
             },
         )
@@ -167,10 +181,11 @@ class TestEvaluationCalls:
         assert gateway.calls == 1
         assert direct.count() == 0
 
-    def test_a_limit_of_the_key_still_falls_back(
-        self, monkeypatch, direct, call, own_key
+    @each_key_refusal
+    def test_a_refusal_of_the_key_still_falls_back(
+        self, monkeypatch, direct, call, own_key, key_refusal
     ):
-        gateway = _Gateway(KEY_LIMIT)
+        gateway = _Gateway(key_refusal)
 
         call(_llm(gateway, monkeypatch, own_key=own_key))
 
@@ -217,8 +232,11 @@ class TestPromptRuns:
         # The provider never saw the key, so the key is not marked rejected.
         assert not is_provider_auth_error(caught.value)
 
-    def test_a_limit_of_the_key_still_falls_back(self, direct, run_async, streaming):
-        gateway = _Gateway(KEY_LIMIT)
+    @each_key_refusal
+    def test_a_refusal_of_the_key_still_falls_back(
+        self, direct, run_async, streaming, key_refusal
+    ):
+        gateway = _Gateway(key_refusal)
 
         response = _run_prompt(gateway, run_async=run_async, streaming=streaming)
 
@@ -270,8 +288,9 @@ def test_an_org_rule_ends_an_experiment_call():
     direct_call.assert_not_called()
 
 
-def test_an_experiment_call_still_falls_back_on_a_limit_of_the_key():
-    result, direct_call = _experiment_call(_Gateway(KEY_LIMIT))
+@each_key_refusal
+def test_an_experiment_call_still_falls_back_on_a_refusal_of_the_key(key_refusal):
+    result, direct_call = _experiment_call(_Gateway(key_refusal))
 
     assert result.choices[0].message.content == "direct"
     direct_call.assert_called_once()
