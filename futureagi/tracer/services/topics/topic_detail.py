@@ -1931,10 +1931,13 @@ def _count_goal(ctx, changes) -> dict | None:
     days = max(1.0, (ctx.window[1] - ctx.window[0]).total_seconds() / 86400)
     per = ctx.n_now / days
     previous = _count_previous(ctx)
+    goal = changes.count_goal(per, previous)
+    if goal is None:
+        return None
     return {
         "now": round(per, 2),
         "previous": round(previous, 2) if previous is not None else None,
-        "goal": changes.count_goal(per, previous),
+        "goal": goal,
         "why": changes.count_goal_why(per, previous, before=_goal_before(ctx, changes)),
     }
 
