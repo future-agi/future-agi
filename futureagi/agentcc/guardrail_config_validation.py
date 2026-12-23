@@ -193,7 +193,8 @@ def _scan_go_pattern(pattern):
             known = _GO_ESCAPES if in_class else _GO_ESCAPES_OUTSIDE_CLASS
             if escaped not in known and (escaped.isalnum() or not escaped.isascii()):
                 return "pattern uses an escape unsupported by Go"
-            i = _ESCAPE.match(pattern, i).end()
+            escape = _ESCAPE.match(pattern, i)
+            i = escape.end() if escape else i + 2
             operand = True
             class_first = False
             if in_class:
