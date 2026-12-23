@@ -668,17 +668,21 @@ func TestPostBlockStream_EndOfStreamCheckAnswersTheGuardrailError(t *testing.T) 
 // In disclaimer mode the streaming checker's disclaimer stands: the stream
 // gets the disclaimer and no error event.
 func TestPostBlockStream_DisclaimerModeKeepsTheDisclaimer(t *testing.T) {
-	g := newPostBlockGateway(t, postBlockSetup{staticRule: leakageCheck, capture: true,
-		streaming: &config.StreamingGuardrailConfig{Enabled: true, CheckInterval: 1 << 20, FailureAction: "disclaimer"}})
-	code, body := g.chat(t, true)
-	if code != http.StatusOK {
-		t.Fatalf("status %d, want the stream's 200; body %s", code, body)
-	}
-	if !strings.Contains(body, "Content warning") {
-		t.Errorf("the stream has no disclaimer; body %s", body)
-	}
-	if _, at := streamErrorAt(sseEvents(body)); at >= 0 {
-		t.Errorf("a disclaimer-mode stream got an error event; body %s", body)
+	for _, interval := range []int{1 << 20, 1} {
+		t.Run(fmt.Sprintf("check_interval_%d", interval), func(t *testing.T) {
+			g := newPostBlockGateway(t, postBlockSetup{staticRule: leakageCheck, capture: true,
+				streaming: &config.StreamingGuardrailConfig{Enabled: true, CheckInterval: interval, FailureAction: "disclaimer"}})
+			code, body := g.chat(t, true)
+			if code != http.StatusOK {
+				t.Fatalf("status %d, want the stream's 200; body %s", code, body)
+			}
+			if !strings.Contains(body, "Content warning") {
+				t.Errorf("the stream has no disclaimer; body %s", body)
+			}
+			if _, at := streamErrorAt(sseEvents(body)); at >= 0 {
+				t.Errorf("a disclaimer-mode stream got an error event; body %s", body)
+			}
+		})
 	}
 }
 

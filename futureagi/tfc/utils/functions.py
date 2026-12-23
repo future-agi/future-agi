@@ -314,7 +314,7 @@ def get_numeric_choices_score_format(
             deleted=False,
             row__deleted=False,
         )
-        if row_ids:
+        if row_ids is not None:
             cells_query = cells_query.filter(row_id__in=row_ids)
 
         cells_by_column_id = {}
@@ -855,6 +855,11 @@ def _scoped_metric_ids_for_org(
     return [str(mid) for mid in qs.values_list("id", flat=True)]
 
 
+def _selects_no_rows(row_ids):
+    """An empty selection, such as an empty split. ``None`` means every row."""
+    return row_ids is not None and len(row_ids) == 0
+
+
 def get_pass_fail_stats(
     eval_template,
     dataset_id,
@@ -865,7 +870,9 @@ def get_pass_fail_stats(
     scoped_metric_ids = _scoped_metric_ids_for_org(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
-    if organization_id is not None and not scoped_metric_ids:
+    if _selects_no_rows(row_ids) or (
+        organization_id is not None and not scoped_metric_ids
+    ):
         return {
             "result": [],
             "total_pass_rate": None,
@@ -985,7 +992,9 @@ def get_score_stats(
     scoped_metric_ids = _scoped_metric_ids_for_org(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
-    if organization_id is not None and not scoped_metric_ids:
+    if _selects_no_rows(row_ids) or (
+        organization_id is not None and not scoped_metric_ids
+    ):
         return {"result": [], "total_avg": None}
 
     sql_result = SQLQueryHandler.get_cells_percentile_distribution(
@@ -1063,7 +1072,9 @@ def get_choices_stats(
     scoped_metric_ids = _scoped_metric_ids_for_org(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
-    if organization_id is not None and not scoped_metric_ids:
+    if _selects_no_rows(row_ids) or (
+        organization_id is not None and not scoped_metric_ids
+    ):
         return {"result": [], "total_avg": {}}
 
     sql_result = SQLQueryHandler.get_cells_choices_analysis(
@@ -1128,7 +1139,7 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
 
     def process_run_prompter(run_prompter):
         filter_kwargs = {}
-        if row_ids:
+        if row_ids is not None:
             filter_kwargs["row_id__in"] = row_ids
 
         cells = Cell.objects.filter(
