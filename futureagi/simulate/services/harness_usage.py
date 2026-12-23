@@ -1688,14 +1688,6 @@ def _mark_emitted_record_ids(attempt_id: Any, record_ids: Sequence[str]) -> None
         return
 
 
-def _limits_calls_in_tokens_and_minutes(organization_id: Any) -> bool:
-    """A free organization from before Pricing V2 keeps simulation allowances in
-    tokens and minutes: a call counted by its model cost would not use them."""
-    from ee.usage.services.metering import keeps_existing_free_plan
-
-    return keeps_existing_free_plan(str(organization_id))
-
-
 def emit_harness_usage(
     attempt: HostedHarnessAttempt,
     report: dict,
@@ -1709,6 +1701,8 @@ def emit_harness_usage(
 
     job = attempt.job
     expected_call_action = _expected_harness_call_action(job)
+    # Looked up once, and only for a report that carries a provider cost.
+    uses_v2_pricing: bool | None = None
     emitted_ids: list[str] = []
     try:
         for item, receipt in _billable_records_with_receipts(
@@ -1750,15 +1744,19 @@ def emit_harness_usage(
                 continue
 
             raw_provider_cost = item.get("provider_cost_usd")
-            if (
+            has_provider_cost = (
                 raw_provider_cost is not None
                 and str(item.get("funding") or "").lower() != "byok"
                 and Decimal(str(raw_provider_cost)) > 0
-                and not _limits_calls_in_tokens_and_minutes(job.organization_id)
-            ):
+            )
+            if has_provider_cost and uses_v2_pricing is None:
+                uses_v2_pricing = _org_uses_v2_pricing(str(job.organization_id))
+            if has_provider_cost and uses_v2_pricing:
                 # Platform-funded RL model call with measured provider cost: emit
                 # rl_environment_model_micros only so the call is never double-billed
-                # as both text_call tokens and RL environment model usage.
+                # as both text_call tokens and RL environment model usage. A plan
+                # from before Pricing V2 has no price for that dimension: its calls
+                # stay on the tokens or minutes its invoice counts.
                 emit_rl_environment_model_usage(
                     org_id=job.organization_id,
                     provider_cost_usd=raw_provider_cost,

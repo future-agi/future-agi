@@ -184,6 +184,36 @@ def test_explicit_row_wins_over_grandfathered_row_in_entitlement_reads():
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("plan", "plan_days", "expected"),
+    [
+        (PlanChoices.FREE, 14, 30),
+        (PlanChoices.SCALE, 365, 365),
+        (PlanChoices.ENTERPRISE, -1, -1),
+    ],
+)
+def test_grandfathered_window_is_a_floor_for_the_plan_the_org_is_on(
+    plan, plan_days, expected
+):
+    org = _org(f"GF Floor {plan} Org", PlanChoices.FREE)
+    _run_forward()
+    for feature in RETENTION:
+        PlanEntitlement.objects.update_or_create(
+            feature=feature,
+            plan=plan,
+            organization=None,
+            defaults={"value_int": plan_days, "value_bool": None, "deleted": False},
+        )
+    OrganizationSubscription.objects.filter(organization=org).update(plan=plan)
+
+    for feature in RETENTION:
+        assert (
+            Entitlements.get_entitlement(str(org.id), feature, use_cache=False)
+            == expected
+        )
+
+
+@pytest.mark.django_db
 def test_grandfathered_free_org_has_30_included_days_and_no_extension_cost():
     from django.utils import timezone
 

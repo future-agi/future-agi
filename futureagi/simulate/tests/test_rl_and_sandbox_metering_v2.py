@@ -34,15 +34,15 @@ def test_emit_rl_environment_model_usage_emits_provider_micros():
 
 
 @pytest.mark.parametrize(
-    ("keeps_old_free_plan", "event_type", "amount"),
+    ("uses_v2_pricing", "event_type", "amount"),
     [
-        (False, "rl_environment_model_micros", 500_000),
-        # Limited in tokens a month, so the call must use up those tokens.
-        (True, "text_call", 1000),
+        (True, "rl_environment_model_micros", 500_000),
+        # Counted in tokens, so the call must use up those tokens.
+        (False, "text_call", 1000),
     ],
 )
 def test_emit_harness_usage_provider_cost_does_not_double_bill(
-    keeps_old_free_plan, event_type, amount
+    uses_v2_pricing, event_type, amount
 ):
     emitted = []
     job = SimpleNamespace(
@@ -86,8 +86,8 @@ def test_emit_harness_usage_provider_cost_does_not_double_bill(
             return_value="text_call",
         ),
         patch(
-            "ee.usage.services.metering.keeps_existing_free_plan",
-            return_value=keeps_old_free_plan,
+            "simulate.services.harness_usage._org_uses_v2_pricing",
+            return_value=uses_v2_pricing,
         ),
         # The stub attempt has no created_at to bound the event time with.
         patch(
@@ -100,6 +100,67 @@ def test_emit_harness_usage_provider_cost_does_not_double_bill(
     assert len(emitted) == 1
     assert emitted[0].event_type == event_type
     assert emitted[0].amount == amount
+
+
+def test_emit_harness_usage_keeps_call_units_for_a_plan_from_before_v2():
+    """The invoice of such a plan has no price for model cost, so a call that also
+    reports its cost must still arrive as the tokens it used, once."""
+    emitted = []
+    now = datetime.now(tz=UTC)
+    job = SimpleNamespace(
+        id=uuid4(),
+        organization_id=uuid4(),
+        workspace_id=uuid4(),
+        test_execution_id=uuid4(),
+    )
+    receipt = SimpleNamespace(
+        execution_id=None,
+        scenario=SimpleNamespace(scenario_key="s1"),
+        status="passed",
+        body={"call": {"id": "c1", "status": "completed"}},
+    )
+    attempt = SimpleNamespace(
+        id=uuid4(),
+        job=job,
+        created_at=now - timedelta(minutes=1),
+        cleanup_verified_at=None,
+        expires_at=now + timedelta(minutes=1),
+        result_receipts=SimpleNamespace(
+            select_related=lambda *_a: SimpleNamespace(all=lambda: [receipt])
+        ),
+        receipt_history={},
+    )
+    records = [
+        {
+            "id": f"call-{n}",
+            "action": "text_call",
+            "scenario_key": "s1",
+            "amount": 1000,
+            "occurred_at": now.isoformat(),
+            "funding": "platform",
+            "outcome": "completed",
+            "provider_cost_usd": 0.50,
+        }
+        for n in range(2)
+    ]
+    with (
+        patch("simulate.services.harness_usage.is_oss", return_value=False),
+        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+        patch(
+            "simulate.services.harness_usage._org_uses_v2_pricing", return_value=False
+        ) as uses_v2,
+        patch(
+            "simulate.services.harness_usage._expected_harness_call_action",
+            return_value="text_call",
+        ),
+    ):
+        harness_usage.emit_harness_usage(attempt, {"records": records})
+
+    assert [(e.event_type, e.amount) for e in emitted] == [("text_call", 1000)] * 2
+    assert [e.event_id for e in emitted] == [
+        str(harness_usage.usage_event_id(attempt.id, r["id"])) for r in records
+    ]
+    uses_v2.assert_called_once_with(str(job.organization_id))
 
 
 def test_harness_usage_record_serializer_accepts_provider_cost_and_rl_action():
