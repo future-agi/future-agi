@@ -121,9 +121,10 @@ body = '''
 On a fresh install (no volumes of this Compose project yet) `./bin/install`
 fills every key below that is empty or still a `CHANGEME-` placeholder with a
 random value and writes it to `.env`. It keeps configured values. On an
-existing install it fills only `INTEGRATION_ENCRYPTION_KEY`,
-`AGENTCC_WEBHOOK_SECRET`, `CODE_EXECUTOR_API_TOKEN`,
-`FI_COLLECTOR_ADMIN_TOKEN`, `SQL_WORKBENCH_CH_PASSWORD` and, on Standalone, `REDIS_PASSWORD`. It warns
+existing install it fills only `AGENTCC_WEBHOOK_SECRET`,
+`CODE_EXECUTOR_API_TOKEN`, `FI_COLLECTOR_ADMIN_TOKEN`,
+`SQL_WORKBENCH_CH_PASSWORD`, on Distributed `INTEGRATION_ENCRYPTION_KEY` and,
+on Standalone, `REDIS_PASSWORD`. It warns
 about the rest if they are unset.
 `--wipe-volumes` and `./bin/uninstall --wipe-data` make the next install fresh
 again, and a value already in `.env` is kept even then.
@@ -207,9 +208,9 @@ what breaks.
 
     [[part.section.row]]
     keys = ["INTEGRATION_ENCRYPTION_KEY"]
-    default = "Empty. With `ENV_TYPE=local`, every process start makes a throwaway key, so saved integration credentials do not survive a restart. Other `ENV_TYPE`s: connecting an integration fails."
+    default = { S = "empty, and the app makes one on its first start and keeps it in `/data/.integration-encryption-key`", "D H" = "empty. With `ENV_TYPE=local`, every process start makes a throwaway key, so saved integration credentials do not survive a restart. Other `ENV_TYPE`s: connecting an integration fails" }
     setups = ["S", "D", "H"]
-    text = "Fernet key (32 random bytes, URL-safe base64) that encrypts stored integration credentials. Changing it strands what was saved with the old key; those integrations must be connected again."
+    text = "Fernet key (32 random bytes, URL-safe base64) that encrypts stored integration credentials. Changing it strands what was saved with the old key; those integrations must be connected again. To set it on a Standalone install that ran without one, copy the content of `/data/.integration-encryption-key`."
 
     [[part.section.row]]
     keys = ["REDIS_PASSWORD"]
@@ -3033,6 +3034,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`http://code-executor:8060` (dedicated nsjail container)"
     setups = ["S"]
     text = "Where code evals run. Defaults to the dedicated non-privileged `code-executor` container (which runs Python and JavaScript). Point it at your own executor only if you run one."
+
+    [[part.section.row]]
+    keys = ["CODE_EXECUTOR_ALLOW_NETWORK"]
+    default = "empty (code evals have no network)"
+    setups = ["S", "D"]
+    text = "`true` lets code evals in `code-executor` reach public addresses on `CODE_EXECUTOR_EGRESS_PORTS`; private, loopback and metadata addresses stay blocked. Set it in `.env` and run `docker compose up -d`. Helm: `codeExecutor.allowInternetEgress`. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-and-the-sandbox)."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_EGRESS_PORTS"]

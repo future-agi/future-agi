@@ -1386,6 +1386,16 @@ if (( DISTRIBUTED == 1 )); then
   if ! gw_order_err=$(check_gateway_version_order "$effective_backend_ver" "$effective_gateway_ver" 2>&1); then
     die "$gw_order_err"
   fi
+  # A collector built from this checkout matches it; a pinned one can be older.
+  # Both tags are those of the images Compose resolved above: with
+  # FUTURE_AGI_VERSION empty, the backend is the release the compose file pins.
+  if (( collector_pinned == 1 )); then
+    backend_tag="${app_image%%@*}"
+    collector_tag="${collector_image%%@*}"
+    if ! collector_order_err=$(check_collector_version_order "${backend_tag##*:}" "${collector_tag##*:}" 2>&1); then
+      preflight_fail "$collector_order_err"
+    fi
+  fi
 fi
 
 if [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]] && (( FROM_SOURCE == 0 )); then

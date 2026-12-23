@@ -540,6 +540,7 @@ services:
       - /tmp:rw,nosuid,nodev,mode=1777
       - /sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700
     environment:
+      CODE_EXECUTOR_ALLOW_NETWORK: ${CODE_EXECUTOR_ALLOW_NETWORK:-}
       CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
       CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
       CODE_EVAL_EXTRA_MODULES: ${CODE_EVAL_EXTRA_MODULES:-}

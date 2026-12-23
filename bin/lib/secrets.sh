@@ -306,13 +306,17 @@ clickhouse_running_password() { # project
 # SECRET_KEY would sign everyone out. Only empty or CHANGEME-* keys are
 # filled, and only on a fresh install. The exceptions are the two gateway
 # credentials the gateway refuses (replace_published_gateway_tokens), which
-# nothing but .env keeps, and the API secret pepper. Four keys hold no state and
-# are filled on any install: without INTEGRATION_ENCRYPTION_KEY every process
-# starts with a random key of its own, so nothing encrypted before survives a
-# restart anyway, the standalone install's Redis keeps nothing across
+# nothing but .env keeps, and the API secret pepper. Three keys hold no state and
+# are filled on any install: the standalone install's Redis keeps nothing across
 # restarts (the distributed stack's Redis takes no password), and the gateway
 # and the app read AGENTCC_WEBHOOK_SECRET, and code-executor and the app
-# CODE_EXECUTOR_API_TOKEN, afresh on every start.
+# CODE_EXECUTOR_API_TOKEN, afresh on every start. INTEGRATION_ENCRYPTION_KEY is
+# filled on an existing Distributed install too: without one every process there
+# starts with a random key of its own, so nothing encrypted before survives a
+# restart anyway. An existing Standalone install without one in .env encrypts
+# with the key deploy/standalone/bin/start keeps on its data volume, and a key
+# in .env wins over that one: a new key would leave every saved credential
+# unreadable, so none is written there.
 write_secrets() { # fresh (0|1), distributed (0|1), project
   local fresh="$1" distributed="$2" project="$3" var minio_pwd mcp_state_key
   local _CLICKHOUSE_RUNNING_PASSWORD _ENV_RESOLVED
@@ -369,7 +373,11 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
   else
     rotate_published_api_secret_pepper
   fi
-  fill_secret INTEGRATION_ENCRYPTION_KEY gen_fernet_key
+  if (( fresh == 1 || distributed == 1 )) || [[ -n "$(env_value INTEGRATION_ENCRYPTION_KEY "")" ]]; then
+    fill_secret INTEGRATION_ENCRYPTION_KEY gen_fernet_key
+  elif [[ -z "$(compose_env_value INTEGRATION_ENCRYPTION_KEY "")" ]]; then
+    warn "INTEGRATION_ENCRYPTION_KEY is not set in .env, so this install keeps encrypting saved credentials with the key on its data volume (/data/.integration-encryption-key in the app container). Do not generate a new one: credentials saved so far could no longer be read. Back that file up with the database."
+  fi
   fill_secret AGENTCC_WEBHOOK_SECRET gen_secret
   fill_secret CODE_EXECUTOR_API_TOKEN gen_secret
   fill_secret FI_COLLECTOR_ADMIN_TOKEN gen_secret

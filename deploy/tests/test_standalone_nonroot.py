@@ -137,11 +137,15 @@ class RootSupervisorConfig(unittest.TestCase):
 class StartAsRoot(unittest.TestCase):
     """bin/start started as root drops to 10001 before anything else runs."""
 
-    def run_start(self, uid: str, *args: str, env: dict[str, str] | None = None, stderr=subprocess.PIPE):
+    def run_start(
+        self, uid: str, *args: str, env: dict[str, str] | None = None, stderr=subprocess.PIPE, setpcap: bool = True
+    ):
+        # Without CAP_SETPCAP setpriv cannot change the bounding set and exits.
+        refuse = "" if setpcap else 'case "$*" in *--bounding-set*) exit 127 ;; esac\n'
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp)
             stub(bin_dir, "id", f'if [ "${{1:-}}" = "-u" ]; then echo {uid}; else exec /usr/bin/id "$@"; fi\n')
-            stub(bin_dir, "setpriv", 'printf "setpriv %s\\n" "$*"; printf "HOME=%s\\n" "$HOME"\n')
+            stub(bin_dir, "setpriv", refuse + 'printf "setpriv %s\\n" "$*"; printf "HOME=%s\\n" "$HOME"\n')
             stub(bin_dir, "chown", 'printf "chown %s\\n" "$*"\n')
             path = f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"
             return subprocess.run(
@@ -172,6 +176,26 @@ class StartAsRoot(unittest.TestCase):
         )
         self.assertIn("HOME=/home/futureagi", lines)
         self.assertNotIn("one-off", lines)
+        self.assertNotIn("SETPCAP", result.stderr)
+
+    @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "the image is Linux: bin/start reads /proc")
+    def test_a_compose_file_without_setpcap_still_starts_the_app_without_root(self):
+        # The capabilities docker-compose.yml granted before SETPCAP was added.
+        result = self.run_start("0", "echo", "one-off", setpcap=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"setpriv --reuid=10001 --regid=10001 --init-groups --inh-caps=-all -- {START} echo one-off",
+            result.stdout.splitlines(),
+        )
+        self.assertIn("docker-compose.yml is older than this image", result.stderr)
+
+    def test_every_drop_from_root_uses_the_resolved_flags(self):
+        start = START.read_text(encoding="utf-8")
+        self.assertEqual(start.count('"${DROP_CAPS[@]}" -- '), 2)
+        main = start.split('if [ "${BASH_SOURCE[0]}" != "$0" ]; then', 1)[1]
+        self.assertLess(
+            main.index("\n    resolve_drop_caps\n"), main.index("\n        start_isolated_objects\n")
+        )
 
     @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "the image is Linux: bin/start reads /proc")
     def test_only_pipes_and_ttys_change_owner(self):

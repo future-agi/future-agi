@@ -482,7 +482,11 @@ namespaces, plus an empty network namespace (`network: "none"`) by default unles
 `CODE_EXECUTOR_ALLOW_NETWORK=true`, in which case container init installs an
 nftables egress policy allowing only `CODE_EXECUTOR_EGRESS_PORTS` (default
 `80,443`) and blocking loopback, RFC1918, link-local, cloud metadata and any
-`CODE_EXECUTOR_INTERNAL_CIDRS`.
+`CODE_EXECUTOR_INTERNAL_CIDRS`. To turn it on, set
+`CODE_EXECUTOR_ALLOW_NETWORK=true` in `.env` and run `docker compose up -d`.
+The model server (`serving`) is on a private address, so no code eval reaches
+it either way: the built-in Embedding Similarity and Semantic List Contains
+evals, which run as code evals, end with an error that says so.
 
 Distributed (`docker-compose.distributed.yml`) places `code-executor` on the
 dedicated `executor` network alongside only the backend and worker services
@@ -1113,7 +1117,10 @@ things:
    `127.0.0.1:9005`, for example a `files.example.com` virtual host with TLS
    that passes the path through unchanged (file URLs are
    `<MINIO_URL>/<bucket>/<key>`). For a single user, an SSH tunnel works too:
-   `ssh -L 9005:127.0.0.1:9005 your-host`.
+   `ssh -L 9005:127.0.0.1:9005 your-host`. Standalone refuses other containers
+   on its networks with 403, so a proxy that runs in a container must not
+   forward files to `app:9005`: give it `network_mode: host` and point it at
+   `127.0.0.1:9005`.
 4. **`MINIO_URL` set to the URL the browser uses**, such as
    `https://files.example.com` (or `http://localhost:9005` with the tunnel), in
    `.env`, followed by `docker compose up -d`.
@@ -1680,6 +1687,23 @@ When you upgrade from an earlier release, note these changes:
   [`Code executor refused the request`](#code-evals-fail-with-code-executor-refused-the-request).
   Helm generates one in `<release>-secrets`; with
   `secrets.existingSecret`, add the key to that Secret.
+- Standalone code evals no longer have internet access by default. If yours
+  call an API or a webhook, set `CODE_EXECUTOR_ALLOW_NETWORK=true` in `.env`:
+  they then reach public addresses on ports 80 and 443; private addresses stay
+  blocked. See [Code evals and the sandbox](#code-evals-and-the-sandbox).
+- Distributed: upgrade fi-collector together with the backend. Use
+  `./bin/install`, or `docker compose up -d --build`: a plain
+  `docker compose up -d` keeps a fi-collector built from an earlier checkout.
+  If `.env` sets `FI_COLLECTOR_VERSION`, set it to this release first. An older
+  fi-collector refuses every trace with 401 once this release has encrypted the
+  API keys; ingestion works again as soon as this release's fi-collector runs.
+- Standalone installs that never set `INTEGRATION_ENCRYPTION_KEY` keep the key
+  the app stored on its data volume, `/data/.integration-encryption-key`.
+  `./bin/install` leaves `.env` without one and says so. Do not generate a new
+  key: to have it in `.env`, copy that file's content.
+- Standalone file storage (port 9005) refuses other containers. If your
+  reverse proxy runs in a container, see
+  [Opening the UI from another machine](#opening-the-ui-from-another-machine).
 - On Linux hosts with AppArmor, `code-executor` runs unprivileged under the
   `fa-code-executor` AppArmor profile. `./bin/install` loads it automatically,
   but existing Standalone installs that update via `./bin/update` do not run
@@ -1948,14 +1972,18 @@ for the two flags that follow it.
 **Agent provider keys.** Simulation agents now store their Vapi, Retell or
 Bland API key encrypted with `INTEGRATION_ENCRYPTION_KEY`. Keys saved before
 this release stay readable as they are. Once every service runs the new
-release, encrypt them (in Standalone, use `app` in place of `backend`):
+release, encrypt them:
 
 ```bash
+# Distributed
 docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py encrypt_agent_api_keys
+# Standalone: with the key the app keeps on its data volume when .env sets none
+docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false app bash -c 'export INTEGRATION_ENCRYPTION_KEY="${INTEGRATION_ENCRYPTION_KEY:-$(cat /data/.integration-encryption-key)}"; exec python manage.py encrypt_agent_api_keys'
 ```
 
 Add `--dry-run` to only count the plaintext keys. The command is safe to run
-again and does nothing when every key is already encrypted. On Helm:
+again and does nothing when every key is already encrypted; it stops without
+changing anything when it finds no lasting encryption key. On Helm:
 `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py encrypt_agent_api_keys`.
 Keep `INTEGRATION_ENCRYPTION_KEY` unchanged: a key encrypted with a lost
 value cannot be read back.
@@ -2239,7 +2267,9 @@ copies. See ClickHouse's
 
 Distributed's MinIO can be mirrored to any S3 endpoint with `mc mirror`. In
 Standalone the stored files live in the `app-data` volume; back that volume up
-alongside Postgres.
+alongside Postgres. It also holds the key saved credentials are encrypted with
+(`/data/.integration-encryption-key`) when `.env` sets no
+`INTEGRATION_ENCRYPTION_KEY`: without it those credentials cannot be read.
 
 ### Trajectory item store: backup, restore and retention
 

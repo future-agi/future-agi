@@ -457,7 +457,8 @@ project() {
 
 # "service image" for each service of the stack COMPOSE_FILE selects, as the
 # YAML `config` below lists them. Unset tags take the compose files' pinned
-# release default.
+# release default; the backend's is the oldest collector tag the tests pin, as
+# bin/install refuses a collector older than the backend.
 stack_services() {
   local version collector frontend gateway
   # As in Compose: an image tag from the environment, even empty, wins over .env.
@@ -467,7 +468,7 @@ stack_services() {
     frontend=${FRONTEND_VERSION-$(env_value FRONTEND_VERSION)}
     gateway=${AGENTCC_GATEWAY_VERSION-$(env_value AGENTCC_GATEWAY_VERSION)}
     printf '%s\n' "agentcc-gateway futureagi/agentcc-gateway:${gateway:-v1.66.0}" \
-      "backend futureagi/future-agi:${version:-v1.66.0}" \
+      "backend futureagi/future-agi:${version:-v1.52.0}" \
       "fi-collector futureagi/fi-collector:${collector:-local}" \
       "frontend futureagi/frontend:${frontend:-v1.66.0}" \
       "postgres postgres:16"
@@ -628,7 +629,7 @@ if [ "$1" = "compose" ]; then
         frontend=${FRONTEND_VERSION-$(env_value FRONTEND_VERSION)}
         gateway=${AGENTCC_GATEWAY_VERSION-$(env_value AGENTCC_GATEWAY_VERSION)}
         set -- "agentcc-gateway futureagi/agentcc-gateway:${gateway:-v1.66.0}" \
-          "backend futureagi/future-agi:${version:-v1.66.0}" \
+          "backend futureagi/future-agi:${version:-v1.52.0}" \
           "fi-collector futureagi/fi-collector:${collector:-local}" \
           "frontend futureagi/frontend:${frontend:-v1.66.0}" \
           "postgres postgres:16"
@@ -2337,9 +2338,12 @@ def test_an_existing_install_keeps_its_secrets_and_fills_only_stateless_keys(
         "PG_PASSWORD MINIO_ROOT_PASSWORD AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN "
         "CH_PASSWORD still use the defaults published in this repository"
     ) in stderr
-    # No state depends on these three, so an existing install gets them too.
+    # The app keeps its encryption key on the data volume: one written here
+    # would win over it and leave every saved credential unreadable.
+    assert not values.get("INTEGRATION_ENCRYPTION_KEY")
+    assert "/data/.integration-encryption-key" in stderr
+    # No state depends on these, so an existing install gets them too.
     assert re.fullmatch(r"[0-9a-f]{64}", values["REDIS_PASSWORD"])
-    assert len(base64.urlsafe_b64decode(values["INTEGRATION_ENCRYPTION_KEY"])) == 32
     # Without it the app refuses the gateway's request logs.
     assert re.fullmatch(r"[0-9a-f]{64}", values["AGENTCC_WEBHOOK_SECRET"])
     assert re.fullmatch(r"[0-9a-f]{64}", values["FI_COLLECTOR_ADMIN_TOKEN"])
@@ -5510,6 +5514,27 @@ class TestInstallersReadThePinFromTheResolvedCollectorImage:
             "docker compose build worker-extra sidecar failed; the output above"
             " names the error. Fix it, then re-run ./bin/install." in stderr
         )
+        assert not (state / "up.argv").exists()
+
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            # FUTURE_AGI_VERSION empty: the compose file's release, v1.52.0 here.
+            pytest.param("FI_COLLECTOR_VERSION=v1.51.0\n", id="default-backend"),
+            pytest.param(
+                "FUTURE_AGI_VERSION=v1.53.0\nexport FI_COLLECTOR_VERSION='v1.52.0'\n",
+                id="raised-backend",
+            ),
+        ],
+    )
+    def test_a_pin_older_than_the_backend_stops_before_the_pull(
+        self, tmp_path: Path, setting: str
+    ) -> None:
+        code, _, stderr, _, state = self._install(tmp_path, setting)
+
+        assert code == 1
+        assert "is older than the backend" in stderr
+        assert not (state / "pull.argv").exists()
         assert not (state / "up.argv").exists()
 
     def test_both_installers_read_the_resolved_image_not_the_env_file(self) -> None:

@@ -24,7 +24,7 @@
       "symbol": "gen_fernet_key",
       "entrypoint": "write_secrets",
       "availability": "every_install",
-      "reason": "The installer fills an absent Fernet key without replacing an existing key."
+      "reason": "The installer fills an absent Fernet key on fresh installs and on Distributed without replacing an existing key; an existing Standalone install without one in .env keeps the key deploy/standalone/bin/start stores on its data volume."
     },
     {
       "variables": [

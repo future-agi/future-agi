@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "futureagi" / "code-executor" / "server.py"
@@ -308,6 +309,19 @@ def test_nsjail_allows_network_only_when_explicitly_enabled(
         executor._execute_python_nsjail("def evaluate(**kw): return 1", {}, 10)
     jail_args = jail.calls[0]["argv"][: jail.calls[0]["argv"].index("--")]
     assert "-N" in jail_args
+
+
+@pytest.mark.parametrize(
+    "compose_name", ["docker-compose.yml", "docker-compose.distributed.yml"]
+)
+def test_compose_passes_the_network_switch_to_the_executor(compose_name):
+    """The service has no env_file, so only its environment block hands it the
+    documented setting; empty keeps every run off the network."""
+    compose = yaml.safe_load((ROOT / compose_name).read_text(encoding="utf-8"))
+    environment = compose["services"]["code-executor"]["environment"]
+    assert (
+        environment["CODE_EXECUTOR_ALLOW_NETWORK"] == "${CODE_EXECUTOR_ALLOW_NETWORK:-}"
+    )
 
 
 @pytest.mark.parametrize("allow_network", [None, "true"])

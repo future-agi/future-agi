@@ -23,6 +23,7 @@ from simulate.models.fields import (
     decrypt_stored_token,
     encrypt_stored_token,
 )
+from simulate.services.agent_api_key_storage import require_persistent_key
 
 
 def _plaintext_rows():
@@ -90,11 +91,15 @@ class Command(BaseCommand):
         if options["batch_size"] < 1:
             raise CommandError("--batch-size must be at least 1")
         try:
+            if not options["dry_run"]:
+                # A key made up for this process decrypts back here and in no
+                # other process: every agent key would be lost when it exits.
+                require_persistent_key()
             counts = encrypt_agent_api_keys(
                 batch_size=options["batch_size"], dry_run=options["dry_run"]
             )
         except ValueError as exc:
-            # CredentialManager raises ValueError when the key is missing or
-            # unusable; never print the value being encrypted.
+            # Raised when the key is missing, unusable or made up for this
+            # process; never print the value being encrypted.
             raise CommandError(f"Cannot encrypt agent API keys: {exc}") from exc
         self.stdout.write(json.dumps({"dry_run": options["dry_run"], **counts}))

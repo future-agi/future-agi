@@ -217,6 +217,49 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
             self.assertEqual(explicit, "explicit-operator-key")
             self.assertEqual(key_file.read_text().strip(), first)
 
+    def test_standalone_start_keeps_the_volume_key_to_decrypt_with(self):
+        import tempfile
+
+        start_script = ROOT / "deploy/standalone/bin/start"
+        volume_key = "v" * 43 + "="
+        env_key = "e" * 43 + "="
+        with tempfile.TemporaryDirectory() as tmp:
+            key_file = Path(tmp) / ".integration-encryption-key"
+            cmd = (
+                f'source "{start_script}" && '
+                f'resolve_standalone_integration_encryption_key "{key_file}" && '
+                "sh -c 'printf \"%s|%s\" \"$INTEGRATION_ENCRYPTION_KEY\" "
+                "\"${INTEGRATION_ENCRYPTION_PREVIOUS_KEYS-unset}\"'"
+            )
+            for stored, previous, expected in (
+                (None, None, "unset"),
+                (volume_key, None, volume_key),
+                (volume_key, "older", f"older,{volume_key}"),
+                (volume_key, volume_key, volume_key),
+                (env_key, None, "unset"),
+                ("not a key", None, "unset"),
+                ("", None, "unset"),
+            ):
+                with self.subTest(stored=stored, previous=previous):
+                    if stored is not None:
+                        key_file.write_text(f"{stored}\n")
+                    env = {
+                        "PATH": "/usr/local/bin:/usr/bin:/bin",
+                        "INTEGRATION_ENCRYPTION_KEY": env_key,
+                    }
+                    if previous is not None:
+                        env["INTEGRATION_ENCRYPTION_PREVIOUS_KEYS"] = previous
+                    result = subprocess.run(
+                        ["bash", "-c", cmd],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                        env=env,
+                    )
+                    # .env's key always encrypts; no key is ever logged.
+                    self.assertEqual(result.stdout, f"{env_key}|{expected}")
+                    self.assertNotIn(volume_key, result.stderr)
+                    self.assertNotIn(env_key, result.stderr)
 
     def test_distributed_peerdb_minio_uses_env_credentials_not_hardcoded_defaults(self):
         distributed = (ROOT / "docker-compose.distributed.yml").read_text()

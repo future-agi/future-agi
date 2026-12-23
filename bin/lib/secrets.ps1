@@ -226,12 +226,14 @@ function Get-ClickHouseRunningPassword {
 # SECRET_KEY would sign everyone out. The exceptions are the two gateway
 # credentials the gateway refuses (Set-PublishedGatewayTokens), which nothing
 # but .env keeps, and the API secret pepper. Four keys hold no state
-# and are filled on any install: without INTEGRATION_ENCRYPTION_KEY every
-# process starts with a random key of its own, the standalone install's Redis
+# and are filled on any install: the standalone install's Redis
 # keeps nothing across restarts (the distributed stack's Redis takes none),
 # and the gateway and the app read AGENTCC_WEBHOOK_SECRET, code-executor
 # and the app read CODE_EXECUTOR_API_TOKEN, and the collector reads
-# FI_COLLECTOR_ADMIN_TOKEN, afresh on every start.
+# FI_COLLECTOR_ADMIN_TOKEN, afresh on every start. INTEGRATION_ENCRYPTION_KEY
+# is filled on an existing Distributed install too, but never on an existing
+# Standalone one: it encrypts with the key on its data volume, which a key in
+# .env would replace (write_secrets in bin/lib/secrets.sh).
 function Write-Secrets {
   param([bool]$Fresh, [bool]$Distributed, [string]$ProjectName)
   if ($Fresh) {
@@ -289,8 +291,12 @@ function Write-Secrets {
     Rotate-PublishedApiSecretPepper
   }
   if (Test-SecretUnset 'INTEGRATION_ENCRYPTION_KEY') {
-    Set-EnvValue 'INTEGRATION_ENCRYPTION_KEY' (New-FernetKey)
-    Ok "Generated INTEGRATION_ENCRYPTION_KEY"
+    if ($Fresh -or $Distributed -or (Get-EnvValue 'INTEGRATION_ENCRYPTION_KEY')) {
+      Set-EnvValue 'INTEGRATION_ENCRYPTION_KEY' (New-FernetKey)
+      Ok "Generated INTEGRATION_ENCRYPTION_KEY"
+    } elseif (-not (Get-ComposeEnvValue 'INTEGRATION_ENCRYPTION_KEY')) {
+      Warn "INTEGRATION_ENCRYPTION_KEY is not set in .env, so this install keeps encrypting saved credentials with the key on its data volume (/data/.integration-encryption-key in the app container). Do not generate a new one: credentials saved so far could no longer be read. Back that file up with the database."
+    }
   }
   if (Test-SecretUnset 'AGENTCC_WEBHOOK_SECRET') {
     Set-EnvValue 'AGENTCC_WEBHOOK_SECRET' (New-HexSecret 32)

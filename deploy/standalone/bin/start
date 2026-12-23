@@ -142,6 +142,20 @@ hand_over_data() {
   fi
 }
 
+# The setpriv flags that leave a program without capabilities. Emptying the
+# bounding set needs CAP_SETPCAP, which a docker-compose.yml older than this
+# image does not grant (an automatic update runs the image with such a file);
+# setpriv then exits instead of starting anything. Without that flag a program
+# that left root still holds no capability, and no-new-privileges, which that
+# file sets too, keeps it from gaining one.
+DROP_CAPS=(--inh-caps=-all --bounding-set=-all)
+resolve_drop_caps() {
+  if ! setpriv --bounding-set=-all -- true >/dev/null 2>&1; then
+    DROP_CAPS=(--inh-caps=-all)
+    echo "[start] WARNING: this container cannot empty its capability bounding set (no SETPCAP): docker-compose.yml is older than this image. Check out this release's compose files and run ./bin/install; until then code evaluations do not run" >&2
+  fi
+}
+
 # Root step: launch bundled object storage under its own unprivileged uid
 # (18061) with a minimal environment (its own keys, no other secret) and no
 # capabilities before dropping to uid 10001. Because uid 10001 has no
@@ -161,7 +175,7 @@ start_isolated_objects() {
     "VGW_CORS_ALLOW_ORIGIN=${VGW_CORS_ALLOW_ORIGIN:-}"
   )
   setpriv --reuid="$OBJECTS_UID" --regid="$OBJECTS_GID" --clear-groups \
-    --inh-caps=-all --bounding-set=-all -- \
+    "${DROP_CAPS[@]}" -- \
     env -i "${env_args[@]}" \
     sh -c "while true; do $OBJECTS_COMMAND; sleep 1; done" &
   export FI_OBJECTS_ISOLATED="true"
@@ -468,6 +482,22 @@ EOF
   chmod 0644 "$dst"
 }
 
+# .env names another key than the one an earlier start kept on /data: that one
+# stays as a key to decrypt with, so credentials saved under it can still be
+# read. New ones are encrypted with .env's.
+keep_volume_encryption_key() {
+  local key_file="$1" volume_key
+  [ -r "$key_file" ] || return 0
+  volume_key=$(tr -d '[:space:]' < "$key_file")
+  # One malformed entry would make the app refuse every configured key.
+  [[ "$volume_key" =~ ^[A-Za-z0-9_-]{43}=$ ]] || return 0
+  case ",${INTEGRATION_ENCRYPTION_KEY:-},${INTEGRATION_ENCRYPTION_KEYS:-},${INTEGRATION_ENCRYPTION_PREVIOUS_KEYS:-}," in
+    *",$volume_key,"*) return 0 ;;
+  esac
+  export INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="${INTEGRATION_ENCRYPTION_PREVIOUS_KEYS:+$INTEGRATION_ENCRYPTION_PREVIOUS_KEYS,}$volume_key"
+  echo "[start] INTEGRATION_ENCRYPTION_KEY in .env is not the key in $key_file: credentials saved under that one stay readable while the file exists" >&2
+}
+
 # Persist a generated Fernet key on /data when INTEGRATION_ENCRYPTION_KEY is
 # unset, so saved provider credentials stay decryptable across container
 # restarts. Explicit INTEGRATION_ENCRYPTION_KEY in .env always wins.
@@ -475,6 +505,7 @@ resolve_standalone_integration_encryption_key() {
   local key_file="${1:-/data/.integration-encryption-key}"
   if [ -n "${INTEGRATION_ENCRYPTION_KEY:-}" ]; then
     export INTEGRATION_ENCRYPTION_KEY
+    keep_volume_encryption_key "$key_file"
     return 0
   fi
   INTEGRATION_ENCRYPTION_KEY=$(python3 - "$key_file" <<'EOF'
@@ -520,6 +551,7 @@ if [ "$(id -u)" = 0 ]; then
   if is_true "${FI_STANDALONE_RUN_AS_ROOT:-false}"; then
     RUN_AS_ROOT="true"
   else
+    resolve_drop_caps
     if [ "$#" -eq 0 ]; then
       hand_over_data /data "$STANDALONE_UID" "$STANDALONE_GID"
       stage_secret agentcc.yaml "$STANDALONE_UID" "$STANDALONE_GID"
@@ -540,7 +572,7 @@ if [ "$(id -u)" = 0 ]; then
     done
     export HOME=/home/futureagi USER=futureagi LOGNAME=futureagi
     exec setpriv --reuid="$STANDALONE_UID" --regid="$STANDALONE_GID" --init-groups \
-      --inh-caps=-all --bounding-set=-all -- "$0" "$@"
+      "${DROP_CAPS[@]}" -- "$0" "$@"
   fi
 fi
 
