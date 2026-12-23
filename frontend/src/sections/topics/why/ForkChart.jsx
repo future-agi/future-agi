@@ -213,6 +213,11 @@ const WINDOW_AVERAGE = "Compared days' average";
 // two-word name and its value ("Same requests 73.2%") without cutting it.
 // eslint-disable-next-line react-refresh/only-export-components
 export const END_LABEL_ROOM = 160;
+// The room without them, as the chart library leaves it. It is always set:
+// an update that leaves it out keeps the room of the draw before, and a
+// narrow page's chart, whose levels go to the legend, stays at half its width.
+// eslint-disable-next-line react-refresh/only-export-components
+export const PLOT_END_ROOM = 10;
 const END_LABEL_GUTTER = 12;
 const LABEL_GAP = 18;
 // A release line this close to the onset (px) puts its label right of the
@@ -2062,7 +2067,7 @@ export default function ForkChart({
       borderColor: axis.gridColor,
       strokeDashArray: 3,
       // Room right of the plot for the levels' end labels.
-      ...(reaching.length ? { padding: { right: END_LABEL_ROOM } } : {}),
+      padding: { right: reaching.length ? END_LABEL_ROOM : PLOT_END_ROOM },
     },
     xaxis: {
       type: "datetime",

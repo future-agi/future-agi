@@ -670,6 +670,49 @@ describe("ChangeMarkers", () => {
     expect(getComputedStyle(button).right).toBe("32px");
   });
 
+  it("gives 'All changes' a line of its own where it would cover the main dot", () => {
+    // The row and the button as wide as a browser lays them out.
+    const width = vi
+      .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockImplementation(function wide() {
+        const id = this.dataset.testid;
+        if (id === "why-change-markers") return 390;
+        return id === "why-all-changes" ? 100 : 0;
+      });
+    try {
+      // A phone's chart: the cause's dot, 288px in, is where the button is.
+      const range = { from: FROM, to: ONSET + (ONSET - FROM) / 3 };
+      const phone = { left: 60, width: 304, bottom: 190, outer: 390 };
+      const { unmount } = renderMarkers(explanation().result, range, phone);
+      const button = screen.getByTestId("why-all-changes");
+      expect(getComputedStyle(button).top).toBe("38px");
+      expect(
+        getComputedStyle(screen.getByTestId("why-change-markers")).height,
+      ).toBe("48px");
+      // Its label is whole, and the dashed line still ends at the dot.
+      const label = screen.getByTestId("why-change-label");
+      expect(label).toHaveTextContent("Prompt v2.4");
+      expect(parseFloat(getComputedStyle(label).maxWidth)).toBeGreaterThan(76);
+      expect(
+        getComputedStyle(screen.getByTestId("why-change-connector")).bottom,
+      ).toBe("39px");
+      unmount();
+      // On a wide chart it stays on the dots' line.
+      width.mockImplementation(function wide() {
+        const id = this.dataset.testid;
+        if (id === "why-change-markers") return 1200;
+        return id === "why-all-changes" ? 100 : 0;
+      });
+      const desk = { left: 60, width: 1100, bottom: 190, outer: 1200 };
+      renderMarkers(explanation().result, range, desk);
+      expect(getComputedStyle(screen.getByTestId("why-all-changes")).top).toBe(
+        "14px",
+      );
+    } finally {
+      width.mockRestore();
+    }
+  });
+
   it("renders nothing with no changes to mark", () => {
     const noOnset = explanation({
       result: { change: { onset: null, segments: [], is_noise: true } },

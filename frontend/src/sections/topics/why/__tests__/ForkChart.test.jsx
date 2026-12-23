@@ -17,6 +17,7 @@ import ForkChart, {
   END_LABEL_ROOM,
   MARKED_NOTE,
   MARKED_NOTE_DROP,
+  PLOT_END_ROOM,
   chartLabel,
   cohortDays,
   counterfactualLevel,
@@ -654,7 +655,9 @@ describe("ForkChart", () => {
     }
     renderChart(long);
     // No room is kept for labels that would sit past where the levels end.
-    expect(state.apex.at(-1).options.grid.padding).toBeUndefined();
+    expect(state.apex.at(-1).options.grid.padding).toEqual({
+      right: PLOT_END_ROOM,
+    });
     measure();
     expect(screen.queryByTestId("why-fork-end-label")).toBeNull();
     const legend = screen.getByTestId("why-fork-legend");
@@ -669,7 +672,23 @@ describe("ForkChart", () => {
     });
     state.apex = [];
     renderChart(noise());
-    expect(state.apex.at(-1).options.grid.padding).toBeUndefined();
+    expect(state.apex.at(-1).options.grid.padding).toEqual({
+      right: PLOT_END_ROOM,
+    });
+  });
+
+  it("gives that room back on a narrow page, where the legend names the levels", () => {
+    renderChart(explanation().result);
+    // The first draw keeps the room, before the chart says how wide it is.
+    expect(state.apex.at(-1).options.grid.padding).toEqual({
+      right: END_LABEL_ROOM,
+    });
+    measure({ ...GLOBALS, gridWidth: 160, svgWidth: 390 });
+    expect(screen.queryByTestId("why-fork-end-label")).toBeNull();
+    // An update merges into the options drawn, so the room is set, not left out.
+    expect(state.apex.at(-1).options.grid.padding).toEqual({
+      right: PLOT_END_ROOM,
+    });
   });
 
   it("gives the likely range in the end label's tooltip", async () => {
