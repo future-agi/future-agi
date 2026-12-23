@@ -1838,16 +1838,14 @@ def _soft_delete_trace_tree(traces):
                 # Annotation cleanup is best effort, but a DB error must not poison
                 # the enclosing source-retirement transaction.
                 with transaction.atomic(using="default"):
-                    annotation_filter = (
-                        Q(annotation_label__project_id=project_id)
-                        | Q(annotation_label__project__isnull=True)
-                    ) & Q(trace_id__in=project_trace_ids)
+                    label_scope = Q(annotation_label__project_id=project_id)
                     if project_org_id is not None:
-                        annotation_filter &= Q(
-                            annotation_label__organization_id=project_org_id
+                        label_scope |= Q(
+                            annotation_label__project__isnull=True,
+                            annotation_label__organization_id=project_org_id,
                         )
                     TraceAnnotation.no_workspace_objects.filter(
-                        annotation_filter
+                        label_scope & Q(trace_id__in=project_trace_ids)
                     ).update(deleted=True, deleted_at=now)
             except Exception:
                 logger.warning(
