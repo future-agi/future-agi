@@ -21,7 +21,7 @@ const (
 // takes its place tries this often, for this long.
 const (
 	stateDirRetryEvery = 250 * time.Millisecond
-	stateDirRetryFor   = 10 * time.Second
+	stateDirRetryFor   = 60 * time.Second
 )
 
 // openStateDir opens the folder that keeps the gateway's state on an install
