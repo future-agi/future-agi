@@ -28,7 +28,7 @@ import hashlib
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -144,14 +144,16 @@ def _load_units(project_id: str, unit: str, unit_ids: list[str], redact_pii: boo
 
 
 def _parse_time(value) -> datetime | None:
-    if isinstance(value, datetime):
-        return value
+    """The time with its zone; one without a zone is UTC, as ClickHouse
+    gives it."""
     if not value:
         return None
-    try:
-        return datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
+    if not isinstance(value, datetime):
+        try:
+            value = datetime.fromisoformat(str(value))
+        except ValueError:
+            return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def batch_source_id(project_id, reason: str, unit_ids) -> str:

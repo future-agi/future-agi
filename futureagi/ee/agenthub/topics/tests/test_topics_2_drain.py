@@ -440,6 +440,22 @@ def test_live_units_are_read_when_finished_with_new_activity(project, config, wo
 
 
 @pytest.mark.django_db
+def test_a_live_unit_whose_times_name_no_zone_is_read(project, config, world):
+    """The spans' reader gives UTC times without a zone; compared as they
+    are with the clock, every live batch of real spans failed."""
+    ended = world.now - timedelta(hours=1)
+    still_going = world.now - timedelta(minutes=1)
+    for unit_id, last_seen in (("s1", ended), ("s2", still_going)):
+        world.numbers[unit_id] = {
+            "started_at": ended.replace(tzinfo=None).isoformat(),
+            "last_seen_at": last_seen.replace(tzinfo=None).isoformat(),
+        }
+    drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    assert world.read_calls == ["s1"]
+    assert _fact(project, "s1").last_seen_at == ended
+
+
+@pytest.mark.django_db
 def test_a_backfill_reads_without_the_readiness_wait(project, config, world):
     world.numbers["s1"] = {
         "started_at": world.now.isoformat(),
