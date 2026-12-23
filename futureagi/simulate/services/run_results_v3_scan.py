@@ -1487,10 +1487,9 @@ def scan_call_values(
             current_hosted_fp = _hosted_links_fingerprint(
                 cursor, scenario_jobs, live_jobs
             )
+            raw_cached_cells = cached_payload.get("cell_row_ids")
             cached_cells: dict[str, str] = (
-                cached_payload.get("cell_row_ids")
-                if isinstance(cached_payload.get("cell_row_ids"), dict)
-                else {}
+                raw_cached_cells if isinstance(raw_cached_cells, dict) else {}
             )
             cell_ids_to_check = sorted(
                 {row_id for cid, _ in live_entries if (row_id := cached_cells.get(cid))}
