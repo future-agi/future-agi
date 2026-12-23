@@ -120,7 +120,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 import UsersGrid from "../UsersGrid";
-import * as listCursorPagination from "../../LLMTracing/listCursorPagination";
+import * as listCursorPagination from "src/utils/listCursorPagination";
 import {
   OBSERVE_LIST_REFRESH_EVENT,
   OBSERVE_PAGE_CHANGED_EVENT,

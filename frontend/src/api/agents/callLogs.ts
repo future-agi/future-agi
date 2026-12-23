@@ -5,7 +5,7 @@ import {
   listContinuationParams,
   loadExactListPage,
   type createListCursorPagination,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 import axios, { endpoints, readQuery } from "src/utils/axios";
 import { callLogKeys } from "./agentKeys";
 

@@ -7,7 +7,7 @@ import { act, render, screen, waitFor } from "src/utils/test-utils";
 import { QUERY_FAILED_RETRY_MESSAGE } from "src/utils/queryReadState";
 import { ANALYTICS_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { SPAN_REFERENCE_ERROR } from "src/sections/projects/LLMTracing/spanReadReference";
-import * as listReads from "src/sections/projects/LLMTracing/listCursorPagination";
+import * as listReads from "src/utils/listCursorPagination";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 

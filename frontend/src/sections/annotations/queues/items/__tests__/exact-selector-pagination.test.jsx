@@ -5,7 +5,7 @@ import {
   ExactSelectorContinuationNotice,
   createExactSelectorDataSource,
 } from "../exact-selector-pagination";
-import { createListCursorPagination } from "src/sections/projects/LLMTracing/listCursorPagination";
+import { createListCursorPagination } from "src/utils/listCursorPagination";
 
 const response = ({ rows = [], hasMore, cursor, totalRows }) => ({
   data: {

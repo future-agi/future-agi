@@ -88,7 +88,7 @@ import {
   listContinuationParams,
   rememberBoundedListCursorIdentity,
   requestListWithLegacyCursorFallback,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 import {
   serializeTaskFilterRowsForApi,
   taskFilterColumnId,

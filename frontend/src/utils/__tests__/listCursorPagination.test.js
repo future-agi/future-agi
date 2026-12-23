@@ -15,7 +15,7 @@ import {
   requestListWithLegacyCursorFallback,
   resumeEmptyListPage,
   shareInFlightListPage,
-} from "../listCursorPagination";
+} from "src/utils/listCursorPagination";
 
 describe("list cursor pagination", () => {
   const exactResponse = (rows, hasMore, nextCursor, nextCursorFingerprint) => ({

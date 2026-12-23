@@ -122,7 +122,7 @@ vi.mock(
 
 import UsersView, { getDateLabel } from "../UsersView";
 import useUsersStore from "../Store/usersStore";
-import * as listCursorPagination from "../../LLMTracing/listCursorPagination";
+import * as listCursorPagination from "src/utils/listCursorPagination";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
 
 const emptyUsersResponse = () => ({

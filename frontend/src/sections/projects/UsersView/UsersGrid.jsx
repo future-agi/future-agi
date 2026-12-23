@@ -33,7 +33,7 @@ import {
   loadExactListPage,
   retryServerSideCursorLoad,
   resumePendingListPage,
-} from "../LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 import {
   boundObserveListRow,
   compactObserveListResponse,

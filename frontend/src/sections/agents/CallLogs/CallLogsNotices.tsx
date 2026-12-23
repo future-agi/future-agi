@@ -1,5 +1,5 @@
 import { Box, Button, Typography } from "@mui/material";
-import { LIST_CURSOR_CONTINUATION_NOTICE } from "src/sections/projects/LLMTracing/listCursorPagination";
+import { LIST_CURSOR_CONTINUATION_NOTICE } from "src/utils/listCursorPagination";
 
 interface CallLogsNoticesProps {
   paused: boolean;

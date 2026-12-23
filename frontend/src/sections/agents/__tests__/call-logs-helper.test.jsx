@@ -523,7 +523,7 @@ import {
   useVoiceCallDetail,
 } from "src/api/agents/callLogs";
 import { getCallLogsColumnDefs, getAgentLatencyFilterValue } from "../helper";
-import { createListCursorPagination } from "src/sections/projects/LLMTracing/listCursorPagination";
+import { createListCursorPagination } from "src/utils/listCursorPagination";
 import { VOICE_CALL_FILTER_FIELDS } from "src/sections/projects/LLMTracing/voiceCallFilterFields";
 
 // The Avg Latency cell displays `avg_agent_latency_ms || turnLatencyAverage`,

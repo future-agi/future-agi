@@ -7,7 +7,7 @@ import {
   createListCursorPagination,
   isListCursorContinuationLimitError,
   isListCursorProtocolError,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 import {
   getListPagerState,
   hasBufferedOverflowPage,

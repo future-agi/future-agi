@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios, { endpoints, readQuery } from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { getFilterValueReadState } from "src/utils/queryReadState";
-import { accumulateUniqueListContinuations } from "src/sections/projects/LLMTracing/listCursorPagination";
+import { accumulateUniqueListContinuations } from "src/utils/listCursorPagination";
 import { truncateUtf8String } from "src/api/contracts/filter-contract";
 import {
   ANALYTICS_REQUEST_TIMEOUT_MS,
