@@ -44,6 +44,10 @@ const ROLES = { user: "User", agent: "Agent", tool: "Tool" };
 const UNAVAILABLE_TEXT = "This conversation's text can't be shown.";
 const DAYS_SHOWN = 14;
 const WEEK = 7;
+// A message longer than this opens folded, so the next one is in reach.
+const LONG_CHARS = 1200;
+const LONG_LINES = 20;
+const FOLDED_LINES = 14;
 
 const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -89,6 +93,45 @@ function Timeline({ timeline }) {
   );
 }
 Timeline.propTypes = { timeline: PropTypes.array.isRequired };
+
+// A message as it was written, a long one folded with Show more.
+function TurnText({ text }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
+  return (
+    <>
+      <Typography
+        component="div"
+        variant="m3"
+        sx={{
+          whiteSpace: "pre-wrap",
+          overflowWrap: "anywhere",
+          ...(long &&
+            !open && {
+              display: "-webkit-box",
+              WebkitLineClamp: FOLDED_LINES,
+              WebkitBoxOrient: "vertical",
+              overflow: "hidden",
+            }),
+        }}
+      >
+        {text}
+      </Typography>
+      {long && (
+        <Button
+          size="small"
+          color="inherit"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          sx={{ mt: 0.5, ml: -1 }}
+        >
+          {open ? "Show less" : "Show more"}
+        </Button>
+      )}
+    </>
+  );
+}
+TurnText.propTypes = { text: PropTypes.string.isRequired };
 
 /**
  * "Ended badly · N this week": the topic's sessions that ended badly, per
@@ -381,13 +424,7 @@ export default function TopicTranscript({
                       </Tooltip>
                     )}
                   </Stack>
-                  <Typography
-                    component="div"
-                    variant="m3"
-                    sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-                  >
-                    {turn.text}
-                  </Typography>
+                  <TurnText text={turn.text ?? ""} />
                 </Box>
               ))}
             </Stack>

@@ -2700,6 +2700,35 @@ describe("live topic conversations", () => {
     ).toBe("the agent said it was done, but the tool reply says otherwise");
   });
 
+  it("folds a long message with Show more, and keeps its lines", () => {
+    const code = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
+    h.transcript.mockReturnValue({
+      data: {
+        unit_id: "u1",
+        outcome: "resolved",
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        turns: [
+          { index: 0, role: "user", text: "Write the code" },
+          { index: 1, role: "agent", text: code },
+        ],
+        links: { session_url: null, trace_url: null },
+      },
+    });
+    mount({ example: "u1" });
+    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    const reply = within(drawer).getByText(/line 0/);
+    expect(reply.textContent).toBe(code);
+    expect(reply).toHaveStyle({ whiteSpace: "pre-wrap", overflow: "hidden" });
+    // Only the long one can be opened.
+    const more = within(drawer).getByRole("button", { name: "Show more" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(reply).not.toHaveStyle({ overflow: "hidden" });
+    expect(
+      within(drawer).getByRole("button", { name: "Show less" }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("shows how many more ended badly under a transcript that broke", () => {
     h.detail.mockReturnValue({
       data: detail({

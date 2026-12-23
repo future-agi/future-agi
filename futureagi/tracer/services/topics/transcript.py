@@ -49,6 +49,10 @@ BUCKET_OUTCOMES = {
 BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
 
 TEXT_CHARS = 4000
+# How much of one message, and of a conversation's, the drawer is sent as it
+# was written (``whole_messages``).
+WHOLE_CHARS = 20_000
+CONVERSATION_CHARS = 400_000
 CHIP_CHARS = 60
 UNREAD_NOTE = "[tool calls and other steps could not be read for this analysis]"
 
@@ -58,6 +62,10 @@ _TOOL = re.compile(r'^\s*(Tool|Step) ("(?:[^"\\]|\\.)*"|\S+)(.*)$')
 _RETURNED = re.compile(r"^\s*-> ?(.*)$")
 _OMITTED = re.compile(r"^\[… (\d+) (?:turns|steps) omitted …\]$")
 _EARLIER = re.compile(r"^\[(\d+) earlier sessions not shown\]$")
+# What a message held that is no text, and what was cut from it, as the
+# loaders note them.
+_ATTACHED = re.compile(r"\[(?:image|audio) attached: [^\[\]]*\]")
+_NOTED = re.compile(r"\[[^\[\]]*\bthis analysis\]")
 _ERROR = re.compile(r"(?:^|\s)-> ?ERROR(?:\s|$)")
 # The words a tool reply says the step did not happen with, as the topic
 # page reads them (topicPageModel.brokeReason).
@@ -268,6 +276,42 @@ def parse_turns(
     return messages
 
 
+def _begins(text: str, written: str) -> bool:
+    """Whether ``text``, a message as the model reads it (on one line, a long
+    one cut), begins as ``written`` does, the loaders' notes left out of
+    both."""
+    read, wrote = (" ".join(_NOTED.sub(" ", t).split()) for t in (text, written))
+    return wrote.startswith(read[:60].rstrip("… "))
+
+
+def whole_messages(turns: list[dict], said) -> list[dict]:
+    """The messages with what the user and the agent wrote as they wrote it:
+    whole, with its line breaks, where the text the model reads holds each on
+    one line and cuts a long one. ``said`` is each exchange's ``(user's,
+    agent's)``, oldest first. A message not found there, or past what the
+    drawer is sent of a conversation, stays as it was read."""
+    said = list(said or [])
+    replies = {m["turn"]: m["index"] for m in turns if m["role"] == "agent"}
+    room = CONVERSATION_CHARS
+    for message in turns:
+        exchange, role = message["turn"], message["role"]
+        if not 1 <= exchange <= len(said) or role not in ("user", "agent"):
+            continue
+        if role == "agent" and replies[exchange] != message["index"]:
+            continue
+        written = str(said[exchange - 1][role == "agent"] or "").strip()
+        if not written or not _begins(message["text"], written):
+            continue
+        if len(written) > WHOLE_CHARS:
+            written = f"{written[: WHOLE_CHARS - 1]}…"
+        if len(written) > room:
+            continue
+        room -= len(written)
+        notes = [n for n in _ATTACHED.findall(message["text"]) if n not in written]
+        message["text"] = "\n".join([written, *notes])
+    return turns
+
+
 def timeline(turns: list[dict]) -> list[dict]:
     """One entry per message: ``{turn, role, status: ok|error|broke}``."""
     out = []
@@ -309,11 +353,14 @@ def tool_failed(turns: list[dict]) -> bool:
     )
 
 
-def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
+def load_turns(
+    project_id, unit: str, unit_ids, *, whole: bool = False
+) -> dict[str, dict]:
     """Each readable unit's text: ``{unit_id: {content, trace_ids, time,
-    content_unavailable}}``, keyed by the canonical unit id. ``{}`` when this
-    edition has no unit loaders. A failed read raises; callers decide what
-    to show.
+    content_unavailable}}``, keyed by the canonical unit id; ``whole`` adds
+    ``said``, its messages as they were written (``whole_messages``). ``{}``
+    when this edition has no unit loaders. A failed read raises; callers
+    decide what to show.
 
     A unit whose stored text exists but whose full content could not be
     read (lost or corrupt trajectory items, the kill switch) is kept, with
@@ -328,7 +375,7 @@ def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
     except ImportError:
         return {}
     loader = unit_texts.load_traces if unit == "traces" else unit_texts.load_sessions
-    loaded = loader(str(project_id), ids) or {}
+    loaded = loader(str(project_id), ids, **({"whole": True} if whole else {})) or {}
     out: dict[str, dict] = {}
     for unit_id, text in loaded.items():
         unavailable = bool(getattr(text, "content_unavailable", False))
@@ -341,6 +388,7 @@ def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
             "trace_ids": [str(t) for t in metrics.get("source_trace_ids") or [] if t],
             "time": getattr(text, "time", None),
             "content_unavailable": unavailable,
+            **({"said": list(getattr(text, "said", None) or [])} if whole else {}),
         }
     return out
 

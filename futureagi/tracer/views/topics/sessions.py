@@ -439,7 +439,7 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         lens = data["lens"]
         fact = store.facts(project, unit=unit, unit_ids={unit_id}).first()
         try:
-            loaded = transcript.load_turns(project.id, unit, [unit_id])
+            loaded = transcript.load_turns(project.id, unit, [unit_id], whole=True)
         except Exception:  # noqa: BLE001 - any read failure is a retryable 503
             logger.warning("topic_transcript_unread", project_id=str(project.id))
             return self._gm.custom_error_response(
@@ -473,6 +473,9 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
             turns = transcript.parse_turns(
                 text["content"], unit=unit, broke_turn=fact.broke_turn if fact else None
             )
+            # A person reads what was written, not the one-line, cut text the
+            # model reads.
+            turns = transcript.whole_messages(turns, text.get("said"))
         reading = _reading(fact) if fact and missing else None
         started_at = fact.started_at if fact else text.get("time")
         return self._gm.success_response(

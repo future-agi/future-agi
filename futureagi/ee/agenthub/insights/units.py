@@ -94,6 +94,10 @@ class UnitText:
     metrics: dict = field(default_factory=dict)
     # The unit's last answer: its (last) trace's root output.
     output: str = ""
+    # Each turn's messages as they were written, (the user's, the agent's),
+    # oldest first: what a person reads, where ``content`` is what the model
+    # reads. Only when asked for (``whole``).
+    said: list[tuple[str, str]] = field(default_factory=list)
     # A root's full input or output could not be read (lost or corrupt
     # trajectory items, the kill switch): the unit holds no text at all,
     # never a preview, and is skipped with that reason.
@@ -600,7 +604,10 @@ def load_traces(
     keep_empty: bool = False,
     read_steps: bool = True,
     version_cutoff: int | None = None,
+    whole: bool = False,
 ) -> dict[str, UnitText]:
+    """Each trace's text and metrics. ``whole``: with its messages as they
+    were written (``UnitText.said``)."""
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
@@ -657,6 +664,7 @@ def load_traces(
                 else [],
             },
             output=text_out,
+            said=[(text_in, text_out)] if whole else [],
         )
     return units
 
@@ -669,10 +677,12 @@ def load_sessions(
     read_steps: bool = True,
     version_cutoff: int | None = None,
     clear_cuts: bool = False,
+    whole: bool = False,
 ) -> dict[str, UnitText]:
     """Each session's text and metrics. ``clear_cuts`` is for text that will
     be redacted: every cut in it is clear of a value redaction would replace
-    (``_cut_clear``), so no part of one is kept."""
+    (``_cut_clear``), so no part of one is kept. ``whole``: with each turn's
+    messages as they were written (``UnitText.said``)."""
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
@@ -748,6 +758,7 @@ def load_sessions(
                 "duration_s": max(0.0, (end - first.start_time).total_seconds()),
             },
             output=texts[-1][1],
+            said=texts if whole else [],
         )
     return units
 
