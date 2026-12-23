@@ -7,18 +7,47 @@ import Button from "@mui/material/Button";
 import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
 
 import { relativeTime } from "../../lib/format";
-import { deleteFailureOf, holdOf } from "../../lib/holdState";
+import { deleteFailureOf, holdFailureOf, holdOf } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
 import { manageAction } from "./manageActions";
 import ManageDialog from "./ManageDialog";
 
+const ASK = {
+  start: "start it again",
+  resume: "resume it",
+  pause: "pause it",
+};
+
 const KEPT = "Its settings, revisions and stored runs are kept.";
+
+const sentences = (...parts) => parts.filter(Boolean).join(" ");
 
 function wordsOf(hold, deployment) {
   const { name } = deployment;
+  const failed = holdFailureOf(deployment);
+  if (!hold) {
+    if (failed?.kind !== "pause") return null;
+    return {
+      title: `${name} could not be paused`,
+      text: failed.reason || "The server gave no reason.",
+      action: "pause",
+      severity: "warning",
+    };
+  }
   const since = hold.since ? ` ${relativeTime(hold.since)}` : "";
   switch (hold.kind) {
     case "paused":
+      if (failed?.kind === "start") {
+        return {
+          title: `${name} could not be started again`,
+          text: sentences(
+            failed.reason,
+            `It is still paused and answers no calls. ${KEPT}`,
+          ),
+          action: "start",
+          severity: "error",
+        };
+      }
       return {
         title: `${name} is paused`,
         text: `It was shut down${since} and answers no calls. ${KEPT}`,
@@ -64,7 +93,7 @@ export default function HoldNotice({ deployment, onDeleted }) {
   const [kind, setKind] = useState(null);
   const hold = holdOf(deployment);
   const failure = deleteFailureOf(deployment);
-  const words = hold ? wordsOf(hold, deployment) : null;
+  const words = deployment ? wordsOf(hold, deployment) : null;
 
   const button = (name) => {
     const action = manageAction(deployment, name);
@@ -87,19 +116,19 @@ export default function HoldNotice({ deployment, onDeleted }) {
     <>
       {words && (
         <Alert
-          severity="info"
+          severity={words.severity || "info"}
           variant="outlined"
           sx={{ mb: 2 }}
           action={words.action ? button(words.action) : null}
           data-testid="hold-notice"
-          data-hold={hold.kind}
+          data-hold={hold?.kind}
         >
           <AlertTitle>{words.title}</AlertTitle>
           {words.text}
           {words.reason && ` Reason: ${words.reason}`}
           {words.action &&
             !canManage &&
-            ` Ask a workspace owner or admin to ${words.action === "start" ? "start it again" : "resume it"}.`}
+            ` Ask a workspace owner or admin to ${ASK[words.action]}.`}
         </Alert>
       )}
       {failure && (

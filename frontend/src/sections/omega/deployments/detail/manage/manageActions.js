@@ -7,7 +7,7 @@ const RUN = {
   resume: { kind: "resume", label: "Resume", icon: "play" },
 };
 
-const NOT_RUNNING = "Nothing is running yet.";
+const NOT_RUNNING = "Nothing is running.";
 const WAIT = "Wait for the current change to finish.";
 
 /**

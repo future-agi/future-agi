@@ -39,6 +39,18 @@ export function holdOf(deployment) {
   };
 }
 
+/**
+ * The last pause or start again when it failed, with the server's reason, or
+ * null. A failed start leaves the agent paused, a failed pause leaves it
+ * running. Only the detail says it; the list has no last operation.
+ */
+export function holdFailureOf(deployment) {
+  const operation = deployment?.operation;
+  if (operation?.status !== "failed") return null;
+  const failed = { suspend: "pause", unsuspend: "start" }[operation.action];
+  return failed ? { kind: failed, reason: operation.message || null } : null;
+}
+
 /** Why the last delete did not finish, or null. The deployment is still there. */
 export function deleteFailureOf(deployment) {
   if (deployment?.deletion?.status !== "failed") return null;

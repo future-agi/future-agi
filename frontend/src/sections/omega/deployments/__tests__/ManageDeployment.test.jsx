@@ -198,6 +198,51 @@ describe("Pause and start again", () => {
     expect(screen.queryByTestId("notice-start")).toBeNull();
   });
 
+  it("says why an agent did not start again, and lets the person try once more", async () => {
+    const failed = (action, message) => ({
+      status: "failed",
+      operation: { action, status: "failed", revision: 2, message },
+    });
+    const { api, state } = engine(
+      paused(failed("unsuspend", "Revision 2 could not start.")),
+      {
+        unsuspend: (s) => {
+          s.detail = detailView();
+          return [202, s.detail];
+        },
+      },
+    );
+    openDetail(api);
+    const notice = await screen.findByTestId("hold-notice");
+    expect(notice).toHaveTextContent("greeter could not be started again");
+    expect(notice).toHaveTextContent("Revision 2 could not start.");
+    expect(notice).toHaveTextContent("still paused and answers no calls");
+    await userEvent.click(within(notice).getByTestId("notice-start"));
+    await userEvent.click(await screen.findByTestId("confirm-start"));
+    await waitFor(() => expect(screen.queryByTestId("hold-notice")).toBeNull());
+    expect(state.writes).toHaveLength(1);
+  });
+
+  it("says why an agent could not be paused", async () => {
+    const reason = "Revision 2 could not be paused; it is still running.";
+    const { api } = engine(
+      detailView({
+        status: "failed",
+        operation: {
+          action: "suspend",
+          status: "failed",
+          revision: 2,
+          message: reason,
+        },
+      }),
+    );
+    openDetail(api);
+    const notice = await screen.findByTestId("hold-notice");
+    expect(notice).toHaveTextContent("greeter could not be paused");
+    expect(notice).toHaveTextContent(reason);
+    expect(within(notice).getByTestId("notice-pause")).toBeEnabled();
+  });
+
   it("resumes an agent somebody stopped through the API", async () => {
     const { api, state } = engine(
       detailView({
