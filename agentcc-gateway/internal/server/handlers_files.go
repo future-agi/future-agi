@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -125,7 +126,11 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 			if errors.As(err, &tooLarge) {
 				return nil, errFileTooLarge(maxFileSize)
 			}
-			return nil, models.ErrBadRequest("invalid_form", "Failed to parse multipart form: "+err.Error())
+			slog.Warn("failed to parse multipart upload form",
+				"request_id", models.GetRequestID(r.Context()),
+				"error", err,
+			)
+			return nil, bodyReadRefusal(err, "invalid_form", "Invalid multipart form data")
 		}
 
 		file, header, err := r.FormFile("file")

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,9 +89,12 @@ type APIKey struct {
 	mintedAt time.Time
 
 	// createdExpiresAt is the expiry the admin API set when it created this
-	// key (CreateExpiring); nil for other keys. A key sync that rebuilds the
-	// key keeps it: a list that carries no expiry for the key, or a later
-	// one, never lengthens the key's life past it. Guarded by KeyStore.mu.
+	// key (CreateExpiring); nil for other keys. An unversioned key sync that
+	// rebuilds the key keeps it: such a list that carries no expiry for the
+	// key, or a later one, never lengthens the key's life past it. A versioned
+	// row is the control plane's own record of the key, which an admin may have
+	// given a later expiry or none, so its expiry replaces this one. Guarded by
+	// KeyStore.mu.
 	createdExpiresAt *time.Time
 }
 
@@ -930,6 +934,32 @@ func reservedChanges(key *APIKey, metadata map[string]string) []string {
 // then replaces it; a change to a reserved entry fails with a
 // *ReservedMetadataError and changes nothing, so an update can never move a key
 // to another org.
+// ValidateAllowedIPs checks and normalizes a list of IPv4, IPv6, or CIDR
+// entries for per-key IP allowlists.
+func ValidateAllowedIPs(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	cleaned := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			return nil, errors.New("allowed_ips entries must be non-empty IP addresses or CIDR ranges")
+		}
+		if strings.Contains(trimmed, "/") {
+			if _, err := netip.ParsePrefix(trimmed); err != nil {
+				return nil, fmt.Errorf("invalid CIDR in allowed_ips: %q", trimmed)
+			}
+		} else {
+			if _, err := netip.ParseAddr(trimmed); err != nil {
+				return nil, fmt.Errorf("invalid IP address in allowed_ips: %q", trimmed)
+			}
+		}
+		cleaned = append(cleaned, trimmed)
+	}
+	return cleaned, nil
+}
+
 func (ks *KeyStore) Update(id string, name, owner *string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, error) {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
@@ -938,7 +968,7 @@ func (ks *KeyStore) Update(id string, name, owner *string, models, providers []s
 	if !ok {
 		return nil, ErrKeyNotFound
 	}
-	return ks.updateLocked(key, name, owner, models, providers, metadata, enforcement...)
+	return ks.updateLocked(key, name, owner, models, providers, metadata, nil, enforcement...)
 }
 
 // UpdateVersioned is Update at version, the control plane's version of the
@@ -949,6 +979,13 @@ func (ks *KeyStore) Update(id string, name, owner *string, models, providers []s
 // An applied one records version. A config.yaml key is updated as Update
 // does, and keeps no version.
 func (ks *KeyStore) UpdateVersioned(id string, version int64, name, owner *string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, error) {
+	return ks.UpdateVersionedWithAllowedIPs(id, version, name, owner, models, providers, metadata, nil, enforcement...)
+}
+
+// UpdateVersionedWithAllowedIPs is UpdateVersioned with an optional allowed_ips
+// replacement applied atomically under the same version check. A nil slice
+// leaves AllowedIPs unchanged; a non-nil empty slice clears AllowedIPs.
+func (ks *KeyStore) UpdateVersionedWithAllowedIPs(id string, version int64, name, owner *string, models, providers []string, metadata map[string]string, allowedIPs []string, enforcement ...string) (*APIKey, error) {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
@@ -960,7 +997,7 @@ func (ks *KeyStore) UpdateVersioned(id string, version int64, name, owner *strin
 	if versioned && version <= ks.versions[id] {
 		return key, nil
 	}
-	next, err := ks.updateLocked(key, name, owner, models, providers, metadata, enforcement...)
+	next, err := ks.updateLocked(key, name, owner, models, providers, metadata, allowedIPs, enforcement...)
 	if err != nil {
 		return nil, err
 	}
@@ -970,8 +1007,28 @@ func (ks *KeyStore) UpdateVersioned(id string, version int64, name, owner *strin
 	return next, nil
 }
 
+// SetAllowedIPs replaces a key's allowed IP/CIDR list copy-on-write.
+func (ks *KeyStore) SetAllowedIPs(id string, allowedIPs []string) (*APIKey, error) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+
+	key, ok := ks.byID[id]
+	if !ok {
+		return nil, ErrKeyNotFound
+	}
+	if len(allowedIPs) == 0 {
+		key.AllowedIPs = nil
+	} else {
+		cp := make([]string, len(allowedIPs))
+		copy(cp, allowedIPs)
+		key.AllowedIPs = cp
+	}
+	key.UpdatedAt = ks.now()
+	return key, nil
+}
+
 // updateLocked applies an update to key; see Update. The caller holds ks.mu.
-func (ks *KeyStore) updateLocked(key *APIKey, name, owner *string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, error) {
+func (ks *KeyStore) updateLocked(key *APIKey, name, owner *string, models, providers []string, metadata map[string]string, allowedIPs []string, enforcement ...string) (*APIKey, error) {
 	if changed := reservedChanges(key, metadata); len(changed) > 0 {
 		return nil, &ReservedMetadataError{Keys: changed}
 	}
@@ -990,6 +1047,15 @@ func (ks *KeyStore) updateLocked(key *APIKey, name, owner *string, models, provi
 	}
 	if providers != nil {
 		key.AllowedProviders = providers
+	}
+	if allowedIPs != nil {
+		if len(allowedIPs) == 0 {
+			key.AllowedIPs = nil
+		} else {
+			cp := make([]string, len(allowedIPs))
+			copy(cp, allowedIPs)
+			key.AllowedIPs = cp
+		}
 	}
 	if metadata != nil {
 		// Copy on write: in-flight requests range over key.Metadata without
@@ -1044,6 +1110,7 @@ type SyncedKey struct {
 	KeyPrefix           string
 	Models              []string
 	Providers           []string
+	AllowedIPs          []string
 	Metadata            map[string]string
 	CreatedAt           *time.Time
 	ExpiresAt           *time.Time
@@ -1070,12 +1137,17 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 	if k.MetadataEnforcement != nil && !config.ValidMetadataEnforcement(*k.MetadataEnforcement) {
 		return SyncedKey{}, errors.New("invalid metadata_enforcement")
 	}
+	allowedIPs, err := ValidateAllowedIPs(k.AllowedIps)
+	if err != nil {
+		return SyncedKey{}, err
+	}
 	key := SyncedKey{
-		ID:        k.ID,
-		KeyHash:   strings.ToLower(k.KeyHash),
-		Models:    k.Models,
-		Providers: k.Providers,
-		Metadata:  k.Metadata,
+		ID:         k.ID,
+		KeyHash:    strings.ToLower(k.KeyHash),
+		Models:     k.Models,
+		Providers:  k.Providers,
+		AllowedIPs: allowedIPs,
+		Metadata:   k.Metadata,
 	}
 	if k.MetadataEnforcement != nil {
 		key.MetadataEnforcement = *k.MetadataEnforcement
@@ -1170,6 +1242,7 @@ func newSyncedAPIKey(sk SyncedKey, id string, createdAt, now time.Time) *APIKey 
 		Source:              "sync",
 		AllowedModels:       sk.Models,
 		AllowedProviders:    sk.Providers,
+		AllowedIPs:          sk.AllowedIPs,
 		Metadata:            withoutNotPlatformSetMetadata(sk.Metadata),
 		MetadataEnforcement: metadataEnforcementOrOff(sk.MetadataEnforcement),
 		ExpiresAt:           sk.ExpiresAt,
@@ -1246,9 +1319,10 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // comes back: the control plane never re-activates a key, so a set that still
 // lists it was read before the revoke reached it (Django revokes a key here
 // before it drops the key from the set). A key the admin API created with an
-// expiry keeps that expiry when the set lists it with none or a later one. A
-// set fetched before the last one applied is older than what the store holds
-// and is ignored. An empty set loads
+// expiry keeps that expiry when the set lists it unversioned with none or a
+// later one; a versioned row's expiry applies as listed. A set fetched before
+// the last one applied is older than what the store holds and is ignored. An
+// empty set loads
 // nothing and keeps the keys in both indexes (it still counts as an applied
 // list); under the 733 latch it drops synced keys without user_id. Returns the
 // number of keys loaded from the incoming set. A key sync pull applies its
@@ -1497,8 +1571,8 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 	// store holds for its key puts the key back instead of loading.
 	removedByID := make(map[string]*APIKey)
 	prevCreatedAt := make(map[string]time.Time)
-	// The expiry the admin API set on a key it created: the reloaded key keeps
-	// it whatever the list says (see APIKey.createdExpiresAt).
+	// The expiry the admin API set on a key it created: a key reloaded from an
+	// unversioned row keeps it (see APIKey.createdExpiresAt).
 	createdExpiry := make(map[string]time.Time)
 	// Ephemeral keys made here are never listed: they stay until they expire.
 	ks.pruneExpiredEphemeralLocked(fetchedAt)
@@ -1585,7 +1659,7 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		if (sk.CreatedAt == nil || sk.CreatedAt.IsZero()) && !prevCreatedAt[sk.KeyHash].IsZero() {
 			key.CreatedAt = prevCreatedAt[sk.KeyHash]
 		}
-		if expires, held := createdExpiry[sk.KeyHash]; held {
+		if expires, held := createdExpiry[sk.KeyHash]; held && sk.Version == 0 {
 			key.createdExpiresAt = &expires
 			if key.ExpiresAt == nil || expires.Before(*key.ExpiresAt) {
 				key.ExpiresAt = &expires

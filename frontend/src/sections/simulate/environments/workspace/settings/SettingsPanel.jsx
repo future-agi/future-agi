@@ -12,7 +12,10 @@ import {
   TextField,
 } from "@mui/material";
 import { harnessEnvironmentQuery } from "src/api/simulate-environments/environment";
-import { useRenameEnvironment } from "src/api/simulate-environments/environments";
+import {
+  useRenameEnvironment,
+  useUpdateEnvironmentEgressDomains,
+} from "src/api/simulate-environments/environments";
 import { useUpdateWorkspaceProductionScenarios } from "src/api/simulate-environments/evidenceSources";
 import SectionCard from "../../components/SectionCard";
 import CopyField from "../../components/CopyField";
@@ -25,6 +28,31 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace.constants";
 
 const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
+
+const EGRESS_HOST_LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?";
+const EGRESS_HOSTNAME_PATTERN = new RegExp(
+  `^${EGRESS_HOST_LABEL}(?:\\.${EGRESS_HOST_LABEL})+$`,
+);
+
+export function validateEgressDomainsInput(raw) {
+  if (typeof raw !== "string" || !raw.trim()) {
+    return { ok: true, value: [] };
+  }
+  const domains = new Set();
+  for (const part of raw.split(/[,\n]/)) {
+    const cleaned = part.trim().toLowerCase().replace(/\.$/, "");
+    if (!cleaned) continue;
+    if (cleaned.length > 253 || !EGRESS_HOSTNAME_PATTERN.test(cleaned)) {
+      return {
+        ok: false,
+        error:
+          "Enter public hostnames only (e.g. api.example.com), separated by commas.",
+      };
+    }
+    domains.add(cleaned);
+  }
+  return { ok: true, value: Array.from(domains).sort() };
+}
 
 /**
  * Environment settings.
@@ -57,6 +85,7 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
   // the input follows the detail until then (§6 may resolve after first render).
   const currentName = detail?.overview?.name ?? env?.name ?? "";
   const rename = useRenameEnvironment();
+  const updateEgress = useUpdateEnvironmentEgressDomains();
   const updateProdScenarios = useUpdateWorkspaceProductionScenarios(env.id);
   const { canEdit, canUnlockVersion: isAdmin } = useSimulationAccess();
   const workspaceId = detail?.settings?.workspace_id ?? null;
@@ -66,9 +95,41 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
   const [nameDraft, setNameDraft] = useState(null);
   const [nameError, setNameError] = useState(null);
   const displayName = nameDraft ?? currentName;
+  const currentEgressDomains = Array.isArray(
+    detail?.settings?.security?.allowed_egress_domains,
+  )
+    ? detail.settings.security.allowed_egress_domains
+    : [];
+  const currentEgressText = currentEgressDomains.join(", ");
+  const [egressDraft, setEgressDraft] = useState(null);
+  const [egressError, setEgressError] = useState(null);
+  const displayEgress = egressDraft ?? currentEgressText;
   const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
   const canRename = backed && !locked && !benchmarkLocked;
   const nameChanged = displayName.trim() !== currentName;
+  const egressChanged = displayEgress.trim() !== currentEgressText.trim();
+
+  const saveEgressDomains = () => {
+    const check = validateEgressDomainsInput(displayEgress);
+    if (!check.ok) {
+      setEgressError(check.error);
+      return;
+    }
+    setEgressError(null);
+    updateEgress.mutate(
+      { id: env.id, allowedEgressDomains: check.value },
+      {
+        onSuccess: () => setEgressDraft(null),
+        onError: (e) =>
+          setEgressError(
+            e?.response?.data?.message ||
+              e?.response?.data?.detail ||
+              e?.message ||
+              "Couldn't update egress domains.",
+          ),
+      },
+    );
+  };
 
   const saveName = () => {
     const check = validateEnvName(displayName);
@@ -104,7 +165,7 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
               field, §8) plus the read-only Environment ID. */}
           <SectionCard
             title="Environment info"
-            subtitle="The name is the only field you can change on a built environment"
+            subtitle="Basic details for this environment"
           >
             <Stack spacing={2} sx={{ p: 1.5 }}>
               <Box>
@@ -122,7 +183,6 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                     >
                       <TextField
                         size="small"
-                        aria-label="Environment name"
                         value={displayName}
                         onChange={(e) => setNameDraft(e.target.value)}
                         error={Boolean(nameError)}
@@ -130,6 +190,7 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                           nameError || `1–${MAX_ENV_NAME} characters.`
                         }
                         inputProps={{
+                          "aria-label": "Environment name",
                           maxLength: MAX_ENV_NAME + 1,
                           readOnly: !canEdit,
                         }}
@@ -191,6 +252,85 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                 </Typography>
                 <CopyField value={env.id} />
               </Box>
+            </Stack>
+          </SectionCard>
+
+          <SectionCard
+            title="Additional egress domains"
+            subtitle="Public hostnames the agent can reach during runs. Everything else is firewalled."
+          >
+            <Stack spacing={1} sx={{ p: 1.5 }}>
+              {canRename ? (
+                <Stack
+                  direction={{ xs: "column", sm: "row" }}
+                  spacing={1}
+                  alignItems={{ sm: "flex-start" }}
+                >
+                  <TextField
+                    size="small"
+                    value={displayEgress}
+                    onChange={(e) => {
+                      setEgressDraft(e.target.value);
+                      if (egressError) setEgressError(null);
+                    }}
+                    placeholder="api.example.com, turn.example.com"
+                    error={Boolean(egressError)}
+                    helperText={
+                      egressError ||
+                      "Comma-separated public hostnames (no scheme or path). Applies to future runs."
+                    }
+                    inputProps={{
+                      "aria-label": "Additional egress domains",
+                      readOnly: !canEdit,
+                      style: { fontFamily: MONO },
+                    }}
+                    sx={{ flex: 1, maxWidth: 460 }}
+                  />
+                  <Box sx={{ mt: { sm: 0.25 } }}>
+                    <ViewerLock
+                      locked={!canEdit}
+                      title={WORKSPACE_COPY.viewer.rename}
+                    >
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        onClick={saveEgressDomains}
+                        disabled={
+                          !canEdit || !egressChanged || updateEgress.isPending
+                        }
+                        color="inherit"
+                      >
+                        {updateEgress.isPending ? "Saving…" : "Save domains"}
+                      </Button>
+                    </ViewerLock>
+                  </Box>
+                </Stack>
+              ) : (
+                <>
+                  <Typography
+                    sx={{
+                      typography: "s1",
+                      fontFamily: currentEgressText ? MONO : undefined,
+                      color: currentEgressText
+                        ? "text.primary"
+                        : "text.secondary",
+                    }}
+                  >
+                    {currentEgressText || "None"}
+                  </Typography>
+                  {benchmarkLocked && (
+                    <Typography
+                      sx={{
+                        typography: "s3",
+                        color: "text.subtitle",
+                      }}
+                    >
+                      Locked public benchmark releases cannot change egress
+                      domains.
+                    </Typography>
+                  )}
+                </>
+              )}
             </Stack>
           </SectionCard>
 

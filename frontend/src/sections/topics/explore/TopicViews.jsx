@@ -6,6 +6,7 @@ import {
   Button,
   ButtonBase,
   Stack,
+  Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -15,11 +16,21 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
+import {
+  filteredWhyTip,
+  refOpens,
+  seeWhyTip,
+} from "src/sections/topics/why/whyEntry";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
+import LiveTopicTable from "./live/LiveTopicTable";
+import LiveTimeGrid from "./live/LiveTimeGrid";
+import LiveCrossView from "./live/LiveCrossView";
 import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import TopicTrend from "./TopicTrend";
 import TopicTimeline from "./TopicTimeline";
 import { metric, shortDay } from "./exploreModel";
+import { silentChipTip } from "./topic/topicPageModel";
+import { isUnsorted } from "./topic/topicChips";
 import { Delta, TopicChip, panel, titleStyle } from "./TopicAttention";
 import {
   compactCount,
@@ -48,6 +59,121 @@ const OUTCOME_COLUMNS = [
 ];
 const outcomeColumns = (words) =>
   OUTCOME_COLUMNS.map(([key, word]) => words?.[key] || word);
+
+// A row's name tooltip, as the design's: its description and its share of
+// all sessions ("Where a refund is · 7% of all sessions").
+function nameTip(topic, units = "sessions") {
+  const share = Number.isFinite(topic?.share)
+    ? `${formatPercent(topic.share)} of all ${units}`
+    : null;
+  return [topic?.description || topic?.name, share].filter(Boolean).join(" · ");
+}
+
+// The New chip's tooltip: "First seen Nov 26", when the server says when.
+const firstSeen = (topic) =>
+  Number.isFinite(Date.parse(topic?.first_seen_at))
+    ? `First seen ${shortDay(topic.first_seen_at)}`
+    : undefined;
+// A row chip's own words: the New chip's first day, the No errors chip's
+// signal ("No errors in Error Feed, but 38% of users asked again").
+const rowChipTip = (id, topic, units) => {
+  if (id === "new") return firstSeen(topic);
+  if (id === "silent_failure" || id === "no_errors")
+    return silentChipTip(topic.silent, units);
+  return undefined;
+};
+
+// A topic still sorting its last 30 days (added from Reports, review or a
+// split): it has no counts to draw yet.
+const isSortingRow = (topic) =>
+  Boolean(topic?.sorting) || (topic?.chips ?? []).includes("sorting");
+
+// Stripes for a bar with nothing to draw yet, and for "No problem".
+const stripes = (theme) =>
+  `repeating-linear-gradient(135deg, ${theme.palette.action.selected} 0 4px, ${theme.palette.action.hover} 4px 8px)`;
+
+// The heading's count, as the design words it: "14 topics · 1 sorting". A
+// topic still sorting, or one that couldn't sort, is not one of the topics
+// counted yet.
+function topicsCount(topics, live) {
+  const sorting = live ? topics.filter(isSortingRow).length : 0;
+  const unsorted = live
+    ? topics.filter((t) => !isSortingRow(t) && isUnsorted(t)).length
+    : 0;
+  const counted = topics.length - sorting - unsorted;
+  return [
+    `${formatCount(counted)} ${counted === 1 ? "topic" : "topics"}`,
+    sorting ? `${formatCount(sorting)} sorting` : null,
+    unsorted ? `${formatCount(unsorted)} couldn't sort` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// A sorting topic's placeholder bar.
+function SortingBar() {
+  return (
+    <Tooltip
+      arrow
+      describeChild
+      title="Sorting the last 30 days into this topic. Counts appear when it finishes."
+    >
+      <Box
+        data-testid="sorting-bar"
+        sx={{
+          height: 12,
+          width: "100%",
+          borderRadius: "3px",
+          backgroundImage: stripes,
+        }}
+      />
+    </Tooltip>
+  );
+}
+
+/**
+ * Under the bars of Where AI falls short: the sessions with no problem,
+ * a hatched grey bar on the same scale ("No problem · 72%").
+ */
+function NoProblemRow({ noProblem, max, units, grid }) {
+  const tip = `These ${units} went fine, so they are not on this tab`;
+  return (
+    <Tooltip title={tip} arrow describeChild placement="top-start">
+      <Box
+        data-testid="no-problem-row"
+        sx={{
+          ...grid,
+          py: 1,
+          pr: "48px",
+          typography: "s1",
+          color: "text.secondary",
+          borderTop: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <span>No problem · {formatPercent(noProblem.share)}</span>
+        <Box sx={right}>{compactCount(noProblem.sessions)}</Box>
+        <Box className="topic-bar">
+          <Box
+            sx={{
+              height: 12,
+              borderRadius: "3px",
+              width: `${Math.min(100, (100 * noProblem.sessions) / (max || 1))}%`,
+              backgroundImage: stripes,
+            }}
+          />
+        </Box>
+        <span />
+      </Box>
+    </Tooltip>
+  );
+}
+NoProblemRow.propTypes = {
+  noProblem: PropTypes.object.isRequired,
+  max: PropTypes.number,
+  units: PropTypes.string,
+  grid: PropTypes.object.isRequired,
+};
 
 /**
  * A topic's cells: one a day, or one per split group. `compared` (a live
@@ -168,6 +294,11 @@ function TopicGrid({
   handoffs,
   askDenied,
   limit,
+  highlight = null,
+  noProblem = null,
+  tableSort,
+  onTableSort,
+  feel = false,
 }) {
   const { measure, splits } = model;
   const split = splits.length > 0;
@@ -242,6 +373,23 @@ function TopicGrid({
     }),
   };
   const empty = matrix && !labels.length;
+  // Live Topics' table is the design's sortable table.
+  if (table && live)
+    return (
+      <LiveTopicTable
+        model={model}
+        topics={topics}
+        topicPath={topicPath}
+        onOpen={onOpen}
+        handoffs={handoffs}
+        askDenied={askDenied}
+        limit={limit}
+        noProblem={noProblem}
+        sort={tableSort}
+        onSort={onTableSort}
+        feel={feel}
+      />
+    );
   return (
     <Box sx={{ overflowX: "auto" }}>
       <Box
@@ -326,22 +474,43 @@ function TopicGrid({
         {!empty &&
           topics.slice(0, limit).map((topic) => {
             const strong = !live || strongChange(topic.measure, measure.unit);
+            // A topic still sorting its last 30 days reads greyed, with a
+            // striped bar and "Sorting" where its value will be.
+            const sorting = live && isSortingRow(topic);
+            // One that couldn't sort holds nothing: muted, with no count.
+            const unsorted = live && !sorting && isUnsorted(topic);
             // On live rows the change chip already says the topic got worse.
-            const chips = shownChips(
-              topic.chips,
-              live && strong ? ["got_worse"] : [],
-            );
+            const chips = shownChips(topic.chips, [
+              ...(live && strong ? ["got_worse"] : []),
+              ...(sorting ? ["sorting"] : []),
+            ]);
+            // The chip opens the explainer where a change is explained or
+            // fits by timing. With filters on, a saved explanation opens
+            // unfiltered and says so; with none saved it explains the
+            // filtered units.
+            const why =
+              live && handoffs.whyOn && refOpens(topic.why)
+                ? {
+                    onWhy: () => handoffs.explain(topic),
+                    whyTip: handoffs.filtered
+                      ? filteredWhyTip(topic.why, model.unit_label?.many)
+                      : seeWhyTip(topic.why),
+                  }
+                : {};
             const delta = strong && (
               <Delta
                 reading={topic.measure}
                 measure={measure}
                 comparison={topic.comparison}
                 compact={live}
+                {...why}
               />
             );
             return (
               <Box
                 key={topic.id}
+                data-topic-row={topic.id}
+                data-highlighted={highlight === topic.id ? "true" : undefined}
                 sx={{
                   display: "flex",
                   alignItems: "center",
@@ -351,6 +520,8 @@ function TopicGrid({
                   "&:hover": { bgcolor: "action.hover" },
                   [`&:hover .${ROW_MENU_CLASS}, &:focus-within .${ROW_MENU_CLASS}`]:
                     { opacity: 1 },
+                  // The row of the attention card under the pointer.
+                  ...(highlight === topic.id && { bgcolor: "action.hover" }),
                   // The row whose ⋯ menu is open stays marked while it is.
                   ...(menuFor === topic.id && { bgcolor: "action.selected" }),
                 }}
@@ -358,12 +529,15 @@ function TopicGrid({
                 <Box
                   component={RouterLink}
                   to={topicPath(topic)}
+                  data-sorting={sorting ? "true" : undefined}
+                  data-unsorted={unsorted ? "true" : undefined}
                   sx={{
                     ...grid,
                     py: 1,
                     flex: 1,
                     typography: "s1",
-                    color: "text.primary",
+                    color:
+                      sorting || unsorted ? "text.secondary" : "text.primary",
                     textDecoration: "none",
                     minHeight: 40,
                     "&:focus-visible": {
@@ -374,16 +548,31 @@ function TopicGrid({
                   }}
                 >
                   <Stack {...row} sx={{ minWidth: 0 }}>
-                    <Typography
-                      variant="s1"
-                      noWrap
-                      title={topic.name}
-                      sx={{ fontWeight: 500 }}
+                    {/* The design-system tooltip, as the bar segments
+                        have: what the topic is and its share. */}
+                    <Tooltip
+                      title={nameTip(topic, model.unit_label?.many)}
+                      arrow
+                      describeChild
+                      placement="top-start"
                     >
-                      {topic.name}
-                    </Typography>
+                      <Typography
+                        variant="s1"
+                        noWrap
+                        data-testid="topic-row-name"
+                        sx={{ fontWeight: 500 }}
+                      >
+                        {topic.name}
+                      </Typography>
+                    </Tooltip>
                     {chips.map((id) => (
-                      <TopicChip key={id} id={id} dense live={live} />
+                      <TopicChip
+                        key={id}
+                        id={id}
+                        dense
+                        live={live}
+                        tip={rowChipTip(id, topic, model.unit_label?.many)}
+                      />
                     ))}
                   </Stack>
                   {matrix ? (
@@ -399,13 +588,28 @@ function TopicGrid({
                     />
                   ) : (
                     <>
-                      {live && bars ? (
+                      {live && bars && (sorting || unsorted) ? (
+                        // No count until its sorting finishes, and none for
+                        // a topic that couldn't sort.
                         <Box
-                          sx={{ ...right, color: "text.secondary" }}
+                          sx={right}
+                          data-testid={
+                            sorting ? "sorting-count" : "unsorted-count"
+                          }
+                        />
+                      ) : live && bars ? (
+                        <Tooltip
                           title={`${formatCount(topic.sessions)} ${model.unit_label?.many || "sessions"}`}
+                          arrow
+                          describeChild
                         >
-                          {compactCount(topic.sessions)}
-                        </Box>
+                          <Box
+                            data-testid="topic-row-count"
+                            sx={{ ...right, color: "text.secondary" }}
+                          >
+                            {compactCount(topic.sessions)}
+                          </Box>
+                        </Tooltip>
                       ) : (
                         <Box sx={{ ...right, color: "text.secondary" }}>
                           {formatCount(topic.sessions)}
@@ -431,7 +635,9 @@ function TopicGrid({
                         </>
                       ) : (
                         <Box className="topic-bar">
-                          {model.basic ? (
+                          {sorting ? (
+                            <SortingBar />
+                          ) : model.basic ? (
                             <Box
                               role="img"
                               aria-label={`${formatCount(topic.sessions)} ${model.unit_label?.many || "sessions"}`}
@@ -463,11 +669,19 @@ function TopicGrid({
                               soft={live}
                               muted={live && !worsened(topic.measure, measure)}
                               labels={model.outcome_labels}
+                              feel={feel}
                             />
                           )}
                         </Box>
                       )}
-                      {live ? (
+                      {sorting ? (
+                        <Box sx={right}>
+                          <TopicChip
+                            id="sorting"
+                            tip="Sorting the last 30 days into this topic"
+                          />
+                        </Box>
+                      ) : live ? (
                         <Box
                           sx={{
                             display: "grid",
@@ -515,13 +729,27 @@ function TopicGrid({
                       onOpen={onOpen}
                       onExplain={handoffs.explain}
                       onCheck={handoffs.check}
+                      onReport={handoffs.report}
+                      unitsWord={model.unit_label?.many}
                       onToggle={(open) => setMenuFor(open ? topic.id : null)}
+                      sessionsLink={handoffs.sessions}
+                      listName={handoffs.listName}
+                      onEdit={handoffs.edit}
+                      onHide={handoffs.hide}
                     />
                   )}
                 </Box>
               </Box>
             );
           })}
+        {!empty && bars && live && noProblem?.sessions > 0 && (
+          <NoProblemRow
+            noProblem={noProblem}
+            max={max}
+            units={model.unit_label?.many || "sessions"}
+            grid={grid}
+          />
+        )}
       </Box>
     </Box>
   );
@@ -535,12 +763,29 @@ TopicGrid.propTypes = {
   handoffs: PropTypes.object.isRequired,
   askDenied: PropTypes.bool,
   limit: PropTypes.number.isRequired,
+  // The topic whose attention card is under the pointer: its row is marked.
+  highlight: PropTypes.string,
+  // Where AI falls short: {sessions, share} with no problem, drawn under
+  // the bars.
+  noProblem: PropTypes.object,
+  // Live Table: the header sort ({key, direction, label}) the page holds,
+  // so its Sort button names it, and where a header click sends it.
+  tableSort: PropTypes.object,
+  onTableSort: PropTypes.func,
+  // How users feel: its bars are filled by feeling, as the design fills
+  // that lens (overview.js:1974, 2735).
+  feel: PropTypes.bool,
 };
 
-export function Results({ lens, ...props }) {
+export function Results({ lens, releases, crossScope = null, ...props }) {
   const { topics, model, view } = props;
   const [limit, setLimit] = useState(pageSize);
   const bars = view === "bars" && !model.splits.length;
+  // The live Table's heading carries the same outcome key as the bars, for
+  // its small outcome bars (the design's table legend).
+  const keyed =
+    bars ||
+    (view === "table" && model.source === "live" && !model.splits.length);
   const byMetric =
     model.splits.length > 0 ||
     ((view === "matrix" || view === "time") &&
@@ -555,10 +800,29 @@ export function Results({ lens, ...props }) {
   // colours it red or green only on a measure with a better direction.
   const compared = model.source === "live" && model.splits.length > 0;
   const toned = compared && model.measure.higher_is_better != null;
-  const heading = (
+  // Live Over time is the design's grid of small charts, one per topic.
+  const smallMultiples =
+    view === "time" && model.source === "live" && !model.splits.length;
+  // The live Heatmap is the design's requests × failures, on the two
+  // built-in groupings it crosses.
+  const crossed =
+    view === "matrix" &&
+    model.source === "live" &&
+    !model.splits.length &&
+    Boolean(crossScope) &&
+    ["want", "short"].includes(lens.id);
+  const heading = crossed ? (
     <Typography component="h2" sx={titleStyle}>
-      {title} · {formatCount(topics.length)}{" "}
-      {topics.length === 1 ? "topic" : "topics"}
+      Which requests hit which failures
+    </Typography>
+  ) : smallMultiples ? (
+    // Each card draws the measure over the server's 14 days.
+    <Typography component="h2" sx={titleStyle}>
+      {model.measure.label} · 14 days
+    </Typography>
+  ) : (
+    <Typography component="h2" sx={titleStyle}>
+      {title} · {topicsCount(topics, model.source === "live")}
     </Typography>
   );
   return (
@@ -586,7 +850,7 @@ export function Results({ lens, ...props }) {
           heading
         )}
         {toned && <SplitLegend />}
-        {bars && (
+        {keyed && (
           <Box sx={{ maxWidth: "100%", overflowX: "auto" }}>
             {model.basic ? (
               <Stack {...row} sx={{ ...small, whiteSpace: "nowrap" }}>
@@ -621,27 +885,60 @@ export function Results({ lens, ...props }) {
                 soft={model.source === "live"}
                 live={model.source === "live"}
                 labels={model.outcome_labels}
+                feel={model.source === "live" && lens.id === "feel"}
+                feelings={model.feelings}
               />
             )}
           </Box>
         )}
-        {!bars && view !== "table" && !model.splits.length && (
+        {!bars && !crossed && view !== "table" && !model.splits.length && (
           <Box sx={small}>
-            {model.source === "live"
-              ? "Daily counts · UTC"
-              : "Up to 14 days · UTC"}
+            {smallMultiples
+              ? `Line: ${model.measure.label.toLowerCase()} a day · bars: ${model.unit_label?.many || "sessions"} a day · UTC`
+              : model.source === "live"
+                ? "Daily counts · UTC"
+                : "Up to 14 days · UTC"}
           </Box>
         )}
       </Stack>
-      {view === "time" && !model.splits.length && (
-        <TopicTimeline topics={topics} measure={model.measure} />
+      {crossed ? (
+        <LiveCrossView
+          scope={crossScope}
+          unit={model.unit}
+          units={model.unit_label?.many}
+          labels={model.outcome_labels}
+          topicPath={props.topicPath}
+        />
+      ) : smallMultiples ? (
+        <LiveTimeGrid
+          topics={topics.slice(0, limit)}
+          measure={model.measure}
+          topicPath={props.topicPath}
+          comparison={model.compare?.label}
+          units={model.unit_label?.many}
+          projectId={props.projectId}
+        />
+      ) : (
+        <>
+          {view === "time" && !model.splits.length && (
+            <TopicTimeline
+              topics={topics}
+              measure={model.measure}
+              releases={releases}
+            />
+          )}
+          {view === "time" && !model.splits.length && byMetric && (
+            <Typography component="h3" sx={{ ...titleStyle, px: 2, py: 1.5 }}>
+              Sessions per day
+            </Typography>
+          )}
+          <TopicGrid
+            {...props}
+            limit={limit}
+            feel={model.source === "live" && lens.id === "feel"}
+          />
+        </>
       )}
-      {view === "time" && !model.splits.length && byMetric && (
-        <Typography component="h3" sx={{ ...titleStyle, px: 2, py: 1.5 }}>
-          Sessions per day
-        </Typography>
-      )}
-      <TopicGrid {...props} limit={limit} />
       {limit < topics.length && (
         <Button
           fullWidth
@@ -658,6 +955,12 @@ Results.propTypes = {
   ...TopicGrid.propTypes,
   limit: PropTypes.number,
   lens: PropTypes.object.isRequired,
+  /** The project's releases in the window, for the Over time chart. */
+  releases: PropTypes.array,
+  /** {project_id, start, end, filters}: the live Heatmap's scope. */
+  crossScope: PropTypes.object,
+  /** The project, whose changes marked as expected Over time notes. */
+  projectId: PropTypes.string,
 };
 
 export function ExploreTiles({ topics, onView, views, sectionRef }) {

@@ -15,6 +15,8 @@ API_FORMAT_HELP_TEXT = (
     "self-hosted/custom providers may register adapters outside the built-in "
     "openai/anthropic/gemini/google set."
 )
+# The largest timeout or pool size a provider's integer columns hold.
+MAX_PROVIDER_LIMIT = 2_147_483_647
 PROVIDER_KEY_HELP_TEXT = "Provider key/name used by the gateway, not a database UUID."
 
 # Keep response wrappers explicit even when the envelope is just status/result:
@@ -178,6 +180,12 @@ class GatewayConfigLoggingSerializer(serializers.Serializer):
     content_mode = serializers.CharField(required=False, allow_blank=True)
 
 
+class GatewayGuardrailPipelineSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    fail_open = serializers.BooleanField(required=False)
+    mode = serializers.CharField(required=False)
+
+
 class GatewayConfigResultSerializer(serializers.Serializer):
     id = serializers.UUIDField(required=False)
     organization = serializers.UUIDField(required=False)
@@ -206,6 +214,7 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     updated_at = serializers.DateTimeField(required=False)
     providers = serializers.DictField(child=GatewayConfigProviderSerializer())
     logging = GatewayConfigLoggingSerializer(required=False)
+    guardrail_pipeline = GatewayGuardrailPipelineSerializer(required=False)
     gateway = GatewayStatusSerializer()
 
 
@@ -526,7 +535,15 @@ class GatewayProviderUpdateRequestSerializer(serializers.Serializer):
                     continue
                 if not value.is_finite():
                     continue
-            if isinstance(value, (int, float, Decimal)) and value < 0:
+            if not isinstance(value, (int, float, Decimal)):
+                continue
+            if value > MAX_PROVIDER_LIMIT:
+                return {
+                    "config": serializers.ValidationError(
+                        {key: f"Must be {MAX_PROVIDER_LIMIT} or less."}
+                    ).detail
+                }
+            if value < 0:
                 column = "default_timeout_seconds" if key == "default_timeout" else key
                 if stored is None or value != getattr(stored, column):
                     return {
@@ -787,6 +804,7 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     key_prefix = serializers.CharField(allow_blank=True)
     models = serializers.ListField(child=serializers.CharField())
     providers = serializers.ListField(child=serializers.CharField())
+    allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
     metadata = serializers.DictField()
     metadata_enforcement = serializers.ChoiceField(
         choices=["off", "log_only", "reject"], default="off"
@@ -840,6 +858,33 @@ class OrgConfigBulkItemSerializer(serializers.Serializer):
     model_map = serializers.JSONField()
 
 
+ORG_CONFIG_BULK_MAX_PAGE_SIZE = 500
+
+
+class OrgConfigBulkQuerySerializer(serializers.Serializer):
+    limit = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=ORG_CONFIG_BULK_MAX_PAGE_SIZE,
+        help_text="Most orgs to return in one page. Without it, every org is "
+        "returned in one answer.",
+    )
+    after_id = serializers.UUIDField(
+        required=False,
+        help_text="Return the orgs after this org id: the next_after_id of the "
+        "page before. Needs limit.",
+    )
+
+    def validate(self, attrs):
+        # Without limit the answer is the full list, which a gateway reads as
+        # every org there is, so it must not start in the middle.
+        if "after_id" in attrs and "limit" not in attrs:
+            raise serializers.ValidationError(
+                {"limit": "limit is required with after_id."}
+            )
+        return attrs
+
+
 class OrgConfigBulkResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = serializers.DictField(child=OrgConfigBulkItemSerializer())
@@ -848,12 +893,36 @@ class OrgConfigBulkResponseSerializer(serializers.Serializer):
         help_text="Orgs with an active config that could not be built. The "
         "gateway keeps their last good config instead of dropping them.",
     )
+    next_after_id = serializers.UUIDField(
+        required=False,
+        help_text="The after_id of the next page. Sent only with limit, while "
+        "more orgs remain.",
+    )
 
 
 class SpendSummaryQuerySerializer(serializers.Serializer):
     period = serializers.ChoiceField(
         choices=("daily", "weekly", "monthly", "total"), required=False
     )
+    org_id = serializers.UUIDField(
+        required=False,
+        help_text="Answer for this organization only. orgs is empty when it has no spend.",
+    )
+    page_size = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=1000,
+        help_text="The most organizations in one answer. Without it, one answer has all of them.",
+    )
+    cursor = serializers.UUIDField(
+        required=False,
+        help_text="next_cursor of the previous page. Needs page_size.",
+    )
+
+    def validate(self, attrs):
+        if "cursor" in attrs and "page_size" not in attrs:
+            raise serializers.ValidationError({"cursor": "Needs page_size."})
+        return attrs
 
 
 class SpendSummaryOrgSerializer(serializers.Serializer):
@@ -867,6 +936,11 @@ class SpendSummaryResultSerializer(serializers.Serializer):
     period = serializers.ChoiceField(choices=("daily", "weekly", "monthly", "total"))
     period_start = serializers.DateTimeField()
     orgs = serializers.DictField(child=SpendSummaryOrgSerializer())
+    next_cursor = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Sent when page_size is set. Empty on the last page.",
+    )
 
 
 class SpendSummaryResponseSerializer(serializers.Serializer):

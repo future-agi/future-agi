@@ -71,8 +71,10 @@ from agentcc.models.mcp_vendor import (
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.project import AgentccProject
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.models.request_attempt import AgentccRequestAttempt
 from agentcc.models.request_log import AgentccRequestLog
 from agentcc.models.request_metric_bucket import AgentccRequestMetricBucket
+from agentcc.models.request_outcome import AgentccRequestOutcome
 from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.models.session import AgentccSession
 from agentcc.models.settled_entries import (
@@ -95,8 +97,10 @@ __all__ = [
     "AgentccAccountPoolRecord",
     "AgentccProject",
     "AgentccAPIKey",
+    "AgentccRequestAttempt",
     "AgentccRequestLog",
     "AgentccRequestMetricBucket",
+    "AgentccRequestOutcome",
     "AgentccOrgConfig",
     "AgentccGuardrailPolicy",
     "AgentccEndUser",

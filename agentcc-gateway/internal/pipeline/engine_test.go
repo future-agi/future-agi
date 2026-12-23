@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,11 @@ func (m *mockPlugin) ProcessResponse(ctx context.Context, rc *models.RequestCont
 	}
 	return ResultContinue()
 }
+
+// mockObserver is a mockPlugin that only reads the request.
+type mockObserver struct{ *mockPlugin }
+
+func (mockObserver) IsPostParallel() bool { return true }
 
 func TestEnginePassThrough(t *testing.T) {
 	providerCalled := false
@@ -266,6 +272,46 @@ func TestEngineContextCancelled(t *testing.T) {
 	}
 	if !rc.Flags.Timeout {
 		t.Error("Timeout flag should be set")
+	}
+}
+
+// A request out of time is a timeout, not whatever refusal a later plugin
+// makes of a context that has ended. Who the caller is still comes first.
+func TestEngineOutOfTimeIsATimeoutAfterAuth(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	for _, keyValid := range []bool{true, false} {
+		auth := &mockPlugin{name: "auth", priority: 20, onReq: func(context.Context, *models.RequestContext) PluginResult {
+			if !keyValid {
+				return ResultError(models.ErrUnauthorized("invalid key"))
+			}
+			return ResultContinue()
+		}}
+		policy := &mockPlugin{name: "toolpolicy", priority: 36, onReq: func(context.Context, *models.RequestContext) PluginResult {
+			return ResultError(models.ErrBadRequest("policy", "cannot read the body"))
+		}}
+		observed := false
+		trace := mockObserver{&mockPlugin{name: "otel", priority: 34, onReq: func(context.Context, *models.RequestContext) PluginResult {
+			observed = true
+			return ResultContinue()
+		}}}
+		rc := models.AcquireRequestContext()
+		err := NewEngine(auth, trace, policy).Process(expired, rc, func(context.Context, *models.RequestContext) error {
+			t.Error("the provider was called")
+			return nil
+		})
+		want := 408
+		if !keyValid {
+			want = 401
+		}
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != want {
+			t.Errorf("valid key %v: got %v, want status %d", keyValid, err, want)
+		}
+		if observed != keyValid {
+			t.Errorf("valid key %v: the trace saw the request = %v", keyValid, observed)
+		}
+		rc.Release()
 	}
 }
 
@@ -505,5 +551,46 @@ func TestEngineProviderFailureLogRedactsCredentials(t *testing.T) {
 		if !strings.Contains(got, "llm.example.test") && !strings.Contains(got, "generativelanguage.googleapis.com") {
 			t.Errorf("%s: the failure log lost the host it failed to reach:\n%s", name, got)
 		}
+	}
+}
+
+// panicObserver is a parallel post-plugin that panics.
+type panicObserver struct{ parallelObserver }
+
+func (p *panicObserver) ProcessResponse(context.Context, *models.RequestContext) PluginResult {
+	panic("observer failed")
+}
+
+type parallelObserver struct {
+	name string
+	ran  atomic.Int32
+}
+
+func (p *parallelObserver) Name() string         { return p.name }
+func (p *parallelObserver) Priority() int        { return 990 }
+func (p *parallelObserver) IsPostParallel() bool { return true }
+func (p *parallelObserver) ProcessRequest(context.Context, *models.RequestContext) PluginResult {
+	return ResultContinue()
+}
+func (p *parallelObserver) ProcessResponse(context.Context, *models.RequestContext) PluginResult {
+	p.ran.Add(1)
+	return ResultContinue()
+}
+
+// A parallel post-plugin runs on its own goroutine, where an unrecovered panic
+// ends the process. The request and the other observers must not notice it.
+func TestParallelPostPluginPanicIsContained(t *testing.T) {
+	other := &parallelObserver{name: "other"}
+	e := NewEngine(&panicObserver{parallelObserver{name: "panics"}}, other)
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.RequestID = "req-panic"
+
+	err := e.Process(context.Background(), rc, func(context.Context, *models.RequestContext) error { return nil })
+	if err != nil {
+		t.Fatalf("Process returned %v, want nil", err)
+	}
+	if got := other.ran.Load(); got != 1 {
+		t.Fatalf("the other observer ran %d times, want 1", got)
 	}
 }

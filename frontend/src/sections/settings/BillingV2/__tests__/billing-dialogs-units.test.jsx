@@ -220,7 +220,7 @@ describe("Billing confirm dialogs keep 24 px above their buttons", () => {
 });
 
 describe("Remove and Delete dialogs keep naming their target while they close", () => {
-  const REMOVE_VISA = "Remove Visa •••• 4242? This cannot be undone.";
+  const REMOVE_VISA = "Remove Visa •••• 4242? This is your default card. Choose another default, or future payments may fail. This cannot be undone.";
   const deleteText = (name) =>
     `Delete "${name}"? This will remove the budget rule and clear any pause flags.`;
 
@@ -344,7 +344,7 @@ describe("Card brands read as names", () => {
     fireEvent.click(screen.getAllByTitle("Remove card")[0]);
     expect(
       within(screen.getByRole("dialog")).getByText(
-        "Remove Visa •••• 4242? This cannot be undone.",
+        "Remove Visa •••• 4242? This is your default card. Choose another default, or future payments may fail. This cannot be undone.",
       ),
     ).toBeInTheDocument();
   });
@@ -366,7 +366,7 @@ describe("Usage budgets say their unit", () => {
   it("shows the unit inside the Threshold field, credits for AI Credits", async () => {
     mount(<BudgetManager />);
     fireEvent.click(await screen.findByRole("button", { name: "Add Budget" }));
-    const threshold = screen.getByLabelText("Threshold");
+    const threshold = screen.getByLabelText(/^Threshold/);
     expect(threshold.closest(".MuiInputBase-root")).toHaveTextContent(
       "credits",
     );
@@ -379,7 +379,7 @@ describe("Usage budgets say their unit", () => {
     expect(
       await screen.findByRole("dialog", { name: "Edit Budget" }),
     ).toBeVisible();
-    const threshold = screen.getByLabelText("Threshold");
+    const threshold = screen.getByLabelText(/^Threshold/);
     expect(threshold).toHaveValue("2500.0000");
     expect(threshold.closest(".MuiInputBase-root")).toHaveTextContent("USD");
   });

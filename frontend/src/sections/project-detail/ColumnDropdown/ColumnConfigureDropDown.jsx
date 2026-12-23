@@ -4,6 +4,7 @@ import {
   InputAdornment,
   Popover,
   TextField,
+  Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -111,7 +112,7 @@ BulkSelectRow.propTypes = {
 // ---------------------------------------------------------------------------
 // Draggable column row
 // ---------------------------------------------------------------------------
-const DraggableColumnRow = ({ id, name, checked, onChange }) => {
+const DraggableColumnRow = ({ id, name, checked, onChange, tip }) => {
   const {
     attributes,
     listeners,
@@ -183,7 +184,13 @@ const DraggableColumnRow = ({ id, name, checked, onChange }) => {
           minWidth: 0,
         }}
       >
-        {name}
+        {tip ? (
+          <Tooltip title={tip} placement="right" arrow>
+            <span>{name}</span>
+          </Tooltip>
+        ) : (
+          name
+        )}
       </Typography>
     </Box>
   );
@@ -194,6 +201,8 @@ DraggableColumnRow.propTypes = {
   name: PropTypes.string.isRequired,
   checked: PropTypes.bool,
   onChange: PropTypes.func,
+  // Where the column comes from, shown on hover (e.g. the Topic column).
+  tip: PropTypes.string,
 };
 
 // ---------------------------------------------------------------------------
@@ -377,6 +386,7 @@ const ColumnConfigureDropDown = ({
                 key={column.id}
                 id={column.id}
                 name={column.name}
+                tip={column.tip}
                 checked={column.isVisible}
                 onChange={(e) => {
                   onColumnChange({ [column.id]: e.target.checked });

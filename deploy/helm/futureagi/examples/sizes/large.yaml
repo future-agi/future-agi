@@ -128,8 +128,8 @@ agentccGateway:
       max_in_flight: 1024
     rate_limiting:
       enabled: true
-      default_rpm: 600
-      global_rpm: 10000
+      global_rpm: 600
+      fair_share_rpm: 10000
   resources:
     requests: {cpu: "2", memory: 1Gi}
     limits: {cpu: "4", memory: 2Gi}

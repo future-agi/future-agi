@@ -43,6 +43,9 @@ from model_hub.apps import (
     operator_startup_mutation_authorized,
 )
 
+# A run that rewrites values needs this confirmation; --dry-run does not.
+CONFIRM = "--external-readers-updated"
+
 
 class _InMemoryQuerySet:
     """Faithful in-memory QuerySet for IntegrationConnection._base_manager unit tests."""
@@ -242,13 +245,13 @@ class TestIntegrationsReencryptLifecycle:
 
         # 3. Run integrations_reencrypt in small chunks (proves cursor pagination).
         run_out = StringIO()
-        call_command("integrations_reencrypt", "--chunk", "2", stdout=run_out)
+        call_command("integrations_reencrypt", "--chunk", "2", CONFIRM, stdout=run_out)
         assert "migrated 5; remaining 0; undecryptable 0" in run_out.getvalue()
         assert connection_store.update_calls == 5
 
         # Re-running is idempotent: 0 migrated, 0 remaining, 0 extra writes.
         rerun_out = StringIO()
-        call_command("integrations_reencrypt", stdout=rerun_out)
+        call_command("integrations_reencrypt", CONFIRM, stdout=rerun_out)
         assert "migrated 0; remaining 0; undecryptable 0" in rerun_out.getvalue()
         assert connection_store.update_calls == 5
 
@@ -328,7 +331,7 @@ class TestIntegrationsReencryptLifecycle:
 
         # Resume: migrates only the remaining 3 rows and reports 0 remaining.
         buf = StringIO()
-        call_command("integrations_reencrypt", "--chunk", "2", stdout=buf)
+        call_command("integrations_reencrypt", "--chunk", "2", CONFIRM, stdout=buf)
         assert "migrated 3; remaining 0; undecryptable 0" in buf.getvalue()
 
         # Drop key A: all 5 rows decrypt cleanly under key B alone.
@@ -356,13 +359,13 @@ class TestIntegrationsReencryptLifecycle:
         # Pass 1: 2 unlocked rows migrated, 1 locked row still remaining -> CommandError.
         buf1 = StringIO()
         with pytest.raises(CommandError, match="remain on an older key"):
-            call_command("integrations_reencrypt", "--chunk", "1", stdout=buf1)
+            call_command("integrations_reencrypt", "--chunk", "1", CONFIRM, stdout=buf1)
         assert "migrated 2; remaining 1; undecryptable 0" in buf1.getvalue()
 
         # Unlock and re-run: finishes the remaining 1 row and exits cleanly.
         connection_store.locked_pks.clear()
         buf2 = StringIO()
-        call_command("integrations_reencrypt", "--chunk", "1", stdout=buf2)
+        call_command("integrations_reencrypt", "--chunk", "1", CONFIRM, stdout=buf2)
         assert "migrated 1; remaining 0; undecryptable 0" in buf2.getvalue()
 
         settings.INTEGRATION_ENCRYPTION_KEYS = key_b
@@ -397,7 +400,7 @@ class TestIntegrationsReencryptLifecycle:
         # Real run migrates the 2 key-A rows, preserves key-B, empty, and stray rows, and raises CommandError.
         buf = StringIO()
         with pytest.raises(CommandError, match="cannot be decrypted"):
-            call_command("integrations_reencrypt", stdout=buf)
+            call_command("integrations_reencrypt", CONFIRM, stdout=buf)
         assert "migrated 2; remaining 0; undecryptable 1" in buf.getvalue()
 
         assert row_empty.encrypted_credentials == b""
@@ -417,19 +420,59 @@ class TestIntegrationsReencryptLifecycle:
         with pytest.raises(EncryptionKeyNotConfigured):
             reencrypt.run()
         with pytest.raises(CommandError, match="INTEGRATION_ENCRYPTION_KEY"):
-            call_command("integrations_reencrypt", stdout=StringIO())
+            call_command("integrations_reencrypt", CONFIRM, stdout=StringIO())
 
         settings.INTEGRATION_ENCRYPTION_KEY = "not-a-valid-fernet-key"
         with pytest.raises(EncryptionKeyNotConfigured):
             reencrypt.run()
         with pytest.raises(CommandError, match="not a valid Fernet key"):
-            call_command("integrations_reencrypt", stdout=StringIO())
+            call_command("integrations_reencrypt", CONFIRM, stdout=StringIO())
 
         settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
         with pytest.raises(CommandError, match="--chunk"):
             call_command("integrations_reencrypt", "--chunk", "0", stdout=StringIO())
         with pytest.raises(ValueError, match="chunk"):
             reencrypt.run(chunk=0)
+
+    def test_a_rewriting_run_needs_external_readers_confirmed(
+        self, settings, connection_store, monkeypatch
+    ):
+        """Without --external-readers-updated a run that would rewrite refuses before
+        it reads or writes a row; --dry-run and the count need no confirmation."""
+        key_a = Fernet.generate_key().decode()
+        key_b = Fernet.generate_key().decode()
+        _configure_keys(settings, "keys_list", key_a)
+        row = connection_store.add(CredentialManager.encrypt({"n": "placeholder"}))
+        stored = row.encrypted_credentials
+        _configure_keys(settings, "keys_list", key_b, key_a)
+
+        runs = []
+        real_run = reencrypt.run
+
+        def recording_run(**kwargs):
+            runs.append(kwargs)
+            return real_run(**kwargs)
+
+        monkeypatch.setattr(reencrypt, "run", recording_run)
+
+        with pytest.raises(CommandError, match="span collector deployment") as refused:
+            call_command("integrations_reencrypt", stdout=StringIO())
+        assert CONFIRM in str(refused.value)
+        assert runs == []
+        assert connection_store.update_calls == 0
+        assert row.encrypted_credentials == stored
+
+        dry = StringIO()
+        with pytest.raises(CommandError, match="remain on an older key"):
+            call_command("integrations_reencrypt", "--dry-run", stdout=dry)
+        assert "migrated 0; remaining 1; undecryptable 0" in dry.getvalue()
+        assert reencrypt.count_left()["total"] == 1
+        assert connection_store.update_calls == 0
+
+        out = StringIO()
+        call_command("integrations_reencrypt", CONFIRM, stdout=out)
+        assert "migrated 1; remaining 0; undecryptable 0" in out.getvalue()
+        assert CredentialManager.on_newest_key(row.encrypted_credentials) is True
 
     def test_real_django_queryset_builds_uuid_cursor_and_skip_locked(self):
         """Verify default COLUMNS cover every BinaryField and enc:: TextField CredentialManager column."""
@@ -696,7 +739,7 @@ class TestIntegrationsReencryptLifecycle:
 
         buf = StringIO()
         with pytest.raises(CommandError, match="cannot be decrypted"):
-            call_command("integrations_reencrypt", stdout=buf)
+            call_command("integrations_reencrypt", CONFIRM, stdout=buf)
         assert "migrated 1; remaining 0; undecryptable 2" in buf.getvalue()
 
         assert row_a.sandbox_token.startswith("enc::")
@@ -758,7 +801,7 @@ class TestIntegrationsReencryptLifecycle:
         # Rotate to [B, A], run command, verify 4 migrated and 0 remaining.
         _configure_keys(settings, "keys_list", key_b, key_a)
         buf = StringIO()
-        call_command("integrations_reencrypt", stdout=buf)
+        call_command("integrations_reencrypt", CONFIRM, stdout=buf)
         output = buf.getvalue()
         assert "migrated 4; remaining 0; undecryptable 0" in output
         assert (
@@ -897,7 +940,7 @@ def test_real_db_reencrypt_rotates_binary_and_enc_text_columns(settings):
     assert dry["undecryptable"] == 0
 
     buf = StringIO()
-    call_command("integrations_reencrypt", "--chunk", "2", stdout=buf)
+    call_command("integrations_reencrypt", "--chunk", "2", CONFIRM, stdout=buf)
     assert "remaining 0; undecryptable 0" in buf.getvalue()
 
     # Retire key A completely: every single DB row must decrypt cleanly under key B alone.
@@ -1308,7 +1351,7 @@ class TestEncryptedTokenFieldReencrypt:
 
         # Real run migrates both old-key rows to key_b, leaves key_b/plaintext/empty/None untouched.
         run_buf = StringIO()
-        call_command("integrations_reencrypt", "--chunk", "2", stdout=run_buf)
+        call_command("integrations_reencrypt", "--chunk", "2", CONFIRM, stdout=run_buf)
         assert "migrated 2; remaining 0; undecryptable 0" in run_buf.getvalue()
         assert "agent-secret-a" not in run_buf.getvalue()
         assert "literal-secret-a" not in run_buf.getvalue()
@@ -1373,7 +1416,7 @@ class TestEncryptedTokenFieldReencrypt:
 
         buf = StringIO()
         with pytest.raises(CommandError, match="cannot be decrypted"):
-            call_command("integrations_reencrypt", stdout=buf)
+            call_command("integrations_reencrypt", CONFIRM, stdout=buf)
         assert "migrated 1; remaining 0; undecryptable 2" in buf.getvalue()
         assert rows[1]["api_key"] == tok_stray
         assert rows[2]["api_key"] == "enc::"
@@ -1651,7 +1694,7 @@ def test_real_db_reencrypt_rotates_managed_upstream_key(settings):
 
     # Real run via management command re-encrypts both rows without leaking secrets.
     buf = StringIO()
-    call_command("integrations_reencrypt", "--chunk", "2", stdout=buf)
+    call_command("integrations_reencrypt", "--chunk", "2", CONFIRM, stdout=buf)
     output = buf.getvalue()
     assert "remaining 0; undecryptable 0" in output
     for secret in (key_a, key_b, active_secret, disabled_secret):

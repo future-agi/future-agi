@@ -12,10 +12,12 @@ then fails on what it asserts.
 """
 
 import json
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 
 from accounts.models import Organization as _Organization
 from accounts.models import User as _User
@@ -24,6 +26,7 @@ from accounts.models.organization_membership import (
 )
 from accounts.models.workspace import Workspace as _Workspace
 from accounts.models.workspace import WorkspaceMembership as _WsMembership
+from agentcc.models import AgentccEndUser, AgentccEndUserConnectLink
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
 from agentcc.models.org_config import AgentccOrgConfig
@@ -88,6 +91,8 @@ pytestmark = pytest.mark.django_db
 
 LIST = "/agentcc/mcp/connect/"
 DISCONNECT = "/agentcc/mcp/connect/{}/"
+# An app of the shipped catalogue whose sign-in is the server's own OAuth.
+CATALOGUE_REF = "cal/mcp@1.0.0"
 ORG_CLIENT_ID = "fake-own-connections-org-client-id"
 ORG_SECRET = "fake-own-connections-org-secret-not-real"
 ROW_KEYS = {
@@ -293,6 +298,122 @@ def test_shared_no_key_and_catalogue_servers_are_not_offered(
     rows = _rows(auth_client)
 
     assert [row["server_id"] for row in rows] == [SERVER_ID]
+
+
+@pytest.mark.parametrize("switch", [None, "false"])
+def test_a_connected_catalogue_app_is_listed_and_disconnects_unless_switched_off(
+    auth_client, organization, config, vendor, monkeypatch, switch
+):
+    monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    _connect(auth_client, vendor)
+    entry = _servers()[SERVER_ID]
+    _set_server(
+        organization,
+        SERVER_ID,
+        {**entry, "catalog_ref": CATALOGUE_REF},
+    )
+    if switch is not None:
+        monkeypatch.setenv("AGENTCC_MCP_CATALOG_ENABLED", switch)
+
+    listed = [row["server_id"] for row in _rows(auth_client)]
+    response = auth_client.delete(DISCONNECT.format(SERVER_ID))
+
+    if switch is None:
+        assert listed == [SERVER_ID]
+        assert response.status_code == 200, response.content
+        assert response.json()["result"]["disconnected"] is True
+    else:
+        assert listed == []
+        assert response.status_code == 404
+
+
+def test_the_sign_in_of_a_catalogue_app_starts_when_the_switch_is_not_set(
+    auth_client, organization, vendor, monkeypatch
+):
+    monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    entry = {**_servers()[SERVER_ID], "catalog_ref": CATALOGUE_REF}
+    _seed(organization, {SERVER_ID: entry})
+
+    _connect(auth_client, vendor)
+
+    assert _row(auth_client)["connected"] is True
+
+
+@pytest.mark.parametrize(
+    "ref,own_app,start",
+    [
+        (CATALOGUE_REF, False, ("unknown", "client_not_confirmed")),
+        (CATALOGUE_REF, True, ("ready", "org_oauth_app")),
+        # A provider that the catalogue does not hold.
+        ("slate-mail/slate-oauth@1.0.0", True, ("unavailable", "sign_in_not_served")),
+    ],
+)
+def test_a_connected_catalogue_app_reads_its_real_readiness(
+    auth_client, organization, user, config, vendor, monkeypatch, ref, own_app, start
+):
+    monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    _connect(auth_client, vendor)
+    _set_server(organization, SERVER_ID, {**_servers()[SERVER_ID], "catalog_ref": ref})
+    if own_app:
+        _org_app(organization, user)
+
+    row = _row(auth_client)
+
+    assert row["connected"] is True
+    assert (row["start"]["state"], row["start"]["reason"]) == start
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        # A provider that the catalogue does not hold.
+        "slate-mail/slate-oauth@1.0.0",
+        # An app of the shipped catalogue that the gateway does not serve.
+        "google-meet/futureagi-rest@1.0.1",
+    ],
+)
+@pytest.mark.parametrize(
+    "way", ["person", "connect link", "shared account", "end user"]
+)
+def test_no_sign_in_starts_for_an_app_that_is_held_back(
+    organization, user, vendor, monkeypatch, way, ref
+):
+    monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    credential = {"mode": "per_user"}
+    if way == "shared account":
+        credential = {"mode": "shared", "kind": "oauth"}
+    entry = {"url": SERVER_URL, "transport": "http", "credential": credential}
+    _seed(organization, {SERVER_ID: {**entry, "catalog_ref": ref}})
+    link = AgentccEndUserConnectLink.objects.create(
+        organization=organization,
+        end_user=AgentccEndUser.objects.create(
+            organization=organization, external_user_id="eu-1"
+        ),
+        server_id=SERVER_ID,
+        expires_at=timezone.now() + timedelta(minutes=10),
+    )
+
+    with pytest.raises(connect.ConnectRefused) as refused:
+        if way == "end user":
+            connect.start_end_user(organization, link)
+        else:
+            binding = None
+            if way == "connect link":
+                binding = connect.seal_binding(
+                    str(organization.pk), SERVER_ID, str(user.pk)
+                )
+            connect.start(
+                organization,
+                user,
+                SERVER_ID,
+                binding,
+                "shared" if way == "shared account" else "user",
+                individual_authenticated=True,
+            )
+
+    assert (refused.value.code, refused.value.status) == ("sign_in_not_served", 409)
+    assert vendor.requests == []
+    assert not AgentccMCPConnectState.objects.exists()
 
 
 def test_a_server_id_names_one_row(auth_client, organization, config):

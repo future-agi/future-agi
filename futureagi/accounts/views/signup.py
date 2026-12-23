@@ -76,6 +76,12 @@ from accounts.services.auth_security_rate import (
     clear_signin_pair,
     login_attempt_keys,
 )
+from accounts.services.credentials_since_invite import (
+    INVITE_PASSWORD_SET_AT,
+    PASSWORD_RESET_AT,
+    send_password_changed_notice,
+    stamp_config,
+)
 from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.password_reset import (
     PasswordResetUnavailable,
@@ -1467,6 +1473,9 @@ def reset_password_confirm(request, uidb64, token):
 
             # Setting a password never reactivates an account an admin deactivated.
             user.password = make_password(new_password)
+            # A completed reset shows the account's owner reads its mail; after
+            # an invite-link password it unlocks the review of what was made.
+            user.config = stamp_config(user.config, PASSWORD_RESET_AT)
             user.save()
 
             # A new password ends every existing session. Refresh credentials
@@ -1522,6 +1531,9 @@ def reset_password_confirm(request, uidb64, token):
             # A sign-in that passed the old password and still waits for its
             # second factor cannot finish now (marked again, after the commit).
             invalidate_challenges(user)
+        # Lists, by name and time, what the account made since an invite-link
+        # password, if anything. Best effort: never fails the reset.
+        send_password_changed_notice(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
@@ -1861,6 +1873,10 @@ def accept_invitation_mail(request, uidb64, token):
                     mark_invite_acceptance_reporting_pending(user)
                 user.password = make_password(new_password)
                 user.is_active = True
+                # Whoever opened the link chose this password. What the account
+                # makes from here on is offered for review once the address's
+                # owner completes a password reset.
+                user.config = stamp_config(user.config, INVITE_PASSWORD_SET_AT)
                 user.save()  # this consumes the token
                 activated_password = True
 
@@ -2093,49 +2109,15 @@ def _account_deletion_error(
     *,
     check_dependents: bool = True,
 ) -> str | None:
-    from django.db.models import Exists
-    from django.db.models.functions import Collate, Lower
-
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
+    from accounts.services.organization_access import (
+        can_manage_member,
+        pending_invite_levels,
+    )
 
     # The caller holds both account locks. Take invite locks before membership
     # locks, in the same order as organization role changes.
-    pending = OrganizationInvite.objects.select_for_update().filter(
-        organization=organization,
-        status=InviteStatus.PENDING,
-    )
-    if target.email.isascii():
-        mailbox = target.email.lower()
-        siblings = (
-            User.objects.alias(mailbox=Lower(Collate("email", "C")))
-            .filter(mailbox=mailbox)
-            .exclude(pk=target.pk)
-        )
-        target_levels: list[int] = list(
-            pending.alias(mailbox=Lower(Collate("target_email", "C")))
-            .filter(
-                Q(accepted_by_id=target.pk)
-                | (
-                    Q(accepted_by__isnull=True)
-                    & (
-                        Q(target_email=target.email)
-                        | (Q(mailbox=mailbox) & ~Exists(siblings))
-                    )
-                )
-            )
-            .order_by("pk")
-            .values_list("level", flat=True)
-        )
-    else:
-        target_levels = list(
-            pending.filter(
-                Q(accepted_by_id=target.pk)
-                | Q(accepted_by__isnull=True, target_email=target.email)
-            )
-            .order_by("pk")
-            .values_list("level", flat=True)
-        )
+    target_levels = pending_invite_levels(target, organization, for_update=True)
     # Rank and organization scope are decided from the same locked history,
     # including rows that can be restored in place.
     actor_membership = Q(user=actor, organization=organization, deleted=False)
@@ -2164,10 +2146,15 @@ def _account_deletion_error(
             target_levels.append(legacy_level)
 
     if (
-        actor_level < Level.ADMIN
-        or not target_levels
+        not target_levels
         or min(target_levels) <= 0
-        or (actor_level < Level.OWNER and actor_level <= max(target_levels))
+        or not can_manage_member(
+            actor,
+            target,
+            organization,
+            actor_level=actor_level,
+            target_level=max(target_levels),
+        )
     ):
         return "You cannot delete a user at or above your own level."
     if has_other_membership or (

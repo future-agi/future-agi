@@ -23,7 +23,8 @@ import { formatPath } from "src/sections/common/Values/faPath";
 
 const JSON_TYPES = new Set(["json", "array", "object", "conversation"]);
 
-const typeOfSchema = (schema, value) => {
+/** The JSON type a schema (or, without one, a value) describes. Pure. */
+export const typeOfSchema = (schema, value) => {
   const t = Array.isArray(schema?.type)
     ? schema.type.find((x) => x !== "null")
     : schema?.type;

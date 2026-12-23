@@ -268,6 +268,7 @@ class _LLMClient:
     """Stands in for EvalLLMClient; the evaluator only sets attributes on it."""
 
     def __init__(self, **_kwargs):
+        self.model = _kwargs.get("model")
         self.last_oversized_attempt = None
         self._gateway_cost = 0
 

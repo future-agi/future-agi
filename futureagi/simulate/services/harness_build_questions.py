@@ -41,7 +41,10 @@ from simulate.services.harness_failure_attribution import (
     REASON_ATTRIBUTION,
     Attribution,
 )
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    still_stopping_error,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1354,11 +1357,9 @@ def answer_build_question(
             )
         is_parked = locked_job.state == HostedHarnessJob.State.PARKED
         if is_parked and _parked_attempt_stopping(locked_job):
-            raise HostedHarnessError(
-                "build_still_stopping",
+            raise still_stopping_error(
+                "build",
                 "This build is still pausing. Try again in a moment.",
-                status_code=409,
-                retryable=True,
             )
         payload = dict(locked_job.payload or {})
         previous_payload = dict(payload)
@@ -1578,11 +1579,9 @@ def answer_build_secret(
 
         is_parked = locked_job.state == HostedHarnessJob.State.PARKED
         if is_parked and _parked_attempt_stopping(locked_job):
-            raise HostedHarnessError(
-                "build_still_stopping",
+            raise still_stopping_error(
+                "build",
                 "This build is still pausing. Try again in a moment.",
-                status_code=409,
-                retryable=True,
             )
 
         previous_payload = dict(payload)
