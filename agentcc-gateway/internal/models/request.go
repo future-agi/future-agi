@@ -1,12 +1,14 @@
 package models
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 )
 
 const maxJSONNestingDepth = 256
@@ -84,6 +86,12 @@ type ChatCompletionRequest struct {
 
 	// Extra captures unknown fields for pass-through to providers.
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// HasUnknownMessageFields is set during UnmarshalJSON when any decoded
+	// message object was null or contained a key outside the canonical wire set
+	// (role, content, name, tool_calls, tool_call_id, thinking_blocks,
+	// reasoning_content, annotations), avoiding a second full-body JSON parse.
+	HasUnknownMessageFields bool `json:"-"`
 }
 
 // AudioConfig represents OpenAI's audio configuration for chat completions
@@ -100,31 +108,45 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
-	// Validate typed routing/framing fields across every occurrence in the
-	// object before map unmarshaling overwrites earlier duplicate keys.
-	var strict struct {
-		Model  string `json:"model"`
-		Stream bool   `json:"stream"`
-	}
-	if err := json.Unmarshal(data, &strict); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil {
 		return err
 	}
-
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	if raw == nil {
+	if tok == nil {
 		return nil
 	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		var raw map[string]json.RawMessage
+		return json.Unmarshal(data, &raw)
+	}
 
-	for k, v := range raw {
-		var err error
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		k, ok := keyTok.(string)
+		if !ok {
+			var raw map[string]json.RawMessage
+			return json.Unmarshal(data, &raw)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return err
+		}
+
 		switch k {
 		case "model":
 			err = json.Unmarshal(v, &r.Model)
 		case "messages":
-			err = json.Unmarshal(v, &r.Messages)
+			var msgs []Message
+			var hasUnknown bool
+			msgs, hasUnknown, err = decodeMessagesWithWireCheck(v)
+			if err == nil {
+				r.Messages = msgs
+				r.HasUnknownMessageFields = hasUnknown
+			}
 		case "temperature":
 			err = json.Unmarshal(v, &r.Temperature)
 		case "top_p":
@@ -172,10 +194,21 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "audio":
 			err = json.Unmarshal(v, &r.Audio)
 		default:
-			if r.Extra == nil {
-				r.Extra = make(map[string]json.RawMessage)
+			// Validate case-insensitive duplicates of typed routing/framing
+			// fields so they fail identically to struct unmarshaling.
+			if strings.EqualFold(k, "model") {
+				var tmp string
+				err = json.Unmarshal(v, &tmp)
+			} else if strings.EqualFold(k, "stream") {
+				var tmp bool
+				err = json.Unmarshal(v, &tmp)
 			}
-			r.Extra[k] = v
+			if err == nil {
+				if r.Extra == nil {
+					r.Extra = make(map[string]json.RawMessage)
+				}
+				r.Extra[k] = v
+			}
 		}
 		if err != nil {
 			var ue *json.UnmarshalTypeError
@@ -186,7 +219,107 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		}
 	}
 
-	return nil
+	_, err = dec.Token() // consume closing '}'
+	return err
+}
+
+func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil, false, nil
+	}
+	var rawMsgs []json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawMsgs); err != nil {
+		var msgs []Message
+		return nil, false, json.Unmarshal(trimmed, &msgs)
+	}
+	msgs := make([]Message, len(rawMsgs))
+	hasUnknown := false
+	for i, rawMsg := range rawMsgs {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(rawMsg, &fields); err != nil {
+			var fallback []Message
+			return nil, false, json.Unmarshal(trimmed, &fallback)
+		}
+		if fields == nil {
+			hasUnknown = true
+			continue
+		}
+		var msg Message
+		needFallback := false
+		for k, val := range fields {
+			var err error
+			switch k {
+			case "role":
+				err = json.Unmarshal(val, &msg.Role)
+			case "content":
+				msg.Content = val
+			case "name":
+				err = json.Unmarshal(val, &msg.Name)
+			case "tool_calls":
+				err = json.Unmarshal(val, &msg.ToolCalls)
+			case "tool_call_id":
+				err = json.Unmarshal(val, &msg.ToolCallID)
+			case "thinking_blocks":
+				msg.ThinkingBlocks = val
+			case "reasoning_content":
+				err = json.Unmarshal(val, &msg.ReasoningContent)
+			case "annotations":
+				msg.Annotations = val
+			case "prefix":
+				hasUnknown = true
+				err = json.Unmarshal(val, &msg.Prefix)
+			case "audio":
+				hasUnknown = true
+				err = json.Unmarshal(val, &msg.Audio)
+			case "refusal":
+				hasUnknown = true
+				err = json.Unmarshal(val, &msg.Refusal)
+			case "reasoning":
+				hasUnknown = true
+				err = json.Unmarshal(val, &msg.Reasoning)
+			case "reasoning_details":
+				hasUnknown = true
+				msg.ReasoningDetails = val
+			case "images":
+				hasUnknown = true
+				msg.Images = val
+			default:
+				hasUnknown = true
+				if isFoldedMessageField(k) {
+					needFallback = true
+				}
+			}
+			if err != nil {
+				return nil, false, err
+			}
+		}
+		if needFallback {
+			msg = Message{}
+			if err := json.Unmarshal(rawMsg, &msg); err != nil {
+				return nil, false, err
+			}
+		}
+		if len(msg.Content) > 0 {
+			msg.contentCache = &parsedContentCache{}
+		}
+		msgs[i] = msg
+	}
+	return msgs, hasUnknown, nil
+}
+
+func isFoldedMessageField(k string) bool {
+	for _, name := range [...]string{
+		"role", "content", "name", "tool_calls", "tool_call_id",
+		"prefix", "audio", "refusal", "thinking_blocks",
+		"reasoning_content", "reasoning", "reasoning_details",
+		"annotations", "images",
+	} {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // logitBiasError names the first logit_bias entry that does not decode, by its
@@ -266,6 +399,10 @@ type Message struct {
 	// on OpenAI-compatible responses. Managed requests refuse this response-only
 	// field: priced input images must use the bounded content-part shape.
 	Images json.RawMessage `json:"images,omitempty"`
+
+	// contentCache caches the single-pass summary of Content across value copies
+	// for messages decoded via ChatCompletionRequest.UnmarshalJSON.
+	contentCache *parsedContentCache
 }
 
 // MessageAudio is generated chat audio (or an ID-only reference to prior audio).

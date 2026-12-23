@@ -1508,7 +1508,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	rc.Request = &req
 	rc.IsStream = req.Stream
 	rc.UserID = req.User
-	if !completeChatWire(body) {
+	if req.HasUnknownMessageFields {
 		rc.GuardrailInputUnsupported = "chat request contains unknown message fields"
 	}
 

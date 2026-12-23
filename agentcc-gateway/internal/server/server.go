@@ -1227,7 +1227,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		})
 		slog.Info("scheduled completions enabled", "workers", cfg.Routing.Scheduled.WorkerCount)
 	}
+	sessionStreams := newSessionStreamRoutes(cfg)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
+	// Bound total and per-org in-flight request body bytes after key auth has
+	// resolved the org identity and before any middleware reads r.Body.
+	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,
@@ -1245,7 +1249,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
 	// GETs (session_streams.go).
-	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, newSessionStreamRoutes(cfg).match)(handler)
+	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, sessionStreams.match)(handler)
 	// Every IP rule (KeyAuth's and the pipeline's, through ClientIP) reads the
 	// client IP this resolves: the TCP peer, or with server.trusted_proxies
 	// the X-Forwarded-For entry its trusted proxies vouch for. With neither

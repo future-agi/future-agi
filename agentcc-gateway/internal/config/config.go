@@ -1040,8 +1040,19 @@ type ServerConfig struct {
 	// answers 503 with Retry-After: 1 before any auth or quota Redis work.
 	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
 	// AGENTCC_MAX_IN_FLIGHT overrides it.
-	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
-	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
+	MaxInFlight int `yaml:"max_in_flight" json:"max_in_flight"`
+	// MaxInFlightBodyBytes caps total request body bytes currently in progress
+	// across all data-plane requests; past it the gateway answers 503 with
+	// Retry-After: 1. Defaults to DefaultMaxInFlightBodyBytes; 0 or less turns
+	// the total body-byte gate off. AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
+	// MaxOrgInFlightBodyBytes caps total request body bytes currently in
+	// progress for a single authenticated org; past it that org's excess
+	// requests get 503 with Retry-After: 1 without affecting other orgs.
+	// Defaults to DefaultMaxOrgInFlightBodyBytes; 0 or less turns the per-org
+	// body-byte gate off. AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxOrgInFlightBodyBytes int64         `yaml:"max_org_in_flight_body_bytes" json:"max_org_in_flight_body_bytes"`
+	DefaultRequestTimeout   time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
 	// asks for in x-agentcc-timeout or a per-model timeout states. Unset, it
@@ -1967,6 +1978,16 @@ func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
 
+const (
+	// DefaultMaxInFlightBodyBytes caps total request body bytes in progress
+	// across all data-plane requests (256 MiB).
+	DefaultMaxInFlightBodyBytes int64 = 256 << 20
+	// DefaultMaxOrgInFlightBodyBytes caps request body bytes in progress for a
+	// single authenticated org (64 MiB), keeping one org from saturating the
+	// replica's memory budget for other orgs.
+	DefaultMaxOrgInFlightBodyBytes int64 = 64 << 20
+)
+
 // loadDefaults contains only defaults compatible with an existing deployment.
 func loadDefaults() *Config {
 	return &Config{
@@ -1980,9 +2001,11 @@ func loadDefaults() *Config {
 			IdleTimeout:           120 * time.Second,
 			ShutdownTimeout:       30 * time.Second,
 			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
-			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
-			MaxInFlight:           DefaultMaxInFlight(),
-			DefaultRequestTimeout: 60 * time.Second,
+			MaxHeaderBytes:          1 << 20, // 1MB (matches Go's default)
+			MaxInFlight:             DefaultMaxInFlight(),
+			MaxInFlightBodyBytes:    DefaultMaxInFlightBodyBytes,
+			MaxOrgInFlightBodyBytes: DefaultMaxOrgInFlightBodyBytes,
+			DefaultRequestTimeout:   60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
 			TLS: ServerTLSConfig{
@@ -2479,6 +2502,21 @@ func envInt(name string, dst *int) {
 	*dst = n
 }
 
+// envInt64 is envInt for a 64-bit integer.
+func envInt64(name string, dst *int64) {
+	v := os.Getenv(name)
+	if v == "" {
+		return
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		slog.Warn("ignoring environment variable: not a whole number",
+			"env", name, "value", v)
+		return
+	}
+	*dst = n
+}
+
 func loadFromEnv(cfg *Config) {
 	// A present empty/invalid value is OFF, never a fallback to YAML true.
 	for name, dst := range map[string]*bool{
@@ -2510,6 +2548,8 @@ func loadFromEnv(cfg *Config) {
 	}
 	envInt("AGENTCC_REDIS_POOL_SIZE", &cfg.Redis.PoolSize)
 	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
+	envInt64("AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxInFlightBodyBytes)
+	envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}

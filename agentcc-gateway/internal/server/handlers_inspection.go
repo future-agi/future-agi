@@ -148,8 +148,7 @@ func completeTextMessage(message models.Message) bool {
 	if len(message.ToolCalls) > 0 || message.ToolCallID != "" || presentJSON(message.ThinkingBlocks) || message.ReasoningContent != "" || presentJSON(message.Annotations) {
 		return false
 	}
-	_, ok := strictTextContent(message.Content, "text", true)
-	return ok
+	return message.ParsedContent().StrictText
 }
 
 func completeTextResponse(resp *models.ChatCompletionResponse) bool {
@@ -164,25 +163,6 @@ func completeTextResponse(resp *models.ChatCompletionResponse) bool {
 	if resp.Usage != nil {
 		raw, _ := json.Marshal(resp.Usage)
 		if !numericJSON(raw) {
-			return false
-		}
-	}
-	return true
-}
-
-// Unknown nested message fields disappear during canonical decoding. Validate
-// the actual incoming shape too, so a successful decode cannot grant evidence.
-func completeChatWire(body []byte) bool {
-	var request map[string]json.RawMessage
-	if json.Unmarshal(body, &request) != nil {
-		return false
-	}
-	var messages []json.RawMessage
-	if json.Unmarshal(request["messages"], &messages) != nil {
-		return false
-	}
-	for _, raw := range messages {
-		if _, ok := inspectionObject(raw, "role content name tool_calls tool_call_id thinking_blocks reasoning_content annotations"); !ok {
 			return false
 		}
 	}
