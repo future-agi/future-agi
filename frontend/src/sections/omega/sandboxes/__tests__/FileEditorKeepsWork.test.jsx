@@ -17,8 +17,8 @@ vi.mock("diff", async (original) => {
   return { ...actual, diffArrays: vi.fn(actual.diffArrays) };
 });
 
-const notFound = () =>
-  Object.assign(new Error("No such file."), {
+const notFound = (words = "No such file.") =>
+  Object.assign(new Error(words), {
     state: "not-found",
     status: 404,
     code: "not_found",
@@ -126,6 +126,19 @@ async function edit(name, value) {
   type(value);
 }
 const save = () => fireEvent.click(screen.getByTestId("file-save"));
+async function newFile(path) {
+  fireEvent.click(screen.getByTestId("new-file"));
+  fireEvent.change(screen.getByTestId("new-file-name"), {
+    target: { value: path },
+  });
+  fireEvent.click(screen.getByTestId("new-file-create"));
+  await screen.findByTestId("file-editor");
+}
+const leaving = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
 /** The next write waits until the test lets it end. */
 function holdWrite({ api, files }) {
   const held = {};
@@ -209,11 +222,6 @@ describe("text typed in the file editor", () => {
   it("asks before the window closes only while something is unsaved", async () => {
     const { api } = filesApi({ "report.md": "one\n" });
     show(<FilesTab sandbox={sandbox} />, { api });
-    const leaving = () => {
-      const event = new Event("beforeunload", { cancelable: true });
-      window.dispatchEvent(event);
-      return event.defaultPrevented;
-    };
     await openFile("report.md");
     await screen.findByTestId("file-content");
     expect(leaving()).toBe(false);
@@ -224,6 +232,20 @@ describe("text typed in the file editor", () => {
     save();
     await screen.findByTestId("file-saved");
     expect(leaving()).toBe(false);
+  });
+
+  it("doesn't hold up a switch to another workspace, which has already moved the tab there", async () => {
+    const { api } = filesApi({ "report.md": "one\n" });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("report.md", "one\ntwo\n");
+    expect(leaving()).toBe(true);
+    // What the workspace and company menus do before they load the page again.
+    sessionStorage.setItem("workspaceId", "another-workspace");
+    try {
+      expect(leaving()).toBe(false);
+    } finally {
+      sessionStorage.removeItem("workspaceId");
+    }
   });
 
   it("is discarded by Cancel only after a question", async () => {
@@ -253,6 +275,80 @@ describe("text typed in the file editor", () => {
     );
     expect(screen.getByTestId("file-editor")).toHaveValue("one\ntwo\n");
     expect(api.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("is kept, with the reason, when the sandbox itself can't be found", async () => {
+    const { api, announce } = filesApi({ "report.md": "one\n" });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("report.md", "one\ntwo\n");
+    api.readFile.mockRejectedValue(notFound());
+    api.get.mockRejectedValue(notFound("Sandbox not found."));
+    await announce("report.md");
+    save();
+    expect(await screen.findByTestId("file-save-error")).toHaveTextContent(
+      "Sandbox not found. Your text is still here.",
+    );
+    expect(screen.queryByTestId("file-changed")).toBeNull();
+    expect(screen.getByTestId("file-editor")).toHaveValue("one\ntwo\n");
+    expect(api.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("is kept when the sandbox fell asleep just before Save, and says what to do", async () => {
+    const { api } = filesApi({ "report.md": "one\n" });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("report.md", "one\ntwo\n");
+    api.readFile.mockRejectedValue(
+      Object.assign(new Error("Sandbox is hibernated; POST /resume."), {
+        status: 409,
+        code: "conflict",
+        detail: { state: "hibernated" },
+      }),
+    );
+    save();
+    expect(await screen.findByTestId("file-save-error")).toHaveTextContent(
+      "The sandbox went to sleep. Resume it and save again. Your text is still here.",
+    );
+    expect(screen.getByTestId("file-editor")).toHaveValue("one\ntwo\n");
+  });
+
+  it("is there again for a new file in a folder that isn't there yet", async () => {
+    const { api } = filesApi({ "other.txt": "x\n" });
+    const top = await api.listFiles();
+    api.listFiles.mockImplementation(async (_id, path) => {
+      if (path) throw notFound();
+      return top;
+    });
+    show(<Tabs />, { api });
+    await row("other.txt");
+    await newFile("src/app.py");
+    type("print(1)");
+    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+    fireEvent.click(screen.getByRole("button", { name: "Files" }));
+    expect(await screen.findByTestId("file-editor")).toHaveValue("print(1)");
+    expect(await screen.findByTestId("files-no-folder")).toHaveTextContent(
+      "This folder isn't in the sandbox yet.",
+    );
+    expect(screen.queryByText("Sandbox not found")).toBeNull();
+  });
+
+  it("goes along when the folder of a new file is renamed", async () => {
+    const { api } = filesApi({});
+    api.listFiles.mockResolvedValue({
+      path: "",
+      entries: [{ name: "docs", directory: true }],
+    });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await row("docs");
+    await newFile("docs/new.txt");
+    type("first idea");
+    await rename("docs", "papers");
+    await waitFor(() =>
+      expect(screen.getByTestId("file-viewer")).toHaveTextContent(
+        "papers/new.txt",
+      ),
+    );
+    expect(screen.getByTestId("file-editor")).toHaveValue("first idea");
+    expect(screen.queryByTestId("files-unsaved")).toBeNull();
   });
 
   it("goes along when the file is renamed", async () => {
@@ -341,12 +437,28 @@ describe("text typed in the file editor", () => {
     );
   });
 
-  it("opens a file with a name that every object has", async () => {
-    const { api } = filesApi({ constructor: "one\n" });
-    show(<FilesTab sandbox={sandbox} />, { api });
-    await openFile("constructor");
-    expect(await screen.findByTestId("file-content")).toHaveTextContent("one");
-  });
+  it.each(["constructor", "__proto__"])(
+    "is kept in a file named %s, like something every object has",
+    async (name) => {
+      const { api } = filesApi(
+        Object.fromEntries([
+          [name, "one\n"],
+          ["other.txt", "x\n"],
+        ]),
+      );
+      show(<FilesTab sandbox={sandbox} />, { api });
+      await openFile(name);
+      expect(await screen.findByTestId("file-content")).toHaveTextContent(
+        "one",
+      );
+      fireEvent.click(screen.getByTestId("file-edit"));
+      type("one\ntwo\n");
+      await openFile("other.txt");
+      await screen.findByTestId("file-content");
+      await openFile(name);
+      expect(screen.getByTestId("file-editor")).toHaveValue("one\ntwo\n");
+    },
+  );
 });
 
 describe("saving a file that changed in the sandbox meanwhile", () => {
@@ -435,6 +547,16 @@ describe("saving a file that changed in the sandbox meanwhile", () => {
     expect(screen.getByTestId("file-editor")).toHaveValue(MINE);
   });
 
+  it("is said while typing, when only the list shows the change", async () => {
+    const { api, change } = filesApi({ "config.txt": BEFORE });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("config.txt", MINE);
+    change("config.txt", THEIRS);
+    // What the page does every few seconds where no live events come.
+    fireEvent.click(screen.getByTestId("files-refresh"));
+    expect(await screen.findByTestId("file-changed")).toBeInTheDocument();
+  });
+
   it("follows the file while nothing was typed", async () => {
     const { api, change, announce } = filesApi({ "config.txt": BEFORE });
     show(<FilesTab sandbox={sandbox} />, { api });
@@ -465,6 +587,19 @@ describe("saving a file that changed in the sandbox meanwhile", () => {
     fireEvent.click(screen.getByTestId("file-changed-overwrite"));
     await screen.findByTestId("file-saved");
     expect(files.get("config.txt")).toBe(MINE);
+  });
+
+  it("closes a file that was deleted when the typed text is dropped", async () => {
+    const { api, change } = filesApi({ "config.txt": BEFORE });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("config.txt", MINE);
+    change("config.txt", null);
+    save();
+    const drop = await screen.findByTestId("file-changed-theirs");
+    await waitFor(() => expect(drop).toBeEnabled());
+    fireEvent.click(drop);
+    expect(screen.queryByTestId("file-viewer")).toBeNull();
+    expect(screen.getByText(/Choose a file to read/)).toBeInTheDocument();
   });
 
   it("doesn't replace a file of the same name that appeared while a new one was typed", async () => {
@@ -543,12 +678,34 @@ describe("saving a file that changed in the sandbox meanwhile", () => {
     expect(screen.getByTestId("file-editor")).toHaveValue("id, a note");
   }, 30_000);
 
-  it("compares the two unchanged texts once, not at every letter", async () => {
-    await clash();
+  it("compares nothing while a person types, and joins all of it", async () => {
+    const { files } = await clash();
+    await waitFor(() =>
+      expect(screen.getByTestId("file-changed-both")).toBeEnabled(),
+    );
     diffArrays.mockClear();
-    type(`${MINE}m`);
-    type(`${MINE}mo`);
-    expect(diffArrays).toHaveBeenCalledTimes(2);
+    type(MINE.replace("eu", "eur"));
+    type(MINE.replace("eu", "euro"));
+    expect(diffArrays).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("file-changed-both"));
+    save();
+    await waitFor(() =>
+      expect(files.get("config.txt")).toBe(THEIRS.replace("us", "euro")),
+    );
+  });
+
+  it("joins nothing when the last letters are in a line that changed there too", async () => {
+    await clash();
+    const both = screen.getByTestId("file-changed-both");
+    await waitFor(() => expect(both).toBeEnabled());
+    const typed = MINE.replace("3", "7");
+    type(typed);
+    fireEvent.click(both);
+    expect(screen.getByTestId("file-editor")).toHaveValue(typed);
+    await waitFor(() =>
+      expect(screen.queryByTestId("file-changed-both")).toBeNull(),
+    );
+    expect(screen.getByTestId("file-changed")).toBeInTheDocument();
   });
 
   it("can keep both changes in a Windows file that got a line from a program", async () => {

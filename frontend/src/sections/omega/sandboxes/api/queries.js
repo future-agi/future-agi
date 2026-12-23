@@ -300,12 +300,36 @@ export function useSandboxNetworkPolicy(id, enabled = true) {
 
 export const DEFAULT_FILE_WATCH_POLL_MS = 5_000;
 
+/**
+ * A 404 for a path reads the same whether that path or the whole sandbox isn't
+ * there. Only when the sandbox itself still answers is it the path
+ * (`error.pathGone`); otherwise what the sandbox says counts.
+ */
+async function readPath(api, id, read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error?.state !== OMEGA_STATE.NOT_FOUND && error?.status !== 404)
+      throw error;
+    const sandbox = await api.get(id);
+    if (sandbox?.state !== "destroyed") error.pathGone = true;
+    throw error;
+  }
+}
+
+/** One file as text; `error.pathGone` when the sandbox is there without it. */
+export const readFile = (api, id, path) =>
+  readPath(api, id, () => api.readFile(id, path));
+
 export function useFileList(id, path, enabled) {
   const api = useSandboxesApi();
   const scope = useScope();
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "files", path),
-    queryFn: () => api.listFiles(id, path),
+    queryFn: () =>
+      path
+        ? readPath(api, id, () => api.listFiles(id, path))
+        : api.listFiles(id, path),
     enabled: Boolean(id) && enabled,
     retry,
   });
@@ -584,7 +608,7 @@ export function useFileContent(id, relPath) {
   const scope = useScope();
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "file", relPath),
-    queryFn: () => api.readFile(id, relPath),
+    queryFn: () => readFile(api, id, relPath),
     enabled: Boolean(id) && Boolean(relPath),
     retry,
   });

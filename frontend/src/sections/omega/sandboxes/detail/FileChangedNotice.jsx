@@ -6,6 +6,8 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
+import { useDebounce } from "src/hooks/use-debounce";
+
 import { baseName } from "../lib/files";
 import {
   changedLines,
@@ -26,6 +28,9 @@ const COLORS = {
   same: "text.secondary",
   gap: "text.disabled",
 };
+
+/** Joining long texts takes a moment, so it waits until nobody types. */
+const TYPING_PAUSE_MS = 500;
 
 /** Comparing only helps to decide: when it fails, the typed text stays in reach. */
 function attempt(compare) {
@@ -117,10 +122,18 @@ export default function FileChangedNotice({
         : attempt(() => edits(base, theirs)),
     [base, theirs],
   );
+  const settled = useDebounce(text, TYPING_PAUSE_MS);
   const merged = useMemo(
-    () => attempt(() => mergeTexts(base, text, others)),
-    [base, text, others],
+    () => attempt(() => mergeTexts(base, settled, others)),
+    [base, settled, others],
   );
+  const keepBoth = () => {
+    const joined =
+      settled === text ? merged : attempt(() => mergeTexts(base, text, others));
+    // The last letters may stand in a line that changed there as well; the
+    // button goes away with the next look.
+    if (joined !== null) onKeepBoth(joined);
+  };
   let title = `${name} changed in the sandbox while you were editing it`;
   let detail = "Your text is not saved yet, and nothing was overwritten.";
   if (!now) {
@@ -156,7 +169,7 @@ export default function FileChangedNotice({
               size="small"
               variant="contained"
               disabled={busy}
-              onClick={() => onKeepBoth(merged)}
+              onClick={keepBoth}
               data-testid="file-changed-both"
             >
               Keep both changes

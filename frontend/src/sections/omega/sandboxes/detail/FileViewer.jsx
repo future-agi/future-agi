@@ -8,9 +8,8 @@ import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 
 import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
-import { OMEGA_STATE } from "src/sections/omega/shared";
 
-import { useFileContent, useSaveFile } from "../api/queries";
+import { readFile, useFileContent, useSaveFile } from "../api/queries";
 import { LoadingRows } from "../components/SessionGate";
 import SandboxErrorState from "../components/SandboxErrorState";
 import SandboxIcon from "../components/SandboxIcon";
@@ -24,8 +23,11 @@ import FilePreview from "./FilePreview";
 const monoFont =
   '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
-const isGone = (error) =>
-  error?.state === OMEGA_STATE.NOT_FOUND || error?.status === 404;
+/** What Save says when the file can't be read first. */
+const saveError = (error) =>
+  error?.code === "conflict" && error.detail?.state === "hibernated"
+    ? new Error("The sandbox went to sleep. Resume it and save again.")
+    : error;
 
 const isText = (file) => file?.encoding === "utf8" && !file.truncated;
 
@@ -111,9 +113,9 @@ export default function FileViewer({
     sandboxId,
     path,
     async (api, sent) => {
-      const now = await api.readFile(sandboxId, path).catch((error) => {
-        if (isGone(error)) return null;
-        throw error;
+      const now = await readFile(api, sandboxId, path).catch((error) => {
+        if (error?.pathGone) return null;
+        throw saveError(error);
       });
       if (!mayReplace(sent, now)) {
         setFound({ now, at: Date.now() });
@@ -156,7 +158,7 @@ export default function FileViewer({
   // the page's own read, which follows the live watch.
   let known = null;
   if (editing) {
-    if (isGone(file.error)) known = { now: null, at: file.errorUpdatedAt };
+    if (file.error?.pathGone) known = { now: null, at: file.errorUpdatedAt };
     else if (file.data) known = { now: file.data, at: file.dataUpdatedAt };
     if (found && (!known || found.at >= known.at)) known = found;
   }
@@ -187,7 +189,7 @@ export default function FileViewer({
     save.reset();
     change(null);
     // There is no file to go back to.
-    if (isNew) onClose?.();
+    if (isNew || known?.now === null) onClose?.();
   };
 
   const data = file.data;
@@ -230,7 +232,7 @@ export default function FileViewer({
       <SandboxErrorState
         compact
         error={file.error}
-        notFoundTitle="File not found"
+        notFoundTitle={file.error.pathGone ? "File not found" : undefined}
         onRetry={() => file.refetch()}
       />
     );

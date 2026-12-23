@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -30,8 +30,9 @@ import SandboxErrorState, { errorCopy } from "../components/SandboxErrorState";
 import SandboxIcon from "../components/SandboxIcon";
 import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
-import { useDraftPaths, useFileDrafts } from "../lib/fileDrafts";
+import { isUnder, useDraftPaths, useFileDrafts } from "../lib/fileDrafts";
 import {
+  baseName,
   fileErrorMessage,
   joinPath as join,
   newFilePath,
@@ -583,6 +584,15 @@ export default function FilesTab({ sandbox }) {
     setWatchEvent(null);
   }, [sandbox.id, dir]);
 
+  const openPath = open?.path;
+  const readOpenFileAgain = useCallback(
+    () =>
+      void queryClient.invalidateQueries({
+        queryKey: sandboxKeys.sub(scope, sandbox.id, "file", openPath),
+      }),
+    [queryClient, scope, sandbox.id, openPath],
+  );
+
   useEffect(() => {
     const current = listing.data?.entries;
     if (!Array.isArray(current)) return;
@@ -611,9 +621,12 @@ export default function FilesTab({ sandbox }) {
         }
       }
       if (summary) setWatchEvent(summary);
+      // Without live events the list is what shows that the open file changed.
+      const name = openPath && parentOf(openPath) === dir && baseName(openPath);
+      if (name && prevMap.get(name) !== nextMap.get(name)) readOpenFileAgain();
     }
     prevEntriesRef.current = nextMap;
-  }, [listing.data]);
+  }, [listing.data, dir, openPath, readOpenFileAgain]);
 
   const fileWatch = useFileWatch(sandbox.id, dir, {
     enabled: live && watchActive && !listing.error,
@@ -622,9 +635,7 @@ export default function FilesTab({ sandbox }) {
       if (summary) setWatchEvent(summary);
       // The list is read again by the watch itself; so is the open file.
       if (open && [event.path, event.previousPath].includes(open.path))
-        void queryClient.invalidateQueries({
-          queryKey: sandboxKeys.sub(scope, sandbox.id, "file", open.path),
-        });
+        readOpenFileAgain();
     },
   });
 
@@ -705,11 +716,14 @@ export default function FilesTab({ sandbox }) {
     if (change.kind === "moved") drafts.move(change.from, change.to);
     if (change.kind === "deleted") drafts.drop(change.path);
     if (!open) return;
-    if (change.kind === "moved" && open.path === change.from)
-      setOpen({ ...open, path: change.to });
+    if (change.kind === "moved" && isUnder(open.path, change.from))
+      setOpen({
+        ...open,
+        path: `${change.to}${open.path.slice(change.from.length)}`,
+      });
     if (
       change.kind === "deleted" &&
-      (open.path === change.path || open.path.startsWith(`${change.path}/`))
+      isUnder(open.path, change.path)
     )
       setOpen(null);
   };
@@ -869,7 +883,19 @@ export default function FilesTab({ sandbox }) {
             <LoadingRows rows={3} />
           </Box>
         )}
-        {listing.error && (
+        {listing.error?.pathGone && (
+          <Typography
+            typography="s1"
+            color="text.secondary"
+            sx={{ p: 2 }}
+            data-testid="files-no-folder"
+          >
+            {unsaved.some((path) => isUnder(path, dir))
+              ? "This folder isn't in the sandbox yet. It is made when you save your file."
+              : "This folder isn't in the sandbox any more."}
+          </Typography>
+        )}
+        {listing.error && !listing.error.pathGone && (
           <SandboxErrorState
             compact
             error={listing.error}

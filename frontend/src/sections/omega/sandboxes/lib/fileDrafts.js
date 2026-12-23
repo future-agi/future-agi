@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { readSessionWorkspace } from "src/contexts/WorkspaceContext";
+
 import { useScope } from "../api/queries";
 
 /**
@@ -16,15 +18,22 @@ import { useScope } from "../api/queries";
  * end in \r\n, and the text of a save that is on its way.
  */
 const ROOT = "omega-sandbox-drafts";
-const NONE = Object.freeze({});
+// A Map, because a file may be named like something every object has.
+const NONE = new Map();
 const keyOf = (scope, sandboxId) => [ROOT, scope, sandboxId];
 
 const guarded = new WeakSet();
 
+/**
+ * Unsaved text in the workspace this tab works in. Switching to another
+ * workspace or company moves the tab there first and loads the page after
+ * that: a "Stay" then would leave the old page on the new workspace, where
+ * nothing of it can be saved, so that switch is not held up.
+ */
 const anyDraft = (queryClient) =>
   queryClient
-    .getQueriesData({ queryKey: [ROOT] })
-    .some(([, drafts]) => drafts && Object.keys(drafts).length > 0);
+    .getQueriesData({ queryKey: [ROOT, readSessionWorkspace().id ?? "none"] })
+    .some(([, drafts]) => drafts?.size > 0);
 
 /** One listener per app, which looks for drafts at the moment of leaving. */
 function askBeforeClosing(queryClient) {
@@ -39,8 +48,8 @@ function askBeforeClosing(queryClient) {
   });
 }
 
-const paths = Object.keys;
-const isUnder = (path, folder) =>
+const paths = (drafts) => [...drafts.keys()];
+export const isUnder = (path, folder) =>
   path === folder || path.startsWith(`${folder}/`);
 
 /** The files of a sandbox with unsaved text, the one typed in last at the end. */
@@ -54,7 +63,7 @@ export function useDraftPaths(sandboxId) {
     staleTime: Infinity,
     gcTime: Infinity,
     // Typing changes a draft, not this list, so the page isn't drawn again.
-    select: Object.keys,
+    select: paths,
   });
   return data;
 }
@@ -66,35 +75,33 @@ export function useFileDrafts(sandboxId) {
   return useMemo(() => {
     const key = keyOf(scope, sandboxId);
     const all = () => queryClient.getQueryData(key) ?? NONE;
-    const set = (entries) =>
-      queryClient.setQueryData(key, Object.fromEntries(entries));
+    const set = (entries) => queryClient.setQueryData(key, new Map(entries));
     return {
-      // A file may be named like something every object has ("constructor").
-      read: (path) => (Object.hasOwn(all(), path) ? all()[path] : null),
+      read: (path) => all().get(path) ?? null,
       /** Whether a file of this name, or in this folder, has unsaved text. */
       has: (path) => paths(all()).some((own) => isUnder(own, path)),
       keep(path, draft) {
         askBeforeClosing(queryClient);
-        const others = Object.entries(all()).filter(([own]) => own !== path);
+        const others = [...all()].filter(([own]) => own !== path);
         set([...others, [path, draft]]);
       },
       /** Forget the draft of a file, or of everything in a folder. */
       drop(path) {
         if (paths(all()).some((own) => isUnder(own, path)))
-          set(Object.entries(all()).filter(([own]) => !isUnder(own, path)));
+          set([...all()].filter(([own]) => !isUnder(own, path)));
       },
       /** A file or folder was renamed or moved: its drafts go with it. */
       move(from, to) {
         if (paths(all()).some((own) => isUnder(own, from)))
           set(
-            Object.entries(all()).map(([own, draft]) => [
+            [...all()].map(([own, draft]) => [
               isUnder(own, from) ? `${to}${own.slice(from.length)}` : own,
               draft,
             ]),
           );
       },
       clear() {
-        if (paths(all()).length > 0) set([]);
+        if (all().size > 0) set([]);
       },
     };
   }, [queryClient, scope, sandboxId]);
