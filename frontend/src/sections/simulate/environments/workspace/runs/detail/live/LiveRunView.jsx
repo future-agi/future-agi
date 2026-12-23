@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Box, IconButton, Skeleton, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
@@ -19,18 +19,9 @@ import LiveRunBanners from "./LiveRunBanners";
 import LiveRunRightPane from "./LiveRunRightPane";
 import LiveScenarioList from "./LiveScenarioList";
 import useLiveTrialSelection from "./useLiveTrialSelection";
-import {
-  LIVE_CLOCK_TICK_INTERVAL_MS,
-  LIVE_RUN_COPY,
-} from "./liveRunView.constants";
-import {
-  computeElapsedSeconds,
-  computeEstimatedServerNowMs,
-  computePauseCountdownSeconds,
-  computeStalledState,
-  normalizeLiveCounts,
-  parseIsoMs,
-} from "./liveRunTiming";
+import { LIVE_RUN_COPY } from "./liveRunView.constants";
+import { normalizeLiveCounts } from "./liveRunTiming";
+import { useLiveRunClock, useLiveRunTime } from "./liveRunClock";
 
 function resolveSlot(slot, context) {
   return typeof slot === "function" ? slot(context) : slot;
@@ -143,6 +134,35 @@ LiveRunLoadingShell.propTypes = {
   onBack: PropTypes.func,
 };
 
+function TimedHeader({ clock, ...header }) {
+  return (
+    <LiveRunHeader
+      {...header}
+      elapsedSeconds={useLiveRunTime(clock, "elapsedSeconds")}
+      isStalled={useLiveRunTime(clock, "isStalled")}
+    />
+  );
+}
+
+TimedHeader.propTypes = {
+  clock: PropTypes.object.isRequired,
+};
+
+function TimedBanners({ clock, ...banners }) {
+  return (
+    <LiveRunBanners
+      {...banners}
+      isStalled={useLiveRunTime(clock, "isStalled")}
+      stalledSeconds={useLiveRunTime(clock, "stalledSeconds")}
+      pauseRetrySeconds={useLiveRunTime(clock, "pauseRetrySeconds")}
+    />
+  );
+}
+
+TimedBanners.propTypes = {
+  clock: PropTypes.object.isRequired,
+};
+
 export default function LiveRunView({
   env,
   executionId,
@@ -168,43 +188,7 @@ export default function LiveRunView({
   const isTerminal = Boolean(liveRun?.isTerminal);
   const isLoading = Boolean(liveRun?.isLoading);
 
-  const [clientNowMs, setClientNowMs] = useState(() => Date.now());
-  const clockAnchorRef = useRef({
-    serverNowKey: null,
-    serverMs: null,
-    clientMs: null,
-  });
-
-  const parsedServerNowMs = parseIsoMs(serverNow);
-  if (
-    serverNow !== clockAnchorRef.current.serverNowKey &&
-    parsedServerNowMs != null
-  ) {
-    clockAnchorRef.current = {
-      serverNowKey: serverNow,
-      serverMs: parsedServerNowMs,
-      clientMs: Date.now(),
-    };
-  }
-
-  const pauseKey = run?.pause
-    ? `${run.pause.provider}:${run.pause.status_code}:${run.pause.retry_after_s}:${run.pause.since ?? ""}`
-    : null;
-  const pauseObservedAtRef = useRef({ key: null, clientMs: null });
-  if (pauseKey !== pauseObservedAtRef.current.key) {
-    pauseObservedAtRef.current = {
-      key: pauseKey,
-      clientMs: pauseKey ? Date.now() : null,
-    };
-  }
-
-  useEffect(() => {
-    if (!run || isTerminal) return undefined;
-    const intervalId = setInterval(() => {
-      setClientNowMs(Date.now());
-    }, LIVE_CLOCK_TICK_INTERVAL_MS);
-    return () => clearInterval(intervalId);
-  }, [run, isTerminal]);
+  const clock = useLiveRunClock({ run, serverNow, isTerminal });
 
   const isControlledSelection = selectedTrialId !== undefined;
   const trialSelection = useLiveTrialSelection({
@@ -322,45 +306,6 @@ export default function LiveRunView({
     }
     return null;
   }
-
-  const effectiveClientNowMs = Math.max(
-    clientNowMs,
-    clockAnchorRef.current.clientMs ?? clientNowMs,
-  );
-  const estimatedServerNowMs = computeEstimatedServerNowMs({
-    serverNow,
-    anchorServerMs: clockAnchorRef.current.serverMs,
-    anchorClientMs: clockAnchorRef.current.clientMs,
-    clientNowMs: effectiveClientNowMs,
-  });
-
-  const elapsedSeconds = computeElapsedSeconds({
-    startedAt: run.started_at,
-    endedAt: run.ended_at,
-    estimatedServerNowMs,
-  });
-
-  const stalledState = computeStalledState({
-    status: run.status,
-    lastEventAt: run.last_event_at,
-    estimatedServerNowMs,
-  });
-
-  const pauseFallbackElapsedSeconds =
-    pauseObservedAtRef.current.clientMs != null
-      ? Math.max(
-          0,
-          Math.floor(
-            (effectiveClientNowMs - pauseObservedAtRef.current.clientMs) / 1000,
-          ),
-        )
-      : 0;
-
-  const pauseRetrySeconds = computePauseCountdownSeconds({
-    pause: run.pause,
-    estimatedServerNowMs,
-    fallbackElapsedSeconds: pauseFallbackElapsedSeconds,
-  });
 
   const normalizedCounts = normalizeLiveCounts(run.counts);
   const resolvedStage = stageFor(run.agent);
@@ -488,12 +433,11 @@ export default function LiveRunView({
         bgcolor: "background.paper",
       }}
     >
-      <LiveRunHeader
+      <TimedHeader
+        clock={clock}
         run={run}
         envName={env?.name ?? ""}
         executionId={executionId}
-        elapsedSeconds={elapsedSeconds}
-        isStalled={stalledState.isStalled}
         isPaused={Boolean(run.pause) && !isTerminal}
         onBack={onBack}
         stopControlSlot={stopControlSlot}
@@ -501,11 +445,9 @@ export default function LiveRunView({
         epochBarSlot={epochBarSlot}
       />
 
-      <LiveRunBanners
+      <TimedBanners
+        clock={clock}
         run={run}
-        isStalled={stalledState.isStalled}
-        stalledSeconds={stalledState.silenceSeconds}
-        pauseRetrySeconds={pauseRetrySeconds}
         creditBanner={creditBanner}
         groupBarSlot={groupBarSlot}
         stopBannerSlot={stopBannerSlot}
