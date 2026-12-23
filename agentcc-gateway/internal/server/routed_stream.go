@@ -135,10 +135,12 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// an upstream status, or that its caller stopped before any answer,
 		// stays void. Read before finish, which
 		// releases the attempt's context.
-		unanswered := err != nil && usage.NeedsTokenEstimate() && !callerStoppedStream(ctx, false) && sent.unanswered(beginCtx, err)
+		// The gateway's own shutdown stops a start as its caller does.
+		stopped := callerStoppedStream(ctx, false) || isServerShutdown(ctx)
+		unanswered := err != nil && usage.NeedsTokenEstimate() && !stopped && sent.unanswered(beginCtx, err)
 		// Why a start that was sent ended before its first chunk, including
 		// a caller's stop (not charged at the hold, but still why it ended).
-		if err != nil && (unanswered || (sent.written.Load() && callerStoppedStream(ctx, false))) {
+		if err != nil && (unanswered || (sent.written.Load() && stopped)) {
 			markCallEnd(rc, callEndAfter(err, attemptCtx, beginCtx))
 		}
 		finish(chunk, usage, err)
@@ -236,7 +238,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 						}
 						break
 					}
-					err := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
+					err := h.retryLeasedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, fbLease, func(kind models.AttemptKind, previous error) error {
 						return openStream(ctx, fbProvider, fbProviderID, kind, previous, false)
 					})
 					if err == nil {
@@ -248,7 +250,6 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 						return nil
 					}
 					fbHold.Rollback()
-					fbLease.Complete(ctx, err)
 					lastErr = err
 					if isGatewayToolRequestError(err) {
 						rc.Request.Model = originalModel
@@ -351,11 +352,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		if admitErr != nil {
 			return tryModelFallbacks(admitErr)
 		}
-		if err := h.retryRoutedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
+		if err := h.retryLeasedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, directLease, func(kind models.AttemptKind, previous error) error {
 			return openStream(ctx, provider, rc.Provider, kind, previous, false)
 		}); err != nil {
 			directHold.Rollback()
-			directLease.Complete(ctx, err)
 			return tryModelFallbacks(err)
 		}
 		directHold.Attach(rc)

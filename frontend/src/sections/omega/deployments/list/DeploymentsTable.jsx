@@ -16,7 +16,9 @@ import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import { StatusChip } from "../components/StatusChip";
+import ManageMenu from "../detail/manage/ManageMenu";
 import { displayUrl, relativeTime } from "../lib/format";
+import { deleteFailureOf } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
 import { observeLinkState } from "../lib/runMetrics";
@@ -32,16 +34,16 @@ import {
 } from "./RunMetricCells";
 
 const COLUMNS = [
-  { label: "Name", width: "16%" },
-  { label: "Status", width: "11%" },
-  { label: "Live revision", width: "9%" },
-  { label: "URL", width: "13%" },
+  { label: "Name", width: "15%" },
+  { label: "Status", width: "13%" },
+  { label: "Live revision", width: "8%" },
+  { label: "URL", width: "12%" },
   { label: "Updated", width: "8%" },
   ...RUN_METRICS.map((metric, index) => ({
     label: metric.label,
     width: ["7%", "7%", "13%", "8%"][index],
   })),
-  { label: "", width: "8%" },
+  { label: "", width: "9%" },
 ];
 const EMPTY = "—";
 const mono = { fontFamily: "monospace", fontSize: 11 };
@@ -122,6 +124,35 @@ NameCell.propTypes = {
   tabIndex: PropTypes.number,
 };
 
+/** The status, and under it a delete that left the deployment behind. */
+function StatusCell({ deployment }) {
+  const failure = deleteFailureOf(deployment);
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
+      <Box>
+        <StatusChip
+          status={deployment.status}
+          hostOnly={isHostOnly(deployment)}
+          stopped={deployment.stopped}
+          paused={deployment.suspended}
+        />
+      </Box>
+      {failure && (
+        <Typography
+          typography="s3"
+          color="error.main"
+          title={failure}
+          data-testid="delete-failed"
+        >
+          Not fully deleted
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+StatusCell.propTypes = { deployment: PropTypes.object.isRequired };
+
 function DeploymentCard({ deployment, metrics, onOpen }) {
   return (
     <Box
@@ -153,15 +184,14 @@ function DeploymentCard({ deployment, metrics, onOpen }) {
           gap: 1,
           minWidth: 0,
           // The status stays readable while the adjacent name can shrink.
-          "& > [data-status]": { flexShrink: 0 },
+          "& > *:not(:first-of-type), & [data-status]": { flexShrink: 0 },
         }}
       >
         <NameCell deployment={deployment} tabIndex={-1} />
-        <StatusChip
-          status={deployment.status}
-          hostOnly={isHostOnly(deployment)}
-          stopped={deployment.stopped}
-        />
+        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 0.5 }}>
+          <StatusCell deployment={deployment} />
+          <ManageMenu deployment={deployment} compact />
+        </Box>
       </Box>
       <Box
         sx={{
@@ -303,11 +333,7 @@ export default function DeploymentsTable({ deployments }) {
                 <NameCell deployment={deployment} />
               </TableCell>
               <TableCell>
-                <StatusChip
-                  status={deployment.status}
-                  hostOnly={isHostOnly(deployment)}
-                  stopped={deployment.stopped}
-                />
+                <StatusCell deployment={deployment} />
               </TableCell>
               <TableCell
                 sx={{
@@ -357,6 +383,7 @@ export default function DeploymentsTable({ deployments }) {
                 >
                   Open →
                 </Button>
+                <ManageMenu deployment={deployment} compact />
               </TableCell>
             </TableRow>
           ))}

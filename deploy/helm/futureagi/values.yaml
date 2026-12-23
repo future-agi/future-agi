@@ -177,6 +177,10 @@ secrets:
   apiSecretPeppersRetired: ""
   # -- [OMEGA_EE_INTERNAL_TOKEN] shared service token authenticating internal ownership verification requests with Omega EE. Empty leaves service authentication unconfigured.
   omegaEeInternalToken: ""
+  # -- [OMEGA_OS_API_KEY] operator API key authenticating connector-trigger dispatch requests to Omega EE (takes precedence over OMEGA_EE_INTERNAL_TOKEN when set). Empty leaves it unset.
+  omegaOsApiKey: ""
+  # -- [OMEGA_TRIGGER_ASSERTION_SECRET] dedicated HMAC-SHA256 signing secret for X-Omega-Tenant-Assertion headers on operator-authenticated connector-trigger dispatch requests to Omega EE. Empty falls back to the configured operator token.
+  omegaTriggerAssertionSecret: ""
   # -- Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets.
   extra: {}
 
@@ -1021,8 +1025,8 @@ agentccGateway:
   replicas: 1
   # -- Seconds each gateway pod waits before it stops (preStop, the kubelet's sleep action: Kubernetes 1.30 or newer, skipped on older clusters), so Services stop sending it requests first. 0: none.
   preStopSleepSeconds: 10
-  # -- Seconds a stopping gateway gets. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for in-flight streams) + 5 s (the gateway then sends its buffered request logs): 10 + 30 + 5 = 45. With `config.otel.exporter: otlp`, add up to 15 s for the exporter's last flush.
-  terminationGracePeriodSeconds: 45
+  # -- Seconds a stopping gateway gets, at most: the pod ends as soon as the gateway is done. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for open requests) + 45 s: 10 + 30 + 45 = 85. The 45 s are up to 7 s to end the requests that are still open, up to 28 s to settle credits and send logs and traces, and 10 s of room.
+  terminationGracePeriodSeconds: 85
   # -- Existing ConfigMap with the gateway configuration under the key `config.yaml`. Empty: rendered from `config`.
   existingConfigMap: ""
   tls:
@@ -1434,7 +1438,6 @@ priorityClassName: ""
 # -- Extra labels on every resource.
 commonLabels: {}
 
-
 # -----------------------------------------------------------------------------
 # Omega: the gateway (services/omega-gateway), the fail-closed edge between a
 # Future AGI browser session and Omega EE, and the session exchange on the API
@@ -1477,6 +1480,16 @@ omega:
     existingSecret: ""
     # -- Key of the shared service token in `existingSecret`.
     secretKey: token
+  osApiKey:
+    # -- [OMEGA_OS_API_KEY] Existing Secret with the operator API key authenticating connector-trigger dispatch requests to Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaOsApiKey` when set.
+    existingSecret: ""
+    # -- Key of the operator API key in `existingSecret`.
+    secretKey: key
+  triggerAssertion:
+    # -- [OMEGA_TRIGGER_ASSERTION_SECRET] Existing Secret with the dedicated HMAC-SHA256 signing secret for X-Omega-Tenant-Assertion headers on connector-trigger dispatch requests to Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaTriggerAssertionSecret` when set.
+    existingSecret: ""
+    # -- Key of the tenant assertion signing secret in `existingSecret`.
+    secretKey: secret
   internalTls:
     # -- A TLS listener on the API pods for the gateway and Omega EE (the session exchange and the observe-target lookup): a ghostunnel sidecar in front of the API's own port, added to the API Service as `https-internal`. Off: set `omega.gateway.sessionExchangeUrl` to another HTTPS URL of the API.
     enabled: true
@@ -1662,4 +1675,3 @@ omega:
     annotations: {}
     # -- Gateway API only: timeout of the `/omega/api` route (event streams stay open for minutes). Empty: the Gateway's default.
     timeout: 1h
-
