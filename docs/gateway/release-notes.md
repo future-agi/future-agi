@@ -34,6 +34,33 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### Request logs survive a crash of the gateway without Redis
+
+- A gateway with a state folder (`AGENTCC_STATE_DIR`, set on the Standalone
+  install) now keeps there the request logs that the control plane has not
+  taken yet. Before, a gateway without Redis had them in memory: a kill lost
+  the last seconds, and a restart while the control plane was down lost all
+  that waited, with their spend.
+- After a restart the gateway counts these logs against budgets, then sends
+  them. The control plane keeps one log for each request, also when one is sent
+  twice.
+- The copy has no request or answer text and no headers, so a log that comes
+  back this way shows none, as with Redis. Webhook events of guardrails and
+  budgets that waited for the same send are not kept over a kill.
+- The logs may take a fifth of `AGENTCC_STATE_DIR_MAX_MB`. When that is full,
+  the oldest are dropped, and the gateway's log says so.
+- A power cut can still lose the last seconds: the copy is not forced to the
+  disk for each request.
+
+Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
+`TestTheCopyOfALogEndsWithTheLog`,
+`TestFolderSpoolKeepsItsBatchesOverARestart`,
+`TestFullFolderSpoolDropsTheOldestAndKeepsItsSpend`,
+`TestSeedCountsWhatWaitedInAKilledGateway`.
+
+**Who notices:** nobody, unless the gateway is killed or the control plane is
+down. **What to do:** nothing.
+
 ### Uploaded files and stored responses survive a restart without Redis
 
 - A gateway without Redis can keep files (`/v1/files`) and stored responses

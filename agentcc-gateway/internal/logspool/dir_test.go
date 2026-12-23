@@ -1,0 +1,192 @@
+package logspool
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
+)
+
+// openSpool opens the spool in the folder path, as a gateway that starts does.
+// Each call of restart ends that gateway without a word and starts the next.
+func openSpool(t *testing.T, path string, maxBytes int64) (s *DirStore, restart func() *DirStore) {
+	t.Helper()
+	var root *statedir.Root
+	restart = func() *DirStore {
+		if root != nil {
+			root.Close()
+		}
+		var err error
+		if root, err = statedir.Open(path, maxBytes); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := root.Dir("logs", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewDirStore(dir, "daily")
+	}
+	t.Cleanup(func() { root.Close() })
+	return restart(), restart
+}
+
+func putBatch(t *testing.T, s Spool, b *Batch) (evictedBatches, evictedRecords int) {
+	t.Helper()
+	evictedBatches, evictedRecords, err := s.Put(context.Background(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evictedBatches, evictedRecords
+}
+
+func requestIDs(t *testing.T, s Spool) []string {
+	t.Helper()
+	batches, err := s.Oldest(context.Background(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, st := range batches {
+		if st.Corrupt || !st.Batch.Verify(testKey) {
+			t.Fatalf("batch %s does not verify", st.ID)
+		}
+		for _, raw := range st.Batch.Entries {
+			var e struct {
+				RequestID string `json:"request_id"`
+			}
+			_ = json.Unmarshal(raw, &e)
+			ids = append(ids, e.RequestID)
+		}
+	}
+	return ids
+}
+
+func lease(t *testing.T, s Spool) Lease {
+	t.Helper()
+	l, err := s.Acquire(context.Background())
+	if err != nil || l == nil {
+		t.Fatalf("Acquire = %v, %v", l, err)
+	}
+	return l
+}
+
+func TestFolderSpoolKeepsItsBatchesOverARestart(t *testing.T) {
+	ctx := context.Background()
+	s, restart := openSpool(t, t.TempDir(), 1<<20)
+	first := batch(t, entry("org-a", "req-1", 1, time.Now()))
+	second := batch(t, entry("org-a", "req-2", 2, time.Now()), entry("org-b", "req-3", 4, time.Now()))
+	second.SpooledAt = first.SpooledAt.Add(time.Second)
+	second.Seal(testKey)
+	putBatch(t, s, first)
+	putBatch(t, s, second)
+
+	s = restart()
+	if got := requestIDs(t, s); !reflect.DeepEqual(got, []string{"req-1", "req-2", "req-3"}) {
+		t.Fatalf("after a restart the spool holds %v", got)
+	}
+	st, err := s.Stats(ctx)
+	if err != nil || st.Pending != 2 || st.Bytes == 0 || !st.Oldest.Equal(first.SpooledAt) {
+		t.Fatalf("Stats = %+v, %v", st, err)
+	}
+	if x := spendOf(t, s, "daily"); total(x, "org-a") != 3 || total(x, "org-b") != 4 {
+		t.Fatalf("spend = %v and %v, want 3 and 4", total(x, "org-a"), total(x, "org-b"))
+	}
+
+	second.Attempts = 5
+	second.Seal(testKey)
+	if err := lease(t, s).Update(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease(t, s).Delivered(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	s = restart()
+	left, err := s.Oldest(ctx, 10)
+	if err != nil || len(left) != 1 || left[0].ID != second.ID || left[0].Batch.Attempts != 5 {
+		t.Fatalf("after the first was delivered and the second tried 5 times: %+v, %v", left, err)
+	}
+	if x := spendOf(t, s, "daily"); total(x, "org-a") != 2 {
+		t.Fatalf("spend of org-a = %v, want 2: a delivered batch is no longer the spool's", total(x, "org-a"))
+	}
+}
+
+func TestFullFolderSpoolDropsTheOldestAndKeepsItsSpend(t *testing.T) {
+	s, restart := openSpool(t, t.TempDir(), 12<<10) // three batches of one block each
+	pad := strings.Repeat("x", 2000)
+	add := func(id string, at time.Time) (int, int) {
+		raw := entry("org-a", id, 1, time.Now())
+		raw = append(raw[:len(raw)-1], []byte(`,"pad":"`+pad+`"}`)...)
+		b := batch(t, raw)
+		b.SpooledAt = at
+		b.Seal(testKey)
+		return putBatch(t, s, b)
+	}
+	now := time.Now()
+	dropped := 0
+	for i, id := range []string{"req-1", "req-2", "req-3", "req-4", "req-5"} {
+		batches, records := add(id, now.Add(time.Duration(i)*time.Second))
+		if batches != records {
+			t.Fatalf("evicted %d batches with %d records, one record each", batches, records)
+		}
+		dropped += records
+	}
+	ids := requestIDs(t, s)
+	if dropped == 0 || len(ids)+dropped != 5 || ids[len(ids)-1] != "req-5" || ids[0] == "req-1" {
+		t.Fatalf("dropped %d and kept %v of 5, the oldest go first", dropped, ids)
+	}
+	if got := total(spendOf(t, s, "daily"), "org-a"); got != 5 {
+		t.Fatalf("spend = %v, want 5: that of the dropped batches too", got)
+	}
+	s = restart()
+	if got := total(spendOf(t, s, "daily"), "org-a"); got != 5 {
+		t.Fatalf("spend after a restart = %v, want 5", got)
+	}
+	big := entry("org-a", "req-big", 1, now)
+	big = append(big[:len(big)-1], []byte(`,"pad":"`+strings.Repeat("x", 20<<10)+`"}`)...)
+	if _, _, err := s.Put(context.Background(), batch(t, big)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("a batch larger than the spool: %v, want ErrTooLarge", err)
+	}
+}
+
+func TestFolderSpoolDropsAnUnreadableBatchOnly(t *testing.T) {
+	ctx := context.Background()
+	path := t.TempDir()
+	s, restart := openSpool(t, path, 1<<20)
+	damaged := batch(t, entry("org-a", "req-1", 1, time.Now()))
+	putBatch(t, s, damaged)
+	putBatch(t, s, batch(t, entry("org-a", "req-2", 2, time.Now())))
+	file := filepath.Join(path, "logs", statedir.Name(damaged.ID)+".rec")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, raw[:len(raw)-20], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s = restart()
+	if got := total(spendOf(t, s, "daily"), "org-a"); got != 2 {
+		t.Fatalf("spend = %v, want 2", got)
+	}
+	batches, err := s.Oldest(ctx, 10)
+	if err != nil || len(batches) != 2 {
+		t.Fatalf("Oldest = %d batches, %v", len(batches), err)
+	}
+	for _, st := range batches {
+		if st.Corrupt != (st.ID == damaged.ID) {
+			t.Fatalf("batch %s: corrupt = %v", st.ID, st.Corrupt)
+		}
+	}
+	if err := lease(t, s).Drop(ctx, damaged.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := requestIDs(t, restart()); !reflect.DeepEqual(got, []string{"req-2"}) {
+		t.Fatalf("after the drop the spool holds %v", got)
+	}
+}

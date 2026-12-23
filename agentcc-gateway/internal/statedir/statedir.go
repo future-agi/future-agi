@@ -24,7 +24,7 @@ const (
 	// blockBytes is the smallest space a file takes on the usual file systems.
 	blockBytes = 4 << 10
 	// maxHeaderBytes bounds the header line that Load reads into memory.
-	maxHeaderBytes = 1 << 20
+	maxHeaderBytes = 16 << 20
 )
 
 // ErrFull is returned when a record would put its Dir over its size limit. The
@@ -60,11 +60,18 @@ func (r *Root) Close() error {
 	return r.lock.Close()
 }
 
+// Share is the subfolder name for state that is not kept as records, and the
+// most it may take: percent of the folder's limit.
+func (r *Root) Share(name string, percent int64) (path string, maxBytes int64) {
+	return filepath.Join(r.path, name), r.maxBytes * percent / 100
+}
+
 // Dir opens the subfolder name, which may take percent of the folder's limit.
 func (r *Root) Dir(name string, percent int64) (*Dir, error) {
+	path, maxBytes := r.Share(name, percent)
 	d := &Dir{
-		path:     filepath.Join(r.path, name),
-		maxBytes: r.maxBytes * percent / 100,
+		path:     path,
+		maxBytes: maxBytes,
 		sizes:    make(map[string]int64),
 	}
 	if err := os.MkdirAll(d.path, 0o700); err != nil {
@@ -118,6 +125,13 @@ func Name(ids ...string) string {
 // MaxBytes is the most the records may take together.
 func (d *Dir) MaxBytes() int64 {
 	return d.maxBytes
+}
+
+// Size is the space that a record takes, 0 when there is none.
+func (d *Dir) Size(name string) int64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.sizes[name]
 }
 
 // Put stores a record, in place of the one that had the name. The header must

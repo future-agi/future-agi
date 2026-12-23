@@ -92,30 +92,30 @@ func tombField(l SpendLine) string {
 	return strings.Join([]string{l.Org, l.KeyID, l.UserID, l.Model}, fieldSep)
 }
 
-// window is the budget period a time falls in under the store's period, and
+// window is the budget period a time falls in when budgets are for period, and
 // how long spend in it is kept: the period's end plus PeriodSlack, at most
 // MaxAge after t.
-func (s *Store) window(t time.Time) (suffix string, start time.Time, keepUntil time.Time) {
-	start = PeriodStart(s.period, t)
+func window(period string, t time.Time) (suffix string, keepUntil time.Time) {
+	start := PeriodStart(period, t)
 	hard := t.Add(MaxAge)
-	if s.period == "total" {
-		return "total", start, hard
+	if period == "total" {
+		return "total", hard
 	}
-	end := PeriodEnd(s.period, start).Add(PeriodSlack)
+	end := PeriodEnd(period, start).Add(PeriodSlack)
 	if end.After(hard) {
 		end = hard
 	}
-	return strconv.FormatInt(start.Unix(), 10), start, end
+	return strconv.FormatInt(start.Unix(), 10), end
 }
 
-func (s *Store) metaOf(b *Batch) meta {
+func metaOf(period string, b *Batch) meta {
 	m := meta{Tomb: []tombLine{}} // [] not null: the scripts walk it
 	for _, l := range b.Spend {
 		started := l.StartedAt
 		if started.IsZero() {
 			started = b.SpooledAt
 		}
-		suffix, _, until := s.window(started)
+		suffix, until := window(period, started)
 		if m.ExpireAt == 0 || until.Unix() > m.ExpireAt {
 			m.ExpireAt = until.Unix()
 		}
@@ -237,7 +237,7 @@ func (s *Store) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRecor
 	if int64(len(raw)) > s.maxBytes {
 		return 0, 0, ErrTooLarge
 	}
-	m, err := json.Marshal(s.metaOf(b))
+	m, err := json.Marshal(metaOf(s.period, b))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -256,15 +256,15 @@ func (s *Store) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRecor
 	return evictedBatches, evictedRecords, err
 }
 
-// Lease is a held drain lease: a random token, renewed while held and
-// released by compare-and-delete, so one replica never releases another's.
-type Lease struct {
+// redisLease is a random token, renewed while held and released by
+// compare-and-delete, so one replica never releases another's.
+type redisLease struct {
 	store *Store
 	token string
 }
 
 // Acquire takes the drain lease, or returns nil when another replica holds it.
-func (s *Store) Acquire(ctx context.Context) (*Lease, error) {
+func (s *Store) Acquire(ctx context.Context) (Lease, error) {
 	token, err := randomID()
 	if err != nil {
 		return nil, err
@@ -278,11 +278,11 @@ func (s *Store) Acquire(ctx context.Context) (*Lease, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
-	return &Lease{store: s, token: token}, nil
+	return &redisLease{store: s, token: token}, nil
 }
 
 // Renew extends the lease; false when it was lost.
-func (l *Lease) Renew(ctx context.Context) bool {
+func (l *redisLease) Renew(ctx context.Context) bool {
 	var n int
 	_ = l.store.do(ctx, func(rdb redis.UniversalClient) error {
 		var err error
@@ -293,7 +293,7 @@ func (l *Lease) Renew(ctx context.Context) bool {
 }
 
 // Release gives the lease up if it is still this holder's.
-func (l *Lease) Release(ctx context.Context) {
+func (l *redisLease) Release(ctx context.Context) {
 	_ = l.store.do(ctx, func(rdb redis.UniversalClient) error {
 		return releaseScript.Run(ctx, rdb, []string{l.store.leaseKey()}, l.token).Err()
 	})
@@ -303,7 +303,7 @@ func (l *Lease) Release(ctx context.Context) {
 // nothing.
 var ErrLeaseLost = errors.New("logspool: drain lease lost")
 
-func (l *Lease) remove(ctx context.Context, id, mode string) (bool, error) {
+func (l *redisLease) remove(ctx context.Context, id, mode string) (bool, error) {
 	s := l.store
 	var n int
 	err := s.do(ctx, func(rdb redis.UniversalClient) error {
@@ -325,33 +325,33 @@ func (l *Lease) remove(ctx context.Context, id, mode string) (bool, error) {
 // Delivered marks the batch delivered, in the same script that then removes
 // it. A batch marked delivered is never counted as spend again, even when the
 // removal could not run (the lease was lost); a later drain removes it.
-func (l *Lease) Delivered(ctx context.Context, id string) error {
+func (l *redisLease) Delivered(ctx context.Context, id string) error {
 	_, err := l.remove(ctx, id, "deliver")
 	return err
 }
 
 // Remove removes a batch without keeping its spend: delivered, or refused
 // for good by the webhook.
-func (l *Lease) Remove(ctx context.Context, id string) error {
+func (l *redisLease) Remove(ctx context.Context, id string) error {
 	_, err := l.remove(ctx, id, "remove")
 	return err
 }
 
 // Evict removes a batch that has to go undelivered, keeping its spend as
 // tombstones until its period ends.
-func (l *Lease) Evict(ctx context.Context, id string) error {
+func (l *redisLease) Evict(ctx context.Context, id string) error {
 	_, err := l.remove(ctx, id, "evict")
 	return err
 }
 
 // Drop removes a batch whose MAC failed: it is never sent or counted.
-func (l *Lease) Drop(ctx context.Context, id string) error {
+func (l *redisLease) Drop(ctx context.Context, id string) error {
 	_, err := l.remove(ctx, id, "drop")
 	return err
 }
 
 // Update rewrites a batch (its attempts, resealed) under the lease.
-func (l *Lease) Update(ctx context.Context, b *Batch) error {
+func (l *redisLease) Update(ctx context.Context, b *Batch) error {
 	s := l.store
 	raw, err := json.Marshal(b)
 	if err != nil {

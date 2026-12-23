@@ -98,9 +98,10 @@ type LogFlusher struct {
 	// spill holds, under mu, records refused or left over while the spool is
 	// set (the buffer was full, a re-enqueue overflowed, Close had begun),
 	// spooled at the next flush or by Close.
-	spool     *logspool.Store
+	spool     logspool.Spool
 	spoolKey  []byte
 	spill     []TraceRecord
+	journal   *logspool.Journal // SetJournal; nil keeps no copy
 	drainKick chan struct{}
 	spoolMu   sync.Mutex
 	spooled   int64            // under spoolMu: batches written to the spool
@@ -303,7 +304,7 @@ func NewLogFlusher(webhookURL, webhookSecret string, interval time.Duration, max
 // SetSpool makes the flusher keep, in store, the batches the webhook could not
 // take, sealed with key, and deliver them later. Call before Run. A nil store
 // or an empty key leaves the spool off.
-func (f *LogFlusher) SetSpool(store *logspool.Store, key []byte) {
+func (f *LogFlusher) SetSpool(store logspool.Spool, key []byte) {
 	if store == nil || len(key) == 0 {
 		return
 	}
@@ -311,7 +312,11 @@ func (f *LogFlusher) SetSpool(store *logspool.Store, key []byte) {
 }
 
 // Spool is the flusher's spool, nil when off.
-func (f *LogFlusher) Spool() *logspool.Store { return f.spool }
+func (f *LogFlusher) Spool() logspool.Spool { return f.spool }
+
+// SetJournal makes the flusher keep a copy on disk of the records that wait
+// in memory, so that a killed gateway does not lose them. Call before Run.
+func (f *LogFlusher) SetJournal(j *logspool.Journal) { f.journal = j }
 
 // Dropped returns the total number of log records dropped over the flusher's
 // lifetime due to buffer overflow, marshaling failures, 4xx errors, or
@@ -454,6 +459,12 @@ func (f *LogFlusher) EnqueueEvent(kind string, payload any) {
 }
 
 func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
+	if f.journal != nil {
+		// Before a flush can take the record: it drops the copy.
+		if entry, err := spoolEntry(rec, st); err == nil {
+			f.journal.Add(rec.RequestID, entry)
+		}
+	}
 	f.mu.Lock()
 	if f.spool != nil && (f.closed || len(f.buffer) >= 2*f.maxBuffer) && len(f.spill) < 2*f.maxBuffer {
 		// The buffer cannot take it (full, or Close has begun): spooled
@@ -467,6 +478,7 @@ func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 	if f.closed {
 		f.lost++
 		f.droppedRecords.Add(1)
+		f.forgetLocked([]TraceRecord{rec})
 		f.mu.Unlock()
 		return
 	}
@@ -480,6 +492,7 @@ func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 		if warn {
 			f.overflowWarned = time.Now()
 		}
+		f.forgetLocked([]TraceRecord{rec})
 		f.mu.Unlock()
 		if warn {
 			slog.Warn("log flusher: buffer full, dropping new records",
@@ -1396,7 +1409,8 @@ func (f *LogFlusher) requeueEvents(events []json.RawMessage) {
 	}
 }
 
-// forget drops the captured state of records that left the flusher for good.
+// forget drops the captured state and the journal's copy of records that left
+// the flusher for good.
 func (f *LogFlusher) forget(records []TraceRecord) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1404,12 +1418,12 @@ func (f *LogFlusher) forget(records []TraceRecord) {
 }
 
 func (f *LogFlusher) forgetLocked(records []TraceRecord) {
-	if len(f.states) == 0 {
-		return
-	}
-	for _, rec := range records {
+	ids := make([]string, len(records))
+	for i, rec := range records {
 		delete(f.states, rec.RequestID)
+		ids[i] = rec.RequestID
 	}
+	f.journal.Done(ids)
 }
 
 // drop counts records as lost for good and forgets their state.
@@ -1521,20 +1535,23 @@ func (f *LogFlusher) spoolEntries(records []TraceRecord) ([]json.RawMessage, err
 	f.mu.Unlock()
 	out := make([]json.RawMessage, 0, len(records))
 	for i, rec := range records {
-		var entry logEntry
-		if st := states[i]; st != nil {
-			entry = buildLogEntry(rec, &st.v2, st.usage, st.opts)
-		} else {
-			entry = buildLogEntryV1(rec)
-		}
-		entry.RequestBody, entry.ResponseBody, entry.RequestHeaders = nil, nil, nil
-		raw, err := json.Marshal(entry)
+		raw, err := spoolEntry(rec, states[i])
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, raw)
 	}
 	return out, nil
+}
+
+func spoolEntry(rec TraceRecord, st *requestState) (json.RawMessage, error) {
+	rec.RequestBody, rec.ResponseBody = nil, nil
+	rec.RequestBodyJSON, rec.ResponseBodyJSON = nil, nil
+	rec.RequestHeaders = nil
+	if st != nil {
+		return json.Marshal(buildLogEntry(rec, &st.v2, st.usage, st.opts))
+	}
+	return json.Marshal(buildLogEntryV1(rec))
 }
 
 // spoolRecords writes records (and events) to the spool as one sealed batch,
@@ -1675,7 +1692,7 @@ func (f *LogFlusher) drain(ctx context.Context) {
 }
 
 // drainOne handles one spooled batch, and reports whether the drain goes on.
-func (f *LogFlusher) drainOne(ctx context.Context, lease *logspool.Lease, st logspool.Stored) bool {
+func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logspool.Stored) bool {
 	switch {
 	case st.Corrupt || st.Batch == nil || !st.Batch.Verify(f.spoolKey):
 		if lease.Drop(ctx, st.ID) == nil {

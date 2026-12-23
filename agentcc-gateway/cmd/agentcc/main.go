@@ -223,9 +223,11 @@ func main() {
 			}
 		}
 	}
+	stateRoot := openStateDir(cfg, redisClient)
 	// The request-log spool keeps the batches the control plane could not take
-	// (logspool): in the gateway's Redis, sealed with the spool key.
-	logSpool, logSpoolKey := newLogSpool(cfg, redisClient, redisPrefix)
+	// (logspool): in the gateway's Redis or its state folder, sealed with the
+	// spool key.
+	logSpool, logJournal, logSpoolKey := newLogSpool(cfg, redisClient, redisPrefix, stateRoot)
 
 	// Create the keystore even when request auth is disabled. Admin key
 	// lifecycle routes still need a store, while /v1 auth remains controlled
@@ -551,6 +553,7 @@ func main() {
 		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.LogsWebhookBase())
 		logFlusher := loggingplugin.NewLogFlusher(webhookURL, cfg.ControlPlane.WebhookSecret, flushInterval, maxBuffered)
 		logFlusher.SetSpool(logSpool, logSpoolKey)
+		logFlusher.SetJournal(logJournal)
 		spoolingFlusher = logFlusher
 		loggingPlugin.SetFlusher(logFlusher)
 		wiring.events = logFlusher.EnqueueEvent
@@ -679,7 +682,7 @@ func main() {
 	}
 
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
-	if stateRoot := openStateDir(cfg, redisClient); stateRoot != nil {
+	if stateRoot != nil {
 		if err := srv.UseStateDir(stateRoot); err != nil {
 			slog.Error(stateDirUnusable, "error", err)
 			slog.Warn(stateInMemoryWarning)
@@ -1091,7 +1094,7 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 
 // seedBudgetSpend runs the start-up spend seed (spendSeeder.run) to the end,
 // with no shutdown to stop it.
-func seedBudgetSpend(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool *logspool.Store, spoolKey []byte) {
+func seedBudgetSpend(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool logspool.Spool, spoolKey []byte) {
 	newSpendSeeder(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, spool, spoolKey).run()
 }
 
@@ -1106,7 +1109,7 @@ type spendSeeder struct {
 	budgetPlugin     *budgetplugin.Plugin
 	tracker          *budgetpkg.Tracker
 	redisBudgetStore *redisstate.BudgetStore
-	spool            *logspool.Store
+	spool            logspool.Spool
 	spoolKey         []byte
 	// wake cuts the wait before the next attempt short (Reseed).
 	wake chan struct{}
@@ -1115,7 +1118,7 @@ type spendSeeder struct {
 	background sync.WaitGroup
 }
 
-func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool *logspool.Store, spoolKey []byte) *spendSeeder {
+func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool logspool.Spool, spoolKey []byte) *spendSeeder {
 	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
 		redisBudgetStore: redisBudgetStore, spool: spool, spoolKey: spoolKey, wake: make(chan struct{}, 1), ctx: context.Background()}
 }
@@ -1885,27 +1888,4 @@ func warnUnbuiltOptions(cfg *config.Config) {
 	if len(unused) > 0 {
 		slog.Warn("configured options not used by this build", "options", unused)
 	}
-}
-
-// newLogSpool is the request-log spool, or nil (with its key) when it is off:
-// no Redis, request logging off, or neither a spool key
-// (AGENTCC_LOGSPOOL_KEY) nor a webhook secret to derive one from.
-func newLogSpool(cfg *config.Config, redisClient *redisstate.Client, redisPrefix string) (*logspool.Store, []byte) {
-	if redisClient == nil || cfg.ControlPlane.URL == "" || !cfg.Logging.RequestLogging.Enabled {
-		if cfg.ControlPlane.URL != "" && cfg.Logging.RequestLogging.Enabled {
-			slog.Warn("request-log spool off: no Redis, so request logs the control plane cannot take are lost on restart")
-		}
-		return nil, nil
-	}
-	key := logspool.MACKey(os.Getenv("AGENTCC_LOGSPOOL_KEY"), cfg.ControlPlane.WebhookSecret)
-	if len(key) == 0 {
-		slog.Warn("request-log spool off: set AGENTCC_LOGSPOOL_KEY (or the webhook secret) to keep undelivered request logs")
-		return nil, nil
-	}
-	period := cfg.Budgets.DefaultPeriod
-	if period == "" {
-		period = "monthly"
-	}
-	slog.Info("request-log spool enabled", "store", "redis", "max_bytes", logspool.DefaultMaxBytes, "dedicated_key", os.Getenv("AGENTCC_LOGSPOOL_KEY") != "")
-	return logspool.NewStore(redisClient, redisPrefix, period, logspool.DefaultMaxBytes), key
 }

@@ -360,7 +360,7 @@ Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.requi
 
 ### State without Redis
 
-A gateway without Redis keeps uploaded files and stored responses in a folder on disk, so that a restart, also after a crash or a kill, does not lose them:
+A gateway without Redis keeps uploaded files, stored responses and the request logs it could not deliver yet in a folder on disk, so that a restart, also after a crash or a kill, does not lose them:
 
 ```yaml
 state_dir:
@@ -372,6 +372,7 @@ state_dir:
 - Files may take half of `max_mb`, and one organization's files a quarter. An upload past that answers `file_storage_full` (413 for the organization, 507 for the gateway) until files are deleted. Files do not expire.
 - Responses may take a fifth. They expire 24 hours after they were made. A response that does not fit is kept in memory only, and the log says so.
 - A background response that its provider had not finished when the gateway stopped cannot be fetched afterwards. It can still be continued with `previous_response_id`.
+- Request logs may take a fifth. The gateway sends them to the control plane every few seconds; until then, and while the control plane does not answer, a copy without the request and answer text waits in the folder. After a restart the gateway counts them against budgets and sends them. A log that was sent just before a kill can be sent once more: the control plane keeps one for each request. When there is no more room, the oldest go; their spend still counts against budgets until the period ends.
 - One gateway uses a folder: a second one that names it runs without it. Several replicas need Redis, and with Redis the folder is not used.
 - Only the gateway's user can read the folder. It holds uploads and answers as they are, so protect its backups.
 

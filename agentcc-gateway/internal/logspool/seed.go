@@ -101,23 +101,34 @@ func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 }
 
 func rawOf(batches []Stored, tombs map[string]float64, tombStart time.Time, keys ...[]byte) *Raw {
-	r := &Raw{Tombs: tombs, TombStart: tombStart}
-	type seenKey struct{ org, id string }
-	seen := map[seenKey]bool{}
+	c := rawCount{raw: &Raw{Tombs: tombs, TombStart: tombStart}, seen: map[seenKey]bool{}, keys: keys}
 	for _, st := range batches {
-		if st.Corrupt || st.Delivered || st.Batch == nil || !st.Batch.Verify(keys...) {
+		c.add(st)
+	}
+	return c.raw
+}
+
+type seenKey struct{ org, id string }
+
+// rawCount adds batches to a Raw one at a time.
+type rawCount struct {
+	raw  *Raw
+	seen map[seenKey]bool
+	keys [][]byte
+}
+
+func (c *rawCount) add(st Stored) {
+	if st.Corrupt || st.Delivered || st.Batch == nil || !st.Batch.Verify(c.keys...) {
+		return
+	}
+	for _, l := range st.Batch.Spend {
+		k := seenKey{l.Org, l.RequestID}
+		if c.seen[k] {
 			continue
 		}
-		for _, l := range st.Batch.Spend {
-			k := seenKey{l.Org, l.RequestID}
-			if seen[k] {
-				continue
-			}
-			seen[k] = true
-			r.Lines = append(r.Lines, l)
-		}
+		c.seen[k] = true
+		c.raw.Lines = append(c.raw.Lines, l)
 	}
-	return r
 }
 
 // Spend is X for the budget period that starts at periodStart: the lines of
