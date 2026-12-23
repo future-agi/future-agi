@@ -337,6 +337,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic response")
 	}
 	if resp.StatusCode >= 400 {
+		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
 		respBody = p.redactNativeErrorBody(respBody)
 	}
 
@@ -371,6 +372,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic count_tokens response")
 	}
 	if resp.StatusCode >= 400 {
+		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
 		respBody = p.redactNativeErrorBody(respBody)
 	}
 
