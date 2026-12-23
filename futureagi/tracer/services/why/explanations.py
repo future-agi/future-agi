@@ -832,6 +832,14 @@ def _chart_breaks(project, config_id, points, since, until, found, settings_sinc
     return {"config_id": config_id, "points": breaks}
 
 
+def _changes(project, since, until) -> dict:
+    """The changes in ``[since, until)``, every one of them: days longer than
+    one read covers (EVENTS_SPAN) are read in parts of it."""
+    longer = {"longest": EVENTS_SPAN} if until - since > EVENTS_SPAN else {}
+    found: dict = events.collect(project, since, until, **longer)
+    return found
+
+
 def collect_events(explanation_id: str) -> None:
     """The changes from the fit window before the onset (or before the last
     point when nothing moved) to the window's end, and every lane's state."""
@@ -839,11 +847,10 @@ def collect_events(explanation_id: str) -> None:
     start, end, _ = _window(explanation)
     anchor = _anchor(_change_back(explanation.result.get("change") or {})) or end
     since = max(start, anchor - explain.FIT_BEFORE)
-    if _compared_stretch(explanation) is not None:
-        # Both stretches of days, or as much of each as one read covers.
-        split = _at(explanation.request["split_at"])
-        since = max(start, split - EVENTS_SPAN / 2)
     until = min(end, since + EVENTS_SPAN)
+    if _compared_stretch(explanation) is not None:
+        # Every day compared, however many: read in parts of EVENTS_SPAN.
+        since, until = start, end
     metric = explanation.request.get("metric") or {}
     chart = {}
     points = (explanation.result.get("series") or {}).get("points")
@@ -862,7 +869,7 @@ def collect_events(explanation_id: str) -> None:
             settings_since,
         )
     else:
-        found = events.collect(explanation.project, since, until)
+        found = _changes(explanation.project, since, until)
     if since > start:
         earlier = events.recorded(explanation.project, start, since)
         found = _with_recorded(found, earlier)
@@ -2393,7 +2400,7 @@ def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
     saved = _events_back(result.get("events") or [])
     rows = list(result.get("lanes") or [])
     if spans:
-        live = events.collect(found.project, since, until)
+        live = _changes(found.project, since, until)
         if since > start:
             live = _with_recorded(live, events.recorded(found.project, start, since))
         rows, merged, added = _gained_lanes(rows, saved, live)

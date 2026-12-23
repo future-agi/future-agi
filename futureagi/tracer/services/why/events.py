@@ -1,14 +1,18 @@
 """Change events of one project in a window, from every lane with a collector."""
 
+import math
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import timedelta
+from itertools import pairwise
 from uuid import UUID
 
 from tracer.models.project import Project
 from tracer.models.why import RELEASE, SENT_KINDS, ChangeMarker
 from tracer.services.clickhouse.read_budget import (
+    ReadDeadlineExceeded,
     is_clickhouse_api_read_unavailable_error,
 )
 from tracer.services.why import explain, gate, lanes, marked_detail
@@ -34,6 +38,14 @@ READ_CAP_MS = 20_000
 # The cap a read inside ``read_cap`` gets instead; READ_CAP_MS elsewhere.
 _CAP_MS: ContextVar[int] = ContextVar("why_read_cap_ms", default=READ_CAP_MS)
 HOUR = timedelta(hours=1)
+# A long window read in parts reads this far either side of a part's own
+# changes: a change shows by the days around it. A model has stopped once a
+# day went by without it, and a tool read by the day has stepped once three
+# days held.
+AROUND = timedelta(days=3)
+# A lane's later parts start only this long into the whole read, so that a
+# slow store never takes it past its stage's time.
+PARTS_WITHIN_S = 45.0
 # A release that names a prompt version or a model the spans show landing
 # within this of it is that change, sent once more from CI: one change.
 SAME_CHANGE = timedelta(days=1)
@@ -314,7 +326,27 @@ def recorded(project, start, end) -> dict:
     return {"sources": sources, "events": found}
 
 
-def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -> dict:
+def _parts(start, end, longest) -> list[tuple]:
+    """The reads that cover a window: ``(since, until, first, last)`` each, a
+    read of ``[since, until)`` that answers for the changes in ``[first,
+    last)``. One, unless the window is longer than ``longest``: then equal
+    parts of it, each read AROUND past its own changes on either side."""
+    if longest is None or end - start <= longest:
+        return [(start, end, start, end)]
+    count = math.ceil((end - start) / longest)
+    edges = [
+        (start + (end - start) * i / count).replace(minute=0, second=0, microsecond=0)
+        for i in range(count)
+    ]
+    return [
+        (max(start, first - AROUND), min(end, last + AROUND), first, last)
+        for first, last in pairwise([*edges, end])
+    ]
+
+
+def collect(
+    project, start, end, kinds=None, run=None, *, settings_since=None, longest=None
+) -> dict:
     """Events, source states and the parts of a lane that were not checked.
     A lane whose read runs out of budget is reported unavailable and the
     others still answer; when at least one ClickHouse lane ran and none of
@@ -322,28 +354,41 @@ def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -
     error never does. A lane switched off read nothing, so it neither answers
     nor fails. A lane that answered without one of its parts, whose read ran
     out of budget, names that part in ``unchecked`` (the model lane's
-    ``speech``)."""
+    ``speech``).
+
+    A window longer than ``longest`` is read in parts (``_parts``), each lane
+    whole or not at all: one that can't read every part is unavailable."""
     run = run or clickhouse_rows
     start, end = whole_hours(start, end)
     claimed, unavailable, events = {}, set(), []
     partial: set[str] = set()
     error, ran, answered = None, False, False
+    parts, began = _parts(start, end, longest), time.monotonic()
+
+    def read(lane, collector) -> tuple[str, list[dict]]:
+        given: dict = {}
+        if lane == "eval" and settings_since is not None:
+            given["settings_since"] = settings_since
+        elif lane == "model":
+            given["partial"] = partial
+        if len(parts) == 1:
+            return collector(project, start, end, run, **given)
+        origin, found = "", []
+        for since, until, first, last in parts:
+            if since > start and time.monotonic() - began > PARTS_WITHIN_S:
+                raise ReadDeadlineExceeded(f"no time for all of the {lane} lane")
+            named, changes = collector(project, since, until, run, **given)
+            origin = origin or named
+            found += [e for e in changes if first <= lanes.utc(e["at"]) < last]
+        return origin, found
+
     for lane, collector in COLLECTORS.items():
         if kinds and lane not in kinds:
             continue
         clickhouse = lane not in POSTGRES_LANES
         ran = ran or clickhouse
         try:
-            if lane == "eval" and settings_since is not None:
-                origin, lane_events = collector(
-                    project, start, end, run, settings_since=settings_since
-                )
-            elif lane == "model":
-                origin, lane_events = collector(
-                    project, start, end, run, partial=partial
-                )
-            else:
-                origin, lane_events = collector(project, start, end, run)
+            origin, lane_events = read(lane, collector)
         except lanes.SwitchedOff:
             continue
         except Exception as exc:

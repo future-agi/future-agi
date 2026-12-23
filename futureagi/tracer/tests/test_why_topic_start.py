@@ -255,6 +255,11 @@ def _explained(row, monkeypatch, found=()):
         }
 
     monkeypatch.setattr(events, "collect", collect)
+    return _decided(row), seen
+
+
+def _decided(row) -> dict:
+    """Runs the stages over ``row`` up to its verdict; what it then keeps."""
     for stage in (
         explanations.read_series,
         explanations.collect_events,
@@ -264,7 +269,8 @@ def _explained(row, monkeypatch, found=()):
     ):
         stage(str(row.pk))
     row.refresh_from_db()
-    return row.result, seen
+    kept: dict = row.result
+    return kept
 
 
 def _seeded(project, subject, now, sides, model=None):
@@ -441,6 +447,44 @@ def test_a_model_both_weeks_ran_is_not_the_drop_between_them(
     lane = next(row for row in result["sources"] if row["source"] == "model")
     assert lane["state"] == "not_it"
     assert lane["reason"] == "Ran in 80% of sessions in both periods"
+
+
+def test_a_month_against_the_one_before_finds_a_switch_ten_days_ago(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """All 60 days are read for changes, in parts, by the lanes themselves:
+    a model that came in ten days before their end is found, and is what the
+    drop is put to."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    switched = now - timedelta(days=10)
+    for days_ago in (50, 40, 25, 15):
+        _seeded(observe_project, subject, now, [(days_ago, 40, 36)], lambda at: "old")
+    # Side by side for a week, most sessions on the new one.
+    for days_ago in range(3, 10):
+        _seeded(observe_project, subject, now, [(days_ago, 10, 9)], lambda at: "old")
+        _seeded(observe_project, subject, now, [(days_ago, 30, 6)], lambda at: "new")
+
+    def rows(_query, params):
+        first, last = params["start"], params["end"]
+        hours = [first + timedelta(hours=h) for h in range(24 * 60)]
+        at = switched.replace(tzinfo=None)
+        return [
+            {"hour": hour, "model": name, "provider": "", "n": 5}
+            for hour in hours
+            if hour < last
+            for name in ("old", *(("new",) if hour >= at else ()))
+        ]
+
+    monkeypatch.setattr(events, "COLLECTORS", {"model": events.model.collect})
+    monkeypatch.setattr(events, "clickhouse_rows", rows)
+    row = _asked_across(auth_client, observe_project, subject, days=30, now=now)
+    result = _decided(row)
+
+    kept = result["events_window"]
+    assert kept == {"start": row.request["window"]["start"], "end": now.isoformat()}
+    found = {event["ref"]: event for event in result["events"]}
+    assert found["new"]["at"] == switched.isoformat()
+    assert result["cause_event_id"] == found["new"]["id"]
 
 
 def test_a_viewer_cannot_ask_a_topic_again(

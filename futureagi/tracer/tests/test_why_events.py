@@ -703,6 +703,62 @@ def test_a_model_that_ran_in_the_lookback_is_not_new():
     ]
 
 
+def _two_months(*, late=False):
+    """60 days after a lookback: gpt-4 answers until five hours before their
+    middle, and gpt-5 from ten days before their end. ``late``: the store
+    can't read the second month."""
+    first, rows = _served(67, ("gpt-4", 5, 0, 24 * 37 - 4), ("gpt-5", 5, 24 * 57, 1608))
+    reads = []
+
+    def run(query, params):
+        since, until = params["start"], params["end"]
+        reads.append(until - since)
+        if "prompt_version_id" in query:
+            return []
+        if late and until.replace(tzinfo=UTC) == first + 67 * DAY:
+            raise ReadDeadlineExceeded("budget")
+        return [row for row in rows if since <= row["hour"] < until]
+
+    return first + 7 * DAY, first + 67 * DAY, run, reads
+
+
+def test_two_months_are_read_in_parts_and_miss_no_change():
+    start, end, run, reads = _two_months()
+    asked = {"kinds": {"model"}, "run": run}
+
+    whole = events.collect(Project(), start, end, **asked)
+    assert [(e["label"], e["at"]) for e in whole["events"]] == [
+        ("Switch away from openai/gpt-4", start + 30 * DAY - timedelta(hours=5)),
+        ("openai/gpt-5", start + 50 * DAY),
+    ]
+    reads.clear()
+    parts = events.collect(Project(), start, end, longest=31 * DAY, **asked)
+
+    assert parts == whole
+    # Never more than a month, its lookback and the days around a part.
+    assert reads == [lanes.LOOKBACK + 30 * DAY + events.AROUND] * 4
+    # A window that one read covers is read once.
+    reads.clear()
+    events.collect(Project(), end - 31 * DAY, end, longest=31 * DAY, **asked)
+    assert len(reads) == 2
+
+
+def test_a_lane_that_cannot_read_every_part_is_unavailable(monkeypatch):
+    start, end, run, _ = _two_months(late=True)
+    asked = {"kinds": {"model", "prompt"}, "longest": 31 * DAY}
+
+    found = events.collect(Project(), start, end, run=run, **asked)
+
+    states = {row["source"]: row["state"] for row in found["sources"]}
+    assert states == {"prompt": lanes.NOT_CONNECTED, "model": lanes.UNAVAILABLE}
+    assert found["events"] == []
+    # Nor one whose later parts there is no time left for.
+    start, end, run, _ = _two_months()
+    monkeypatch.setattr(events, "PARTS_WITHIN_S", -1.0)
+    with pytest.raises(ReadDeadlineExceeded):
+        events.collect(Project(), start, end, kinds={"model"}, run=run, longest=DAY * 31)
+
+
 # The agent lane reads release markers from Postgres, so lane-wide reads need
 # the database even for a project that has no rows.
 @pytest.mark.django_db
