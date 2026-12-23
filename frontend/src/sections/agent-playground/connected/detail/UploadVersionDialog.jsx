@@ -7,8 +7,7 @@ import { useChangeVersion } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import FolderUploadField from "src/sections/agent-playground/connect/FolderUploadField";
 
-const isUnchanged = (data) =>
-  Boolean(data?.up_to_date || data?.created === false);
+const isUnchanged = (data) => Boolean(data?.up_to_date);
 
 const versionLabel = (version) =>
   version?.version_name_display ||

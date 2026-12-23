@@ -56,7 +56,7 @@ beforeEach(() => {
 });
 
 describe("UploadVersionDialog", () => {
-  it("keeps the dialog open with a lasting alert when uploaded code matches an existing version", async () => {
+  it("keeps the dialog open with a lasting alert when up_to_date is true", async () => {
     mockUpload.mockResolvedValueOnce({
       source_id: "src-same",
       file_count: 3,
@@ -65,7 +65,6 @@ describe("UploadVersionDialog", () => {
     mockMutate.mockImplementation((_body, { onSuccess }) =>
       onSuccess({
         version: { id: "ver-1", version_number: 1, version_name_display: "v1" },
-        created: false,
         up_to_date: true,
       }),
     );

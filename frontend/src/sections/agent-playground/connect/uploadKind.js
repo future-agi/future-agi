@@ -6,11 +6,6 @@ export const ZIP_KIND = "zip";
 export const kindFromName = (name) =>
   /\.zip$/i.test(name || "") ? ZIP_KIND : FOLDER_KIND;
 
-export const stripArchiveExtension = (name) =>
-  String(name || "")
-    .trim()
-    .replace(/\.(zip|tar\.gz|tgz)$/i, "");
-
 export const kindOf = (item) =>
   item?.kind === ZIP_KIND || item?.kind === FOLDER_KIND
     ? item.kind

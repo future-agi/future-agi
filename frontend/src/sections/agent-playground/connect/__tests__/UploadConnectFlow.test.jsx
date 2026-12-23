@@ -1099,7 +1099,7 @@ describe("UploadConnectFlow", () => {
     expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
   });
 
-  it("strips .zip from the default name handed to the build drawer while keeping folderName intact", () => {
+  it("uses the server uploadedName for the build drawer default name while keeping folderName intact", () => {
     const onComplete = vi.fn();
     scanState.data = {
       status: "completed",
@@ -1111,7 +1111,12 @@ describe("UploadConnectFlow", () => {
       "agents.connect.upload.draft",
       JSON.stringify({
         stage: "agents",
-        folder: { ...FOLDER, kind: "zip", name: "returns-agent.zip" },
+        folder: {
+          ...FOLDER,
+          kind: "zip",
+          name: "returns-agent.zip",
+          uploadedName: "returns-agent",
+        },
         scanId: "scan-zip-name",
       }),
     );
@@ -1127,7 +1132,7 @@ describe("UploadConnectFlow", () => {
     );
   });
 
-  it("strips uppercase .ZIP on standalone connect and preserves a user-edited name across Back and Continue", () => {
+  it("uses server uploadedName on standalone connect and preserves a user-edited name across Back and Continue", () => {
     scanState.data = {
       status: "completed",
       agents: [
@@ -1138,7 +1143,12 @@ describe("UploadConnectFlow", () => {
       "agents.connect.upload.draft",
       JSON.stringify({
         stage: "agents",
-        folder: { ...FOLDER, kind: "zip", name: "MY-AGENT.ZIP" },
+        folder: {
+          ...FOLDER,
+          kind: "zip",
+          name: "MY-AGENT.ZIP",
+          uploadedName: "MY-AGENT",
+        },
         scanId: "scan-upper-zip",
       }),
     );
@@ -1160,20 +1170,25 @@ describe("UploadConnectFlow", () => {
     );
   });
 
-  it("falls back to the detected agent name when an archive filename is extension-only", () => {
+  it("preserves a plain folder literally named release.zip in the default name", () => {
     const onComplete = vi.fn();
     scanState.data = {
       status: "completed",
       agents: [
-        { name: "detected-agent", subfolder: "", entry: "a.py", envNames: [] },
+        { name: "detected", subfolder: "", entry: "agent.py", envNames: [] },
       ],
     };
     sessionStorage.setItem(
       "agents.connect.upload.draft",
       JSON.stringify({
         stage: "agents",
-        folder: { ...FOLDER, kind: "zip", name: ".zip" },
-        scanId: "scan-dot-zip",
+        folder: {
+          ...FOLDER,
+          kind: "folder",
+          name: "release.zip",
+          uploadedName: "release.zip",
+        },
+        scanId: "scan-folder-dotzip",
       }),
     );
     renderUpload({ onComplete, draftKey: "agents.connect.upload.draft" });
@@ -1182,7 +1197,52 @@ describe("UploadConnectFlow", () => {
 
     expect(onComplete).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: "detected-agent",
+        name: "release.zip",
+        folderName: "release.zip",
+      }),
+    );
+  });
+
+  it("auto-selects a sole agent and uses server uploaded.name when a ZIP is picked directly in the drawer", async () => {
+    const onComplete = vi.fn();
+    mockUpload.mockResolvedValue({
+      source_id: "src-direct-zip",
+      name: "direct-agent",
+      file_count: 3,
+      total_bytes: 256,
+    });
+    startScanState.mutate = (_source, { onSuccess }) =>
+      onSuccess({ id: "scan-direct-zip" });
+    scanState.data = {
+      status: "completed",
+      agents: [
+        { name: "direct", subfolder: "", entry: "agent.py", envNames: [] },
+      ],
+    };
+    const { container } = renderUpload({ onComplete });
+    const zipInput = container.querySelector(
+      'input[type="file"][accept*=".zip"]',
+    );
+
+    fireEvent.change(zipInput, {
+      target: {
+        files: [
+          new File(["PK"], "direct-agent.zip", { type: "application/zip" }),
+        ],
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: "direct" })).toBeChecked(),
+    );
+    expect(screen.getByRole("button", { name: /^Continue/ })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    expect(onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "direct-agent",
+        folderName: "direct-agent.zip",
       }),
     );
   });
