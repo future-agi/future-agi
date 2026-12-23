@@ -1159,7 +1159,7 @@ These have a default that fits an install you open on `http://localhost:3000`:
 
 | Setting | What it is |
 | --- | --- |
-| `OMEGA_ALLOWED_ORIGINS` | The address people open Future AGI on, for example `https://futureagi.example.com` (default `http://localhost:${FRONTEND_PORT:-3000}`). Without it the Console page stays empty on any other address. |
+| `OMEGA_ALLOWED_ORIGINS` | The address people open Future AGI on, for example `https://futureagi.example.com` (default `http://localhost:${FRONTEND_PORT:-3000}`). On any other address the Console page says that Omega Console isn't reachable. |
 | `OMEGA_GATEWAY_LOCAL_HOSTS` | Machines the gateway may use plain `http` with, by name or IPv4 address, separated by commas. Needed only when `OMEGA_ALLOWED_ORIGINS` or `OMEGA_REMOTE_BASE_URL` is an `http://` address of another machine; the gateway does not start without it. |
 | `OMEGA_ASSERTION_ISSUER` | The name Future AGI signs sessions as (default `https://localhost/omega`). It has to start with `https://`; nothing is fetched from it. An Omega EE you run elsewhere has to trust the same name. |
 | `OMEGA_OS_ALLOWED_HOSTS` | The `host:port` names the `omega-ee` service answers to (default `omega-ee:8787,127.0.0.1:8787`). |
