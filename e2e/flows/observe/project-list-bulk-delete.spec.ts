@@ -56,9 +56,24 @@ test('OBS-E2E-022: selecting projects and confirming bulk-delete removes them', 
   await test.step('UI: filter to the prefix and select every row on the page', async () => {
     await page.goto('/dashboard/observe', { waitUntil: 'domcontentloaded' });
     await expect(page.getByPlaceholder('Search')).toBeVisible({ timeout: UI_READY });
+    // Wait for the 500ms debounced search query to settle before checking
+    // select-all; otherwise alpha and beta (already at the top of the
+    // unfiltered page) satisfy visibility before the debounce fires, and
+    // DataTable's selectionScope clears the pre-filter selection once
+    // debouncedSearch updates.
+    const filtered = page.waitForResponse(
+      (r) =>
+        r.url().includes(PROJECT_LIST_PATH) &&
+        new URL(r.url()).searchParams.get('name') === prefix &&
+        r.request().method() === 'GET' &&
+        r.ok(),
+      { timeout: UI_READY },
+    );
     await page.getByPlaceholder('Search').fill(prefix);
+    await filtered;
     await expect(page.getByText(alpha)).toBeVisible({ timeout: UI_READY });
     await expect(page.getByText(beta)).toBeVisible({ timeout: UI_READY });
+    await expect(page.locator('[role="row"][data-id]')).toHaveCount(2, { timeout: UI_READY });
     // MUI DataGrid header select-all; scoped so it can't match a row checkbox.
     await page.getByRole('checkbox', { name: /select all/i }).check();
     // The selection toolbar reports the count as "N Selected".
