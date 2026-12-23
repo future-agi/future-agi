@@ -6,11 +6,16 @@ process."""
 from __future__ import annotations
 
 import copy
+import json
 
 import pytest
 
 from ee.agenthub.insights import llm, units
+from ee.agenthub.insights.tests import seeded_support as seed
 from ee.agenthub.topics import summarise
+from tracer.services.topics import measures
+from tracer.utils.bland import normalize_bland_data
+from tracer.utils.eleven_labs import normalize_eleven_labs_data
 
 pytestmark = pytest.mark.unit
 
@@ -170,6 +175,7 @@ class TestFeelingAndBrokeTurn:
 
     ONCE = "[Turn 1] User: This is hopeless, fix my code.\nAssistant: Here it is."
     BACK = f"{ONCE}\n\n[Turn 2] User: Thanks, now add a test.\nAssistant: Done."
+    TRACE = "User: Thanks, that fixed it.\nAssistant: Glad to hear it."
 
     @pytest.mark.parametrize(
         ("content", "feeling", "quote", "expected"),
@@ -179,21 +185,27 @@ class TestFeelingAndBrokeTurn:
             (BACK, "satisfied", "User: thanks, now add a test.", "satisfied"),
             # What they came with can show trouble, never satisfaction.
             (ONCE, "frustrated", "This is hopeless", "frustrated"),
-            (ONCE, "satisfied", "fix my code", ""),
+            (ONCE, "satisfied", "fix my code", "neutral"),
+            ("[Turn 1] User: Thanks!", "satisfied", "Thanks", "neutral"),
+            # A trace may hold the thanks for an answer that isn't in it.
+            (TRACE, "satisfied", "Thanks, that fixed it", "satisfied"),
+            (TRACE, "satisfied", "Glad to hear it.", "neutral"),
+            (TRACE, "neutral", "", "neutral"),
             # The agent's words, words nobody wrote, or none: no feeling.
             (BACK, "satisfied", "Here it is.", "neutral"),
             (BACK, "frustrated", "I am furious", "neutral"),
             (BACK, "confused", "", "neutral"),
             (BACK, "confused", None, "neutral"),
-            # Silence is one thing, whatever the reply calls it.
-            (ONCE, "neutral", "", ""),
-            (ONCE, "", "", ""),
-            (ONCE, "satisfied", "", ""),
+            # Silence is one thing, whatever the reply calls it and however
+            # little the user wrote.
+            (ONCE, "neutral", "", "neutral"),
+            (ONCE, "", "", "neutral"),
+            (ONCE, "satisfied", "", "neutral"),
             (BACK, "neutral", "", "neutral"),
             (BACK, "", "", "neutral"),
-            # An empty message, or one that only marks an image, is silence.
-            (f"{ONCE}\n\n[Turn 2] User: \nAssistant: Hello?", "neutral", "", ""),
-            (f"{ONCE}\n\n[Turn 2] User: {units.IMAGE_NOTE}", "neutral", "", ""),
+            # With no words of the user there is nothing to say.
+            ("[Turn 1] User: \nAssistant: Hello?", "neutral", "", ""),
+            (f"[Turn 1] User: {units.IMAGE_NOTE}", "neutral", "", ""),
         ],
     )
     def test_a_feeling_stands_only_on_the_users_own_words(
@@ -215,6 +227,60 @@ class TestFeelingAndBrokeTurn:
         assert bool(reading["lenses"]["feel"]["answer"]) is felt
         assert bool(reading["lenses"]["feel"]["label"]) is felt
         assert reading["sentiment"] == (1 if felt else None)
+
+    def test_the_shares_of_a_voice_project_are_of_all_its_calls(self, monkeypatch):
+        """A call comes in as one trace, its transcript in the input: the
+        feeling is the caller's, and the calls without one count too."""
+
+        def text(normalized):
+            root, _ = seed.spans("c1", [(json.dumps(normalized["input"]), [], "", "")])
+            return units._conversation(root, {}, numbered=False)
+
+        def eleven_labs(caller):
+            return text(
+                normalize_eleven_labs_data(
+                    {
+                        "conversation_id": "c1",
+                        "status": "done",
+                        "metadata": {},
+                        "transcript": [
+                            {"role": "agent", "message": "Hi, are you frustrated?"},
+                            {"role": "agent", "message": None, "tool_calls": []},
+                            {"role": "user", "message": caller},
+                            {"role": "agent", "message": "Thanks, all fixed now."},
+                        ],
+                    }
+                )
+            )
+
+        def bland(caller):
+            rows = [
+                {"user": "assistant", "text": "Hi, are you frustrated?"},
+                {"user": "user", "text": caller},
+                {"user": "assistant", "text": "Thanks, all fixed now."},
+            ]
+            return text(normalize_bland_data({"call_id": "c1", "transcripts": rows}))
+
+        quiet = "I would like to move my booking."
+        calls = [
+            ("frustrated", "This is the third time I call!", None),
+            ("satisfied", "Great, that fixed it.", None),
+            # The agent's words are never the caller's.
+            ("frustrated", quiet, "are you frustrated?"),
+            ("satisfied", quiet, "Thanks, all fixed now."),
+            *[("", quiet, "")] * 6,
+        ]
+        for provider in (eleven_labs, bland):
+            rows = []
+            for feeling, caller, quote in calls:
+                reply = {**REPLY, "feeling": feeling}
+                reply["feeling_quote"] = caller if quote is None else quote
+                _stub(monkeypatch, reply)
+                read = summarise.summarise(provider(caller), ["want"], key="c1")
+                rows.append({"feeling": read["feeling"]})
+            for share in ("frustrated_share", "satisfied_share"):
+                assert measures.rate_counts_python(share, rows) == (1, 10)
+                assert measures.reduce_python(share, rows) == 0.1
 
     def test_a_feeling_whose_cause_is_none_has_no_cause(self, monkeypatch):
         reply = copy.deepcopy(REPLY)

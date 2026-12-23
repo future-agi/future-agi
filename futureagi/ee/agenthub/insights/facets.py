@@ -400,29 +400,47 @@ _SPEAKERS = {
 }
 
 
-def _said(content: str) -> list[tuple[str, int, int]]:
-    """The lines of a unit's text in order: who each is from ("user",
-    "agent", "tool", or "" for none of them), and where it starts and ends."""
-    said, at = [], 0
+# A recorded call whose provider sends all of it as the call's input: JSON on
+# the one User line, where each message names who spoke before what they said.
+CALL_LINE = re.compile(
+    r'^[ \t]*(?:\[Turn \d+\] )?User: \{\s*"transcript"\s*:\s*\[', re.MULTILINE
+)
+_CALL_SPOKE = re.compile(r'"role"\s*:\s*"(\w+)"')
+_CALL_SPEAKERS = {"user": "user", "agent": "agent", "assistant": "agent"}
+
+
+def speakers(content: str) -> list[tuple[str, int, int]]:
+    """The lines of a unit's text in order, and a recorded call's messages one
+    by one: who each is from ("user", "agent", "tool", or "" for none of them),
+    and where it starts and ends."""
+    found, at = [], 0
     for line in content.split("\n"):
-        match = _SPEAKER.match(line)
-        who = _SPEAKERS[match.group(1)] if match else ""
-        said.append((who, at, at + len(line)))
+        spoke = list(_CALL_SPOKE.finditer(line)) if CALL_LINE.match(line) else []
+        if spoke:
+            starts = [0, *(m.start() for m in spoke[1:])]
+            ends = [*(start - 1 for start in starts[1:]), len(line)]
+            for message, start, end in zip(spoke, starts, ends, strict=True):
+                who = _CALL_SPEAKERS.get(message.group(1).lower(), "")
+                found.append((who, at + start, at + end))
+        else:
+            match = _SPEAKER.match(line)
+            who = _SPEAKERS[match.group(1)] if match else ""
+            found.append((who, at, at + len(line)))
         at += len(line) + 1
-    return said
+    return found
 
 
 def _speaker(content: str, offset: int) -> str:
-    return next(who for who, start, end in _said(content) if start <= offset <= end)
+    return next(who for who, start, end in speakers(content) if start <= offset <= end)
 
 
 def _may_hide_source(content: str) -> bool:
     """Whether the agent may have had what it said from somewhere this text
-    only partly shows: it called tools, or a note marks something left out or
-    not visible."""
-    if NOTE.search(content):
+    only partly shows: it called tools, a note marks something left out or not
+    visible, or the text is what was said on a call."""
+    if NOTE.search(content) or CALL_LINE.search(content):
         return True
-    return any(who == "tool" for who, _, _ in _said(content))
+    return any(who == "tool" for who, _, _ in speakers(content))
 
 
 def _user_replied(content: str, showing: list[dict]) -> bool:
@@ -521,7 +539,7 @@ def _judges_unseen(facets: dict, basis: str, content: str, showing: list[dict]) 
         in_part_shown or not _LEFT_OUT.search(went_wrong)
     ):
         return False
-    said = _said(content)
+    said = speakers(content)
     quoted = [
         next(n for n, (_, start, end) in enumerate(said) if start <= e["start"] <= end)
         for e in showing

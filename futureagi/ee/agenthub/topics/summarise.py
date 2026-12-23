@@ -44,7 +44,7 @@ MAP_ONLY = {
     )
 }
 # How the user felt at the end, as their own words show it; "neutral" when
-# they wrote back and their words show nothing, "" when they never did.
+# those show nothing, "" only when there are none (or no model read them).
 FEELINGS = ("satisfied", "neutral", "confused", "frustrated")
 NEUTRAL = "neutral"
 MODES = ("auto", "list")
@@ -308,40 +308,47 @@ def _feeling(value) -> str:
     return text if text in FEELINGS else ""
 
 
-# A message of a unit's text: who wrote it and its words.
-_SAID = re.compile(r"^[ \t]*(?:\[Turn \d+\] )?(User|Assistant): (.*)$", re.MULTILINE)
+# What stands before a message's words, and a session's numbered first turn.
+_SAID = re.compile(r"^[ \t]*(?:\[Turn \d+\] )?(?:User|Assistant): ")
+_NUMBERED = re.compile(r"^\[Turn \d+\] ", re.MULTILINE)
+# What was said in one message of a recorded call.
+_CALL_WORDS = re.compile(r'"message"\s*:\s*"((?:[^"\\]|\\.)*)')
 
 
 def _messages(content: str) -> list[tuple[str, str]]:
-    """Who wrote each message that holds words of its own, and the message."""
-    return [
-        (who, words)
-        for who, words in _SAID.findall(content)
-        if NOTE.sub("", words).strip()
-    ]
+    """Who wrote each message that holds words of its own ("user" or
+    "agent"), and those words."""
+    call = facets.CALL_LINE.search(content) is not None
+    found = []
+    for who, start, end in facets.speakers(content):
+        if who in ("user", "agent"):
+            text = content[start:end]
+            words = " ".join(_CALL_WORDS.findall(text)) if call else _SAID.sub("", text)
+            if NOTE.sub("", words).strip():
+                found.append((who, " ".join(words.split())))
+    return found
 
 
 def _felt(feeling: str, quote, content: str) -> str:
     """How the user felt, held to their own words. A feeling stands only on
-    words quoted from one of their messages, and being satisfied only on one
-    written after the agent answered. With none, a user who wrote back after
-    an answer is "neutral", and one who never did is "": the same silence is
-    always recorded the same way, whatever the reply called it."""
-    first: list[str] = []
-    after: list[str] = []
-    answered = False
-    for who, message in _messages(content):
-        if who == "Assistant":
-            answered = True
-        else:
-            words = " ".join(message.split()).casefold()
-            (after if answered else first).append(words)
-    shown = _SAID.sub(r"\2", " ".join(str(quote or "").split())).casefold()
+    words quoted from one of their messages, and in a session being satisfied
+    only on one written after the agent answered; a trace may be one exchange
+    of a longer talk, whose earlier answers it doesn't hold. A user whose words
+    show none of them is "neutral", however little they wrote, so every
+    conversation read counts in the shares; with no words of theirs it is ""."""
+    messages = _messages(content)
+    asked = [words.casefold() for who, words in messages if who == "user"]
+    shown = _SAID.sub("", " ".join(str(quote or "").split())).casefold()
     if feeling not in ("", NEUTRAL) and re.search(r"\w", shown):
-        where = after if feeling == "satisfied" else [*first, *after]
+        where = asked
+        if feeling == "satisfied" and _NUMBERED.search(content):
+            speakers = [who for who, _ in messages]
+            # As many of the user's messages as come before the first answer.
+            before = speakers.index("agent") if "agent" in speakers else len(asked)
+            where = asked[before:]
         if any(shown in words for words in where):
             return feeling
-    return NEUTRAL if after else ""
+    return NEUTRAL if asked else ""
 
 
 def _settled(reading: dict, lenses: list[dict]) -> dict:

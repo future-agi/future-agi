@@ -535,6 +535,37 @@ class TestQuotes:
         assert out["failure_present"] is stands
         assert out.get("unbacked_failure") == (None if stands else "no_contradiction")
 
+    @pytest.mark.parametrize(
+        ("basis", "quotes", "stands"),
+        [
+            ("shown", ["Your balance is 40."], False),
+            ("contradicted", ["Your balance is 40."], False),
+            ("shown", ["Your balance is 40.", "No, I owe nothing."], True),
+            ("contradicted", ["Your balance is 40.", "No, I owe nothing."], True),
+        ],
+    )
+    def test_a_recorded_calls_words_are_whoever_spoke_them(self, basis, quotes, stands):
+        # The whole call is the trace's input: one User line of JSON.
+        call = json.dumps(
+            {
+                "transcript": [
+                    {"role": "agent", "message": "Your balance is 40."},
+                    {"role": "user", "message": "No, I owe nothing."},
+                    {"role": "agent", "message": "Sorry, you are right."},
+                ]
+            }
+        )
+        out = reading(
+            f"User: {call}\nAssistant: ",
+            {
+                "lens_answer": "Agent invented a balance",
+                "failure_present": True,
+                "failure_basis": basis,
+                "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+            },
+        )
+        assert out["failure_present"] is stands
+
     def test_a_step_that_may_only_be_left_out_was_not_skipped(self):
         raw = {
             "lens_answer": "Agent gave steps without checking the model",
