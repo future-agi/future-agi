@@ -1,57 +1,77 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import AnyAgentFrameworkPanel from "../new/AnyAgentFrameworkPanel";
 
-const VERIFIED_FRAMEWORK_IDS = [
-  "omega",
-  "langgraph-js",
-  "crewai",
-  "mastra",
-  "mcp-server",
-  "custom-http",
-];
+const paste = (value) =>
+  fireEvent.change(screen.getByTestId("any-agent-detect-input"), {
+    target: { value },
+  });
 
-const PREVIEW_FRAMEWORK_IDS = [
-  "langgraph-py",
-  "openai-agents",
-  "claude-agent-sdk",
-  "pydantic-ai",
-  "google-adk",
-  "autogen-agentchat",
-  "strands-agents",
-];
+const tiles = () =>
+  screen.getAllByTestId(/^framework-tile-/).map((tile) => tile.dataset.testid);
 
-describe("AnyAgentFrameworkPanel preview labels", () => {
-  it("renders Preview badges on unverified frameworks and omits them on verified frameworks", () => {
-    render(<AnyAgentFrameworkPanel />);
-
-    const renderedTiles = screen.getAllByTestId(/^framework-tile-/);
-    expect(renderedTiles).toHaveLength(
-      VERIFIED_FRAMEWORK_IDS.length + PREVIEW_FRAMEWORK_IDS.length,
+describe("AnyAgentFrameworkPanel offers what the engine builds", () => {
+  it("shows Omega, and LangGraph (JS/TS) once it is released", () => {
+    const { rerender } = render(<AnyAgentFrameworkPanel />);
+    expect(tiles()).toEqual(["framework-tile-omega"]);
+    expect(screen.getByTestId("frameworks-not-yet")).toHaveTextContent(
+      "LangGraph (JS/TS)",
+    );
+    paste('{"graphs":{"agent":"./src/graph.ts:graph"}}');
+    expect(screen.getByTestId("any-agent-detect-evidence")).toHaveTextContent(
+      "LangGraph (JS/TS) can't be deployed here yet.",
     );
 
-    for (const id of VERIFIED_FRAMEWORK_IDS) {
-      const tile = screen.getByTestId(`framework-tile-${id}`);
-      expect(
-        within(tile).queryByTestId(`framework-preview-badge-${id}`),
-      ).toBeNull();
-      expect(within(tile).queryByText("Preview")).toBeNull();
-    }
+    rerender(<AnyAgentFrameworkPanel langgraphReleased />);
+    expect(tiles()).toEqual([
+      "framework-tile-omega",
+      "framework-tile-langgraph-js",
+    ]);
+    expect(screen.getByTestId("frameworks-not-yet")).not.toHaveTextContent(
+      "LangGraph (JS/TS)",
+    );
+  });
 
-    for (const id of PREVIEW_FRAMEWORK_IDS) {
-      const tile = screen.getByTestId(`framework-tile-${id}`);
-      const badge = within(tile).getByTestId(`framework-preview-badge-${id}`);
-      expect(badge).toHaveTextContent("Preview");
+  it("names the rest as not yet", () => {
+    render(<AnyAgentFrameworkPanel langgraphReleased />);
+
+    const notYet = screen.getByTestId("frameworks-not-yet");
+    expect(notYet).toHaveTextContent(/^Not yet: /);
+    for (const name of [
+      "LangGraph (Python)",
+      "CrewAI",
+      "Mastra",
+      "MCP Server",
+      "Custom HTTP / Docker",
+      "OpenAI Agents SDK",
+    ]) {
+      expect(notYet).toHaveTextContent(name);
     }
   });
 
-  it("still allows selecting a preview-labeled framework tile", () => {
-    const onSelectFramework = vi.fn();
-    render(<AnyAgentFrameworkPanel onSelectFramework={onSelectFramework} />);
+  it.each([
+    ['{"dependencies":{"@mastra/core":"1.0.0"}}', "Mastra"],
+    ["crewai==0.100.0", "CrewAI"],
+    ["FROM python:3.12 # Dockerfile", "Custom HTTP / Docker"],
+    ['{"graphs":{"agent":"./agent.py:graph"}}', "LangGraph (Python)"],
+  ])("says that %s does not deploy yet", (text, name) => {
+    render(<AnyAgentFrameworkPanel />);
+    paste(text);
+    expect(screen.getByTestId("any-agent-detect-evidence")).toHaveTextContent(
+      `${name} can't be deployed here yet.`,
+    );
+  });
 
-    fireEvent.click(screen.getByTestId("framework-tile-langgraph-py"));
-    expect(onSelectFramework).toHaveBeenCalledWith("langgraph-py");
+  it.each([
+    ['{"graphs":{"agent":"./src/graph.ts:graph"}}', "LangGraph (JS/TS)"],
+    ["omega.studio.json", "Omega"],
+  ])("says that %s deploys", (text, name) => {
+    render(<AnyAgentFrameworkPanel langgraphReleased />);
+    paste(text);
+    expect(screen.getByTestId("any-agent-detect-evidence")).toHaveTextContent(
+      `${name}: you can deploy this.`,
+    );
   });
 });

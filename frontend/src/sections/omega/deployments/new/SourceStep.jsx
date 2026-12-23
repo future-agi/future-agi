@@ -146,7 +146,7 @@ function Picker({ kind, onPicked, busy }) {
       <Typography typography="s2" color="text.secondary">
         {folder
           ? "The folder that holds omega.studio.json (or the omega.agent.json that omega init writes). It is bundled here, in your browser."
-          : "A .tar.gz with omega.studio.json, omega.workflow.json or omega.agent.json at its top level, holding only files and folders. It is sent as it is."}
+          : "A .tar.gz with omega.studio.json, omega.workflow.json or omega.agent.json at its top level, holding only files and folders, made with tar -czf project.tar.gz -C project ."}
       </Typography>
     </Box>
   );
@@ -207,18 +207,11 @@ CliSource.propTypes = { onUseBundle: PropTypes.func.isRequired };
 export default function SourceStep({
   bundle,
   onBundle,
-  selectedFramework: propFramework,
-  onSelectFramework,
   tracingEnabled,
   onToggleTracing,
 }) {
-  const [localFramework, setLocalFramework] = useState("omega");
-  const activeFramework = propFramework || localFramework;
-  const handleSelectFramework = (fwId) => {
-    setLocalFramework(fwId);
-    if (onSelectFramework) onSelectFramework(fwId);
-  };
   const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
+  const langgraphReleased = useOmegaPart(OMEGA_PART.DEPLOY_LANGGRAPH_JS);
   const options = [
     ...(bundle?.source === "hub" ? [{ value: "hub", label: "Hub source", icon: "archive" }] : []),
     ...OPTIONS.filter((option) => !option.part || cliReleased),
@@ -254,11 +247,10 @@ export default function SourceStep({
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <AnyAgentFrameworkPanel
-        selectedFramework={activeFramework}
-        onSelectFramework={handleSelectFramework}
         tracingEnabled={tracingEnabled}
         onToggleTracing={onToggleTracing}
         cliReleased={cliReleased}
+        langgraphReleased={langgraphReleased}
       />
       <ToggleButtonGroup
         exclusive
@@ -316,8 +308,6 @@ export default function SourceStep({
 SourceStep.propTypes = {
   bundle: PropTypes.object,
   onBundle: PropTypes.func.isRequired,
-  selectedFramework: PropTypes.string,
-  onSelectFramework: PropTypes.func,
   tracingEnabled: PropTypes.bool,
   onToggleTracing: PropTypes.func,
 };

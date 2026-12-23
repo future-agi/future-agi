@@ -4,8 +4,10 @@
 //   - a project folder the user picked: every file is read, the same files
 //     `omega deploy` leaves out are left out (and listed), and the rest become
 //     a deterministic tar (./tar.js) that is gzipped here;
-//   - a .tar.gz that `omega deploy bundle --out` wrote: it is inflated and
-//     checked, and its own bytes are sent unchanged.
+//   - a .tar.gz that `omega deploy bundle --out` wrote, or any other: it is
+//     inflated and checked, and its own bytes are sent unchanged, unless the
+//     tool that packed it added members the control plane refuses (./tar.js).
+//     Then its files are packed again here, as for a picked folder.
 // Either way the result carries what the control plane verifies: the gzip
 // bytes, their sha256, the uncompressed tar's sha256 (contentSha256), the
 // size and a root omega.studio.json that names at least one entry, or, without
@@ -15,7 +17,7 @@
 // graph's module in the bundle, no setting Omega does not apply) and its
 // refusal is shown as it says it.
 
-import { TarError, readTarMembers, writeTar } from "./tar";
+import { TarError, readTar, writeTar } from "./tar";
 
 export const PROJECT_MANIFEST = "omega.studio.json";
 export const LANGGRAPH_PROJECT_FILE = "langgraph.json";
@@ -302,7 +304,7 @@ export async function bundleFolder(picked) {
   );
   if (!projectFile) {
     throw new BundleError(
-      `This folder has no ${PROJECT_FILES_WORDS} at its top level, so it is not an Omega project. Pick the folder that holds one.`,
+      `This folder has no ${PROJECT_FILES_WORDS} at its top level, so it is not an Omega project. Pick the folder that holds one, or add an ${PROJECT_MANIFEST} that names your entry; the sample project shows one.`,
     );
   }
   const entries = await Promise.all(
@@ -338,7 +340,15 @@ export async function bundleFolder(picked) {
   });
 }
 
-/** Check a .tar.gz from `omega deploy bundle --out`; its bytes are sent as they are. */
+/** Why a member of another tool's archive is left out ("._x" holds macOS attributes). */
+const archiveExclusion = (path) =>
+  path.split("/").pop().startsWith("._") ? "system file" : exclusionFor(path);
+
+/**
+ * Check a .tar.gz. One that `omega deploy bundle --out` wrote is sent as it is;
+ * one with extra members of another tool is packed again, without the files a
+ * picked folder leaves out.
+ */
 export async function readBundleArchive(file) {
   if (!file) throw new BundleError("Choose a .tar.gz bundle.");
   if (file.size > MAX_BUNDLE_BYTES) {
@@ -346,7 +356,7 @@ export async function readBundleArchive(file) {
       `The bundle is ${formatBytes(file.size)}; a deployment accepts at most ${formatBytes(MAX_BUNDLE_BYTES)}.`,
     );
   }
-  const archive = await readBytes(file);
+  let archive = await readBytes(file);
   let tar;
   try {
     tar = await gunzip(archive);
@@ -354,8 +364,18 @@ export async function readBundleArchive(file) {
     throw new BundleError("This file is not a gzip-compressed tar archive.");
   }
   let members;
+  let excluded = [];
   try {
-    members = readTarMembers(tar);
+    const read = readTar(tar, archiveExclusion);
+    members = read.files;
+    if (!read.plain) {
+      excluded = members
+        .filter((member) => member.reason)
+        .map(({ path, reason }) => ({ path, reason }));
+      members = members.filter((member) => !member.reason);
+      tar = writeTar(members);
+      archive = await gzip(tar);
+    }
   } catch (error) {
     if (error instanceof TarError) throw new BundleError(error.message);
     throw error;
@@ -366,14 +386,14 @@ export async function readBundleArchive(file) {
   );
   if (!manifest) {
     throw new BundleError(
-      `This archive has no ${PROJECT_FILES_WORDS} at its root, so it is not an Omega project bundle.`,
+      `This archive has no ${PROJECT_FILES_WORDS} at its root, so it is not an Omega project bundle. Pack it from inside the project: tar -czf project.tar.gz -C project .`,
     );
   }
   return finish({
     archive,
     tar,
     files: members.map((m) => ({ path: m.path, size: m.data.length })),
-    excluded: [],
+    excluded,
     manifest,
     source: "archive",
   });
