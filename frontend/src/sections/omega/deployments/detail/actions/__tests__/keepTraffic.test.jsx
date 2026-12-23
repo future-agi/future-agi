@@ -27,9 +27,15 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
   ...(await importOriginal()),
   useOmegaSession: () => session,
 }));
+// The release says that a switch never leaves a caller without an answer.
+const release = vi.hoisted(() => ({ noDowntime: false }));
+vi.mock("src/sections/omega/shell/useOmegaPart", () => ({
+  useOmegaPart: (part) => part === "deploy_no_downtime" && release.noDowntime,
+}));
 
 beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
+  release.noDowntime = false;
 });
 
 const GAP = "The agent gives no answers while revision";
@@ -84,12 +90,12 @@ describe("Keep answering calls during a switch", () => {
   it.each([
     [
       "rollback",
-      "Revision 2 keeps answering new calls until revision 1 is ready.",
+      "Revision 2 keeps answering new conversations and runs until revision 1 is ready.",
       { expectedRevision: 2 },
     ],
     [
       "redeploy",
-      "New calls keep getting answers while it starts.",
+      "New conversations and runs keep getting answers while it starts.",
       { revisionId: 2, expectedRevision: 2 },
     ],
   ])(
@@ -98,10 +104,13 @@ describe("Keep answering calls during a switch", () => {
       const q = await open(kind, offered());
       expect(q.choice()).toBeChecked();
       expect(q.choice()).toHaveAccessibleName(
-        "Keep answering calls during the switch",
+        "Keep answering new conversations and runs",
       );
       expect(q.choice()).toHaveAccessibleDescription(
-        /second copy of the agent starts first.*It can stay on for some time after the switch/,
+        /second copy of the agent starts first.*counts as usage while it runs.*can stay on for some time after the switch/,
+      );
+      expect(q.choice()).toHaveAccessibleDescription(
+        /conversations that are already open, and calls to the agent's store, can fail/,
       );
       expect(q.note()).toHaveTextContent(sentence);
 
@@ -128,15 +137,26 @@ describe("Keep answering calls during a switch", () => {
     },
   );
 
-  it("an agent limited to one copy: the second one stops after the switch", async () => {
-    const q = await open(
-      "rollback",
-      offered({ scale: { min: 1, max: 1, generation: 1 } }),
-    );
-    expect(q.choice()).toHaveAccessibleDescription(
-      /It stops right after the switch\./,
-    );
-  });
+  // The second copy is not started again there, so what it accepted during the
+  // switch could not be opened afterwards.
+  it.each([
+    ["rollback", 1, { expectedRevision: 2 }],
+    ["redeploy", 2, { revisionId: 2, expectedRevision: 2 }],
+  ])(
+    "%s of an agent limited to one copy: not offered and not asked for, although the server could",
+    async (kind, revision, plain) => {
+      const q = await open(
+        kind,
+        offered({ scale: { min: 1, max: 1, generation: 1 } }),
+      );
+      expect(q.choice()).toBeNull();
+      expect(q.note()).toHaveTextContent(`${GAP} ${revision} starts`);
+
+      await q.confirm();
+      await waitFor(() => expect(q.sent).toHaveLength(1));
+      expect(q.sent[0].body).toEqual(plain);
+    },
+  );
 
   it.each([
     [
@@ -153,6 +173,7 @@ describe("Keep answering calls during a switch", () => {
       },
     ],
     ["the server does not offer it", { keepTrafficOffer: false }],
+    ["the number of copies is not known", { scale: undefined }],
     [
       "an older server says nothing about it",
       { rollbackContinuity: undefined, keepTrafficOffer: undefined },
@@ -167,6 +188,28 @@ describe("Keep answering calls during a switch", () => {
     expect(q.sent[0].body).toEqual({ expectedRevision: 2 });
   });
 
+  it.each([
+    [
+      "this agent is still interrupted",
+      "brief_interruption",
+      `${GAP} 1 starts`,
+    ],
+    ["the server says nothing", undefined, "keeps serving until revision 1"],
+  ])(
+    "a release without interruptions, and %s",
+    async (_, rollbackContinuity, sentence) => {
+      release.noDowntime = true;
+      const q = await open(
+        "rollback",
+        offered({
+          scale: { min: 1, max: 1, generation: 1 },
+          rollbackContinuity,
+        }),
+      );
+      expect(q.note()).toHaveTextContent(sentence);
+    },
+  );
+
   it("two running copies: says that calls are answered, with nothing to choose", async () => {
     const q = await open(
       "rollback",
@@ -174,7 +217,7 @@ describe("Keep answering calls during a switch", () => {
     );
     expect(q.choice()).toBeNull();
     expect(q.note()).toHaveTextContent(
-      "New calls keep getting answers: more than one copy is running",
+      "New conversations and runs keep getting answers: more than one copy is running",
     );
   });
 
@@ -205,10 +248,53 @@ describe("Keep answering calls during a switch", () => {
       eeError(409, "revision_conflict", "Revision 3 is live."),
     ]);
     await q.confirm();
-    expect(await q.box.findByTestId("action-error")).toHaveTextContent(
-      CONFLICT_COPY,
+    const error = await q.box.findByTestId("action-error");
+    expect(error).toHaveTextContent(CONFLICT_COPY);
+    // The server refuses a second copy with the same code.
+    expect(error).toHaveTextContent(
+      "If this comes back, switch the choice above off",
     );
   });
+
+  it("without a second copy the same refusal does not speak of the choice", async () => {
+    const q = await open("rollback", offered(), [
+      eeError(409, "revision_conflict", "Revision 3 is live."),
+    ]);
+    await userEvent.click(q.choice());
+    await q.confirm();
+    expect((await q.box.findByTestId("action-error")).textContent).toContain(
+      CONFLICT_COPY,
+    );
+    expect(q.box.getByTestId("action-error")).not.toHaveTextContent(
+      "If this comes back",
+    );
+  });
+
+  it.each(["rollback", "redeploy"])(
+    "%s: a second copy that starts slowly is no failure, and nothing is sent again",
+    async (kind) => {
+      const q = await open(kind, offered(), [
+        eeError(504, "omega_remote_timeout", "Upstream timed out."),
+      ]);
+      await q.confirm();
+      const answer = await q.box.findByTestId("action-error");
+      expect(answer).toHaveTextContent(
+        "The second copy needs more time to start. The switch goes on by itself once it runs, and this page can take a minute to show it.",
+      );
+      expect(answer).toHaveClass("MuiAlert-outlinedInfo");
+      expect(answer).not.toHaveTextContent("isn't responding");
+      expect(
+        within(answer).queryByRole("button", { name: "Try again" }),
+      ).toBeNull();
+      expect(q.sent).toHaveLength(1);
+
+      await userEvent.click(
+        within(answer).getByRole("button", { name: "Refresh" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(q.sent).toHaveLength(1);
+    },
+  );
 
   it("a lost answer is not sent again by itself, because the switch may be under way", async () => {
     const q = await open("rollback", offered(), ["lost"]);
@@ -239,7 +325,7 @@ describe("Keep answering calls during a switch", () => {
     expect(q.choice()).toBeChecked();
     expect(q.choice()).toBeDisabled();
     expect(q.note()).toHaveTextContent(
-      "Revision 2 keeps answering new calls until revision 1 is ready.",
+      "Revision 2 keeps answering new conversations and runs until revision 1 is ready.",
     );
   });
 });
@@ -260,6 +346,19 @@ describe("What a refused or unknown second copy means", () => {
     expect(
       secondCopyProblem({ code: "deployment_busy", status: 409 }),
     ).toMatchObject({ refresh: true });
+  });
+
+  it.each([
+    ["no answer", { code: "network_error", status: null }],
+    [
+      "a gateway that lost the server",
+      { code: "omega_remote_unreachable", status: 502 },
+    ],
+  ])("%s: the switch may be under way", (_, error) => {
+    expect(secondCopyProblem(error)).toEqual({
+      refresh: true,
+      message: expect.stringContaining("the switch may be under way"),
+    });
   });
 
   it("other refusals keep their own words", () => {

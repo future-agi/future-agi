@@ -27,13 +27,18 @@ export function useSwitchover(deployment, revision, pending) {
   let sentence;
   if (mode === SWITCHOVER.CONTINUOUS)
     sentence =
-      "New calls keep getting answers: more than one copy is running, and they are replaced one at a time.";
+      "New conversations and runs keep getting answers: more than one copy is running, and they are replaced one at a time.";
   else if (keep)
     sentence =
       revision === deployment.liveRevision
-        ? "New calls keep getting answers while it starts."
-        : `Revision ${deployment.liveRevision} keeps answering new calls until revision ${revision} is ready.`;
-  else sentence = switchoverSentence(noDowntime && !offered, revision);
+        ? "New conversations and runs keep getting answers while it starts."
+        : `Revision ${deployment.liveRevision} keeps answering new conversations and runs until revision ${revision} is ready.`;
+  // What the server says about this deployment counts more than the release.
+  else
+    sentence = switchoverSentence(
+      noDowntime && deployment.rollbackContinuity !== "brief_interruption",
+      revision,
+    );
 
   return {
     offered,

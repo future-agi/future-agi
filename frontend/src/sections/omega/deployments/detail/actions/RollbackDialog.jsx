@@ -109,7 +109,6 @@ export default function RollbackDialog({
         </Typography>
         {switchover.offered && (
           <KeepTrafficChoice
-            deployment={deployment}
             checked={switchover.keep}
             disabled={rollback.isPending}
             onChange={(next) => {

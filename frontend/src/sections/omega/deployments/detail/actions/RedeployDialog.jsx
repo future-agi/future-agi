@@ -55,7 +55,6 @@ export default function RedeployDialog({ deployment, onClose }) {
         </Typography>
         {switchover.offered && (
           <KeepTrafficChoice
-            deployment={deployment}
             checked={switchover.keep}
             disabled={action.isPending}
             onChange={(next) => {

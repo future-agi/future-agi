@@ -6,19 +6,15 @@ import FormControlLabel from "@mui/material/FormControlLabel";
 import Typography from "@mui/material/Typography";
 
 /**
- * The choice to keep answering calls during a switch, with what it costs. The
- * second copy ends with the switch only where the agent is limited to one copy.
- * Otherwise it is an ordinary copy from then on, and when that stops is up to
- * the server's scaling: the text promises no time.
+ * The choice to keep answering during a switch, with what it costs and what it
+ * does not cover. The second copy is an ordinary copy from then on, and when
+ * it stops is up to the server's scaling: the text promises no time.
+ *
+ * A conversation belongs to the copy that made it, and the store to the first
+ * copy: calls for them are refused while that copy is replaced.
  */
-export default function KeepTrafficChoice({
-  deployment,
-  checked,
-  disabled,
-  onChange,
-}) {
+export default function KeepTrafficChoice({ checked, disabled, onChange }) {
   const helpId = useId();
-  const max = deployment.scale?.max;
   return (
     <Box data-testid="keep-traffic">
       <FormControlLabel
@@ -33,7 +29,7 @@ export default function KeepTrafficChoice({
         }
         label={
           <Typography typography="s1">
-            Keep answering calls during the switch
+            Keep answering new conversations and runs
           </Typography>
         }
         sx={{ mr: 0 }}
@@ -44,18 +40,16 @@ export default function KeepTrafficChoice({
         color="text.secondary"
         sx={{ pl: 3.5 }}
       >
-        A second copy of the agent starts first, so the switch takes longer.{" "}
-        {max === 1
-          ? "It stops right after the switch."
-          : "It can stay on for some time after the switch."}{" "}
-        A run that is open now may still have to wait.
+        A second copy of the agent starts first, so the switch takes longer. It
+        counts as usage while it runs, and it can stay on for some time after
+        the switch. Messages in conversations that are already open, and calls
+        to the agent&apos;s store, can fail for a short time.
       </Typography>
     </Box>
   );
 }
 
 KeepTrafficChoice.propTypes = {
-  deployment: PropTypes.object.isRequired,
   checked: PropTypes.bool.isRequired,
   disabled: PropTypes.bool,
   onChange: PropTypes.func.isRequired,

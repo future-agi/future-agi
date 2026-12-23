@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 
-import { secondCopyProblem } from "../../lib/switchover";
+import { WITHOUT_SECOND_COPY, secondCopyProblem } from "../../lib/switchover";
 import { CONFLICT_COPY, isConflict, isRetryable } from "./actionCopy";
 
 export default function ActionError({
@@ -18,7 +18,7 @@ export default function ActionError({
   if (problem)
     return (
       <Alert
-        severity="error"
+        severity={problem.waiting ? "info" : "error"}
         variant="outlined"
         data-testid="action-error"
         action={
@@ -51,7 +51,8 @@ export default function ActionError({
       }
     >
       {conflict ? (
-        CONFLICT_COPY
+        // The server can refuse a second copy with the same code.
+        `${CONFLICT_COPY}${withSecondCopy ? `. If this comes back, ${WITHOUT_SECOND_COPY}.` : ""}`
       ) : (
         <>
           {error.title && <strong>{error.title}</strong>}
