@@ -47,14 +47,17 @@ func NativeInspectionRequest(body []byte) (*models.ChatCompletionRequest, error)
 		return nil, err
 	}
 	for _, fn := range decls {
-		params, _, err := fn.rawParameters()
+		params, isJSONSchema, err := fn.rawParameters()
 		if err != nil {
 			return nil, fmt.Errorf("gemini inbound: parameters for %q: %w", fn.Name, err)
 		}
 		if params != nil {
-			var schema map[string]json.RawMessage
-			if json.Unmarshal(params, &schema) != nil || schema == nil {
-				return nil, fmt.Errorf("gemini inbound: parameters for %q must be a schema object", fn.Name)
+			var boolSchema bool
+			if !isJSONSchema || json.Unmarshal(params, &boolSchema) != nil {
+				var schema map[string]json.RawMessage
+				if json.Unmarshal(params, &schema) != nil || schema == nil {
+					return nil, fmt.Errorf("gemini inbound: parameters for %q must be a schema object", fn.Name)
+				}
 			}
 		}
 		view.Tools = append(view.Tools, models.Tool{

@@ -152,7 +152,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// caller that stopped the stream.
 	var upstreamErr error
 	defer func() {
-		if !callerStoppedStream(ctx, clientWriteFailed) {
+		if !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) {
 			// The request's deadline-ms bounds the upstream call's context, not ctx.
 			callCtx := ctx
 			if errors.Is(context.Cause(opened.ctx), models.ErrRequestTimeLimit) {
@@ -191,7 +191,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if callerStoppedStream(ctx, clientWriteFailed) {
 			rc.SetMetadata("stream_outcome", "cancelled")
 		}
-		if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && effectiveUsage.NeedsTokenEstimate() {
+		if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) && effectiveUsage.NeedsTokenEstimate() {
 			markDispatchedWithoutUsage(rc, streamAttemptID)
 		}
 		metered := effectiveUsage // nil is OK — means provider didn't send usage
@@ -319,9 +319,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				streamed.provider = provider
 			}
 		}
+		detach := ctx.Err() != nil
 		if held != nil {
 			blockErr := checkHeldTail()
-			_, usage := finalizeStream(false)
+			_, usage := finalizeStream(detach)
 			if refusal := heldRefusal(blockErr); refusal != nil {
 				refuseHeld(refusal)
 				return
@@ -333,10 +334,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		}
 		if !hold.pending() {
 			sseWriter.WriteError(event)
-			finalizeStream(false)
+			finalizeStream(detach)
 			return
 		}
-		_, usage := finalizeStream(false)
+		_, usage := finalizeStream(detach)
 		writeHeld(usage)
 		sseWriter.WriteError(event)
 	}
@@ -654,6 +655,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			// the 504; a client that left gets none, nobody is reading.
 			cutErr := streamDeadlineError(ctx, upstreamStreamCtx, rc)
 			if cutErr != nil {
+				streamFailure = cutErr
 				rc.AddError(cutErr)
 			}
 			// Run post-plugins synchronously with detached context to avoid
@@ -855,6 +857,9 @@ func estimatedManagedStreamUsage(rc *models.RequestContext, o *streamedOutput) *
 // cancels the upstream, so the provider's bill is close to what was sent
 // back. It is never settled at its hold.
 func callerStoppedStream(ctx context.Context, clientWriteFailed bool) bool {
+	if isServerShutdown(ctx) {
+		return false
+	}
 	switch err := ctx.Err(); {
 	case errors.Is(err, context.Canceled):
 		return true
