@@ -397,7 +397,11 @@ metadata in its error event.
   caller leaves, or when the gateway refuses the request itself, for example
   for a budget. Each of these had put the account into cooldown for everyone.
 - The account still cools down after its own 429 or 5xx, and after the
-  gateway's own timeout. A 401 still marks it for sign-in.
+  gateway's own timeout. One exception: its failure may not count when the
+  gateway then refuses the retry. Messages and Google routes do not read
+  `x-agentcc-deadline-ms`, so there the gateway's timeout ends the call.
+- A 401 still marks it for sign-in, except on non-stream Google
+  `generateContent`, which does not yet report the account.
 - A caller's time limit also no longer counts as a failure of the shared Redis
   connection in tool-call budgets, MCP approvals, rate-limit usage and
   idempotency keys. A Redis that does not answer still does.
