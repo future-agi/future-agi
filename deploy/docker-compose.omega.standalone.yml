@@ -10,6 +10,10 @@
 
 services:
   app:
+    # Signing keys and event settings: an env_file, so your own values win (.env
+    # and docker-compose.override.yml).
+    env_file:
+      - deploy/omega-app-defaults.env
     environment:
       # Auto-wire standalone nginx to the omega-gateway sidecar when this overlay is active.
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-http://omega-gateway:8088}
@@ -21,18 +25,15 @@ services:
       # Shared host-events keyring (staged to uid 10001 mode 0600 by bin/start) so Django emits the Redis revocation heartbeat and accepts gateway HMAC-signed API-key assertion batches by default.
       OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/futureagi/secrets/omega-host-events-secrets.json
       OMEGA_HOST_EVENTS_KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}}
-      # Future AGI signs people's sessions for Omega with this key; the gateway and Omega EE accept this issuer.
-      OMEGA_SQUAD_DELEGATION_ISSUER: ${OMEGA_SQUAD_DELEGATION_ISSUER:-${OMEGA_ASSERTION_ISSUER:-https://localhost/omega}}
-      OMEGA_SQUAD_DELEGATION_KEY_ID: ${OMEGA_SQUAD_DELEGATION_KEY_ID:-selfhost-1}
-      OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE: ${OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE:-/etc/futureagi/omega-keys/issuer.pem}
-      # Future AGI tells Omega EE when a person is removed. The events are signed; plain http stays inside this Compose network.
-      OMEGA_HOST_EVENTS_URL: ${OMEGA_HOST_EVENTS_URL:-${OMEGA_REMOTE_BASE_URL:-http://omega-ee:8787}/host/events}
-      OMEGA_HOST_EVENTS_ALLOW_HTTP: ${OMEGA_HOST_EVENTS_ALLOW_HTTP:-1}
-      OMEGA_HOST_EVENTS_SECRET_FILE: ${OMEGA_HOST_EVENTS_SECRET_FILE:-/etc/futureagi/omega-keys/host-events-secret}
     volumes:
-      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/futureagi/secrets/omega-host-events-secrets.json:ro
+      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?run ./services/omega-gateway/scripts/init-keys.sh and put the lines it prints in .env (deploy/README.md, Omega gateway)}:/etc/futureagi/secrets/omega-host-events-secrets.json:ro
       - omega_app_keys:/etc/futureagi/omega-keys:ro
+    # An Omega EE on this machine is reached by this name.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
+      # Not required, here and below: one service that needs its success makes
+      # Compose leave the others, Future AGI too, unstarted when it refuses.
       omega-keys-init:
         condition: service_completed_successfully
         required: false
@@ -83,13 +84,14 @@ services:
     # paths are set in .env (deploy/README.md).
     volumes:
       - omega_gateway_keys:/etc/omega-gateway/keys:ro
-      - ${OMEGA_GATEWAY_ROUTE_POLICY_FILE:?set OMEGA_GATEWAY_ROUTE_POLICY_FILE to the gateway route policy file}:/etc/omega-gateway/route-policy.json:ro
+      - ${OMEGA_GATEWAY_ROUTE_POLICY_FILE:?run ./services/omega-gateway/scripts/init-keys.sh and put the lines it prints in .env (deploy/README.md, Omega gateway)}:/etc/omega-gateway/route-policy.json:ro
       - ${OMEGA_CONSOLE_STATIC_DIR:-omega_console_static}:/srv/omega-console:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
       omega-keys-init:
         condition: service_completed_successfully
+        required: false
       omega-console-bundle:
         condition: service_completed_successfully
         required: false
@@ -125,7 +127,15 @@ services:
     # reads it, owned by that service's user. A 0600 file then works whoever
     # owns it on the host, and no container sees a key it does not need. It runs
     # again on every `up`, which is when a changed file on the host takes effect.
-    image: alpine:3.21
+    # When a file or a setting is wrong it names it, empties the volumes and
+    # ends with 1: the Omega services do not start without keys, Future AGI does.
+    # The gateway's image, for its Node.js; the script comes from this checkout,
+    # because an image built before it was added has none.
+    image: ${OMEGA_GATEWAY_IMAGE:-futureagi/omega-gateway:local}
+    pull_policy: missing
+    build:
+      context: ./services/omega-gateway
+      dockerfile: Dockerfile
     profiles: ["omega", "omega-ee"]
     user: "0:0"
     network_mode: none
@@ -134,57 +144,22 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     security_opt:
       - no-new-privileges:true
+    entrypoint: ["node", "/copy-keys.mjs"]
     environment:
       ISSUER: ${OMEGA_ASSERTION_ISSUER:-https://localhost/omega}
       KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}}
-    entrypoint: ["/bin/sh", "-euc"]
-    command:
-      - |
-        umask 077
-        stop() { echo "$$1 See deploy/README.md, Omega gateway." >&2; exit 1; }
-        put() { # source target owner
-          cat "$$1" > "$$2.new"
-          chown "$$3" "$$2.new"
-          chmod 0400 "$$2.new"
-          mv -f "$$2.new" "$$2"
-        }
-        # Docker makes an empty folder of a host path that does not exist.
-        for file in host-events-secrets.json:OMEGA_HOST_EVENTS_SECRETS_FILE jwks.json:OMEGA_ASSERTION_JWKS_FILE; do
-          [ -f "/in/$${file%%:*}" ] && [ -s "/in/$${file%%:*}" ] || stop "$${file#*:} in .env does not name a file with content."
-        done
-        case "$$ISSUER" in
-          https://?*) ;;
-          *) stop "OMEGA_ASSERTION_ISSUER has to start with https://." ;;
-        esac
-        case "$$ISSUER" in
-          *[!A-Za-z0-9:/._~%-]*) stop "OMEGA_ASSERTION_ISSUER has a character that is not allowed." ;;
-        esac
-        # The app signs what it sends with the bare secret of one key in that file.
-        tr -d '\r\n' < /in/host-events-secrets.json | tr '{' '\n' | grep -F ""$$KEY_ID"" \
-          | sed -n 's/.*"secret" *: *"\([^"\\]*\)".*/\1/p' > /tmp/host-events-secret
-        [ -s /tmp/host-events-secret ] || stop "OMEGA_HOST_EVENTS_SECRETS_FILE has no key named $$KEY_ID (OMEGA_GATEWAY_HOST_EVENTS_KEY_ID)."
-        chown 1000:1000 /out/gateway /out/omega-ee
-        chown 10001:10001 /out/app
-        chmod 0700 /out/gateway /out/omega-ee /out/app
-        put /in/host-events-secrets.json /out/gateway/host-events-secrets.json 1000:1000
-        put /in/jwks.json /out/gateway/jwks.json 1000:1000
-        put /in/host-events-secrets.json /out/omega-ee/host-events-secrets.json 1000:1000
-        # What Omega EE trusts: sessions this issuer signed with these keys.
-        printf '{"schemaVersion":"omega-host-assertions/v1","issuer":"%s","audience":"omega-squad","jwks":%s,"bindings":[],"justInTime":true}\n' \
-          "$$ISSUER" "$$(cat /in/jwks.json)" > /tmp/host-assertions.json
-        put /tmp/host-assertions.json /out/omega-ee/host-assertions.json 1000:1000
-        put /tmp/host-events-secret /out/app/host-events-secret 10001:10001
-        # Not set when the private key is kept elsewhere (OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE).
-        if [ -s /in/issuer.pem ]; then put /in/issuer.pem /out/app/issuer.pem 10001:10001; fi
+      SIGNING_KEY_ID: ${OMEGA_SQUAD_DELEGATION_KEY_ID:-selfhost-1}
+      SIGNING_KEY_ELSEWHERE: ${OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE:-}
+      APP_USER: "10001"
+      APP_AS_ROOT: ${FI_STANDALONE_RUN_AS_ROOT:-false}
     volumes:
-      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/in/host-events-secrets.json:ro
-      - ${OMEGA_ASSERTION_JWKS_FILE:?set OMEGA_ASSERTION_JWKS_FILE to the Omega issuer JWKS file}:/in/jwks.json:ro
+      - ./services/omega-gateway/scripts/copy-keys.mjs:/copy-keys.mjs:ro
+      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?run ./services/omega-gateway/scripts/init-keys.sh and put the lines it prints in .env (deploy/README.md, Omega gateway)}:/in/host-events-secrets.json:ro
+      - ${OMEGA_ASSERTION_JWKS_FILE:?run ./services/omega-gateway/scripts/init-keys.sh and put the lines it prints in .env (deploy/README.md, Omega gateway)}:/in/jwks.json:ro
       - ${OMEGA_ISSUER_PRIVATE_KEY_PATH:-/dev/null}:/in/issuer.pem:ro
       - omega_gateway_keys:/out/gateway
       - omega_ee_keys:/out/omega-ee
       - omega_app_keys:/out/app
-    tmpfs:
-      - /tmp:size=1m,noexec,nosuid
     restart: "no"
 
   omega-console-volume-init:
@@ -252,6 +227,7 @@ services:
     depends_on:
       omega-keys-init:
         condition: service_completed_successfully
+        required: false
     environment:
       HOST: "0.0.0.0"
       PORT: "8787"
@@ -274,6 +250,7 @@ services:
       OMEGA_GATEWAY_ROUTE_POLICY_FILE: ""
       OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE: ""
       OMEGA_HOST_EVENTS_SECRET_FILE: ""
+      OMEGA_HOST_EVENTS_CA_FILE: ""
       OMEGA_RELEASE_PROFILE: ${OMEGA_RELEASE_PROFILE:-selfhost}
       # Sandboxes and Deployments run customer containers. This service has no
       # Docker engine, and switched on without one it does not start. They need
