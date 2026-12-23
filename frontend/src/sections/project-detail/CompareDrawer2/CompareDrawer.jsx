@@ -388,6 +388,7 @@ const CompareRunsDrawerChild = ({
                   }}
                 >
                   <Tabs
+                    sx={{ boxShadow: "none" }}
                     value={activeTab}
                     onChange={(e, newValue) => setActiveTab(newValue)}
                     aria-label="compare tabs"

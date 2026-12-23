@@ -278,6 +278,24 @@ def _graph_statement(project_id, window_start, window_end) -> str:
     return _inline(query, params)
 
 
+def _graph_replay_statement(project_id, window_start, window_end) -> str:
+    """The same graph with two other hours read from the spans themselves.
+
+    Leaving hours out of the whole-hour half must not un-route the rest of it.
+    """
+
+    builder = TimeSeriesQueryBuilder(
+        project_id=str(project_id),
+        filters=[],
+        interval="day",
+        start_date=datetime.fromisoformat(window_start),
+        end_date=datetime.fromisoformat(window_end),
+    )
+    builder.exact_hours = (datetime(2020, 1, 1, 0), datetime(2020, 1, 1, 1))
+    query, params = builder.build()
+    return _inline(query, params)
+
+
 def _widget_statement(project_id, window_start, window_end) -> str:
     """The unfiltered dashboard time-series widget, as the product builds it."""
 
@@ -312,7 +330,11 @@ def _widget_statement(project_id, window_start, window_end) -> str:
     return _inline(query, params)
 
 
-_SITES = {"graph": _graph_statement, "widget": _widget_statement}
+_SITES = {
+    "graph": _graph_statement,
+    "graph_with_replayed_hours": _graph_replay_statement,
+    "widget": _widget_statement,
+}
 
 
 def _tidied_into_plain_aggregates(statement: str) -> str:

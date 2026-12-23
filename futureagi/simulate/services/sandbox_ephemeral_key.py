@@ -5,9 +5,10 @@ sandbox environments, each sandbox launch mints an ephemeral gateway key scoped
 to only the models that run needs, carrying an expiration timestamp and a
 per-run spend cap, and revokes it as soon as the sandbox terminates.
 
-Readings, source scans and the scenario writer do not use these keys: their
-sandboxes get a run token for the platform's model endpoint instead
-(``simulate.services.reading_model_credentials``).
+A reading's launch makes a temporary gateway key and passes it in the secrets
+file, alongside a run token for the platform's model endpoint
+(``simulate.services.reading_model_credentials``). The scenario writer keeps
+its own launch and run token.
 """
 
 from __future__ import annotations
@@ -805,6 +806,7 @@ def issue_platform_sandbox_key(
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
     extra_metadata: Mapping[str, str] | None = None,
+    speech_relay: bool = True,
     max_rpm: int | None = None,
     max_tpm: int | None = None,
     max_concurrent_requests: int | None = None,
@@ -813,9 +815,9 @@ def issue_platform_sandbox_key(
 
     The simulator's model providers live on the platform org, never the customer
     org. Customer org and workspace ids are kept only as non-identity metadata
-    for attribution; the key carries the platform speech relay marker and
-    ``billing=platform_funded`` so gateway budgets, managed credits, and gateway
-    request billing are not charged.
+    for attribution; the key carries the platform speech relay marker unless
+    ``speech_relay=False`` and ``billing=platform_funded`` so gateway budgets,
+    managed credits, and gateway request billing are not charged.
     """
     if not _ephemeral_keys_enabled():
         return None
@@ -839,7 +841,7 @@ def issue_platform_sandbox_key(
         ttl_seconds=ttl_seconds,
         max_spend_usd=max_spend_usd,
         extra_metadata=attribution or None,
-        speech_relay=True,
+        speech_relay=speech_relay,
         platform_funded=True,
         max_rpm=max_rpm,
         max_tpm=max_tpm,
