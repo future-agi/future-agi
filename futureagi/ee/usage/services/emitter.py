@@ -7,19 +7,21 @@ Usage:
 
     emit(UsageEvent(org_id="org-123", event_type=BillingEventType.TURING_LARGE_EVALUATOR))
 
-Fire-and-forget. Non-blocking (~0.5ms). On Redis failure, logs but does NOT raise.
+Fire-and-forget. Non-blocking (~0.5ms). On Redis failure, keeps the event and sends
+it again (unsent_usage.py), logs, but does NOT raise.
 """
 
 from __future__ import annotations
 
-from typing import Optional
-
+import json
 import sys
+from typing import Optional
 
 import redis
 import structlog
 from django.conf import settings
 from ee.usage.schemas.events import UsageEvent
+from ee.usage.services.unsent_usage import UnsentUsage
 from tfc.logging.sentry import capture_message
 
 logger = structlog.get_logger(__name__)
@@ -28,6 +30,11 @@ STREAM_KEY = "usage:events"
 
 _redis_client: Optional[redis.Redis] = None
 _consumer_started: bool = False
+_unsent = UnsentUsage.of_this_process(
+    lambda fields: get_redis().xadd(
+        STREAM_KEY, fields, maxlen=settings.USAGE_EVENTS_MAX_LEN
+    )
+)
 
 
 def get_redis() -> redis.Redis:
@@ -39,13 +46,26 @@ def get_redis() -> redis.Redis:
     return _redis_client
 
 
+def _stream_fields(event: UsageEvent) -> dict[str, str]:
+    """The event as the flat text fields of a stream entry. The consumer reads
+    the details, such as the workspace, from ``properties`` only."""
+    fields = {}
+    for key, value in event.model_dump(mode="json").items():
+        if isinstance(value, dict):
+            fields[key] = json.dumps(value)
+        elif value is not None:
+            fields[key] = str(value)
+    return fields
+
+
 def emit(event: UsageEvent) -> None:
     """Emit a usage event to the Redis Stream.
 
     This is the ONLY way to record usage in the system.
     Non-blocking, fire-and-forget. ~0.5ms.
 
-    On Redis failure: logs the error, does NOT raise.
+    On Redis failure: logs the error, does NOT raise. The event is kept in this
+    process and sent when Redis is back.
     The user's action must not fail because metering failed.
 
     A no-op unless settings.USAGE_EVENTS_ENABLED: without the consumer that
@@ -80,21 +100,18 @@ def emit(event: UsageEvent) -> None:
             logger.debug("usage_consumer_start_deferred")
 
     try:
-        # Serialize to flat string dict for Redis Stream
-        data = {}
-        dumped = event.model_dump(mode="json")
-        for key, value in dumped.items():
-            if isinstance(value, dict):
-                import json
-
-                data[key] = json.dumps(value)
-            elif value is not None:
-                data[key] = str(value)
-
-        get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
-    except Exception:
-        # Fire-and-forget billing: a failure here is permanently lost usage,
-        # otherwise invisible. The structured log already reaches Sentry via the
+        get_redis().xadd(
+            STREAM_KEY, _stream_fields(event), maxlen=settings.USAGE_EVENTS_MAX_LEN
+        )
+    except Exception as error:
+        # Every error of Redis can pass (away, loading, read-only, full), so the
+        # event waits for it. Any other error would come again.
+        kept = isinstance(error, (redis.RedisError, OSError)) and _unsent.keep(
+            _stream_fields(event)
+        )
+        # Fire-and-forget billing: an event that is not kept is permanently lost
+        # usage, and a kept one is lost if the process ends first; otherwise
+        # invisible. The structured log already reaches Sentry via the
         # logging integration, but stack-grouped — add an explicit, stable
         # capture tagged ``emit_failed_total`` so lost billing is a first-class
         # alert target. Sentry is HTTP, so it fires even when a Redis outage is
@@ -104,12 +121,19 @@ def emit(event: UsageEvent) -> None:
             event_type=event.event_type,
             org_id=event.org_id,
             amount=event.amount,
+            kept=kept,
         )
         capture_message(
             "usage_event_emit_failed",
             level="error",
             tags={"alarm": "emit_failed_total", "event_type": str(event.event_type)},
-            context={"billing": {"org_id": event.org_id, "amount": event.amount}},
+            context={
+                "billing": {
+                    "org_id": event.org_id,
+                    "amount": event.amount,
+                    "kept": kept,
+                }
+            },
         )
 
 
