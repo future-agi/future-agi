@@ -60,6 +60,7 @@ vi.mock("../TaskFilterBar", () => ({
 vi.mock("../TaskSchedulingSection", () => ({ default: () => null }));
 vi.mock("../task_sampling_section", () => ({ default: () => null }));
 vi.mock("src/sections/common/EvalPicker", () => ({
+  serializeEvalConfig: (value) => value,
   EvalPickerDrawer: ({ open, onEvalAdded }) =>
     open ? (
       <button

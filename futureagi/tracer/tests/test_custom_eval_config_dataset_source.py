@@ -25,7 +25,7 @@ class TestCustomEvalConfigDatasetModeCreate:
             organization=organization,
             workspace=project.workspace,
             name="Newer Project",
-            project_type="observe",
+            trace_type="observe",
         )
         old_ts = datetime.now(UTC) - timedelta(days=5)
         Project.no_workspace_objects.filter(pk=project.pk).update(created_at=old_ts)
