@@ -2237,7 +2237,13 @@ def connected_agent_connection(
             or stored.get("api_key")
             or ""
         ).strip()
-        if not api_key:
+        from simulate.services.agent_definition import moves_endpoint
+
+        # The row and the agent hold the key typed for the agent's current URL. A
+        # version that pins another host must not send it there.
+        current_url = str(getattr(definition, "websocket_url", "") or "").strip()
+        same_host = not moves_endpoint(current_url, config["url"])
+        if not api_key and same_host:
             from simulate.services.voice_binding import MARKER
 
             row = _own_provider_row(agent_version.id)
@@ -2259,7 +2265,7 @@ def connected_agent_connection(
                     or row_values.get("VAPI_API_KEY")
                     or ""
                 ).strip()
-        if not api_key:
+        if not api_key and same_host:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
         if api_key:
             secret_values[ADAPTATION_TARGET_KEY_ENV] = api_key

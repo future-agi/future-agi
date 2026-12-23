@@ -16,9 +16,11 @@ from django.utils import timezone
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_definition import (
+    ENDPOINT_URL_CHANGE_NEEDS_KEY,
     SERVER_URL_CHANGE_NEEDS_SECRETS,
     CredentialsNeedReentry,
     is_masked,
+    moves_endpoint,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
@@ -288,11 +290,14 @@ def plan_write(
     *,
     copying=False,
     keep_unstamped=False,
+    endpoint_moved=False,
 ):
     """Never turn a mask, a mutable label or an omitted field into provenance.
 
     ``keep_unstamped`` is for harness version copies, which carried the parent's
     own stored key before bindings; with re-entry off they still do.
+    ``endpoint_moved`` marks an edit that ``_endpoint_moved`` let through: a key
+    typed with it is for the new URL, so re-entry has nothing more to ask.
     """
     row = source.row
     authored = data.model_fields_set - {"provider", "provider_was_provided"}
@@ -427,7 +432,7 @@ def plan_write(
             refuse(Reason.MOVED)
         # Until a key is typed, the save is today's: a resent mask keeps the
         # stored row, and nothing written here is read as a voice binding.
-        if not (reentry_enforced() and _fresh(supplied_key)):
+        if endpoint_moved or not (reentry_enforced() and _fresh(supplied_key)):
             return _unbound_plan(
                 plan,
                 source,
@@ -777,6 +782,35 @@ def merge_definition_identity(agent, values, plan):
             values["assistant_id"] = plan.assistant
 
 
+def _endpoint_key_stored(source):
+    from simulate.services.harness_agent_versions import (
+        version_credential_names,
+        version_runtime,
+    )
+    from simulate.services.hosted_runner import TARGET_API_KEY_ENV
+
+    if _value(source.agent.api_key) or (source.row and source.row.api_key):
+        return True
+    runtime = version_runtime(source.version.pk) if source.version else None
+    # The names a run reads an endpoint's key under; no value is decrypted.
+    names = {TARGET_API_KEY_ENV, "API_KEY", "api_key"}
+    return bool(runtime and names & set(version_credential_names(runtime)))
+
+
+def _endpoint_moved(source, values):
+    """Whether the edit moves the endpoint URL; refused while a key saved for the old
+    one is not typed again. A voice provider's key never goes to this URL."""
+    agent = source.agent
+    if logical(values.get("provider", agent.provider)) in STORAGE:
+        return False
+    new_url = _value(values.get("websocket_url"))
+    if not moves_endpoint(_value(agent.websocket_url), new_url):
+        return False
+    if not _fresh(_value(values.get("api_key"))) and _endpoint_key_stored(source):
+        refuse(Reason.MOVED, ENDPOINT_URL_CHANGE_NEEDS_KEY)
+    return True
+
+
 @contextmanager
 def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     """Validate before the definition save; publish from its edited fields afterward."""
@@ -794,12 +828,13 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     source = writer_source(agent, selection, workspace=workspace, lock_siblings=True)
     if selection is not CURRENT and source.version != locked_version(agent):
         refuse(Reason.MOVED)
+    endpoint_moved = _endpoint_moved(source, values)
     identity = source.provenance(repair=True)
     fallback = identity[0] if isinstance(identity, tuple) else source.provider
     if not source.version:
         fallback = agent.provider or ""
     data = ProviderCredentialsInput.from_request(values, submitted, fallback)
-    plan = plan_write(source, data)
+    plan = plan_write(source, data, endpoint_moved=endpoint_moved)
     merge_definition_identity(agent, values, plan)
     saved_at = agent.updated_at
     yield

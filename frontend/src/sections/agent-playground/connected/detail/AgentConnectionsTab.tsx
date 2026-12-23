@@ -216,6 +216,7 @@ export default function AgentConnectionsTab() {
   // Endpoint inline URL edit (D10)
   const [editingEndpoint, setEditingEndpoint] = useState(false);
   const [endpointDraft, setEndpointDraft] = useState("");
+  const [endpointKey, setEndpointKey] = useState("");
   const [endpointError, setEndpointError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -225,6 +226,7 @@ export default function AgentConnectionsTab() {
     setTracingPanelMode(null);
     setConfirmDelete(false);
     setEditingEndpoint(false);
+    setEndpointKey("");
     setEndpointError(null);
   }, [agentId]);
 
@@ -301,6 +303,7 @@ export default function AgentConnectionsTab() {
 
   const startEndpointEdit = () => {
     setEndpointDraft(agent.websocketUrl || "");
+    setEndpointKey("");
     setEndpointError(null);
     setEditingEndpoint(true);
   };
@@ -312,12 +315,14 @@ export default function AgentConnectionsTab() {
       return;
     }
     setEndpointError(null);
+    const key = endpointKey.trim();
     editConnection.mutate(
-      { websocket_url: trimmed },
+      { websocket_url: trimmed, ...(key ? { api_key: key } : {}) },
       {
         onSuccess: () => {
           enqueueSnackbar("Endpoint URL saved.", { variant: "success" });
           setEditingEndpoint(false);
+          setEndpointKey("");
         },
         onError: (err) => {
           setEndpointError(
@@ -467,6 +472,7 @@ export default function AgentConnectionsTab() {
                 disabled={editConnection.isPending}
                 onClick={() => {
                   setEditingEndpoint(false);
+                  setEndpointKey("");
                   setEndpointError(null);
                 }}
               >
@@ -474,6 +480,22 @@ export default function AgentConnectionsTab() {
               </Button>
             </Stack>
           </Stack>
+          {/* Always shown: only the server decides whether the URL moved. */}
+          <TextField
+            size="small"
+            fullWidth
+            label="API key"
+            type="password"
+            autoComplete="new-password"
+            value={endpointKey}
+            onChange={(e) => {
+              setEndpointKey(e.target.value);
+              setEndpointError(null);
+            }}
+            disabled={editConnection.isPending}
+            helperText="Leave blank to keep the saved key. A new host, port or scheme needs it entered again."
+            inputProps={{ "data-testid": "connections-endpoint-key-input" }}
+          />
           {endpointError && (
             <Typography sx={{ typography: "s3", color: "status.danger.fg" }}>
               {endpointError}

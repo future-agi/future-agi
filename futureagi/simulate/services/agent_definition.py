@@ -20,6 +20,9 @@ KNOWLEDGE_BASE_NOT_FOUND = "Knowledge base not found in this workspace."
 SERVER_URL_CHANGE_NEEDS_SECRETS = (
     "Enter the API key and secret again to change the server URL."
 )
+ENDPOINT_URL_CHANGE_NEEDS_KEY = (
+    "Enter the API key again to change where the endpoint URL connects."
+)
 
 
 def scoped_knowledge_base_queryset(
@@ -234,6 +237,17 @@ def refuse_moved_secrets(
     if _typed(api_key) and _typed(api_secret):
         return
     raise CredentialsNeedReentry(SERVER_URL_CHANGE_NEEDS_SECRETS)
+
+
+def moves_endpoint(stored_url: str, new_url: str) -> bool:
+    """Whether a saved key would go to another scheme, host or port. A URL set where
+    none is saved counts as a move: the old one may just have been cleared."""
+    if not new_url or new_url == stored_url:
+        return False
+    # Clients disagree on which host a URL that holds a backslash reaches.
+    if not stored_url or "\\" in stored_url + new_url:
+        return True
+    return _destination(new_url) != _destination(stored_url)
 
 
 def sync_provider_credentials(version, data: ProviderCredentialsInput):

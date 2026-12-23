@@ -1029,9 +1029,13 @@ def test_editing_a_connected_chat_endpoint_makes_a_version_that_reaches_it(
     first = AgentVersion.objects.get(agent_definition=definition)
     edit = f"/simulate/agent-definitions/{definition.id}/edit/"
 
-    moved = auth_client.put(edit, {"websocket_url": new_url}, format="json")
+    refused = auth_client.put(edit, {"websocket_url": new_url}, format="json")
+    moved = auth_client.put(
+        edit, {"websocket_url": new_url, "api_key": "sk-chat-moved"}, format="json"
+    )
     rotated = auth_client.put(edit, {"api_key": "sk-chat-new"}, format="json")
 
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
     assert moved.status_code == status.HTTP_200_OK, moved.content
     assert rotated.status_code == status.HTTP_200_OK, rotated.content
     versions = AgentVersion.objects.filter(agent_definition=definition)
@@ -1066,6 +1070,53 @@ def test_editing_a_connected_chat_endpoint_makes_a_version_that_reaches_it(
 
     assert job.agent_version_id == version.id
     assert job.payload["agent"]["config"]["url"] == new_url
+
+
+def test_a_chat_key_held_only_by_the_version_is_asked_for_again_on_a_move(auth_client):
+    definition = _made_with_nothing_to_connect(
+        auth_client,
+        **CHAT_FIELDS,
+        authentication_method="api_key",
+        api_key="sk-chat-test",
+    )
+    version = AgentVersion.objects.get(agent_definition=definition)
+    AgentDefinition.objects.filter(id=definition.id).update(api_key="")
+    ProviderCredentials.objects.filter(agent_version=version).update(api_key="")
+    assert stored_version_values(version.id) == {
+        "ALK_RUNNER_TARGET_API_KEY": "sk-chat-test"
+    }
+
+    refused = auth_client.put(
+        f"/simulate/agent-definitions/{definition.id}/edit/",
+        {"websocket_url": "https://agent-v2.acme.test/v1/chat/completions"},
+        format="json",
+    )
+
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+    assert "Enter the API key again" in str(refused.data)
+    definition.refresh_from_db()
+    assert definition.websocket_url == CHAT_URL
+    assert AgentVersion.objects.filter(agent_definition=definition).count() == 1
+
+
+def test_a_key_typed_for_a_new_host_is_not_sent_to_the_old_one(auth_client):
+    definition = _made_with_nothing_to_connect(auth_client, **CHAT_FIELDS)
+    first = AgentVersion.objects.get(agent_definition=definition)
+
+    moved = auth_client.put(
+        f"/simulate/agent-definitions/{definition.id}/edit/",
+        {
+            "websocket_url": "https://agent-v2.acme.test/v1/chat/completions",
+            "api_key": "sk-chat-moved",
+        },
+        format="json",
+    )
+
+    assert moved.status_code == status.HTTP_200_OK, moved.content
+    first = AgentVersion.objects.get(id=first.id)
+    agent, secrets = connected_agent_connection(definition.organization, first)
+    assert agent["config"]["url"] == CHAT_URL
+    assert secrets == {}
 
 
 UNREACHABLE_URLS = pytest.mark.parametrize(
