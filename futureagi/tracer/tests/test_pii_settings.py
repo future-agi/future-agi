@@ -591,9 +591,7 @@ class TestProjectWritesClearTheCachedSetting:
         for workspace_id in (None, str(workspace.id)):  # cached before the update
             assert _setting("support", org_id, workspace_id) is False
 
-        custom_rules = [
-            {"name": "acct", "regex": r"ACCT-\d+", "replacement": "[ACCT]"}
-        ]
+        custom_rules = [{"name": "acct", "regex": r"ACCT-\d+", "replacement": "[ACCT]"}]
         with django_capture_on_commit_callbacks(execute=True):
             response = auth_client.post(
                 "/tracer/project/update_project_name/",
@@ -655,11 +653,7 @@ class TestProjectWritesClearTheCachedSetting:
         "invalid_fields",
         [
             {"pii_redaction_mode": "bogus"},
-            {
-                "pii_custom_rules": [
-                    {"name": "bad", "regex": "(", "replacement": "[X]"}
-                ]
-            },
+            {"pii_custom_rules": [{"name": "bad", "regex": "(", "replacement": "[X]"}]},
             {
                 "pii_custom_rules": [
                     {"name": f"r{i}", "regex": f"TOK-{i}", "replacement": "[X]"}
