@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/future-agi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 func TestCreateEmbedding_EstimatesUsageWhenUpstreamOmitsIt(t *testing.T) {
