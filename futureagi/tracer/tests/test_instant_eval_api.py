@@ -405,3 +405,98 @@ def test_a_kept_history_line_the_cache_wont_give_back_is_counted_again(monkeypat
     tally = instant_eval._history_tally([(done, run, ["c1"])])
     assert tally["t-done"][:2] == (3, 3)
     assert list(kept) == [f"ie-history:v2:t-done:2:{stamp.timestamp()}"]
+
+
+def test_paused_and_cancelled_runs_with_in_flight_answers_are_not_cached(monkeypatch):
+    kept = {}
+    counts_by_call = [
+        [0, 2, None, {"c1": {"Yes": 2}}, 0],
+        [0, 5, None, {"c1": {"Yes": 5}}, 0],
+    ]
+    calls = {"n": 0}
+
+    class Cache:
+        def get_many(self, keys):
+            return {k: kept[k] for k in keys if k in kept}
+
+        def set(self, key, value, timeout):
+            kept[key] = value
+
+    def fake_answer_tally(ids, out):
+        idx = min(calls["n"], len(counts_by_call) - 1)
+        calls["n"] += 1
+        for tid in ids:
+            out[tid] = list(counts_by_call[idx])
+
+    monkeypatch.setattr(instant_eval, "cache", Cache())
+    monkeypatch.setattr("django.db.connection", SimpleNamespace(cursor=_FakeCursor))
+    monkeypatch.setattr(instant_eval, "_answer_tally", fake_answer_tally)
+    monkeypatch.setattr(
+        instant_eval,
+        "_unsettled_paused_ids",
+        lambda page: {"t-paused", "t-cancelled"},
+    )
+
+    stamp = datetime(2026, 10, 20, 9)
+    paused = SimpleNamespace(id="t-paused", status="paused", updated_at=stamp)
+    cancelled = SimpleNamespace(id="t-cancelled", status="paused", updated_at=stamp)
+    run_paused = SimpleNamespace(
+        answers_version=2, cancelled_at=None, answers_synced=True, unit="traces"
+    )
+    run_cancelled = SimpleNamespace(
+        answers_version=2, cancelled_at=stamp, answers_synced=True, unit="traces"
+    )
+    page = [(paused, run_paused, ["c1"]), (cancelled, run_cancelled, ["c1"])]
+
+    first = instant_eval._history_tally(page)
+    second = instant_eval._history_tally(page)
+
+    assert first["t-paused"][1] == 2
+    assert second["t-paused"][1] == 5
+    assert first["t-cancelled"][1] == 2
+    assert second["t-cancelled"][1] == 5
+    assert kept == {}
+
+
+def test_settled_paused_run_is_cached_and_status_reflects_in_flight(monkeypatch):
+    kept = {}
+
+    class Cache:
+        def get_many(self, keys):
+            return {}
+
+        def set(self, key, value, timeout):
+            kept[key] = timeout
+
+    monkeypatch.setattr(instant_eval, "cache", Cache())
+    monkeypatch.setattr("django.db.connection", SimpleNamespace(cursor=_FakeCursor))
+    monkeypatch.setattr(
+        instant_eval,
+        "_answer_tally",
+        lambda ids, out: [out.setdefault(i, [0, 4, None, {}, 0]) for i in ids],
+    )
+    monkeypatch.setattr(instant_eval, "_unsettled_paused_ids", lambda page: set())
+
+    stamp = datetime(2026, 10, 20, 9)
+    paused = SimpleNamespace(id="t-settled", status="paused", updated_at=stamp)
+    run_paused = SimpleNamespace(
+        answers_version=3, cancelled_at=None, answers_synced=True, unit="traces"
+    )
+    run_cancelled = SimpleNamespace(
+        answers_version=3, cancelled_at=stamp, answers_synced=True, unit="traces"
+    )
+
+    instant_eval._history_tally([(paused, run_paused, ["c1"])])
+    assert kept == {
+        f"ie-history:v2:t-settled:3:{stamp.timestamp()}": instant_eval.HISTORY_TALLY_TTL
+    }
+    assert (
+        instant_eval._history_status(paused, run_paused, 5, in_flight=True) == "pausing"
+    )
+    assert (
+        instant_eval._history_status(paused, run_paused, 5, in_flight=False) == "paused"
+    )
+    assert (
+        instant_eval._history_status(paused, run_cancelled, 0, in_flight=True)
+        == "cancelled"
+    )

@@ -13,13 +13,14 @@ The runs themselves (estimate, start, summary, rows, export, control) are in
 import hashlib
 import json
 from collections import Counter
-from datetime import UTC
+from datetime import UTC, timedelta
 from functools import wraps
 
 from django.core.cache import cache
 from django.db.models import CharField, Exists, F, Func, Max, OuterRef, Window
 from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import RowNumber
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -35,7 +36,13 @@ from tracer.models.eval_task import EvalTask, RunType
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.services.insights_hub import gate as insights_hub_gate
-from tracer.services.instant_eval_run import _iso, _task_ids, asked_order
+from tracer.services.instant_eval_run import (
+    IN_FLIGHT_S,
+    PAUSING,
+    _iso,
+    _task_ids,
+    asked_order,
+)
 from tracer.utils.workspace_scope import request_project_queryset
 from tracer.views._license import InstantEvalLicenseRequired
 
@@ -223,12 +230,39 @@ def _latest(*times) -> str | None:
     return _iso(max(known)) if known else None
 
 
-def _history_status(task, run, pending: int) -> str:
+def _unsettled_paused_ids(page: list[tuple]) -> set[str]:
+    """Paused or cancelled task ids that still have in-flight eval entries."""
+    candidates = [
+        str(task.id)
+        for task, run, _ in page
+        if str(task.status) == "paused" or (run is not None and run.cancelled_at)
+    ]
+    if not candidates:
+        return set()
+    from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+
+    cutoff = timezone.now() - timedelta(seconds=IN_FLIGHT_S)
+    return {
+        str(tid)
+        for tid in EvalLogger.objects.filter(
+            eval_task_id__in=candidates,
+            status=EvalEntryStatus.RUNNING,
+            deleted=False,
+            updated_at__gte=cutoff,
+        )
+        .values_list("eval_task_id", flat=True)
+        .distinct()
+    }
+
+
+def _history_status(task, run, pending: int, *, in_flight: bool = False) -> str:
     """A run's state for History; a run that ended with rows unanswered
     stopped before finishing."""
     if run is not None and run.cancelled_at:
         return "cancelled"
     status = str(task.status)
+    if status == "paused" and in_flight:
+        return PAUSING
     if run is not None and pending and status in ("completed", "failed"):
         return "stalled"
     return status
@@ -252,7 +286,9 @@ def _user_tally(task, run, config_ids: list[str], value: list) -> None:
     value[:] = [users, settled, value[2], counts, users, value[4]]
 
 
-def _history_tally(page: list[tuple]) -> dict[str, tuple]:
+def _history_tally(
+    page: list[tuple], *, unsettled: set[str] | None = None
+) -> dict[str, tuple]:
     """Per task: rows logged, rows with an answer, the last update, the
     answer counts per question, the rows its run stored, and for a user
     question the sessions behind its users (its rows are then its users).
@@ -260,13 +296,17 @@ def _history_tally(page: list[tuple]) -> dict[str, tuple]:
     and kept for a month once a run has finished."""
     from django.db import connection
 
+    unsettled_ids = _unsettled_paused_ids(page) if unsettled is None else unsettled
     out: dict[str, list] = {}
     keys: dict[str, str] = {}
     for task, run, _ in page:
+        tid = str(task.id)
+        if tid in unsettled_ids:
+            continue
         if str(task.status) in FINISHED or (run is not None and run.cancelled_at):
             stamp = task.updated_at.timestamp() if task.updated_at else 0
             version = run.answers_version if run is not None else -1
-            keys[str(task.id)] = f"ie-history:v2:{task.id}:{version}:{stamp}"
+            keys[tid] = f"ie-history:v2:{task.id}:{version}:{stamp}"
     cached = cache.get_many(list(keys.values())) if keys else {}
     for tid, key in keys.items():
         # A copy the cache holds but won't give back (written before its
@@ -433,9 +473,11 @@ def _history_rows(
     instant_runs = {str(r.eval_task_id): r for r in found.select_related("created_by")}
     counted = {str(t.id): [cid for cid, _ in m] for t, _, m in page}
     counted.update(tallied or {})
-    tally = _history_tally(
-        [(t, instant_runs.get(str(t.id)), counted[str(t.id)]) for t, _, _ in page]
-    )
+    tally_page = [
+        (t, instant_runs.get(str(t.id)), counted[str(t.id)]) for t, _, _ in page
+    ]
+    unsettled = _unsettled_paused_ids(tally_page)
+    tally = _history_tally(tally_page, unsettled=unsettled)
     out = []
     for task, unit, metas in page:
         tid = str(task.id)
@@ -456,7 +498,9 @@ def _history_rows(
                 "task_id": tid,
                 "name": task.name or "",
                 "created_at": _iso(task.created_at),
-                "status": _history_status(task, run, pending),
+                "status": _history_status(
+                    task, run, pending, in_flight=tid in unsettled
+                ),
                 "run_type": str(task.run_type),
                 "unit": unit,
                 "reads": metas[0][1].get("reads"),

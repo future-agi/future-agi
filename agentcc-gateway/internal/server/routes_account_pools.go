@@ -217,14 +217,14 @@ func (s *Server) matchesAdminHeaderToken(r *http.Request) bool {
 		return false
 	}
 	cfg := s.currentConfig()
-	if cfg == nil {
+	if cfg == nil || cfg.Admin.Token == "" {
 		return false
 	}
 	hdr := strings.TrimSpace(r.Header.Get("X-Gateway-Admin-Token"))
 	if hdr == "" {
 		return false
 	}
-	if cfg.Admin.Token != "" && subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.Token)) == 1 {
+	if subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.Token)) == 1 {
 		return true
 	}
 	if cfg.Admin.PreviousToken != "" && subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.PreviousToken)) == 1 {

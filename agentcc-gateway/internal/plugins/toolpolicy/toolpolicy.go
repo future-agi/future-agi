@@ -1,7 +1,9 @@
 package toolpolicy
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -114,17 +116,36 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 		return pipeline.ResultContinue()
 	}
-	if len(rc.Request.Tools) == 0 {
+	hasLegacyFunctions := hasRawJSONField(rc.Request.Extra, "functions")
+	hasLegacyFunctionCall := hasRawJSONField(rc.Request.Extra, "function_call")
+	if len(rc.Request.Tools) == 0 && !hasLegacyFunctions && !hasLegacyFunctionCall {
 		return pipeline.ResultContinue()
 	}
 
 	effective := p.effective(rc)
-	orgAllow, orgDeny := effective.orgAllow, effective.orgDeny
 	if !effective.enabled {
 		return pipeline.ResultContinue()
 	}
 
-	toolCount := len(rc.Request.Tools)
+	var legacyFunctions []legacyFunctionEntry
+	if hasLegacyFunctions {
+		var err *models.APIError
+		legacyFunctions, err = parseLegacyFunctions(rc.Request.Extra["functions"])
+		if err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+
+	var legacyFunctionCall *legacyFunctionCallTarget
+	if hasLegacyFunctionCall {
+		var err *models.APIError
+		legacyFunctionCall, err = parseLegacyFunctionCall(rc.Request.Extra["function_call"])
+		if err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+
+	toolCount := len(rc.Request.Tools) + len(legacyFunctions)
 	rc.Metadata["tools_requested"] = strconv.Itoa(toolCount)
 
 	// Effective action: org overrides global if set.
@@ -138,9 +159,6 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			fmt.Sprintf("too many tools: %d exceeds maximum of %d", toolCount, effectiveMaxTools),
 		))
 	}
-
-	// Build per-key allow/deny sets from auth metadata.
-	keyAllow, keyDeny := effective.keyAllow, effective.keyDeny
 
 	// Filter tools: global deny → org deny → per-key deny → global allow → org allow → per-key allow.
 	filtered := make([]models.Tool, 0, len(rc.Request.Tools))
@@ -160,64 +178,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		// equivalence applies to it. Reading Function.Name here instead let a
 		// policy approve one capability while the provider sent another.
 		ref := toolRef{name: tool.Capability(), builtin: tool.NamesBuiltinCapability()}
-		name := ref.name
-
-		// Check global deny list first (highest precedence).
-		if p.enabled && p.deny.has(ref) {
+		if reason, denied := p.denyReason(ref, effective); denied {
 			if effectiveAction == "reject" {
-				return pipeline.ResultError(models.ErrForbidden(
-					fmt.Sprintf("tool %q is not allowed by policy", name),
-				))
-			}
-			continue // strip
-		}
-
-		// Check org deny list.
-		if orgDeny.has(ref) {
-			if effectiveAction == "reject" {
-				return pipeline.ResultError(models.ErrForbidden(
-					fmt.Sprintf("tool %q is not allowed by org policy", name),
-				))
-			}
-			continue // strip
-		}
-
-		// Check per-key deny list.
-		if keyDeny.has(ref) {
-			if effectiveAction == "reject" {
-				return pipeline.ResultError(models.ErrForbidden(
-					fmt.Sprintf("tool %q is not allowed for this API key", name),
-				))
-			}
-			continue // strip
-		}
-
-		// Check global allow list (if set, only listed tools pass).
-		if p.enabled && !p.allow.empty() && !p.allow.has(ref) {
-			if effectiveAction == "reject" {
-				return pipeline.ResultError(models.ErrForbidden(
-					fmt.Sprintf("tool %q is not in the allowed list", name),
-				))
-			}
-			continue // strip
-		}
-
-		// Check org allow list (if set, only listed tools pass).
-		if !orgAllow.empty() && !orgAllow.has(ref) {
-			if effectiveAction == "reject" {
-				return pipeline.ResultError(models.ErrForbidden(
-					fmt.Sprintf("tool %q is not in the org allowed list", name),
-				))
-			}
-			continue // strip
-		}
-
-		// Check per-key allow list (if set, only listed tools pass).
-		if !keyAllow.empty() && !keyAllow.has(ref) {
-			if effectiveAction == "reject" {
-				return pipeline.ResultError(models.ErrForbidden(
-					fmt.Sprintf("tool %q is not allowed for this API key", name),
-				))
+				return pipeline.ResultError(models.ErrForbidden(reason))
 			}
 			continue // strip
 		}
@@ -225,13 +188,137 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		filtered = append(filtered, tool)
 	}
 
-	removedCount := toolCount - len(filtered)
+	removedCount := len(rc.Request.Tools) - len(filtered)
+	rc.Request.Tools = filtered
+
+	if hasLegacyFunctions {
+		keptFunctions := make([]json.RawMessage, 0, len(legacyFunctions))
+		for _, fn := range legacyFunctions {
+			ref := toolRef{name: fn.name, builtin: false}
+			if reason, denied := p.denyReason(ref, effective); denied {
+				if effectiveAction == "reject" {
+					return pipeline.ResultError(models.ErrForbidden(reason))
+				}
+				continue // strip
+			}
+			keptFunctions = append(keptFunctions, fn.raw)
+		}
+		removedCount += len(legacyFunctions) - len(keptFunctions)
+		if len(keptFunctions) == 0 {
+			delete(rc.Request.Extra, "functions")
+			if hasLegacyFunctionCall && legacyFunctionCall != nil && legacyFunctionCall.name == "" {
+				delete(rc.Request.Extra, "function_call")
+			}
+		} else if len(keptFunctions) != len(legacyFunctions) {
+			encoded, err := json.Marshal(keptFunctions)
+			if err != nil {
+				return pipeline.ResultError(models.ErrInternal("failed to encode filtered functions"))
+			}
+			rc.Request.Extra["functions"] = encoded
+		}
+	}
+
+	if hasLegacyFunctionCall && legacyFunctionCall != nil && legacyFunctionCall.name != "" {
+		ref := toolRef{name: legacyFunctionCall.name, builtin: false}
+		if reason, denied := p.denyReason(ref, effective); denied {
+			if effectiveAction == "reject" {
+				return pipeline.ResultError(models.ErrForbidden(reason))
+			}
+			delete(rc.Request.Extra, "function_call")
+			if !hasLegacyFunctions {
+				removedCount++
+			}
+		}
+	}
+
 	if removedCount > 0 {
 		rc.Metadata["tools_filtered"] = strconv.Itoa(removedCount)
 	}
 
-	rc.Request.Tools = filtered
 	return pipeline.ResultContinue()
+}
+
+func (p *Plugin) denyReason(ref toolRef, effective effectivePolicy) (string, bool) {
+	name := ref.name
+	if p.enabled && p.deny.has(ref) {
+		return fmt.Sprintf("tool %q is not allowed by policy", name), true
+	}
+	if effective.orgDeny.has(ref) {
+		return fmt.Sprintf("tool %q is not allowed by org policy", name), true
+	}
+	if effective.keyDeny.has(ref) {
+		return fmt.Sprintf("tool %q is not allowed for this API key", name), true
+	}
+	if p.enabled && !p.allow.empty() && !p.allow.has(ref) {
+		return fmt.Sprintf("tool %q is not in the allowed list", name), true
+	}
+	if !effective.orgAllow.empty() && !effective.orgAllow.has(ref) {
+		return fmt.Sprintf("tool %q is not in the org allowed list", name), true
+	}
+	if !effective.keyAllow.empty() && !effective.keyAllow.has(ref) {
+		return fmt.Sprintf("tool %q is not allowed for this API key", name), true
+	}
+	return "", false
+}
+
+type legacyFunctionEntry struct {
+	name string
+	raw  json.RawMessage
+}
+
+type legacyFunctionCallTarget struct {
+	name string
+}
+
+func hasRawJSONField(extra map[string]json.RawMessage, key string) bool {
+	if extra == nil {
+		return false
+	}
+	raw, ok := extra[key]
+	if !ok {
+		return false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+}
+
+func parseLegacyFunctions(raw json.RawMessage) ([]legacyFunctionEntry, *models.APIError) {
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, models.ErrBadRequest("invalid_functions", "functions must be an array of function definitions")
+	}
+	entries := make([]legacyFunctionEntry, 0, len(items))
+	for _, item := range items {
+		var fn struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(item, &fn); err != nil || strings.TrimSpace(fn.Name) == "" {
+			return nil, models.ErrBadRequest("invalid_functions", "each entry in functions must be an object with a non-empty name")
+		}
+		entries = append(entries, legacyFunctionEntry{name: fn.Name, raw: item})
+	}
+	return entries, nil
+}
+
+func parseLegacyFunctionCall(raw json.RawMessage) (*legacyFunctionCallTarget, *models.APIError) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	if trimmed[0] == '"' {
+		var mode string
+		if err := json.Unmarshal(trimmed, &mode); err != nil || (mode != "none" && mode != "auto") {
+			return nil, models.ErrBadRequest("invalid_function_call", `function_call string must be "none" or "auto"`)
+		}
+		return &legacyFunctionCallTarget{}, nil
+	}
+	var obj struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(trimmed, &obj); err != nil || strings.TrimSpace(obj.Name) == "" {
+		return nil, models.ErrBadRequest("invalid_function_call", `function_call must be "none", "auto", or an object with a non-empty name`)
+	}
+	return &legacyFunctionCallTarget{name: obj.Name}, nil
 }
 
 // ProcessResponse is a no-op.
