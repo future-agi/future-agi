@@ -71,11 +71,18 @@ var (
 
 // New creates a ModelDB from bundled data merged with config overrides.
 func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
+	return NewWithExtra(bundled, nil, overrides)
+}
+
+// NewWithExtra is New with extra's entries over bundled's (WithExtra). A model
+// that BundledModels states is free stays so, unless its entry in extra has a
+// rate (statedPrice). New of a merged map would lose what is stated free.
+func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
 	// The legacy constructor also accepts an arbitrary replacement table. Do not
 	// attach bundled declarations to a different catalogue.
 	var zero priceDeclarations
 	if bundled != nil && reflect.ValueOf(bundled).Pointer() == reflect.ValueOf(BundledModels).Pointer() {
-		if len(overrides) == 0 {
+		if len(overrides) == 0 && len(extra) == 0 {
 			cachedBundledDBOnce.Do(func() {
 				cachedBundledDB = newWithZero(BundledModels, nil, bundledZero)
 			})
@@ -83,7 +90,7 @@ func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *Mod
 		}
 		zero = bundledZero
 	}
-	return newWithZero(bundled, overrides, zero)
+	return newWithZero(WithExtra(bundled, extra), overrides, zero)
 }
 
 func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {

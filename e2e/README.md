@@ -705,7 +705,7 @@ page, collector handler, a migration surfaced by a serializer, or a `feat` title
 no flow yet), and tells you which line to write. Docs, CI, tests-only, and stack-shape changes are
 exempt without a line. A behaviour change with no line is `needs-marker`; a `new` id must be declared by a
 spec under `e2e/flows` and be absent at the merge base; a change that adds user-visible surface needs a new flow, so any other line on
-it needs a reviewer to accept it.
+it needs a reviewer to accept it. Edits to the stateful hosted-harness service modules (`hosted_harness.py`, `hosted_harness_conversation.py`, `hosted_harness_gateway.py`, `harness_releases.py`, `harness_build_retry.py`, `harness_build_questions.py`, `harness_cancel.py`, `harness_provider.py`, `harness_failure_attribution.py`) are always treated as behaviour changes (`B3 / simulate`): `E2E: exempt (...)` is blocked and the PR must declare a `SIM-E2E-<nnn>` flow (`new`, `updated`, or `covered-by`).
 
 `yarn coverage --pr <n>` reads the title, body and base from GitHub. Without a PR, supply the title
 yourself — the `feat`-in-an-uncovered-area signal reads it, and nothing else provides it:
