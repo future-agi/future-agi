@@ -33,6 +33,9 @@ from openai import (
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
 from agentic_eval.core.llm import direct_metering
+from agentic_eval.core.llm.audio_utils import (
+    preprocess_messages_for_provider,
+)
 from agentic_eval.core.llm.completion_result import (
     EmptyCompletionError,
     ProviderRequestRefusalError,
@@ -76,14 +79,6 @@ from model_hub.utils.custom_model_credentials import (
     vertex_token_exchange_error,
 )
 from model_hub.utils.litellm_client_guard import guarded_litellm_client
-
-logger = structlog.get_logger(__name__)
-
-# _record_call's default cost_response: the response its usage is counted from.
-_SAME_RESPONSE = object()
-from agentic_eval.core.llm.audio_utils import (
-    preprocess_messages_for_provider,
-)
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -109,6 +104,11 @@ from tfc.utils.storage import (
     read_own_storage_audio,
     upload_image_to_s3,
 )
+
+logger = structlog.get_logger(__name__)
+
+# _record_call's default cost_response: the response its usage is counted from.
+_SAME_RESPONSE = object()
 
 # executor = ThreadPoolExecutor(max_workers=10)
 
@@ -1183,13 +1183,13 @@ class LLM:
         payload: dict,
         extra_headers: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        kwargs = dict(
-            model=payload.get("model", self.model_name),
-            messages=payload["messages"],
-            temperature=payload.get("temperature", self.temperature),
-            max_tokens=payload.get("max_tokens", self.max_tokens),
-            extra_headers=extra_headers,
-        )
+        kwargs = {
+            "model": payload.get("model", self.model_name),
+            "messages": payload["messages"],
+            "temperature": payload.get("temperature", self.temperature),
+            "max_tokens": payload.get("max_tokens", self.max_tokens),
+            "extra_headers": extra_headers,
+        }
 
         for field in ("response_format", "stream", "stream_options", "tool_choice"):
             if field in payload:
@@ -2585,7 +2585,7 @@ class LLM:
             logger.exception(
                 "protect_completion_request_failed", metric=metric, error=str(e)
             )
-            raise Exception(f"Protect call failed: {str(e)}")
+            raise Exception(f"Protect call failed: {str(e)}") from e
 
         usage = data.get("usage") or {}
 
@@ -3065,7 +3065,7 @@ class LLM:
                 except Exception as e2:
                     error_msg = f"All transcription methods failed: Groq: {str(e)}, OpenAI: {str(e2)}"
                     logger.error(error_msg)
-                    raise ValueError(error_msg)
+                    raise ValueError(error_msg) from e2
 
         except OwnStorageAudioRefused:
             # Audio in the platform's own bucket that this organization may
@@ -3098,7 +3098,7 @@ class LLM:
                 except Exception as ex:
                     raise ValueError(
                         f"Failed to decode base64 data from URI: {str(ex)}"
-                    )
+                    ) from ex
 
             abs_path = os.path.abspath(audio_input)
             if os.path.exists(abs_path):
