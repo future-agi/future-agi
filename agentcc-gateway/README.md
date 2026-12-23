@@ -817,6 +817,8 @@ A cache hit is not charged and has no `x-agentcc-cost` header (it is absent, not
 
 Set per gateway: the default TTL and the maximum entries of the exact tier, and the semantic tier's similarity threshold and vector dimensions.
 
+A `memory` backend is limited by entries (`cache.max_entries`, default 10,000) and by memory (`cache.max_size_bytes`), and removes the least recently used replies until both fit. The default is a quarter of the Go memory limit and at least 64 MiB. The gateway sets that limit at start to 80% of its container's memory unless `GOMEMLIMIT` is set, so a 2 GiB gateway keeps up to 410 MiB of replies. A reply larger than the limit is served but not stored. A negative value turns the limit off. The semantic `memory` backend has its own limit with the same default (`cache.semantic.max_size_bytes`), and the two add up. The environment variables `AGENTCC_CACHE_MAX_SIZE_BYTES` and `AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES` override the config file. An organization's own `cache.max_entries` is not applied.
+
 #### Edge caching and edge workers
 
 CDN edge caching is enabled when both `cache.edge.enabled: true` is configured on the gateway and per-organization caching (`cache.enabled: true`) is active for the caller's organization. When eligible, non-streaming synchronous responses emit `Cache-Control: public, max-age=<ttl>`, `Vary: Authorization, x-api-key, x-goog-api-key`, and a derived `ETag`.
