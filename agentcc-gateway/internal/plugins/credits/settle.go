@@ -199,7 +199,10 @@ func (p *Plugin) settleRecord(rc *models.RequestContext, org string, rec billing
 	}
 	rc.Billing.Reserved = false
 	if err != nil {
-		slog.Error("managed credits: settlement acknowledgement failed; inclusive liability remains recovery-owned",
+		if q := p.settlementQueue(); q != nil {
+			q.Enqueue(org, rc.RequestID, rec, err)
+		}
+		slog.Error("managed credits: settlement acknowledgement failed; queued for durable replay",
 			"request_id", rc.RequestID, "org_id", org, "billed_micros", rec.BilledMicros, "error", err)
 		return
 	}

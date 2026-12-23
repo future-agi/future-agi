@@ -32,7 +32,11 @@ import {
   selectedConfigErrors,
 } from "../settings/guardrailChecks";
 import GuardrailCheckDialog from "../settings/GuardrailCheckDialog";
-import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
+import {
+  FIELD_ROW_KEEP,
+  fieldRowSx,
+  smallFieldSx,
+} from "../components/frame/fieldRow";
 import {
   useCreateGuardrailPolicy,
   useUpdateGuardrailPolicy,
@@ -286,7 +290,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         isValid={!pending}
         isLoading={pending}
         modalWidth="640px"
-        paperSx={{ maxHeight: "90vh" }}
+        paperSx={{ maxHeight: "90vh", ...smallFieldSx }}
       >
         <Box
           data-testid="guardrail-policy-dialog"

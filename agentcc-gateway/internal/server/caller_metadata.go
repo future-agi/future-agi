@@ -305,7 +305,7 @@ var reservedMetadataKeys = setOf(
 	// operator's alias cost factor.
 	"cost", "cost_source", "cost_base", "cost_markup_percent",
 	// The cost plugin's record of a vendor's stated cost (cost.Metadata*).
-	"cost_reported_unit", "cost_is_byok", "cost_catalogue", "cost_reported_zero",
+	"cost_reported_unit", "cost_is_byok", "cost_catalogue", "cost_reported_zero", "cost_fallback",
 	"billing_mode", "usage_estimated", "billing_estimate",
 	"billing_alert", // An unpriced managed hold
 	// The request log's tool-call record (capability.logTool.write): exact

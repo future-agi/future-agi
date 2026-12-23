@@ -3097,12 +3097,17 @@ class AgentEvaluator:
 
         # MCP connectors — `_coerce_connector_ids` reads canonical
         # `{internet, connectors[]}` or legacy `{uuid: true}` shape.
+        # Connectors load only for a fully resolved caller scope: the same org,
+        # active member, and accessible workspace carried by `tool_context`.
         if tools_allowed and self.tools_config:
             connector_ids = _coerce_connector_ids(self.tools_config)
-            if connector_ids and self.organization_id:
+            scope_resolved = (
+                tool_context.organization is not None
+                and tool_context.user is not None
+                and tool_context.workspace is not None
+            )
+            if connector_ids and scope_resolved:
                 try:
-                    from accounts.models.organization import Organization
-                    from accounts.models.workspace import Workspace
                     from ee.falcon_ai.agent import _is_connector_write_tool
                     from ee.falcon_ai.mcp_tools import (
                         disambiguate_mcp_tool_names,
@@ -3110,19 +3115,20 @@ class AgentEvaluator:
                         load_mcp_tools,
                     )
 
-                    org = Organization.objects.get(id=self.organization_id)
-                    ws = None
-                    if self.workspace_id:
-                        ws = Workspace.objects.filter(
-                            id=self.workspace_id, organization=org
-                        ).first()
+                    org = tool_context.organization
+                    ws = tool_context.workspace
+                    caller = tool_context.user
                     mcp_tools = disambiguate_mcp_tool_names(
                         [
-                            *load_mcp_tools(organization=org, workspace=ws),
+                            *load_mcp_tools(
+                                organization=org,
+                                workspace=ws,
+                                user=caller,
+                            ),
                             *load_gateway_mcp_tools(
                                 organization=org,
                                 workspace=ws,
-                                user=getattr(tool_context, "user", None),
+                                user=caller,
                             ),
                         ]
                     )
@@ -3141,6 +3147,15 @@ class AgentEvaluator:
                             eval_tools.append(mcp_tool)
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
+            elif connector_ids:
+                logger.warning(
+                    "agent_eval_connector_tools_not_loaded",
+                    eval_id=getattr(self, "_current_eval_id", None),
+                    has_user_id=bool(self.user_id),
+                    has_user=tool_context.user is not None,
+                    has_organization=tool_context.organization is not None,
+                    has_workspace=tool_context.workspace is not None,
+                )
 
         logger.info(
             "agent_eval_tools_configured",

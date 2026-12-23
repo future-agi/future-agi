@@ -97,6 +97,18 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		}
 		return routing.ExcludeTarget(refusal)
 	}
+	// modelFor is the model a target is sent: its override, else the request's
+	// model as routing left it, which chat's attempts then rewrite.
+	sent := rc.Model
+	if rc.Request != nil {
+		sent = rc.Request.Model
+	}
+	modelFor := func(modelOverride string) string {
+		if modelOverride != "" {
+			return modelOverride
+		}
+		return sent
+	}
 	registry := fo.CircuitBreakers()
 	overrides := h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
 	// Honor sticky prompt_cache_key affinity on the primary attempt so
@@ -159,7 +171,8 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 				return nil, err, nil
 			}
 		}
-		return p, nil, nil
+		// The org's provider lock and data policy hold on every target.
+		return p, h.orgPolicyRefusal(rc, orgCfg, id, modelFor(modelOverride), p), nil
 	}
 	scoped := fo.WithIndependentHealth(overrides.healthException()).WithTargetAdmission(func(callCtx context.Context, id, modelOverride string) (*routing.ProbeLease, error) {
 		// Release any hold from a previously failed or model-circuit-skipped
@@ -171,7 +184,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		p, refusal, err := permit(callCtx, id, modelOverride)
 		permitted[id] = refusal == nil && err == nil
 		if refusal != nil {
-			return nil, refuseTarget(id, modelOverride, refusal)
+			return nil, refuseTarget(id, modelFor(modelOverride), refusal)
 		}
 		if err != nil {
 			return nil, err
@@ -222,19 +235,27 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 			h.recordProviderRateLimitFallback(ex.providerID, ex.err, ex.orgOwned)
 		}
 	}
-	if router := h.registry.Router(); router != nil && lastRefusal != nil && errors.Is(err, lastRefusal) {
+	// A run that called no target ends with the reason of the last one it
+	// excluded, which hides an earlier refusal.
+	refused := lastRefusal != nil && (errors.Is(err, lastRefusal) || !dispatched && routing.IsAdmissionRefusal(err))
+	if router := h.registry.Router(); router != nil && refused {
 		// The refusal is the reason only when no target may serve the
 		// request. One that may, and is down for now, can serve the next
 		// try. The run does not judge every target: selection passes over
 		// an open circuit or an unhealthy provider.
+		unavailable := err
+		if errors.Is(err, lastRefusal) {
+			unavailable = routing.ProvidersUnavailableError(fmt.Sprintf("all providers for model %q are unavailable", rc.Model))
+		}
+		err = lastRefusal
 		for _, target := range router.Snapshot(rc.Model).Targets() {
 			id := target.ProviderID
 			if _, judged := permitted[id]; !judged {
-				_, refusal, refused := permit(ctx, id, target.ModelOverride)
-				permitted[id] = refusal == nil && refused == nil
+				_, refusal, excluded := permit(ctx, id, target.ModelOverride)
+				permitted[id] = refusal == nil && excluded == nil
 			}
 			if permitted[id] {
-				err = routing.ProvidersUnavailableError(fmt.Sprintf("all providers for model %q are unavailable", rc.Model))
+				err = unavailable
 				break
 			}
 		}

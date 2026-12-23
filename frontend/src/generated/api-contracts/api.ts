@@ -278,9 +278,12 @@ import type {
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
+  AgentccOrgConfigsBulkListParams,
   AgentccOrgConfigsList200,
   AgentccOrgConfigsListParams,
   AgentccProviderCredentialApi,
+  AgentccProviderCredentialCreateApi,
+  AgentccProviderCredentialUpdateApi,
   AgentccProviderCredentialsList200,
   AgentccProviderCredentialsListParams,
   AgentccRequestLogApi,
@@ -551,6 +554,9 @@ import type {
   CreateRunTestApi,
   CreateScoreApi,
   CreateSecretKeyApi,
+  CredentialRevokeRequestApi,
+  CredentialRevokeResponseApi,
+  CredentialsSinceInviteResponseApi,
   CurrentOrganizationResponseApi,
   CustomAIModelApi,
   CustomAIModelBaselineRequestApi,
@@ -1545,8 +1551,10 @@ import type {
   ModelHubApiKeysListParams,
   ModelHubApiModelsListListParams,
   ModelHubDatasetAnnotationSummaryListParams,
+  ModelHubDatasetEvalStatsListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
+  ModelHubDatasetRunPromptStatsListParams,
   ModelHubDatasetsQueryListParams,
   ModelHubDatasetsRowsActivityListParams,
   ModelHubDatasetsSplitsExportListParams,
@@ -5065,6 +5073,231 @@ export const accountsConfigList = async (
     ...options,
     method: "GET",
   });
+};
+
+export type accountsCredentialsSinceInviteListResponse200 = {
+  data: CredentialsSinceInviteResponseApi;
+  status: 200;
+};
+
+export type accountsCredentialsSinceInviteListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsCredentialsSinceInviteListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsCredentialsSinceInviteListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsCredentialsSinceInviteListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsCredentialsSinceInviteListResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsCredentialsSinceInviteListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsCredentialsSinceInviteListResponseSuccess =
+  accountsCredentialsSinceInviteListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsCredentialsSinceInviteListResponseError = (
+  | accountsCredentialsSinceInviteListResponse400
+  | accountsCredentialsSinceInviteListResponse401
+  | accountsCredentialsSinceInviteListResponse403
+  | accountsCredentialsSinceInviteListResponse404
+  | accountsCredentialsSinceInviteListResponse500
+  | accountsCredentialsSinceInviteListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsCredentialsSinceInviteListResponse =
+  | accountsCredentialsSinceInviteListResponseSuccess
+  | accountsCredentialsSinceInviteListResponseError;
+
+export const getAccountsCredentialsSinceInviteListUrl = () => {
+  return `/accounts/credentials-since-invite/`;
+};
+
+/**
+ * GET /accounts/credentials-since-invite/
+ */
+export const accountsCredentialsSinceInviteList = async (
+  options?: RequestInit,
+): Promise<accountsCredentialsSinceInviteListResponse> => {
+  return apiMutator<accountsCredentialsSinceInviteListResponse>(
+    getAccountsCredentialsSinceInviteListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse200 = {
+  data: CredentialRevokeResponseApi;
+  status: 200;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponseSuccess =
+  accountsCredentialsSinceInviteRevokeAllCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsCredentialsSinceInviteRevokeAllCreateResponseError = (
+  | accountsCredentialsSinceInviteRevokeAllCreateResponse400
+  | accountsCredentialsSinceInviteRevokeAllCreateResponse401
+  | accountsCredentialsSinceInviteRevokeAllCreateResponse403
+  | accountsCredentialsSinceInviteRevokeAllCreateResponse404
+  | accountsCredentialsSinceInviteRevokeAllCreateResponse500
+  | accountsCredentialsSinceInviteRevokeAllCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse =
+  | accountsCredentialsSinceInviteRevokeAllCreateResponseSuccess
+  | accountsCredentialsSinceInviteRevokeAllCreateResponseError;
+
+export const getAccountsCredentialsSinceInviteRevokeAllCreateUrl = () => {
+  return `/accounts/credentials-since-invite/revoke-all/`;
+};
+
+/**
+ * POST /accounts/credentials-since-invite/revoke-all/
+ */
+export const accountsCredentialsSinceInviteRevokeAllCreate = async (
+  accountsEmptyRequestApi: AccountsEmptyRequestApi,
+  options?: RequestInit,
+): Promise<accountsCredentialsSinceInviteRevokeAllCreateResponse> => {
+  return apiMutator<accountsCredentialsSinceInviteRevokeAllCreateResponse>(
+    getAccountsCredentialsSinceInviteRevokeAllCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountsEmptyRequestApi),
+    },
+  );
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse200 = {
+  data: CredentialRevokeResponseApi;
+  status: 200;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponseSuccess =
+  accountsCredentialsSinceInviteRevokeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsCredentialsSinceInviteRevokeCreateResponseError = (
+  | accountsCredentialsSinceInviteRevokeCreateResponse400
+  | accountsCredentialsSinceInviteRevokeCreateResponse401
+  | accountsCredentialsSinceInviteRevokeCreateResponse403
+  | accountsCredentialsSinceInviteRevokeCreateResponse404
+  | accountsCredentialsSinceInviteRevokeCreateResponse500
+  | accountsCredentialsSinceInviteRevokeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse =
+  | accountsCredentialsSinceInviteRevokeCreateResponseSuccess
+  | accountsCredentialsSinceInviteRevokeCreateResponseError;
+
+export const getAccountsCredentialsSinceInviteRevokeCreateUrl = () => {
+  return `/accounts/credentials-since-invite/revoke/`;
+};
+
+/**
+ * POST /accounts/credentials-since-invite/revoke/
+ */
+export const accountsCredentialsSinceInviteRevokeCreate = async (
+  credentialRevokeRequestApi: CredentialRevokeRequestApi,
+  options?: RequestInit,
+): Promise<accountsCredentialsSinceInviteRevokeCreateResponse> => {
+  return apiMutator<accountsCredentialsSinceInviteRevokeCreateResponse>(
+    getAccountsCredentialsSinceInviteRevokeCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(credentialRevokeRequestApi),
+    },
+  );
 };
 
 export type accountsDeleteUsersDeleteResponse200 = {
@@ -28239,8 +28472,26 @@ export type agentccOrgConfigsBulkListResponse =
   | agentccOrgConfigsBulkListResponseSuccess
   | agentccOrgConfigsBulkListResponseError;
 
-export const getAgentccOrgConfigsBulkListUrl = () => {
-  return `/agentcc/org-configs/bulk/`;
+export const getAgentccOrgConfigsBulkListUrl = (
+  params?: AgentccOrgConfigsBulkListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/org-configs/bulk/?${stringifiedParams}`
+    : `/agentcc/org-configs/bulk/`;
 };
 
 /**
@@ -28249,13 +28500,20 @@ Returns all active org configs keyed by org ID, plus the ids of orgs whose
 payload cannot be built (any error but a transient one), or has no room in
 the response budget. A transient error (database, timeout, connection)
 fails the request (503) instead.
+
+With ``limit`` the orgs come in pages, in org id order. A page ends at
+``limit`` orgs, or before the org that would take it over the response
+budget, so no org is left out for the size of the others. While more orgs
+remain, ``next_after_id`` is the ``after_id`` of the next page.
+
 Authenticated by admin token (not user JWT).
  */
 export const agentccOrgConfigsBulkList = async (
+  params?: AgentccOrgConfigsBulkListParams,
   options?: RequestInit,
 ): Promise<agentccOrgConfigsBulkListResponse> => {
   return apiMutator<agentccOrgConfigsBulkListResponse>(
-    getAgentccOrgConfigsBulkListUrl(),
+    getAgentccOrgConfigsBulkListUrl(params),
     {
       ...options,
       method: "GET",
@@ -28589,7 +28847,7 @@ export const agentccProviderCredentialsList = async (
 };
 
 export type agentccProviderCredentialsCreateResponse201 = {
-  data: AgentccProviderCredentialApi;
+  data: AgentccProviderCredentialCreateApi;
   status: 201;
 };
 
@@ -28616,7 +28874,7 @@ export const getAgentccProviderCredentialsCreateUrl = () => {
 };
 
 export const agentccProviderCredentialsCreate = async (
-  agentccProviderCredentialApi: NonReadonly<AgentccProviderCredentialApi>,
+  agentccProviderCredentialCreateApi: AgentccProviderCredentialCreateApi,
   options?: RequestInit,
 ): Promise<agentccProviderCredentialsCreateResponse> => {
   return apiMutator<agentccProviderCredentialsCreateResponse>(
@@ -28625,7 +28883,7 @@ export const agentccProviderCredentialsCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(agentccProviderCredentialApi),
+      body: JSON.stringify(agentccProviderCredentialCreateApi),
     },
   );
 };
@@ -28719,7 +28977,7 @@ export const agentccProviderCredentialsRead = async (
 };
 
 export type agentccProviderCredentialsUpdateResponse200 = {
-  data: AgentccProviderCredentialApi;
+  data: AgentccProviderCredentialUpdateApi;
   status: 200;
 };
 
@@ -28747,7 +29005,7 @@ export const getAgentccProviderCredentialsUpdateUrl = (id: string) => {
 
 export const agentccProviderCredentialsUpdate = async (
   id: string,
-  agentccProviderCredentialApi: NonReadonly<AgentccProviderCredentialApi>,
+  agentccProviderCredentialUpdateApi: AgentccProviderCredentialUpdateApi,
   options?: RequestInit,
 ): Promise<agentccProviderCredentialsUpdateResponse> => {
   return apiMutator<agentccProviderCredentialsUpdateResponse>(
@@ -28756,13 +29014,13 @@ export const agentccProviderCredentialsUpdate = async (
       ...options,
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(agentccProviderCredentialApi),
+      body: JSON.stringify(agentccProviderCredentialUpdateApi),
     },
   );
 };
 
 export type agentccProviderCredentialsPartialUpdateResponse200 = {
-  data: AgentccProviderCredentialApi;
+  data: AgentccProviderCredentialUpdateApi;
   status: 200;
 };
 
@@ -28790,7 +29048,7 @@ export const getAgentccProviderCredentialsPartialUpdateUrl = (id: string) => {
 
 export const agentccProviderCredentialsPartialUpdate = async (
   id: string,
-  agentccProviderCredentialApi: NonReadonly<AgentccProviderCredentialApi>,
+  agentccProviderCredentialUpdateApi: AgentccProviderCredentialUpdateApi,
   options?: RequestInit,
 ): Promise<agentccProviderCredentialsPartialUpdateResponse> => {
   return apiMutator<agentccProviderCredentialsPartialUpdateResponse>(
@@ -28799,7 +29057,7 @@ export const agentccProviderCredentialsPartialUpdate = async (
       ...options,
       method: "PATCH",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(agentccProviderCredentialApi),
+      body: JSON.stringify(agentccProviderCredentialUpdateApi),
     },
   );
 };
@@ -31693,9 +31951,14 @@ export type agentccWebhookLogsCreateResponse400 = {
   status: 400;
 };
 
+export type agentccWebhookLogsCreateResponse500 = {
+  data: AgentccErrorResponseApi;
+  status: 500;
+};
+
 export type agentccWebhookLogsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
 };
 
 export type agentccWebhookLogsCreateResponseSuccess =
@@ -31704,6 +31967,7 @@ export type agentccWebhookLogsCreateResponseSuccess =
   };
 export type agentccWebhookLogsCreateResponseError = (
   | agentccWebhookLogsCreateResponse400
+  | agentccWebhookLogsCreateResponse500
   | agentccWebhookLogsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -31742,9 +32006,14 @@ export type agentccWebhookShadowResultsCreateResponse400 = {
   status: 400;
 };
 
+export type agentccWebhookShadowResultsCreateResponse500 = {
+  data: AgentccErrorResponseApi;
+  status: 500;
+};
+
 export type agentccWebhookShadowResultsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
 };
 
 export type agentccWebhookShadowResultsCreateResponseSuccess =
@@ -31753,6 +32022,7 @@ export type agentccWebhookShadowResultsCreateResponseSuccess =
   };
 export type agentccWebhookShadowResultsCreateResponseError = (
   | agentccWebhookShadowResultsCreateResponse400
+  | agentccWebhookShadowResultsCreateResponse500
   | agentccWebhookShadowResultsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -46800,16 +47070,36 @@ export type modelHubDatasetEvalStatsListResponse =
   | modelHubDatasetEvalStatsListResponseSuccess
   | modelHubDatasetEvalStatsListResponseError;
 
-export const getModelHubDatasetEvalStatsListUrl = (datasetId: string) => {
-  return `/model-hub/dataset/${datasetId}/eval-stats/`;
+export const getModelHubDatasetEvalStatsListUrl = (
+  datasetId: string,
+  params?: ModelHubDatasetEvalStatsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/eval-stats/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/eval-stats/`;
 };
 
 export const modelHubDatasetEvalStatsList = async (
   datasetId: string,
+  params?: ModelHubDatasetEvalStatsListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetEvalStatsListResponse> => {
   return apiMutator<modelHubDatasetEvalStatsListResponse>(
-    getModelHubDatasetEvalStatsListUrl(datasetId),
+    getModelHubDatasetEvalStatsListUrl(datasetId, params),
     {
       ...options,
       method: "GET",
@@ -46953,16 +47243,36 @@ export type modelHubDatasetRunPromptStatsListResponse =
   | modelHubDatasetRunPromptStatsListResponseSuccess
   | modelHubDatasetRunPromptStatsListResponseError;
 
-export const getModelHubDatasetRunPromptStatsListUrl = (datasetId: string) => {
-  return `/model-hub/dataset/${datasetId}/run-prompt-stats/`;
+export const getModelHubDatasetRunPromptStatsListUrl = (
+  datasetId: string,
+  params?: ModelHubDatasetRunPromptStatsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/run-prompt-stats/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/run-prompt-stats/`;
 };
 
 export const modelHubDatasetRunPromptStatsList = async (
   datasetId: string,
+  params?: ModelHubDatasetRunPromptStatsListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetRunPromptStatsListResponse> => {
   return apiMutator<modelHubDatasetRunPromptStatsListResponse>(
-    getModelHubDatasetRunPromptStatsListUrl(datasetId),
+    getModelHubDatasetRunPromptStatsListUrl(datasetId, params),
     {
       ...options,
       method: "GET",
