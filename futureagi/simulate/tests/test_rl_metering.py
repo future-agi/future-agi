@@ -862,6 +862,39 @@ def test_ephemeral_platform_key_settle_uses_stored_owning_org_after_platform_org
     assert charges[0].properties["metering_source"] == "gateway_ledger"
 
 
+def test_rl_gateway_key_cache_keeps_plain_string_key_id_and_separate_org_key(lock):
+    """Rolling-deploy compatibility: the existing Redis cache key must remain a
+    plain string key_id so older pods still read it, while the owning org id is
+    stored under a companion :org cache key and both are deleted on forget."""
+    import uuid
+
+    from django.core.cache import cache
+
+    session = _session(lock)
+    org_id = str(uuid.uuid4())
+    key_id = f"gw-compat-{session.id}"
+
+    rl_sessions._remember_rl_gateway_key_id(session.id, key_id, organization_id=org_id)
+
+    raw_key = cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}")
+    raw_org = cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}:org")
+    assert isinstance(raw_key, str)
+    assert raw_key == key_id
+    assert isinstance(raw_org, str)
+    assert raw_org == org_id
+
+    rl_sessions._RL_GATEWAY_KEY_IDS.clear()
+    assert rl_sessions._lookup_rl_gateway_key(session.id) == (key_id, org_id)
+    assert rl_sessions._lookup_rl_gateway_key_id(session.id) == key_id
+
+    rl_sessions._forget_rl_gateway_key_id(session.id)
+    assert cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}") is None
+    assert (
+        cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}:org") is None
+    )
+    assert rl_sessions._lookup_rl_gateway_key(session.id) == (None, None)
+
+
 @pytest.mark.parametrize(
     "case_name",
     ["platform_fault", "ungraded_timeout", "release_removed"],

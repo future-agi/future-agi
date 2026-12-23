@@ -4743,6 +4743,10 @@ def _parse_rl_gateway_key_record(raw: Any) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _rl_gateway_key_org_cache_key(sid: str) -> str:
+    return f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}:org"
+
+
 def _remember_rl_gateway_key_id(
     session_id: Any, key_id: str, *, organization_id: Any = None
 ) -> None:
@@ -4755,9 +4759,17 @@ def _remember_rl_gateway_key_id(
     try:
         cache.set(
             f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}",
-            record,
+            key_id,
             timeout=MAX_SESSION_SECONDS + 3600,
         )
+        if resolved_org_id:
+            cache.set(
+                _rl_gateway_key_org_cache_key(sid),
+                resolved_org_id,
+                timeout=MAX_SESSION_SECONDS + 3600,
+            )
+        else:
+            cache.delete(_rl_gateway_key_org_cache_key(sid))
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_store_failed", session_id=sid)
 
@@ -4771,6 +4783,10 @@ def _lookup_rl_gateway_key(session_id: Any) -> tuple[str | None, str | None]:
         cached = cache.get(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
         key_id, org_id = _parse_rl_gateway_key_record(cached)
         if key_id:
+            if not org_id:
+                cached_org = cache.get(_rl_gateway_key_org_cache_key(sid))
+                if isinstance(cached_org, str) and cached_org.strip():
+                    org_id = cached_org.strip()
             return key_id, org_id
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_read_failed", session_id=sid)
@@ -4786,6 +4802,7 @@ def _forget_rl_gateway_key_id(session_id: Any) -> None:
     _RL_GATEWAY_KEY_IDS.pop(sid, None)
     try:
         cache.delete(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
+        cache.delete(_rl_gateway_key_org_cache_key(sid))
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_delete_failed", session_id=sid)
 
