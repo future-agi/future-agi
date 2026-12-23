@@ -2301,6 +2301,129 @@ def _resolve_hosted_job_id_for_call(call_execution: Any) -> Any | None:
     return None
 
 
+def _resolve_materialized_scenario_corpus_episode(
+    call_execution: Any,
+    meta: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Synthesize a replay ``corpus_episode`` from a materialized ``HostedHarnessScenario``.
+
+    Unified materialized runs store scenario media on ``HostedHarnessScenario`` rather than
+    repeating it inside ``call_metadata["alk_visual_artifacts"]["corpus_episode"]``. Looking
+    up the matching registered scenario lets the Run Replay ``CorpusEpisodePanel`` render the
+    exact PNG/WAV input alongside deterministic verifier metrics while keeping INV-2 held-out
+    redaction enforced downstream in ``sanitize_corpus_episode_evidence``.
+    """
+    if (
+        getattr(call_execution, "_state", None) is None
+        or getattr(call_execution, "id", None) is None
+    ):
+        return None
+
+    scenario_key = _non_empty_text(meta.get("harness_scenario_key"))
+    scenario_obj_id = getattr(call_execution, "scenario_id", None)
+    if not scenario_key and scenario_obj_id is None:
+        return None
+
+    job_id = _resolve_hosted_job_id_for_call(call_execution)
+    if job_id is None:
+        return None
+
+    from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+
+    candidate_job_ids = [job_id]
+    parent_env_id = (
+        HostedHarnessJob._base_manager.filter(id=job_id)
+        .values_list("environment_id", flat=True)
+        .first()
+    )
+    if parent_env_id is not None and parent_env_id != job_id:
+        candidate_job_ids.append(parent_env_id)
+
+    qs = HostedHarnessScenario._base_manager.filter(
+        job_id__in=candidate_job_ids,
+        job__deleted=False,
+    ).exclude(media_artifact_id="")
+    try:
+        test_exec = getattr(call_execution, "test_execution", None)
+        run_test = (
+            getattr(test_exec, "run_test", None) if test_exec is not None else None
+        )
+    except (ObjectDoesNotExist, AttributeError):
+        run_test = None
+    if run_test is not None:
+        org_id = getattr(run_test, "organization_id", None)
+        if org_id is not None:
+            qs = qs.filter(job__organization_id=org_id)
+        ws_id = getattr(run_test, "workspace_id", None)
+        qs = (
+            qs.filter(job__workspace_id=ws_id)
+            if ws_id is not None
+            else qs.filter(job__workspace_id__isnull=True)
+        )
+
+    reg: HostedHarnessScenario | None = None
+    if scenario_key:
+        rows = list(
+            qs.filter(scenario_key=scenario_key).only(
+                "job_id", "name", "media_kind", "media_artifact_id", "split"
+            )
+        )
+        reg = next((r for r in rows if r.job_id == job_id), None) or (
+            rows[0] if rows else None
+        )
+    if reg is None and scenario_obj_id is not None:
+        rows = list(
+            qs.filter(scenario_id=scenario_obj_id).only(
+                "job_id", "name", "media_kind", "media_artifact_id", "split"
+            )
+        )
+        reg = next((r for r in rows if r.job_id == job_id), None) or (
+            rows[0] if rows else None
+        )
+    if reg is None or not _non_empty_text(getattr(reg, "media_artifact_id", None)):
+        return None
+
+    episode: dict[str, Any] = {
+        "media_artifact_id": str(reg.media_artifact_id).strip(),
+        "split": _non_empty_text(getattr(reg, "split", None)) or "test",
+    }
+    media_kind = _non_empty_text(getattr(reg, "media_kind", None))
+    if media_kind:
+        episode["media_kind"] = media_kind.lower()
+    caption = _non_empty_text(getattr(reg, "name", None))
+    if caption:
+        episode["caption"] = caption
+
+    # Project verifier score & pass status from harness_evaluations (never ground truth).
+    raw_evals = meta.get("harness_evaluations")
+    if isinstance(raw_evals, list):
+        for ev in raw_evals:
+            if not isinstance(ev, Mapping):
+                continue
+            ev_kind = str(ev.get("kind") or "").strip().lower()
+            ev_name = _non_empty_text(ev.get("name"))
+            if ev_kind == "metric" and ev.get("score") is not None:
+                score_val = _finite_float_or_none(ev.get("score"))
+                if score_val is not None and "score" not in episode:
+                    episode["score"] = score_val
+                if ev_name and "verifier_id" not in episode:
+                    episode["verifier_id"] = re.sub(r"_score$", "", ev_name)
+            elif ev_kind == "checkpoint" and isinstance(ev.get("passed"), bool):
+                if "passed" not in episode:
+                    episode["passed"] = ev["passed"]
+                if ev_name and "verifier_id" not in episode:
+                    episode["verifier_id"] = ev_name
+
+    if "passed" not in episode:
+        outcome = str(meta.get("harness_outcome_status") or "").strip().lower()
+        if outcome in {"passed", "pass"}:
+            episode["passed"] = True
+        elif outcome in {"failed", "fail", "error"}:
+            episode["passed"] = False
+
+    return episode
+
+
 def _enrich_corpus_episode_media(
     call_execution: Any,
     episode_payload: Any,
@@ -2662,6 +2785,10 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     if raw_corpus_episode is None and isinstance(world_state, Mapping):
         raw_corpus_episode = world_state.get("corpus_episode") or world_state.get(
             "corpus_evidence"
+        )
+    if raw_corpus_episode is None:
+        raw_corpus_episode = _resolve_materialized_scenario_corpus_episode(
+            call_execution, meta
         )
     raw_corpus_episode = _enrich_corpus_episode_media(
         call_execution, raw_corpus_episode
