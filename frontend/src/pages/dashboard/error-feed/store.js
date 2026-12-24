@@ -89,6 +89,13 @@ export const useErrorFeedStore = create((set, get) => ({
     }
   },
   setPage: (p) => set({ page: p }),
+  // Moves page back to the last page that exists when the list shrank under it
+  // (e.g. issues on the last page were resolved). Never moves it forward.
+  clampPageToTotal: (total) =>
+    set((s) => {
+      const lastPage = Math.max(0, Math.ceil(total / s.pageSize) - 1);
+      return s.page > lastPage ? { page: lastPage } : {};
+    }),
   setActiveTab: (tab) => set({ activeTab: tab }),
 
   toggleClusterAnalysisCollapsed: () =>

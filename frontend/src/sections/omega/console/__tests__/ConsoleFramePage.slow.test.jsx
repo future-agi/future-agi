@@ -13,11 +13,16 @@ import {
   LOADED_WELL_MS,
   RETURN_CHECK_MS,
 } from "src/sections/omega/embed/use-embed-session";
-import { ASK_AGAIN_MS, CONSOLE_LOAD_LIMIT_MS } from "../console-answer";
+import {
+  ASK_AGAIN_MS,
+  CONSOLE_EMPTY_LIMIT_MS,
+  CONSOLE_LOAD_LIMIT_MS,
+} from "../console-answer";
 import {
   CONSOLE_KEY_CHECK_TIMEOUT_MS,
   CONSOLE_SLOW_AFTER_MS,
 } from "../console-config";
+import { MINT_BACKOFF_MS } from "../use-console-key";
 
 vi.mock("../console-chrome-link", () => ({
   useConsoleChrome: () => ({ frameShown: false, setFrameShown: () => {} }),
@@ -174,6 +179,31 @@ describe("ConsoleFramePage on a slow line", () => {
     expect(frame()).not.toBe(first);
     expect(pageState()).toBe(EMBED_STATUS.connecting);
     expect(screen.queryByText(BROKEN)).toBeNull();
+
+    load();
+    await say(HELLO);
+    await say({ type: "embed.gate", state: "ready", doc: DOC });
+    expect(pageState()).toBe(EMBED_STATUS.connected);
+  });
+
+  it("loads the frame once more by itself when a cut connection gave no load event, and keeps saying that it takes longer", async () => {
+    servingConsole();
+    open();
+    const first = frame();
+    await pass(CONSOLE_EMPTY_LIMIT_MS);
+    expect(frame()).toBe(first);
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    await pass(HELLO_TIMEOUT_MS);
+    const second = frame();
+    expect(second).not.toBe(first);
+    // To the person it is still the same wait.
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(screen.queryByText(BROKEN)).toBeNull();
+
+    // A page that is only slow is not loaded a third time.
+    await pass(CONSOLE_LOAD_LIMIT_MS - 2 * HELLO_TIMEOUT_MS);
+    expect(frame()).toBe(second);
+    expect(pageState()).toBe(EMBED_STATUS.connecting);
 
     load();
     await say(HELLO);
@@ -365,5 +395,58 @@ describe("ConsoleFramePage while the Console's server is busy", () => {
     // The Console may still say that this key works.
     await say({ type: "embed.gate", state: "ready", doc: DOC });
     expect(pageState()).toBe(EMBED_STATUS.connected);
+  });
+
+  // The Console asks for its first key while Future AGI has none to give.
+  const sayNoKeyYet = async () => {
+    open(
+      vi
+        .fn(async () => ({
+          token: "omega_delegate_eyJ.console.sig",
+          expiresAt: 0,
+        }))
+        .mockRejectedValueOnce(new Error("the server is starting")),
+    );
+    load();
+    await say(HELLO);
+    await pass(100);
+    await say({ type: "embed.gate", state: "needs-key", doc: DOC });
+    expect(pageState()).toBe(EMBED_STATUS.needsKey);
+    expect(
+      screen.getByText("Omega Console can't sign you in right now"),
+    ).toBeInTheDocument();
+    await pass(MINT_BACKOFF_MS[0]);
+    await say(HELLO);
+  };
+
+  it("says that it is opening once the first key comes late, not that the person has to reconnect", async () => {
+    await sayNoKeyYet();
+    expect(pageState()).toBe(EMBED_STATUS.checking);
+    expect(screen.getByText("Opening Omega Console…")).toBeInTheDocument();
+    expect(screen.queryByText("Omega Console needs to reconnect")).toBeNull();
+
+    // Its first read fails for a while, and it asks again with another key.
+    await pass(15000);
+    await say({ ...HELLO, want: 2 });
+    expect(pageState()).toBe(EMBED_STATUS.checking);
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+
+    await say({ type: "embed.gate", state: "ready", doc: DOC });
+    expect(pageState()).toBe(EMBED_STATUS.connected);
+  });
+
+  it("asks to reconnect when the Console says nothing after a late first key", async () => {
+    await sayNoKeyYet();
+    await pass(CONSOLE_KEY_CHECK_TIMEOUT_MS + 100);
+    expect(pageState()).toBe(EMBED_STATUS.needsKey);
+    expect(screen.getByRole("button", { name: "Reconnect" })).toBeVisible();
+  });
+
+  it("asks to reconnect when the Console gives up on a late first key", async () => {
+    await sayNoKeyYet();
+    await say({ type: "embed.gate", state: "needs-key", doc: DOC });
+    await say({ ...HELLO, want: 2 });
+    expect(pageState()).toBe(EMBED_STATUS.needsKey);
+    expect(screen.getByRole("button", { name: "Reconnect" })).toBeVisible();
   });
 });

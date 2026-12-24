@@ -120,4 +120,4 @@ CodeBlock.propTypes = {
 };
 
 export default CodeBlock;
-export { MONO };
+export { MONO, MAX_HIGHLIGHT, PREVIEW_CHARS };

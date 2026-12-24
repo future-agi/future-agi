@@ -99,11 +99,13 @@ export function useEmbedSession({
   const [status, setStatus] = useState(EMBED_STATUS.connecting);
   const [diagnosis, setDiagnosis] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  // This attempt has been waiting for longer than slowAfterMs.
+  // The person has been waiting for longer than slowAfterMs.
   const [slow, setSlow] = useState(false);
   // The frame was loaded once more by itself (LOAD_AGAIN; see LOADED_WELL_MS).
   const loadedAgain = useRef(false);
   const startOver = useRef(() => {});
+  // How often the person has started over.
+  const [retries, setRetries] = useState(0);
 
   const bridgeRef = useRef(null);
   const helloSeen = useRef(false);
@@ -113,9 +115,13 @@ export function useEmbedSession({
   const checkingKey = useRef(false);
   // This attempt's bound for a key passed with no word from the child.
   const keyCheckLapsed = useRef(false);
-  // The child has said that it gave up. For one that asks again by itself
-  // (keyCheckTimeoutMs), a key still on its way then does not bring the long
-  // "checking" back: Reconnect stays until the child says "ready".
+  // A key was handed to the current document.
+  const keyHanded = useRef(false);
+  // The child has said that it gave up on a key it was handed. For one that
+  // asks again by itself (keyCheckTimeoutMs), a further key does not bring the
+  // long "checking" back: Reconnect stays until the child says "ready". A
+  // child that says "needs-key" before it was handed any has not given up: the
+  // first key it gets still opens it.
   const childGaveUp = useRef(false);
   // Cancels the running wait for a hello.
   const stopHelloWait = useRef(() => {});
@@ -286,6 +292,7 @@ export function useEmbedSession({
             // A new document (requireDoc): what the old one was handed or
             // proved ends, and so do the bounds that waited on it.
             clearNoKeyTimer();
+            keyHanded.current = false;
             childGaveUp.current = false;
             setDiagnosis(null);
             step(event);
@@ -294,6 +301,7 @@ export function useEmbedSession({
             waitForHello();
             break;
           case GATE_EVENT.keySent:
+            keyHanded.current = true;
             if (latest.current.requireGate) {
               // Its bound already passed unanswered: another key is the same
               // unconfirmed attempt and must not bring "checking" back.
@@ -314,7 +322,8 @@ export function useEmbedSession({
             break;
           case GATE_EVENT.gate:
             clearNoKeyTimer();
-            childGaveUp.current = event.state === "needs-key";
+            childGaveUp.current =
+              event.state === "needs-key" && keyHanded.current;
             step(event);
             break;
           case "route": {
@@ -417,14 +426,15 @@ export function useEmbedSession({
     latest.current.onStatusChange?.(status, diagnosis);
   }, [status, diagnosis]);
 
-  // One wait from the frame's start to an answer, whatever step it is in.
+  // One wait from the frame's start to an answer, whatever step it is in, and
+  // also while the frame loads itself once more.
   const waiting = WAITING.has(status);
   useEffect(() => {
     setSlow(false);
     if (!waiting || !slowAfterMs) return undefined;
     const timer = setTimeout(() => setSlow(true), slowAfterMs);
     return () => clearTimeout(timer);
-  }, [attempt, waiting, slowAfterMs]);
+  }, [retries, waiting, slowAfterMs]);
 
   const connected = status === EMBED_STATUS.connected;
   useEffect(() => {
@@ -438,6 +448,7 @@ export function useEmbedSession({
   // Reloads the frame and starts a fresh handshake and timer.
   const reload = useCallback(() => {
     clearNoKeyTimer();
+    keyHanded.current = false;
     childGaveUp.current = false;
     // A new frame element: its document has not loaded yet.
     frameLoaded.current = false;
@@ -456,6 +467,7 @@ export function useEmbedSession({
   // The person's own retry: the frame may load itself once more again.
   const retry = useCallback(() => {
     loadedAgain.current = false;
+    setRetries((n) => n + 1);
     reload();
   }, [reload]);
 

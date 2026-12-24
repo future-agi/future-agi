@@ -81,7 +81,9 @@ describe("the receipt of a payment", () => {
     expect(screen.getByTestId("invoice-plan-ch_1")).toHaveTextContent(
       "Credits",
     );
-    const receipt = screen.getByRole("link", { name: "Receipt" });
+    const receipt = screen.getByRole("link", {
+      name: "Receipt of 2027-10-05",
+    });
     expect(receipt).toHaveAttribute("href", "https://receipt.example/ch_1");
     // The address is personal: session replay keeps only a blocked box.
     expect(receipt).toHaveAttribute("data-sentry-block", "");
@@ -94,7 +96,7 @@ describe("the receipt of a payment", () => {
   it("opens the page of a paid plan invoice, which holds its receipt", async () => {
     await renderInvoices(planInvoice);
 
-    expect(screen.getByRole("link", { name: "Receipt" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /^Receipt/ })).toHaveAttribute(
       "href",
       "https://invoice.example/in_1",
     );
@@ -108,7 +110,7 @@ describe("the receipt of a payment", () => {
     );
 
     expect(
-      screen.queryByRole("link", { name: "Receipt" }),
+      screen.queryByRole("link", { name: /^Receipt/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -120,11 +122,26 @@ describe("the receipt of a payment", () => {
 
     expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.queryByText("Paid")).not.toBeInTheDocument();
+
+    // The opened row says how much.
+    fireEvent.click(screen.getByText(label));
+    expect(
+      await screen.findByText(`$${refunded} was given back.`),
+    ).toBeInTheDocument();
   });
 
   it.each([
-    [0, "Was disputed"],
-    [10, "Refunded, was disputed"],
+    [{ receipt_url: null }, 1],
+    [{}, 0],
+    [{ kind: undefined, receipt_url: null }, 0],
+  ])("says when a payment for credits has no receipt: %j", async (more, said) => {
+    await renderInvoices({ ...creditPayment, ...more });
+    expect(screen.queryAllByText("No receipt available")).toHaveLength(said);
+  });
+
+  it.each([
+    [0, "Dispute raised"],
+    [10, "Refunded, dispute raised"],
   ])("says when a payment was disputed, %s given back", async (back, label) => {
     await renderInvoices({
       ...creditPayment,

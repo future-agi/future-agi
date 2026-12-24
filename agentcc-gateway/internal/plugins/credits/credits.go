@@ -32,6 +32,11 @@ type Plugin struct {
 	keyHoldSeq  atomic.Uint64
 	keyHoldTTL  time.Duration
 
+	keyReplayEvery  time.Duration // how often queued key charges are sent again
+	keyReplayMu     sync.Mutex    // guards the two below
+	keyReplayCancel context.CancelFunc
+	keyReplayDone   chan struct{} // nil = not running
+
 	// orgLedger holds managed requests; requireOrgCredits off admits them
 	// without a hold (their spend is still settled).
 	orgLedger         *OrgLedger
@@ -40,6 +45,10 @@ type Plugin struct {
 	settlementMu       sync.RWMutex
 	settlementStore    billing.PendingSettlementStore
 	pendingSettlements *billing.SettlementRetryQueue
+	// pendingVoids is in memory only and apart from the settlements: a gateway
+	// that reads a spooled record settles it as a spend, and voids must not take
+	// a charge's place in a full queue.
+	pendingVoids *billing.SettlementRetryQueue
 
 	settings Settings
 	// prices, maxOutput and orgMaxTokens are read at call time; nil leaves a
@@ -49,14 +58,20 @@ type Plugin struct {
 	ownKeyPrices models.PriceLookup // prices for a prepaid key's call on the org's own provider; nil reads prices
 	maxOutput    func(providerID, model string) int
 	orgMaxTokens func(orgID string) int
+	// contextLength is a model's context in tokens, for a request with no
+	// endpoint set; nil or 0 is unknown.
+	contextLength func(providerID, model string) int
+	// unknownMax is the models whose missing maximum output was logged.
+	unknownMax sync.Map
 }
 
 // New creates a new credits plugin.
 func New(enabled bool, keyStore *auth.KeyStore) *Plugin {
 	return &Plugin{
-		keyStore: keyStore,
-		enabled:  enabled,
-		settings: DefaultSettings(),
+		keyStore:       keyStore,
+		enabled:        enabled,
+		keyReplayEvery: time.Minute,
+		settings:       DefaultSettings(),
 	}
 }
 
@@ -66,26 +81,36 @@ func (p *Plugin) SetRedisCredit(rc RedisCreditBackend) {
 	p.redisCredit = rc
 }
 
+// maxWaitingVoids is how many failed voids wait to be sent again. When half of
+// that waits, the void of an unconfirmed hold is not queued any more: the rest is
+// for holds that surely exist.
+const maxWaitingVoids = 10_000
+
 // SetOrgLedger holds managed requests on their org's ledger. With
-// requireCredits false they are admitted without a hold and only settled.
+// requireCredits false they are admitted without a hold and only settled. Call
+// SetSettings first: a void is sent again for as long as a hold lives.
 func (p *Plugin) SetOrgLedger(l *OrgLedger, requireCredits bool) {
 	p.orgLedger = l
 	p.requireOrgCredits = requireCredits
 
 	p.settlementMu.Lock()
-	prev := p.pendingSettlements
+	prev, prevVoids := p.pendingSettlements, p.pendingVoids
 	if l != nil {
+		p.pendingVoids = billing.NewSettlementRetryQueue(voidReplayer{l}, billing.SettlementRetryOptions{
+			Component: "managed_credits_voids",
+			MaxAge:    p.settings.holdTTL(),
+			MaxQueue:  maxWaitingVoids,
+		})
 		p.pendingSettlements = billing.NewSettlementRetryQueue(l, billing.SettlementRetryOptions{
 			Component: "managed_credits",
 			Store:     p.settlementStore,
 		})
 	} else {
-		p.pendingSettlements = nil
+		p.pendingSettlements, p.pendingVoids = nil, nil
 	}
 	p.settlementMu.Unlock()
-	if prev != nil {
-		prev.Stop()
-	}
+	prev.Stop()
+	prevVoids.Stop()
 }
 
 // SetSettlementStore attaches a durable backing store for failed org-ledger
@@ -112,19 +137,30 @@ func (p *Plugin) settlementQueue() *billing.SettlementRetryQueue {
 	return q
 }
 
+func (p *Plugin) voidQueue() *billing.SettlementRetryQueue {
+	p.settlementMu.RLock()
+	defer p.settlementMu.RUnlock()
+	return p.pendingVoids
+}
+
 // StartSettlementReplay loads any spooled org-ledger settlements and runs the
-// background replay loop until ctx is cancelled or StopSettlementReplay runs.
+// background replay loops, theirs and the prepaid keys', until ctx is cancelled
+// or StopSettlementReplay runs.
 func (p *Plugin) StartSettlementReplay(ctx context.Context) {
 	if q := p.settlementQueue(); q != nil {
 		q.Start(ctx)
 	}
+	p.startKeyReplay(ctx)
+	p.voidQueue().Start(ctx)
 }
 
-// StopSettlementReplay stops the background org-ledger settlement replay loop.
+// StopSettlementReplay stops the background settlement replay loops.
 func (p *Plugin) StopSettlementReplay() {
 	if q := p.settlementQueue(); q != nil {
 		q.Stop()
 	}
+	p.stopKeyReplay(context.Background())
+	p.voidQueue().Stop()
 }
 
 // PendingSettlementCount reports how many failed org-ledger settlements are
@@ -158,6 +194,9 @@ func (p *Plugin) SetOwnKeyPrices(prices models.PriceLookup) { p.ownKeyPrices = p
 
 // SetMaxOutput sets the lookup of a model's max output tokens; 0 is unknown.
 func (p *Plugin) SetMaxOutput(fn func(providerID, model string) int) { p.maxOutput = fn }
+
+// SetContextLength sets the lookup of a model's context length; 0 is unknown.
+func (p *Plugin) SetContextLength(fn func(providerID, model string) int) { p.contextLength = fn }
 
 // SetOrgMaxTokens sets the lookup of an org's
 // managed_models.default_max_tokens_estimate; 0 is unset.

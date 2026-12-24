@@ -12,14 +12,21 @@ const reads = vi.hoisted(() => ({
   body: null,
   access: null,
   locks: null,
+  accessOptions: null,
+  runsOptions: null,
 }));
 vi.mock("src/api/rl-training/rlAccess", () => ({
-  useRlAccess: () => reads.access,
+  useRlAccess: (_, options) => {
+    if (options?.refetchInterval) reads.accessOptions = options;
+    return reads.access;
+  },
 }));
 vi.mock("src/api/rl-training/trainingRuns", async (importOriginal) => ({
   ...(await importOriginal()),
-  useTrainingRuns: (_, { page, pageSize }) =>
-    reads.runs ?? runsPage(reads.body, page, pageSize),
+  useTrainingRuns: (_, options) => {
+    reads.runsOptions = options;
+    return reads.runs ?? runsPage(reads.body, options.page, options.pageSize);
+  },
 }));
 vi.mock("src/api/rl-training/support", () => ({
   useEarlierLocks: () => reads.locks,
@@ -62,9 +69,9 @@ const Search = () => (
   <output data-nav={useNavigationType()}>{useLocation().search}</output>
 );
 const theme = createTheme({ palette: palette("light") });
-const view = (props = {}) => (
+const view = ({ search = "", ...props } = {}) => (
   <ThemeProvider theme={theme}>
-    <MemoryRouter initialEntries={["/env?tab=rl-training"]}>
+    <MemoryRouter initialEntries={[`/env?tab=rl-training${search}`]}>
       <RlTrainingView env={{ id: "env-1" }} {...props} />
       <Search />
     </MemoryRouter>
@@ -166,18 +173,41 @@ describe("RlTrainingView", () => {
   });
 
   it.each([
-    ["listening with no runs", { count: 0 }, true, false, 3000],
-    ["listening with a run", { count: 1, results: [{}] }, true, false, false],
+    ["listening with no runs", [], { listening: true }, 3000],
+    ["a run is training", [{ state: "running" }], {}, 30000],
     [
-      "a held-out test running",
-      { count: 1, results: [{ held_out: { state: "running" } }] },
-      false,
-      false,
+      "a held-out test is running",
+      [{ held_out: { state: "running" } }],
+      {},
       30000,
     ],
-    ["a run or comparison open", { count: 0 }, true, true, false],
-  ])("polls runs/ while %s", (_, body, listening, inPlace, ms) => {
-    expect(runsPollMs(body, { listening, inPlace })).toBe(ms);
+    [
+      "nothing is live but a run can start",
+      [{ state: "finished" }],
+      { runsCanStart: true },
+      60000,
+    ],
+    [
+      "nothing is live and none can start",
+      [{ state: "finished" }, { state: "cancelled" }],
+      {},
+      false,
+    ],
+    ["the unlocked list is empty", [], {}, false],
+  ])("polls runs/ while %s", (_, results, flags, ms) => {
+    expect(runsPollMs({ count: results.length, results }, flags)).toBe(ms);
+  });
+
+  it.each([
+    ["the locked list", "", { locked: true }, true, 60000],
+    ["the unlocked list", "", { locked: false }, true, false],
+    ["an open run", "&rlRun=run-1", { locked: true }, false, false],
+  ])("reads for %s", (_, search, access, listRead, accessMs) => {
+    renderView({ search });
+    expect(reads.runsOptions.enabled).toBe(listRead);
+    expect(
+      reads.accessOptions.refetchInterval({ state: { data: access } }),
+    ).toBe(accessMs);
   });
 
   it("holds the compare line hidden with one named run, so nothing moves", () => {
