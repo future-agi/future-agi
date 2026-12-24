@@ -8,7 +8,9 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
+import { useIsObserveViewer } from "../utils/observeAccess";
 import { useParams } from "react-router";
+import { Link as RouterLink } from "react-router-dom";
 import {
   Badge,
   Box,
@@ -45,6 +47,8 @@ import { pillSx } from "./toolbarStyles";
 import { useTabStoreShallow } from "./tabStore";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import { observePresetDateFilter } from "../timeWindowPresets";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
+import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 import {
   apiFiltersToPanelRows,
   filterPanelSettings,
@@ -177,8 +181,10 @@ const ObserveToolbar = ({
   // How many filters are applied, when the caller knows; the phone Filter
   // icon shows it.
   activeFilterCount,
-  canSaveView,
+  canSaveView: canSaveViewProp,
   onSaveView,
+  saveViewLabel = "Save view",
+  isSavingView = false,
   isFilterOpen,
   onFilterToggle,
   onApplyExtraFilters,
@@ -222,7 +228,8 @@ const ObserveToolbar = ({
   groupBy,
   hiddenGroupByOptions,
   onGroupByChange,
-  // Grid
+  // Grid: the rows in view, when known (Evaluate's Ask tip names them).
+  rowCount,
   // Compare
   onCompareToggle,
   isCompareActive,
@@ -251,6 +258,7 @@ const ObserveToolbar = ({
   // The action's label, for a caller whose action saves without sharing;
   // DisplayPanel says "Share with project" otherwise.
   setDefaultLabel,
+  onSaveAsNewView,
   // External filter anchor (compare mode)
   externalFilterAnchor,
   // Compare mode: which graph's filter is being edited
@@ -267,7 +275,12 @@ const ObserveToolbar = ({
   bulkExport,
   // Spans view — swaps "Trace Name" filter label to "Span Name"
   isSpansView = false,
+  // A view's own actions at the end of the row, after Evaluate (Users'
+  // Open Topics), so they sit in the toolbar rather than a row of their own.
+  endActions = null,
 }) => {
+  const isViewer = useIsObserveViewer();
+  const canSaveView = Boolean(canSaveViewProp) && !isViewer;
   // Traces, Sessions and project Users draw a Compare graph with its own
   // date and filters. The standalone users page (no observeId, as in
   // DisplayPanel) and a view with a compareDisabledReason draw none, so they
@@ -285,6 +298,13 @@ const ObserveToolbar = ({
   // the same way.
   const canAsk = ASK_MODES.has(mode) && !isGraphCompareActive && !isSimulator;
   const askUnit = mode === "traces" && isSpansView ? "spans" : mode;
+  // With the Insights hub and Topics on, Evaluate also leads to the
+  // project's Topics, which sorts every unit on its own (voice calls too).
+  const topicsOn = useTopicsTabEnabled();
+  const topicsHref =
+    topicsOn && observeId && ASK_MODES.has(mode)
+      ? hubPath(observeId, HUB_TABS.TOPICS)
+      : undefined;
   // Trace / Spans shows where Display's "Group traces by" switches this list
   // between traces and spans: a traces toolbar with a grouping handler that
   // offers both. Sessions and Users group by navigating to another view.
@@ -563,7 +583,8 @@ const ObserveToolbar = ({
   const hasEvaluateActions = Boolean(
     (canAsk && (onInstantEval || (!isSpansView && onInsights))) ||
       onAddEvals ||
-      onScoreAnalytics,
+      onScoreAnalytics ||
+      topicsHref,
   );
   const phoneSheet = (
     <ClosableDialog
@@ -733,6 +754,20 @@ const ObserveToolbar = ({
                 />
               </ListItemButton>
             )}
+            {/* As the desktop Evaluate menu: the project's Topics, which
+                sorts every unit on its own. */}
+            {topicsHref && (
+              <ListItemButton
+                component={RouterLink}
+                to={topicsHref}
+                onClick={closeSheet}
+              >
+                <ListItemText
+                  primary="Sort into topics"
+                  secondary={`Always on. Groups every ${meta.noun} by itself, in Insights › Topics.`}
+                />
+              </ListItemButton>
+            )}
           </Box>
         )}
       </DialogContent>
@@ -888,8 +923,14 @@ const ObserveToolbar = ({
           {/* Save view — updates the currently-active saved view in place
               when its state has diverged from the saved baseline. The "+"
               button in the tab bar handles save-as-new. */}
+          {canSaveView && !isPhone && saveViewLabel === "Save view" && (
+            <Typography variant="caption" color="text.secondary">
+              Unsaved changes
+            </Typography>
+          )}
           {canSaveView && !isPhone && (
             <Button
+              disabled={isSavingView}
               variant="outlined"
               size="small"
               startIcon={<Iconify icon="solar:diskette-linear" width={14} />}
@@ -905,7 +946,7 @@ const ObserveToolbar = ({
                 },
               }}
             >
-              Save view
+              {isSavingView ? "Saving…" : saveViewLabel}
             </Button>
           )}
 
@@ -1098,6 +1139,7 @@ const ObserveToolbar = ({
             onSetDefaultView={onSetDefaultView}
             setDefaultDisabledReason={setDefaultDisabledReason}
             setDefaultLabel={setDefaultLabel}
+            onSaveAsNewView={onSaveAsNewView}
             isSimulator={isSimulator}
             excludeSimulationCalls={excludeSimulationCalls}
             onToggleSimulationCalls={onToggleSimulationCalls}
@@ -1137,9 +1179,12 @@ const ObserveToolbar = ({
               onAsk={canAsk ? onInstantEval : undefined}
               onFindPatterns={canAsk && !isSpansView ? onInsights : undefined}
               onAddEvaluators={onAddEvals}
+              topicsHref={topicsHref}
+              count={rowCount}
               onScoreAnalytics={onScoreAnalytics}
             />
           )}
+          {!oneRowTraceToolbar && endActions}
 
           {oneRowTraceToolbar && (
             <>
@@ -1254,6 +1299,8 @@ ObserveToolbar.propTypes = {
   activeFilterCount: PropTypes.number,
   canSaveView: PropTypes.bool,
   onSaveView: PropTypes.func,
+  saveViewLabel: PropTypes.string,
+  isSavingView: PropTypes.bool,
   isFilterOpen: PropTypes.bool,
   onFilterToggle: PropTypes.func,
   filters: PropTypes.array,
@@ -1317,10 +1364,12 @@ ObserveToolbar.propTypes = {
   onSetDefaultView: PropTypes.func,
   setDefaultDisabledReason: PropTypes.string,
   setDefaultLabel: PropTypes.string,
+  onSaveAsNewView: PropTypes.func,
   externalFilterAnchor: PropTypes.any,
   filterTarget: PropTypes.string,
   onApplyCompareExtraFilters: PropTypes.func,
   isSpansView: PropTypes.bool,
+  endActions: PropTypes.node,
 };
 
 export default React.memo(ObserveToolbar);

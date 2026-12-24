@@ -24,12 +24,14 @@ import {
   draftCheck,
   mapEditForSave,
   normalizeGuardrails,
+  policyOwnerOf,
   RULE_TO_CATALOG,
   ruleBodyForSave,
 } from "../catalog/rule-model";
 import { writableOrgConfig } from "../../utils/orgConfig";
 
-const REQUEST_CONFIG = { timeout: 30000 };
+// The writes here report a missing plan or license themselves.
+const REQUEST_CONFIG = { timeout: 30000, upgradeRefusalHandled: true };
 
 // What every guardrail write reports: a warning when Django saved the config
 // but could not push it to the gateway (`gateway_synced: false`), in the
@@ -139,6 +141,12 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
     ({ catalogName, meta, check, form, label = undefined }) => {
       if (STORED_ONLY_CHECKS.has(catalogName))
         return Promise.reject(new Error("This saved check is read-only."));
+      if (policyOwnerOf(check))
+        return Promise.reject(
+          new Error(
+            "Policy-owned guardrails are read-only here. Edit the owning policy instead.",
+          ),
+        );
       const name = label || meta?.label || catalogName;
       const body = isStoredChecksMap(saved)
         ? mapEditForSave({ check, meta, catalogName, form })
@@ -196,6 +204,12 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
         return Promise.reject(
           new Error("This saved check cannot be enabled here."),
         );
+      if (row?.policyOwned || policyOwnerOf(row?.check))
+        return Promise.reject(
+          new Error(
+            "Policy-owned guardrails are read-only here. Edit the owning policy instead.",
+          ),
+        );
       const verb = enabled ? "on" : "off";
       return run(
         () =>
@@ -225,6 +239,11 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
       if (!hasChecksArray || !row) return false;
       return saved.checks.some((entry) => {
         if (!entry?._policy || !entry?.name) return false;
+        const policyName =
+          typeof entry._policy_name === "string"
+            ? entry._policy_name.trim()
+            : "";
+        if (policyName.startsWith("__")) return false;
         const catalogName = RULE_TO_CATALOG[entry.name] || entry.name;
         return (
           catalogName === row.id ||

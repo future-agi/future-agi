@@ -144,3 +144,47 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 		t.Errorf("unexpected compiled request: %+v", okRes.Request)
 	}
 }
+
+// An empty page is an empty list, which JSON writes as [] and not null.
+func TestEmptyListingsAreNotNil(t *testing.T) {
+	cat, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools, total := cat.ListTools("nope", "", false, 0, 10); tools == nil || len(tools) != 0 || total != 0 {
+		t.Errorf("ListTools = %v, %d, want an empty list", tools, total)
+	}
+	if conns, total := cat.ListConnectors("", "", "no such connector", 0, 10); conns == nil || len(conns) != 0 || total != 0 {
+		t.Errorf("ListConnectors = %v, %d, want an empty list", conns, total)
+	}
+}
+
+func TestExecuteToolChecksArgumentsAgainstTheSchema(t *testing.T) {
+	cat, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, tool string
+		args       map[string]interface{}
+		wantErr    string // "" when the call compiles
+	}{
+		{"an object for a string", "gmail__get_message", map[string]interface{}{"id": map[string]interface{}{"a": 1.0}}, `argument "id": expected type "string"`},
+		{"an unknown argument", "gmail__get_message", map[string]interface{}{"id": "msg-1", "idd": "x"}, `unknown parameter "idd"`},
+		{"a string for a number", "activecampaign__list_contacts", map[string]interface{}{"limit": "banana"}, `argument "limit": expected type "integer"`},
+		{"valid", "gmail__get_message", map[string]interface{}{"id": "msg-1"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res := cat.ExecuteTool(ExecuteRequest{Tool: c.tool, Arguments: c.args})
+			if c.wantErr == "" {
+				if !res.OK {
+					t.Fatalf("refused: %+v", res)
+				}
+				return
+			}
+			if res.OK || res.Code != "validation_error" || res.Error != c.wantErr {
+				t.Fatalf("got %+v, want validation_error %q", res, c.wantErr)
+			}
+		})
+	}
+}

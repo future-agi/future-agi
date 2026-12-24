@@ -176,6 +176,8 @@ class TestSlackIntegrationAPI:
 
         assert response.status_code == status.HTTP_302_FOUND
         assert "slack=connected" in response["Location"]
+        # The popup that ran the install must stay linked to the page that opened it.
+        assert response["Cross-Origin-Opener-Policy"] == "unsafe-none"
         connection = IntegrationConnection.no_workspace_objects.get(
             organization=organization,
             workspace=workspace,
@@ -190,6 +192,20 @@ class TestSlackIntegrationAPI:
         )
         assert replay.status_code == status.HTTP_302_FOUND
         assert "slack=error" in replay["Location"]
+
+    def test_callback_error_redirect_keeps_the_popup_linked_to_its_opener(
+        self, settings, api_client
+    ):
+        # A denied or failed install returns through the same redirect; without
+        # this header the Integrations page reads its popup as closed.
+        settings.APP_BASE_URL = "https://app.example.com"
+        response = api_client.get("/integrations/slack/callback/")
+
+        assert response.status_code == status.HTTP_302_FOUND
+        assert response["Location"].endswith(
+            "/dashboard/settings/integrations?slack=error"
+        )
+        assert response["Cross-Origin-Opener-Policy"] == "unsafe-none"
 
     def test_callback_with_another_browsers_cookie_is_refused_and_stores_nothing(
         self, settings, api_client, organization, workspace, user

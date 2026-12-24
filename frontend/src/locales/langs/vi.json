@@ -62,7 +62,7 @@
     "fullNamePlaceholder": "Nguyễn Văn A",
     "emailLabel": "Địa chỉ email",
     "emailPlaceholder": "you@company.com",
-    "emailPasswordHelp": "Chúng tôi sẽ gửi mật khẩu qua email để bạn hoàn tất đăng ký.",
+    "emailPasswordHelp": "Chúng tôi sẽ gửi qua email một liên kết để bạn đặt mật khẩu.",
     "passwordLabel": "Mật khẩu",
     "passwordPlaceholder": "Nhập mật khẩu của bạn",
     "setPasswordLabel": "Đặt mật khẩu",

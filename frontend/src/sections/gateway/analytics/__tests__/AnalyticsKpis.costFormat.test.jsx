@@ -18,7 +18,7 @@ const renderKpis = (overview) => {
       <AnalyticsKpis overview={overview} period="24 hours" />
     </ThemeProvider>,
   );
-  return within(screen.getByRole("list", { name: "Key metrics" }));
+  return within(screen.getByRole("group", { name: "Key metrics" }));
 };
 
 describe("Analytics KPI: the Cost figure", () => {

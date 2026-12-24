@@ -243,6 +243,42 @@ export function highlightTitle(highlight, max = 90) {
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, "")}…`;
 }
 
+// The most words a highlight's title shows in the hub, as the design
+// writes them.
+export const TITLE_WORDS = 6;
+
+/** A title cut to TITLE_WORDS words, "…" marking a cut. */
+export function shortTitle(text, words = TITLE_WORDS) {
+  const all = String(text || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (all.length <= words) return all.join(" ");
+  const kept = all
+    .slice(0, words)
+    .join(" ")
+    .replace(/[\s,;:.]+$/, "");
+  return `${kept}…`;
+}
+
+/**
+ * The highlights to show, each quote (or, without one, each title) once:
+ * a highlight that repeats another word for word adds nothing.
+ */
+export function distinctHighlights(highlights, quoteOf = () => "") {
+  const seen = new Set();
+  return (highlights || []).filter((highlight) => {
+    const key = String(quoteOf(highlight) || highlightTitle(highlight))
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+    if (!key) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 // More citations than this on one finding fold into a "+N".
 export const MAX_FINDING_REFS = 4;
 

@@ -3,23 +3,38 @@ import { displayGroup, spatialLabels } from "../mapDisplay";
 import {
   CHIP_LABELS,
   CHIP_TIPS,
+  chipTip,
   compactCount,
+  settledDays,
+  crossesLenses,
+  errorFeedRange,
   featureRequest,
+  filterRefusal,
   liveCsv,
+  lensCatalog,
+  lensOptions,
   liveLenses,
   liveRows,
+  liveSorts,
   liveTopicPath,
   measureChoices,
+  measureMenu,
+  overviewCall,
+  viewMenu,
   newTopicDays,
   opensSavedWhy,
   rankedHighlights,
   reportWindow,
   scopeParams,
   shownChips,
+  simulateTip,
   smoothPath,
   splitOrder,
   splitTone,
   strongChange,
+  topicsApiCall,
+  wholeDays,
+  withSimulations,
   worsened,
 } from "../liveModel";
 import {
@@ -151,11 +166,15 @@ describe("live Topics", () => {
       ],
     };
     const [, shipping] = liveRows(overview, { hero_id: "c1", cards: [count] });
-    // Units a day are not the measure, and a count a day is not its goal.
+    // Units a day are not the measure, and a count a day is not its goal on
+    // the measure; the hero reads them as its own count story ("Shipping:
+    // 1.4×", units a day against goal < 510), as the design draws it.
     expect(shipping).toMatchObject({
       daily: [],
       goal: null,
-      headline: "Shipping",
+      headline: "Shipping: 1.4×",
+      countValue: { unit: "count", now: 700, before: 500 },
+      countGoal: 510,
     });
     // When the server sends the measure a day too, the chart reads it.
     const measured = {
@@ -167,6 +186,37 @@ describe("live Topics", () => {
       { date: "2026-06-01", value: 0.5, sessions: 900 },
       { date: "2026-06-02", value: 0.6, sessions: 950 },
     ]);
+  });
+
+  // Voice's falls-short hero is a peak framed in calls a day (14.3 a day
+  // against 23.1, goal 10); it was drawn as the topic's ended-badly rate.
+  it("reads a hero of any kind that counts as its count story", () => {
+    const peak = {
+      id: "c2",
+      kind: "peaks",
+      title: "Shipping peaks on reschedule",
+      topic_id: "b",
+      goal: 10,
+      value: { unit: "count", now: 14.3, before: 23.1 },
+      series: [{ date: "2026-06-01", value: 15, sessions: 15 }],
+    };
+    const [, shipping] = liveRows(overview, { hero_id: "c2", cards: [peak] });
+    expect(shipping).toMatchObject({
+      headline: "Shipping peaks on reschedule",
+      countValue: { unit: "count", now: 14.3, before: 23.1 },
+      countGoal: 10,
+      goalWhy: null,
+    });
+    // A count hero's goal says why, as a rate hero's does.
+    const why = "the level of the week before: 10 a day";
+    const [, said] = liveRows(overview, {
+      hero_id: "c2",
+      cards: [{ ...peak, goal_why: why }],
+    });
+    expect(said.goalWhy).toBe(why);
+    // As a side card it keeps its own figure.
+    const [, side] = liveRows(overview, { hero_id: null, cards: [peak] });
+    expect(side.countValue).toBeNull();
   });
 
   it("gives the hero of any kind its title, series and goal on the measure", () => {
@@ -265,6 +315,8 @@ describe("live Topics", () => {
       action: { id: "copy_request", label: "Open topic" },
       tooltip: unmet.tooltip,
       filteredNote: "Worked out on every session",
+      // A note with a before keeps the change.
+      noBefore: false,
       // Not a drop: no goal, series or headline of its own.
       goal: null,
       daily: [],
@@ -284,6 +336,26 @@ describe("live Topics", () => {
       kind: "regression",
       action: null,
       filteredNote: null,
+      noBefore: false,
+    });
+  });
+
+  // The server clears a card's before when the filters keep only the
+  // release; the card then draws no change (overview.js dChip).
+  it("marks a card whose filters keep only the release as having no before", () => {
+    const only = {
+      id: "c9",
+      kind: "regression",
+      chip: "got_worse",
+      topic_id: "a",
+      filtered_note: "Filtered to v2.4 only, so there is no before",
+      value: { now: 0.48, before: null, delta: null, unit: "pct" },
+      series: [],
+    };
+    const [a] = liveRows(overview, { hero_id: "c9", cards: [only] });
+    expect(a).toMatchObject({
+      filteredNote: only.filtered_note,
+      noBefore: true,
     });
   });
 
@@ -291,8 +363,9 @@ describe("live Topics", () => {
     const topics = liveRows(overview, undefined);
     // Loading: nothing to show yet, so no guessed lead swaps out later.
     expect(rankedHighlights(topics, undefined, "resolution_rate")).toBeNull();
-    // Failed (null) or empty: the page falls back to the topics themselves.
-    expect(rankedHighlights(topics, null, "resolution_rate")).toEqual([]);
+    // Failed or off (null): no server ranking, so the page ranks the topics
+    // itself. A read with no cards ranks none: the section is not shown.
+    expect(rankedHighlights(topics, null, "resolution_rate")).toBeUndefined();
     expect(
       rankedHighlights(topics, { hero_id: null, cards: [] }, "resolution_rate"),
     ).toEqual([]);
@@ -321,15 +394,76 @@ describe("live Topics", () => {
       { n: 10, value: null, tooFew: true },
       { n: 210, value: 0.78, tooFew: undefined },
     ]);
-    const csv = liveCsv(
-      { ...overview, splits: ["Mobile", "Web"] },
-      rows,
-      scope,
-    );
+    const csv = liveCsv({ ...overview, splits: ["Mobile", "Web"] }, rows);
     expect(csv).toContain("'=Refunds");
     expect(csv).toContain("80,90,-10,,78");
     expect(csv).not.toContain("private-filter");
     expect(csv).not.toContain("sample of");
+  });
+
+  it("copies a curl that reads the same list as JSON with the API keys", () => {
+    const curl = topicsApiCall({
+      project_id: "p1",
+      lens: "want",
+      measure: "resolution_rate",
+      start: "2026-11-25T00:00:00Z",
+      end: "2026-12-02T00:00:00Z",
+      compare: "prev7",
+      filters: [],
+    });
+    expect(curl).toContain("curl -X GET");
+    expect(curl).toContain("/tracer/topics/overview/?project_id=p1&lens=want");
+    expect(curl).toContain("measure=resolution_rate");
+    expect(curl).toContain("compare=prev7");
+    expect(curl).not.toContain("filters=");
+    expect(curl).toContain('-H "X-Api-Key: $FI_API_KEY"');
+    expect(curl).toContain('-H "X-Secret-Key: $FI_SECRET_KEY"');
+  });
+
+  it("crosses requests with failures only with both groupings on, up to 93 days", () => {
+    const both = [{ id: "want" }, { id: "short" }, { id: "feel" }];
+    const week = {
+      start: "2026-11-25T00:00:00Z",
+      end: "2026-12-02T00:00:00Z",
+    };
+    expect(crossesLenses(both, week)).toBe(true);
+    expect(crossesLenses([{ id: "want" }], week)).toBe(false);
+    expect(
+      crossesLenses(both, {
+        start: "2026-01-01T00:00:00Z",
+        end: "2026-12-02T00:00:00Z",
+      }),
+    ).toBe(false);
+    // A window it cannot read keeps the older heatmap.
+    expect(crossesLenses(both, {})).toBe(false);
+  });
+
+  it("adds the four outcome counts, in the project's words, to the CSV", () => {
+    const csv = liveCsv(
+      {
+        measure: { id: "resolution_rate", label: "Resolved", unit: "pct" },
+        unit_label: { many: "Runs" },
+        outcome_labels: { resolved: "Completed" },
+      },
+      [
+        {
+          name: "Fix CI",
+          sessions: 10,
+          share: 0.5,
+          measure: { value: 0.6, previous: 0.7, delta: -0.1 },
+          outcomes: { resolved: 6, partial: 1, escalated: 1, unresolved: 2 },
+          cells: [],
+        },
+      ],
+    );
+    // The header is the first line: no title row before it.
+    const [header, row] = csv.split("\n");
+    expect(header.startsWith('"Topic",')).toBe(true);
+    expect(csv).not.toContain("Live Topics");
+    expect(header).toContain(
+      '"Completed","Partly resolved","Escalated","Unresolved"',
+    );
+    expect(row).toBe('"Fix CI",10,50,60,70,-10,6,1,1,2');
   });
 
   it("opens scoped live actions without serializing customer filters", () => {
@@ -452,6 +586,43 @@ describe("overlapping map samples", () => {
     expect(displayGroup(group, false).points).toEqual(samples);
     expect(samples.every((p) => p.x === 300 && p.y === 200)).toBe(true);
   });
+  // QA: the 1,180 island drew the smallest ring (15.6 against 17.4 for 860
+  // and 16.8 for 410): each was sized by its own dots' spread.
+  it("keeps a suggestion's ring on the islands' one scale, not its dots' spread", () => {
+    const dots = (n, spread) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `${spread}-${i}`,
+        x: 300 + Math.cos(i) * spread,
+        y: 200 + Math.sin(i) * spread,
+      }));
+    const island = (size, worldRadius, radius, spread) =>
+      displayGroup(
+        {
+          topic: { id: String(size), kind: "emerging", size, worldRadius },
+          spatial: true,
+          radius,
+          points: dots(12, spread),
+        },
+        false,
+      ).radius;
+    const big = island(1180, 0.51, 30, 4);
+    const mid = island(860, 0.44, 26, 12);
+    const small = island(410, 0.3, 18, 9);
+    expect(big).toBe(30);
+    expect(big).toBeGreaterThan(mid);
+    expect(mid).toBeGreaterThan(small);
+    // A topic's halo still follows its dots.
+    const topic = displayGroup(
+      {
+        topic: { id: "t", size: 900 },
+        spatial: true,
+        radius: 60,
+        points: dots(12, 4),
+      },
+      false,
+    );
+    expect(topic.radius).toBeLessThan(20);
+  });
   it("keeps callouts in the viewport and apart even for coincident groups", () => {
     const cloud = Array.from({ length: 12 }, (_, i) => ({
       ...displayGroup(group, true),
@@ -546,6 +717,29 @@ describe("calm topics table", () => {
 });
 
 describe("attention side cards", () => {
+  it("draws a count hero over whole days, never today's part day", () => {
+    const series = [
+      { date: "2026-12-18", value: 1192 },
+      { date: "2026-12-19", value: 1517 },
+      { date: "2026-12-20", value: 477 },
+    ];
+    expect(wholeDays(series, "2026-12-20").map((d) => d.value)).toEqual([
+      1192, 1517,
+    ]);
+    // A window that ended before today keeps every day.
+    expect(wholeDays(series, "2026-12-21")).toEqual(series);
+    expect(wholeDays(null)).toEqual([]);
+  });
+
+  it("says Simulate fix replays as many cases as its step does", () => {
+    expect(simulateTip({ one: "run", many: "runs" })).toBe(
+      "Replays up to 50 of this topic's failing runs in Simulate",
+    );
+    expect(simulateTip(null)).toBe(
+      "Replays up to 50 of this topic's failing sessions in Simulate",
+    );
+  });
+
   it("reads a new topic's last day and its days since it appeared", () => {
     const sparkline = [
       { date: "2026-11-24", value: 0 },
@@ -559,7 +753,31 @@ describe("attention side cards", () => {
     expect(days.map((d) => d.value)).toEqual([1100, 0, 1240]);
     expect(newTopicDays([])).toEqual({ last: null, days: [], partial: false });
   });
-  it("leaves out today, which is still filling up", () => {
+  it("reads today once it has any, as the card's chart runs to today", () => {
+    const sparkline = [
+      { date: "2026-12-16", value: 1280 },
+      { date: "2026-12-17", value: 1240 },
+    ];
+    expect(newTopicDays(sparkline, "2026-12-17")).toEqual({
+      last: { date: "2026-12-17", value: 1240 },
+      days: sparkline,
+      partial: true,
+    });
+    // A filter that keeps only today's never reads "0 on" the day before.
+    const filtered = [
+      { date: "2026-12-15", value: 1 },
+      { date: "2026-12-16", value: 0 },
+      { date: "2026-12-17", value: 66 },
+    ];
+    expect(newTopicDays(filtered, "2026-12-17").last).toEqual({
+      date: "2026-12-17",
+      value: 66,
+    });
+    expect(
+      newTopicDays([{ date: "2026-12-16", value: 0 }], "2026-12-17").last,
+    ).toBeNull();
+  });
+  it("leaves out today while it has none, as it is still filling up", () => {
     const sparkline = [
       { date: "2026-12-12", value: 1100 },
       { date: "2026-12-13", value: 1240 },
@@ -593,22 +811,46 @@ describe("attention side cards", () => {
       expect(CHIP_TIPS[id]).toEqual(expect.any(String));
     expect(CHIP_TIPS.new).toBe("First seen this period");
   });
-  it("copies a feature request with the topic, the gap and its sessions", () => {
-    expect(
-      featureRequest({
-        name: "Change delivery address",
-        tooltip: "Users ask for it, but the agent has no tool that can do it.",
-        sessions: 1234,
-      }),
-    ).toBe(
-      [
-        "Feature request: Change delivery address",
-        "Users ask for it, but the agent has no tool that can do it.",
-        "1,234 sessions in this period.",
-      ].join("\n"),
+  it("names the project's units in the sorting tips", () => {
+    expect(chipTip("unsorted", "runs")).toBe(
+      "Topics couldn't match this topic to your runs here, so it holds none: its words alone can't be compared with them. Add it again from example runs, or remove it.",
     );
-    expect(featureRequest({ name: "Refunds", tooltip: null })).toBe(
-      "Feature request: Refunds",
+    expect(chipTip("sorting", "calls")).toBe(
+      "Still sorting past calls into this topic",
+    );
+    expect(chipTip("new", "runs")).toBe("First seen this period");
+    expect(chipTip("nope")).toBeNull();
+  });
+  it("leaves today off a topic's chart while it holds nothing yet", () => {
+    const days = [
+      { date: "2026-12-18", sessions: 1801 },
+      { date: "2026-12-19", sessions: 0 },
+    ];
+    expect(settledDays(days, "2026-12-19")).toEqual([days[0]]);
+    const started = [days[0], { date: "2026-12-19", sessions: 4 }];
+    expect(settledDays(started, "2026-12-19")).toEqual(started);
+    // A past empty day stays: it is a real reading of none.
+    expect(settledDays(days, "2026-12-20")).toEqual(days);
+    expect(settledDays(undefined)).toEqual([]);
+  });
+  it("copies a feature request as the design words it: who asked, how many went unresolved, no tool", () => {
+    expect(
+      featureRequest(
+        {
+          name: "Change delivery address",
+          tooltip:
+            "Users ask for it, but the agent has no tool that can do it.",
+          sessions: 3410,
+          outcomes: { resolved: 120, unresolved: 3001 },
+        },
+        { days: 7 },
+      ),
+    ).toBe(
+      "3,410 sessions asked for “Change delivery address” this week and the AI could not do it (88% unresolved). The agent has no tool for it.",
+    );
+    // No outcomes (a basic read): no share, and no session text either way.
+    expect(featureRequest({ name: "Refunds", sessions: 40 })).toBe(
+      "40 sessions asked for “Refunds” in this period. The agent has no tool for it.",
     );
   });
   it("counts a feature request in the project's own unit", () => {
@@ -617,12 +859,28 @@ describe("attention side cards", () => {
         name: "Fix CI",
         tooltip: null,
         sessions: 60,
+        outcomes: { unresolved: 30 },
         units: { one: "run", many: "runs" },
       }),
-    ).toBe(["Feature request: Fix CI", "60 runs in this period."].join("\n"));
+    ).toBe(
+      "60 runs asked for “Fix CI” in this period and the AI could not do it (50% unresolved). The agent has no tool for it.",
+    );
     // No unit from the server: sessions.
     expect(featureRequest({ name: "CI", sessions: 60 })).toContain(
-      "60 sessions in this period.",
+      "60 sessions asked for “CI”",
+    );
+  });
+  it("words a row's week and a Fix first row's unresolved share", () => {
+    // A list row carries its period; a Fix first row its unresolved count.
+    expect(
+      featureRequest({
+        name: "Change delivery address",
+        sessions: 3410,
+        unresolved: 3001,
+        periodDays: 7,
+      }),
+    ).toBe(
+      "3,410 sessions asked for “Change delivery address” this week and the AI could not do it (88% unresolved). The agent has no tool for it.",
     );
   });
 });
@@ -686,6 +944,222 @@ describe("smooth chart line", () => {
   });
 });
 
+describe("the toolbar's menus", () => {
+  it("says what each grouping holds and how many topics it has, or that it is sorting", () => {
+    const config = {
+      unit_label: { one: "run", many: "runs" },
+      lenses: [{ id: "want" }, { id: "plan", sorting: { done: 1, total: 4 } }],
+    };
+    const options = lensOptions(
+      [
+        { id: "want", name: "What users want", count: 12 },
+        { id: "short", name: "Where AI falls short", count: 1 },
+        { id: "plan", name: "Plan tier", count: null },
+      ],
+      config,
+    );
+    expect(options.map((o) => [o.detail, o.count])).toEqual([
+      ["Groups every run by what the user came to do", "12 topics"],
+      [
+        "Groups runs by the way the AI fell short; runs with no problem are left out",
+        "1 topic",
+      ],
+      ["Your grouping: by plan tier", "Sorting"],
+    ]);
+  });
+
+  it("offers no feeling's share on How users feel, whose rows are the feelings", () => {
+    const catalog = {
+      groups: [
+        {
+          label: "How users feel",
+          items: [{ id: "frustrated_share" }, { id: "satisfied_share" }],
+        },
+        { label: "This grouping", items: [{ id: "resolution_rate" }] },
+      ],
+    };
+    expect(lensCatalog(catalog, "feel").groups).toEqual([
+      { label: "This grouping", items: [{ id: "resolution_rate" }] },
+    ]);
+    expect(lensCatalog(catalog, "want")).toEqual(catalog);
+  });
+
+  it("lists Ended badly only on Where AI falls short, as the design does", () => {
+    const catalog = {
+      default: "resolution_rate",
+      groups: [
+        {
+          label: "Built in",
+          items: [{ id: "resolution_rate" }, { id: "ended_badly" }],
+        },
+      ],
+    };
+    const ids = (lens) => {
+      const [group] = lensCatalog(catalog, lens).groups;
+      return group.items.map((item) => item.id);
+    };
+    expect(ids("want")).toEqual(["resolution_rate"]);
+    expect(ids("feel")).toEqual(["resolution_rate"]);
+    expect(ids("short")).toEqual(["resolution_rate", "ended_badly"]);
+  });
+
+  it("describes the Heatmap as requests against failures where it crosses them", () => {
+    const options = [{ id: "matrix", label: "Heatmap" }];
+    const words = { one: "session", many: "sessions" };
+    const [, plain] = viewMenu(options, words);
+    expect(plain.detail).toBe("Sessions per topic, day by day");
+    const [, crossed] = viewMenu(options, words, false, true);
+    expect(crossed.detail).toBe(
+      "What users want (rows) against where the AI fell short (columns)",
+    );
+  });
+
+  it("lists the views under See your topics and Explore, by card title", () => {
+    const menu = viewMenu(
+      [
+        { id: "bars", label: "Outcome bars" },
+        { id: "matrix", label: "Heatmap" },
+        { id: "moved", label: "What moved" },
+        { id: "spend", label: "Spend" },
+      ],
+      { one: "call", many: "calls" },
+      true,
+    );
+    expect(menu.map((o) => o.group ?? o.label)).toEqual([
+      "See your topics",
+      "Outcome bars",
+      "Heatmap",
+      "Explore",
+      "What moved this week",
+      "Where call time goes",
+    ]);
+    expect(menu[2].detail).toBe("Calls per topic, day by day");
+    // With both groupings on, the heatmap is requests × failures.
+    const crossed = viewMenu(
+      [{ id: "matrix", label: "Heatmap" }],
+      { one: "session", many: "sessions" },
+      false,
+      true,
+    );
+    expect(crossed[1]).toMatchObject({
+      id: "matrix",
+      label: "Requests × failures",
+      detail:
+        "What users want (rows) against where the AI fell short (columns)",
+    });
+    expect(menu[4]).toMatchObject({
+      id: "moved",
+      icon: "solar:sort-vertical-linear",
+      detail: "Step bars: each topic’s share of the change",
+    });
+  });
+
+  it("groups the measures under the catalog's headings, with what each reads", () => {
+    const catalog = {
+      groups: [
+        {
+          label: "This grouping",
+          items: [{ id: "ended_badly", hint: "Escalated or unresolved" }],
+        },
+        { label: "Detected from behaviour", items: [{ id: "signal_reasked" }] },
+        { label: "Attributes", items: [{ id: "attr:cost" }] },
+      ],
+    };
+    expect(measureMenu(catalog).map((o) => o.group ?? o.id)).toEqual([
+      "This grouping",
+      "ended_badly",
+      "Detected from behaviour",
+      "signal_reasked",
+      "Attributes",
+      "attr:cost",
+    ]);
+    expect(measureMenu(catalog)[1].detail).toBe("Escalated or unresolved");
+    // Basic reads keep what they can read, and drop an emptied heading.
+    expect(measureMenu(catalog, true).map((o) => o.group ?? o.id)).toEqual([
+      "Attributes",
+      "attr:cost",
+    ]);
+  });
+
+  it("names each sort by the measure and the compare", () => {
+    const resolution = { label: "Resolution rate", higher_is_better: true };
+    const labels = (args) => liveSorts(args).map((s) => s.label);
+    expect(
+      labels({
+        measure: resolution,
+        compare: { id: "prev7" },
+        words: { many: "sessions" },
+        unresolved: "Unresolved",
+      }),
+    ).toEqual([
+      "Most sessions",
+      "Most unresolved sessions",
+      "Lowest resolution rate",
+      "Biggest drop vs last week",
+      "Name A–Z",
+    ]);
+    const ended = { label: "Ended badly", higher_is_better: false };
+    expect(
+      labels({
+        measure: ended,
+        compare: { id: "release:x", label: "Before v2.4" },
+        words: { many: "runs" },
+        unresolved: "Failed",
+      }),
+    ).toEqual([
+      "Most runs",
+      "Most failed runs",
+      "Highest ended badly",
+      "Biggest rise vs before v2.4",
+      "Name A–Z",
+    ]);
+    // With no compare there is no change to sort by.
+    const none = liveSorts({ measure: resolution, compare: { id: "none" } });
+    expect(none.find((s) => s.id === "change").disabled).toBe(true);
+  });
+
+  // The design's Copy API call: GET /v1/projects/<project>/topics with a
+  // relative range, so the command reads the latest list whenever it runs.
+  const listParams = {
+    project_id: "p1",
+    lens: "want",
+    measure: "resolution_rate",
+    start: "2026-12-09T14:00:00.000Z",
+    end: "2026-12-16T14:00:00.000Z",
+    filters: [],
+    compare: "prev7",
+    sort: "sessions",
+    with_why: 0,
+    daily_measure: 1,
+  };
+
+  it("copies the public Topics read with the period as a relative range", () => {
+    const call = overviewCall(listParams, "https://api.example.com/", "7");
+    expect(call).toBe(
+      'curl -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" ' +
+        '"https://api.example.com/tracer/v1/projects/p1/topics/?lens=want' +
+        '&measure=resolution_rate&compare=prev7&sort=sessions&range=7d"',
+    );
+    expect(overviewCall(listParams, "", "30")).toContain("range=30d");
+  });
+
+  it("keeps a calendar day's own window and the filters on screen", () => {
+    const filters = [
+      { column_id: "model", filter_config: { filter_op: "in" } },
+    ];
+    const call = overviewCall({ ...listParams, filters }, "", "today");
+    expect(call).toContain('"/tracer/v1/projects/p1/topics/?lens=want');
+    expect(call).toContain("start=2026-12-09T14%3A00%3A00.000Z");
+    expect(call).toContain("end=2026-12-16T14%3A00%3A00.000Z");
+    const sent = encodeURIComponent(JSON.stringify(filters));
+    expect(call).toContain(`filters=${sent}`);
+    expect(call).not.toContain("range=");
+    expect(call).not.toContain("project_id=");
+    expect(call).not.toContain("with_why");
+    expect(call).not.toContain("daily_measure");
+  });
+});
+
 it("prioritises observed errors over topic size on the first Basic sort", () => {
   const large = {
     basic: true,
@@ -698,4 +1172,59 @@ it("prioritises observed errors over topic size on the first Basic sort", () => 
     hurt,
     large,
   ]);
+});
+
+describe("withSimulations", () => {
+  const ranked = [{ id: "a" }, { id: "b" }];
+  const tried = { topic_id: "b", with_fix: 0.88, was: 0.61 };
+
+  it("puts what Simulate found on its topic's card", () => {
+    expect(withSimulations(ranked, [tried])).toEqual([
+      { id: "a" },
+      { id: "b", simulation: tried },
+    ]);
+  });
+
+  it("keeps the cards as they are with no result, or while they load", () => {
+    expect(withSimulations(ranked, [])).toBe(ranked);
+    expect(withSimulations(ranked, undefined)).toBe(ranked);
+    expect(withSimulations(null, [tried])).toBeNull();
+    expect(withSimulations(undefined, [tried])).toBeUndefined();
+  });
+});
+
+describe("errorFeedRange", () => {
+  it("opens Error Feed on the shortest of its ranges that holds the period", () => {
+    expect(errorFeedRange(1)).toBe("1");
+    expect(errorFeedRange(7)).toBe("7");
+    expect(errorFeedRange(14)).toBe("14");
+    expect(errorFeedRange(30)).toBe("30");
+    expect(errorFeedRange(31)).toBe("90");
+    expect(errorFeedRange(180)).toBe("");
+  });
+});
+
+// A filtered read the server refused showed only the generic "Could not
+// read live topics", never why.
+describe("filterRefusal", () => {
+  it("gives the server's reason for filters it refused", () => {
+    const slow =
+      "These filters took too long to read. Narrow them and try again.";
+    expect(
+      filterRefusal({
+        statusCode: 400,
+        code: "filters_unreadable",
+        message: slow,
+      }),
+    ).toBe(slow);
+    expect(
+      filterRefusal({ code: "filters_unavailable", detail: ` ${slow} ` }),
+    ).toBe(slow);
+  });
+
+  it("keeps the plain title for any other failure", () => {
+    expect(filterRefusal({ statusCode: 500, message: "boom" })).toBeNull();
+    expect(filterRefusal(null)).toBeNull();
+    expect(filterRefusal({ code: "filters_unreadable" })).toBeNull();
+  });
 });

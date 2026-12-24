@@ -16,16 +16,25 @@ vi.mock("react-apexcharts", () => ({
 import ForkChart, {
   END_LABEL_ROOM,
   MARKED_NOTE,
+  MARKED_NOTE_DROP,
   chartLabel,
   cohortDays,
+  counterfactualLevel,
   evalBreaks,
   forkChartModel,
+  groupLevelOf,
+  heldRateSeries,
   labelInk,
+  markedNoteCrowded,
   placeEndLabels,
   plotScale,
   readoutAt,
+  referenceLevel,
+  valueScale,
+  withCounterfactual,
+  withReference,
 } from "../ForkChart";
-import { countWords } from "../whyApi";
+import { countWords, formatValue, mixLevelDigits } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
 
 // The fixture's series runs Nov 23 to Nov 26 (72 hours); the onset is 46
@@ -318,7 +327,62 @@ describe("labelInk", () => {
   );
 });
 
+describe("valueScale", () => {
+  it("holds every point and band, with ticks that read apart", () => {
+    // The A+B cost story: a band from the days before, the line rising past.
+    const scale = valueScale([
+      { data: [{ y: [0.0478, 0.0492] }, { y: [0.0478, 0.0492] }] },
+      { data: [{ y: 0.0481 }, { y: 0.0491 }, { y: 0.0605 }, { y: 0.061 }] },
+    ]);
+    expect(scale.min).toBeLessThanOrEqual(0.0478);
+    expect(scale.max).toBeGreaterThanOrEqual(0.061);
+    const step = (scale.max - scale.min) / scale.tickAmount;
+    const ticks = Array.from({ length: scale.tickAmount + 1 }, (_, i) =>
+      formatValue(scale.min + i * step, "USD", scale.digits),
+    );
+    expect(new Set(ticks).size).toBe(ticks.length);
+    expect(ticks).toEqual(["$0.045", "$0.05", "$0.055", "$0.06", "$0.065"]);
+  });
+
+  it("never runs below zero for values that are not, and spans a flat line", () => {
+    expect(valueScale([{ data: [{ y: 3 }, { y: 3100 }] }])).toMatchObject({
+      min: 0,
+      max: 4000,
+      tickAmount: 4,
+      digits: 0,
+    });
+    const flat = valueScale([{ data: [{ y: 120 }, { y: 120 }] }]);
+    expect(flat.max).toBeGreaterThan(flat.min);
+    expect(flat.min).toBeLessThanOrEqual(120);
+    expect(flat.max).toBeGreaterThanOrEqual(120);
+    expect(valueScale([{ data: [{ y: null }] }])).toEqual({});
+  });
+});
+
 describe("ForkChart", () => {
+  it("gives a cost the axis of every value it draws, not of the days before", () => {
+    const points = [0.048, 0.049, 0.06, 0.061].map((value, i) => ({
+      t: new Date(at(23 + i)).toISOString(),
+      value,
+    }));
+    renderChart({
+      series: { unit: "USD", points },
+      change: {
+        onset: { t: points[2].t, delta: 0.011 },
+        segments: [{ mean: 0.0485 }, { mean: 0.0605 }],
+      },
+    });
+    const { yaxis } = state.apex.at(-1).options;
+    expect(yaxis.min).toBeLessThanOrEqual(0.048);
+    expect(yaxis.max).toBeGreaterThanOrEqual(0.061);
+    const step = (yaxis.max - yaxis.min) / yaxis.tickAmount;
+    const ticks = Array.from({ length: yaxis.tickAmount + 1 }, (_, i) =>
+      yaxis.labels.formatter(yaxis.min + i * step),
+    );
+    expect(new Set(ticks).size).toBe(ticks.length);
+    expect(ticks).toContain("$0.06");
+  });
+
   it.each(["light", "dark"])(
     "uses the real 0–100 rate range and highlights a move without a cohort in %s",
     (mode) => {
@@ -378,10 +442,43 @@ describe("ForkChart", () => {
       themeFor("light").palette.status.success.solid,
     );
   });
-  it("keeps the entire confidence interval in range when it passes 100%", () => {
+  it("holds a rate's band to 100% when it passes it, so the axis stops there", () => {
     renderChart(withoutAt(99, 3));
-    const { options } = state.apex.at(-1);
-    expect(options.yaxis.max).toBeUndefined();
+    const { options, series } = state.apex.at(-1);
+    // A rate's axis never runs past 100% (it ran to 200% before).
+    expect(options.yaxis.max).toBe(100);
+    const bands = series
+      .filter((line) => line.type === "rangeArea")
+      .flatMap((line) => line.data.map((point) => point.y));
+    expect(bands.length).toBeGreaterThan(0);
+    for (const [low, high] of bands) {
+      expect(low).toBeGreaterThanOrEqual(0);
+      expect(high).toBeLessThanOrEqual(100);
+    }
+  });
+
+  it("holds a rate's values and bands to 0–100%, and leaves other units", () => {
+    const lines = [
+      {
+        type: "line",
+        data: [
+          { x: 1, y: 101 },
+          { x: 2, y: null },
+        ],
+      },
+      { type: "rangeArea", data: [{ x: 1, y: [-2, 103] }] },
+    ];
+    expect(heldRateSeries(lines, "%")).toEqual([
+      {
+        type: "line",
+        data: [
+          { x: 1, y: 100 },
+          { x: 2, y: null },
+        ],
+      },
+      { type: "rangeArea", data: [{ x: 1, y: [0, 100] }] },
+    ]);
+    expect(heldRateSeries(lines, "ms")).toBe(lines);
   });
 
   it("supports inspecting a point by touch", () => {
@@ -449,6 +546,24 @@ describe("ForkChart", () => {
     expect(screen.getByTestId("why-fork-readout")).toBeInTheDocument();
   });
 
+  it("names a release's other side by the releases before it", () => {
+    // As its paired bars' tooltip does ("Earlier releases"), not "The rest".
+    const base = explanation().result;
+    const result = {
+      ...base,
+      events: base.events.map((event) =>
+        event.id === PROMPT_EVENT
+          ? { ...event, kind: "agent", label: "Agent 1.9" }
+          : event,
+      ),
+    };
+    const model = forkChartModel(result, { bucket: "hour" });
+    expect(model.forkLines.map((line) => [line.role, line.name])).toEqual([
+      ["with", "Agent 1.9"],
+      ["without", "Earlier releases"],
+    ]);
+  });
+
   it.each(["light", "dark"])(
     "labels each level at the plot's end in %s, the legend gone",
     (mode) => {
@@ -462,7 +577,7 @@ describe("ForkChart", () => {
         within(label).getByTestId("why-fork-end-value").textContent,
       ];
       expect(labels.map(read)).toEqual([
-        ["without", "Other versions", "91%"],
+        ["without", "Earlier versions", "91%"],
         ["with", "Prompt v2.4", "55%"],
       ]);
       const [without, withLine] = labels;
@@ -537,7 +652,7 @@ describe("ForkChart", () => {
     expect(screen.queryByTestId("why-fork-end-label")).toBeNull();
     const legend = screen.getByTestId("why-fork-legend");
     expect(within(legend).getByText("Prompt v2.4")).toBeInTheDocument();
-    expect(within(legend).getByText("Other versions")).toBeInTheDocument();
+    expect(within(legend).getByText("Earlier versions")).toBeInTheDocument();
   });
 
   it("makes room right of the plot only when there are levels to label", () => {
@@ -600,29 +715,93 @@ describe("ForkChart", () => {
     expect(screen.queryByTestId("why-fork-end-label")).toBeNull();
   });
 
-  it("names the project's level before beside the group without, outside its range only, and claims no movement", async () => {
+  it("names the project's level before beside the group without, outside its range only, and claims no movement under the flag's bar", async () => {
     // The group without at 85 against the project's 92 before: 7 points.
     // Inside a ±8 range that is no difference; outside a ±2 one it is.
     const without = (ci) => forkChartModel(withoutAt(85, ci)).forkLines[1];
     expect(without(8).baseline).toBeNull();
     expect(without(2).baseline).toBe(92);
-    renderChart(withoutAt(85, 2));
+    // 2 points off, outside a ±1.5 range: named, but too small to flag.
+    renderChart(withoutAt(90, 1.5));
     measure();
-    expect(screen.queryByTestId("why-fork-drift")).toBeNull();
     const label = screen
       .getAllByTestId("why-fork-end-label")
       .find((element) => element.dataset.role === "without");
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      /^90%$/,
+    );
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Other versions 85% ± 2 points · Compared days' average · Project before: 92%",
+      "Earlier versions 90% ± 1.5 points · Compared days' average · Project before: 92%",
     );
     expect(tip).not.toHaveTextContent(/→|moved/);
   });
 
+  it("flags the group without when it moved too, naming the open leads", async () => {
+    // The group without fell 12 of the 31 points, far past its ±1.4 range:
+    // something both groups share moved. The run left the tool open.
+    const base = withoutAt(80, 1.4);
+    const result = {
+      ...base,
+      sources: [
+        ...base.sources.filter((row) => row.source !== "tool"),
+        {
+          source: "tool",
+          origin: "from tool spans",
+          event_id: "tool:refund_lookup:latency",
+          state: "not_tested",
+          word: "refund_lookup slower, Nov 25, not checked",
+        },
+      ],
+      waterfall: [
+        { kind: "anchor", label: "Before", value: 92 },
+        { kind: "step", label: "Prompt v2.4", d: -19, event_id: PROMPT_EVENT },
+        {
+          kind: "rest",
+          label: "Not explained",
+          d: -12,
+          leads: { state: "not_tested", sources: ["tool"] },
+        },
+        { kind: "anchor", label: "After", value: 61 },
+      ],
+    };
+    expect(forkChartModel(result).forkLines[1].drift.glyph).toBe("↓");
+    // A change that landed days before the onset had sessions before it
+    // too, so the level before is not the group's own: nothing is flagged.
+    const early = {
+      ...result,
+      events: result.events.map((event) =>
+        event.id === PROMPT_EVENT
+          ? { ...event, at: "2026-11-22T22:10:00+00:00" }
+          : event,
+      ),
+    };
+    expect(forkChartModel(early).forkLines[1].drift).toBeUndefined();
+    // Inside its own range, or the other way, it is not flagged.
+    expect(
+      forkChartModel(withoutAt(80, 13)).forkLines[1].drift,
+    ).toBeUndefined();
+    expect(forkChartModel(withoutAt(97)).forkLines[1].drift).toBeUndefined();
+    renderChart(result);
+    measure();
+    const label = screen
+      .getAllByTestId("why-fork-end-label")
+      .find((element) => element.dataset.role === "without");
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      /^80% ↓$/,
+    );
+    fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(
+      "Earlier versions also fell, 92% → 80%: something both groups share moved, which is the part not explained. Not checked: refund_lookup slower, Nov 25, not checked.",
+    );
+  });
+
   it("keeps the group without's tooltip short for a duration", async () => {
     // A latency, so every number has its unit; the run also left three
-    // lanes open, which the tooltip does not list.
+    // lanes open, which the tooltip does not list while the group without
+    // held (30 ms of a 300 ms rise is too small to flag).
     const base = explanation().result;
     const result = {
       ...base,
@@ -646,7 +825,7 @@ describe("ForkChart", () => {
         [PROMPT_EVENT]: {
           ...base.comparisons[PROMPT_EVENT],
           with: { value: 1540, n: 1200, items: 1200, ci: 25 },
-          without: { value: 1260, n: 310, items: 310, ci: 20 },
+          without: { value: 1230, n: 310, items: 310, ci: 20 },
         },
       },
       waterfall: [
@@ -669,7 +848,7 @@ describe("ForkChart", () => {
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Other versions 1,260 ± 20 ms · Compared days' average · Project before: 1,200 ms",
+      "Earlier versions 1,230 ± 20 ms · Compared days' average · Project before: 1,200 ms",
     );
     expect(wordsIn(tip)).toBeLessThanOrEqual(12);
   });
@@ -874,12 +1053,13 @@ describe("ForkChart", () => {
       [at(25), at(26) + DAY],
       [at(25), at(26) + DAY],
     ]);
-    // Any time in a day reads that day, named by its start.
+    // Any time in a day reads that day, named by the day alone: a daily
+    // point holds no time of day.
     const early = readoutAt(model, at(25) + 2 * HOUR, "%");
-    expect(early.when).toBe("Nov 25, 00:00 UTC");
+    expect(early.when).toBe("Nov 25");
     expect(early.side).toBe("After");
     const late = readoutAt(model, at(24) + 20 * HOUR, "%");
-    expect(late.when).toBe("Nov 24, 00:00 UTC");
+    expect(late.when).toBe("Nov 24");
     expect(late.side).toBe("Before");
     // Hourly points stay where they are, and so does the onset.
     const hourly = forkChartModel(explanation().result);
@@ -1128,6 +1308,30 @@ describe("ForkChart", () => {
     ]);
   });
 
+  it("holds a quiet chart's range at zero and ends the last day's label at its dot", () => {
+    const base = noise();
+    const result = {
+      ...base,
+      series: { ...base.series, unit: "USD" },
+      change: {
+        ...base.change,
+        normal_band: { lo: -20.34, hi: 22.69, method: "before_change" },
+      },
+    };
+    const model = forkChartModel(result, { bucket: "day" });
+    expect(model.band).toMatchObject({ lo: 0, hi: 22.69 });
+    const normal = model.series.find((line) => line.role === "normal");
+    expect(normal.data[0].y).toEqual([0, 22.69]);
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={result} bucket="day" />
+      </ThemeProvider>,
+    );
+    // The dot is at the plot's right edge, so its label ends there.
+    const [dot] = state.apex.at(-1).options.annotations.points;
+    expect(dot.label.textAnchor).toBe("end");
+  });
+
   it("puts a quiet daily chart's last-day dot where the line ends", () => {
     const DAY = 24 * 3600 * 1000;
     const model = forkChartModel(noise(), { bucket: "day" });
@@ -1157,7 +1361,7 @@ describe("ForkChart", () => {
     });
   });
 
-  it("puts a release beside the onset right of its line, and drops After for it", () => {
+  it("puts a release beside the onset right of its line, and moves After to the far end for it", () => {
     const near = { id: "r1", name: "v1.4.2", t: ONSET - 60 * 1000 };
     const far = { id: "r2", name: "v1.4.1", t: at(23) + 6 * 3600 * 1000 };
     const draw = (releases) =>
@@ -1178,13 +1382,19 @@ describe("ForkChart", () => {
     measure();
     expect(label("v1.4.2")).toMatchObject({ textAnchor: "start", offsetX: 6 });
     expect(label("v1.4.1").textAnchor).toBeUndefined();
-    expect(screen.queryByTestId("why-fork-after")).toBeNull();
+    // "After" stays, at the after side's far end, clear of the release.
+    const moved = screen.getByTestId("why-fork-after");
+    expect(moved).toHaveAttribute("data-place", "end");
+    expect(px(moved, "left")).toBeCloseTo(40 + 360 - 4);
     expect(screen.getByTestId("why-fork-before")).toBeInTheDocument();
     unmount();
-    // A release away from the onset leaves After in place.
+    // A release away from the onset leaves After beside the onset.
     draw([far]);
     measure();
-    expect(screen.getByTestId("why-fork-after")).toBeInTheDocument();
+    expect(screen.getByTestId("why-fork-after")).toHaveAttribute(
+      "data-place",
+      "onset",
+    );
     // The rollout's label starts right of the band's edge, off the axis.
     const rollout = annotations().find((a) => a.x2);
     expect(rollout.label).toMatchObject({
@@ -1301,14 +1511,14 @@ describe("Each version's days", () => {
       ]),
     ).toEqual([
       ["with", "Prompt v2.4", 55, 56, at(25), at(26) + DAY],
-      ["without", "Other versions", 91, 90, at(25), at(26) + DAY],
+      ["without", "Earlier versions", 91, 90, at(25), at(26) + DAY],
     ]);
     expect(model.series.map((line) => line.name)).toEqual([
       "This change range",
-      "Other versions range",
+      "Earlier versions range",
       "Overall",
       "This change",
-      "Other versions",
+      "Earlier versions",
     ]);
     expect(
       model.cohorts.map((cohort) => [
@@ -1318,8 +1528,9 @@ describe("Each version's days", () => {
       ]),
     ).toEqual([
       [
+        // Named as its end label names it, not "This change".
         "with",
-        "This change",
+        "Prompt v2.4",
         [
           [at(25), 60],
           [at(26), 56],
@@ -1327,7 +1538,7 @@ describe("Each version's days", () => {
       ],
       [
         "without",
-        "Other versions",
+        "Earlier versions",
         [
           [at(25), 92],
           [at(26), 90],
@@ -1342,11 +1553,31 @@ describe("Each version's days", () => {
       readoutAt(model, t, "%").rows.map((row) => [row.label, row.text]);
     expect(labels(at(25) + 2 * HOUR)).toEqual([
       ["Overall", "64%"],
-      ["This change", "60%"],
-      ["Other versions", "92%"],
+      ["Prompt v2.4", "60%"],
+      ["Earlier versions", "92%"],
+      // The day's traces with the change: 100 of 120.
+      ["Share on the new setting", "83%"],
+    ]);
+    // 110 of 132 the next day.
+    expect(labels(at(26) + 2 * HOUR).at(-1)).toEqual([
+      "Share on the new setting",
+      "83%",
     ]);
     // Before the change there is the overall line only.
     expect(labels(at(24) + 20 * HOUR)).toEqual([["Overall", "91%"]]);
+  });
+
+  it("reads no day's share when a group has no traces counted that day", () => {
+    const model = forkChartModel(
+      withDays({
+        with: [day(25, 60, 100), day(26, 56, 110)],
+        without: [day(26, 90, 22)],
+      }),
+      { bucket: "day" },
+    );
+    const keys = (t) => readoutAt(model, t, "%").rows.map((row) => row.key);
+    expect(keys(at(25) + 2 * HOUR)).not.toContain("share");
+    expect(keys(at(26) + 2 * HOUR)).toContain("share");
   });
 
   it("draws an hourly chart's versions as day-long steps from the change's hour", () => {
@@ -1365,8 +1596,8 @@ describe("Each version's days", () => {
     const rows = readoutAt(model, at(26), "%").rows;
     expect(rows.map((row) => [row.label, row.text])).toEqual([
       ["Overall", "61%"],
-      ["This change (day)", "56%"],
-      ["Other versions (day)", "90%"],
+      ["Prompt v2.4 (day)", "56%"],
+      ["Earlier versions (day)", "90%"],
     ]);
     expect(readoutAt(model, at(24), "%").rows.map((row) => row.key)).toEqual([
       "overall",
@@ -1506,7 +1737,7 @@ describe("Each version's days", () => {
     const names = series.map((line) => line.name);
     // The other versions' line is solid, as the overall line it continues.
     expect(options.stroke.dashArray).toEqual(series.map(() => 0));
-    const read = ["Overall", "This change", "Other versions"];
+    const read = ["Overall", "This change", "Earlier versions"];
     expect(options.tooltip.enabledOnSeries).toEqual(
       read.map((name) => names.indexOf(name)),
     );
@@ -1532,21 +1763,24 @@ describe("Each version's days", () => {
     fireEvent.mouseMove(screen.getByTestId("why-fork-hover"), {
       clientX: 360,
     });
+    // A daily point reads as its day, and each line by its own name.
     const readout = screen.getByTestId("why-fork-readout");
-    expect(readout).toHaveTextContent("Nov 26, 00:00 UTC · After");
+    expect(readout).toHaveTextContent("Nov 26 · After");
     const rows = within(readout).getAllByTestId("why-fork-readout-row");
+    // With the day's share on the new setting, from both groups' traces.
     expect(rows.map((row) => row.dataset.row)).toEqual([
       "overall",
       "with",
       "without",
+      "share",
     ]);
     for (const row of rows) {
       expect(wordsIn(row)).toBeLessThanOrEqual(6);
     }
-    expect(rows[1]).toHaveTextContent("This change56%");
+    expect(rows[1]).toHaveTextContent("Prompt v2.456%");
     expect(screen.getByRole("slider")).toHaveAttribute(
       "aria-valuetext",
-      "Nov 26, 00:00 UTC, After, Overall 61%, This change 56%, Other versions 90%",
+      "Nov 26, After, Overall 61%, Prompt v2.4 56%, Earlier versions 90%, Share on the new setting 83%",
     );
   });
 
@@ -1554,7 +1788,7 @@ describe("Each version's days", () => {
     renderDaily(explanation().result);
     const { options, series } = state.apex.at(-1);
     const names = series.map((line) => line.name);
-    expect(options.stroke.dashArray[names.indexOf("Other versions")]).toBe(4);
+    expect(options.stroke.dashArray[names.indexOf("Earlier versions")]).toBe(4);
     expect(options.stroke.dashArray[names.indexOf("This change")]).toBe(0);
     expect(options.tooltip.enabledOnSeries).toEqual([names.indexOf("Overall")]);
   });
@@ -1566,18 +1800,19 @@ describe("Each version's days", () => {
     const labels = screen.getAllByTestId("why-fork-end-label");
     expect(labels.map((element) => element.dataset.role)).toEqual(["with"]);
     const legend = screen.getByTestId("why-fork-legend");
-    expect(within(legend).getByText("Other versions")).toBeInTheDocument();
+    expect(within(legend).getByText("Earlier versions")).toBeInTheDocument();
     expect(within(legend).getByText("91%")).toBeInTheDocument();
     expect(within(legend).queryByText("Prompt v2.4")).toBeNull();
   });
 
-  it("keeps the change's own label out of the series and the readout", () => {
+  it("keeps the change's own label out of the series, and writes it as text in the readout", () => {
     const hostile = "<img src=x onerror=alert(1)>";
     const result = withDays(DAYS, hostile);
     const model = forkChartModel(result, { bucket: "day" });
+    // The readout names each group as its end label does.
     expect(model.cohorts.map((cohort) => cohort.name)).toEqual([
-      "This change",
-      "Other versions",
+      hostile,
+      "Earlier versions",
     ]);
     const { container } = renderDaily(result);
     measure();
@@ -1592,14 +1827,37 @@ describe("Each version's days", () => {
     fireEvent.mouseMove(screen.getByTestId("why-fork-hover"), {
       clientX: 360,
     });
+    // As text, never as markup.
     const readout = screen.getByTestId("why-fork-readout");
-    expect(within(readout).queryByText(hostile)).toBeNull();
-    expect(readout).not.toHaveTextContent("onerror");
+    expect(within(readout).getByText(hostile)).toBeInTheDocument();
     expect(container.querySelector("img")).toBeNull();
   });
 });
 
 // Eval version breaks and the expected note (mark-expected).
+describe("markedNoteCrowded", () => {
+  const DAY = 24 * 3600 * 1000;
+  const from = Date.parse("2026-12-06T00:00:00Z");
+  const model = (breakAt, markedAt = from + 10 * DAY) => ({
+    from,
+    to: from + 13 * DAY,
+    markedAt,
+    breaks: [{ t: breakAt, label: "Eval v4" }],
+  });
+
+  it("drops the note under an eval break's label that reaches into it", () => {
+    // Tone: "Eval v4" at Dec 15 10:30 ran into "Marked as expected" drawn
+    // left of Dec 16 on a 1,100 px plot.
+    const crowded = model(from + 9.4 * DAY);
+    expect(markedNoteCrowded(crowded, 1100)).toBe(true);
+    // A break days before, or right of the note's line, leaves it be.
+    expect(markedNoteCrowded(model(from + 2 * DAY), 1100)).toBe(false);
+    expect(markedNoteCrowded(model(from + 11 * DAY), 1100)).toBe(false);
+    expect(markedNoteCrowded({ ...crowded, markedAt: null }, 1100)).toBe(false);
+    expect(MARKED_NOTE_DROP).toBeGreaterThan(0);
+  });
+});
+
 describe("Eval breaks and the expected note", () => {
   const METRIC = {
     type: "eval_metric",
@@ -1801,5 +2059,293 @@ describe("Eval breaks and the expected note", () => {
         "The number over time, with the change that leads",
       );
     });
+  });
+});
+
+describe("A users verdict's what-if", () => {
+  // A number over every topic that moved with who asked: no group is
+  // compared, and the server keeps what it would be had last week's kinds
+  // of requests come in.
+  const mixed = (patch = {}) => {
+    const base = explanation().result;
+    return {
+      ...base,
+      comparisons: {},
+      verdict: { ...base.verdict, kind: "mix" },
+      decompose: {
+        mix: {
+          new_part: -2.5,
+          same_part: -1.9,
+          delta: -4.4,
+          counterfactual: 73.2,
+          ...patch,
+        },
+      },
+    };
+  };
+  const hourly = (result) => forkChartModel(result, { bucket: "hour" });
+
+  it("draws it dashed from the onset to the end, labelled Same requests", () => {
+    const model = hourly(mixed());
+    expect(model.forkLines).toEqual([]);
+    // A 31-point move is written in whole points across its page.
+    expect(model.counterfactual).toEqual({
+      value: 73.2,
+      from: ONSET,
+      to: model.to,
+      digits: 0,
+    });
+    expect(chartLabel(model)).toContain("had last week's kinds of requests");
+    renderChart(mixed());
+    const { series, options } = state.apex.at(-1);
+    // The chart is handed each line's name, type and points only.
+    const index = series.findIndex((s) => s.name === "Same requests");
+    expect(index).toBeGreaterThan(0);
+    const drawn = series[index].data.filter((point) => point.y !== null);
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn.every((p) => p.y === 73.2 && p.x >= ONSET)).toBe(true);
+    // On the same time grid as the overall line.
+    expect(series[index].data).toHaveLength(series[0].data.length);
+    expect(options.stroke.dashArray[index]).toBe(4);
+    measure();
+    const label = screen
+      .getAllByTestId("why-fork-end-label")
+      .find((element) => element.dataset.role === "counterfactual");
+    expect(within(label).getByTestId("why-fork-end-name")).toHaveTextContent(
+      "Same requests",
+    );
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      /^73/,
+    );
+  });
+
+  it("names it in the hover readout on the days after the change", () => {
+    const model = hourly(mixed());
+    const row = (t) => {
+      const rows = readoutAt(model, t, "%").rows;
+      return rows.find((item) => item.key === "counterfactual");
+    };
+    // The design's readout row, on an after day only.
+    expect(row(at(26))).toEqual({
+      key: "counterfactual",
+      label: "If requests matched last week",
+      text: "73%",
+    });
+    expect(row(at(23))).toBeUndefined();
+    const plain = readoutAt(hourly(explanation().result), at(26), "%").rows;
+    expect(plain.map((item) => item.key)).not.toContain("counterfactual");
+  });
+
+  it("draws none on any other verdict, or without a what-if", () => {
+    expect(hourly(explanation().result).counterfactual).toBeNull();
+    expect(hourly(mixed({ counterfactual: null })).counterfactual).toBeNull();
+    const plain = [{ role: "overall", data: [] }];
+    expect(withCounterfactual(plain, { counterfactual: null })).toBe(plain);
+  });
+
+  it("says what it is in its tooltip", () => {
+    const level = counterfactualLevel({ value: 73.2, from: 1, to: 2 }, "%");
+    expect(level).toMatchObject({ role: "counterfactual", ci: null, to: 2 });
+    expect(level.tip).toMatch(/^73.*% if requests matched last week$/);
+  });
+
+  // A rate that moved under 10 points (75.2% → 70.1%), as the demo's mix
+  // story did: its waterfall writes tenths, and so does its what-if.
+  const small = () => {
+    const base = mixed();
+    const [first, second] = base.change.segments;
+    return {
+      ...base,
+      change: {
+        ...base.change,
+        onset: { ...base.change.onset, delta: -5.1 },
+        segments: [
+          { ...first, mean: 75.2 },
+          { ...second, mean: 70.1 },
+        ],
+      },
+    };
+  };
+
+  it("writes it at the tenth its waterfall writes a small move with", () => {
+    const model = hourly(small());
+    expect(model.counterfactual.digits).toBe(1);
+    expect(mixLevelDigits(small())).toBe(1);
+    expect(mixLevelDigits(mixed())).toBe(0);
+    expect(mixLevelDigits({ series: { unit: "ms" } })).toBeNull();
+    expect(readoutAt(model, at(26), "%").rows).toContainEqual({
+      key: "counterfactual",
+      label: "If requests matched last week",
+      text: "73.2%",
+    });
+    const level = counterfactualLevel(model.counterfactual, "%");
+    expect(level.tip).toBe("73.2% if requests matched last week");
+    renderChart(small());
+    measure();
+    const label = screen
+      .getAllByTestId("why-fork-end-label")
+      .find((element) => element.dataset.role === "counterfactual");
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      "73.2%",
+    );
+    // A whole level stays whole ("73%", not "73.0%").
+    const whole = { ...model.counterfactual, value: 73 };
+    expect(counterfactualLevel(whole, "%").tip).toMatch(/^73% /);
+  });
+});
+
+describe("A group comparison's reference line", () => {
+  // Spanish sessions, with English ones as the group they are held against
+  // over the same days, in the shape the engine keeps (groups.read): the
+  // onset is only the window's first point, and no change is compared.
+  const ENGLISH = [
+    { t: "2026-11-23T00:00:00+00:00", value: 90, n: 300 },
+    { t: "2026-11-24T00:00:00+00:00", value: 91, n: 300 },
+    { t: "2026-11-25T00:00:00+00:00", value: 89, n: 300 },
+    { t: "2026-11-26T00:00:00+00:00", value: 90, n: 300 },
+  ];
+  const grouped = (
+    reference = { label: "English", level: 90, points: ENGLISH },
+  ) => {
+    const base = explanation().result;
+    const first = base.series.points[0].t;
+    return {
+      ...base,
+      comparisons: {},
+      series: { ...base.series, reference },
+      change: {
+        ...base.change,
+        onset: { t: first, direction: "down", delta: -13, p: 0.0001 },
+        segments: [
+          { start: first, end: first, mean: 90, n: 1200, group: "b" },
+          { start: first, end: first, mean: 77, n: 494, group: "a" },
+        ],
+        groups: {
+          key: "attr:language",
+          p: 0.0001,
+          buckets: null,
+          a: { value: "Spanish", level: 77, n: 494 },
+          b: { value: "English", level: 90, n: 1200 },
+        },
+      },
+    };
+  };
+  const hourly = (result) => forkChartModel(result, { bucket: "hour" });
+
+  it("draws the other group's own points dashed, named by it", () => {
+    const model = hourly(grouped());
+    expect(model.reference).toMatchObject({
+      value: 90,
+      name: "English",
+      from: model.from,
+      to: model.to,
+    });
+    expect(model.reference.data.map((point) => point.y)).toEqual([
+      90, 91, 89, 90,
+    ]);
+    expect(chartLabel(model)).toContain("against English, the other group");
+    renderChart(grouped());
+    const { series, options } = state.apex.at(-1);
+    const index = series.findIndex((s) => s.name === "English");
+    expect(index).toBeGreaterThan(0);
+    expect(series[index].data.map((point) => point.y)).toEqual([
+      90, 91, 89, 90,
+    ]);
+    expect(series[index].data).toHaveLength(model.path.length);
+    expect(options.stroke.dashArray[index]).toBe(4);
+    measure();
+    const label = screen
+      .getAllByTestId("why-fork-end-label")
+      .find((element) => element.dataset.role === "reference");
+    expect(within(label).getByTestId("why-fork-end-name")).toHaveTextContent(
+      "English",
+    );
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      /^90/,
+    );
+  });
+
+  it("labels the group asked about at its level, beside the other group's", () => {
+    const model = hourly(grouped());
+    expect(model.groupLevel).toEqual({
+      value: 77,
+      name: "Spanish",
+      from: model.from,
+      to: model.to,
+    });
+    // With no real gap between them, both lines are still named.
+    const flat = grouped();
+    flat.change = { ...flat.change, is_noise: true };
+    expect(hourly(flat).groupLevel).toMatchObject({ name: "Spanish" });
+    renderChart(grouped());
+    measure();
+    const labels = screen.getAllByTestId("why-fork-end-label");
+    expect(labels.map((label) => label.dataset.role).sort()).toEqual([
+      "overall",
+      "reference",
+    ]);
+    const own = labels.find((label) => label.dataset.role === "overall");
+    expect(within(own).getByTestId("why-fork-end-name")).toHaveTextContent(
+      "Spanish",
+    );
+    expect(within(own).getByTestId("why-fork-end-value")).toHaveTextContent(
+      "77%",
+    );
+    const level = groupLevelOf(model.groupLevel, "%");
+    expect(level).toMatchObject({ role: "overall", ci: null, to: model.to });
+    expect(level.tip).toBe("Spanish 77% · the group asked about, same days");
+    // In the main ink, as the design labels the number's own line.
+    const theme = themeFor("light");
+    expect(labelInk(theme, "overall", true)).toEqual({
+      color: theme.palette.text.primary,
+      weight: 600,
+    });
+  });
+
+  it("never reads Before or After, and names its line by the group asked about", () => {
+    const model = hourly(grouped());
+    // The window's first point is not a change: no onset, no side.
+    expect(model.onset).toBeNull();
+    const readout = readoutAt(model, at(25), "%");
+    expect(readout.side).toBeNull();
+    expect(readout.rows.map((row) => [row.label, row.text])).toEqual([
+      ["Spanish", "64%"],
+      ["English", "89%"],
+    ]);
+    renderChart(grouped());
+    const { series, options } = state.apex.at(-1);
+    expect(series[0].name).toBe("Spanish");
+    // No dashed onset line at the plot's left edge, no Before/After words.
+    expect(options.annotations.xaxis.filter((line) => !line.x2)).toEqual([]);
+    measure();
+    expect(screen.queryByText("Before")).toBeNull();
+    expect(screen.queryByText("After")).toBeNull();
+    const chart = screen.getByTestId("why-fork-hover");
+    fireEvent.touchStart(chart, { touches: [{ clientX: 0 }] });
+    const shown = screen.getByTestId("why-fork-readout");
+    expect(shown).toHaveTextContent("Nov 23");
+    expect(shown).not.toHaveTextContent(/Before|After/);
+    expect(shown).toHaveTextContent("English");
+  });
+
+  it("draws a snapshot that kept only the other group's level flat at it", () => {
+    const model = hourly(grouped({ label: "English", level: 90 }));
+    expect(model.reference.data.every((point) => point.y === 90)).toBe(true);
+    expect(readoutAt(model, at(25), "%").rows).toHaveLength(1);
+  });
+
+  it("draws none for any other explanation", () => {
+    expect(hourly(explanation().result).reference).toBeNull();
+    expect(hourly(grouped({ label: " ", level: 90 })).reference).toBeNull();
+    expect(hourly(explanation().result).overallName).toBe("Overall");
+    expect(hourly(explanation().result).groupLevel).toBeNull();
+    const plain = [{ role: "overall", data: [] }];
+    expect(withReference(plain, { reference: null })).toBe(plain);
+    const level = referenceLevel(
+      { value: 90, name: "English", from: 1, to: 2 },
+      "%",
+    );
+    expect(level).toMatchObject({ role: "reference", ci: null, to: 2 });
+    expect(level.tip).toBe("English 90% · the other group, same days");
   });
 });

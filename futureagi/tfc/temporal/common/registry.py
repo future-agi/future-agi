@@ -43,6 +43,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.insights",
     "model_hub.tasks.agent",
     "model_hub.tasks.dataset_embeddings",
+    # Few-shot vector tombstones of cascaded feedback deletes
+    "model_hub.tasks.feedback_vectors",
     "model_hub.tasks.optimisation_runner",
     "model_hub.tasks.prompt_template_optimizer",
     "model_hub.tasks.develop_dataset",
@@ -70,8 +72,12 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.eval_block_alerts",
     # ClickHouse span tombstones of Postgres trace, session and version deletes
     "tracer.tasks.span_tombstones",
+    # Retry of what a trace delete could not finish on the request
+    "tracer.tasks.trace_delete_cascade",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
+    # Offloaded observe media purge (PII redaction on) and prefix sweeps
+    "tracer.tasks.media_purge",
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
     "tfc.temporal.insights.activities",
@@ -101,6 +107,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.hosted_harness_usage",
     "simulate.tasks.hosted_harness_parked",
     "simulate.tasks.hosted_harness_cancel",
+    "simulate.tasks.hosted_harness_submit",
+    "simulate.tasks.live_view_retention",
     "simulate.tasks.hosted_harness_key_retirement",
     "simulate.tasks.harness_bundle_upload",
     "simulate.tasks.agent_scans",
@@ -109,6 +117,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.services.ask_engine",
     # voice tasks
     "ee.voice.tasks.call_log_tasks",
+    # Low credit balance emails
+    "ee.usage.services.low_balance_alerts",
     # integration tasks
     "integrations.temporal.activities",
     "integrations.services.langfuse_service",
@@ -118,13 +128,20 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.schedules.managed_tool_pricing",
     # agentcc managed-credit settlement and reservation reconcilers
     "tfc.temporal.schedules.agentcc_managed",
+    # agentcc gateway email alerts
+    "tfc.temporal.schedules.agentcc_alerts",
     # agentcc gateway API key notices at each key's version
     "tfc.temporal.schedules.agentcc_key_notices",
     # agentcc gateway API key secret rotation: grace period expiry
     "tfc.temporal.schedules.agentcc_key_rotation",
     # org retention enforcement (gateway logs, eval results, simulation recordings)
     "tfc.temporal.schedules.agentcc_mcp_approvals",
+    # agentcc shared MCP credentials: removals the gateway has not confirmed
+    "tfc.temporal.schedules.agentcc_mcp_credentials",
+    # agentcc MCP tool revisions: held tool changes and first pins
+    "tfc.temporal.schedules.agentcc_mcp_revisions",
     "tfc.temporal.schedules.agentcc_retention",
+    "tfc.temporal.schedules.agentcc_webhooks",
     "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",
@@ -658,10 +675,17 @@ def _ensure_workflows_registered() -> None:
         from simulate.temporal.workflows.agent_version_workflow import (
             AgentVersionWorkflow,
         )
+        from simulate.temporal.workflows.certification_case_workflow import (
+            CertificationCaseWorkflow,
+        )
+        from simulate.temporal.workflows.certification_workflow import (
+            ProductionCertificationWorkflow,
+        )
         from simulate.temporal.workflows.evidence_reproduce_workflow import (
             EvidenceReproduceWorkflow,
         )
         from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+            DeferredHostedHarnessCancelWorkflow,
             HostedHarnessGatewayWorkflow,
         )
         from simulate.temporal.workflows.remote_browser_sweeper_workflow import (
@@ -676,6 +700,9 @@ def _ensure_workflows_registered() -> None:
             workflows=[
                 SimulationRunnerWorkflow,
                 HostedHarnessGatewayWorkflow,
+                DeferredHostedHarnessCancelWorkflow,
+                ProductionCertificationWorkflow,
+                CertificationCaseWorkflow,
                 AgentFixWorkflow,
                 AgentFixVerifyWorkflow,
                 AgentFixIssueWorkflow,
@@ -1034,6 +1061,18 @@ def _ensure_activities_registered() -> None:
             snapshot_agent_version,
             supersede_agent_versions,
         )
+        from simulate.temporal.activities.certification import (
+            certification_advance_case,
+            certification_cancel_case,
+            certification_deliver_notifications,
+            certification_finalize_campaign,
+            certification_load_cases,
+            certification_poll_case,
+            certification_reconcile_case,
+            certification_record_case_result,
+            certification_submit_case,
+            certification_submit_run,
+        )
         from simulate.temporal.activities.evidence_reproduce import (
             advance_evidence_reproduce,
         )
@@ -1041,6 +1080,7 @@ def _ensure_activities_registered() -> None:
             acquire_hosted_harness_slot,
             cancel_hosted_harness_attempt,
             cancel_waiting_hosted_harness_job,
+            deferred_cancel_hosted_harness_attempt,
             launch_hosted_harness_job,
             poll_hosted_harness_attempt,
             record_hosted_harness_launch_failure,
@@ -1077,6 +1117,7 @@ def _ensure_activities_registered() -> None:
             poll_hosted_harness_attempt,
             recover_hosted_harness_offline_delivery,
             cancel_hosted_harness_attempt,
+            deferred_cancel_hosted_harness_attempt,
             advance_agent_fix_variations,
             advance_agent_fix_issue,
             close_agent_fix_issue,
@@ -1093,6 +1134,16 @@ def _ensure_activities_registered() -> None:
             fail_agent_version,
             advance_evidence_reproduce,
             sweep_orphan_remote_browser_sessions,
+            certification_load_cases,
+            certification_submit_case,
+            certification_advance_case,
+            certification_submit_run,
+            certification_poll_case,
+            certification_reconcile_case,
+            certification_record_case_result,
+            certification_deliver_notifications,
+            certification_cancel_case,
+            certification_finalize_campaign,
         ]
         register_for_queues(
             queues=[QUEUE_RUNNER],

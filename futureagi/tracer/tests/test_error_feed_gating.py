@@ -96,6 +96,7 @@ class TestErrorFeedGate:
         from tracer.views.feed.tab_views import (
             FeedDeepAnalysisView,
             FeedOverviewView,
+            FeedRcaTraceView,
             FeedRootCauseView,
             FeedSidebarView,
             FeedTracesView,
@@ -111,6 +112,7 @@ class TestErrorFeedGate:
             FeedTrendsView,
             FeedSidebarView,
             FeedRootCauseView,
+            FeedRcaTraceView,
             FeedDeepAnalysisView,
             CreateLinearIssueView,
             LinearTeamsView,

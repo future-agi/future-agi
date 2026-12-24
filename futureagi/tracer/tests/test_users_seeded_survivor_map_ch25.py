@@ -23,6 +23,7 @@ import pytest
 from conftest import _ch_test_native_client, _ch_test_owned_database
 from tracer.services.clickhouse.v2.id_remap_sql import (
     seeded_survivor_map_subquery,
+    single_seed_survivor_map_subquery,
     survivor_map_subquery,
 )
 from tracer.services.users_list_manager import _page_read_settings
@@ -33,6 +34,10 @@ V1 = datetime(2026, 10, 1, 12, tzinfo=UTC)
 V2 = V1 + timedelta(seconds=1)
 GLOBAL_MAP = survivor_map_subquery("end_user_id_remap")
 SEEDED_MAP = seeded_survivor_map_subquery(
+    "end_user_id_remap", seed_cte="eu_remap_seed", seed_column="seed_end_user_id"
+)
+# The shape the Users page's survivor-map statement reads its seed once with.
+SINGLE_SEED_MAP = single_seed_survivor_map_subquery(
     "end_user_id_remap", seed_cte="eu_remap_seed", seed_column="seed_end_user_id"
 )
 # The seeded map with its outer new_id filter moved before the FINAL merge by
@@ -120,6 +125,8 @@ def test_stale_mover_cannot_join_a_seeded_group(remap_client, record_property):
     seeded = _resolve(client, SEEDED_MAP, [b])
     global_map = _resolve(client, GLOBAL_MAP, [b])
     assert seeded == global_map == {str(b): str(b)}, f"server {version}"
+    single = _resolve(client, SINGLE_SEED_MAP, [b])
+    assert single == global_map, f"server {version}"
     # Negative control: the same filter applied before the merge reads a's
     # stale (a, n1) row, puts a back in n1's group and resolves b to a.
     assert PREWHERE_MAP != SEEDED_MAP and "PREWHERE new_id IN" in PREWHERE_MAP
@@ -237,6 +244,8 @@ def test_seeded_map_equals_global_map_on_every_seeded_id(
         global_map = _resolve(client, GLOBAL_MAP, seed)
         seeded = _resolve(client, SEEDED_MAP, seed)
         assert seeded == global_map, f"server {version}, seed {sorted(map(str, seed))}"
+        single = _resolve(client, SINGLE_SEED_MAP, seed)
+        assert single == global_map, f"server {version}, seed {sorted(map(str, seed))}"
         folded += sum(any_id != survivor for any_id, survivor in seeded.items())
     # Not vacuous: some seeded ids resolve to another id of their group.
     assert folded > 0

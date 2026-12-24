@@ -11,6 +11,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { InfoHint } from "../../components/frame";
 import CopyReference from "../CopyReference";
 import AdmissionKeyReference from "./AdmissionKeyReference";
 import { draftKeyLabeler, listedKeyNames } from "./keyLabels";
@@ -26,20 +27,20 @@ const KEY_STATE = {
 // key by a count with a Copy reference action for each id.
 function warningsFor(report, nameOf) {
   const warnings = report.uncapped.map(({ key, agent }) => ({
-    text: `${nameOf(key)} is bound to "${agent}", which has no agent cap in this draft: no agent cap applies to it (its key cap and the per-run ceiling still apply).`,
+    text: `${nameOf(key)} is bound to "${agent}", which has no agent cap in this draft: only its key cap and the per-run ceiling apply.`,
   }));
   const unknown = report.unknownKeys.length;
   if (unknown)
     warnings.push({
       text:
         unknown === 1
-          ? "1 bound key is not an active key of this organization. Check the key: a mistyped key leaves the intended key unbound."
-          : `${unknown} bound keys are not active keys of this organization. Check the keys: a mistyped key leaves the intended key unbound.`,
+          ? "1 bound key isn't an active key of this organization; a mistyped key leaves the intended key unbound."
+          : `${unknown} bound keys aren't active keys of this organization; a mistyped key leaves the intended key unbound.`,
       refs: report.unknownKeys.map((id) => ({ id, label: nameOf(id) })),
     });
   if (report.rolloutConflicts.length)
     warnings.push({
-      text: `A routing rollout is configured and its candidate routing does not repeat the binding for ${report.rolloutConflicts.map(nameOf).join(", ")}. The server will refuse this save until the rollout candidate repeats it; this panel never edits a rollout.`,
+      text: `The routing rollout candidate doesn't repeat the binding for ${report.rolloutConflicts.map(nameOf).join(", ")}, so the server refuses this save. Add it to the rollout candidate; this panel doesn't edit rollouts.`,
     });
   return warnings;
 }
@@ -80,19 +81,19 @@ export default function AdmissionBindingsEditor({
       <Typography variant="subtitle2">Key-to-agent bindings</Typography>
       {report.required ? (
         <Alert severity="warning" data-testid="admission-binding-disclosure">
-          While any agent cap exists, the gateway refuses requests from every
-          execution key that has no binding below, including keys that have no
-          cap at all. Bind each key that should keep working; bind a key to an
-          agent that has no cap to leave it without an agent cap. Rebinding a
-          key moves its future spend to the new agent&apos;s cap; past spend is
-          not moved.
+          While any agent cap exists, the gateway refuses every execution key
+          without a binding below, even keys with no cap. Bind each key that
+          should keep working.
+          <InfoHint
+            label="About bindings"
+            title="Bind a key to an agent with no cap to leave it without an agent cap. Rebinding a key moves its future spend to the new agent's cap; past spend stays."
+          />
         </Alert>
       ) : (
         <Alert severity="info" data-testid="admission-binding-disclosure">
-          This draft has no agent cap, so key caps and the per-run ceiling work
-          without bindings, and stored bindings are kept. Once an agent cap
-          exists, the gateway refuses requests from every execution key without
-          a binding.
+          No agent cap in this draft, so bindings aren&apos;t needed yet and
+          stored ones are kept. Once an agent cap exists, the gateway refuses
+          every execution key without a binding.
         </Alert>
       )}
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">

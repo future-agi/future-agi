@@ -1,0 +1,252 @@
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+import MapCard, { AnswerLine } from "../MapCard";
+
+const reads = vi.hoisted(() => ({ map: null, full: null, asked: [] }));
+vi.mock("../liveApi", () => ({
+  useLiveRead: (kind, params, enabled) => {
+    reads.asked.push({ kind, params, enabled });
+    // `full`, when set, answers the card-size read alone.
+    return params?.max_points === 6000 && reads.full ? reads.full : reads.map;
+  },
+}));
+vi.mock("../../api/reviewApi", () => ({
+  useReviewDecision: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useTopicReview: () => ({ data: { items: [] } }),
+}));
+vi.mock("../mapExplainApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useMapExplain: () => ({ data: null, isLoading: false }),
+}));
+
+const theme = createTheme({ palette: palette("light"), typography });
+const day = (i) => `2026-12-${String(i + 1).padStart(2, "0")}`;
+const days = Array.from({ length: 14 }, (_, i) => day(i));
+const dots = (clusterId, n, x) =>
+  Array.from({ length: n }, (_, i) => ({
+    id: `${clusterId}-${i}`,
+    cluster_id: clusterId,
+    x: x + (i % 4) * 0.2,
+    y: (i % 3) * 0.2,
+    z: 0,
+    day: i % 2 ? 12 : 3,
+    outcome: "resolved",
+    summary: `${clusterId} ${i}`,
+    sessions: 90,
+  }));
+const cluster = (id, extra = {}) => ({
+  id,
+  topic_id: id,
+  name: id,
+  kind: "topic",
+  color_index: 2,
+  size: 900,
+  prev_size: 800,
+  outcome_mix: { resolved: 600, partial: 0, escalated: 0, unresolved: 300 },
+  flags: {},
+  lobes: [],
+  ...extra,
+});
+const payload = {
+  layout_version: "v1",
+  refreshed_at: "2026-12-14T02:00:00Z",
+  meta: {
+    state: "ok",
+    lens: "want",
+    lens_label: "What users want",
+    days,
+    sessions_per_point: 90,
+    total: 1800,
+    unit_label: { one: "session", many: "sessions" },
+    answer: {
+      text: "Refunds · 33% unresolved · 2 suggested",
+      bad: "33% unresolved",
+      cluster_id: "Refunds",
+    },
+    highlights: [],
+  },
+  clusters: [cluster("Refunds"), cluster("Promo code")],
+  points: [...dots("Refunds", 8, -4), ...dots("Promo code", 8, 4)],
+};
+
+// In a router: Add to dashboard's toast opens Dashboards.
+const card = (extra = {}) =>
+  render(
+    <MemoryRouter>
+      <ThemeProvider theme={theme}>
+        <MapCard
+          projectId="p1"
+          lens="plan"
+          end="2026-12-15T00:00:00Z"
+          onOpenFull={vi.fn()}
+          onOpenTopic={vi.fn()}
+          {...extra}
+        />
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+
+// The card is on screen: the observer says so as soon as it watches.
+class OnScreen {
+  constructor(callback) {
+    this.callback = callback;
+  }
+
+  observe() {
+    this.callback([{ isIntersecting: true }]);
+  }
+
+  disconnect() {}
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  reads.full = null;
+});
+
+describe("the map's Explore card", () => {
+  it("reads no map until it nears the screen", () => {
+    reads.map = { data: undefined, isLoading: true, isError: false };
+    card();
+    expect(reads.asked.at(-1).enabled).toBe(false);
+  });
+
+  it("shows the map with its answer, how to read it and its dots", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = { data: payload, isLoading: false, isError: false };
+    const onOpenFull = vi.fn();
+    card({ onOpenFull });
+    expect(
+      screen.getByRole("heading", { name: "What do the clusters look like?" }),
+    ).toBeInTheDocument();
+    // Map of names the grouping drawn, before Colour by, as the design's
+    // card does.
+    expect(
+      screen.getByRole("button", { name: "Map of: What users want" }),
+    ).toBeVisible();
+    expect(screen.getByText("● 33% unresolved")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Position = how similar conversations are. Axes have no units.",
+      ),
+    ).toBeInTheDocument();
+    // This week's dots (half of them), each standing for 90 sessions.
+    expect(
+      screen.getByText("8 dots · each ≈ 90 sessions · refreshed nightly"),
+    ).toBeInTheDocument();
+    // The map itself, named by its answer for a screen reader.
+    expect(
+      screen.getByRole("group", { name: payload.meta.answer.text }),
+    ).toBeInTheDocument();
+    // The card leaves Compare to the full map, as the design's card does.
+    expect(screen.queryByRole("checkbox", { name: /Compare/ })).toBeNull();
+    // Its foot: Add to dashboard, then Open full view.
+    expect(
+      screen.getByRole("button", { name: "Add to dashboard" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Open full view" }));
+    expect(onOpenFull).toHaveBeenCalled();
+    // A grouping the map can't draw reads What users want, as the full
+    // map's read does.
+    const asked = reads.asked.at(-1);
+    expect(asked.kind).toBe("map");
+    expect(asked.enabled).toBe(true);
+    expect(asked.params).toMatchObject({ lens: "want", max_points: 6000 });
+  });
+
+  // QA: under load the small read's "1 dot ≈ 1,991" showed for a while
+  // with no note. Until the card-size read lands, its foot says so.
+  it("says it is a preview while the card-size read is on its way", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = { data: payload, isLoading: false, isError: false };
+    reads.full = { data: undefined, isLoading: true, isError: false };
+    card();
+    expect(
+      screen.getByText("Preview with fewer dots · the full map is loading"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/refreshed nightly/)).toBeNull();
+    reads.full = null;
+  });
+
+  it("draws another grouping from Map of, and says when it has no map yet", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = { data: payload, isLoading: false, isError: false };
+    card({ lens: "want" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Map of: What users want" }),
+    );
+    const menu = screen.getByRole("menu", { name: "Map of" });
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "What users wantEvery session, grouped by what the user came to do",
+      "Where AI falls shortOnly sessions where something went wrong",
+      "How users feelEvery session, grouped by how the user felt at the end",
+      "What the AI didEvery session, grouped by the agent's own steps: tools, retries, hand-oversNew",
+    ]);
+    reads.map = {
+      data: { ...payload, meta: { ...payload.meta, state: "sorting" } },
+      isLoading: false,
+      isError: false,
+    };
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: /Where AI falls short/ }),
+    );
+    expect(reads.asked.at(-1).params).toMatchObject({ lens: "short" });
+    // The picked grouping can't be drawn yet: the card says so and keeps
+    // Map of, to pick another.
+    expect(
+      screen.getByText("Map appears when this grouping finishes sorting"),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Map of: Where AI falls short" }),
+    ).toBeVisible();
+  });
+
+  it("leaves itself out when there is no map to draw", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = {
+      data: { ...payload, meta: { ...payload.meta, state: "sorting" } },
+      isLoading: false,
+      isError: false,
+    };
+    const { container } = card();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("offers a retry when the map can't be read", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    const refetch = vi.fn();
+    reads.map = { data: undefined, isLoading: false, isError: true, refetch };
+    card();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+});
+
+describe("the answer line", () => {
+  it("marks its bad part, and reads plainly without one", () => {
+    const line = (answer) => (
+      <ThemeProvider theme={theme}>
+        <AnswerLine answer={answer} />
+      </ThemeProvider>
+    );
+    const { rerender } = render(
+      line({ text: "Refunds · 33% unresolved", bad: null }),
+    );
+    expect(screen.getByText("Refunds · 33% unresolved")).toBeInTheDocument();
+    rerender(line({ text: "", bad: null }));
+    expect(screen.queryByText(/Refunds/)).toBeNull();
+  });
+});

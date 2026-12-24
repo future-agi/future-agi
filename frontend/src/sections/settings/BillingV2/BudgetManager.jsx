@@ -31,6 +31,7 @@ import {
   Select,
   MenuItem,
   FormControl,
+  FormHelperText,
   InputLabel,
   IconButton,
   InputAdornment,
@@ -123,6 +124,21 @@ function periodText(period) {
 // both take the UTC month).
 function currentPeriod() {
   return new Date().toISOString().slice(0, 7);
+}
+
+const MAX_BUDGET_NAME_LENGTH = 100;
+const MAX_THRESHOLD_INTEGER_DIGITS = 12;
+const THRESHOLD_INVALID_TEXT = "Enter a positive number";
+const THRESHOLD_TOO_MANY_DIGITS_TEXT = "Use 12 digits or fewer";
+const SCOPE_LOCKED_HELPER_TEXT =
+  "Scope can't be changed. To use a different one, create a new budget.";
+
+// Normalize thousands-grouping commas and surrounding whitespace so inputs like
+// "1,000" or " 50 " validate and submit as plain numeric strings.
+function normalizeThresholdInput(raw) {
+  return String(raw ?? "")
+    .trim()
+    .replace(/,/g, "");
 }
 
 const EMPTY_BUDGET = {
@@ -251,13 +267,19 @@ export default function BudgetManager() {
     packageAnswered && billingPackage.budget_notices_delivered === false;
   const thisPeriod = currentPeriod();
 
+  // A saved budget can end a pause, which the page's notices name.
+  const readAgain = () => {
+    queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-notifications"] });
+  };
+
   const createMutation = useMutation({
     mutationFn: (data) => {
       if (!canEdit) throw new Error("Organization Owner or Admin required");
       return axios.post(endpoints.settings.v2.budgets, data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      readAgain();
       setDialogOpen(false);
       setEditingId(null);
       setNewBudget(EMPTY_BUDGET);
@@ -273,7 +295,7 @@ export default function BudgetManager() {
       return axios.put(endpoints.settings.v2.budgetDetail(id), data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      readAgain();
       setDialogOpen(false);
       setEditingId(null);
       setNewBudget(EMPTY_BUDGET);
@@ -289,7 +311,7 @@ export default function BudgetManager() {
       return axios.delete(endpoints.settings.v2.budgetDetail(id));
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      readAgain();
       setDeleteOpen(false);
       enqueueSnackbar("Budget deleted", { variant: "success" });
     },
@@ -310,31 +332,62 @@ export default function BudgetManager() {
     [canEdit],
   );
 
-  const handleSave = useCallback(() => {
-    if (!canEdit) return;
-    if (editingId) {
-      updateMutation.mutate({ id: editingId, data: newBudget });
-    } else {
-      createMutation.mutate(newBudget);
-    }
-  }, [canEdit, editingId, newBudget, updateMutation, createMutation]);
-
   const handleCloseDialog = useCallback(() => {
     setDialogOpen(false);
     setEditingId(null);
     setNewBudget(EMPTY_BUDGET);
   }, []);
 
-  // Threshold must be a positive decimal. HTML `type="number"` accepts
-  // `e` / `E` as scientific-notation exponents (`1e5` parses as 100000),
-  // which is why users could see letters in the field without any
-  // inline warning — the native control treated the input as valid.
-  // Switching to `type="text"` + `inputMode="decimal"` keeps the soft
-  // keyboard numeric on mobile while letting us enforce our own regex.
-  const thresholdRaw = newBudget.threshold_value;
+  // Threshold must be a positive decimal with at most 12 integer digits.
+  // HTML `type="number"` accepts `e` / `E` as scientific-notation exponents
+  // (`1e5` parses as 100000), so we keep `type="text"` + `inputMode="decimal"`,
+  // strip grouping commas and surrounding spaces, and validate explicitly.
+  const trimmedName = newBudget.name.trim();
+  const nameTooLong = newBudget.name.length > MAX_BUDGET_NAME_LENGTH;
+  const thresholdNormalized = normalizeThresholdInput(newBudget.threshold_value);
+  const thresholdHasBasicFormat =
+    /^\d+\.?\d*$/.test(thresholdNormalized) &&
+    parseFloat(thresholdNormalized) > 0;
+  const thresholdIntegerDigits = thresholdNormalized.split(".")[0].length;
+  const thresholdTooManyDigits =
+    thresholdHasBasicFormat &&
+    thresholdIntegerDigits > MAX_THRESHOLD_INTEGER_DIGITS;
   const thresholdIsInvalid =
-    thresholdRaw !== "" &&
-    !(/^\d+\.?\d*$/.test(thresholdRaw) && parseFloat(thresholdRaw) > 0);
+    thresholdNormalized !== "" &&
+    (!thresholdHasBasicFormat || thresholdTooManyDigits);
+  const thresholdErrorText = thresholdTooManyDigits
+    ? THRESHOLD_TOO_MANY_DIGITS_TEXT
+    : thresholdIsInvalid
+      ? THRESHOLD_INVALID_TEXT
+      : undefined;
+  const canSubmit =
+    Boolean(trimmedName) &&
+    !nameTooLong &&
+    Boolean(thresholdNormalized) &&
+    !thresholdIsInvalid;
+
+  const handleSave = useCallback(() => {
+    if (!canEdit || !canSubmit) return;
+    const payload = {
+      ...newBudget,
+      name: trimmedName,
+      threshold_value: thresholdNormalized,
+    };
+    if (editingId) {
+      updateMutation.mutate({ id: editingId, data: payload });
+    } else {
+      createMutation.mutate(payload);
+    }
+  }, [
+    canEdit,
+    canSubmit,
+    editingId,
+    newBudget,
+    trimmedName,
+    thresholdNormalized,
+    updateMutation,
+    createMutation,
+  ]);
   // The Threshold input is described by its error while it shows and, for
   // a total-spend budget, by the line that says what total spend counts.
   // Any other valid or empty Threshold has no description.
@@ -584,11 +637,22 @@ export default function BudgetManager() {
           <Stack spacing={2.5} mt={1}>
             <TextField
               label="Budget Name"
+              required
               fullWidth
               size="small"
               value={newBudget.name}
               onChange={(e) =>
-                setNewBudget({ ...newBudget, name: e.target.value })
+                setNewBudget({
+                  ...newBudget,
+                  name: e.target.value.slice(0, MAX_BUDGET_NAME_LENGTH),
+                })
+              }
+              inputProps={{ maxLength: MAX_BUDGET_NAME_LENGTH }}
+              error={nameTooLong}
+              helperText={
+                nameTooLong
+                  ? `Use ${MAX_BUDGET_NAME_LENGTH} characters or fewer`
+                  : undefined
               }
               placeholder="e.g., Credits monthly cap"
             />
@@ -608,10 +672,14 @@ export default function BudgetManager() {
                   </MenuItem>
                 ))}
               </Select>
+              {editingId && (
+                <FormHelperText>{SCOPE_LOCKED_HELPER_TEXT}</FormHelperText>
+              )}
             </FormControl>
             <Box>
               <TextField
                 label="Threshold"
+                required
                 type="text"
                 inputMode="decimal"
                 fullWidth
@@ -638,9 +706,7 @@ export default function BudgetManager() {
                 error={thresholdIsInvalid}
                 // No blank line is reserved under a valid value, so Action
                 // sits at the dialog's usual field spacing.
-                helperText={
-                  thresholdIsInvalid ? "Enter a positive number" : undefined
-                }
+                helperText={thresholdErrorText}
                 FormHelperTextProps={{ id: thresholdErrorId }}
                 inputProps={{ "aria-describedby": thresholdDescribedBy }}
               />
@@ -689,9 +755,7 @@ export default function BudgetManager() {
             variant="contained"
             onClick={handleSave}
             disabled={
-              !newBudget.name ||
-              !newBudget.threshold_value ||
-              thresholdIsInvalid ||
+              !canSubmit ||
               createMutation.isPending ||
               updateMutation.isPending
             }

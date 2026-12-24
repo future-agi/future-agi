@@ -371,6 +371,36 @@ describe("FilterPanel values for schema fields", () => {
     ).toBe(false);
     document.body.removeChild(second.anchorEl);
   });
+
+  it("never enables filter_values for source 'observe'", async () => {
+    filterValuesSpy.mockClear();
+    const anchorEl = document.createElement("button");
+    document.body.appendChild(anchorEl);
+    const utils = render(
+      wrap(
+        <FilterPanel
+          anchorEl={anchorEl}
+          open
+          onClose={vi.fn()}
+          fields={errorFeedFields}
+          value={[]}
+          onChange={vi.fn()}
+          source="observe"
+        />,
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    await pickQueryOption("Project", "pick operator...");
+
+    expect(
+      filterValuesSpy.mock.calls.some(
+        ([request]) => request.source === "observe" && request.enabled === true,
+      ),
+    ).toBe(false);
+    utils.unmount();
+    document.body.removeChild(anchorEl);
+  });
 });
 
 // Each opt-in below changes nothing unless a screen sets it, so every test

@@ -8,6 +8,8 @@ import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
+import MetricStrip from "src/components/metric-strip";
+import { TablePaginationCustom } from "src/components/table";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
@@ -35,18 +37,20 @@ import {
   formatDuration,
   isUnpriced,
 } from "../utils/formatters";
-import { useRunRequests } from "./hooks/useRunRequests";
+import { CALLS_PAGE_SIZE, useRunCalls, useRunSummary } from "./hooks/useRuns";
 import { cleanCost } from "../utils/costNoise";
-import { runAgentLabel, runCost, summarizeRun } from "./runModel";
+import RunsLoggingNotice from "./RunsLoggingNotice";
+import { runAgentLabel, runCost, timelineCalls } from "./runModel";
 
-// One agent run's loaded requests, on an observed time axis (each call at
-// its offset from the earliest loaded call, sized by its latency), broken
-// down by step and by model. A call opens the request drawer.
+// One agent run: its totals and its step and model breakdowns over every
+// request, added up by the server, and its calls in pages on the run's own
+// time axis (each at its offset from the run's start, sized by its latency).
+// A call opens the request drawer.
 
 const TONE_COLOR = {
-  healthy: "success.main",
-  warning: "warning.main",
-  error: "error.main",
+  healthy: "status.success.fg",
+  warning: "status.warning.fg",
+  error: "status.danger.fg",
   neutral: "text.disabled",
 };
 
@@ -55,40 +59,13 @@ const pct = (value, total) =>
 
 function Heading({ children }) {
   return (
-    <Typography
-      component="h2"
-      typography="s1"
-      fontWeight="fontWeightMedium"
-      sx={{ mb: 0.75 }}
-    >
+    <Typography component="h2" typography="m3" sx={{ mb: 0.75 }}>
       {children}
     </Typography>
   );
 }
 
 Heading.propTypes = { children: PropTypes.node };
-
-function SummaryItem({ label, children }) {
-  return (
-    <Box component="li" sx={{ minWidth: 0 }}>
-      <Typography
-        typography="s3"
-        color="text.secondary"
-        sx={{ display: "block" }}
-      >
-        {label}
-      </Typography>
-      <Typography
-        typography="s1"
-        sx={{ fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" }}
-      >
-        {children}
-      </Typography>
-    </Box>
-  );
-}
-
-SummaryItem.propTypes = { label: PropTypes.string, children: PropTypes.node };
 
 function CallRow({ call, axis, onOpen, first }) {
   const status = statusOf(call);
@@ -293,22 +270,96 @@ Breakdown.propTypes = {
   stacked: PropTypes.bool,
 };
 
+function LoadingRows({ label }) {
+  return (
+    <Stack spacing={1.5} aria-busy="true" aria-label={label}>
+      {[0, 1, 2, 3].map((i) => (
+        <Skeleton key={i} variant="rounded" height={36} />
+      ))}
+    </Stack>
+  );
+}
+
+LoadingRows.propTypes = { label: PropTypes.string.isRequired };
+
+// The run's calls, a page at a time.
+function Timeline({ run, onOpen }) {
+  const [page, setPage] = useState(1);
+  const { data, isLoading, error, refetch } = useRunCalls(run.runId, page);
+  const calls = useMemo(
+    () => timelineCalls(data?.calls ?? [], run.startedAt),
+    [data, run.startedAt],
+  );
+  const count = data?.count ?? 0;
+  const axis = Math.max(run.durationMs, 1);
+
+  if (error) {
+    return (
+      <GatewayEmptyState
+        variant="error"
+        icon="alertCircle"
+        title="The run's requests could not be loaded"
+        description={error.message || "The gateway API did not answer."}
+        actionLabel="Try again"
+        onAction={() => refetch()}
+      />
+    );
+  }
+  if (isLoading) return <LoadingRows label="Loading timeline" />;
+  return (
+    <>
+      <Box
+        component="ol"
+        aria-label="Run timeline"
+        sx={{
+          listStyle: "none",
+          m: 0,
+          p: 0,
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+        }}
+      >
+        {calls.map((call, i) => (
+          <CallRow
+            key={call.id}
+            call={call}
+            axis={axis}
+            onOpen={onOpen}
+            first={i === 0}
+          />
+        ))}
+      </Box>
+      {count > CALLS_PAGE_SIZE && (
+        <TablePaginationCustom
+          count={count}
+          page={page - 1}
+          rowsPerPage={CALLS_PAGE_SIZE}
+          rowsPerPageOptions={[CALLS_PAGE_SIZE]}
+          onPageChange={(_event, next) => setPage(next + 1)}
+        />
+      )}
+    </>
+  );
+}
+
+Timeline.propTypes = {
+  run: PropTypes.object.isRequired,
+  onOpen: PropTypes.func.isRequired,
+};
+
 export default function RunDetailSection() {
   const { runId } = useParams();
   const navigate = useNavigate();
-  const { data, isLoading, error, refetch } = useRunRequests(runId);
+  const { data: run, isLoading, error, refetch } = useRunSummary(runId);
   const [openLog, setOpenLog] = useState(null);
   const stacked = useCardLayout();
 
-  const run = useMemo(() => summarizeRun(data?.results), [data]);
-  const total = data?.count ?? 0;
-  const isPartial = total > run.requests;
-  const isMissing = !isLoading && !error && run.requests === 0;
-  const axis = Math.max(run.totalMs, 1);
+  const isMissing = !isLoading && !error && !run;
   const logsHref = `${paths.dashboard.gateway.logs}?${new URLSearchParams({ run_id: runId }).toString()}`;
 
-  const agent = runAgentLabel(run);
-  const description = [agent, run.workflow, run.env, run.framework]
+  const agent = run ? runAgentLabel(run) : "";
+  const description = [agent, run?.workflow, run?.env, run?.framework]
     .filter(Boolean)
     .join(" · ");
 
@@ -316,11 +367,7 @@ export default function RunDetailSection() {
     <GatewayPageFrame
       title={isMissing ? "Run not found" : "Run details"}
       description={
-        !isMissing &&
-        (description ||
-          (isPartial
-            ? "Loaded requests that carried this run id."
-            : "Every request that carried this run id."))
+        !isMissing && (description || "Every request that carried this run id.")
       }
       back={{ href: paths.dashboard.gateway.runs, label: "Runs" }}
       actions={
@@ -344,8 +391,11 @@ export default function RunDetailSection() {
         </Stack>
       }
     >
+      <RunsLoggingNotice />
+
       {error && (
         <GatewayEmptyState
+          variant="error"
           icon="alertCircle"
           title="This run could not be loaded"
           description={error.message || "The gateway API did not answer."}
@@ -355,11 +405,9 @@ export default function RunDetailSection() {
       )}
 
       {isLoading && (
-        <Stack spacing={1.5} aria-busy="true" aria-label="Loading run">
+        <Stack spacing={1.5}>
           <Skeleton variant="rounded" height={64} />
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} variant="rounded" height={36} />
-          ))}
+          <LoadingRows label="Loading run" />
         </Stack>
       )}
 
@@ -373,75 +421,54 @@ export default function RunDetailSection() {
         />
       )}
 
-      {!isLoading && !error && run.requests > 0 && (
+      {run && !error && (
         <Stack spacing={2.5} sx={{ minWidth: 0 }}>
-          {isPartial && (
-            <Box
-              role="status"
-              sx={{
-                borderLeft: "3px solid",
-                borderColor: "warning.main",
-                pl: 1.5,
-              }}
-            >
-              <Typography typography="s2" fontWeight="fontWeightMedium">
-                {`Partial run: ${run.requests.toLocaleString()} of ${total.toLocaleString()} calls`}
-              </Typography>
-              <Typography typography="s2" color="text.secondary">
-                Summary, timeline and breakdowns cover only the loaded calls.
-                Open in Logs to investigate all calls.
-              </Typography>
-            </Box>
-          )}
-
-          <Box
-            component="ul"
-            aria-label="Summary"
-            sx={{
-              m: 0,
-              p: 1.5,
-              listStyle: "none",
-              display: "grid",
-              gridTemplateColumns: {
-                xs: "repeat(2, minmax(0, 1fr))",
-                sm: "repeat(3, minmax(0, 1fr))",
-                md: "repeat(6, minmax(0, 1fr))",
-              },
-              gap: 1.5,
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: "divider",
-            }}
-          >
-            <SummaryItem label="Agent">
-              {agent || EMPTY}
-              {run.agentId && agent !== run.agentId && (
-                <Box component="span" sx={{ display: "block" }}>
-                  <RunAgentReference value={run.agentId} />
-                </Box>
-              )}
-            </SummaryItem>
-            <SummaryItem label={isPartial ? "Loaded calls" : "Requests"}>
-              {run.requests}
-            </SummaryItem>
-            <SummaryItem
-              label={isPartial ? "Errors in loaded calls" : "Errors"}
-            >
-              {run.errors}
-            </SummaryItem>
-            <SummaryItem label={isPartial ? "Cost of loaded calls" : "Cost"}>
-              <CostTotal
-                value={run.cost}
-                unpriced={run.unpriced}
-                requests={run.requests}
-              />
-            </SummaryItem>
-            <SummaryItem label={isPartial ? "Observed duration" : "Duration"}>
-              {formatDuration(run.totalMs)}
-            </SummaryItem>
-            <SummaryItem label={isPartial ? "Earliest loaded call" : "Started"}>
-              <EventTime value={run.startedAt} />
-            </SummaryItem>
+          <Box role="group" aria-label="Summary">
+            <MetricStrip
+              wrap
+              items={[
+                {
+                  key: "agent",
+                  label: "Agent",
+                  value: agent || EMPTY,
+                  hint:
+                    run.agentId && agent !== run.agentId ? (
+                      <RunAgentReference value={run.agentId} />
+                    ) : undefined,
+                },
+                {
+                  key: "requests",
+                  label: "Requests",
+                  value: run.requests.toLocaleString(),
+                },
+                {
+                  key: "errors",
+                  label: "Errors",
+                  value: run.errors.toLocaleString(),
+                },
+                {
+                  key: "cost",
+                  label: "Cost",
+                  value: (
+                    <CostTotal
+                      value={run.cost}
+                      unpriced={run.unpriced}
+                      requests={run.requests}
+                    />
+                  ),
+                },
+                {
+                  key: "duration",
+                  label: "Duration",
+                  value: formatDuration(run.durationMs),
+                },
+                {
+                  key: "started",
+                  label: "Started",
+                  value: <EventTime value={run.startedAt} />,
+                },
+              ]}
+            />
           </Box>
 
           {(run.parentRunId || run.rootRunId) && (
@@ -476,50 +503,8 @@ export default function RunDetailSection() {
           )}
 
           <Box>
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "baseline",
-                flexWrap: "wrap",
-                gap: 1,
-              }}
-            >
-              <Heading>Timeline</Heading>
-              <Typography typography="s2" color="text.secondary">
-                {isPartial
-                  ? `${run.requests} loaded calls · Observed duration: ${formatDuration(run.totalMs)}`
-                  : `${run.requests} calls over ${formatDuration(run.totalMs)}`}
-              </Typography>
-            </Box>
-            {isPartial && (
-              <Typography typography="s2" color="text.secondary" sx={{ mb: 1 }}>
-                Offsets are relative to the earliest loaded call, not the full
-                run&apos;s start.
-              </Typography>
-            )}
-            <Box
-              component="ol"
-              aria-label="Run timeline"
-              sx={{
-                listStyle: "none",
-                m: 0,
-                p: 0,
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-              }}
-            >
-              {run.calls.map((call, i) => (
-                <CallRow
-                  key={call.id}
-                  call={call}
-                  axis={axis}
-                  onOpen={setOpenLog}
-                  first={i === 0}
-                />
-              ))}
-            </Box>
+            <Heading>Timeline</Heading>
+            <Timeline key={run.runId} run={run} onOpen={setOpenLog} />
           </Box>
 
           <Box

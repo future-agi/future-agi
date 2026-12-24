@@ -67,7 +67,8 @@ function ConversationItem({ conv, isActive, onSelect, onMenuOpen, theme }) {
         position: "relative",
         display: "flex",
         alignItems: "center",
-        height: 36,
+        // DS side list: 28px rows (36 read as loose in a long history).
+        height: 28,
         px: 1.5,
         mx: 0.5,
         borderRadius: "6px",
@@ -434,7 +435,8 @@ export default function ChatListPanel() {
           sx={{
             "& .MuiInputBase-root": {
               fontSize: 11,
-              height: 36,
+              // DS side-list search: 28px, same as the chat rows below.
+              height: 28,
               borderRadius: "8px",
               bgcolor: "transparent",
             },
@@ -481,7 +483,7 @@ export default function ChatListPanel() {
                   fontWeight: 600,
                   color: "text.tertiary",
                   px: 2,
-                  pt: idx === 0 ? 0.5 : 2,
+                  pt: idx === 0 ? 0.5 : 1.5,
                   pb: 0.5,
                   letterSpacing: 0.3,
                 }}

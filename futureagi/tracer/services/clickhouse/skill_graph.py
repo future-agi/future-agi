@@ -98,11 +98,11 @@ def fetch_skill_version_graph(
         analytics, deadline=ReadDeadline.start(min(timeout_ms, 3000))
     )
     sql, params = builder.build()
-    # Known limit: the skill filters here compile to the one-batch replay
-    # (SKILL_REPLAY_BATCH_SIZE = 1024 load keys); this graph is not paged. Above
-    # that the session refuses with runtime_read_too_large. Raise it as the
-    # graph error the Observe graph view answers as a typed 503 ("Too many
-    # skill matches"), not as an unhandled error (500).
+    # Known limit: this graph is not paged. The cohort and each skill filter
+    # admit up to SKILL_COHORT_KEY_LIMIT load keys. Above that the session
+    # refuses with runtime_read_too_large. Raise it as the graph error the
+    # Observe graph view answers as a typed 503 ("Too many skill matches"),
+    # not as an unhandled error (500).
     try:
         # A sentinel prevents publishing a silently truncated cohort population.
         result = session.execute((sql + " LIMIT 10001", params))

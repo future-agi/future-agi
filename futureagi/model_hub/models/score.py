@@ -231,14 +231,17 @@ class Score(BaseModel):
             # NULL in Postgres uniqueness — so a (source, label, queue_item)
             # constraint would silently allow duplicate auto-scores. Keep
             # the strict (source, label) uniqueness for programmatic scores
-            # and accept that they aren't per-queue.
+            # and accept that they aren't per-queue. End-user trace/span feedback
+            # is instead one row per signed capability (the Score primary key),
+            # so independent respondents must not collide on this constraint.
             models.UniqueConstraint(
                 fields=["trace", "label"],
                 condition=Q(
                     deleted=False,
                     trace__isnull=False,
                     annotator__isnull=True,
-                ),
+                )
+                & ~Q(score_source=ScoreSource.END_USER.value),
                 name="unique_score_trace_label_null_annotator",
             ),
             models.UniqueConstraint(
@@ -247,7 +250,8 @@ class Score(BaseModel):
                     deleted=False,
                     observation_span__isnull=False,
                     annotator__isnull=True,
-                ),
+                )
+                & ~Q(score_source=ScoreSource.END_USER.value),
                 name="unique_score_span_label_null_annotator",
             ),
             models.UniqueConstraint(

@@ -107,7 +107,7 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 	charged, mixed := false, false
 	for i := range attempts {
 		a := &attempts[i]
-		hold := attemptHold(a, i == latest, marked, b.AttemptHoldMicros)
+		hold := attemptHold(a, i == latest, marked, models.NewAttemptPricing(b).WithoutUsage())
 		if hold <= 0 {
 			mixed = mixed || (a.Billable && a.CostSource != models.CostSourceCatalogMax)
 			continue
@@ -145,7 +145,8 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 // request's latest attempt, latest, on a marked request), not rejected by the
 // provider, without reported usage. It is the hold snapshotted on a, or, for
 // the latest attempt without a snapshot, the request's latest hold
-// (latestHold).
+// (latestHold). A hold raised for a price that may not have applied is charged
+// at its lower amount (models.AttemptPricing.WithoutUsage).
 func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64 {
 	if !a.DispatchedWithoutUsage && !(latest && marked) {
 		return 0
@@ -154,7 +155,7 @@ func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64
 		return 0
 	}
 	if a.Pricing != nil && a.Pricing.HoldMicros > 0 {
-		return a.Pricing.HoldMicros
+		return a.Pricing.WithoutUsage()
 	}
 	if latest {
 		return latestHold
@@ -199,7 +200,10 @@ func (p *Plugin) settleRecord(rc *models.RequestContext, org string, rec billing
 	}
 	rc.Billing.Reserved = false
 	if err != nil {
-		slog.Error("managed credits: settlement acknowledgement failed; inclusive liability remains recovery-owned",
+		if q := p.settlementQueue(); q != nil {
+			q.Enqueue(org, rc.RequestID, rec, err)
+		}
+		slog.Error("managed credits: settlement acknowledgement failed; queued for durable replay",
 			"request_id", rc.RequestID, "org_id", org, "billed_micros", rec.BilledMicros, "error", err)
 		return
 	}

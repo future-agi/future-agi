@@ -109,6 +109,8 @@ export const normalizeAlertDetail = (detail = {}) => ({
     detail?.webhookConfigured ?? detail?.webhook_configured ?? false,
   pagerdutyConfigured:
     detail?.pagerdutyConfigured ?? detail?.pagerduty_configured ?? false,
+  dynatraceConfigured:
+    detail?.dynatraceConfigured ?? detail?.dynatrace_configured ?? false,
   slackNotes: detail?.slackNotes ?? detail?.slack_notes,
   isMute: detail?.isMute ?? detail?.is_mute ?? false,
   filters: normalizeAlertFilters(detail?.filters),
@@ -129,16 +131,26 @@ const sameAddresses = (a = [], b = []) => {
 export const notificationPayload = (notification, loaded, isUpdate) => {
   const isSlack = notification?.method === "slack";
   const isWebhook = notification?.method === "webhook";
+  const isPagerDuty = notification?.method === "pagerduty";
+  const isDynatrace = notification?.method === "dynatrace";
+  const isEmail = !isSlack && !isWebhook && !isPagerDuty && !isDynatrace;
   const payload = {
-    notification_emails:
-      !isSlack && !isWebhook ? notification?.emails ?? [] : [],
+    notification_emails: isEmail ? notification?.emails ?? [] : [],
     slack_webhook_url: isSlack ? notification?.slack?.webhookUrl ?? "" : "",
     slack_notes: isSlack ? notification?.slack?.notes ?? "" : "",
     webhook_url: isWebhook ? notification?.webhook?.url ?? "" : "",
+    pagerduty_routing_key: isPagerDuty
+      ? notification?.pagerduty?.routingKey?.trim() ?? ""
+      : "",
+    dynatrace_environment_url: isDynatrace
+      ? notification?.dynatrace?.environmentUrl?.trim() ?? ""
+      : "",
+    dynatrace_api_token: isDynatrace
+      ? notification?.dynatrace?.apiToken?.trim() ?? ""
+      : "",
   };
   const emailsUnchanged =
-    !isSlack &&
-    !isWebhook &&
+    isEmail &&
     loaded?.method === notification?.method &&
     sameAddresses(notification?.emails, loaded?.emails);
   if (isUpdate && emailsUnchanged) delete payload.notification_emails;

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { OmegaError } from "src/sections/omega/shared";
+
 import {
   createSandboxesApi,
   encodeFilePath,
@@ -52,6 +54,15 @@ describe("sandboxes client (unit)", () => {
       json: { name: "copy" },
     });
     expect(omegaJson.mock.calls[7][1]).toEqual({ method: "DELETE" });
+  });
+
+  it("explains an answer without a list of snapshots in words", async () => {
+    for (const reply of [null, undefined, {}, { snapshots: "none" }]) {
+      const { api } = setup(reply ?? null);
+      const error = await api.snapshots("sbx_1").catch((reason) => reason);
+      expect(error).toBeInstanceOf(OmegaError);
+      expect(error.message).not.toMatch(/undefined|null|reading/);
+    }
   });
 
   it("creates with the given body and unwraps the sandbox", async () => {

@@ -1,9 +1,7 @@
 import { diffLines } from "diff";
-import { VERSION_STATUS } from "./constants";
-import {
-  buildVersionPayload,
-  parseVersionResponse,
-} from "./versionPayloadUtils";
+import { jsonDiff } from "src/sections/common/Values/jsonDiff";
+import { buildVersionPayload } from "./versionPayloadUtils";
+import { nodeTypeOfApiNode } from "../nodeKit/constants";
 
 export const CHANGE_STATUS = {
   CREATED: "created",
@@ -58,6 +56,20 @@ function targetId(connection) {
   return connection?.target_node_id || connection?.targetNodeId;
 }
 
+function nodeConfig(node) {
+  const config = node?.config;
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    return null;
+  }
+  return Object.keys(config).length > 0 ? config : null;
+}
+
+/**
+ * Default: no node type derives its ports from `config`, so ports are compared.
+ * Pass a predicate when the server starts deriving ports for some node types.
+ */
+const noDerivedPorts = () => false;
+
 function normalizeMessageContent(content) {
   if (typeof content === "string") {
     return [{ type: "text", text: content }];
@@ -85,32 +97,47 @@ export function canonicalPromptTemplate(prompt) {
   if (!prompt) return null;
   return {
     model: prompt.model || null,
-    messages: (prompt.messages || []).map((message) => ({
-      role: message.role,
-      content: normalizeMessageContent(message.content),
-    })),
+    // The editor adds an empty system message; an empty message changes nothing.
+    messages: (prompt.messages || [])
+      .map((message) => ({
+        role: message.role,
+        content: normalizeMessageContent(message.content),
+      }))
+      .filter((message) => message.content.some((part) => part.text.trim())),
     response_format: prompt.response_format || prompt.responseFormat || "text",
     temperature: prompt.temperature ?? null,
     max_tokens: prompt.max_tokens ?? null,
     top_p: prompt.top_p ?? null,
+    frequency_penalty: prompt.frequency_penalty ?? null,
+    presence_penalty: prompt.presence_penalty ?? null,
     tools: prompt.tools || [],
-    tool_choice: prompt.tool_choice || prompt.toolChoice || "",
+    // Unset means the default, "auto".
+    tool_choice: prompt.tool_choice || prompt.toolChoice || "auto",
   };
 }
 
 function canonicalPorts(ports = []) {
-  return ports.map((port) => ({
-    key: port.key,
-    display_name: port.display_name || port.displayName,
-    direction: port.direction,
-    data_schema: port.data_schema || port.dataSchema || {},
-  }));
+  return ports
+    .map((port) => ({
+      key: port.key,
+      display_name: port.display_name || port.displayName,
+      direction: port.direction,
+      data_schema: port.data_schema || port.dataSchema || {},
+    }))
+    .sort((a, b) =>
+      `${a.direction}:${a.key}:${a.display_name}`.localeCompare(
+        `${b.direction}:${b.key}:${b.display_name}`,
+      ),
+    );
 }
 
 /**
  * Strip identity/layout so a remapped draft can be compared with the last save.
  */
-export function canonicalNodeBody(node = {}) {
+export function canonicalNodeBody(
+  node = {},
+  { derivesPorts = noDerivedPorts } = {},
+) {
   const body = {
     name: nodeName(node),
     type: node.type || null,
@@ -119,7 +146,13 @@ export function canonicalNodeBody(node = {}) {
   if (templateId != null) body.node_template_id = templateId;
   const prompt = node.prompt_template || node.promptTemplate;
   if (prompt) body.prompt_template = canonicalPromptTemplate(prompt);
-  if (Array.isArray(node.ports) && node.ports.length > 0) {
+  const config = nodeConfig(node);
+  if (config && !prompt) body.config = config;
+  if (
+    Array.isArray(node.ports) &&
+    node.ports.length > 0 &&
+    !derivesPorts(node)
+  ) {
     body.ports = canonicalPorts(node.ports);
   }
   const refVersion = node.ref_graph_version_id ?? node.refGraphVersionId;
@@ -160,11 +193,8 @@ export function toComparableSnapshot(source = {}) {
   if (nodes.some((node) => node?.data != null) || edges.length > 0) {
     return toGraphSnapshot(buildVersionPayload(nodes, edges));
   }
-  const parsed = parseVersionResponse({
-    nodes,
-    node_connections: connections,
-  });
-  return toGraphSnapshot(buildVersionPayload(parsed.nodes, parsed.edges));
+  // API version detail: compare as served, so `config` is kept.
+  return { nodes, connections };
 }
 
 function idToNameMap(nodes = []) {
@@ -183,13 +213,15 @@ function namedConnections(snapshot) {
   });
 }
 
+const connectionKey = (connection) => `${connection.from}\0${connection.to}`;
+
 function incidentConnectionSet(snapshot, name) {
   return new Set(
     namedConnections(snapshot)
       .filter(
         (connection) => connection.from === name || connection.to === name,
       )
-      .map((connection) => `${connection.from}\0${connection.to}`),
+      .map(connectionKey),
   );
 }
 
@@ -241,43 +273,77 @@ export function pairNodesByName(previousNodes = [], currentNodes = []) {
   return { pairs, created, deleted };
 }
 
-function describeUpdated(previousBody, currentBody) {
-  const prevPrompt = JSON.stringify(
-    sortKeys(previousBody.prompt_template || null),
-  );
-  const nextPrompt = JSON.stringify(
-    sortKeys(currentBody.prompt_template || null),
-  );
-  if (prevPrompt !== nextPrompt) {
-    const prevMessages = JSON.stringify(
-      sortKeys(previousBody.prompt_template?.messages || []),
-    );
-    const nextMessages = JSON.stringify(
-      sortKeys(currentBody.prompt_template?.messages || []),
-    );
-    if (prevMessages !== nextMessages) {
-      return "Prompt instructions changed";
+const MAX_LISTED_PATHS = 3;
+
+/** "Config changed: branches, timeout_ms" from a jsonDiff of two configs. */
+export function describeConfigChange(previousConfig, currentConfig) {
+  const { changes } = jsonDiff(previousConfig || {}, currentConfig || {}, {
+    arrayMatch: "key",
+  });
+  if (changes.length === 0) return null;
+  const paths = [...new Set(changes.map((change) => change.path))];
+  const listed = paths.slice(0, MAX_LISTED_PATHS).join(", ");
+  const more = paths.length - MAX_LISTED_PATHS;
+  return `Config changed: ${listed}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
+const jsonOf = (value) => JSON.stringify(sortKeys(value ?? null));
+
+/** Every kind of change between two bodies of one node, most relevant first. */
+function listUpdatedChanges(previousBody, currentBody) {
+  const changes = [];
+  const prevPrompt = previousBody.prompt_template || null;
+  const nextPrompt = currentBody.prompt_template || null;
+  if (jsonOf(prevPrompt) !== jsonOf(nextPrompt)) {
+    if (
+      jsonOf(prevPrompt?.messages || []) !== jsonOf(nextPrompt?.messages || [])
+    ) {
+      changes.push("Prompt instructions changed");
     }
-    const prevModel = previousBody.prompt_template?.model;
-    const nextModel = currentBody.prompt_template?.model;
-    if (prevModel !== nextModel) {
-      return "Model changed";
+    if (prevPrompt?.model !== nextPrompt?.model) changes.push("Model changed");
+    const settings = (prompt) => {
+      const { messages, model, ...rest } = prompt || {};
+      return rest;
+    };
+    if (jsonOf(settings(prevPrompt)) !== jsonOf(settings(nextPrompt))) {
+      changes.push("Model settings changed");
     }
-    return "Model settings changed";
   }
   if (previousBody.type !== currentBody.type) {
-    return "Node type changed";
+    changes.push("Node type changed");
   }
-  if (
-    JSON.stringify(sortKeys(previousBody.ports || [])) !==
-    JSON.stringify(sortKeys(currentBody.ports || []))
-  ) {
-    return "Ports changed";
+  const configSummary = describeConfigChange(
+    previousBody.config,
+    currentBody.config,
+  );
+  if (configSummary) changes.push(configSummary);
+  if (jsonOf(previousBody.ports || []) !== jsonOf(currentBody.ports || [])) {
+    changes.push("Ports changed");
   }
   if (previousBody.ref_graph_version_id !== currentBody.ref_graph_version_id) {
-    return "Referenced agent version changed";
+    changes.push("Referenced agent version changed");
   }
-  return "Node configuration changed";
+  return changes;
+}
+
+const CONNECTIONS_CHANGED = "Connections changed";
+
+/** The per-change list a changelog row expands to. */
+export function listChanges(
+  status,
+  previousBody,
+  currentBody,
+  routesChanged = false,
+) {
+  const connections = routesChanged ? [CONNECTIONS_CHANGED] : [];
+  switch (status) {
+    case CHANGE_STATUS.UPDATED:
+      return [...listUpdatedChanges(previousBody, currentBody), ...connections];
+    case CHANGE_STATUS.REROUTED:
+      return [CONNECTIONS_CHANGED];
+    default:
+      return [];
+  }
 }
 
 export function describeChange(status, previousBody, currentBody) {
@@ -287,30 +353,30 @@ export function describeChange(status, previousBody, currentBody) {
     case CHANGE_STATUS.DELETED:
       return "Node removed";
     case CHANGE_STATUS.REROUTED:
-      return "Connections changed";
+      return CONNECTIONS_CHANGED;
     case CHANGE_STATUS.UNCHANGED:
       return "No changes";
     case CHANGE_STATUS.UPDATED:
-      return describeUpdated(previousBody, currentBody);
+      return (
+        listUpdatedChanges(previousBody, currentBody)[0] ||
+        "Node configuration changed"
+      );
     default:
       return "Node configuration changed";
   }
 }
 
-export function countLineChanges(original, current) {
-  const parts = diffLines(original || "", current || "");
-  let added = 0;
-  let removed = 0;
-  parts.forEach((part) => {
-    const lines = splitDiffLines(part.value);
-    if (part.added) added += lines.length;
-    else if (part.removed) removed += lines.length;
-  });
-  return { added, removed };
-}
+// A line that differs only by its trailing comma (a sibling added or removed
+// after it) is not a change.
+const withoutTrailingComma = (line) => line.replace(/,?(\r?\n)?$/, "");
+const sameLine = (left, right) =>
+  withoutTrailingComma(left) === withoutTrailingComma(right);
 
 export function computeAlignedLineDiff(original, current) {
-  const parts = diffLines(original || "", current || "");
+  const parts = diffLines(original || "", current || "", {
+    comparator: sameLine,
+  });
+  const originalLines = splitDiffLines(original || "");
   const left = [];
   const right = [];
   let leftLine = 0;
@@ -321,7 +387,11 @@ export function computeAlignedLineDiff(original, current) {
       if (side === "both") {
         leftLine += 1;
         rightLine += 1;
-        left.push({ text: line, type: "unchanged", lineNumber: leftLine });
+        left.push({
+          text: originalLines[leftLine - 1] ?? line,
+          type: "unchanged",
+          lineNumber: leftLine,
+        });
         right.push({ text: line, type: "unchanged", lineNumber: rightLine });
       } else if (side === "left") {
         leftLine += 1;
@@ -376,15 +446,22 @@ export function computeAlignedLineDiff(original, current) {
   return { left, right };
 }
 
+const byConnectionKey = (a, b) =>
+  connectionKey(a).localeCompare(connectionKey(b));
+
+/** Snapshot nodes in definition-document order, with their canonical bodies. */
+function sortedNodeBodies(snapshot, options) {
+  return (snapshot.nodes || [])
+    .map((node) => ({ node, body: canonicalNodeBody(node, options) }))
+    .sort((a, b) => a.body.name.localeCompare(b.body.name));
+}
+
 export function buildDefinitionDocument(
   snapshot = { nodes: [], connections: [] },
+  options = {},
 ) {
-  const nodes = (snapshot.nodes || [])
-    .map((node) => canonicalNodeBody(node))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const connections = namedConnections(snapshot)
-    .map((connection) => ({ from: connection.from, to: connection.to }))
-    .sort((a, b) => `${a.from}:${a.to}`.localeCompare(`${b.from}:${b.to}`));
+  const nodes = sortedNodeBodies(snapshot, options).map(({ body }) => body);
+  const connections = namedConnections(snapshot).sort(byConnectionKey);
   return { nodes, connections };
 }
 
@@ -392,16 +469,51 @@ export function definitionToJson(document) {
   return stableStringify(document);
 }
 
-function nodeDocument(snapshot, node) {
-  const name = nodeName(node);
-  return {
-    node: canonicalNodeBody(node),
-    connections: namedConnections(snapshot)
-      .filter(
-        (connection) => connection.from === name || connection.to === name,
-      )
-      .sort((a, b) => `${a.from}:${a.to}`.localeCompare(`${b.from}:${b.to}`)),
+/**
+ * Map each 1-based line of a definition document to the snapshot node whose
+ * body it belongs to (by identity, so nodes sharing a name stay apart).
+ * Connection lines stay unowned.
+ */
+function lineOwners(document, snapshot, options) {
+  const ownerNodes = sortedNodeBodies(snapshot, options);
+  const lines = splitDiffLines(definitionToJson(document));
+  const owners = new Array(lines.length + 1).fill(null);
+  let line = lines.indexOf('  "nodes": [') + 2;
+  if (line < 2) return owners;
+  document.nodes.forEach((body, index) => {
+    const count = splitDiffLines(definitionToJson(body)).length;
+    for (let i = 0; i < count; i += 1)
+      owners[line + i] = ownerNodes[index].node;
+    line += count;
+  });
+  return owners;
+}
+
+/**
+ * Count the highlighted rows of the aligned diff once, and split them by node
+ * so the totals always equal the per-node counts plus the connection lines.
+ */
+function attributeLineChanges(aligned, previousOwners, currentOwners) {
+  const totals = { added: 0, removed: 0 };
+  const connectionLines = { added: 0, removed: 0 };
+  const nodeLines = new Map();
+  const tally = (owner, key) => {
+    totals[key] += 1;
+    if (owner == null) {
+      connectionLines[key] += 1;
+      return;
+    }
+    if (!nodeLines.has(owner)) nodeLines.set(owner, { added: 0, removed: 0 });
+    nodeLines.get(owner)[key] += 1;
   };
+  aligned.left.forEach((row) => {
+    if (row.type === "removed")
+      tally(previousOwners[row.lineNumber], "removed");
+  });
+  aligned.right.forEach((row) => {
+    if (row.type === "added") tally(currentOwners[row.lineNumber], "added");
+  });
+  return { totals, nodeLines, connectionLines };
 }
 
 const STATUS_ORDER = {
@@ -411,35 +523,6 @@ const STATUS_ORDER = {
   [CHANGE_STATUS.DELETED]: 3,
   [CHANGE_STATUS.UNCHANGED]: 4,
 };
-
-/**
- * Latest published version that is not the current draft.
- * Active/inactive versions count as saved. Drafts do not.
- */
-export function pickBaselineVersion(versions = [], currentAgent = null) {
-  const list = Array.isArray(versions) ? versions : [];
-  const currentId = currentAgent?.version_id;
-  const isDraft = currentAgent?.is_draft ?? true;
-
-  if (!isDraft && currentId) {
-    return (
-      list.find((version) => version.id === currentId) || { id: currentId }
-    );
-  }
-
-  return (
-    list.find(
-      (version) =>
-        version.id !== currentId && version.status !== VERSION_STATUS.DRAFT,
-    ) || null
-  );
-}
-
-export function flattenGraphVersions(versionsData) {
-  return (versionsData?.pages ?? []).flatMap(
-    (page) => page.data?.result?.versions ?? [],
-  );
-}
 
 export function buildAgentDefinitionFileName(agentName) {
   const raw = (agentName || "untitled").trim() || "untitled";
@@ -457,7 +540,9 @@ export function classifySaveChanges({
   previousSnapshot = { nodes: [], connections: [] },
   currentSnapshot = { nodes: [], connections: [] },
   occurredAt = {},
+  derivesPorts = noDerivedPorts,
 } = {}) {
+  const options = { derivesPorts };
   const previous = toComparableSnapshot(previousSnapshot);
   const current = toComparableSnapshot(currentSnapshot);
 
@@ -466,8 +551,7 @@ export function classifySaveChanges({
     current.nodes,
   );
   const entries = [];
-  // The exact previous/current node behind each entry, so per-node line
-  // counts stay right even when two nodes share a name.
+  // The exact previous/current node behind each entry, for its line counts.
   const entryNodes = new Map();
   const pushEntry = (entry, prevNode, nextNode) => {
     entries.push(entry);
@@ -475,14 +559,16 @@ export function classifySaveChanges({
   };
 
   created.forEach((node) => {
-    const body = canonicalNodeBody(node);
+    const body = canonicalNodeBody(node, options);
     pushEntry(
       {
         id: node.id,
         name: nodeName(node),
         type: node.type || null,
+        nodeType: nodeTypeOfApiNode(node),
         status: CHANGE_STATUS.CREATED,
         description: describeChange(CHANGE_STATUS.CREATED),
+        changes: [],
         occurredAt: occurredAt.current || null,
         previousBody: null,
         currentBody: body,
@@ -493,8 +579,8 @@ export function classifySaveChanges({
   });
 
   pairs.forEach(({ previous: prevNode, current: nextNode }) => {
-    const previousBody = canonicalNodeBody(prevNode);
-    const currentBody = canonicalNodeBody(nextNode);
+    const previousBody = canonicalNodeBody(prevNode, options);
+    const currentBody = canonicalNodeBody(nextNode, options);
     const bodyChanged =
       JSON.stringify(sortKeys(previousBody)) !==
       JSON.stringify(sortKeys(currentBody));
@@ -512,8 +598,10 @@ export function classifySaveChanges({
         id: nextNode.id,
         name: nodeName(nextNode),
         type: nextNode.type || currentBody.type,
+        nodeType: nodeTypeOfApiNode(nextNode),
         status,
         description: describeChange(status, previousBody, currentBody),
+        changes: listChanges(status, previousBody, currentBody, routesChanged),
         occurredAt:
           status === CHANGE_STATUS.UNCHANGED
             ? occurredAt.previous || null
@@ -527,14 +615,16 @@ export function classifySaveChanges({
   });
 
   deleted.forEach((node) => {
-    const body = canonicalNodeBody(node);
+    const body = canonicalNodeBody(node, options);
     pushEntry(
       {
         id: node.id,
         name: nodeName(node),
         type: node.type || null,
+        nodeType: nodeTypeOfApiNode(node),
         status: CHANGE_STATUS.DELETED,
         description: describeChange(CHANGE_STATUS.DELETED),
+        changes: [],
         occurredAt: occurredAt.previous || null,
         previousBody: body,
         currentBody: null,
@@ -550,28 +640,24 @@ export function classifySaveChanges({
     return a.name.localeCompare(b.name);
   });
 
-  const previousDoc = buildDefinitionDocument(previous);
-  const currentDoc = buildDefinitionDocument(current);
+  const previousDoc = buildDefinitionDocument(previous, options);
+  const currentDoc = buildDefinitionDocument(current, options);
   const previousJson = definitionToJson(previousDoc);
   const currentJson = definitionToJson(currentDoc);
-  const totals = countLineChanges(previousJson, currentJson);
   const aligned = computeAlignedLineDiff(previousJson, currentJson);
-
+  const { totals, nodeLines, connectionLines } = attributeLineChanges(
+    aligned,
+    lineOwners(previousDoc, previous, options),
+    lineOwners(currentDoc, current, options),
+  );
   const perNode = entries.map((entry) => {
     const { prevNode, nextNode } = entryNodes.get(entry);
-    const prevJson = prevNode
-      ? definitionToJson(nodeDocument(previous, prevNode))
-      : "";
-    const nextJson = nextNode
-      ? definitionToJson(nodeDocument(current, nextNode))
-      : "";
-    const lines = countLineChanges(prevJson, nextJson);
     return {
       id: entry.id,
       name: entry.name,
       status: entry.status,
-      added: lines.added,
-      removed: lines.removed,
+      added: nodeLines.get(nextNode)?.added || 0,
+      removed: nodeLines.get(prevNode)?.removed || 0,
     };
   });
 
@@ -584,6 +670,7 @@ export function classifySaveChanges({
     totals,
     aligned,
     perNode,
+    connectionLines,
     hasBaseline: previous.nodes.length > 0 || previous.connections.length > 0,
   };
 }

@@ -23,6 +23,9 @@ export default function SecretRotationSection({
   const endGrace = useEndApiKeyGracePeriod();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const graceActive = live && previousSecretActive(keyData);
+  // With no count, "0" or "not since" would tell an admin that every app has
+  // moved when nobody knows.
+  const usageUnknown = keyData.previousSecretRequestCount == null;
 
   const confirmEndGrace = () => {
     if (!keyData?.id || endGrace.isPending) return;
@@ -50,7 +53,7 @@ export default function SecretRotationSection({
         graceActive && canEndGrace ? (
           <Button
             size="small"
-            color="error"
+            variant="outlined"
             onClick={() => setConfirmOpen(true)}
           >
             End grace period now
@@ -77,11 +80,13 @@ export default function SecretRotationSection({
         <DetailRow label="Previous secret last used">
           <EventTime
             value={keyData.previousSecretLastUsedAt}
-            fallback="Not since the rotation"
+            fallback={usageUnknown ? "Unknown" : "Not since the rotation"}
           />
         </DetailRow>
         <DetailRow label="Requests with the previous secret">
-          {`${Number(keyData.previousSecretRequestCount ?? 0).toLocaleString()} since the rotation`}
+          {usageUnknown
+            ? "Unknown"
+            : `${Number(keyData.previousSecretRequestCount).toLocaleString()} since the rotation`}
         </DetailRow>
       </Box>
       <ConfirmDialog

@@ -52,3 +52,47 @@ func TestProcessRequestDoesNotRaceAKeyUpdate(t *testing.T) {
 	close(start)
 	wg.Wait()
 }
+
+// The checks of a fallback's model and provider read the key's lists while an
+// update replaces them. Run with -race.
+func TestFallbackAdmissionDoesNotRaceAKeyUpdate(t *testing.T) {
+	ks := authpkg.NewKeyStore(config.AuthConfig{})
+	key, raw := ks.Create("k", "o", []string{"model"}, []string{"provider"}, nil)
+	p := New(ks, true)
+	scheduled, ok := ks.BindScheduledKey(context.Background(), ks.Lookup(raw).ScheduledIdentity())
+	if !ok {
+		t.Fatal("the scheduled key was not bound")
+	}
+	for name, ctx := range map[string]context.Context{
+		"request":       context.Background(),
+		"scheduled job": scheduled,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.Metadata["auth_key_id"] = key.ID
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for i := 0; i < 500; i++ {
+					if _, err := ks.Update(key.ID, nil, nil, []string{"model"}, []string{"provider"}, map[string]string{"n": fmt.Sprint(i)}); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}()
+			for i := 0; i < 500; i++ {
+				if err := p.AdmitModel(ctx, rc, "model"); err != nil {
+					t.Fatalf("allowed model refused: %v", err)
+				}
+				if err := p.AdmitProvider(ctx, rc, "provider"); err != nil {
+					t.Fatalf("allowed provider refused: %v", err)
+				}
+				if p.AdmitModel(ctx, rc, "other") == nil || p.AdmitProvider(ctx, rc, "other") == nil {
+					t.Fatal("a model or provider outside the key's lists was admitted")
+				}
+			}
+			<-done
+		})
+	}
+}

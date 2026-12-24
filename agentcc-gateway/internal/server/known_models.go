@@ -1,6 +1,10 @@
 package server
 
-import "github.com/futureagi/agentcc-gateway/internal/providers"
+import (
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
 
 // The gateway's own registry, for the requests not limited to their org's
 // providers (internal keys and licence-authorized requests): on a gateway
@@ -28,6 +32,54 @@ func (h *Handlers) resolveRegistryModelPreferred(model, preferredProvider string
 		return h.registry.ResolveKnownWithPreferredProvider(model, preferredProvider, h.catalogueKnows)
 	}
 	return h.registry.ResolveKnownWithRouting(model, h.catalogueKnows)
+}
+
+// resolveRegistryModelExcluding is resolveRegistryModel excluding the named
+// providers while preserving ResolveKnownWithRouting's catalogue-only rule
+// when the gateway enforces API keys.
+func (h *Handlers) resolveRegistryModelExcluding(model string, excluded map[string]bool) (*providers.ResolveResult, error) {
+	if len(excluded) == 0 {
+		return h.resolveRegistryModel(model)
+	}
+	if h.keyStore == nil {
+		return h.registry.ResolveForScope(model, excluded, nil)
+	}
+	return h.registry.ResolveKnownForScope(model, excluded, nil, h.catalogueKnows)
+}
+
+// resolveAllowedRegistryModel is resolveRegistryModelPreferred, with rc's
+// sticky provider, among the providers of model that the org's rules allow.
+// The refused ones leave before the routing strategy runs, so the others keep
+// their turns and their weights. When the rules refuse every provider, or the
+// one the caller named ("<provider>/<model>"), nothing leaves: the caller's own
+// check then refuses the call with the rule as the reason.
+func (h *Handlers) resolveAllowedRegistryModel(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (*providers.ResolveResult, error) {
+	sticky := h.stickyPromptCacheProvider(rc, model)
+	if !orgCfg.RestrictsProviders() {
+		return h.resolveRegistryModelPreferred(model, sticky)
+	}
+	refused, allowed := map[string]bool{}, false
+	judge := func(id string) error {
+		if p, ok := h.registry.GetProvider(id); ok && passedOver(h.orgPolicyRefusal(rc, orgCfg, id, model, p), model, id) {
+			refused[id] = true
+		} else {
+			allowed = allowed || ok
+		}
+		return nil
+	}
+	_, _ = h.registry.ExcludeTargets(model, judge)
+	for _, id := range h.registry.ProvidersFor(model) {
+		_ = judge(id)
+	}
+	if len(refused) == 0 || !allowed {
+		return h.resolveRegistryModelPreferred(model, sticky)
+	}
+	if sticky != "" && !refused[sticky] {
+		if result, err := h.resolveRegistryModelPreferred(model, sticky); err == nil && !refused[result.Provider.ID()] {
+			return result, nil
+		}
+	}
+	return h.resolveRegistryModelExcluding(model, refused)
 }
 
 // resolveRegistryProvider is resolveRegistryModel's provider.

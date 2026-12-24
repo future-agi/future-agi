@@ -13,11 +13,7 @@ import { GatewayStatusChip, LogoMark } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import FaIcon from "./ui/FaIcon";
 import { maskedKey } from "./maskedKey";
-import {
-  SHARED_BYOK_SURFACES,
-  providerBrandFor,
-  providerBrandSrc,
-} from "./providerBrands";
+import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { apiFormatLabel } from "./utils";
 import {
   endpointLabel,
@@ -165,7 +161,6 @@ export default function ProviderCards({
           ]
             .filter(Boolean)
             .join(" · "),
-          `Shared: ${SHARED_BYOK_SURFACES.join(" · ")}`,
           `${formatCount(p.requests)} requests · ${formatLatency(p.avgLatencyMs)} · ${formatErrorRate(p.errorRate)} errors`,
           `Recent failures (5 min): ${formatRecentFailures(p.recentFailures, p.recentCalls)}`,
         ];

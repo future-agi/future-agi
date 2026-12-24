@@ -6,9 +6,9 @@ servers its organization has added. The gateway connects to each upstream
 server with the organization's own credential, applies the key's tool
 filters, and records every tool call.
 
-This page covers connecting an agent, which servers a key reaches, and the
-settings a self-hosted gateway needs, including the deployment gates the
-Console names.
+This page covers connecting an agent, which servers a key reaches, what the
+first tool listing trusts, and the settings a self-hosted gateway needs,
+including the deployment gates the Console names.
 
 ## Connect an agent
 
@@ -60,6 +60,36 @@ Two organizations can each add a server with the same id, such as
 `github`, pointing at different accounts. Each organization's keys list
 and call only their own, and each call reaches only the caller's
 organization's upstream.
+
+## What the first listing trusts
+
+By default, the gateway trusts the first list of tools from a server with no
+pins. The tools do not wait for admin review: the next revision sync, which
+runs every minute, records the definitions listed then as the baseline. If the server is already
+compromised when you add it, its definitions are trusted before anyone reviews
+them. Once the baseline is pinned, the default policy holds any new tool or
+changed definition (such as a changed description or schema) for an Owner or
+Admin to review.
+
+In **AI Gateway > Providers, tools and keys > MCP tools > Tool revisions**,
+look under **Accepted pins** to see which revision is pinned for each tool.
+**Reviewed definitions** shows accepted definitions when available. Under
+**Pending review**, compare a proposed definition and approve or reject it.
+
+To review first listings from unpinned servers too, set
+`mcp.pinning.auto_baseline` to `false` in the organization's gateway config
+(`POST /agentcc/gateways/{id}/update-config/`) before adding the server. Leave
+`mode` and `new_tools` at `quarantine` so tools without pins wait for approval.
+This does not affect tools already pinned by a connector catalogue add. On the
+review screen, choosing **Unpin** and confirming **Remove pin** for a server's
+last pin also turns off automatic baselines for the whole organization.
+
+<!-- Maintainer references:
+Defaults: agentcc-gateway/internal/tenant/config_mcp.go:560-562.
+Quarantine fallback and first-listing policy: agentcc-gateway/internal/mcp/pin/pin.go:41,89-98.
+Last-pin check, config update and warning: frontend/src/sections/gateway/mcp/trust/RevisionReview.jsx:112-120,165,215-216.
+Request-body tests: frontend/src/sections/gateway/mcp/trust/RevisionReview.lastPinBaseline.test.jsx.
+-->
 
 ## Run it on your own gateway
 

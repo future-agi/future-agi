@@ -836,6 +836,9 @@ class TestVerify:
             _verify(environment, _second_agent(environment))
 
         assert refused.value.code == "held_back_empty"
+        assert refused.value.message == (
+            "this environment's scenarios include no held-back case to verify on"
+        )
 
 
 def test_a_held_back_trial_failed_only_by_a_check_its_proof_never_verified_is_not_counted_failed(
@@ -1562,6 +1565,8 @@ class TestWhatACodingAgentReads:
         chosen = held_back(environment)
         hidden = chosen.scenario_keys[0]
         every = _suite_keys(environment)
+        assert set(chosen.read_keys) == set(every) - {hidden}
+        assert "full_scope_read_at" not in environment.payload["metadata"]
         assert {row["scenario_key"] for row in person.json()["scenarios"]} == set(every)
         assert {row["scenario_key"] for row in coder.json()["scenarios"]} == set(
             every
@@ -1887,8 +1892,8 @@ class TestWhatACodingAgentReads:
             ("depends_on_timeout", START_TIMEOUT_LINE),
             (
                 "sandbox_launch_failed",
-                "Stopped — an issue occurred while running this. Run it again; "
-                "it doesn't count against the agent.",
+                "Stopped while running the agent — a temporary platform issue "
+                "occurred. Run it again; it doesn't count against the agent.",
             ),
         ],
     )
@@ -2679,3 +2684,110 @@ def test_permanent_test_split_does_not_hide_case_already_read_by_coding_agent():
     assert "case-read" not in locked.scenario_keys
     assert "case-read" in locked.seen_keys
     assert _behind(locked, suite_v1, lock, permanent_test) is False
+
+
+def test_current_locked_pair_reads_skip_loading_full_lock_roster(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from simulate.selectors.held_back import HELD_BACK_METADATA_KEY
+    from simulate.services import harness_verify
+
+    env_ver = uuid4()
+    suite_ver = uuid4()
+    lock_id = uuid4()
+    env = SimpleNamespace(
+        id=uuid4(),
+        environment_version_id=env_ver,
+        suite_version_id=suite_ver,
+        payload={
+            "metadata": {
+                HELD_BACK_METADATA_KEY: {
+                    "suite_version_id": str(suite_ver),
+                    "scenario_keys": ["s_test"],
+                    "seen_keys": ["s_train"],
+                    "read_keys": ["s_train"],
+                    "locked_version_id": str(lock_id),
+                }
+            }
+        },
+    )
+
+    def _forbid_full_roster(*_args, **_kwargs):
+        raise AssertionError("full lock roster must not load when held-back is current")
+
+    monkeypatch.setattr(
+        harness_verify, "pair_locked_version_id", lambda _e, _s: lock_id
+    )
+    monkeypatch.setattr(harness_verify, "pair_locked_version", _forbid_full_roster)
+    monkeypatch.setattr(
+        harness_verify, "_permanent_test_keys", lambda _env: frozenset({"s_test"})
+    )
+
+    ensured = harness_verify.ensure_held_back(env)
+    read = harness_verify.read_held_back(env)
+    preview = harness_verify.preview_held_back(env)
+
+    assert ensured is not None and ensured.locked_version_id == lock_id
+    assert read is not None and read.locked_version_id == lock_id
+    assert preview is not None and preview.locked_version_id == lock_id
+
+
+def test_stale_locked_pair_loads_full_lock_roster_once_to_recompute(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import UUID, uuid4
+
+    from simulate.models.harness_versioning import TaskSplit
+    from simulate.selectors.held_back import HELD_BACK_METADATA_KEY
+    from simulate.services import harness_verify
+    from simulate.services.harness_versioning.locked_versions import LockedVersionSplits
+
+    env_ver = uuid4()
+    suite_ver = uuid4()
+    old_lock_id = uuid4()
+    new_lock_id = uuid4()
+    env = SimpleNamespace(
+        id=uuid4(),
+        environment_version_id=env_ver,
+        suite_version_id=suite_ver,
+        payload={
+            "metadata": {
+                HELD_BACK_METADATA_KEY: {
+                    "suite_version_id": str(suite_ver),
+                    "scenario_keys": ["s_old_test"],
+                    "seen_keys": ["s_train"],
+                    "read_keys": ["s_train"],
+                    "locked_version_id": str(old_lock_id),
+                }
+            }
+        },
+    )
+    loaded: list[tuple[UUID, UUID]] = []
+    new_lock = LockedVersionSplits(
+        id=new_lock_id,
+        label="v2",
+        suite_version_id=suite_ver,
+        splits={"s_new_test": TaskSplit.TEST, "s_train": TaskSplit.TRAIN},
+    )
+
+    def _load_splits(e_id, s_id):
+        loaded.append((e_id, s_id))
+        return new_lock
+
+    monkeypatch.setattr(
+        harness_verify, "pair_locked_version_id", lambda _e, _s: new_lock_id
+    )
+    monkeypatch.setattr(harness_verify, "pair_locked_version", _load_splits)
+    monkeypatch.setattr(
+        harness_verify, "_permanent_test_keys", lambda _env: frozenset()
+    )
+    monkeypatch.setattr(
+        harness_verify, "_suite_keys", lambda _s: ["s_new_test", "s_train"]
+    )
+
+    preview = harness_verify.preview_held_back(env)
+
+    assert loaded == [(env_ver, suite_ver)]
+    assert preview is not None
+    assert preview.locked_version_id == new_lock_id
+    assert "s_new_test" in preview.scenario_keys

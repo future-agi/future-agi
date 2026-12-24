@@ -1,5 +1,6 @@
 """Coverage for the /agentcc/org-configs/ ViewSet endpoints."""
 
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
@@ -210,6 +211,44 @@ class TestOrgConfigActivate:
         assert response.json()["result"]["gateway_synced"] is True
         mock_push.assert_called_once()
 
+    @pytest.mark.parametrize(
+        ("gateway_answer", "synced"),
+        [
+            ({"status": "ok", "applied": True}, True),
+            # An older gateway does not say whether it applied the push.
+            ({"status": "ok"}, True),
+            # The gateway keeps the newer config that it holds.
+            ({"status": "ok", "applied": False}, False),
+        ],
+    )
+    @pytest.mark.parametrize("write", ["activate", "save"])
+    def test_a_push_the_gateway_did_not_apply_is_reported(
+        self, auth_client, user, write, gateway_answer, synced
+    ):
+        older = _make_config(user.organization, version=1, is_active=False)
+        newer = _make_config(user.organization, version=2, is_active=True)
+
+        with patch("agentcc.services.config_push.get_gateway_client") as client:
+            client.return_value.set_org_config.return_value = gateway_answer
+            if write == "activate":
+                response = auth_client.post(
+                    f"/agentcc/org-configs/{older.id}/activate/"
+                )
+            else:
+                response = auth_client.post(
+                    "/agentcc/org-configs/", {"cache": {}}, format="json"
+                )
+
+        assert response.status_code == 200, response.json()
+        client.return_value.set_org_config.assert_called_once()
+        # The gateway orders pushes by this time, so a rollback needs a new one.
+        meta = client.return_value.set_org_config.call_args.args[1]["meta"]
+        assert meta["version"] == (1 if write == "activate" else 3)
+        assert datetime.fromisoformat(meta["pushed_at"]) > newer.updated_at
+        result = response.json()["result"]
+        assert result["gateway_synced"] is synced
+        assert ("gateway_warning" in result) is not synced
+
     def test_activate_on_already_active_is_idempotent(self, auth_client, user):
         active = _make_config(user.organization, version=1, is_active=True)
 
@@ -352,3 +391,41 @@ class TestOrgConfigGuardrailChecks:
         assert active_checks["mcp-security"]["enabled"] is True
         assert active_checks["lakera-guard"]["enabled"] is True
         mock_push.assert_called_once()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "url", ["/agentcc/gateways/default/update-config/", "/agentcc/org-configs/"]
+)
+def test_stored_audit_and_a2a_settings_survive_a_save(auth_client, user, url):
+    """The console shows these read-only; a config that holds them still saves."""
+    stored = {
+        "audit": {
+            "enabled": True,
+            "min_severity": "warn",
+            "categories": ["auth", "config"],
+            "sinks": [{"type": "file", "path": "/var/log/audit.log"}],
+        },
+        "a2a": {"enabled": True, "agents": {"helper": {"url": "https://a.example"}}},
+    }
+    _make_config(user.organization, **stored)
+    body = {"routing": {"strategy": "round_robin"}}
+    if url.endswith("/org-configs/"):
+        # This route replaces the whole config, so its caller sends them back.
+        body.update(stored)
+    with (
+        patch("agentcc.views.gateway.push_org_config", return_value=True),
+        patch(
+            "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+            return_value=True,
+        ),
+    ):
+        response = auth_client.post(url, body, format="json")
+    assert response.status_code == 200, response.json()
+    saved = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True, deleted=False
+    )
+    assert saved.version == 2
+    assert saved.audit == stored["audit"]
+    assert saved.a2a == stored["a2a"]

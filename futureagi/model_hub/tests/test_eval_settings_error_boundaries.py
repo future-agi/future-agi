@@ -217,8 +217,8 @@ def test_legacy_eval_template_worker_error_fails_closed(monkeypatch):
         SimpleNamespace(objects=LogManager()),
     )
     monkeypatch.setattr(
-        separate_evals.SQLQueryHandler,
-        "get_all_templates",
+        separate_evals,
+        "get_all_usage_templates",
         lambda *_args, **_kwargs: [("template-1", "Template 1", 1, now.isoformat(), 1)],
     )
     monkeypatch.setattr(

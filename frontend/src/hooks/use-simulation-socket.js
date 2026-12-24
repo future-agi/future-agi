@@ -10,6 +10,7 @@ import {
   AUTH_REJECTED_CLOSE_CODE,
   MAX_AUTH_FAILURES,
   getCurrentAccessToken,
+  notifyAccountSwitchedClose,
   refreshRejectedSocketToken,
 } from "src/components/websocket/socket-auth";
 import logger from "src/utils/logger";
@@ -198,6 +199,7 @@ export const useSimulationSocket = (testId, onUpdate) => {
 
       // Auth-related errors: do NOT retry
       if ([4001, 4401, 4403, 1008].includes(event.code)) {
+        notifyAccountSwitchedClose(event);
         logger.warn("WebSocket auth/policy error:", event.code);
         return;
       }

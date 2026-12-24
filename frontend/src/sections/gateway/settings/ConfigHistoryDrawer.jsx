@@ -17,6 +17,7 @@ import {
   TextField,
   MenuItem,
 } from "@mui/material";
+import { LoadingButton } from "@mui/lab";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -24,12 +25,21 @@ import {
   useActivateOrgConfig,
 } from "../providers/hooks/useOrgConfig";
 import { refreshGatewayConfig } from "../providers/hooks/useGatewayConfig";
-import { reportConfigWarnings } from "../hooks/useConfigPatch";
+import {
+  ORG_CONFIG_HISTORY_QUERY_KEY,
+  reportConfigWarnings,
+} from "../hooks/useConfigPatch";
 import ConfigDiffView from "./ConfigDiffView";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EventTime from "../components/EventTime";
+import EmptyState from "src/components/empty-state";
+import StatusBadge from "src/components/status-badge";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import {
+  smallFieldSx,
+  transparentBackdropModalProps,
+} from "../components/frame/fieldRow";
 import { CopyButton, Glyph } from "./ui";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { maskSecrets } from "./maskSecrets";
@@ -102,8 +112,8 @@ function VersionConfigContents({ config }) {
             bgcolor: "action.hover",
             borderRadius: 1,
             p: 2,
+            typography: "code_md",
             fontFamily: GATEWAY_MONO,
-            fontSize: "0.75rem",
             whiteSpace: "pre-wrap",
             overflowWrap: "anywhere",
             maxHeight: 400,
@@ -123,18 +133,25 @@ const PHONE_TOUCH_SX = (theme) => ({
   [theme.breakpoints.down("sm")]: { minHeight: 44 },
 });
 
-const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
+// `activeConfig` is the active config as the settings page last read it. It is
+// needed after a rollback, when no version loaded here is the active one.
+const ConfigHistoryDrawer = ({ open, onClose, onActivated, activeConfig }) => {
   const queryClient = useQueryClient();
   const {
     data: history,
+    dataUpdatedAt,
     isLoading,
     isPending,
     isFetching,
     isError,
     error,
     refetch,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
   } = useOrgConfigHistory();
-  const readFailed = isError || Boolean(error);
+  const readFailed = (isError || Boolean(error)) && !isFetchNextPageError;
   const hasHistory = Array.isArray(history);
   const loading = isLoading || isPending || (!hasHistory && !readFailed);
   const activateMutation = useActivateOrgConfig();
@@ -143,6 +160,8 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
   const [viewConfig, setViewConfig] = useState(null);
   // The version whose Activate was clicked: its diff is shown first.
   const [pendingVersion, setPendingVersion] = useState(null);
+  // The version activated here, until the list is read again.
+  const [activated, setActivated] = useState(null);
 
   const versions = useMemo(() => {
     if (!history) return [];
@@ -150,7 +169,17 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
     return [...arr].sort((a, b) => (b.version || 0) - (a.version || 0));
   }, [history]);
 
-  const activeVersion = versions.find((cfg) => cfg.is_active) || null;
+  // Two loaded pages can each have an active version when it changed between
+  // their reads. The older versions were read last.
+  const listedActive = versions.filter((cfg) => cfg.is_active).at(-1);
+  const activeVersion =
+    (activated?.readAt === dataUpdatedAt && activated?.config) ||
+    listedActive ||
+    activeConfig ||
+    null;
+  const isActive = (cfg) => cfg.id === activeVersion?.id;
+  const activeIsOlder =
+    versions.length > 0 && activeVersion?.version < versions.at(-1).version;
   // Daily caps can't be turned on in this release: over caps off, a version
   // with caps on is restored with caps off (the server saves it as a new
   // version), by the person's explicit choice here.
@@ -166,6 +195,11 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
     activateMutation.mutate(pendingVersion.id, {
       onSuccess: (result) => {
         setPendingVersion(null);
+        setActivated({
+          config: result,
+          readAt: queryClient.getQueryState([ORG_CONFIG_HISTORY_QUERY_KEY])
+            ?.dataUpdatedAt,
+        });
         onActivated?.(result);
         reportConfigWarnings(result?.warnings);
         return refreshGatewayConfig(queryClient);
@@ -183,6 +217,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
         onClose={onClose}
         anchor="right"
         sx={coveredDrawerSx(covered)}
+        ModalProps={transparentBackdropModalProps}
         PaperProps={{
           role: "dialog",
           "aria-labelledby": titleId,
@@ -192,6 +227,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
             display: "flex",
             flexDirection: "column",
             backgroundColor: "background.paper",
+            ...smallFieldSx,
           },
         }}
       >
@@ -234,29 +270,28 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                 " Showing the last loaded versions; this history may be stale."}
             </Alert>
           )}
-          {isFetching && hasHistory && (
-            <Typography role="status" variant="body2" color="text.secondary">
-              Refreshing history…
+          {activeIsOlder && (
+            <Typography
+              typography="s1"
+              color="text.secondary"
+              sx={{ px: 1.5, pb: 1 }}
+            >
+              v{activeVersion.version} is active. It is older than the versions
+              shown here.
             </Typography>
           )}
           {loading && !hasHistory ? (
-            <Stack spacing={1}>
-              <Typography role="status" variant="body2" color="text.secondary">
-                Loading history…
-              </Typography>
+            <Stack spacing={1} role="status" aria-label="Loading history">
               {[...Array(5)].map((_, i) => (
                 <Skeleton key={i} variant="rounded" height={48} />
               ))}
             </Stack>
           ) : versions.length === 0 && hasHistory && !readFailed && !loading ? (
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              textAlign="center"
-              sx={{ mt: 4 }}
-            >
-              No config history yet.
-            </Typography>
+            <EmptyState
+              variant="no-results"
+              icon="solar:history-linear"
+              title="No config history yet"
+            />
           ) : (
             <List disablePadding>
               {versions.map((cfg) => (
@@ -278,16 +313,11 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                     alignItems="center"
                   >
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <Typography sx={{ fontSize: 11, fontWeight: 500 }}>
+                      <Typography typography="s1" fontWeight={500}>
                         v{cfg.version}
                       </Typography>
-                      {cfg.is_active && (
-                        <Typography
-                          component="span"
-                          sx={{ fontSize: 11, color: "status.success.fg" }}
-                        >
-                          Active
-                        </Typography>
+                      {isActive(cfg) && (
+                        <StatusBadge status="active" size="sm" />
                       )}
                     </Stack>
                     <Typography variant="caption" color="text.secondary">
@@ -316,7 +346,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                     >
                       View
                     </Button>
-                    {!cfg.is_active && (
+                    {!isActive(cfg) && (
                       <GatewayAdminOnly allowed={canEdit}>
                         <Button
                           size="small"
@@ -333,6 +363,44 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                 </ListItem>
               ))}
             </List>
+          )}
+          {versions.length > 0 && (
+            <Box sx={{ pt: 2, textAlign: "center" }}>
+              {isFetchNextPageError ? (
+                <Alert
+                  severity="warning"
+                  sx={{ textAlign: "left" }}
+                  action={
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      onClick={() => fetchNextPage()}
+                      disabled={isFetching}
+                    >
+                      Try again
+                    </Button>
+                  }
+                >
+                  Could not load older versions.
+                </Alert>
+              ) : hasNextPage ? (
+                <LoadingButton
+                  variant="outlined"
+                  size="small"
+                  onClick={() => fetchNextPage()}
+                  loading={isFetchingNextPage}
+                  // A page asked for during a refresh would cancel it.
+                  disabled={isFetching}
+                  sx={PHONE_TOUCH_SX}
+                >
+                  Load older versions
+                </LoadingButton>
+              ) : (
+                <Typography variant="caption" color="text.secondary">
+                  No older versions
+                </Typography>
+              )}
+            </Box>
           )}
         </Box>
       </Drawer>

@@ -16,7 +16,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -281,7 +280,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		httpReq.Header.Set("Accept", "text/event-stream")
 		p.setAuth(httpReq)
 
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("provider request timed out")
@@ -305,6 +304,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		var sawFinishReason, sawOutput bool
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -319,7 +319,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data)); failure != nil {
+			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey); failure != nil {
 				if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -336,6 +336,17 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					models.ErrorTypeAttr(err), "provider", p.id)
 				continue
 			}
+			for _, c := range chunk.Choices {
+				if c.FinishReason != nil && *c.FinishReason != "" {
+					sawFinishReason = true
+				}
+				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
+					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
+					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
+					len(c.Delta.Images) > 0 || c.Delta.CallBytes() > 0 {
+					sawOutput = true
+				}
+			}
 
 			select {
 			case chunks <- chunk:
@@ -348,6 +359,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if ctx.Err() == nil {
 				errs <- common.ReadError(err, 0, "stream read")
 			}
+			return
+		}
+		if ctx.Err() == nil && sawOutput && !sawFinishReason {
+			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
 		}
 	}()
 
@@ -383,6 +398,10 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 
 // EmbeddingModelName identifies the deployment selected by the URL, not the body.
 func (p *Provider) EmbeddingModelName(model string) string { return resolveDeployment(model) }
+
+// EmbeddingPriceTableName qualifies the deployment name for provenance only,
+// even when the gateway registers this Azure adapter under another name.
+func (p *Provider) EmbeddingPriceTableName() string { return "azure" }
 
 // CreateEmbedding sends an embedding request to Azure OpenAI.
 func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {
@@ -507,7 +526,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	httpReq.Header.Set("Content-Type", "application/json")
 	p.setAuth(httpReq)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -646,9 +665,9 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 		// UpstreamStatus keeps the provider's own for the status lists.
 		e := &models.APIError{
 			Status:         mapProviderStatus(status),
-			Type:           privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted),
-			Code:           privacy.RedactCredentials(errResp.Error.Code, common.ProviderRedacted),
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Type:           common.RedactProviderText(errResp.Error.Type, secrets...),
+			Code:           common.RedactProviderText(errResp.Error.Code, secrets...),
+			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			UpstreamStatus: status,
 			ProviderStatus: status,
 		}

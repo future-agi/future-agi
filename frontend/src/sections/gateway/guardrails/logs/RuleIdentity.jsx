@@ -5,7 +5,7 @@ import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import { GatewayIcon } from "../../shell/gateway-icons";
 import CopyReferenceWithFallback from "../../components/CopyReferenceWithFallback";
 
@@ -27,7 +27,12 @@ export function CopyRuleId({ id, touch = false }) {
             onClick={copy}
           >
             {copied ? (
-              <SvgColor src="/assets/icons/ic_check.svg" aria-hidden="true" />
+              <Iconify
+                icon="solar:check-linear"
+                width={16}
+                aria-hidden="true"
+                data-copied-check=""
+              />
             ) : (
               <GatewayIcon name="copy" size={16} aria-hidden="true" />
             )}
@@ -43,8 +48,8 @@ CopyRuleId.propTypes = {
   touch: PropTypes.bool,
 };
 
-export function RuleIdentityCell({ data, value }) {
-  const id = data?.rule;
+// The rule's name; its id is copied from the request drawer, not each row.
+export function RuleIdentityCell({ value }) {
   return (
     <Box
       sx={{ display: "flex", alignItems: "center", gap: 0.5, height: "100%" }}
@@ -57,12 +62,10 @@ export function RuleIdentityCell({ data, value }) {
       >
         {value}
       </Typography>
-      {id && <CopyRuleId id={id} />}
     </Box>
   );
 }
 
 RuleIdentityCell.propTypes = {
-  data: PropTypes.shape({ rule: PropTypes.string }),
   value: PropTypes.string,
 };

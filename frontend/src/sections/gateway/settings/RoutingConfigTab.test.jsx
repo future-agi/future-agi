@@ -91,7 +91,7 @@ describe("RoutingConfigTab, settings this gateway does not run", () => {
       expect(screen.queryByText(new RegExp(text))).toBeNull();
     }
     expect(screen.getByTestId("routing-stored-not-run")).toHaveTextContent(
-      "This configuration also stores routing settings this gateway does not run (default model, conditional or scheduled routes, race mode). A save keeps them unchanged.",
+      "This config also stores routing settings this gateway doesn't run (default model, conditional or scheduled routes, race mode); saving keeps them.",
     );
   });
 

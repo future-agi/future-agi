@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Divider,
@@ -20,18 +20,21 @@ import { MergeDialog, RenameDialog, SplitDialog } from "./TopicEditDialogs";
 // it. Changes apply at once with Undo; the page sends them (`onEdit`). Only
 // people who can change the workspace see the menu.
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const SPLIT_REASONS = {
   list: "Topics in this grouping come from its list",
   sorting: "Wait until this topic finishes sorting",
   hidden: "Show the topic again to split it",
   few: "Needs at least two sub-topics",
 };
+// eslint-disable-next-line react-refresh/only-export-components
 export const ALERT_REASONS = {
   filtered: "Alerts watch the whole topic. Clear filters to create one.",
   empty: "Choose a time range with sessions to set an alert.",
 };
 
 /** Why Split is off for this topic, or null when it can be split. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function splitReason({ topic, subtopics, listLens }) {
   if (listLens) return SPLIT_REASONS.list;
   if (isSorting(topic)) return SPLIT_REASONS.sorting;
@@ -101,10 +104,18 @@ export default function TopicMenu({
   onReport,
   onAlert,
   onEdit,
+  onRemove,
+  openOnMount = false,
 }) {
   const canWrite = useCanStartRuns();
   const [anchor, setAnchor] = useState(null);
   const [dialog, setDialog] = useState(null);
+  // The Topics row's "Rename, merge or split…" opens this page with the
+  // menu open on its changes.
+  const button = useRef(null);
+  useEffect(() => {
+    if (openOnMount && button.current) setAnchor(button.current);
+  }, [openOnMount]);
   if (!canWrite) return null;
   const choose = (action) => () => {
     setAnchor(null);
@@ -125,6 +136,7 @@ export default function TopicMenu({
     <>
       <Tooltip title="More topic actions" arrow>
         <IconButton
+          ref={button}
           size="small"
           aria-label="More topic actions"
           aria-haspopup="menu"
@@ -187,6 +199,13 @@ export default function TopicMenu({
             icon="solar:eye-linear"
             label="Show topic"
             onClick={choose(() => onEdit({ op: "unhide", topic_ids: ids }))}
+          />
+        ) : onRemove ? (
+          <Item
+            icon="solar:trash-bin-minimalistic-linear"
+            label="Remove topic"
+            danger
+            onClick={choose(onRemove)}
           />
         ) : (
           <Item
@@ -259,4 +278,9 @@ TopicMenu.propTypes = {
   onAlert: PropTypes.func.isRequired,
   // Sends a change: `onEdit(body, extra)` resolves truthy once saved.
   onEdit: PropTypes.func.isRequired,
+  // An added topic nothing could be sorted into: Remove topic in place of
+  // Hide topic.
+  onRemove: PropTypes.func,
+  // Opens the menu once the page has drawn it.
+  openOnMount: PropTypes.bool,
 };

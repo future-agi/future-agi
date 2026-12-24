@@ -4,13 +4,16 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
@@ -163,27 +166,47 @@ AllowedCell.propTypes = { value: PropTypes.array };
 function RowActions({ data, context }) {
   // Edit and Delete are gateway writes: Owner or Admin only.
   const allowed = Boolean(context.canEdit);
-  const action = (label, icon, onClick) => {
-    const button = (
-      <IconButton
-        size="small"
-        aria-label={`${label} ${data.name}`}
-        onClick={() => onClick(data)}
-        disabled={!allowed}
-      >
-        <SvgColor src={icon} aria-hidden sx={{ width: 14, height: 14 }} />
-      </IconButton>
-    );
-    return allowed ? (
-      <Tooltip title={label}>{button}</Tooltip>
-    ) : (
-      <GatewayAdminOnly allowed={false}>{button}</GatewayAdminOnly>
-    );
+  const [anchor, setAnchor] = useState(null);
+  const run = (onClick) => {
+    setAnchor(null);
+    onClick(data);
   };
+  const trigger = (
+    <IconButton
+      size="small"
+      aria-label={`Actions for ${data.name}`}
+      aria-haspopup="menu"
+      onClick={(event) => setAnchor(event.currentTarget)}
+      disabled={!allowed}
+    >
+      <Iconify icon="solar:menu-dots-bold" width={16} />
+    </IconButton>
+  );
   return (
-    <Stack direction="row" gap={0.5} alignItems="center" sx={{ height: 1 }}>
-      {action("Edit", "/assets/icons/ic_edit.svg", context.onEdit)}
-      {action("Delete", "/assets/icons/ic_delete.svg", context.onDelete)}
+    <Stack direction="row" alignItems="center" sx={{ height: 1 }}>
+      {allowed ? (
+        trigger
+      ) : (
+        <GatewayAdminOnly allowed={false}>{trigger}</GatewayAdminOnly>
+      )}
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+      >
+        <MenuItem onClick={() => run(context.onEdit)}>
+          <ListItemIcon>
+            <Iconify icon="solar:pen-linear" width={16} />
+          </ListItemIcon>
+          Edit
+        </MenuItem>
+        <MenuItem onClick={() => run(context.onDelete)}>
+          <ListItemIcon>
+            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+          </ListItemIcon>
+          Delete
+        </MenuItem>
+      </Menu>
     </Stack>
   );
 }
@@ -245,8 +268,9 @@ const COLUMNS = [
   {
     colId: "actions",
     headerName: "",
-    minWidth: 90,
-    flex: 0.4,
+    width: 56,
+    minWidth: 56,
+    maxWidth: 56,
     sortable: false,
     resizable: false,
     cellRenderer: RowActions,
@@ -400,6 +424,7 @@ export default function CustomPropertySection() {
   } else if (error) {
     content = (
       <GatewayEmptyState
+        variant="error"
         icon="properties"
         title="Couldn't load custom properties"
         description={loadErrorSentence(error)}
@@ -479,6 +504,7 @@ export default function CustomPropertySection() {
             <Typography typography="s2" color="text.secondary">
               Show a property as a column in{" "}
               <Link
+                color="text.link"
                 component={RouterLink}
                 href={paths.dashboard.gateway.logs}
                 underline="hover"

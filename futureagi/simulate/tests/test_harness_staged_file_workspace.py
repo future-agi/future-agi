@@ -206,8 +206,10 @@ def test_the_workspace_header_alone_scopes_staging(user, workspace):
 
     request = RequestFactory().post(SECRET_FILES, HTTP_X_WORKSPACE_ID=str(workspace.id))
     request.user = user
+    request.organization = user.organization
 
     assert request_scope(request) == (user.organization, workspace)
     bare = RequestFactory().post(SECRET_FILES)
     bare.user = user
+    bare.organization = user.organization
     assert request_scope(bare) == (user.organization, None)

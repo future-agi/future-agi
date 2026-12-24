@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 )
@@ -36,11 +37,16 @@ type Plugin struct {
 	orgLedger         *OrgLedger
 	requireOrgCredits bool
 
+	settlementMu       sync.RWMutex
+	settlementStore    billing.PendingSettlementStore
+	pendingSettlements *billing.SettlementRetryQueue
+
 	settings Settings
 	// prices, maxOutput and orgMaxTokens are read at call time; nil leaves a
 	// model unpriced, its max output unknown and the org's
 	// default_max_tokens_estimate unset. Set them before the gateway serves.
 	prices       models.PriceLookup
+	ownKeyPrices models.PriceLookup // prices for a prepaid key's call on the org's own provider; nil reads prices
 	maxOutput    func(providerID, model string) int
 	orgMaxTokens func(orgID string) int
 }
@@ -65,6 +71,78 @@ func (p *Plugin) SetRedisCredit(rc RedisCreditBackend) {
 func (p *Plugin) SetOrgLedger(l *OrgLedger, requireCredits bool) {
 	p.orgLedger = l
 	p.requireOrgCredits = requireCredits
+
+	p.settlementMu.Lock()
+	prev := p.pendingSettlements
+	if l != nil {
+		p.pendingSettlements = billing.NewSettlementRetryQueue(l, billing.SettlementRetryOptions{
+			Component: "managed_credits",
+			Store:     p.settlementStore,
+		})
+	} else {
+		p.pendingSettlements = nil
+	}
+	p.settlementMu.Unlock()
+	if prev != nil {
+		prev.Stop()
+	}
+}
+
+// SetSettlementStore attaches a durable backing store for failed org-ledger
+// settlements so they survive transient outages and gateway restarts.
+func (p *Plugin) SetSettlementStore(store billing.PendingSettlementStore) {
+	if p == nil {
+		return
+	}
+	p.settlementMu.Lock()
+	p.settlementStore = store
+	if p.pendingSettlements != nil {
+		p.pendingSettlements.SetStore(store)
+	}
+	p.settlementMu.Unlock()
+}
+
+func (p *Plugin) settlementQueue() *billing.SettlementRetryQueue {
+	if p == nil {
+		return nil
+	}
+	p.settlementMu.RLock()
+	q := p.pendingSettlements
+	p.settlementMu.RUnlock()
+	return q
+}
+
+// StartSettlementReplay loads any spooled org-ledger settlements and runs the
+// background replay loop until ctx is cancelled or StopSettlementReplay runs.
+func (p *Plugin) StartSettlementReplay(ctx context.Context) {
+	if q := p.settlementQueue(); q != nil {
+		q.Start(ctx)
+	}
+}
+
+// StopSettlementReplay stops the background org-ledger settlement replay loop.
+func (p *Plugin) StopSettlementReplay() {
+	if q := p.settlementQueue(); q != nil {
+		q.Stop()
+	}
+}
+
+// PendingSettlementCount reports how many failed org-ledger settlements are
+// queued awaiting replay.
+func (p *Plugin) PendingSettlementCount() int {
+	if q := p.settlementQueue(); q != nil {
+		return q.PendingCount()
+	}
+	return 0
+}
+
+// ReplayPendingSettlements immediately attempts to replay every queued failed
+// org-ledger settlement and returns the number still pending.
+func (p *Plugin) ReplayPendingSettlements(ctx context.Context) int {
+	if q := p.settlementQueue(); q != nil {
+		return q.Flush(ctx)
+	}
+	return 0
 }
 
 // SetSettings sets the managed.* values the hot path uses.
@@ -73,6 +151,10 @@ func (p *Plugin) SetSettings(s Settings) { p.settings = s }
 // SetPrices sets the price lookup worst-case estimates read, at call time
 // (the gateway's injected Handlers.Deps().Prices).
 func (p *Plugin) SetPrices(prices models.PriceLookup) { p.prices = prices }
+
+// SetOwnKeyPrices sets the price lookup a prepaid key's hold reads for a call
+// on the org's own provider, which the org's managed credit never pays for.
+func (p *Plugin) SetOwnKeyPrices(prices models.PriceLookup) { p.ownKeyPrices = prices }
 
 // SetMaxOutput sets the lookup of a model's max output tokens; 0 is unknown.
 func (p *Plugin) SetMaxOutput(fn func(providerID, model string) int) { p.maxOutput = fn }

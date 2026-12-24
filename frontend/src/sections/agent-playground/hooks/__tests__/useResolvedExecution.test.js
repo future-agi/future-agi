@@ -161,6 +161,7 @@ describe("useResolvedExecution", () => {
               {
                 id: "i",
                 type: "atomic",
+                node_template_name: "llm_prompt",
                 name: "Inner",
                 node_execution: exec("ne-i", "10:00:00"),
                 sub_graph: null,
@@ -221,6 +222,7 @@ describe("useResolvedExecution", () => {
                     {
                       id: "g",
                       type: "atomic",
+                      node_template_name: "code_execution",
                       name: "Grandchild",
                       node_execution: { id: "ne-g", status: "running" },
                     },
@@ -240,7 +242,7 @@ describe("useResolvedExecution", () => {
       {
         id: "p__i__g",
         name: "Grandchild",
-        type: "llm_prompt",
+        type: "code_execution",
         startedAt: 0, // no start reported
         children: [],
       },
@@ -253,6 +255,29 @@ describe("useResolvedExecution", () => {
       nodeExecutionId: "ne-inner",
       resolvedExecutionId: "sg",
     });
+  });
+
+  it("lists steps in the order they started, not graph order", () => {
+    const step = (id, start) => ({
+      id,
+      type: "atomic",
+      node_template_name: id,
+      name: id,
+      node_execution: {
+        id: `ne-${id}`,
+        status: "success",
+        ...(start && { started_at: `2026-12-01T${start}Z` }),
+      },
+    });
+    const data = {
+      nodes: [
+        step("http_request", "10:00:05"),
+        step("no_start"),
+        step("llm_prompt", "10:00:01"),
+      ],
+    };
+    const ids = run(null, data).listNodes.map((row) => row.id);
+    expect(ids).toEqual(["llm_prompt", "http_request", "no_start"]);
   });
 
   it("does not list pending or skipped records as steps", () => {

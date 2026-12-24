@@ -1,17 +1,18 @@
 import React, { useCallback } from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
+import { statusColors } from "src/utils/runStatus";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 
-const LINE_BG = {
-  added: "status.success.bg",
-  removed: "status.danger.bg",
-  unchanged: "transparent",
-  filler: "transparent",
-};
+const LINE_ROLE = { added: "success", removed: "danger" };
 
 function DiffPane({ title, lines, testId }) {
+  const theme = useTheme();
+  const lineBg = (type) =>
+    LINE_ROLE[type] ? statusColors(theme, LINE_ROLE[type]).bg : "transparent";
   return (
     <Box
       data-testid={testId}
@@ -35,9 +36,11 @@ function DiffPane({ title, lines, testId }) {
           borderBottom: "1px solid",
           borderColor: "divider",
           fontWeight: 600,
+          color: "text.secondary",
+          letterSpacing: 0.5,
         }}
       >
-        {title}
+        {title.toUpperCase()}
       </Typography>
       <Box
         component="pre"
@@ -47,8 +50,7 @@ function DiffPane({ title, lines, testId }) {
           flex: 1,
           overflow: "auto",
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-          fontSize: 11,
-          lineHeight: 1.6,
+          typography: "s3",
           maxHeight: 260,
         }}
       >
@@ -59,7 +61,7 @@ function DiffPane({ title, lines, testId }) {
             key={`${line.lineNumber ?? "g"}-${index}`}
             sx={{
               display: "flex",
-              bgcolor: LINE_BG[line.type] || "transparent",
+              bgcolor: lineBg(line.type),
               px: 1,
             }}
           >
@@ -98,21 +100,67 @@ DiffPane.propTypes = {
   testId: PropTypes.string,
 };
 
+function LineStatsRow({ label, lines, testId }) {
+  const theme = useTheme();
+  const added = statusColors(theme, "success");
+  const removed = statusColors(theme, "danger");
+  return (
+    <Stack direction="row" justifyContent="space-between" data-testid={testId}>
+      <Typography variant="caption" noWrap sx={{ maxWidth: 90 }}>
+        {label}
+      </Typography>
+      <Typography variant="caption">
+        {lines.added ? (
+          <Box component="span" sx={{ color: added.fg }}>
+            +{lines.added}
+          </Box>
+        ) : null}
+        {lines.added && lines.removed ? " " : null}
+        {lines.removed ? (
+          <Box component="span" sx={{ color: removed.fg }}>
+            -{lines.removed}
+          </Box>
+        ) : null}
+        {!lines.added && !lines.removed ? (
+          <Box component="span" sx={{ color: "text.disabled" }}>
+            0
+          </Box>
+        ) : null}
+      </Typography>
+    </Stack>
+  );
+}
+
+const LINES_SHAPE = PropTypes.shape({
+  added: PropTypes.number,
+  removed: PropTypes.number,
+});
+
+LineStatsRow.propTypes = {
+  label: PropTypes.string.isRequired,
+  lines: LINES_SHAPE.isRequired,
+  testId: PropTypes.string,
+};
+
 export default function SaveAgentCodeTab({
   fileName,
   currentJson = "",
   aligned = { left: [], right: [] },
   totals = { added: 0, removed: 0 },
   perNode = [],
+  connectionLines = { added: 0, removed: 0 },
   hasBaseline = false,
+  modifiedTitle = "Modified",
 }) {
+  const theme = useTheme();
+  const added = statusColors(theme, "success");
+  const removed = statusColors(theme, "danger");
   const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(currentJson);
-      enqueueSnackbar("Definition copied", { variant: "success" });
-    } catch (error) {
-      enqueueSnackbar("Could not copy definition", { variant: "error" });
-    }
+    const copied = await copyToClipboard(currentJson);
+    enqueueSnackbar(
+      copied ? "Definition copied" : "Could not copy definition",
+      { variant: copied ? "success" : "error" },
+    );
   }, [currentJson]);
 
   const handleDownload = useCallback(() => {
@@ -161,7 +209,7 @@ export default function SaveAgentCodeTab({
           color="text.secondary"
           data-testid="save-code-empty"
         >
-          Nothing to compare yet. The current draft is shown on the right.
+          The earlier version has no nodes.
         </Typography>
       ) : null}
 
@@ -172,7 +220,7 @@ export default function SaveAgentCodeTab({
           testId="save-code-original"
         />
         <DiffPane
-          title="Modified"
+          title={modifiedTitle}
           lines={aligned.right}
           testId="save-code-modified"
         />
@@ -185,8 +233,8 @@ export default function SaveAgentCodeTab({
             sx={{
               p: 1.25,
               borderRadius: 1,
-              bgcolor: "status.success.bg",
-              color: "status.success.fg",
+              bgcolor: added.bg,
+              color: added.fg,
             }}
           >
             <Typography variant="subtitle2" data-testid="save-code-added-total">
@@ -197,8 +245,8 @@ export default function SaveAgentCodeTab({
             sx={{
               p: 1.25,
               borderRadius: 1,
-              bgcolor: "status.danger.bg",
-              color: "status.danger.fg",
+              bgcolor: removed.bg,
+              color: removed.fg,
             }}
           >
             <Typography
@@ -210,35 +258,20 @@ export default function SaveAgentCodeTab({
           </Box>
           <Stack spacing={0.75} sx={{ maxHeight: 180, overflowY: "auto" }}>
             {perNode.map((node, index) => (
-              <Stack
+              <LineStatsRow
                 key={`${node.status}-${node.id || node.name}-${index}`}
-                direction="row"
-                justifyContent="space-between"
-                data-testid={`save-code-node-stats-${node.name}`}
-              >
-                <Typography variant="caption" noWrap sx={{ maxWidth: 90 }}>
-                  {node.name}
-                </Typography>
-                <Typography variant="caption">
-                  {node.added ? (
-                    <Box component="span" sx={{ color: "success.dark" }}>
-                      +{node.added}
-                    </Box>
-                  ) : null}
-                  {node.added && node.removed ? " " : null}
-                  {node.removed ? (
-                    <Box component="span" sx={{ color: "error.dark" }}>
-                      -{node.removed}
-                    </Box>
-                  ) : null}
-                  {!node.added && !node.removed ? (
-                    <Box component="span" sx={{ color: "text.disabled" }}>
-                      0
-                    </Box>
-                  ) : null}
-                </Typography>
-              </Stack>
+                label={node.name}
+                lines={node}
+                testId={`save-code-node-stats-${node.name}`}
+              />
             ))}
+            {connectionLines.added || connectionLines.removed ? (
+              <LineStatsRow
+                label="Connections"
+                lines={connectionLines}
+                testId="save-code-connection-stats"
+              />
+            ) : null}
           </Stack>
         </Stack>
       </Stack>
@@ -253,10 +286,7 @@ SaveAgentCodeTab.propTypes = {
     left: PropTypes.array,
     right: PropTypes.array,
   }),
-  totals: PropTypes.shape({
-    added: PropTypes.number,
-    removed: PropTypes.number,
-  }),
+  totals: LINES_SHAPE,
   perNode: PropTypes.arrayOf(
     PropTypes.shape({
       name: PropTypes.string.isRequired,
@@ -264,5 +294,7 @@ SaveAgentCodeTab.propTypes = {
       removed: PropTypes.number,
     }),
   ),
+  connectionLines: LINES_SHAPE,
   hasBaseline: PropTypes.bool,
+  modifiedTitle: PropTypes.string,
 };

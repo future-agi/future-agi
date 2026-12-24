@@ -44,12 +44,308 @@ _SECRET_MATERIAL_CODES = frozenset(
     }
 )
 
-_AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    *_SECRET_MATERIAL_PATTERNS,
+_NATIVE_ADDON_MESSAGE = (
+    "A Node.js package's native binary could not be loaded. Hosted builds "
+    "install packages with install scripts disabled (--ignore-scripts), so "
+    "a package that compiles or downloads its binary in an install script "
+    "(for example sqlite3, or bcrypt before version 6) is installed without it."
+)
+_NATIVE_ADDON_ACTION_HINT = (
+    "Upgrade to a version that ships its Linux binary inside the npm package "
+    "(for example bcrypt 6 or better-sqlite3 13.2), or use a pure-JavaScript "
+    "or WebAssembly alternative (such as bcryptjs or sql.js), then rebuild."
+)
+_NATIVE_ADDON_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"^(?:(?:Error|TypeError|RuntimeError):\s*)?Could not locate the bindings file\b",
+            re.IGNORECASE,
+        ),
+        _NATIVE_ADDON_MESSAGE,
+    ),
+    (
+        re.compile(
+            r"^(?:(?:Error|TypeError|SyntaxError):\s*)?(?:Cannot find module|ERR_MODULE_NOT_FOUND)"
+            r"[^\n]*?['\"`][^'\"`\n]*node_modules/[^'\"`\n]*\.node['\"`]",
+            re.IGNORECASE,
+        ),
+        _NATIVE_ADDON_MESSAGE,
+    ),
+    (
+        re.compile(
+            r"^(?:(?:Error|TypeError|RuntimeError):\s*)?No native build was found\b",
+            re.IGNORECASE,
+        ),
+        _NATIVE_ADDON_MESSAGE,
+    ),
+)
+_LATER_GENERIC_ERROR_RE = re.compile(r"^(?:Uncaught\s+)?[\w.]*(?:Error|Exception)\b.*:")
+_SKIP_NATIVE_ADDON_CAUSES = frozenset(
+    {
+        "tool_not_bound",
+        "dependency_not_ready_in_time",
+        "world_seed_failed",
+    }
+)
+
+_RUNTIME_NODE_GENERIC_MESSAGE = (
+    "Your Node.js agent repository is missing a valid package.json, lockfile, "
+    "or Node runtime configuration."
+)
+
+# Maps each runtime_node_* refusal code emitted by the Node.js runtime author
+# to (title, message, action_hint).
+_RUNTIME_NODE_DIAGNOSES: dict[str, tuple[str, str, str]] = {
+    "runtime_node_command_required": (
+        "Unsupported Node.js start command",
+        (
+            "Your Node.js agent start command is missing or uses an unsupported "
+            "wrapper (such as a shell, dlx, or flags before the package-manager "
+            "subcommand)."
+        ),
+        (
+            "Use a direct node command, a package.json script (npm/pnpm/yarn run "
+            "or start), or a local node_modules/.bin executable, then rebuild."
+        ),
+    ),
+    "runtime_node_entrypoint_outside_workdir": (
+        "Node.js entrypoint is outside the package directory",
+        (
+            "Your Node.js entry script or preload file resolves outside the agent "
+            "package's working directory."
+        ),
+        (
+            "Keep the entry script and any preloaded modules inside the agent "
+            "package directory, update your start command, and rebuild."
+        ),
+    ),
+    "runtime_node_http_interface_required": (
+        "Node.js agent must expose an HTTP interface",
+        (
+            "Your Node.js agent does not expose a supported HTTP server interface "
+            "for hosted validation."
+        ),
+        (
+            "Expose an HTTP endpoint in your Node.js agent that listens on the "
+            "configured port, then rebuild."
+        ),
+    ),
+    "runtime_node_launcher_mismatch": (
+        "Node.js start command does not match the package manager",
+        (
+            "Your start command invokes a different Node.js package manager than "
+            "the one declared by your repository's lockfile or packageManager field."
+        ),
+        (
+            "Update your start command to use the same package manager (npm, pnpm, "
+            "or yarn) as your repository's lockfile, then rebuild."
+        ),
+    ),
+    "runtime_node_layout_unsupported": (
+        "Unsupported Node.js workspace layout",
+        (
+            "Your repository uses nested workspaces, nested lockfiles, or an "
+            "unlisted workspace member, which is not supported."
+        ),
+        (
+            "Run a listed workspace member from a single workspace-root lockfile "
+            "without nested workspaces or nested lockfiles, then rebuild."
+        ),
+    ),
+    "runtime_node_lock_required": (
+        "Node.js lockfile missing or ambiguous",
+        (
+            "Hosted Node.js builds require a single unambiguous lockfile matching "
+            "your package manager (commit pnpm-lock.yaml for pnpm or yarn.lock "
+            "for yarn, and avoid multiple lockfiles)."
+        ),
+        (
+            "Commit exactly one lockfile for your chosen package manager at the "
+            "package or workspace root, remove extra lockfiles, and rebuild."
+        ),
+    ),
+    "runtime_node_manifest_invalid": (
+        "Invalid Node.js manifest or config file",
+        (
+            "Your package.json or Node.js package-manager config file is malformed "
+            "or could not be parsed."
+        ),
+        (
+            "Fix the JSON or YAML syntax in package.json (and any .npmrc, "
+            ".yarnrc.yml, or pnpm-workspace.yaml), then rebuild."
+        ),
+    ),
+    "runtime_node_manifest_unsafe": (
+        "Unsafe symlink or path in Node.js package configuration",
+        (
+            "A Node.js manifest, lockfile, or config file uses a symlink or path "
+            "outside the repository root that cannot be loaded safely."
+        ),
+        (
+            "Replace symlinked or out-of-tree package.json, lockfile, or "
+            "package-manager config files with regular files inside the "
+            "repository, then rebuild."
+        ),
+    ),
+    "runtime_node_option_unsupported": (
+        "Unsupported Node.js runtime or package-manager option",
+        (
+            "Your Node.js start command or package-manager config uses an option "
+            "or flag that is not supported in hosted sandboxes."
+        ),
+        (
+            "Remove the unsupported Node.js or package-manager flag from your "
+            "command or config file and rebuild."
+        ),
+    ),
+    "runtime_node_package_manager_mismatch": (
+        "Workspace member packageManager does not match root",
+        (
+            "The packageManager field in the selected workspace member's "
+            "package.json conflicts with the workspace root's packageManager."
+        ),
+        (
+            "Align the member's packageManager field with the workspace root (or "
+            "remove the conflicting member override), then rebuild."
+        ),
+    ),
+    "runtime_node_package_manager_missing": (
+        "Missing package.json in Node.js launch directory",
+        "No package.json was found in the Node.js launch directory or workspace root.",
+        (
+            "Add a valid package.json in your agent's launch folder (or point the "
+            "subfolder setting to the folder containing package.json), then "
+            "rebuild."
+        ),
+    ),
+    "runtime_node_package_manager_unpinned": (
+        "Node.js packageManager version is not pinned",
+        (
+            "Your repository requires an exact packageManager version pin (for "
+            "example, yarn@4.x.y or pnpm@9.x.y in package.json) to match its "
+            "lockfile."
+        ),
+        (
+            "Add an exact packageManager field (name@x.y.z) in package.json "
+            "matching your lockfile, then rebuild."
+        ),
+    ),
+    "runtime_node_pnpm_config_dependencies_unsupported": (
+        "pnpm configDependencies is not supported",
+        (
+            "Your repository configures pnpm configDependencies, which executes "
+            "code during dependency installation and is disabled in hosted "
+            "sandboxes."
+        ),
+        (
+            "Remove configDependencies from your pnpm configuration (package.json "
+            "or pnpm-workspace.yaml) and rebuild."
+        ),
+    ),
+    "runtime_node_pnpm_node_version_unsupported": (
+        "pnpm Node.js version switching is not supported",
+        (
+            "Your pnpm configuration requests automatic Node.js version switching, "
+            "which is not supported in hosted sandboxes."
+        ),
+        (
+            "Remove pnpm Node version switching settings (such as use-node-version "
+            "or manage-package-manager-versions) from .npmrc or "
+            "pnpm-workspace.yaml, then rebuild."
+        ),
+    ),
+    "runtime_node_python_options_invalid": (
+        "Invalid Python options on a Node.js runtime",
+        "Your runtime configuration sets Python-specific options on a Node.js agent.",
+        (
+            "Remove Python-specific runtime options from your Node.js agent "
+            "configuration and rebuild."
+        ),
+    ),
+    "runtime_node_script_missing": (
+        "Missing npm/pnpm/yarn script in package.json",
+        (
+            "The script named in your Node.js start command is not defined under "
+            "scripts in package.json."
+        ),
+        (
+            "Add the missing script to package.json (or update your start command "
+            "to reference an existing script), then rebuild."
+        ),
+    ),
+    "runtime_node_version_unsupported": (
+        "Declared Node.js version is not supported",
+        (
+            "The Node.js version declared in your repository (such as engines.node "
+            "or .nvmrc) is not supported by the hosted sandbox runtime."
+        ),
+        (
+            "Update your declared Node.js version range to a supported Node.js "
+            "LTS release and rebuild."
+        ),
+    ),
+    "runtime_node_workdir_outside_source": (
+        "Node.js working directory is outside the repository",
+        (
+            "The configured Node.js working directory resolves outside your "
+            "repository source tree."
+        ),
+        (
+            "Set the agent subfolder or working directory to a relative path "
+            "inside your repository and rebuild."
+        ),
+    ),
+    "runtime_node_workspace_unbuilt": (
+        "Workspace package outputs are missing or unbuilt",
+        (
+            "A local Node.js workspace package exports compiled files that were "
+            "not produced during the workspace build."
+        ),
+        (
+            "Ensure each workspace dependency defines a build script that outputs "
+            "its exported entry files (or adjust the package exports), then "
+            "rebuild."
+        ),
+    ),
+    "runtime_node_yarn_env_files_unsupported": (
+        "Yarn environment injection files are not supported",
+        (
+            "Your repository uses .yarnrc.yml injectEnvironmentFiles or a "
+            ".env.yarn file, which injects unchecked environment variables during "
+            "install."
+        ),
+        (
+            "Remove injectEnvironmentFiles from .yarnrc.yml and delete .env.yarn, "
+            "supply needed variables under Environment values instead, then "
+            "rebuild."
+        ),
+    ),
+    "runtime_node_yarn_plugins_unsupported": (
+        "Yarn plugins are not supported",
+        (
+            "Your .yarnrc.yml configures Yarn plugins, which execute code at "
+            "install time and are disabled in hosted sandboxes."
+        ),
+        "Remove plugins from .yarnrc.yml and rebuild.",
+    ),
+}
+
+_RUNTIME_NODE_CODE_RE = re.compile(r"\b(runtime_node_[a-z0-9_]+)\b")
+
+_RUNTIME_NODE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    *(
+        (re.compile(rf"\b{re.escape(node_code)}\b.*"), spec[1])
+        for node_code, spec in _RUNTIME_NODE_DIAGNOSES.items()
+    ),
     (
         re.compile(r"\bruntime_node_[a-z0-9_]+\b.*"),
-        "Your Node.js agent repository is missing a valid package.json, lockfile, or Node runtime configuration.",
+        _RUNTIME_NODE_GENERIC_MESSAGE,
     ),
+)
+
+_AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    *_SECRET_MATERIAL_PATTERNS,
+    *_RUNTIME_NODE_PATTERNS,
     (
         re.compile(
             r"(?:generated_runtime_entrypoint_ambiguous|component_ambiguous):.*"
@@ -370,8 +666,7 @@ _CODE_OWNER_CODES = frozenset(
         "bundle_secret_material_detected",
         "bundle_secret_file_forbidden",
         "generated_runtime_secret_material_detected",
-        "runtime_node_package_manager_missing",
-        "runtime_node_lock_required",
+        *_RUNTIME_NODE_DIAGNOSES,
         "runtime_dockerfile_unsupported",
         "managed_name_unsupported",
         "component_ambiguous",
@@ -701,6 +996,73 @@ def _extract_code_evidence(
     return None, None
 
 
+def _is_later_non_addon_fatal(line: str) -> bool:
+    if _NON_FATAL_NPM_WARN_RE.search(line):
+        return False
+    if any(p.search(line) for p, _ in _NATIVE_ADDON_ERROR_PATTERNS):
+        return False
+    return bool(
+        _LATER_GENERIC_ERROR_RE.search(line)
+        or _INSTALL_NETWORK_REFUSAL_RE.search(line)
+        or _is_agent_code_boundary(line)
+    )
+
+
+def _extract_native_addon_evidence(
+    raw_texts: list[str],
+    secret_values: Iterable[str] = (),
+) -> tuple[str | None, str | None]:
+    """Return ``(message, sanitized_excerpt)`` for a fatal Node native-addon load crash.
+
+    Skips non-fatal npm warnings and refuses to shadow a later fatal error in the same log.
+    """
+    for text in raw_texts:
+        if not text:
+            continue
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        matched_idx: int | None = None
+        matched_msg: str | None = None
+        for idx, line in enumerate(lines):
+            if _NON_FATAL_NPM_WARN_RE.search(line):
+                continue
+            for pattern, friendly in _NATIVE_ADDON_ERROR_PATTERNS:
+                if pattern.search(line):
+                    matched_idx = idx
+                    matched_msg = friendly
+                    break
+        if matched_idx is None or matched_msg is None:
+            continue
+        later_fatal = any(
+            _is_later_non_addon_fatal(later) for later in lines[matched_idx + 1 :]
+        )
+        if later_fatal:
+            return None, None
+        snippet_lines: list[str] = []
+        if matched_idx > 0 and (
+            "File " in lines[matched_idx - 1]
+            or "/work/source/" in lines[matched_idx - 1]
+            or lines[matched_idx - 1].startswith("at ")
+        ):
+            snippet_lines.append(lines[matched_idx - 1])
+        snippet_lines.append(lines[matched_idx])
+        excerpt = _sanitize_excerpt("\n".join(snippet_lines), secret_values)[:400]
+        return matched_msg, excerpt
+    return None, None
+
+
+def _extract_runtime_node_code(code: str, raw_sources: list[str]) -> str | None:
+    """Return a runtime_node_* code from ``code`` or the failure logs/messages."""
+    if code.startswith("runtime_node_"):
+        return code
+    for text in raw_sources:
+        if not text:
+            continue
+        match = _RUNTIME_NODE_CODE_RE.search(text)
+        if match is not None:
+            return match.group(1)
+    return None
+
+
 def diagnose_build_failure(
     failure: Mapping[str, Any] | None,
     *,
@@ -889,6 +1251,35 @@ def diagnose_build_failure(
             "code": EGRESS_BLOCKED,
         }
 
+    combined_raw_lower = "\n".join(raw_sources).lower()
+    is_build_timeout = (
+        "the harness did not finish the build in time" in combined_raw_lower
+        or "capabilities_expired" in combined_raw_lower
+    )
+
+    skip_native_addon = (
+        harness_internal
+        or domain == "infrastructure"
+        or is_build_timeout
+        or cause in _SKIP_NATIVE_ADDON_CAUSES
+        or code in _SKIP_NATIVE_ADDON_CAUSES
+    )
+    native_addon_msg, native_addon_excerpt = (
+        (None, None)
+        if skip_native_addon
+        else _extract_native_addon_evidence(raw_sources, secrets)
+    )
+    if native_addon_msg is not None:
+        return {
+            "owner": "environment",
+            "title": "Node.js native addon binary is not available in the sandbox",
+            "message": _sanitize_excerpt(native_addon_msg, secrets)[:500],
+            "action_hint": _NATIVE_ADDON_ACTION_HINT,
+            "evidence_excerpt": native_addon_excerpt,
+            "cause": cause or None,
+            "code": "node_native_addon_unsupported",
+        }
+
     if cause in _CAUSE_DIAGNOSES:
         owner, title, default_msg, action_hint = _CAUSE_DIAGNOSES[cause]
         message = friendly_code_msg or default_msg
@@ -926,12 +1317,6 @@ def diagnose_build_failure(
             "cause": "world_seed_failed",
             "code": "world_seed_failed",
         }
-
-    combined_raw_lower = "\n".join(raw_sources).lower()
-    is_build_timeout = (
-        "the harness did not finish the build in time" in combined_raw_lower
-        or "capabilities_expired" in combined_raw_lower
-    )
 
     install_network_failure = (
         None
@@ -989,6 +1374,28 @@ def diagnose_build_failure(
             ),
         }
 
+    node_code = _extract_runtime_node_code(
+        code, raw_sources if not harness_internal else []
+    )
+    if node_code is not None and node_code in _RUNTIME_NODE_DIAGNOSES:
+        node_title, node_msg, node_hint = _RUNTIME_NODE_DIAGNOSES[node_code]
+        resolved_code = (
+            node_code
+            if not code
+            or code == "authoring_runtime_validation_failed"
+            or code.startswith("runtime_node_")
+            else code
+        )
+        return {
+            "owner": "agent_code",
+            "title": node_title,
+            "message": _sanitize_excerpt(node_msg, secrets)[:500],
+            "action_hint": node_hint,
+            "evidence_excerpt": excerpt,
+            "cause": cause or None,
+            "code": resolved_code,
+        }
+
     if (
         friendly_code_msg is not None
         or code in _CODE_OWNER_CODES
@@ -1000,7 +1407,11 @@ def diagnose_build_failure(
             "message": _sanitize_excerpt(
                 friendly_code_msg
                 or raw_message
-                or "Your agent failed to build or start cleanly.",
+                or (
+                    _RUNTIME_NODE_GENERIC_MESSAGE
+                    if code.startswith("runtime_node_")
+                    else "Your agent failed to build or start cleanly."
+                ),
                 secrets,
             )[:500],
             "action_hint": (

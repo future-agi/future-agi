@@ -25,6 +25,7 @@ DB_RETRY_POLICY = RetryPolicy(
     # Don't retry on validation errors
     non_retryable_error_types=[
         "ValueError",
+        "JudgeTemplateRenderError",
         # A catalog miss and a missing provider key are ValueError
         # subclasses; the names match exactly.
         "ModelNotInCatalog",
@@ -45,6 +46,7 @@ FINALIZE_DB_RETRY_POLICY = RetryPolicy(
     backoff_coefficient=2.0,
     non_retryable_error_types=[
         "ValueError",
+        "JudgeTemplateRenderError",
         "ModelNotInCatalog",
         "MissingProviderKeyError",
         "ValidationError",
@@ -72,6 +74,7 @@ PROVIDER_RETRY_POLICY = RetryPolicy(
         "ProviderValidationError",
         "InsufficientBalanceError",
         "ValueError",
+        "JudgeTemplateRenderError",
         # A catalog miss and a missing provider key are ValueError
         # subclasses; the names match exactly.
         "ModelNotInCatalog",
@@ -110,7 +113,7 @@ EVAL_RETRY_POLICY = RetryPolicy(
     # Exponential backoff
     backoff_coefficient=2.0,
     # Don't retry on evaluation logic errors
-    non_retryable_error_types=["EvalConfigurationError"],
+    non_retryable_error_types=["EvalConfigurationError", "JudgeTemplateRenderError"],
 )
 
 

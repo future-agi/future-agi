@@ -21,6 +21,7 @@ export default function RequestLoggingOffBanner({ logging, storageMode, sx }) {
     <Alert severity="info" data-testid="request-logging-off-banner" sx={sx}>
       Request logging is off, so new requests aren&apos;t stored. Check{" "}
       <Link
+        color="text.link"
         component={RouterLink}
         href={paths.dashboard.gateway.settings}
         underline="hover"

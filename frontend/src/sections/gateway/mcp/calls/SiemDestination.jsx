@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
+  Alert,
   Box,
   Button,
   DialogContent,
@@ -74,14 +75,14 @@ export default function SiemDestination({
         </Typography>
       )}
       {update.isError && (
-        <Typography typography="s2" color="error.main" role="alert">
+        <Alert severity="error">
           {apiErrorMessage(update.error, "The destination was not changed.")}
-        </Typography>
+        </Alert>
       )}
       {remove.isError && (
-        <Typography typography="s2" color="error.main" role="alert">
+        <Alert severity="error">
           {apiErrorMessage(remove.error, "The destination was not deleted.")}
-        </Typography>
+        </Alert>
       )}
       {canManage && (
         <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -145,6 +146,7 @@ export default function SiemDestination({
         showClose
         message={`This permanently deletes ${destination.name} and its delivery history.`}
         confirmLabel="Delete destination"
+        confirmColor="error"
         isLoading={remove.isPending}
       />
     </Box>

@@ -16,11 +16,11 @@ import (
 // ---------------------------------------------------------------------------
 
 func (h *Handlers) resolveVectorStoresProvider(ctx context.Context, rc *models.RequestContext) (providers.VectorStoresProvider, error) {
-	provider, err := h.resolveOpenAIProvider(ctx, rc)
+	provider, orgCfg, err := h.resolveOpenAIProvider(ctx, rc)
 	if err != nil {
 		return nil, err
 	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+	if apiErr := h.admitRoute(rc, orgCfg, rc.Model, provider); apiErr != nil {
 		return nil, apiErr
 	}
 
@@ -104,10 +104,11 @@ func (h *Handlers) proxyVectorStoresChecked(w http.ResponseWriter, r *http.Reque
 	forwardAssistantsHeaders(w, rc, respHeaders)
 
 	// A failed run, run step or vector store file carries the upstream's
-	// last_error: served with its URL credentials removed.
+	// last_error: served with its credentials removed, the request's own
+	// provider credentials and every registered value included.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	w.Write(redactAnswerErrors(respBody))
+	w.Write(redactAnswerErrors(respBody, rc.ProviderSecrets()...))
 }
 
 // ===========================================================================

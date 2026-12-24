@@ -173,7 +173,13 @@ export function normalizeSwaggerSchema(schema) {
   if (!nullable) return result;
   // Orval otherwise emits invalid `interface Name { ... } | null` for named
   // objects. An explicit union produces a type alias and preserves object shape.
-  if (result.properties || result.$ref || result.oneOf || result.anyOf) {
+  if (
+    result.properties ||
+    result.$ref ||
+    result.oneOf ||
+    result.anyOf ||
+    result.allOf
+  ) {
     const annotations = {};
     for (const key of ["default", "description", "readOnly"]) {
       if (Object.hasOwn(result, key)) {
@@ -181,7 +187,13 @@ export function normalizeSwaggerSchema(schema) {
         delete result[key];
       }
     }
-    return { ...annotations, anyOf: [result, { type: "null" }] };
+    const nonNullBranch =
+      Array.isArray(result.allOf) &&
+      result.allOf.length === 1 &&
+      Object.keys(result).length === 1
+        ? result.allOf[0]
+        : result;
+    return { ...annotations, anyOf: [nonNullBranch, { type: "null" }] };
   }
   return { ...result, nullable: true };
 }
@@ -244,6 +256,7 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixDisposition: [],
   AgentFixCandidate: ["verdict"],
   AgentFixCandidateDetail: ["verdict"],
+  AgentFixVerdict: [],
   AgentFixCheckRun: [],
   AgentFixVariationsProgress: [],
   AgentFixBaselineRun: [],
@@ -332,6 +345,18 @@ const RUN_BUDGET_NULLABLE_REFS = {
   SimulationRunPolicyWrite: [],
   RunLimitRefusal: [],
 };
+const RL_UI_NULLABLE_REFS = {
+  RlUiAttemptDetail: ["weighted_reward"],
+  RlUiAttemptRow: ["weighted_reward"],
+  RlUiCompareRun: ["held_out"],
+  RlUiHeldOutStartRequest: ["harness"],
+  RlUiRunDetail: ["lock"],
+  RlUiRunRow: ["lock", "held_out"],
+  RlUiScenarioRow: ["most_common_failure"],
+  RlUiSupport: ["lock"],
+  RlUiWeightedReward: ["progress", "score"],
+  RlUiWorkspaceRunRow: ["active_lock", "run"],
+};
 // Existing definitions where only the listed fields should become nullable,
 // keeping the rest of each definition's schema unchanged.
 const NULLABLE_FIELDS_ONLY = {
@@ -339,6 +364,7 @@ const NULLABLE_FIELDS_ONLY = {
   HarnessJobRead: ["cost"],
   HarnessRunCreate: ["max_credits"],
   HarnessRunCreateResponse: ["max_credits"],
+  HarnessRunSubmitResponse: ["max_credits"],
   ExecuteRunTest: ["max_credits"],
   RunTestExecutionResponse: ["max_credits"],
   CallExecutionRerun: ["max_credits"],
@@ -361,6 +387,7 @@ const NULLABLE_REFS = {
   ...HARNESS_READINESS_NULLABLE_REFS,
   ...ASK_LISTING_NULLABLE_REFS,
   ...RUN_BUDGET_NULLABLE_REFS,
+  ...RL_UI_NULLABLE_REFS,
   // No nested refs; listed so a member's issue ids and a last page's next keep null.
   HarnessSuiteMember: [],
   HarnessSuiteMemberPage: [],
@@ -428,6 +455,7 @@ function hasNullableFields(name) {
     name === "AgentccAPIKeyListItem" ||
     name.startsWith("SimulationEvidence") ||
     name.startsWith("AgentFixIssue") ||
+    name.startsWith("RlUi") ||
     name in NULLABLE_REFS ||
     // A group with no root span in the window has no mean latency.
     name === "WhyAlsoMoved" ||
@@ -599,7 +627,18 @@ function normalizeManagementSpec(spec) {
             "HarnessCompareChange",
           ].includes(name)
             ? normalizeHostStatusSchema(schema)
-            : featureSchemas.has(name)
+            : featureSchemas.has(name) ||
+                name.startsWith("Live") ||
+                name.startsWith("SimulationRunGroup") ||
+                name.startsWith("RunShare") ||
+                name.startsWith("SharedRunReport") ||
+                name.startsWith("RunCost") ||
+                name.startsWith("RunResumePlan") ||
+                name.startsWith("ResumePlanTrial") ||
+                name.startsWith("RunByIdempotencyKey") ||
+                name.startsWith("RunNotCreatedError") ||
+                name === "HarnessRunPlanBlocker" ||
+                name === "HarnessRunPlanReadinessLine"
               ? normalizeSwaggerSchema(schema)
               : sharedSchema(name, withNullableFields(name, schema)),
         ]),
@@ -608,21 +647,43 @@ function normalizeManagementSpec(spec) {
   };
 }
 
+const FORM_DATA_SCHEMA_KEYWORDS = [
+  "minLength",
+  "maxLength",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "pattern",
+  "enum",
+  "minItems",
+  "maxItems",
+  "uniqueItems",
+  "default",
+];
+
 // Orval's Swagger 2 upgrade (@scalar/openapi-upgrader) keeps only a formData
-// field's type, format and description, so an array field loses its items and
-// generates an untyped zod.array(). Put the items back from the source spec.
+// field's type, format and description, dropping array items and scalar bounds.
+// Put those constraints back from the source Swagger 2 spec.
 function withFormDataArrayItems(spec, swagger) {
   Object.entries(swagger.paths || {}).forEach(([pathName, pathSpec]) => {
     Object.entries(pathSpec || {}).forEach(([method, operation]) => {
       if (!HTTP_METHODS.has(method)) return;
       const content = spec.paths?.[pathName]?.[method]?.requestBody?.content;
       (operation.parameters || [])
-        .filter((one) => one.in === "formData" && one.items)
+        .filter((one) => one.in === "formData")
         .forEach((param) => {
           Object.values(content || {}).forEach((media) => {
             const field = media.schema?.properties?.[param.name];
-            if (field?.type === "array" && !field.items) {
+            if (!field) return;
+            if (field.type === "array" && !field.items && param.items) {
               field.items = param.items;
+            }
+            for (const key of FORM_DATA_SCHEMA_KEYWORDS) {
+              if (param[key] !== undefined && field[key] === undefined) {
+                field[key] = param[key];
+              }
             }
           });
         });
@@ -3280,6 +3341,13 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     // seed/fixture UUIDs whose version/variant nibbles are outside RFC 4122
     // v1-v8). Zod v4's `zod.guid()` preserves Zod v3's `zod.string().uuid()`
     // semantics while still rejecting malformed non-UUID strings.
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateApiAgentFixRunsSubmitAttemptBody =",
+      /("?tree"?:\s*zod\.instanceof\()File(\))/,
+      "$1Blob$2",
+      "SimulateApiAgentFixRunsSubmitAttemptBody.tree accepts Blob",
+    );
     zod = zod.replace(/\bzod\.uuid\(\)/g, "zod.guid()");
     fs.writeFileSync(zodOutputPath, zod);
   }

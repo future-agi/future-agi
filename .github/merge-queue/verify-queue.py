@@ -86,6 +86,7 @@ def snapshot(repo):
     require(len(matches) <= 1, f"ambiguous rulesets named {NAME}")
     queue = get(f"{root}/rulesets/{int(matches[0]['id'])}") if matches else None
     rules = get(f"{root}/rules/branches/dev?per_page=100", pages=True)
+    main_rules = get(f"{root}/rules/branches/main?per_page=100", pages=True)
     return {
         "repo": meta["full_name"],
         "allow_merge_commit": meta["allow_merge_commit"],
@@ -95,6 +96,7 @@ def snapshot(repo):
         "native_queue_id": native_queue_id(meta["full_name"]),
         "classic": get(f"{root}/branches/dev/protection"),
         "non_queue_rules": sorted((r for r in rules if r["type"] != "merge_queue"), key=canonical),
+        "main_non_queue_rules": sorted((r for r in main_rules if r["type"] != "merge_queue"), key=canonical),
         "effective_queue": [r for r in rules if r["type"] == "merge_queue"],
         "queue_ruleset": queue,
     }
@@ -128,6 +130,13 @@ def verify(s, expect):
                         for c in p["required_status_checks"]),
                     "unexpected effective status check or strictness")
     require(review, "missing inherited one-approval rule with stale-review dismissal")
+    main_review = any(
+        rule["type"] == "pull_request"
+        and rule["parameters"]["required_approving_review_count"] >= 1
+        and rule["parameters"]["dismiss_stale_reviews_on_push"] is True
+        for rule in s["main_non_queue_rules"]
+    )
+    require(main_review, "main is missing a one-approval rule with stale-review dismissal")
 
     q = s["queue_ruleset"]
     if q is not None:
@@ -150,7 +159,7 @@ def verify(s, expect):
 def unchanged(before, after):
     verify(before, "inactive")
     for key in ("repo", "allow_merge_commit", "allow_squash_merge", "allow_rebase_merge",
-                "allow_auto_merge", "classic", "non_queue_rules"):
+                "allow_auto_merge", "classic", "non_queue_rules", "main_non_queue_rules"):
         require(canonical(before[key]) == canonical(after[key]), f"baseline drift: {key}")
     if before["queue_ruleset"] is not None:
         same_ruleset(before, after)
@@ -181,6 +190,10 @@ class ReadbackTests(unittest.TestCase):
                                  "ruleset_source_type": "Organization", "parameters": {
                                      "required_approving_review_count": 1, "allowed_merge_methods": ["merge"],
                                      "dismiss_stale_reviews_on_push": True}}],
+            "main_non_queue_rules": [{"type": "pull_request", "ruleset_id": REVIEW_ID,
+                                      "ruleset_source_type": "Organization", "parameters": {
+                                          "required_approving_review_count": 1, "allowed_merge_methods": ["merge"],
+                                          "dismiss_stale_reviews_on_push": True}}],
             "queue_ruleset": None, "effective_queue": [], "native_queue_id": None,
             "allow_squash_merge": True, "allow_rebase_merge": False,
         }
@@ -283,6 +296,21 @@ class ReadbackTests(unittest.TestCase):
             verify(self.s, "active")
         with self.assertRaises(ValueError):
             verify(self.s, "inactive")
+
+    def test_main_review_rule_requires_stale_review_dismissal(self):
+        params = self.s["main_non_queue_rules"][0]["parameters"]
+        for key, bad in [("required_approving_review_count", 0), ("dismiss_stale_reviews_on_push", False)]:
+            with self.subTest(key=key):
+                old, params[key] = params[key], bad
+                with self.assertRaisesRegex(ValueError, "main is missing"):
+                    verify(self.s, "inactive")
+                params[key] = old
+
+    def test_main_rules_drift(self):
+        before = json.loads(json.dumps(self.s))
+        self.s["main_non_queue_rules"][0]["parameters"]["allowed_merge_methods"] = ["squash"]
+        with self.assertRaisesRegex(ValueError, "drift: main_non_queue_rules"):
+            unchanged(before, self.s)
 
     def test_unrelated_drift(self):
         before = json.loads(json.dumps(self.s))

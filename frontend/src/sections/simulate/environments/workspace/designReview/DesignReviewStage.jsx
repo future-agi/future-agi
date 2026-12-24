@@ -214,7 +214,7 @@ export default function DesignReviewStage({
   };
 
   const remove = async (kind, item, { skipAgentWarning = false } = {}) => {
-    if (kind !== "tool") {
+    if (kind !== "tool" && kind !== "table") {
       commitRemove({ kind, item });
       return;
     }
@@ -231,7 +231,9 @@ export default function DesignReviewStage({
             .filter((useCase) => mentionsAny(useCase.text, affectedNames))
             .map((useCase) => ({ id: useCase.id, text: useCase.text }));
       const agentCalled =
-        !skipAgentWarning && AGENT_TOOL_SOURCES.has(item.source);
+        kind === "tool" &&
+        !skipAgentWarning &&
+        AGENT_TOOL_SOURCES.has(item.source);
       const fullImpact = {
         ...impact,
         use_cases: matchedUseCases,

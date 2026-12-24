@@ -134,7 +134,7 @@ describe.each(["light", "dark"])("the catalog's links in %s", (mode) => {
   const theme = appTheme(mode);
   const linkColour = () => resolved(theme.palette.text.link);
 
-  it("draws Clear search and Request this app in the link colour", async () => {
+  it("draws Clear search as a bordered button and Request this app in the link colour", async () => {
     renderPage(theme);
     await screen.findAllByTestId(/^row-/);
     await userEvent.type(
@@ -143,9 +143,8 @@ describe.each(["light", "dark"])("the catalog's links in %s", (mode) => {
     );
     await screen.findByText("No apps match");
     expect(
-      getComputedStyle(screen.getByText("Clear search", { selector: "button" }))
-        .color,
-    ).toBe(linkColour());
+      screen.getByText("Clear search", { selector: "button" }),
+    ).toHaveClass("MuiButton-outlined");
     expect(
       getComputedStyle(screen.getByRole("link", { name: "Request this app" }))
         .color,
@@ -205,9 +204,7 @@ describe.each(["light", "dark"])("the selected category in %s", (mode) => {
 
     const selected = getComputedStyle(first);
     const unselected = getComputedStyle(other);
-    expect(selected.backgroundColor).toBe(
-      resolved(theme.palette.text.primary),
-    );
+    expect(selected.backgroundColor).toBe(resolved(theme.palette.text.primary));
     expect(selected.borderColor).toBe(resolved(theme.palette.text.primary));
     expect(selected.color).toBe(resolved(theme.palette.background.paper));
     expect(selected.backgroundColor).not.toBe(unselected.backgroundColor);

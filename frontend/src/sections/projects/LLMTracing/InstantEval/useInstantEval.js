@@ -13,6 +13,7 @@ import {
   buildEvalMapping,
   buildTemplatePayload,
   cleanDefinitions,
+  readDefinition,
 } from "./instantEvalPayloads";
 import { normalizeReads, splitScopeFilters } from "./instantEvalUnits";
 import { ERROR_ANSWER } from "./instantEvalAnswers";
@@ -69,7 +70,9 @@ const sameLabels = (a = [], b = []) =>
 
 const sameDefinitions = (a = {}, b = {}) => {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].every((key) => (a[key] || "") === (b[key] || ""));
+  return [...keys].every(
+    (key) => readDefinition(a, key) === readDefinition(b, key),
+  );
 };
 
 // A saved question is reused only when it asks the same thing of the same
@@ -388,6 +391,7 @@ export async function startAskRun({
   confirmedRows,
   datePreset,
   label,
+  origin,
 }) {
   // A topic is read like a view, by its window alone: never rows by id.
   const handed = topic?.topic_id ? null : ids;
@@ -417,6 +421,9 @@ export async function startAskRun({
         : {}),
       ...(datePreset ? { date_preset: datePreset } : {}),
       ...(label ? { label: String(label).slice(0, 300) } : {}),
+      // Where the question came from: the run's way back, its split by
+      // version and what it checks.
+      ...(origin ? { origin } : {}),
     });
   } catch (error) {
     const known = askError(error);
@@ -847,10 +854,62 @@ export function useLiveTaskCount(taskId, { enabled = true } = {}) {
   return query.data ?? null;
 }
 
-/** Stop a live task answering new rows. Its answers so far are kept. */
+// The most live questions whose answer split one read brings back.
+const LIVE_SPLIT_PAGE_SIZE = 50;
+
+/**
+ * The answer split of the project's live questions, by task id: each as
+ * History reads a run (its questions and per-question counts), for the
+ * Always on cards' bar and Yes count. One read for them all, which the
+ * server keeps for a minute; under the live task list's key, so a Stop
+ * reads it again too.
+ */
+export function useLiveSplits(projectId, { enabled = true } = {}) {
+  const query = useQuery({
+    queryKey: [LIVE_TASKS_KEY, projectId, "splits"],
+    enabled: Boolean(projectId) && enabled,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get(endpoints.project.instantEvalRuns(), {
+        params: {
+          project_id: projectId,
+          live: true,
+          page_size: LIVE_SPLIT_PAGE_SIZE,
+        },
+        signal,
+      });
+      const runs = result(response)?.runs || [];
+      return Object.fromEntries(
+        runs.map((run) => [String(run.task_id), historyRun(run)]),
+      );
+    },
+    staleTime: LIVE_REFRESH_MS,
+    refetchInterval: enabled ? LIVE_REFRESH_MS : false,
+    meta: { errorHandled: true },
+  });
+  return query.data || {};
+}
+
+// The server refuses to pause a task that has not started yet: "Cannot
+// pause eval task with status 'pending'".
+const notStarted = (failure) =>
+  failure?.response?.status === 400 &&
+  /status '?pending'?/i.test(JSON.stringify(failure?.response?.data ?? ""));
+
+/**
+ * Stop a live task answering new rows. Its answers so far are kept (they
+ * are the run's). A task stopped before it started has answered nothing
+ * and cannot be paused, so it is removed instead.
+ */
 export async function stopLiveTask(taskId) {
-  // A body is required: a bodyless POST is dropped on the way out.
-  await axios.post(endpoints.project.pauseEvalTask(taskId), {});
+  try {
+    // A body is required: a bodyless POST is dropped on the way out.
+    await axios.post(endpoints.project.pauseEvalTask(taskId), {});
+  } catch (failure) {
+    if (!notStarted(failure)) throw failure;
+    await axios.post(endpoints.project.markEvalsDeleted(), {
+      eval_task_ids: [taskId],
+    });
+  }
 }
 
 /** Start a stopped live task answering new rows again. */
@@ -987,6 +1046,11 @@ export function historyRun(run, configsById = {}) {
     pending: run.pending || 0,
     // When it last moved: its last answer, or its task's last change.
     lastActivityAt: run.last_activity_at || null,
+    // A random sample of the view: the rows it read of how many.
+    isSample: Boolean(run.is_sample),
+    population: typeof run.population === "number" ? run.population : null,
+    // The days the run read ({ from, to }), or null.
+    window: run.window && typeof run.window === "object" ? run.window : null,
   };
 }
 

@@ -7,6 +7,7 @@ Per-tab endpoints for the Error Feed detail view.
 - GET  /tracer/feed/issues/{cluster_id}/sidebar/       → FeedSidebarView
 - GET  /tracer/feed/issues/{cluster_id}/root-cause/    → FeedRootCauseView
 - POST /tracer/feed/issues/{cluster_id}/deep-analysis/ → FeedDeepAnalysisView
+- GET  /tracer/feed/issues/{cluster_id}/rca-trace/     → FeedRcaTraceView
 """
 
 import structlog
@@ -30,6 +31,8 @@ from tracer.serializers.feed import (
     OverviewApiResponseSerializer,
     OverviewQuerySerializer,
     OverviewResponseSerializer,
+    RcaTraceApiResponseSerializer,
+    RcaTraceResponseSerializer,
     TracesTabApiResponseSerializer,
     TracesTabQuerySerializer,
     TracesTabResponseSerializer,
@@ -340,4 +343,32 @@ class FeedDeepAnalysisView(ErrorFeedLicenseRequired, APIView):
 
         return self._gm.success_response(
             DeepAnalysisDispatchResponseSerializer(result).data
+        )
+
+
+class FeedRcaTraceView(ErrorFeedLicenseRequired, APIView):
+    """GET /tracer/feed/issues/{cluster_id}/rca-trace/"""
+
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @validated_request(
+        responses={200: RcaTraceApiResponseSerializer, **ERROR_RESPONSES},
+    )
+    def get(self, request, cluster_id: str):
+        project_ids, response = _accessible_project_ids_or_response(request, self._gm)
+        if response is not None:
+            return response
+
+        try:
+            trace = feed_service.get_rca_trace(cluster_id, project_ids)
+        except Exception:
+            logger.exception("feed_rca_trace_failed", cluster_id=cluster_id)
+            return self._gm.bad_request("Failed to fetch RCA trace")
+
+        if trace is None:
+            return self._gm.not_found(f"Cluster {cluster_id} not found")
+
+        return self._gm.success_response(
+            RcaTraceResponseSerializer({"trace": trace}).data
         )

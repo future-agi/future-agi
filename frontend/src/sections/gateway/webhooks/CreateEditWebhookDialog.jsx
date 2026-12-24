@@ -25,9 +25,10 @@ import {
   offeredWebhookEvents,
   onlyUnproduced,
 } from "./webhookEvents";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 const HTTP_WARNING =
-  "This URL uses HTTP, so deliveries are not encrypted. Webhook payloads can include event data from your organization. Use an HTTPS URL to protect payloads in transit.";
+  "This URL uses HTTP, so payloads with your organization's event data travel unencrypted. Use an HTTPS URL.";
 
 // The server's rule for a webhook name (futureagi/agentcc/validators.py),
 // checked on the trimmed name: it refuses any other name with a 400.
@@ -230,12 +231,10 @@ const CreateEditWebhookDialog = ({
       open={open}
       onClose={onClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
-      <DialogTitle>
-        {isEdit ? "Edit webhook" : "Create webhook"}
-      </DialogTitle>
+      <DialogTitle>{isEdit ? "Edit webhook" : "Create webhook"}</DialogTitle>
       <DialogContent
         dividers
         sx={{
@@ -382,7 +381,8 @@ const CreateEditWebhookDialog = ({
                   your endpoint expects.
                 </Typography>
               </Box>
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 startIcon={<Glyph name="add" />}
                 sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                 onClick={() =>

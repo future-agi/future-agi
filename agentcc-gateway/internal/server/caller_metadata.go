@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/capability"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -295,7 +296,7 @@ var reservedMetadataKeys = setOf(
 	"request_unavailable", "request_origin",
 	"a2a_task_id", "a2a_context_id",
 	"account_pool_id", "account_pool_scope", "account_pool_workspace_id", "account_pool_recorded",
-	"timeout_ms",
+	"timeout_ms", async.MetaGatewayTimeoutMS,
 
 	// Cost and billing. audio_seconds and input_characters are the units the
 	// cost plugin prices a transcription, translation or speech request on;
@@ -304,7 +305,7 @@ var reservedMetadataKeys = setOf(
 	// operator's alias cost factor.
 	"cost", "cost_source", "cost_base", "cost_markup_percent",
 	// The cost plugin's record of a vendor's stated cost (cost.Metadata*).
-	"cost_reported_unit", "cost_is_byok", "cost_catalogue", "cost_reported_zero",
+	"cost_reported_unit", "cost_is_byok", "cost_catalogue", "cost_reported_zero", "cost_fallback",
 	"billing_mode", "usage_estimated", "billing_estimate",
 	"billing_alert", // An unpriced managed hold
 	// The request log's tool-call record (capability.logTool.write): exact
@@ -327,7 +328,7 @@ var reservedMetadataKeys = setOf(
 	metaSourceChoice,      // The auto pool's managed source choice
 	metaQueuedOrgProvider, // Pinned org provider selected before async enqueue
 	"routing_strategy", "routing_strategy_applied", "routing_rule", "routing_variant",
-	"provider_locked", "provider_lock_target", "race_winner",
+	"provider_locked", "provider_lock_target",
 	"complexity_tier", "complexity_score", "complexity_source", "complexity_provider",
 	"complexity_override", "complexity_original_model",
 	"fallback_model", "fallback_provider", "failover_attempts", "failover_original_provider",

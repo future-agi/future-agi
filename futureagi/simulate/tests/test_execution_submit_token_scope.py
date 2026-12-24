@@ -44,12 +44,10 @@ def test_mint_and_verify_execution_submit_token_roundtrip_and_refusals():
     assert (
         verify_execution_submit_token(token, secret="other-secret", now=1030.0) is None
     )
-    assert (
-        verify_execution_submit_token(
-            token[:-1] + ("A" if token[-1] != "A" else "B"), secret=secret, now=1030.0
-        )
-        is None
-    )
+    # Flip a non-trailing signature character so the decoded 32-byte digest always
+    # changes (the final base64url char of a 32-byte digest has 2 unused low bits).
+    tampered = token[:-2] + ("A" if token[-2] != "A" else "B") + token[-1]
+    assert verify_execution_submit_token(tampered, secret=secret, now=1030.0) is None
 
 
 def test_child_environment_mints_scoped_submit_token_instead_of_shared_secret(

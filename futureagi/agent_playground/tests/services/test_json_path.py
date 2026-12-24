@@ -2,10 +2,12 @@
 
 import pytest
 
+from agent_playground.services.engine.utils import json_path
 from agent_playground.services.engine.utils.json_path import (
     ParsedVariable,
     extract_json_path,
     get_output_schema_for_response_format,
+    nest_inputs,
     parse_variable,
     resolve_variable,
 )
@@ -210,6 +212,41 @@ class TestResolveVariable:
         assert result == [1, 2, 3]
 
 
+@pytest.mark.unit
+class TestResolveVariableOrNone:
+    """JSON-string fallback with a parse cap; None whenever it cannot resolve."""
+
+    def test_json_string_at_limit_resolves_path(self):
+        raw = '{"label": "refund"}'
+        inputs = {"A.response.label": raw}
+        assert (
+            json_path.resolve_variable_or_none("A.response.label", inputs, len(raw))
+            == "refund"
+        )
+
+    def test_json_string_over_limit_is_none(self):
+        raw = '{"label": "refund"}'
+        inputs = {"A.response.label": raw}
+        assert (
+            json_path.resolve_variable_or_none("A.response.label", inputs, len(raw) - 1)
+            is None
+        )
+
+    def test_malformed_json_is_none(self):
+        inputs = {"A.response.label": '{"label": '}
+        assert (
+            json_path.resolve_variable_or_none("A.response.label", inputs, 100) is None
+        )
+
+    def test_missing_variable_is_none(self):
+        assert json_path.resolve_variable_or_none("A.response.label", {}, 100) is None
+
+    def test_parse_json_container_rejects_scalars(self):
+        assert json_path.parse_json_container("1", 100) is None
+        assert json_path.parse_json_container("[1]", 100) == [1]
+        assert json_path.parse_json_container("[1]", 2) is None
+
+
 # =============================================================================
 # get_output_schema_for_response_format
 # =============================================================================
@@ -298,3 +335,30 @@ class TestGetOutputSchemaForResponseFormatDB:
         assert schema["required"] == ["city", "population"]
         assert schema["additional_properties"] is False
         assert schema["properties"]["landmarks"]["type"] == "array"
+
+
+# =============================================================================
+# nest_inputs
+# =============================================================================
+
+
+@pytest.mark.unit
+class TestNestInputs:
+    """Tests for nest_inputs()."""
+
+    def test_dotted_keys_nest_by_node_and_port(self):
+        assert nest_inputs({"A.x": 1, "B.y": 2}) == {"A": {"x": 1}, "B": {"y": 2}}
+
+    def test_extraction_paths_collapse_to_port(self):
+        assert nest_inputs({"A.x.k": {"k": 1}, "A.x[0]": {"k": 1}}) == {
+            "A": {"x": {"k": 1}}
+        }
+
+    def test_plain_keys_kept(self):
+        assert nest_inputs({"q": "v"}) == {"q": "v"}
+
+    def test_plain_key_does_not_overwrite_node(self):
+        assert nest_inputs({"A.x": 1, "A": "plain"}) == {"A": {"x": 1}}
+
+    def test_empty(self):
+        assert nest_inputs({}) == {}

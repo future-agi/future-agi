@@ -154,7 +154,8 @@ def test_project_ids_scope_binds_an_in_predicate(method):
     assert params["pids"] == (OWN, FOREIGN)
 
 
-# The SQL a caller that already passed ``project_id`` sent before this change.
+# The SQL a caller that already passed ``project_id`` sent before the scope
+# check; ``get`` also names the newest-copy order it shares with project_ids.
 def _dev_sql():
     heavy, lean = _active_select_sql(True), _active_select_sql(False)
     return {
@@ -162,8 +163,10 @@ def _dev_sql():
             lambda r: r.get("span-1", project_id=OWN),
             _dedup_sql(
                 "id = %(span_id)s AND project_id = %(pid)s",
-                "LIMIT 1",
+                "ORDER BY _dedup_version DESC, project_id_str DESC,"
+                " trace_id DESC, start_time DESC LIMIT 1",
                 include_heavy=True,
+                extra_inner=("_version AS _dedup_version",),
             ),
             {"span_id": "span-1", "pid": OWN},
         ),
@@ -1097,10 +1100,57 @@ def test_ids_by_project_limit_bounds_the_read():
     assert "lim" not in params
 
 
+@pytest.mark.parametrize(
+    "limit,statements",
+    [(None, 1), (4, 1), (3, 2)],
+    ids=["no-limit", "under-the-limit", "at-the-limit"],
+)
+def test_ids_by_project_lists_a_twice_stored_span_once(limit, statements):
+    """An id that came back twice is returned once. Only where the copies
+    filled the limit, so that ids past it may be missing, is the list read
+    again by id; every other read sends its one statement."""
+
+    class _Client(_RecordingClient):
+        def query(self, sql, parameters=None, settings=None):
+            result = super().query(sql, parameters, settings)
+            if "LIMIT 1 BY id" in sql:
+                return SimpleNamespace(result_rows=[("a",), ("b",), ("c",)])
+            return result
+
+    client = _Client(rows=[("a",), ("a",), ("b",)])
+
+    ids = _reader(client).ids_by_project(OWN, limit=limit)
+
+    assert ids == (["a", "b", "c"] if statements == 2 else ["a", "b"])
+    assert len(client.calls) == statements
+    if statements == 2:
+        sql, params, _ = client.calls[-1]
+        assert sql.endswith("ORDER BY start_time, id LIMIT 1 BY id LIMIT %(lim)s")
+        assert params == client.calls[0][1]
+
+
 def test_ids_by_project_non_positive_limit_reads_nothing():
     client = _RecordingClient(rows=[("span-1",)])
     assert _reader(client).ids_by_project(OWN, limit=0) == []
     assert client.calls == []
+
+
+def test_root_ids_by_project_limit_bounds_the_read():
+    client = _RecordingClient(rows=[("root-1",)])
+    reader = _reader(client)
+
+    assert reader.root_ids_by_project(OWN, limit=3) == ["root-1"]
+    sql, params, _ = client.calls[-1]
+    assert sql.endswith("ORDER BY trace_id, start_time, id LIMIT %(lim)s")
+    assert params["lim"] == 3
+
+    reader.root_ids_by_project(OWN)
+    sql, params, _ = client.calls[-1]
+    assert sql.endswith("ORDER BY trace_id, start_time, id")
+    assert "lim" not in params
+
+    assert reader.root_ids_by_project(OWN, limit=0) == []
+    assert len(client.calls) == 2
 
 
 def _run_evaluation_setup(organization, workspace, custom_eval_config):
@@ -1126,14 +1176,15 @@ def _run_evaluation_setup(organization, workspace, custom_eval_config):
 
 @pytest.mark.django_db
 def test_run_evaluation_over_the_cap_is_refused_before_any_delete(
-    monkeypatch, auth_client, organization, workspace, custom_eval_config
+    monkeypatch, settings, auth_client, organization, workspace, custom_eval_config
 ):
     """A version with more spans than the cap gets a 400 naming the cap; no
     previous result is deleted and nothing is queued."""
     from tracer.views import custom_eval_config as view_module
 
     version = _run_evaluation_setup(organization, workspace, custom_eval_config)
-    monkeypatch.setattr(view_module, "RUN_EVALUATION_MAX_SPANS", 2)
+    # The cap is a setting (RUN_EVALUATION_MAX_SPANS in the environment).
+    settings.RUN_EVALUATION_MAX_SPANS = 2
     # Three ids: what LIMIT 3 returns for a version with more spans.
     reader = _CappedIdsReader(result=["span-1", "span-2", "span-3"])
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
@@ -1181,14 +1232,14 @@ def _record_deletes_and_queues(monkeypatch, view_module, custom_eval_config):
 
 @pytest.mark.django_db
 def test_run_evaluation_exactly_at_the_cap_runs_every_span(
-    monkeypatch, auth_client, organization, workspace, custom_eval_config
+    monkeypatch, settings, auth_client, organization, workspace, custom_eval_config
 ):
     """A version with exactly the cap's number of spans is not refused: every
     span's previous result is deleted and every span is queued."""
     from tracer.views import custom_eval_config as view_module
 
     version = _run_evaluation_setup(organization, workspace, custom_eval_config)
-    monkeypatch.setattr(view_module, "RUN_EVALUATION_MAX_SPANS", 2)
+    settings.RUN_EVALUATION_MAX_SPANS = 2
     # Two ids: LIMIT 3 found no third span.
     reader = _CappedIdsReader(result=["span-1", "span-2"])
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
@@ -1276,3 +1327,46 @@ def test_run_evaluation_deletes_then_dispatches_each_batch(
         ("delete", ["span-4"]),
         ("queue", "span-4"),
     ]
+
+
+@pytest.mark.django_db
+def test_run_evaluation_default_cap_reruns_an_experiment_sized_version(
+    monkeypatch, settings, auth_client, organization, workspace, custom_eval_config
+):
+    """With the default cap, a version of 1,500 spans (an experiment over
+    1,500 dataset rows) is re-run in full, as before the cap: every span's
+    previous result is deleted in batches and every span is queued once."""
+    from tracer.views import custom_eval_config as view_module
+
+    # The settings default and the view's fallback are the same number.
+    assert settings.RUN_EVALUATION_MAX_SPANS == view_module.RUN_EVALUATION_MAX_SPANS
+    max_spans, batch_size = view_module._run_evaluation_limits()
+    assert max_spans == settings.RUN_EVALUATION_MAX_SPANS
+    assert max_spans > 1_500
+    version = _run_evaluation_setup(organization, workspace, custom_eval_config)
+    span_ids = [f"span-{i}" for i in range(1_500)]
+    reader = _CappedIdsReader(result=span_ids)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    events = _record_deletes_and_queues(monkeypatch, view_module, custom_eval_config)
+
+    response = _run_evaluation_post(auth_client, custom_eval_config, version)
+
+    assert response.status_code == 200, response.content
+    assert reader.calls[0][2]["limit"] == max_spans + 1
+    assert [event[1] for event in events if event[0] == "queue"] == span_ids
+    deleted = [event[1] for event in events if event[0] == "delete"]
+    assert [len(batch) for batch in deleted] == [batch_size] * (1_500 // batch_size)
+    assert [span_id for batch in deleted for span_id in batch] == span_ids
+
+
+def test_run_evaluation_cap_falls_back_to_the_view_default(settings):
+    """Without the setting, the view's own default applies; a cap below 1
+    is read as 1."""
+    from tracer.views import custom_eval_config as view_module
+
+    del settings.RUN_EVALUATION_MAX_SPANS
+    assert (
+        view_module._run_evaluation_limits()[0] == view_module.RUN_EVALUATION_MAX_SPANS
+    )
+    settings.RUN_EVALUATION_MAX_SPANS = 0
+    assert view_module._run_evaluation_limits()[0] == 1

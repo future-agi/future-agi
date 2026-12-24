@@ -49,3 +49,65 @@ class TestFiNativeNormalize:
 
     def test_source_name(self, adapter):
         assert adapter.source_name == "traceai"
+
+    def test_normalizes_fi_span_kind_to_gen_ai_span_kind(self, adapter):
+        attrs = {"fi.span.kind": "CHAIN", "input.value": "hello"}
+        result = adapter.normalize(attrs)
+        assert result["gen_ai.span.kind"] == "CHAIN"
+        assert result["fi.span.kind"] == "CHAIN"
+        assert result["input.mime_type"] == "text/plain"
+
+    def test_does_not_overwrite_existing_gen_ai_span_kind(self, adapter):
+        attrs = {"fi.span.kind": "CHAIN", "gen_ai.span.kind": "AGENT"}
+        result = adapter.normalize(attrs)
+        assert result["gen_ai.span.kind"] == "AGENT"
+
+    def test_normalizes_legacy_fi_llm_io_to_standard_io(self, adapter):
+        attrs = {
+            "fi.span.kind": "TOOL",
+            "fi.llm.input": '{"query": "weather"}',
+            "fi.llm.output": "sunny",
+        }
+        result = adapter.normalize(attrs)
+        assert result["input.value"] == '{"query": "weather"}'
+        assert result["input.mime_type"] == "application/json"
+        assert result["output.value"] == "sunny"
+        assert result["output.mime_type"] == "text/plain"
+
+    def test_does_not_overwrite_existing_standard_io(self, adapter):
+        attrs = {
+            "fi.span.kind": "CHAIN",
+            "fi.llm.input": "legacy-in",
+            "input.value": "standard-in",
+            "fi.llm.output": "legacy-out",
+            "output.value": '{"ok": true}',
+        }
+        result = adapter.normalize(attrs)
+        assert result["input.value"] == "standard-in"
+        assert result["input.mime_type"] == "text/plain"
+        assert result["output.value"] == '{"ok": true}'
+        assert result["output.mime_type"] == "application/json"
+
+    def test_huge_numeric_input_falls_back_to_text_plain_without_raising(self, adapter):
+        attrs = {"fi.span.kind": "CHAIN", "input.value": "1" * 5000}
+        result = adapter.normalize(attrs)
+        assert result["input.mime_type"] == "text/plain"
+
+    def test_deeply_nested_json_input_falls_back_to_text_plain_without_raising(
+        self, adapter
+    ):
+        attrs = {
+            "fi.span.kind": "CHAIN",
+            "input.value": "[" * 100000 + "]" * 100000,
+        }
+        result = adapter.normalize(attrs)
+        assert result["input.mime_type"] == "text/plain"
+
+    def test_deeply_nested_legacy_fi_llm_input_does_not_raise(self, adapter):
+        attrs = {
+            "fi.span.kind": "CHAIN",
+            "fi.llm.input": "[" * 700 + "1" + "]" * 700,
+        }
+        result = adapter.normalize(attrs)
+        assert result["gen_ai.trace.source"] == "traceai"
+        assert result["gen_ai.span.kind"] == "CHAIN"

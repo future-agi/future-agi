@@ -873,7 +873,9 @@ describe("a turned-off app", () => {
       )
     );
     expect(
-      within(confirm).getByText(/Future AGI removes the stored key\./),
+      within(confirm).getByText(
+        /Future AGI removes the stored key but doesn.t revoke it\./,
+      ),
     ).toBeTruthy();
     await userEvent.click(
       within(confirm).getByRole("button", { name: "Disconnect app" }),

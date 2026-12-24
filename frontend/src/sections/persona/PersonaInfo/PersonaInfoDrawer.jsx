@@ -1,59 +1,20 @@
-import { Box, Drawer, IconButton } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
+import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
 import PersonaInfo from "./PersonaInfo";
-import Iconify from "src/components/iconify";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
-const PersonaInfoDrawer = ({
-  open,
-  onClose,
-  editPersona,
-  setSelectedTab,
-  persona,
-  onUseInEnvironment,
-}) => {
-  const handleOnSuccess = () => {
-    if (!editPersona) {
-      setSelectedTab("custom");
-    }
-    onClose();
-  };
-  const covered = useDrawerCovered(open);
-  return (
-    <Drawer
-      anchor="right"
-      open={open}
-      onClose={onClose}
-      sx={coveredDrawerSx(covered)}
-    >
-      <Box sx={{ width: 640, height: "100vh", position: "relative" }}>
-        <IconButton
-          onClick={onClose}
-          sx={{
-            position: "absolute",
-            top: "12px",
-            right: "12px",
-            color: "text.primary",
-          }}
-        >
-          <Iconify icon="solar:close-linear" width={14} />
-        </IconButton>
-        <PersonaInfo
-          editPersona={editPersona}
-          onSuccess={handleOnSuccess}
-          onCancel={onClose}
-          persona={persona}
-          onUseInEnvironment={onUseInEnvironment}
-        />
-      </Box>
-    </Drawer>
-  );
-};
+// The environment screens' shared drawer: transparent backdrop so the persona
+// list stays readable, and the shell's own close ×.
+const PersonaInfoDrawer = ({ open, onClose, persona, onUseInEnvironment }) => (
+  <SideDrawer open={open} onClose={onClose} width={640}>
+    <PersonaInfo persona={persona} onUseInEnvironment={onUseInEnvironment} />
+  </SideDrawer>
+);
 
 PersonaInfoDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  // Still passed by PersonaView / PersonaListView; the drawer is read-only.
   editPersona: PropTypes.object,
   setSelectedTab: PropTypes.func,
   persona: PropTypes.object,

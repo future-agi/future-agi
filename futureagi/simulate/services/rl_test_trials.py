@@ -87,6 +87,55 @@ DEFAULT_PROMPT = (
     "You are an agent helping a customer. Use the tools to act. {speech_line}"
     "When the conversation is over, call {terminal}."
 )
+CORPUS_SYSTEM_PROMPT = "Follow the instructions in the prompt carefully and provide your final answer directly."
+CHECKPOINT_VISION_UNSUPPORTED = "checkpoint_vision_unsupported"
+MAX_RETAINED_SCREENSHOTS = 3
+_EARLIER_SCREENSHOT_PLACEHOLDER = "[earlier screenshot omitted]"
+# 1x1 transparent PNG used for screen-environment vision preflight checks.
+_PROBE_PNG_DATA_URI = (
+    "data:image/png;base64,"
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+_AUDIO_MARKER_RE = re.compile(r"^\s*\[audio clip,[^\]]*\]\s*$")
+
+# Verbatim parity with alk/src/fi/alk/trainer_adapters/_core.py:clean_speech_text.
+_REASONING_TAGS = ("think", "thought", "reasoning", "scratchpad", "reflection")
+_TOOL_TAGS = ("tool_call", "function_call", "invoke")
+_REASONING_PATTERNS = tuple(
+    (
+        f"</{tag}>",
+        re.compile(rf"<{tag}(?:\s[^>]*)?>.*?</{tag}>", re.IGNORECASE | re.DOTALL),
+        re.compile(rf"^.*?</{tag}>", re.IGNORECASE | re.DOTALL),
+        re.compile(rf"<{tag}(?:\s[^>]*)?>.*$", re.IGNORECASE | re.DOTALL),
+    )
+    for tag in _REASONING_TAGS
+)
+_TOOL_PATTERNS = tuple(
+    (
+        re.compile(rf"<{tag}(?:\s[^>]*)?>.*?</{tag}>", re.IGNORECASE | re.DOTALL),
+        re.compile(rf"<{tag}(?:\s[^>]*)?>.*$", re.IGNORECASE | re.DOTALL),
+    )
+    for tag in _TOOL_TAGS
+)
+
+
+def clean_speech_text(text: str) -> str:
+    """Strip reasoning blocks and unparsed tool markup before forwarding plain text to ``speech_tool``.
+
+    Handles ``<think>``, ``<thought>``, ``<reasoning>``, ``<scratchpad>``, ``<reflection>``, ``<tool_call>``,
+    ``<function_call>``, and ``<invoke>`` blocks (including unclosed or leading-close fragments). When a plain-text
+    turn contains only reasoning/tool markup, the returned string is empty and the adapter ends the episode.
+    """
+    cleaned = text
+    for close_tag, full_re, leading_re, unclosed_re in _REASONING_PATTERNS:
+        cleaned = full_re.sub("", cleaned)
+        if close_tag in cleaned.lower():
+            cleaned = leading_re.sub("", cleaned)
+        cleaned = unclosed_re.sub("", cleaned)
+    for full_re, unclosed_re in _TOOL_PATTERNS:
+        cleaned = full_re.sub("", cleaned)
+        cleaned = unclosed_re.sub("", cleaned)
+    return cleaned.strip()
 
 
 class _Wait(Exception):
@@ -635,6 +684,181 @@ def _json_of(status: int, content: bytes) -> Any:
         raise _PlatformFault("sandbox_bad_answer") from exc
 
 
+def _audio_format(mime_type: str | None) -> str:
+    lower = str(mime_type or "audio/wav").strip().lower()
+    if lower in ("audio/wav", "audio/x-wav", "audio/wave"):
+        return "wav"
+    if lower in ("audio/mpeg", "audio/mp3"):
+        return "mp3"
+    if "/" in lower:
+        return lower.split("/", 1)[1]
+    return "wav"
+
+
+def _strip_audio_marker(text: str) -> str:
+    """Remove Track C's fallback audio marker text (``[audio clip, ...]``)."""
+    if not text:
+        return ""
+    lines = [line for line in text.splitlines() if not _AUDIO_MARKER_RE.match(line)]
+    return "\n".join(lines).strip()
+
+
+def _block_to_media_part(block: dict[str, Any]) -> dict[str, Any] | None:
+    """Convert a single ORS media block (image or audio-carrying text block) to an OpenAI content part."""
+    block_type = str(block.get("type") or "").strip().lower()
+    if block_type == "image":
+        raw_data = str(block.get("data") or "").strip()
+        if not raw_data:
+            return None
+        if raw_data.startswith("data:"):
+            url = raw_data
+        else:
+            mime = (
+                str(
+                    block.get("mimeType") or block.get("mime_type") or "image/png"
+                ).strip()
+                or "image/png"
+            )
+            url = f"data:{mime};base64,{raw_data}"
+        return {"type": "image_url", "image_url": {"url": url}}
+    detail = block.get("detail")
+    if isinstance(detail, dict):
+        audio = detail.get("futureagi_audio")
+        if isinstance(audio, dict):
+            raw_audio = str(audio.get("data") or "").strip()
+            if raw_audio:
+                return {
+                    "type": "input_audio",
+                    "input_audio": {
+                        "data": raw_audio,
+                        "format": _audio_format(
+                            audio.get("mimeType") or audio.get("mime_type")
+                        ),
+                    },
+                }
+    if block_type == "audio":
+        raw_audio = str(block.get("data") or "").strip()
+        if raw_audio:
+            return {
+                "type": "input_audio",
+                "input_audio": {
+                    "data": raw_audio,
+                    "format": _audio_format(
+                        block.get("mimeType") or block.get("mime_type")
+                    ),
+                },
+            }
+    return None
+
+
+def _blocks_to_openai_content(
+    blocks: list[Any] | None, *, text_separator: str = "\n\n"
+) -> str | list[dict[str, Any]]:
+    """Convert ORS blocks into either a plain string (when text-only, preserving exact
+    legacy request bodies) or a list of OpenAI multimodal content parts (stripping audio
+    fallback marker text)."""
+    raw_blocks = [b for b in (blocks or []) if isinstance(b, dict)]
+    parts: list[dict[str, Any]] = []
+    text_only_pieces: list[str] = []
+    has_media = False
+    for block in raw_blocks:
+        media_part = _block_to_media_part(block)
+        if media_part is not None:
+            has_media = True
+            parts.append(media_part)
+            continue
+        raw_text = str(block.get("text") or "")
+        cleaned = _strip_audio_marker(raw_text)
+        if raw_text and not cleaned and _AUDIO_MARKER_RE.match(raw_text):
+            continue
+        text_only_pieces.append(raw_text)
+        if cleaned:
+            parts.append({"type": "text", "text": cleaned})
+    if not has_media:
+        return text_separator.join(text_only_pieces)
+    return parts
+
+
+def _media_parts_of(answer: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Extract OpenAI media content parts (``image_url`` / ``input_audio``) from an ORS tool answer."""
+    if not answer or not answer.get("ok"):
+        return []
+    output = answer.get("output") or {}
+    parts: list[dict[str, Any]] = []
+    for block in output.get("blocks") or []:
+        if not isinstance(block, dict):
+            continue
+        media_part = _block_to_media_part(block)
+        if media_part is not None:
+            parts.append(media_part)
+    return parts
+
+
+def _trim_screenshot_history(
+    messages: list[dict[str, Any]],
+    *,
+    max_screenshots: int = MAX_RETAINED_SCREENSHOTS,
+) -> list[dict[str, Any]]:
+    """Keep all initial prompt images (message 1) and the last ``max_screenshots``
+    subsequent screenshots, replacing older screenshots with a short text placeholder."""
+    image_positions: list[tuple[int, int]] = []
+    for msg_idx, msg in enumerate(messages):
+        if msg.get("role") != "user" or msg_idx == 1:
+            continue
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+        for part_idx, part in enumerate(content):
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                image_positions.append((msg_idx, part_idx))
+    if len(image_positions) <= max_screenshots:
+        return messages
+    drop_positions = set(
+        image_positions[:-max_screenshots] if max_screenshots > 0 else image_positions
+    )
+    trimmed: list[dict[str, Any]] = []
+    for msg_idx, msg in enumerate(messages):
+        content = msg.get("content")
+        if not isinstance(content, list):
+            trimmed.append(msg)
+            continue
+        new_content = [
+            {"type": "text", "text": _EARLIER_SCREENSHOT_PLACEHOLDER}
+            if (msg_idx, part_idx) in drop_positions
+            else part
+            for part_idx, part in enumerate(content)
+        ]
+        trimmed.append({**msg, "content": new_content})
+    return trimmed
+
+
+def _is_screen_environment(playable: rl_sessions.Playable) -> bool:
+    """True when the playable runs a visual screen/browser/desktop surface requiring vision."""
+    if playable.lock is not None:
+        from simulate.services.browser_surface import detect_surface_kind
+        from simulate.services.hosted_harness import authored_contract_data
+
+        environment = playable.lock.environment
+        payload = getattr(environment, "payload", None)
+        contract = authored_contract_data(environment)
+        if detect_surface_kind(payload, contract=contract, is_payload=True) in (
+            "browser",
+            "desktop",
+        ):
+            return True
+    env_rel = getattr(playable, "environment_release", None)
+    manifest = getattr(env_rel, "manifest", None) if env_rel is not None else None
+    if isinstance(manifest, dict):
+        if str(manifest.get("surface") or "").strip().lower() in ("browser", "desktop"):
+            return True
+        needs = manifest.get("environment_needs") or []
+        if isinstance(needs, (list, tuple)) and any(
+            str(item).strip().lower() in ("browser", "desktop") for item in needs
+        ):
+            return True
+    return False
+
+
 def _text_of(answer: dict[str, Any] | None) -> str:
     if answer is None:
         return json.dumps({"error": "tool_failed"})
@@ -643,9 +867,17 @@ def _text_of(answer: dict[str, Any] | None) -> str:
             {"error": answer.get("error"), "reason": answer.get("reason")}
         )
     output = answer.get("output") or {}
-    return "\n".join(
-        str(block.get("text") or "") for block in output.get("blocks") or []
-    )
+    pieces: list[str] = []
+    for block in output.get("blocks") or []:
+        if not isinstance(block, dict):
+            continue
+        if _block_to_media_part(block) is not None:
+            continue
+        raw_text = str(block.get("text") or "")
+        if _AUDIO_MARKER_RE.match(raw_text):
+            continue
+        pieces.append(raw_text)
+    return "\n".join(pieces)
 
 
 def _finished(answer: dict[str, Any] | None) -> bool:
@@ -967,16 +1199,26 @@ def _ask(
     raise _CheckpointFault(last)
 
 
-def _preflight(evaluation: RlEvaluation, key: str) -> str | None:
+def _preflight(
+    evaluation: RlEvaluation, key: str, *, requires_vision: bool = False
+) -> str | None:
     """One tiny completion before the first sandbox boots: None when the checkpoint answers,
     else the code the evaluation stops with. A 400 or 422 still proves it is up (some servers
-    refuse ``max_tokens``); the real turns judge its answers. Only the status is read: the body
-    is never downloaded. A checkpoint still rate-limiting after the retry is up but busy, so the
-    trial waits for its ``Retry-After`` rather than failing the evaluation."""
+    refuse ``max_tokens``); the real turns judge its answers. When ``requires_vision`` is true,
+    sends a 1x1 PNG probe and refuses with ``checkpoint_vision_unsupported`` if the policy
+    rejects image input (never grading a blind model)."""
     from agentcc.services.url_safety import build_ssrf_safe_session
 
     turn_timeout = float(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS)
     busy: timedelta | None = None
+    probe_content: Any = (
+        [
+            {"type": "text", "text": "ping"},
+            {"type": "image_url", "image_url": {"url": _PROBE_PNG_DATA_URI}},
+        ]
+        if requires_vision
+        else "ping"
+    )
     with build_ssrf_safe_session(
         "the checkpoint endpoint is not a public address"
     ) as http:
@@ -986,25 +1228,46 @@ def _preflight(evaluation: RlEvaluation, key: str) -> str | None:
             deadline = time.monotonic() + turn_timeout
             try:
                 with _deadline_guard(http, deadline) as aborted:
+                    payload: dict[str, Any] = {
+                        "model": evaluation.policy_model,
+                        "messages": [{"role": "user", "content": probe_content}],
+                        "max_tokens": 1,
+                    }
                     response = _post_bounded(
                         http,
                         f"{evaluation.policy_base_url}/chat/completions",
                         deadline=deadline,
                         aborted=aborted,
-                        json={
-                            "model": evaluation.policy_model,
-                            "messages": [{"role": "user", "content": "ping"}],
-                            "max_tokens": 1,
-                        },
+                        json=payload,
                         headers={"Authorization": f"Bearer {key}"},
                     )
                     status = response.status_code
                     busy = _retry_after(response) if status == 429 else None
                     response.close()
+                    if requires_vision and status in (400, 422):
+                        # Re-probe without max_tokens so a server that only dislikes
+                        # max_tokens passes, while one rejecting image_url fails cleanly.
+                        retry_payload = {
+                            "model": evaluation.policy_model,
+                            "messages": [{"role": "user", "content": probe_content}],
+                        }
+                        retry_resp = _post_bounded(
+                            http,
+                            f"{evaluation.policy_base_url}/chat/completions",
+                            deadline=deadline,
+                            aborted=aborted,
+                            json=retry_payload,
+                            headers={"Authorization": f"Bearer {key}"},
+                        )
+                        status = retry_resp.status_code
+                        busy = _retry_after(retry_resp) if status == 429 else None
+                        retry_resp.close()
+                        if status in (400, 422):
+                            return CHECKPOINT_VISION_UNSUPPORTED
             except (*_UNREACHABLE, requests.Timeout):
                 busy = None
                 continue
-            if status < 300 or status in (400, 422):
+            if status < 300 or (not requires_vision and status in (400, 422)):
                 return None
             if status == 429 or status >= 500:
                 continue
@@ -1086,8 +1349,11 @@ def _play(
     if not evaluation.trial_rows.filter(state=Trial.State.GRADED).exists():
         # Until one trial is graded, prove the checkpoint answers before booting a sandbox:
         # a checkpoint that is down fails the evaluation now, with nothing booted.
+        requires_vision = _is_screen_environment(playable)
         try:
-            if (fault := _preflight(evaluation, key)) is not None:
+            if (
+                fault := _preflight(evaluation, key, requires_vision=requires_vision)
+            ) is not None:
                 raise _Stop(fault)
         except _Wait as wait:
             if wait.busy and trial.busy_waits >= MAX_CHECKPOINT_WAITS:
@@ -1116,34 +1382,37 @@ def _play(
         *_relay(session, "GET", f"{name}/task_tools", query="format=openai")
     )
     tools = list(listing.get("tools") or [])
-    terminal = str((listing.get("terminal_tool") or {}).get("name") or "")
+    terminal_spec = listing.get("terminal_tool") or {}
+    terminal = str(terminal_spec.get("name") or "")
+    raw_terminal_arg = terminal_spec.get("arg")
+    terminal_arg = (
+        str(raw_terminal_arg).strip() or None
+        if isinstance(raw_terminal_arg, str)
+        else None
+    )
     if not terminal:
         raise _PlatformFault("no_terminal_tool")
     speech = _speech_of(listing, tools)
-    blocks = [
-        str(block.get("text") or "")
-        for block in prompt or []
-        if isinstance(block, dict)
-    ]
+    prompt_content = _blocks_to_openai_content(prompt, text_separator="\n\n")
     # An episode with a simulated customer (it publishes a speech tool) opens with the
     # customer's first line, so a customer turn has already run.
     customer_spoke = speech is not None
     if customer_spoke:
         rl_sessions.mark_customer_turn(session)
-    messages: list[dict[str, Any]] = [
-        {
-            "role": "system",
-            "content": evaluation.agent_prompt
-            or DEFAULT_PROMPT.format(
-                speech_line=(
-                    f"Speak to the customer only by calling {speech}. "
-                    if speech
-                    else ""
-                ),
-                terminal=terminal,
+    if evaluation.agent_prompt:
+        system_prompt = evaluation.agent_prompt
+    elif terminal_arg is not None and speech is None:
+        system_prompt = CORPUS_SYSTEM_PROMPT
+    else:
+        system_prompt = DEFAULT_PROMPT.format(
+            speech_line=(
+                f"Speak to the customer only by calling {speech}. " if speech else ""
             ),
-        },
-        {"role": "user", "content": "\n\n".join(blocks)},
+            terminal=terminal,
+        )
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": prompt_content},
     ]
     episode = _Episode(trial, session, name)
     began = time.monotonic()
@@ -1155,13 +1424,14 @@ def _play(
             evaluation.deadline_at and timezone.now() >= evaluation.deadline_at
         ):
             if customer_spoke:
-                episode.call(terminal, {})
+                episode.call(terminal, {terminal_arg: ""} if terminal_arg else {})
             raise _Ungraded("evaluation_timeout")
         episode.session = _touch(episode.session)
         _mark_checkpoint_asked(trial)
         try:
+            outbound_messages = _trim_screenshot_history(messages)
             try:
-                message = _ask(evaluation, key, trial, messages, tools)
+                message = _ask(evaluation, key, trial, outbound_messages, tools)
             except _Wait as wait:
                 if wait.busy and trial.busy_waits >= MAX_CHECKPOINT_WAITS:
                     raise _CheckpointFault("checkpoint_busy") from None
@@ -1176,23 +1446,44 @@ def _play(
             )
             if not tool_calls:
                 text = _content_text(content)
-                if not (text.strip() and speech):
-                    break
-                answer = episode.call(speech, {"message": text})
-                if not customer_spoke:
-                    customer_spoke = True
-                    rl_sessions.mark_customer_turn(episode.session)
-                if _finished(answer):
+                if speech:
+                    if not text.strip():
+                        break
+                    answer = episode.call(speech, {"message": text})
+                    if not customer_spoke:
+                        customer_spoke = True
+                        rl_sessions.mark_customer_turn(episode.session)
+                    if _finished(answer):
+                        finished = True
+                        break
+                    reply_media = _media_parts_of(answer)
+                    reply_text = _text_of(answer)
+                    if reply_media:
+                        user_parts: list[dict[str, Any]] = []
+                        if reply_text:
+                            user_parts.append({"type": "text", "text": reply_text})
+                        user_parts.extend(reply_media)
+                        messages.append({"role": "user", "content": user_parts})
+                    else:
+                        messages.append({"role": "user", "content": reply_text})
+                    continue
+                if terminal_arg is not None:
+                    cleaned = clean_speech_text(text)
+                    answer = episode.call(terminal, {terminal_arg: cleaned})
+                    if not _finished(answer):
+                        raise _PlatformFault("terminal_not_finished")
                     finished = True
                     break
-                messages.append({"role": "user", "content": _text_of(answer)})
-                continue
+                break
+            turn_media_parts: list[dict[str, Any]] = []
             for call in tool_calls:
                 if time.monotonic() >= last_start or (
                     evaluation.deadline_at and timezone.now() >= evaluation.deadline_at
                 ):
                     if customer_spoke:
-                        episode.call(terminal, {})
+                        episode.call(
+                            terminal, {terminal_arg: ""} if terminal_arg else {}
+                        )
                     raise _Ungraded("evaluation_timeout")
                 function = call.get("function") or {}
                 tool = str(function.get("name") or "")
@@ -1220,18 +1511,21 @@ def _play(
                         "content": _text_of(answer),
                     }
                 )
+                turn_media_parts.extend(_media_parts_of(answer))
+            if not finished and turn_media_parts:
+                messages.append({"role": "user", "content": turn_media_parts})
         except _CheckpointFault as fault:
             if customer_spoke:
                 # A customer turn ran, so the episode is charged once; its reward is not
                 # the checkpoint's, so it is not counted.
-                episode.call(terminal, {})
+                episode.call(terminal, {terminal_arg: ""} if terminal_arg else {})
             raise _Ungraded(fault.code) from fault
         if finished:
             break
     if not finished:
         # The rollout ended (the model stopped, or a limit was reached): the world grades what
         # happened, as for a trainer's rollout that ran out of turns.
-        answer = episode.call(terminal, {})
+        answer = episode.call(terminal, {terminal_arg: ""} if terminal_arg else {})
         if not _finished(answer):
             raise _PlatformFault("terminal_not_finished")
     session = episode.session
@@ -1243,4 +1537,13 @@ def _play(
     )
 
 
-__all__ = ["advance", "begin", "counts", "play_trial", "stop_reason_of"]
+__all__ = [
+    "CHECKPOINT_VISION_UNSUPPORTED",
+    "CORPUS_SYSTEM_PROMPT",
+    "advance",
+    "begin",
+    "clean_speech_text",
+    "counts",
+    "play_trial",
+    "stop_reason_of",
+]

@@ -28,6 +28,18 @@ import { useObserveHeader } from "src/sections/project/context/ObserveHeaderCont
 // Shared observe components
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
 import FilterChips from "../LLMTracing/FilterChips";
+import TopicFilterBar from "src/sections/topics/explore/TopicFilterBar";
+import { useTopicFilterPending } from "src/sections/topics/explore/topicFilterStore";
+import { useObserveTopicColumn } from "src/sections/topics/explore/observe/useObserveTopicColumn";
+import {
+  TOPIC_COLUMN_ID,
+  splitTopicVisibility,
+  topicColumnEntry,
+  withTopicOfList,
+  withoutTopicColumn,
+} from "src/sections/topics/explore/observe/observeTopicColumn";
+import { readTopicFilter } from "src/sections/topics/explore/topicSessionsLink";
+import { useTopicFilterMeta } from "src/sections/topics/explore/topicFilterStore";
 import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
 import { buildAddEvalsDraft } from "../LLMTracing/buildAddEvalsDraft";
 import SelectAllBanner from "../LLMTracing/SelectAllBanner";
@@ -196,6 +208,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const { observeId: routeObserveId } = useParams();
   const observeId = isUserMode ? null : routeObserveId;
   const navigate = useNavigate();
+  // Opened on a topic still sorting, with no session yet: the topic bar's
+  // "Sorting into <topic>…" stands in place of the chart and the grid.
+  const topicPending =
+    useTopicFilterPending("sessions", globalThis.location?.search) &&
+    !isUserMode;
   const queryClient = useQueryClient();
   const sessionGridApiRef = useRef(null);
   const {
@@ -222,7 +239,14 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   );
 
   // --- Extra filters from TraceFilterPanel (popover) ---
-  const [extraFilters, setExtraFilters] = useState([]);
+  const [extraFilters, setExtraFiltersRaw] = useState([]);
+  // Saved filters hide the chips strip until they change again, as on the
+  // Trace page.
+  const [filterChipsSaved, setFilterChipsSaved] = useState(false);
+  const setExtraFilters = useCallback((value) => {
+    setExtraFiltersRaw(value);
+    setFilterChipsSaved(false);
+  }, []);
   const [isFilterOpen, setIsFilterOpen] = useUrlState(
     "sessionFilterOpen",
     false,
@@ -342,10 +366,27 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       }),
     [finalFilters, dateFilter],
   );
-  // Evaluate → Ask a question: the Ask page, about the sessions in view.
+  // The Topic column (Insights › Topics), and what the project's Topics
+  // counts.
+  const topicColumn = useObserveTopicColumn({
+    projectId: isUserMode ? null : observeId,
+    list: "sessions",
+  });
+  const topicUnit = topicColumn.unit;
+  // Evaluate → Ask a question: the Ask page, about the sessions in view,
+  // with the list's topic filter when one is on.
   const openAsk = useCallback(() => {
-    navigate(askLink(observeId, sessionViewSeed));
-  }, [observeId, sessionViewSeed, navigate]);
+    // Only a topic of sessions narrows the Sessions list (a project whose
+    // Topics counts traces opens its topics in Trace).
+    const topicFilter =
+      isUserMode || topicUnit === "traces"
+        ? null
+        : readTopicFilter(globalThis.location?.search);
+    const named = useTopicFilterMeta.getState().sessions?.name;
+    navigate(
+      askLink(observeId, withTopicOfList(sessionViewSeed, topicFilter, named)),
+    );
+  }, [observeId, sessionViewSeed, navigate, isUserMode, topicUnit]);
   const openInsights = useCallback(() => {
     navigate(insightsReportLink(observeId, sessionViewSeed));
   }, [observeId, sessionViewSeed, navigate]);
@@ -781,6 +822,55 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeViewConfig]);
 
+  // Save keeps the filters for this project: in the saved view when one is
+  // open, else in this browser, and they come back on the next visit.
+  // After the saved-view effect above, which clears them on the default tab.
+  const filtersStorageKey = isUserMode
+    ? null
+    : `observe-sessions-filters-${observeId}`;
+  const restoredFiltersKeyRef = useRef(null);
+  useEffect(() => {
+    if (!filtersStorageKey || activeViewTabId) return;
+    if (restoredFiltersKeyRef.current === filtersStorageKey) return;
+    restoredFiltersKeyRef.current = filtersStorageKey;
+    try {
+      const raw = localStorage.getItem(filtersStorageKey);
+      const restored = hydrateStoredFilterList(
+        raw ? JSON.parse(raw)?.extra_filters : [],
+      );
+      if (restored.length) {
+        setExtraFiltersRaw(restored);
+        setFilterChipsSaved(true);
+      }
+    } catch {
+      /* ignore a corrupted entry */
+    }
+  }, [filtersStorageKey, activeViewTabId]);
+  const saveFilters = useCallback(() => {
+    if (activeViewTabId) {
+      handleSaveView();
+    } else {
+      try {
+        localStorage.setItem(
+          filtersStorageKey,
+          JSON.stringify({ extra_filters: extraFilters }),
+        );
+      } catch {
+        /* quota exceeded */
+      }
+      enqueueSnackbar("Filters saved", { variant: "success" });
+    }
+    setFilterChipsSaved(true);
+  }, [activeViewTabId, handleSaveView, filtersStorageKey, extraFilters]);
+  const forgetSavedFilters = useCallback(() => {
+    if (!filtersStorageKey) return;
+    try {
+      localStorage.removeItem(filtersStorageKey);
+    } catch {
+      /* noop */
+    }
+  }, [filtersStorageKey]);
+
   // --- Replay sessions ---
   const {
     openReplaySessionDrawer,
@@ -851,15 +941,39 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const { canEdit: canAddScenarios } = useSimulationAccess();
   // Any selection goes, select-all included: drafting runs 20 at a time.
   const bulkActions = useMemo(() => {
-    let disabledReason = null;
-    if (!observeId) disabledReason = EVIDENCE_COPY.actionNoProject;
-    else if (!canAddScenarios) disabledReason = HANDOFF_COPY.viewer;
-    return sessionBulkActions.map((one) =>
-      one.id === EVIDENCE_ACTION_ID
-        ? { ...one, disabled: Boolean(disabledReason), disabledReason }
-        : one,
-    );
-  }, [sessionBulkActions, observeId, canAddScenarios]);
+    let evidenceDisabledReason = null;
+    if (!observeId) evidenceDisabledReason = EVIDENCE_COPY.actionNoProject;
+    else if (!canAddScenarios) evidenceDisabledReason = HANDOFF_COPY.viewer;
+    const replayDisabledReason = !observeId
+      ? EVIDENCE_COPY.actionNoProject
+      : null;
+    const queueDisabledReason =
+      !observeId && selectAll ? EVIDENCE_COPY.actionNoProject : null;
+    return sessionBulkActions.map((one) => {
+      if (one.id === EVIDENCE_ACTION_ID) {
+        return {
+          ...one,
+          disabled: Boolean(evidenceDisabledReason),
+          disabledReason: evidenceDisabledReason,
+        };
+      }
+      if (one.id === REPLAY_ACTION_ID) {
+        return {
+          ...one,
+          disabled: Boolean(replayDisabledReason),
+          disabledReason: replayDisabledReason,
+        };
+      }
+      if (one.id === "annotation-queue") {
+        return {
+          ...one,
+          disabled: Boolean(queueDisabledReason),
+          disabledReason: queueDisabledReason,
+        };
+      }
+      return one;
+    });
+  }, [sessionBulkActions, observeId, canAddScenarios, selectAll]);
   useEffect(() => {
     if (!selectAll) setSessionFilterSelectionMode(false);
   }, [selectAll]);
@@ -875,6 +989,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       if (action === EVIDENCE_ACTION_ID) {
         setEvidenceAnchor(event?.currentTarget || null);
       } else if (action === REPLAY_ACTION_ID) {
+        if (!observeId) return;
         const replayData = {
           project_id: observeId,
           replay_type: REPLAY_MODULES.SESSIONS,
@@ -892,10 +1007,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           },
         });
       } else if (action === "annotation-queue") {
+        if (!observeId && selectAll) return;
         // Choosing the queue action is an explicit request to operate on the
         // header's inverted select-all set. Switch to the server-side filter
         // contract immediately; `toggledNodes` remains the exclusion list.
-        if (selectAll && !sessionFilterSelectionMode) {
+        if (observeId && selectAll && !sessionFilterSelectionMode) {
           setSessionFilterSelectionMode(true);
         }
         setQueueAnchorEl(event?.currentTarget || null);
@@ -1016,13 +1132,40 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     }
   }, [sessionColumns]);
 
+  // --- Topic column (Insights › Topics) ---
+  const showTopicColumn = topicColumn.enabled;
+  const setTopicColumnVisible = topicColumn.setVisible;
+  // View columns lists the Topic column too; its choice is the viewer's
+  // own, never sent with the project's column visibility.
+  const handleSessionColumnVisibility = useCallback(
+    (data) => {
+      const { topic, rest } = splitTopicVisibility(data);
+      if (topic !== undefined) {
+        setTopicColumnVisible(topic);
+        getLiveSessionGridApi(sessionGridApiRef)?.setColumnsVisible?.(
+          [TOPIC_COLUMN_ID],
+          topic,
+        );
+      }
+      onSessionVisibilityColumnChange(rest);
+    },
+    [onSessionVisibilityColumnChange, setTopicColumnVisible],
+  );
+  const setSessionColumnsWithoutTopic = useCallback(
+    (next) => setSessionColumns(withoutTopicColumn(next)),
+    [],
+  );
+
   // --- Column config for display panel ---
   const displayColumns = useMemo(() => {
-    return sessionColumns.map((col) => ({
+    const listed = sessionColumns.map((col) => ({
       ...col,
       isVisible: resolveColumnVisibility(col, updateObj),
     }));
-  }, [sessionColumns, updateObj]);
+    return showTopicColumn
+      ? [...listed, topicColumnEntry(topicColumn.visible)]
+      : listed;
+  }, [sessionColumns, updateObj, showTopicColumn, topicColumn.visible]);
 
   // --- Custom columns ---
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
@@ -1109,6 +1252,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onApplyExtraFilters={(filters) => {
           startObserveFilterTimer("panel", filters?.length ?? 0);
           setExtraFilters(filters);
+          // The panel's Clear all forgets saved filters, as on Trace.
+          if (!filters?.length) forgetSavedFilters();
         }}
         onApplyCompareExtraFilters={(filters) => {
           startObserveFilterTimer("panel", filters?.length ?? 0);
@@ -1244,10 +1389,14 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         />
       </Suspense>
 
+      {/* Opened from a topic: "Topic is <name> ×", its count and the way
+          back to the topic page. */}
+      {!isUserMode && <TopicFilterBar list="sessions" />}
+
       {/* Filter chips. Inject `display_name` so chips render the column's
           human-readable label instead of the raw snake_case / UUID id. */}
       <FilterChips
-        extraFilters={extraFilters.map((f) => ({
+        extraFilters={(filterChipsSaved ? [] : extraFilters).map((f) => ({
           ...f,
           display_name:
             f.display_name ||
@@ -1263,7 +1412,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onClearAll={() => {
           setExternalFilterAnchor(null);
           setExtraFilters([]);
+          forgetSavedFilters();
         }}
+        // A project's strip saves; the all-projects (user) view has none.
+        onSave={filtersStorageKey ? saveFilters : undefined}
         onAddFilter={(anchorEl) => {
           setExternalFilterAnchor(anchorEl || null);
           setIsFilterOpen(true);
@@ -1275,7 +1427,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       />
 
       {/* Graph — hidden in user mode (no project context) */}
-      {!isUserMode && (
+      {!isUserMode && !topicPending && (
         <Box sx={{ px: 2 }}>
           <Suspense fallback={null}>
             <CompareGraphPair
@@ -1303,7 +1455,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       )}
 
       <SelectAllBanner
-        visible={selectAll && !sessionFilterSelectionMode}
+        visible={Boolean(observeId) && selectAll && !sessionFilterSelectionMode}
         visibleCount={
           getLiveSessionGridApi(sessionGridApiRef)?.getDisplayedRowCount?.() ||
           0
@@ -1315,14 +1467,23 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         }
         totalMatchingIsLowerBound={totalRowCountIsLowerBound}
         noun="session"
-        onSelectAll={() => setSessionFilterSelectionMode(true)}
+        onSelectAll={() => {
+          if (observeId) setSessionFilterSelectionMode(true);
+        }}
       />
 
       {/* Content */}
+      {/* Kept mounted while a topic sorts (its reads fill the list in), but
+          not shown: an empty header under "Sorting into…" read as a list. */}
       <Box
         display="flex"
         flexDirection="column"
-        sx={{ flex: 1, height: "100%" }}
+        data-testid="sessions-grid-area"
+        sx={{
+          flex: 1,
+          height: "100%",
+          ...(topicPending && { visibility: "hidden" }),
+        }}
       >
         <SessionGrid
           columns={sessionColumns}
@@ -1342,6 +1503,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           canonicalOrderRef={canonicalOrderRef}
           isOnSavedView={Boolean(activeViewConfig)}
           userIdForUserMode={userIdForUserMode}
+          topicColumn={topicColumn}
         />
       </Box>
 
@@ -1351,8 +1513,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onClose={() => setOpenColumnConfigure(false)}
         anchorEl={columnConfigureRef?.current}
         columns={displayColumns}
-        onColumnVisibilityChange={onSessionVisibilityColumnChange}
-        setColumns={setSessionColumns}
+        onColumnVisibilityChange={handleSessionColumnVisibility}
+        setColumns={setSessionColumnsWithoutTopic}
         defaultGrouping="Session Columns"
       />
 

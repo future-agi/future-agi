@@ -380,7 +380,7 @@ func (p *Plugin) chargeLegacyKeyTokens(rc *models.RequestContext) {
 // rate_limit_tpm ceiling, preserving code "token_rate_limit_exceeded".
 func keyTokenLimitExceeded(scopeHeader string, limit, remaining int64, resetSeconds int) *models.APIError {
 	field := "rate_limit_tpm"
-	return &models.APIError{
+	return (&models.APIError{
 		Status:  http.StatusTooManyRequests,
 		Type:    "rate_limit_error",
 		Code:    "token_rate_limit_exceeded",
@@ -400,7 +400,7 @@ func keyTokenLimitExceeded(scopeHeader string, limit, remaining int64, resetSeco
 			"x-ratelimit-remaining-tokens": strconv.FormatInt(remaining, 10),
 			"x-ratelimit-reset-tokens":     strconv.Itoa(resetSeconds),
 		},
-	}
+	}).MarkLimitRefusal()
 }
 
 // rateLimitExceeded is the 429 for a request any scope or dimension refused.
@@ -439,7 +439,7 @@ func rateLimitExceeded(l limitName, scopeHeader, dimension string, limit, remain
 	if dimension == dimConcurrency && l != limitPerKeyParallel {
 		code = "concurrency_limit_exceeded"
 	}
-	return &models.APIError{
+	return (&models.APIError{
 		Status: http.StatusTooManyRequests,
 		Type:   "rate_limit_error",
 		Code:   code,
@@ -455,7 +455,7 @@ func rateLimitExceeded(l limitName, scopeHeader, dimension string, limit, remain
 		RetryAfterSec: resetSeconds,
 		RetryAfter:    strconv.Itoa(resetSeconds),
 		Headers:       headers,
-	}
+	}).MarkLimitRefusal()
 }
 
 // oversizedTokenLimitExceeded builds a non-retryable 429 when a single
@@ -468,7 +468,7 @@ func oversizedTokenLimitExceeded(l limitName, scopeHeader string, limit, estimat
 	if isKeyOwnTPM {
 		code = "token_rate_limit_exceeded"
 	}
-	return &models.APIError{
+	return (&models.APIError{
 		Status: http.StatusTooManyRequests,
 		Type:   "rate_limit_error",
 		Code:   code,
@@ -487,7 +487,7 @@ func oversizedTokenLimitExceeded(l limitName, scopeHeader string, limit, estimat
 			"x-ratelimit-limit-tokens":     strconv.FormatInt(limit, 10),
 			"x-ratelimit-remaining-tokens": "0",
 		},
-	}
+	}).MarkLimitRefusal()
 }
 
 // metadataScope returns the scope value serialized into the 429 JSON error
@@ -513,10 +513,7 @@ func stampRejectionMetadata(rc *models.RequestContext, scopeHeader, dimension st
 // or that of an answer a post-stage check withheld (rc.WithheldUsage), which
 // the provider gave and counted all the same.
 func answerUsage(rc *models.RequestContext) *models.Usage {
-	if rc.Response != nil {
-		return rc.Response.Usage
-	}
-	return rc.WithheldUsage
+	return rc.UsageForAccounting()
 }
 
 // tokensUsed reports what the answered request cost, from whichever response

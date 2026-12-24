@@ -122,7 +122,7 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	body, e := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if e != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_request", "Could not read video request"))
+		models.WriteError(w, bodyReadRefusal(e, "invalid_request", "Could not read video request"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -141,8 +141,9 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	if wire != "" {
 		rc.Metadata[models.MetadataVideoWire] = wire
 	}
+	var org *tenant.OrgConfig
 	if h.tenantStore != nil {
-		org := h.tenantStore.Get(rc.Metadata["org_id"])
+		org = h.tenantStore.Get(rc.Metadata["org_id"])
 		h.applyOrgRateLimitOverrides(org, rc)
 		h.applyOrgBudgetOverrides(org, rc)
 		h.applyOrgIPACLOverrides(org, rc)
@@ -152,6 +153,16 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	if apiErr := h.enforceKeyModelACL(r.Context(), rc); apiErr != nil {
 		videoError(w, apiErr)
 		return
+	}
+	// The org's rules hold at submit: the job's provider is fixed here, and the
+	// worker calls no other. A provider the key may not use keeps its own
+	// refusal, from the pipeline. Video providers are not chat provider
+	// instances, so there is none to pass.
+	if h.keyProviderACL(rc) == nil {
+		if apiErr := h.orgPolicyRefusal(rc, org, rc.Provider, rc.Model, nil); apiErr != nil {
+			videoError(w, apiErr)
+			return
+		}
 	}
 	// The checks on the request read its prompt (rc.PassThrough), as on every
 	// other API, and a check's rewrite of it goes into the job the provider

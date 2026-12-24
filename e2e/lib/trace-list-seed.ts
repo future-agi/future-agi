@@ -94,7 +94,8 @@ export async function seedTraceProject(
   await Promise.all([
     expect.poll(async () => {
       const rows = await probe.ch<{ n: string }>(
-        'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: first.traceId });
+        'SELECT count() AS n FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id = {t:String}',
+        { p: projectId, t: first.traceId });
       return Number(rows[0].n);
     }, FIRST_TRACE_VISIBLE).toBe(first.spanIds.length),
     expect.poll(async () => {
