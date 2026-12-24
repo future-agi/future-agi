@@ -46,7 +46,10 @@ type BillingState struct {
 	ServedUpstreamProvider string
 
 	// AttemptHoldMicros is the most recent reservation, not the request sum.
-	AttemptHoldMicros   int64
+	AttemptHoldMicros int64
+	// UnansweredMicros is what that attempt is charged when it is sent and its
+	// usage is never known. nil when its hold is the charge.
+	UnansweredMicros    *int64
 	OwnedRequest        bool
 	OwnedRequired       bool   // opt-in mixed catalogue: own even the first token hop
 	OwnedAttemptID      string // immutable financial id of the pending reservation
@@ -118,5 +121,6 @@ func (b BillingState) Clone() BillingState {
 	b.CallCapUSD = cloneFloat(b.CallCapUSD)
 	b.RunBudgetRemainingUSD = cloneFloat(b.RunBudgetRemainingUSD)
 	b.CreditsRemainingMicros = cloneInt64(b.CreditsRemainingMicros)
+	b.UnansweredMicros = cloneInt64(b.UnansweredMicros)
 	return b
 }

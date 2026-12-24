@@ -69,12 +69,17 @@ func QualifyCapChat(rc *models.RequestContext, prices models.PriceLookup, manage
 		}
 		set = []models.EndpointRef{{Price: card}}
 	}
+	reachable := billing.Reachable(req)
 	for _, ep := range set {
 		p := ep.Price
 		if p.Inclusive != nil {
 			return CapUnenforceable("strict caps do not support inclusive price cards")
 		}
-		if !p.Billable() || p.Source == "" || p.Image != 0 || p.WebSearch != 0 || p.CacheWrite > p.Prompt || p.CacheRead > p.Prompt || p.Reasoning > p.Completion {
+		bounded := p.Billable() && p.Source != "" && !p.UnknownPrice
+		for _, c := range reachable(p) {
+			bounded = bounded && c.Image == 0 && c.WebSearch == 0 && c.CacheWrite <= c.Prompt && c.CacheRead <= c.Prompt && c.Reasoning <= c.Completion
+		}
+		if !bounded {
 			return CapUnenforceable("strict caps require fixed prices whose dimensions are bounded by the chat estimator")
 		}
 	}
