@@ -77,7 +77,9 @@ Panel.propTypes = { children: PropTypes.node, sx: PropTypes.object };
 function countServers(ids, configured, health) {
   const on = ids.filter((id) => configured[id]?.enabled !== false);
   if (!on.length && ids.length) return { value: ids.length, hint: "disabled" };
-  const tones = on.map((id) => serverHealth(health.get(id), configured[id]).tone);
+  const tones = on.map(
+    (id) => serverHealth(health.get(id), configured[id]).tone,
+  );
   const count = (tone) => tones.filter((other) => other === tone).length;
   if (!count("pending"))
     return { value: `${count("healthy")} of ${on.length}`, hint: "healthy" };
