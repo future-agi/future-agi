@@ -32,4 +32,11 @@ there. With the switch off, its drawer cannot load.
 With the switch on, each new MCP tool call is queued for the enabled
 destinations of its organization. No schedule sends the queue: setting
 `AGENTCC_SIEM_EXPORT_ENABLED=true` alone delivers nothing until the operator
-runs `python manage.py agentcc_siem_deliver` regularly.
+runs `python manage.py agentcc_siem_deliver` regularly. It writes the state of
+each delivery, so it needs the operator settings. With Docker Compose (`app` is
+`backend` on Distributed):
+
+```bash
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_siem_deliver
+```

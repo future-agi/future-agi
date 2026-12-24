@@ -19,6 +19,7 @@ import {
 } from "../../api/deploymentSettingsApi";
 import { newIdempotencyKey } from "../../api/idempotency";
 import {
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -27,6 +28,12 @@ import {
   isFeatureUnavailable,
   metadataVersionOf,
 } from "./SettingsPrimitives";
+
+/** What an alert is called, in its row and in the question before it goes. */
+const alertName = (rule) =>
+  rule.kind === "event"
+    ? `Lifecycle: ${(rule.events || []).join(", ")}`
+    : `${rule.metric} > ${rule.threshold} (${rule.windowMinutes}m)`;
 
 function HealthCheckCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
@@ -589,15 +596,15 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
                     {w.advisory} · {w.package} (expires {w.expiresAt})
                   </Typography>
                   {canManage ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      color="error"
+                    <DangerButton
+                      title={`Remove the waiver for ${w.advisory} in ${w.package}?`}
+                      description="The next deploy can be stopped by this advisory again."
                       disabled={pending}
-                      onClick={() => handleDeleteWaiver(w.id)}
+                      onConfirm={() => handleDeleteWaiver(w.id)}
+                      testId={`waiver-delete-${w.id}`}
                     >
                       Remove
-                    </Button>
+                    </DangerButton>
                   ) : null}
                 </Box>
               ))}
@@ -799,9 +806,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                 >
                   <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                     <Typography typography="s2" fontWeight={600}>
-                      {rule.kind === "event"
-                        ? `Lifecycle: ${(rule.events || []).join(", ")}`
-                        : `${rule.metric} > ${rule.threshold} (${rule.windowMinutes}m)`}
+                      {alertName(rule)}
                     </Typography>
                     {rule.state ? (
                       <Chip
@@ -813,16 +818,15 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                     ) : null}
                   </Box>
                   {canManage ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      color="error"
+                    <DangerButton
+                      title="Delete this alert?"
+                      description={`${alertName(rule)}. This alert tells nobody any more when it happens.`}
                       disabled={pending}
-                      onClick={() => handleDelete(rule.id)}
-                      data-testid={`alert-delete-${rule.id}`}
+                      onConfirm={() => handleDelete(rule.id)}
+                      testId={`alert-delete-${rule.id}`}
                     >
                       Delete
-                    </Button>
+                    </DangerButton>
                   ) : null}
                 </Box>
               ))}

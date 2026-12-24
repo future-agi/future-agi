@@ -64,8 +64,8 @@ organization's upstream.
 ## What the first listing trusts
 
 By default, the gateway trusts the first list of tools from a server with no
-pins. The tools do not wait for admin review: the next revision sync records
-the definitions listed then as the baseline. If the server is already
+pins. The tools do not wait for admin review: the next revision sync, which
+runs every minute, records the definitions listed then as the baseline. If the server is already
 compromised when you add it, its definitions are trusted before anyone reviews
 them. Once the baseline is pinned, the default policy holds any new tool or
 changed definition (such as a changed description or schema) for an Owner or

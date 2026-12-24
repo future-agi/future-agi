@@ -125,6 +125,10 @@ describe("Run options (unit)", () => {
     };
     expect(folderMissing("src/app", listing)).toBe(false);
     expect(folderMissing("src/nope", listing)).toBe(true);
+    // A list that was cut proves nothing.
+    expect(folderMissing("src/nope", { ...listing, truncated: true })).toBe(
+      false,
+    );
     // Not marked a directory may be a symlink (EE lists with lstat): EE decides.
     expect(folderMissing("src/link", listing)).toBe(false);
     expect(folderMissing("src/app", null)).toBe(false);

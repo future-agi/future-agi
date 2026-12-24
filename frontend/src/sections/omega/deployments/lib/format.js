@@ -4,6 +4,10 @@ export const BUSY_STATUSES = ["queued", "building", "deploying"];
 
 export const isBusy = (status) => BUSY_STATUSES.includes(status);
 
+/** What a deployment is after a delete that stopped half way (holdState.js). */
+export const UNDELETED = "undeleted";
+export const UNDELETED_LABEL = "Not fully deleted";
+
 const STATUS_LABELS = {
   queued: "Queued",
   building: "Building",
@@ -15,6 +19,7 @@ const STATUS_LABELS = {
   staged: "Staged",
   paused: "Paused",
   stopped: "Stopped",
+  [UNDELETED]: UNDELETED_LABEL,
 };
 
 export const STOPPED_LABEL = "Stopped";

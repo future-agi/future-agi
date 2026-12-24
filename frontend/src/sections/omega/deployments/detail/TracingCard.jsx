@@ -10,6 +10,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import Section from "src/components/section";
 
+import { useCanManageDeployments } from "../../code/manageRole";
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
 import { deploymentKeys, useScope } from "../api/queries";
 import { isBusy } from "../lib/format";
@@ -27,6 +28,7 @@ import {
  */
 export default function TracingCard({ deployment }) {
   const api = useDeploymentsApi();
+  const canManage = useCanManageDeployments();
   const queryClient = useQueryClient();
   const scope = useScope();
   const saved = tracingSettingOf(deployment);
@@ -61,12 +63,14 @@ export default function TracingCard({ deployment }) {
   const revision = tracedRevision(deployment);
   const captureContent = enabled && capture;
   const dirty = enabled !== savedEnabled || captureContent !== savedCapture;
-  const blocked =
-    revision === null
-      ? "Tracing can be changed once a revision is live."
-      : isBusy(deployment.status)
-        ? "Wait until the running change has finished."
-        : null;
+  let blocked = null;
+  if (!canManage)
+    blocked =
+      "Only workspace owners and admins can change this. Ask one of them.";
+  else if (revision === null)
+    blocked = "Tracing can be changed once a revision is live.";
+  else if (isBusy(deployment.status))
+    blocked = "Wait until the running change has finished.";
   const pending = pendingTracingText(deployment);
 
   return (
@@ -117,7 +121,11 @@ export default function TracingCard({ deployment }) {
             loading={save.isPending}
             disabled={Boolean(blocked) || !dirty}
             onClick={() =>
-              save.mutate({ enabled, captureContent, expectedRevision: revision })
+              save.mutate({
+                enabled,
+                captureContent,
+                expectedRevision: revision,
+              })
             }
             data-testid="tracing-save"
           >

@@ -128,6 +128,11 @@ type APIError struct {
 	// internal.
 	UpstreamStatusVisible bool `json:"-"`
 
+	// NotServed marks the answer that no provider the key may use serves the
+	// model, as opposed to a restriction of the key itself. A connected
+	// account for the model that only rests answers in its place.
+	NotServed bool `json:"-"`
+
 	// Refusal, Cause and Next mark an error as the gateway's own refusal and
 	// are written as error.refusal, error.cause and error.next. Set only by
 	// the gateway's checks, never from a provider's answer.

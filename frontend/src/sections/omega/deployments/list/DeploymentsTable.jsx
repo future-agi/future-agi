@@ -17,9 +17,18 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import { StatusChip } from "../components/StatusChip";
 import ManageMenu from "../detail/manage/ManageMenu";
-import { listStatusOf, servingRevision } from "../lib/deploymentStatus";
-import { displayUrl, relativeTime } from "../lib/format";
-import { deleteFailureOf } from "../lib/holdState";
+import {
+  lastFailureOf,
+  listStatusOf,
+  servingRevision,
+} from "../lib/deploymentStatus";
+import {
+  UNDELETED,
+  UNDELETED_LABEL,
+  displayUrl,
+  relativeTime,
+} from "../lib/format";
+import { deleteFailureOf, holdOf, startWaitOf } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
 import { observeLinkState } from "../lib/runMetrics";
@@ -125,17 +134,32 @@ NameCell.propTypes = {
   tabIndex: PropTypes.number,
 };
 
-/** The status, and under it a delete that left the deployment behind. */
+/**
+ * The status. "Not fully deleted", with the reason as its title, when a delete
+ * failed and the agent does not run; when it runs on, or is paused or stopped,
+ * that comes under its status. An agent that is down and that the server starts
+ * again has the server's words as its title. Under Paused also: that the last
+ * change failed, which the word hides.
+ */
 function StatusCell({ deployment }) {
   const failure = deleteFailureOf(deployment);
+  const lastFailure = lastFailureOf(deployment);
+  if (holdOf(deployment)?.kind === UNDELETED) {
+    return (
+      <Box title={failure} data-testid="delete-failed">
+        <StatusChip status={UNDELETED} />
+      </Box>
+    );
+  }
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
-      <Box>
+      <Box title={startWaitOf(deployment) ?? undefined}>
         <StatusChip
           status={deployment.status}
           hostOnly={isHostOnly(deployment)}
           stopped={deployment.stopped}
           paused={deployment.suspended}
+          wrap
           {...listStatusOf(deployment)}
         />
       </Box>
@@ -146,7 +170,17 @@ function StatusCell({ deployment }) {
           title={failure}
           data-testid="delete-failed"
         >
-          Not fully deleted
+          {UNDELETED_LABEL}
+        </Typography>
+      )}
+      {deployment.suspended && !deployment.stopped && lastFailure && (
+        <Typography
+          typography="s3"
+          color="error.main"
+          title={`Open ${deployment.name} to see why`}
+          data-testid="last-change-failed"
+        >
+          Last {lastFailure.word} {lastFailure.outcome}
         </Typography>
       )}
     </Box>

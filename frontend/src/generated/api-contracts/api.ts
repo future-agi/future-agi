@@ -93,6 +93,7 @@ import type {
   AddRunPromptColumnResponseApi,
   AdditionalOrganizationCreateResponseApi,
   AddonPostResponseApi,
+  AddonPreviewV2RequestApi,
   AddonV2RequestApi,
   AdminCustomPlanRequestApi,
   AdminCustomPlanResponseApi,
@@ -181,6 +182,8 @@ import type {
   AgentPromptOptimiserTrialEvaluationsResponseApi,
   AgentPromptOptimiserTrialPromptResponseApi,
   AgentPromptOptimiserTrialScenariosResponseApi,
+  AgentRunPageApi,
+  AgentRunSummaryResponseApi,
   AgentRunsResponseApi,
   AgentScanResponseApi,
   AgentScanStartedResponseApi,
@@ -208,6 +211,8 @@ import type {
   AgentccAPIKeyRotateSecretResponseApi,
   AgentccAccountPoolsAnalyticsListParams,
   AgentccAccountPoolsOauthCallbackListParams,
+  AgentccAgentRunsListParams,
+  AgentccAgentRunsSummaryParams,
   AgentccAnalyticsAttribution200,
   AgentccAnalyticsAttributionParams,
   AgentccAnalyticsCostBreakdown200,
@@ -1807,6 +1812,7 @@ import type {
   OmegaHubV1ReviewSubmissionsRecheckCreateBody,
   OmegaHubV1ReviewSubmissionsStartCreateBody,
   OmegaHubV1ReviewSubmissionsTakeOverCreateBody,
+  OmegaHubV1ReviewVersionsUnyankCreateBody,
   OmegaHubV1ReviewVersionsYankCreateBody,
   OmegaHubV1SubmissionsCreateBody,
   OmegaHubV1SubmissionsWithdrawCreateBody,
@@ -15775,6 +15781,148 @@ export const agentccAgentKeysGrantsDelete = async (
   );
 };
 
+export type agentccAgentRunsListResponse200 = {
+  data: AgentRunPageApi;
+  status: 200;
+};
+
+export type agentccAgentRunsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccAgentRunsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccAgentRunsListResponseSuccess =
+  agentccAgentRunsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentRunsListResponseError = (
+  | agentccAgentRunsListResponse400
+  | agentccAgentRunsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccAgentRunsListResponse =
+  | agentccAgentRunsListResponseSuccess
+  | agentccAgentRunsListResponseError;
+
+export const getAgentccAgentRunsListUrl = (
+  params?: AgentccAgentRunsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/agent-runs/?${stringifiedParams}`
+    : `/agentcc/agent-runs/`;
+};
+
+/**
+ * Runs with a request in the period, added up over that period.
+ */
+export const agentccAgentRunsList = async (
+  params?: AgentccAgentRunsListParams,
+  options?: RequestInit,
+): Promise<agentccAgentRunsListResponse> => {
+  return apiMutator<agentccAgentRunsListResponse>(
+    getAgentccAgentRunsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAgentRunsSummaryResponse200 = {
+  data: AgentRunSummaryResponseApi;
+  status: 200;
+};
+
+export type agentccAgentRunsSummaryResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccAgentRunsSummaryResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccAgentRunsSummaryResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type agentccAgentRunsSummaryResponseSuccess =
+  agentccAgentRunsSummaryResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentRunsSummaryResponseError = (
+  | agentccAgentRunsSummaryResponse400
+  | agentccAgentRunsSummaryResponse404
+  | agentccAgentRunsSummaryResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccAgentRunsSummaryResponse =
+  | agentccAgentRunsSummaryResponseSuccess
+  | agentccAgentRunsSummaryResponseError;
+
+export const getAgentccAgentRunsSummaryUrl = (
+  params: AgentccAgentRunsSummaryParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/agent-runs/summary/?${stringifiedParams}`
+    : `/agentcc/agent-runs/summary/`;
+};
+
+/**
+ * One run over all of its stored requests, by step and by model.
+ */
+export const agentccAgentRunsSummary = async (
+  params: AgentccAgentRunsSummaryParams,
+  options?: RequestInit,
+): Promise<agentccAgentRunsSummaryResponse> => {
+  return apiMutator<agentccAgentRunsSummaryResponse>(
+    getAgentccAgentRunsSummaryUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccAnalyticsAttributionResponse200 = {
   data: AgentccAnalyticsAttribution200;
   status: 200;
@@ -21199,9 +21347,29 @@ export type agentccGatewaysTestMcpToolResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysTestMcpToolResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccGatewaysTestMcpToolResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccGatewaysTestMcpToolResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccGatewaysTestMcpToolResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
 export type agentccGatewaysTestMcpToolResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
 };
 
 export type agentccGatewaysTestMcpToolResponseSuccess =
@@ -21210,6 +21378,10 @@ export type agentccGatewaysTestMcpToolResponseSuccess =
   };
 export type agentccGatewaysTestMcpToolResponseError = (
   | agentccGatewaysTestMcpToolResponse400
+  | agentccGatewaysTestMcpToolResponse403
+  | agentccGatewaysTestMcpToolResponse404
+  | agentccGatewaysTestMcpToolResponse409
+  | agentccGatewaysTestMcpToolResponse503
   | agentccGatewaysTestMcpToolResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -21224,7 +21396,10 @@ export const getAgentccGatewaysTestMcpToolUrl = (id: string) => {
 };
 
 /**
- * Org-saved servers have no runtime connection for tool testing yet.
+ * A run is a real call. A 4xx or 503 answer with a ``code`` means that
+the tool did not run; a 200 means that it ran, or may have (see the
+result's ``code``).
+ * @summary Run one of the organization's MCP tools, once.
  */
 export const agentccGatewaysTestMcpTool = async (
   id: string,
@@ -109236,6 +109411,9 @@ export const getOmegaHubV1ReviewPublishersListUrl = () => {
   return `/omega-hub/v1/review/publishers`;
 };
 
+/**
+ * By handle. `q` finds publishers by handle or name; `limit` ends the list there.
+ */
 export const omegaHubV1ReviewPublishersList = async (
   options?: RequestInit,
 ): Promise<omegaHubV1ReviewPublishersListResponse> => {
@@ -109902,6 +110080,55 @@ export const omegaHubV1ReviewSubmissionsTakeOverCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(omegaHubV1ReviewSubmissionsTakeOverCreateBody),
+    },
+  );
+};
+
+export type omegaHubV1ReviewVersionsUnyankCreateResponse201 = {
+  data: void;
+  status: 201;
+};
+
+export type omegaHubV1ReviewVersionsUnyankCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type omegaHubV1ReviewVersionsUnyankCreateResponseSuccess =
+  omegaHubV1ReviewVersionsUnyankCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaHubV1ReviewVersionsUnyankCreateResponseError =
+  omegaHubV1ReviewVersionsUnyankCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type omegaHubV1ReviewVersionsUnyankCreateResponse =
+  | omegaHubV1ReviewVersionsUnyankCreateResponseSuccess
+  | omegaHubV1ReviewVersionsUnyankCreateResponseError;
+
+export const getOmegaHubV1ReviewVersionsUnyankCreateUrl = (
+  publisher: string,
+  name: string,
+  version: string,
+) => {
+  return `/omega-hub/v1/review/versions/${publisher}/${name}/${version}/unyank`;
+};
+
+export const omegaHubV1ReviewVersionsUnyankCreate = async (
+  publisher: string,
+  name: string,
+  version: string,
+  omegaHubV1ReviewVersionsUnyankCreateBody: OmegaHubV1ReviewVersionsUnyankCreateBody,
+  options?: RequestInit,
+): Promise<omegaHubV1ReviewVersionsUnyankCreateResponse> => {
+  return apiMutator<omegaHubV1ReviewVersionsUnyankCreateResponse>(
+    getOmegaHubV1ReviewVersionsUnyankCreateUrl(publisher, name, version),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(omegaHubV1ReviewVersionsUnyankCreateBody),
     },
   );
 };
@@ -184118,6 +184345,52 @@ export const usageV2AddonDelete = async (
   });
 };
 
+export type usageV2AddonPreviewCreateResponse201 = {
+  data: AddonPreviewV2RequestApi;
+  status: 201;
+};
+
+export type usageV2AddonPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2AddonPreviewCreateResponseSuccess =
+  usageV2AddonPreviewCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2AddonPreviewCreateResponseError =
+  usageV2AddonPreviewCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2AddonPreviewCreateResponse =
+  | usageV2AddonPreviewCreateResponseSuccess
+  | usageV2AddonPreviewCreateResponseError;
+
+export const getUsageV2AddonPreviewCreateUrl = () => {
+  return `/usage/v2/addon/preview/`;
+};
+
+/**
+ * POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the
+Security Pack now, for the person to agree to before it is added. Reads
+ */
+export const usageV2AddonPreviewCreate = async (
+  addonPreviewV2RequestApi: AddonPreviewV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2AddonPreviewCreateResponse> => {
+  return apiMutator<usageV2AddonPreviewCreateResponse>(
+    getUsageV2AddonPreviewCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(addonPreviewV2RequestApi),
+    },
+  );
+};
+
 export type usageV2AutoReloadListResponse200 = {
   data: void;
   status: 200;
@@ -184899,7 +185172,7 @@ export const getUsageV2InvoicesListUrl = () => {
 
 /**
  * Get invoice history for the billing page (local month-close rows merged
-with Stripe subscription/proration invoices).
+with Stripe subscription/proration invoices, and card payments for credits).
  */
 export const usageV2InvoicesList = async (
   options?: RequestInit,
@@ -184975,7 +185248,8 @@ export const getUsageV2InvoicesReadUrl = (invoiceId: string) => {
 };
 
 /**
- * Get invoice detail with line items (local UUID or Stripe ``in_...`` id).
+ * Get invoice detail with line items (local UUID, Stripe ``in_...`` id, or
+the id of a card payment for credits).
  */
 export const usageV2InvoicesRead = async (
   invoiceId: string,

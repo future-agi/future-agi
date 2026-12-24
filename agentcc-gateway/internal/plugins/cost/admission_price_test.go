@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -440,5 +441,39 @@ func TestAnImageModelOverChatHasNoEstimate(t *testing.T) {
 	price := p.AdmissionPrice(rc, models.AttemptPrimary, "vertex_ai", model)
 	if price.Basis != PerToken || price.Card.Image <= 0 || price.Card.Billable() {
 		t.Errorf("admission price = %+v, want a card with its image price", price)
+	}
+}
+
+// A listed chat model with a price per image and price steps, which the price
+// table does not have: a call for text is held and recorded without the price
+// per image, also at the step. The steps of the listed card stay as they are.
+func TestAnUnusedImagePriceIsLeftOutOfTheSteps(t *testing.T) {
+	listed := models.PriceCard{Prompt: 2e-6, Completion: 10e-6, Image: 0.01, Source: models.PriceSourceCatalog,
+		Steps: &models.PriceSteps{List: []models.PriceStep{{MinPromptTokens: 200001, Card: models.PriceCard{Prompt: 4e-6, Completion: 20e-6, Image: 0.01}}}}}
+	db := modeldb.New(map[string]*modeldb.ModelInfo{"vercel/acme/m": {Provider: "vercel", Mode: modeldb.ModeChat}, "acme/m": {Provider: "vercel", Mode: modeldb.ModeChat}}, nil)
+	getDB := func() *modeldb.ModelDB { return db }
+	p := New(true, getDB, nil, nil)
+	p.SetPricer(NewPricer(getDB, func() models.PriceLookup {
+		return func(string, string, string) (models.PriceCard, bool) { return listed, true }
+	}))
+	call := func() *models.RequestContext {
+		rc := newRC("acme/m", 300000, 1000)
+		rc.Provider, rc.EndpointType, rc.Metadata["billing_mode"] = "vercel", "chat", models.BillingModeBYOK
+		rc.Request = &models.ChatCompletionRequest{Model: "acme/m"}
+		return rc
+	}
+	price := p.AdmissionPrice(call(), models.AttemptPrimary, "vercel", "acme/m")
+	if price.Basis != PerToken || !price.Card.Billable() || price.Card.At(300000, time.Now()).Prompt != 4e-6 {
+		t.Errorf("held at %+v, want the text prices with the step", price)
+	}
+	rc := call()
+	rc.Response.Choices = []models.Choice{{Message: models.Message{Role: "assistant", Content: []byte(`"hi"`)}}}
+	rc.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, Provider: "vercel", Model: "acme/m", CredentialType: models.CredentialBYOK, Outcome: models.OutcomeSuccess})
+	p.ProcessResponse(context.Background(), rc)
+	if rc.Metadata["cost"] != "1.220000" {
+		t.Errorf("recorded %q from %s, want 1.220000", rc.Metadata["cost"], rc.Metadata["cost_source"])
+	}
+	if listed.Steps.List[0].Card.Image != 0.01 {
+		t.Error("the shared steps were changed")
 	}
 }
