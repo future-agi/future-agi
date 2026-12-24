@@ -222,7 +222,8 @@ export function partsOf(total, drawn, marks) {
   const parts = [[1, Math.min(total, drawn)]];
   const further = marks
     .map((mark) => Number(mark.line) || 0)
-    .filter((line) => line > drawn && line <= total)
+    // Also a mark just before the end of the first part: its lines run past it.
+    .filter((line) => line > 0 && line + AROUND_A_MARK > drawn && line <= total)
     .sort((a, b) => a - b);
   for (const line of further) {
     const before = parts[parts.length - 1];

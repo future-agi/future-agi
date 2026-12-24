@@ -5682,6 +5682,17 @@ export const GatewayMCPToolTestResultApiGuardrailPost = {
   skipped: "skipped",
 } as const;
 
+/**
+ * Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld).
+ */
+export type GatewayMCPToolTestResultApiCode =
+  (typeof GatewayMCPToolTestResultApiCode)[keyof typeof GatewayMCPToolTestResultApiCode];
+
+export const GatewayMCPToolTestResultApiCode = {
+  mcp_run_unconfirmed: "mcp_run_unconfirmed",
+  mcp_result_withheld: "mcp_result_withheld",
+} as const;
+
 export interface GatewayMCPToolTestResultApi {
   content?: GatewayMCPToolTestContentApi[];
   is_error?: boolean;
@@ -5689,6 +5700,8 @@ export interface GatewayMCPToolTestResultApi {
   guardrail_pre?: GatewayMCPToolTestResultApiGuardrailPre;
   guardrail_post?: GatewayMCPToolTestResultApiGuardrailPost;
   error?: string;
+  /** Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld). */
+  code?: GatewayMCPToolTestResultApiCode;
   server?: string;
 }
 
@@ -6204,7 +6217,12 @@ export interface ManagedCreditSummaryApi {
   /** Spent at the gateway and not yet settled into the ledger. */
   pending_settlement_usd: number;
   min_topup_usd: number;
+  /** The organization's own alert level; null when it uses the default level or the alert is off. */
   low_balance_threshold_usd: number;
+  /** False when an admin turned the low-balance email off. */
+  low_balance_alert_enabled: boolean;
+  /** The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time. */
+  low_balance_default_usd: number;
   auto_reload: ManagedCreditAutoReloadApi;
   last_reconciled_at: string;
   /** Credits can be bought here (cloud billing is installed); without it, checkout answers 503 billing_unavailable. */
@@ -6525,7 +6543,12 @@ export interface ManagedCreditRefundRequestApi {
 }
 
 export interface ManagedCreditSettingsApi {
+  /** The organization's own alert level; null when it uses the default level or the alert is off. */
   low_balance_threshold_usd: number;
+  /** False when an admin turned the low-balance email off. */
+  low_balance_alert_enabled: boolean;
+  /** The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time. */
+  low_balance_default_usd: number;
   auto_reload: ManagedCreditAutoReloadApi;
   min_topup_usd: number;
 }
@@ -6556,10 +6579,13 @@ export interface ManagedCreditAutoReloadRequestApi {
 
 export interface ManagedCreditSettingsRequestApi {
   /**
+   * The organization's own alert level. Null uses the default level.
    * @minimum 0
    * @maximum 1000000000
    */
   low_balance_threshold_usd: number;
+  /** False turns the low-balance email off, and then takes no level. When omitted, a level turns the email on and null keeps the saved choice. */
+  low_balance_alert_enabled?: boolean;
   auto_reload: ManagedCreditAutoReloadRequestApi;
 }
 
@@ -7165,7 +7191,7 @@ export interface MCPApprovalApi {
   /** @minLength 1 */
   tool: string;
   /** @minLength 1 */
-  args_hash: string;
+  args_hash?: string;
   /** @minLength 1 */
   agent_run_id?: string;
   principal: MCPApprovalPrincipalApi;
@@ -94623,6 +94649,17 @@ export interface AddonPostResponseApi {
   result: AddonPostResultApi;
 }
 
+export type AddonPreviewV2RequestApiAddon =
+  (typeof AddonPreviewV2RequestApiAddon)[keyof typeof AddonPreviewV2RequestApiAddon];
+
+export const AddonPreviewV2RequestApiAddon = {
+  security_pack: "security_pack",
+} as const;
+
+export interface AddonPreviewV2RequestApi {
+  addon: AddonPreviewV2RequestApiAddon;
+}
+
 export interface AutoReloadSettingsV2RequestApi {
   enabled: boolean;
   threshold_usd?: string;
@@ -102906,6 +102943,10 @@ export type OmegaHubV1ReviewSubmissionsStartCreateBody = {
  */
 export type OmegaHubV1ReviewSubmissionsTakeOverCreateBody = {
   [key: string]: unknown;
+};
+
+export type OmegaHubV1ReviewVersionsUnyankCreateBody = {
+  note: string;
 };
 
 export type OmegaHubV1ReviewVersionsYankCreateBody = {

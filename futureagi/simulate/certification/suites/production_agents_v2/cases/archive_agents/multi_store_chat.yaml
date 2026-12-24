@@ -1,0 +1,24 @@
+case_key: multi_store_chat
+name: Multi-store chat archive agent (simulate canary)
+tiers:
+- quick
+- full
+source:
+  kind: archive
+  fixture: multi-store-chat
+  source_fingerprint: bd0d4d19de1c94106924e786f1e232ce09ccc2c394bf5d699fa1b7c7b1f5508a
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: archive_agents/multi-store-chat
+agent:
+  connector: auto
+  credentials: []
+verify: simulate
+simulate:
+  scenario_count: 2
+  require:
+  - transcript
+authorization: futureagi
+expect:
+  outcome: completed

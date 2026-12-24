@@ -51,6 +51,8 @@ BACKEND_READS = (
     "frontend/Dockerfile*",
     "frontend/docker-entrypoint.sh",
     "frontend/src/api/contracts/**",
+    # simulate/tests/test_agent_fix_quotas.py checks OUR_FAILURES parity.
+    "frontend/src/api/simulate-environments/fixRuns.js",
     "frontend/src/api/skills/**",
     "frontend/src/generated/**",
     # model_hub/tests/test_derived_metrics.py loads it.
