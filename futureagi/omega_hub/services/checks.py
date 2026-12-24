@@ -7,6 +7,7 @@ becomes `check_error`.
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from django.db import models, transaction
@@ -30,6 +31,12 @@ LEASE = timedelta(minutes=15)
 MAX_ATTEMPTS = 3
 PREFIX = "/omega-hub/internal/checker/jobs"
 REPORT_SCHEMA = "omega-hub-check-report/v1"
+# What Postgres refuses in text and JSON: NUL, and half of a UTF-16 pair (a text cut inside an emoji).
+_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
+# The most levels of lists and objects a report or a manifest may nest; the checker holds the same
+# limit (services/omega-hub-checker/src/unpack.mjs). No entry needs that many.
+DEEPEST = 100
+TOO_DEEP = "This file is nested too deeply"
 
 
 def _urls(job_id) -> dict:
@@ -161,8 +168,11 @@ def _fail_attempt(job: CheckJob, why: str) -> None:
     submission = job.submission
     if job.attempt >= MAX_ATTEMPTS:
         job.status = CheckJob.Status.ERRORED
+        job.lease_expires_at = None
         job.finished_at = timezone.now()
-        job.save(update_fields=["status", "finished_at", "updated_at"])
+        job.save(
+            update_fields=["status", "lease_expires_at", "finished_at", "updated_at"]
+        )
         if submission.status in OPEN:
             move(submission, Submission.Status.CHECK_ERROR, reason=why)
             audit.record_checker(
@@ -283,7 +293,9 @@ def claim(checker_id: str) -> dict | None:
 def context(job_id, checker_id: str, *, name, version, remix_of) -> dict:
     job = _leased(job_id, checker_id)
     submission = job.submission
-    ctx, previous = _context_for(submission, job.pk, name, version, remix_of)
+    ctx, previous = _context_for(
+        submission, job.pk, _word(name, 40), _word(version, 32), _word(remix_of, 200)
+    )
     submission.previous_version = previous
     submission.save(update_fields=["previous_version", "updated_at"])
     return dict(ctx)
@@ -295,6 +307,86 @@ def heartbeat(job_id, checker_id: str) -> dict:
     job.lease_expires_at = timezone.now() + LEASE
     job.save(update_fields=["lease_expires_at", "updated_at"])
     return {"leaseExpiresAt": job.lease_expires_at.isoformat()}
+
+
+def _too_deep(value, levels: int = DEEPEST) -> bool:
+    """Whether a value nests its lists and objects more than so many levels. It goes level by level
+    and not with a call for each one: how deep a value nests is up to the upload."""
+    level = [value]
+    for _ in range(levels):
+        level = [
+            inner
+            for part in level
+            if isinstance(part, (dict, list))
+            for inner in (part.values() if isinstance(part, dict) else part)
+        ]
+        if not level:
+            return False
+    return any(isinstance(part, (dict, list)) for part in level)
+
+
+def _refused_as_too_deep(report: dict) -> dict:
+    """The report as failed checks that say why, without the parts that nest too deeply."""
+    finding = {
+        "id": "nested-too-deeply",
+        "step": "unpack",
+        "severity": "block",
+        "rule": "manifest",
+        "file": "omega.hub.json",
+        "line": None,
+        "message": TOO_DEEP,
+        "fix": f"keep lists and objects to {DEEPEST} levels",
+    }
+    kept = {
+        key: part for key, part in report.items() if not _too_deep(part, DEEPEST - 1)
+    }
+    steps = [
+        step
+        for step in report["steps"]
+        if isinstance(step, dict)
+        and step.get("id") != "unpack"
+        and not _too_deep(step, DEEPEST - 2)
+    ]
+    unpack = {"id": "unpack", "status": "fail", "ms": 0, "findings": [finding]}
+    return {**kept, "outcome": "checks_failed", "steps": [unpack, *steps]}
+
+
+def _storable(value):
+    """`value` with each character the database refuses shown as U+FFFD.
+
+    The report and the manifest repeat what an upload says. Refusing to store one such character
+    would answer the checker with a 500, run the same checks three times and end in `check_error`.
+    """
+
+    def plain(item):
+        return _UNSTORABLE.sub("\ufffd", item) if isinstance(item, str) else item
+
+    whole = [value]
+    # The parts still to look at. A list and not a call for each level: how deep an upload nests
+    # its values is up to the upload.
+    parts: list = [whole]
+    while parts:
+        part = parts.pop()
+        for key, item in list(
+            part.items() if isinstance(part, dict) else enumerate(part)
+        ):
+            if isinstance(item, dict):
+                part[key] = {plain(name): inner for name, inner in item.items()}
+                parts.append(part[key])
+            elif isinstance(item, list):
+                part[key] = list(item)
+                parts.append(part[key])
+            else:
+                part[key] = plain(item)
+    return whole[0]
+
+
+def _word(value, longest: int) -> str | None:
+    """A name, version or reference from an upload, or None when it can be none: another type, too
+    long, or with a character the database refuses."""
+    if not isinstance(value, str) or len(value) > longest or _UNSTORABLE.search(value):
+        return None
+    return value
 
 
 def _blocked(report: dict) -> bool:
@@ -330,14 +422,45 @@ def result(
     job_id,
     checker_id: str,
     *,
-    report: dict,
+    report: dict | None,
     bundle: bytes | None,
     log: bytes | None,
     cast: bytes | None,
 ) -> dict:
+    """What the checker found. `report` is None when it nests too deeply to be read."""
     job = _leased(job_id, checker_id)
-    _validate_report(report, job)
     submission = job.submission
+    deep = report is None
+    if report is None:
+        report = {
+            "schema": REPORT_SCHEMA,
+            "job": str(job.pk),
+            "submission": str(submission.pk),
+            "outcome": "checks_failed",
+            "steps": [],
+        }
+    _validate_report(report, job)
+    deep = deep or _too_deep(report)
+    sha = ""
+    files: dict[str, dict[str, bytes]] = {}
+    manifest: dict = {}
+    if bundle and not deep and report["outcome"] != "error":
+        sha = storage.sha256_hex(bundle)
+        if sha != report.get("bundleSha256"):
+            raise HubError(
+                "OMEGA_HUB_BUNDLE_MISMATCH",
+                400,
+                "the bundle's SHA-256 is not the report's bundleSha256",
+            )
+        files = bundles.read_canonical(bundle)
+        try:
+            manifest = bundles.manifest_of(files)
+            deep = _too_deep(manifest)
+        except RecursionError:
+            deep = True
+    if deep:
+        report, bundle = _refused_as_too_deep(report), None
+    report = _storable(report)
     if report["outcome"] == "error":
         _fail_attempt(
             job,
@@ -358,15 +481,8 @@ def result(
         storage.put_bytes(job.cast_key, cast)
     failed = _blocked(report) or report["outcome"] == "checks_failed"
     if bundle:
-        sha = storage.sha256_hex(bundle)
-        if sha != report.get("bundleSha256"):
-            raise HubError(
-                "OMEGA_HUB_BUNDLE_MISMATCH",
-                400,
-                "the bundle's SHA-256 is not the report's bundleSha256",
-            )
-        files = bundles.read_canonical(bundle)
-        manifest = bundles.manifest_of(files)
+        digest = bundles.catalog_digest(files, manifest)
+        manifest = _storable(manifest)  # as the report is by now
         declared = report.get("manifest") or {}
         if manifest.get("id") != declared.get("id") or manifest.get(
             "version"
@@ -376,7 +492,7 @@ def result(
                 400,
                 "the bundle's manifest is not the report's",
             )
-        if bundles.catalog_digest(files, manifest) != report.get("digest"):
+        if digest != report.get("digest"):
             raise HubError(
                 "OMEGA_HUB_BUNDLE_MISMATCH",
                 400,
@@ -387,14 +503,8 @@ def result(
             storage.put_bytes(key, bundle, sha)
         job.canonical_bundle_key = key
         submission.manifest = manifest
-        submission.name = (
-            manifest.get("id") if isinstance(manifest.get("id"), str) else None
-        )
-        submission.version = (
-            manifest.get("version")
-            if isinstance(manifest.get("version"), str)
-            else None
-        )
+        submission.name = _word(manifest.get("id"), 40)
+        submission.version = _word(manifest.get("version"), 32)
         submission.save(update_fields=["manifest", "name", "version", "updated_at"])
     elif not failed:
         raise HubError(
