@@ -52,7 +52,7 @@ function parseKeys(raw, setting) {
 const names = (values) =>
   values.filter((value) => KEY_NAME.test(value ?? "")).join(", ") || "none";
 
-/** The bare secret Future AGI signs its messages to Omega with. */
+/** The bare secret Future AGI signs its messages to Omega with, or null when it cannot. */
 function eventSecret(raw, keyId) {
   const { keys } = parseKeys(raw, SECRETS);
   const chosen = keys.filter((key) => key?.keyId === keyId);
@@ -63,15 +63,16 @@ function eventSecret(raw, keyId) {
   if (chosen.length > 1)
     refuse(`The file in ${SECRETS} has more than one key named ${keyId}.`);
   const { secret } = chosen[0];
-  // Future AGI drops spaces around it and asks for 32 bytes; the others take it as it is.
-  if (
-    typeof secret !== "string" ||
-    secret !== secret.trim() ||
-    Buffer.byteLength(secret, "utf8") < 32
-  )
-    refuse(
-      `The secret of ${keyId} in ${SECRETS} has to be 32 bytes or more, with no space around it.`,
+  if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32)
+    refuse(`The secret of ${keyId} in ${SECRETS} has to be 32 bytes or more.`);
+  // Future AGI drops spaces around it and the others do not, so what it signs would be refused.
+  // The gateway and Omega EE work with such a secret, so this does not stop them.
+  if (secret !== secret.trim()) {
+    console.log(
+      `The secret of ${keyId} in ${SECRETS} has a space at its start or end. Omega works, but Future AGI cannot tell it who was removed: use a secret without one, here and at Omega EE.`,
     );
+    return null;
+  }
   return secret;
 }
 
@@ -165,7 +166,7 @@ function plan(env) {
         ? 0
         : Number(env.APP_USER),
       files: {
-        "host-events-secret": secret,
+        ...(secret ? { "host-events-secret": secret } : {}),
         "host-events-secrets.json": secrets,
         ...(pem ? { "issuer.pem": pem } : {}),
       },

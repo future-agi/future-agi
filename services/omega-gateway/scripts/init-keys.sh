@@ -32,6 +32,19 @@ umask 077
 mkdir -p "$KEYS_DIR"
 chmod 700 "$KEYS_DIR"
 
+# One run at a time: two at once could leave a private key and public keys that
+# do not belong together. A folder, because not every machine has `flock`.
+LOCK="${KEYS_DIR}/.lock"
+waited=0
+until mkdir "$LOCK" 2>/dev/null; do
+  (( waited < 60 )) || fail "another run has been making keys in ${KEYS_DIR} for a minute. If none is running, remove ${LOCK} and try again"
+  waited=$((waited + 1))
+  sleep 1
+done
+trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 HOST_EVENTS="${KEYS_DIR}/host-events-secrets.json"
 ISSUER_KEY="${KEYS_DIR}/issuer.pem"
 ISSUER_JWKS="${KEYS_DIR}/issuer.jwks.json"

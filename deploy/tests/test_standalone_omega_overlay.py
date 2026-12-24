@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 import uuid
 from pathlib import Path
 
@@ -398,6 +399,49 @@ class InitKeysTests(unittest.TestCase):
         self.assertEqual(self.run_script().returncode, 0)
         after = {file.name: file.read_bytes() for file in self.folder.iterdir()}
         self.assertEqual(before, after)
+
+    def test_runs_at_the_same_time_make_one_pair(self) -> None:
+        # The shared secret is there already, so nothing but the lock keeps them apart.
+        self.assertEqual(self.run_script().returncode, 0)
+        for name in ("issuer.pem", "issuer.jwks.json"):
+            (self.folder / name).unlink()
+        runs = [
+            subprocess.Popen(
+                ["bash", str(INIT_KEYS), str(self.folder)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for _ in range(4)
+        ]
+        printed = {run.communicate(timeout=120)[0] for run in runs}
+        self.assertEqual([run.returncode for run in runs], [0] * 4)
+        self.assertEqual(len(printed), 1)
+        self.assertEqual(
+            {file.name for file in self.folder.iterdir()},
+            {"host-events-secrets.json", "issuer.pem", "issuer.jwks.json"},
+        )
+        # Made again from the private key, the public file is the same.
+        public = self.folder / "issuer.jwks.json"
+        before = public.read_bytes()
+        public.unlink()
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual(public.read_bytes(), before)
+
+    def test_a_lock_that_stays_is_named(self) -> None:
+        self.assertEqual(self.run_script().returncode, 0)
+        lock = self.folder / ".lock"
+        lock.mkdir()
+        shims = self.folder.parent / "shims"
+        shims.mkdir()
+        (shims / "sleep").write_text("#!/bin/sh\n")  # a minute that takes no time
+        (shims / "sleep").chmod(0o700)
+        path = f"{shims}{os.pathsep}{os.environ['PATH']}"
+        with unittest.mock.patch.dict(os.environ, PATH=path):
+            result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"remove {lock}", result.stderr)
+        self.assertTrue(lock.is_dir())
 
     def test_a_file_an_interrupted_run_left_empty_is_made_again(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)

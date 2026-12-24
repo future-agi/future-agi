@@ -124,6 +124,23 @@ test("a secret with any character in it reaches Future AGI as the gateway reads 
   }
 });
 
+test("a space around a secret keeps Omega running and is named", (t) => {
+  for (const secret of [` ${SECRET}`, `${SECRET}\n`]) {
+    const file = secrets(["selfhost-1", secret]);
+    const result = copy(t, { inputs: { "host-events-secrets.json": file } });
+    assert.equal(result.status, 0, result.text);
+    assert.match(result.text, /OMEGA_HOST_EVENTS_SECRETS_FILE has a space/);
+    assert.doesNotMatch(result.text, /synthetic/);
+    const copied = path.join(result.out, "gateway", "host-events-secrets.json");
+    const { key } = readSigningKey(copied, "selfhost-1");
+    assert.equal(key.toString("utf8"), secret);
+    assert.deepEqual(JSON.parse(result.ee["host-events-secrets.json"]), file);
+    // Future AGI would sign with another secret than the one Omega EE checks.
+    assert.equal("host-events-secret" in result.app, false);
+    assert.equal(result.app["issuer.pem"], pem);
+  }
+});
+
 test("a key is chosen by its whole name", (t) => {
   const keys = secrets(
     ["selfhost-10", `${SECRET}-ten`],
