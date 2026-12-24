@@ -477,15 +477,18 @@ func TestLimitFitsTheContextAndTheSmallestHost(t *testing.T) {
 		prompt  string
 		balance int64
 		sent    int
+		held    int64 // while the call runs, 0 is not checked
 	}{
-		{"room for a part of the default", 26_010, "", long, plentyMicros, 20_000},
-		{"room for the least that a context may set", 22_394, "", long, plentyMicros, 16_384},
-		{"one token less", 22_393, "", long, plentyMicros, 0},
-		{"one token less and a small balance", 22_393, "", long, small, 4_096},
-		{"room for the smallest limit", 10_106, "", long, small, 4_096},
-		{"no room for it", 10_105, "", long, small, 0},
+		{"room for a part of the default", 26_010, "", long, plentyMicros, 20_000, 0},
+		{"room for the least that a context may set", 22_394, "", long, plentyMicros, 16_384, 0},
+		{"one token less", 22_393, "", long, plentyMicros, 0, 0},
+		// $0.75 allows 16,384 tokens and not 64,000. Held for 4,096.
+		{name: "one token less and a middle balance", context: 22_393, prompt: long, balance: 750_000, held: 51_423},
+		{"one token less and a small balance", 22_393, "", long, small, 4_096, 0},
+		{"room for the smallest limit", 10_106, "", long, small, 4_096, 0},
+		{"no room for it", 10_105, "", long, small, 0, 0},
 		{"a small host", 1_000_000, `{"tag":"small","max_completion_tokens":7168,"pricing":{"prompt":"0.000002","completion":"0.00001"}},
-			{"tag":"large","max_completion_tokens":64000,"pricing":{"prompt":"0.000002","completion":"0.00001"}}`, "hi", plentyMicros, 7_168},
+			{"tag":"large","max_completion_tokens":64000,"pricing":{"prompt":"0.000002","completion":"0.00001"}}`, "hi", plentyMicros, 7_168, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newLimitGateway(t, managedOptIn())
@@ -500,7 +503,16 @@ func TestLimitFitsTheContextAndTheSmallestHost(t *testing.T) {
 				m.Endpoints = eps
 			}
 			installBillabilityModels(map[string]*catalog.Model{limitModel: &m})(t, g)
+			var held int64
+			g.srv.handlers.hookObserver = func(hook, _ string, _ *models.RequestContext) {
+				if hook == hookRewriteUpstream {
+					held = g.account(t, "org-m").HeldMicros
+				}
+			}
 			w := g.chat(t, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%q}]}`, limitModel, tc.prompt), nil)
+			if tc.held > 0 && held != tc.held {
+				t.Errorf("held %d micros, want %d", held, tc.held)
+			}
 			if w.Code != http.StatusOK {
 				t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 			}

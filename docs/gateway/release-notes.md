@@ -2146,7 +2146,7 @@ hold:
   less than the model's maximum, if that is lower), it sends no limit: a limit
   that small would cut answers that arrive today. With a context of 200,000
   tokens this starts at about 122,000 estimated prompt tokens, with 128,000 at
-  about 74,000. A smaller balance still gets 16,384 or 4,096 where that fits.
+  about 74,000. A small balance still gets 4,096 where that fits.
 - `reasoning.max_tokens` at or above every limit that the balance and the rules
   above allow. A provider needs a limit above that number. Before the gateway
   sends none, it tries the lowest limit above that number with the whole
@@ -2154,6 +2154,10 @@ hold:
 - Free models. They cost no credits.
 - Every credit call while `managed.catalogue_families` is on, and while
   `managed.default_max_output_tokens` is 0.
+
+A provider can now refuse a call that is near the full context and has many
+large images, a document or large tool definitions, because the prompt is larger
+than the gateway's estimate. A `max_tokens` from the caller avoids this.
 
 For a call with a limit the hold still uses an estimate of the prompt, so such a
 call can cost a little more than its hold.

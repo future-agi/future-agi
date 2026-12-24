@@ -26,11 +26,13 @@ const (
 	// not refused for it.
 	balanceShare = 4
 	// inputMargin widens the prompt estimate where the context must fit the
-	// prompt and the limit: a provider refuses a limit that does not fit. The
-	// tokenizers of 7 open models count at most 1.06 times the estimate for
-	// prose and 1.45 times for numbers, JSON, hex and emoji. Random letters and
-	// digits are not covered (up to 2.57 times). Claude and Gemini publish no
-	// such counts: for them 1.5 is an assumption.
+	// prompt and the limit: a provider refuses a limit that does not fit.
+	// Counted in December 2026 for 28 message texts with the tokenizers of
+	// GPT-4, GPT-4o, Llama 3, Qwen, DeepSeek, Gemma 3 and Mistral: at most 1.06
+	// times the estimate for prose, 1.45 times for numbers, JSON, hex and emoji.
+	// Not covered: single digits with spaces between them (1.54 times), random
+	// letters and digits (up to 2.57 times), and a prompt that is mostly tool
+	// definitions, whose JSON can count up to 1.96 times its own tokens. For Claude 1.5 is an assumption: it has no public tokenizer.
 	inputMargin = 1.5
 )
 
@@ -109,7 +111,7 @@ func clearOutputLimit(rc *models.RequestContext) {
 // largest first, or nil when the gateway sends none and the hold is as large
 // as managed.reserve_default_output_tokens makes it: the caller set a limit;
 // the request is not a chat; managed.default_max_output_tokens is 0; the
-// ledger owes a call with no answer its whole hold (an owned request); the
+// request is on the owned ledger, which has no test with these limits; the
 // model is listed as free; the prompt leaves no room for the smallest one; or
 // the caller's thinking budget is not below any of them. The last entry is 0, a
 // hold without a limit, when only the smallest one is too small for that budget.
