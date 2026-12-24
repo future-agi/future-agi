@@ -41,6 +41,7 @@ def _seed_workspace_and_project():
         name=f"proj-{uuid.uuid4().hex[:8]}",
         organization=org,
         workspace=workspace,
+        model_type="GenerativeLLM",
         trace_type="observe",
     )
     client = jwt_workspace_client(member, org, workspace)
