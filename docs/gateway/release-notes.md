@@ -1093,30 +1093,32 @@ Embeddings traffic now counts against the organization's limits.
 - `gpt-4o` and `openai/gpt-4o`, sent to the provider `openai`, are one model for
   `rate_limiting`: they share the count of `per_model_rpm` and of
   `defaults.model`. Before, each name had a count of its own.
-- A limit set for one of the two names in `rate_limiting.models` holds for the
-  other. Before, a request that used the other name was not held by it. When
-  both names have a limit of their own, each keeps it.
-- A model has one count, whichever provider serves it: `openai/gpt-4o` and
-  `azure/gpt-4o` now share it. Before, only the plain name `gpt-4o` did. A limit
-  set for each full name in `rate_limiting.models` keeps them apart.
+- Two providers that requests name, `openai/gpt-4o` and `azure/gpt-4o`, keep a
+  count each, as before. Requests that send the plain name `gpt-4o` also count
+  together, whichever provider serves them, as before.
+- A limit in `rate_limiting.models` for `openai/gpt-4o` now holds for every request
+  to that model of `openai`, also for one that sends `gpt-4o`. A limit for `gpt-4o`
+  holds for the requests that send `gpt-4o`, and now also for each full name that
+  has no limit of its own.
 - `gpt-4o:nitro` and `gpt-4o:floor` count as `gpt-4o`, the model they are served
   with, unless a provider lists that name itself.
 - Only the provider that the request goes to counts as the part in front.
   `deepseek/deepseek-r1` on OpenRouter is still one name.
 
 Proof: `TestModelLimitCountsBothNamesOfAModelTogether`,
+`TestModelLimitCountsEachNamedProviderApart`,
 `TestModelLimitKeepsOtherNamesApart`, `TestModelLimitCountsARequestOnce`,
-`TestModelLimitSetForEitherName`, `TestModelLimitSetForBothNamesKeepsBoth`,
+`TestModelLimitSetForEitherName`, `TestModelLimitSetForOneNameAndTheOther`,
 `TestModelLimitCountsAnEndingRoutingCuts`,
-`TestModelLimitCountsAModelOfTwoProvidersOnce`,
 `TestR7PerModelRPMThroughGatewayWithProviderInTheName`,
+`TestR7PerModelRPMThroughGatewayOfTwoNamedProviders`,
 `TestR7PerModelRPMThroughGatewayWithAnEnding`.
 
-**Who notices:** an organization with a limit per model whose clients use more
-than one name of a model, or name two providers for one model: they reach the
-limit sooner. Where one of the names has a limit of its own, that limit, lower or
-higher, now holds for the other name too. **What to do:** raise the limit if it was
-set for one name, or set one for each full name to keep two providers apart.
+**Who notices:** an organization with a limit per model whose clients use both
+names of one provider's model: they reach the limit sooner. A full name without
+a limit of its own now has the one of the plain name instead of the default, be it
+lower or higher. A higher limit for the full name does not raise the one of the
+plain name. **What to do:** set a limit for each name where they should differ.
 
 ### A budget switched on in the middle of a period counts the earlier spend on large installs
 
@@ -4053,8 +4055,8 @@ it):
   the key itself (`auth.keys` `rate_limit_rpm`) is used instead.
 - `per_key_tpm`: each key's tokens per minute.
 - `per_model_rpm`: each model's requests per minute from every key of the
-  organization. A model named with its provider, `openai/gpt-4o`, counts as
-  the same model as `gpt-4o`.
+  organization. `gpt-4o` and `openai/gpt-4o` count as one model when `openai`
+  serves both. The model at another provider, named in full, has its own count.
 - `per_user_rpm`: each end user's requests per minute from every key. On
   chat completions the user is `x-agentcc-user-id` (or
   `metadata.agent.user_id`), else the body's `user`; on completions and

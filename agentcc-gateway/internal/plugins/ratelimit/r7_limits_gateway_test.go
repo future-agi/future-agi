@@ -120,6 +120,7 @@ type r7Option func(*r7Setup)
 type r7Setup struct {
 	cache     bool
 	anthropic bool
+	second    bool
 }
 
 // r7AnthropicModel is served by an Anthropic-format provider when
@@ -129,6 +130,9 @@ const r7AnthropicModel = "claude-r7-limits"
 // r7WithAnthropic adds an Anthropic-format provider on the same loopback
 // upstream, serving r7AnthropicModel.
 func r7WithAnthropic() r7Option { return func(s *r7Setup) { s.anthropic = true } }
+
+// r7WithSecondProvider adds the provider openai-eu, which serves r7Model too.
+func r7WithSecondProvider() r7Option { return func(s *r7Setup) { s.second = true } }
 
 // r7WithCache adds the response cache plugin (in memory) and switches the
 // cache on in both orgs' config.
@@ -151,6 +155,9 @@ func newR7Gateway(t *testing.T, rl *tenant.RateLimitConfig, nKeys int, opts ...r
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL + "/v1", APIKey: "node-operator-key", APIFormat: "openai", Models: []string{r7Model}}
 	if setup.anthropic {
 		cfg.Providers["anthropic"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "node-operator-key", APIFormat: "anthropic", Models: []string{r7AnthropicModel}}
+	}
+	if setup.second {
+		cfg.Providers["openai-eu"] = cfg.Providers["openai"]
 	}
 	g := &r7Gateway{up: up}
 	add := func(org string) {
@@ -294,6 +301,18 @@ func TestR7PerModelRPMThroughGatewayWithProviderInTheName(t *testing.T) {
 	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 1}, 2)
 	r7Want(t, "openai/"+r7Model+" via key1", g.chatModel("openai/"+r7Model, g.keys[0], "", nil), http.StatusOK, "")
 	r7Want(t, r7Model+" via key2", g.chat(g.keys[1], "", nil), http.StatusTooManyRequests, "per_model_rpm")
+}
+
+// per_model_rpm=2, two providers of one organization serve the model, and each key
+// names its own: neither uses up the count of the other.
+func TestR7PerModelRPMThroughGatewayOfTwoNamedProviders(t *testing.T) {
+	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 2}, 2, r7WithSecondProvider())
+	for i, name := range []string{"openai/" + r7Model, "openai-eu/" + r7Model} {
+		for range 2 {
+			r7Want(t, name, g.chatModel(name, g.keys[i], "", nil), http.StatusOK, "")
+		}
+		r7Want(t, name+" again", g.chatModel(name, g.keys[i], "", nil), http.StatusTooManyRequests, "per_model_rpm")
+	}
 }
 
 // Routing serves <model>:floor with the same model, so it counts as that model.

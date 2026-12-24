@@ -243,7 +243,7 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
                 {...field}
                 label="RPM per model"
                 field="per_model_rpm"
-                help={`Each model's ${COUNTED} from every key of the organization, counted separately. A model named with its provider, openai/gpt-4o, counts as the same model as gpt-4o.`}
+                help={`Each model's ${COUNTED} from every key of the organization, counted separately. gpt-4o and openai/gpt-4o count as one model when openai serves both. The model at another provider, named in full, has its own count.`}
               />
               <LimitField
                 {...field}

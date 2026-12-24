@@ -109,7 +109,7 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Each model's chat, completions, embeddings, Responses, Messages and Gemini requests from every key of the organization, counted separately\. A model named with its provider, openai\/gpt-4o, counts as the same model as gpt-4o/,
+        /Each model's chat, completions, embeddings, Responses, Messages and Gemini requests from every key of the organization, counted separately\. gpt-4o and openai\/gpt-4o count as one model when openai serves both\. The model at another provider, named in full, has its own count/,
       ),
     ).toBeInTheDocument();
   });

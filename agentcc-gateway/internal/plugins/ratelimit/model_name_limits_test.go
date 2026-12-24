@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// A model has one limit and one count per organization, however a request names
-// it: gpt-4o and openai/gpt-4o, sent to the provider "openai", are one model.
+// A model of one provider has one limit and one count per organization, however a
+// request names it: gpt-4o and openai/gpt-4o, sent to the provider "openai".
 
 const modelNameOrg = "org-model-names"
 
@@ -89,12 +90,32 @@ func TestModelLimitCountsAnEndingRoutingCuts(t *testing.T) {
 	r7Refused(t, "gpt-4o:nitro again", p.ProcessRequest(ctx, sent("gpt-4o:nitro", "nitro")), "per_model_rpm")
 }
 
-// One model has one count, whichever provider serves it.
-func TestModelLimitCountsAModelOfTwoProvidersOnce(t *testing.T) {
-	p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 1})
+// Two providers that requests name have a count each. Requests that send the plain
+// name count together too, whichever provider serves them.
+func TestModelLimitCountsEachNamedProviderApart(t *testing.T) {
 	ctx := context.Background()
-	r7Allowed(t, "openai/gpt-4o", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")))
-	r7Refused(t, "azure/gpt-4o", p.ProcessRequest(ctx, modelNameRC("azure/gpt-4o", "azure", "")), "per_model_rpm")
+	sent := func(p *Plugin, model, provider string) pipeline.PluginResult {
+		return p.ProcessRequest(ctx, modelNameRC(model, provider, ""))
+	}
+	for _, rl := range []tenant.RateLimitConfig{
+		{PerModelRPM: 2},
+		{Models: map[string]*tenant.RateLimitBucket{"gpt-4o": {RPM: 2}}},
+	} {
+		p := modelNamePlugin(t, &rl)
+		for range 2 {
+			r7Allowed(t, "openai/gpt-4o", sent(p, "openai/gpt-4o", "openai"))
+			r7Allowed(t, "azure/gpt-4o", sent(p, "azure/gpt-4o", "azure"))
+		}
+		r7Refused(t, "openai/gpt-4o again", sent(p, "openai/gpt-4o", "openai"), "per_model_rpm")
+		r7Refused(t, "azure/gpt-4o again", sent(p, "azure/gpt-4o", "azure"), "per_model_rpm")
+
+		p = modelNamePlugin(t, &rl)
+		r7Allowed(t, "gpt-4o on openai", sent(p, "gpt-4o", "openai"))
+		r7Allowed(t, "gpt-4o on azure", sent(p, "gpt-4o", "azure"))
+		r7Refused(t, "gpt-4o again", sent(p, "gpt-4o", "openai"), "per_model_rpm")
+		r7Allowed(t, "openai/gpt-4o beside it", sent(p, "openai/gpt-4o", "openai"))
+		r7Refused(t, "openai/gpt-4o beside it, again", sent(p, "openai/gpt-4o", "openai"), "per_model_rpm")
+	}
 }
 
 // Names that differ by more than the provider in front stay two models.
@@ -146,14 +167,35 @@ func TestModelLimitSetForEitherName(t *testing.T) {
 	}
 }
 
-// Settings that hold a limit for each of the two names keep both.
-func TestModelLimitSetForBothNamesKeepsBoth(t *testing.T) {
-	p := modelNamePlugin(t, &tenant.RateLimitConfig{Models: map[string]*tenant.RateLimitBucket{
-		"gpt-4o": {RPM: 1}, "openai/gpt-4o": {RPM: 2},
-	}})
-	ctx := context.Background()
-	r7Allowed(t, "gpt-4o", p.ProcessRequest(ctx, modelNameRC("gpt-4o", "openai", "")))
-	r7Refused(t, "gpt-4o again", p.ProcessRequest(ctx, modelNameRC("gpt-4o", "openai", "")), "per_model_rpm")
-	r7Allowed(t, "openai/gpt-4o", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")))
-	r7Allowed(t, "openai/gpt-4o again", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")))
+// Each of the two names can have a limit of its own. The one of the full name holds
+// for every request to that model of the provider, the one of the plain name for the
+// requests that send it, and also for the full name when that has none.
+func TestModelLimitSetForOneNameAndTheOther(t *testing.T) {
+	bucket := func(rpm int) *tenant.RateLimitBucket { return &tenant.RateLimitBucket{RPM: rpm} }
+	for _, tc := range []struct {
+		name        string
+		limits      map[string]*tenant.RateLimitBucket
+		plain, full int // how many are served, of requests that only send this name
+		both        int // how many are served, one of each name in turn
+	}{
+		{"plain smaller", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(1), "openai/gpt-4o": bucket(4)}, 1, 4, 4},
+		{"full smaller", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(5), "openai/gpt-4o": bucket(2)}, 2, 2, 2},
+		{"only the plain one, larger than the default", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(5)}, 5, 5, 5},
+		{"only the full one, larger than the default", map[string]*tenant.RateLimitBucket{"openai/gpt-4o": bucket(5)}, 3, 5, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			served := func(names ...string) (n int) {
+				p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 3, Models: tc.limits})
+				for i := range 12 {
+					if p.ProcessRequest(context.Background(), modelNameRC(names[i%len(names)], "openai", "")).Error == nil {
+						n++
+					}
+				}
+				return n
+			}
+			if plain, full, both := served("gpt-4o"), served("openai/gpt-4o"), served("gpt-4o", "openai/gpt-4o"); plain != tc.plain || full != tc.full || both != tc.both {
+				t.Errorf("served plain %d, full %d, in turn %d; want %d, %d, %d", plain, full, both, tc.plain, tc.full, tc.both)
+			}
+		})
+	}
 }

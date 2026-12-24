@@ -490,33 +490,43 @@ func requestModels(rc *models.RequestContext) ([2]string, int) {
 	return out, n
 }
 
-// modelLimitName is the name a request's model is limited and counted under,
-// so that gpt-4o and openai/gpt-4o, sent to providerID "openai", are one model
-// with one limit. A limit set for the name as sent wins, then one set for its
-// other spelling; without either, the name without the provider counts. Only
-// providerID, the provider the request is routed to, is read as a prefix:
-// deepseek/deepseek-r1 on OpenRouter is a name of its own. variant is the ending
-// that routing cut off the name (gpt-4o:floor), "" for a name it kept whole.
-func modelLimitName(limits map[string]*tenant.RateLimitBucket, name, providerID, variant string) string {
-	if variant != "" && limits[name] == nil {
-		if base, cut := strings.CutSuffix(name, ":"+variant); cut {
-			if sent := modelLimitName(limits, name, providerID, ""); limits[sent] != nil {
-				return sent
-			}
-			name = base
+// modelCount is one name that a request's model counts under. A limit set for one
+// of limitNames holds for it, the first that has one.
+type modelCount struct {
+	name       string
+	limitNames []string
+}
+
+// modelCounts are the names that a request for the model sent counts under. The
+// provider and the model together are one, however the request names the model:
+// gpt-4o and openai/gpt-4o, sent to providerID "openai", share it, and
+// azure/gpt-4o has its own. A name sent without the provider counts under itself
+// too, whichever provider serves it. Only providerID, the provider the request is
+// routed to, is read as a prefix: deepseek/deepseek-r1 on OpenRouter is a name
+// without its provider. variant is the ending that routing cut off the name
+// (gpt-4o:floor), "" for a name it kept whole; it stays on a name that has a limit
+// of its own.
+func modelCounts(limits map[string]*tenant.RateLimitBucket, sent, providerID, variant string) []modelCount {
+	plain, prefix := sent, ""
+	if providerID != "" {
+		prefix = providerID + "/"
+		if len(sent) > len(prefix) && strings.EqualFold(sent[:len(prefix)], prefix) {
+			plain = sent[len(prefix):]
 		}
 	}
-	if providerID == "" || limits[name] != nil {
-		return name
+	bare := plain == sent
+	if variant != "" && limits[sent] == nil && limits[prefix+plain] == nil && limits[plain] == nil {
+		plain = strings.TrimSuffix(plain, ":"+variant)
+		sent = strings.TrimSuffix(sent, ":"+variant)
 	}
-	prefix, plain := providerID+"/", name
-	if len(name) > len(prefix) && strings.EqualFold(name[:len(prefix)], prefix) {
-		plain = name[len(prefix):]
+	var out []modelCount
+	if prefix != "" {
+		out = append(out, modelCount{prefix + plain, []string{prefix + plain, sent, plain}})
 	}
-	if limits[plain] == nil && limits[prefix+plain] != nil {
-		return prefix + plain
+	if bare {
+		out = append(out, modelCount{plain, []string{plain}})
 	}
-	return plain
+	return out
 }
 
 // processKeyOnlyLimits enforces config-file key limits (rate_limit_rpm and
@@ -679,19 +689,26 @@ func (p *Plugin) processMultiScope(
 	}
 
 	modelNames, nModels := requestModels(rc)
-	var countedModels [2]string
-	for i := range nModels {
-		countedModels[i] = modelLimitName(orgRL.Models, modelNames[i], rc.Provider, rc.Metadata["routing_variant"])
+	type modelLimit struct {
+		counted, visible string
+		bucket           tenant.RateLimitBucket
 	}
-	if nModels == 2 && countedModels[0] == countedModels[1] {
-		nModels = 1
-	}
-	var modelBuckets [2]tenant.RateLimitBucket
+	var modelLimits []modelLimit
 	hasModelTPM := false
-	for i := 0; i < nModels; i++ {
-		modelBuckets[i] = orgRL.ResolveBucket(tenant.RateLimitScopeModel, countedModels[i])
-		if modelBuckets[i].TPM > 0 {
-			hasModelTPM = true
+	for i, sent := range modelNames[:nModels] {
+		// A routing override renamed rc.Model to rc.RoutedModel: a refusal names
+		// rc.Model, so hidden routing targets are never disclosed to callers.
+		visible := sent
+		if i > 0 && rc.Model != "" {
+			visible = rc.Model
+		}
+		for _, c := range modelCounts(orgRL.Models, sent, rc.Provider, rc.Metadata["routing_variant"]) {
+			if slices.ContainsFunc(modelLimits, func(l modelLimit) bool { return l.counted == c.name }) {
+				continue
+			}
+			bucket := orgRL.ResolveBucket(tenant.RateLimitScopeModel, c.limitNames...)
+			modelLimits = append(modelLimits, modelLimit{c.name, visible, bucket})
+			hasModelTPM = hasModelTPM || bucket.TPM > 0
 		}
 	}
 
@@ -773,24 +790,15 @@ func (p *Plugin) processMultiScope(
 	}
 
 	// 5. Model scope (requested model + routed override model).
-	// When a routing override renamed rc.Model -> rc.RoutedModel, keep the
-	// external refusal scope on rc.Model so hidden routing targets are never
-	// disclosed to callers.
-	for i := 0; i < nModels; i++ {
-		mName := countedModels[i]
-		mb := modelBuckets[i]
-		visibleModel := modelNames[i]
-		if i > 0 && rc.Model != "" {
-			visibleModel = rc.Model
-		}
-		sh := "model:" + visibleModel
-		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "rpm"), int64(mb.RPM), 1, redisstate.RPMWindowSeconds,
+	for _, l := range modelLimits {
+		sh := "model:" + l.visible
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, l.counted, "rpm"), int64(l.bucket.RPM), 1, redisstate.RPMWindowSeconds,
 			checkMeta{name: limitPerModel, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh, dimension: dimRPM})
-		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "rps"), int64(mb.RPS), 1, redisstate.RPSWindowSeconds,
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, l.counted, "rps"), int64(l.bucket.RPS), 1, redisstate.RPSWindowSeconds,
 			checkMeta{name: limitModelRPS, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh, dimension: dimRPS})
-		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "tpm"), int64(mb.TPM), estimate, redisstate.RPMWindowSeconds,
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, l.counted, "tpm"), int64(l.bucket.TPM), estimate, redisstate.RPMWindowSeconds,
 			checkMeta{name: limitModelTPM, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh, dimension: dimTPM})
-		addLease(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "conc"), int64(mb.MaxConcurrent),
+		addLease(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, l.counted, "conc"), int64(l.bucket.MaxConcurrent),
 			leaseMeta{name: limitModelConc, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh})
 	}
 
