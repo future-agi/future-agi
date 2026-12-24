@@ -3749,6 +3749,29 @@ def _apply_receipt_to_call(
             )
             + f"). {ending}"
         )
+    raw_receipt_artifacts = body.get("benchmark_artifacts")
+    if isinstance(raw_receipt_artifacts, dict) and isinstance(
+        raw_receipt_artifacts.get("corpus_episode"), dict
+    ):
+        from simulate.services.browser_surface import sanitize_corpus_episode_evidence
+
+        sanitized_ep = sanitize_corpus_episode_evidence(
+            raw_receipt_artifacts["corpus_episode"]
+        )
+        if sanitized_ep:
+            visual_meta = (
+                dict(metadata.get("alk_visual_artifacts"))
+                if isinstance(metadata.get("alk_visual_artifacts"), dict)
+                else {}
+            )
+            existing_ep = (
+                dict(visual_meta.get("corpus_episode"))
+                if isinstance(visual_meta.get("corpus_episode"), dict)
+                else {}
+            )
+            existing_ep.update(sanitized_ep)
+            visual_meta["corpus_episode"] = existing_ep
+            metadata["alk_visual_artifacts"] = visual_meta
     call.call_metadata = metadata
     call.surface_measurement_status = extract_surface_measurement_status(metadata)
     update_fields.append("surface_measurement_status")

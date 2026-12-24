@@ -2258,3 +2258,44 @@ def test_p1_3_consolidated_synthetic_predicate_string_flags_and_suite_splits(
     assert harness_evals.is_synthetic_modality_job(job_splits) is True
     assert gateway._requires_strict_process_isolation(job_splits, steps) is True
     assert gateway._offered_eval_catalogue(job_splits) == []
+
+
+def test_harness_benchmark_trial_artifacts_accepts_inv2_safe_corpus_episode_and_rejects_gt():
+    from simulate.serializers.harness_benchmark import (
+        HarnessBenchmarkTrialArtifactsSerializer,
+    )
+
+    valid = HarnessBenchmarkTrialArtifactsSerializer(
+        data={
+            "corpus_episode": {
+                "split": "test",
+                "media_kind": "image",
+                "media_artifact_id": "sha256:" + "a" * 64,
+                "media_mime": "image/png",
+                "media_path": "scenarios/sc_1/media/sc_1.png",
+                "verifier_id": "document_fields_with_damage.v1",
+                "score": 0.92,
+                "passed": True,
+                "reference_redacted": True,
+                "error_rate": 0.08,
+                "error_unit": "field_error",
+            }
+        }
+    )
+    assert valid.is_valid(), valid.errors
+    assert valid.validated_data["corpus_episode"]["verifier_id"] == "document_fields_with_damage.v1"
+
+    # INV-2 fail-closed: raw ground truth keys inside corpus_episode are rejected!
+    for bad_key in ("reference", "ground_truth", "expected_fields", "answers"):
+        invalid = HarnessBenchmarkTrialArtifactsSerializer(
+            data={"corpus_episode": {"split": "test", bad_key: {"grand_total": 10500}}}
+        )
+        assert not invalid.is_valid()
+        assert bad_key in invalid.errors.get("corpus_episode", {})
+
+    # Non-finite float rejected!
+    nan_ep = HarnessBenchmarkTrialArtifactsSerializer(
+        data={"corpus_episode": {"split": "train", "score": float("nan")}}
+    )
+    assert not nan_ep.is_valid()
+

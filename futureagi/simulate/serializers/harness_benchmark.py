@@ -19,6 +19,67 @@ class HarnessBenchmarkImportForbiddenSerializer(ViewerReadOnlyErrorSerializer):
     retryable = serializers.BooleanField(required=False)
 
 
+class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
+    """Strictly typed INV-2-safe corpus/materialized episode metadata on trial receipts.
+
+    Accepts ONLY non-GT media & verdict summary fields emitted by ALK's
+    ``build_materialized_corpus_episode``; rejects any unknown/ground-truth key.
+    """
+
+    split = serializers.ChoiceField(
+        choices=("train", "test", "val", "blind", "held_out", ""),
+        required=False,
+        allow_blank=True,
+    )
+    media_kind = serializers.ChoiceField(
+        choices=("", "image", "audio", "text"),
+        required=False,
+        allow_blank=True,
+    )
+    media_artifact_id = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True
+    )
+    media_mime = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+    media_path = serializers.CharField(
+        max_length=512, required=False, allow_blank=True, allow_null=True
+    )
+    verifier_id = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+    score = serializers.FloatField(required=False, allow_null=True)
+    passed = serializers.BooleanField(required=False, allow_null=True)
+    reference_redacted = serializers.BooleanField(required=False)
+    error_rate = serializers.FloatField(required=False, allow_null=True)
+    cer = serializers.FloatField(required=False, allow_null=True)
+    wer = serializers.FloatField(required=False, allow_null=True)
+    error_unit = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+
+    def to_internal_value(self, data):
+        import math
+
+        if isinstance(data, Mapping):
+            unknown = sorted(set(data.keys()) - set(self.fields.keys()))
+            if unknown:
+                raise serializers.ValidationError(
+                    {
+                        key: ["Unexpected or forbidden corpus episode field."]
+                        for key in unknown
+                    }
+                )
+        result = super().to_internal_value(data)
+        for num_field in ("score", "error_rate", "cer", "wer"):
+            val = result.get(num_field)
+            if isinstance(val, float) and not math.isfinite(val):
+                raise serializers.ValidationError(
+                    {num_field: ["must be a finite number"]}
+                )
+        return result
+
+
 class HarnessBenchmarkTrialArtifactsSerializer(serializers.Serializer):
     """Strictly typed caller-observed trial artifacts for run-time benchmark grading.
 
@@ -71,6 +132,9 @@ class HarnessBenchmarkTrialArtifactsSerializer(serializers.Serializer):
     duration_seconds = serializers.FloatField(required=False, allow_null=True)
     errored = serializers.BooleanField(required=False)
     error_reason = serializers.CharField(required=False, allow_blank=True)
+    corpus_episode = HarnessCorpusEpisodeArtifactSerializer(
+        required=False, allow_null=True
+    )
 
     def to_internal_value(self, data):
         if isinstance(data, Mapping):
