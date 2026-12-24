@@ -92,7 +92,7 @@ def test_add_connector_with_allow_policy_preserves_own_servers_on_default():
         assert default_vs["access"] == {"default_for_org": True}
         assert default_vs["members"] == ["own-api", "tavily"]
 
-        after_del, synced_del, removed_s, removed_vs = (
+        after_del, synced_del, removed_s, removed_vs, _ = (
             connector_catalog._remove_org_mcp_servers(
                 org,
                 canonical_app_id="tavily",
@@ -146,11 +146,13 @@ def test_add_connector_does_not_modify_scoped_default_virtual_server():
         }
         assert cfg.mcp["access"] == {"default": "deny"}
 
-        after_del, _, removed_s, removed_vs = connector_catalog._remove_org_mcp_servers(
-            org,
-            canonical_app_id="tavily",
-            raw_app_id="tavily",
-            actor=user,
+        after_del, _, removed_s, removed_vs, _ = (
+            connector_catalog._remove_org_mcp_servers(
+                org,
+                canonical_app_id="tavily",
+                raw_app_id="tavily",
+                actor=user,
+            )
         )
         assert removed_s == ["tavily"]
         assert removed_vs == ["connectors-default"]
@@ -196,7 +198,7 @@ def test_add_connector_joins_existing_org_default_under_custom_slug():
             "access": {"default_for_org": True, "users": ["u-1"]},
         }
 
-        after_del, _, _, removed_vs = connector_catalog._remove_org_mcp_servers(
+        after_del, _, _, removed_vs, _ = connector_catalog._remove_org_mcp_servers(
             org,
             canonical_app_id="tavily",
             raw_app_id="tavily",
@@ -222,11 +224,13 @@ def test_remove_last_connector_deletes_empty_default_virtual_server():
         )
         assert cfg.mcp["virtual_servers"]["default"]["members"] == ["tavily"]
 
-        after_del, _, removed_s, removed_vs = connector_catalog._remove_org_mcp_servers(
-            org,
-            canonical_app_id="tavily",
-            raw_app_id="tavily",
-            actor=user,
+        after_del, _, removed_s, removed_vs, _ = (
+            connector_catalog._remove_org_mcp_servers(
+                org,
+                canonical_app_id="tavily",
+                raw_app_id="tavily",
+                actor=user,
+            )
         )
         assert removed_s == ["tavily"]
         assert removed_vs == ["default"]
