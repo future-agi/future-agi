@@ -326,7 +326,8 @@ def _existing_trace_projects(
         .order_by("created_at")
     )
     for existing in existing_traces:
-        projects.setdefault(existing.external_id, existing.project)
+        if existing.external_id is not None:
+            projects.setdefault(existing.external_id, existing.project)
     return projects
 
 
