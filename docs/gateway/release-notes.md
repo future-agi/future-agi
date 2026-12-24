@@ -15,18 +15,27 @@ no test is not listed here as a feature.
 - A limit set for one of the two names in `rate_limiting.models` holds for the
   other. Before, a request that used the other name was not held by it. When
   both names have a limit of their own, each keeps it.
+- A model has one count, whichever provider serves it: `openai/gpt-4o` and
+  `azure/gpt-4o` now share it. Before, only the plain name `gpt-4o` did. A limit
+  set for each full name in `rate_limiting.models` keeps them apart.
+- `gpt-4o:nitro` and `gpt-4o:floor` count as `gpt-4o`, the model they are served
+  with, unless a provider lists that name itself.
 - Only the provider that the request goes to counts as the part in front.
-  `deepseek/deepseek-r1` on OpenRouter is still one name. The same model name on
-  two providers shares one count, as before.
+  `deepseek/deepseek-r1` on OpenRouter is still one name.
 
 Proof: `TestModelLimitCountsBothNamesOfAModelTogether`,
 `TestModelLimitKeepsOtherNamesApart`, `TestModelLimitCountsARequestOnce`,
 `TestModelLimitSetForEitherName`, `TestModelLimitSetForBothNamesKeepsBoth`,
-`TestR7PerModelRPMThroughGatewayWithProviderInTheName`.
+`TestModelLimitCountsAnEndingRoutingCuts`,
+`TestModelLimitCountsAModelOfTwoProvidersOnce`,
+`TestR7PerModelRPMThroughGatewayWithProviderInTheName`,
+`TestR7PerModelRPMThroughGatewayWithAnEnding`.
 
-**Who notices:** an organization with a limit per model whose clients use both
-names of a model: they reach the limit sooner. **What to do:** raise the limit if
-it was set for one of the two names.
+**Who notices:** an organization with a limit per model whose clients use more
+than one name of a model, or name two providers for one model: they reach the
+limit sooner. Where one of the names has a limit of its own, that limit, lower or
+higher, now holds for the other name too. **What to do:** raise the limit if it was
+set for one name, or set one for each full name to keep two providers apart.
 
 ### A webhook says when the cost of a request is not known
 

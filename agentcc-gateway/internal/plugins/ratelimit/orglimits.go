@@ -495,8 +495,17 @@ func requestModels(rc *models.RequestContext) ([2]string, int) {
 // with one limit. A limit set for the name as sent wins, then one set for its
 // other spelling; without either, the name without the provider counts. Only
 // providerID, the provider the request is routed to, is read as a prefix:
-// deepseek/deepseek-r1 on OpenRouter is a name of its own.
-func modelLimitName(limits map[string]*tenant.RateLimitBucket, name, providerID string) string {
+// deepseek/deepseek-r1 on OpenRouter is a name of its own. variant is the ending
+// that routing cut off the name (gpt-4o:floor), "" for a name it kept whole.
+func modelLimitName(limits map[string]*tenant.RateLimitBucket, name, providerID, variant string) string {
+	if variant != "" && limits[name] == nil {
+		if base, cut := strings.CutSuffix(name, ":"+variant); cut {
+			if sent := modelLimitName(limits, name, providerID, ""); limits[sent] != nil {
+				return sent
+			}
+			name = base
+		}
+	}
 	if providerID == "" || limits[name] != nil {
 		return name
 	}
@@ -672,7 +681,7 @@ func (p *Plugin) processMultiScope(
 	modelNames, nModels := requestModels(rc)
 	var countedModels [2]string
 	for i := range nModels {
-		countedModels[i] = modelLimitName(orgRL.Models, modelNames[i], rc.Provider)
+		countedModels[i] = modelLimitName(orgRL.Models, modelNames[i], rc.Provider, rc.Metadata["routing_variant"])
 	}
 	if nModels == 2 && countedModels[0] == countedModels[1] {
 		nModels = 1

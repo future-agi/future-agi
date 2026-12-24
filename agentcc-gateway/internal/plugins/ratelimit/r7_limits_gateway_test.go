@@ -296,6 +296,13 @@ func TestR7PerModelRPMThroughGatewayWithProviderInTheName(t *testing.T) {
 	r7Want(t, r7Model+" via key2", g.chat(g.keys[1], "", nil), http.StatusTooManyRequests, "per_model_rpm")
 }
 
+// Routing serves <model>:floor with the same model, so it counts as that model.
+func TestR7PerModelRPMThroughGatewayWithAnEnding(t *testing.T) {
+	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 1}, 2)
+	r7Want(t, r7Model+":floor via key1", g.chatModel(r7Model+":floor", g.keys[0], "", nil), http.StatusOK, "")
+	r7Want(t, r7Model+" via key2", g.chat(g.keys[1], "", nil), http.StatusTooManyRequests, "per_model_rpm")
+}
+
 // A caller's x-agentcc-metadata or body metadata neither sets nor raises an
 // org limit.
 func TestR7OrgLimitNotCallerSettableThroughGateway(t *testing.T) {

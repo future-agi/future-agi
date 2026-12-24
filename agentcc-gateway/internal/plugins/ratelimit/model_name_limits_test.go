@@ -58,6 +58,45 @@ func TestModelLimitCountsBothNamesOfAModelTogether(t *testing.T) {
 	}
 }
 
+// An ending that routing cut off the name (gpt-4o:floor) names the same model. A
+// limit set for the name with the ending still wins, and a name that routing
+// kept whole, because a provider lists it so, is a model of its own.
+func TestModelLimitCountsAnEndingRoutingCuts(t *testing.T) {
+	sent := func(model, variant string) *models.RequestContext {
+		rc := modelNameRC(model, "openai", "")
+		if variant != "" {
+			rc.Metadata["routing_variant"] = variant
+		}
+		return rc
+	}
+	ctx := context.Background()
+	for _, set := range []map[string]*tenant.RateLimitBucket{nil, {"gpt-4o": {RPM: 1}}, {"openai/gpt-4o": {RPM: 1}}} {
+		p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 1, Models: set})
+		r7Allowed(t, "gpt-4o", p.ProcessRequest(ctx, sent("gpt-4o", "")))
+		for _, name := range []string{"gpt-4o:nitro", "openai/gpt-4o:nitro"} {
+			r7Refused(t, name, p.ProcessRequest(ctx, sent(name, "nitro")), "per_model_rpm")
+		}
+		r7Refused(t, "gpt-4o:floor", p.ProcessRequest(ctx, sent("gpt-4o:floor", "floor")), "per_model_rpm")
+		r7Allowed(t, "a name kept whole", p.ProcessRequest(ctx, sent("gpt-4o:nitro", "")))
+	}
+
+	p := modelNamePlugin(t, &tenant.RateLimitConfig{Models: map[string]*tenant.RateLimitBucket{
+		"gpt-4o": {RPM: 1}, "openai/gpt-4o:nitro": {RPM: 2},
+	}})
+	r7Allowed(t, "gpt-4o", p.ProcessRequest(ctx, sent("gpt-4o", "")))
+	r7Allowed(t, "gpt-4o:nitro", p.ProcessRequest(ctx, sent("gpt-4o:nitro", "nitro")))
+	r7Allowed(t, "openai/gpt-4o:nitro", p.ProcessRequest(ctx, sent("openai/gpt-4o:nitro", "nitro")))
+	r7Refused(t, "gpt-4o:nitro again", p.ProcessRequest(ctx, sent("gpt-4o:nitro", "nitro")), "per_model_rpm")
+}
+
+// One model has one count, whichever provider serves it.
+func TestModelLimitCountsAModelOfTwoProvidersOnce(t *testing.T) {
+	p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 1})
+	ctx := context.Background()
+	r7Allowed(t, "openai/gpt-4o", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")))
+	r7Refused(t, "azure/gpt-4o", p.ProcessRequest(ctx, modelNameRC("azure/gpt-4o", "azure", "")), "per_model_rpm")
+}
+
 // Names that differ by more than the provider in front stay two models.
 func TestModelLimitKeepsOtherNamesApart(t *testing.T) {
 	for _, tc := range []struct{ name, first, firstProvider, then, thenProvider string }{
