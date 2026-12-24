@@ -41,6 +41,7 @@ import { useErrorFeedStore } from "../store";
 import { useSharedIssue } from "../sharedIssueContext";
 import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 import ErrorStatusChip from "./ErrorStatusChip";
+import ErrorChecksList from "./ErrorChecksList";
 import ErrorSeverityBadge, { severityExplanation } from "./ErrorSeverityBadge";
 import PropTypes from "prop-types";
 import { statusColors } from "src/utils/runStatus";
@@ -1235,11 +1236,14 @@ export default function ErrorMetadataPanel({ error }) {
         borderLeft: "1px solid",
         borderColor: "divider",
         overflowY: "auto",
+        // Long values truncate inside their rows; the panel never scrolls
+        // sideways (TH-16385).
+        overflowX: "hidden",
         display: "flex",
         flexDirection: "column",
       }}
     >
-      <Stack gap={2.25} sx={{ p: 2, pb: 9 }}>
+      <Stack gap={2.25} sx={{ p: 2, pb: 9, minWidth: 0 }}>
         {/* ── Triage (single source of truth for Status & Severity) ── */}
         <Section title="Triage">
           <Stack gap={0.9}>
@@ -1388,37 +1392,7 @@ export default function ErrorMetadataPanel({ error }) {
         ) : (
           qualityScores.length > 0 && (
             <Section title="Checks">
-              <Stack gap={0.65}>
-                {qualityScores.map((qs) => {
-                  const isConfirmed = qs.result === "CONFIRMED" || qs.value === "Confirmed";
-                  const isPath = qs.result === "INFO" || qs.type === "info";
-                  return (
-                    <FieldRow key={qs.label} label={qs.label}>
-                      <Typography
-                        typography="s3"
-                        fontWeight={500}
-                        color={
-                          isPath
-                            ? "text.primary"
-                            : isConfirmed
-                              ? "status.warning.fg"
-                              : qs.result === "FAIL"
-                                ? "status.danger.fg"
-                                : "status.success.fg"
-                        }
-                        sx={
-                          isPath
-                            ? { fontFamily: "ui-monospace, SFMono-Regular, monospace" }
-                            : undefined
-                        }
-                        noWrap
-                      >
-                        {qs.value || qs.result}
-                      </Typography>
-                    </FieldRow>
-                  );
-                })}
-              </Stack>
+              <ErrorChecksList key={error.cluster_id} checks={qualityScores} />
             </Section>
           )
         )}
