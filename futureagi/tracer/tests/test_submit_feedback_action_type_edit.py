@@ -148,7 +148,7 @@ def test_retune_edit_out_of_scope_config_changes_nothing(
 
 
 def test_refused_recalculate_keeps_value_and_note(
-    observe,
+    observe,  # noqa: F811
     auth_client,
     user,
     monkeypatch,
@@ -186,7 +186,7 @@ def test_refused_recalculate_keeps_value_and_note(
 
 
 def test_accepted_recalculate_saves_value_and_note(
-    observe,
+    observe,  # noqa: F811
     auth_client,
     user,
     monkeypatch,
@@ -223,7 +223,7 @@ def test_accepted_recalculate_saves_value_and_note(
 
 
 def test_failed_recalculate_keeps_edit_and_restores_result(
-    observe,
+    observe,  # noqa: F811
     auth_client,
     user,
     monkeypatch,
