@@ -134,6 +134,7 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
   it("shows Unknown status, missing URL copy, no fabricated hostname, and disables Copy & Test when status and url are absent", async () => {
     const dep = detailView({
       name: "qa-ghost-agent",
+      test: { available: true, needsToken: false },
       status: undefined,
       liveRevision: null,
       revision: 1,
@@ -175,6 +176,7 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
   it("shows Building with null URL: info Active chip, missing-URL copy, and Copy/Test disabled", async () => {
     const dep = detailView({
       name: "building-agent",
+      test: { available: true, needsToken: false },
       status: "building",
       liveRevision: null,
       revision: 1,
@@ -205,6 +207,7 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
   it("shows Live · Healthy with success chip ONLY when a real health probe confirms ok/healthy", async () => {
     const dep = detailView({
       name: "healthy-agent",
+      test: { available: true, needsToken: false },
       status: "live",
       url: "https://dep.example.com",
       replicas: 2,
@@ -240,6 +243,7 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
   it("colors header and Active chip danger/error for a live revision with a failing health probe", async () => {
     const dep = detailView({
       name: "failing-probe-agent",
+      test: { available: true, needsToken: false },
       status: "live",
       url: "https://dep.example.com",
       replicas: 2,
@@ -274,6 +278,7 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
         deployment={detailView({
           name: "no-url-agent",
           status: "failed",
+          liveRevision: null,
           url: null,
           health: null,
         })}

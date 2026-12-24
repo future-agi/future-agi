@@ -17,6 +17,7 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import { StatusChip } from "../components/StatusChip";
 import ManageMenu from "../detail/manage/ManageMenu";
+import { listStatusOf, servingRevision } from "../lib/deploymentStatus";
 import { displayUrl, relativeTime } from "../lib/format";
 import { deleteFailureOf } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
@@ -35,13 +36,13 @@ import {
 
 const COLUMNS = [
   { label: "Name", width: "15%" },
-  { label: "Status", width: "13%" },
+  { label: "Status", width: "14%" },
   { label: "Live revision", width: "8%" },
   { label: "URL", width: "12%" },
   { label: "Updated", width: "8%" },
   ...RUN_METRICS.map((metric, index) => ({
     label: metric.label,
-    width: ["7%", "7%", "13%", "8%"][index],
+    width: ["7%", "7%", "12%", "8%"][index],
   })),
   { label: "", width: "9%" },
 ];
@@ -50,8 +51,8 @@ const mono = { fontFamily: "monospace", fontSize: 11 };
 const stop = (event) => event.stopPropagation();
 
 function liveText(deployment) {
-  if (!deployment.liveRevision) return EMPTY;
-  return `Revision ${deployment.liveRevision}`;
+  const live = servingRevision(deployment);
+  return live === null ? EMPTY : `Revision ${live}`;
 }
 
 /**
@@ -135,6 +136,7 @@ function StatusCell({ deployment }) {
           hostOnly={isHostOnly(deployment)}
           stopped={deployment.stopped}
           paused={deployment.suspended}
+          {...listStatusOf(deployment)}
         />
       </Box>
       {failure && (

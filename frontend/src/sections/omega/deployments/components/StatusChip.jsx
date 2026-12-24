@@ -74,7 +74,8 @@ Dot.propTypes = { tone: PropTypes.string, pulse: PropTypes.bool };
  * "Live" (`hostOnly`, lib/reach.js). A deployment with a `stopped` record
  * says "Stopped" whatever its status, one with a `suspended` record (`paused`)
  * "Paused", or "Updating" while it is being paused or started again (the raw
- * status stays in `data-status`).
+ * status stays in `data-status`). `label` and `role` replace the status word
+ * where it alone would be wrong (listStatusOf).
  */
 export function StatusChip({
   status,
@@ -82,16 +83,18 @@ export function StatusChip({
   hostOnly,
   stopped,
   paused,
+  label: ownLabel,
+  role: ownRole,
 }) {
   const theme = useTheme();
   const isStopped = Boolean(stopped);
   const isPaused = Boolean(paused) && !isStopped && !isBusy(status);
   const off = isStopped || isPaused;
-  const local = hostOnly === true && status === "live" && !off;
-  const label = local
-    ? HOST_ONLY_STATUS
-    : statusLabel(status, { stopped, paused });
-  const role = off ? "neutral" : STATUS_ROLE[status] || "neutral";
+  const local = hostOnly === true && status === "live" && !off && !ownLabel;
+  const label =
+    ownLabel ||
+    (local ? HOST_ONLY_STATUS : statusLabel(status, { stopped, paused }));
+  const role = ownRole || (off ? "neutral" : STATUS_ROLE[status] || "neutral");
   const colors = statusColors(theme, role);
   return (
     <Box
@@ -128,6 +131,8 @@ StatusChip.propTypes = {
   hostOnly: PropTypes.bool,
   stopped: PropTypes.object,
   paused: PropTypes.object,
+  label: PropTypes.string,
+  role: PropTypes.string,
 };
 
 export function HealthChip({ status }) {

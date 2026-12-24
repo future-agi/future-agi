@@ -4,7 +4,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import ListToolbar from "src/components/list-toolbar";
@@ -22,7 +22,9 @@ import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
+import { deriveDeploymentStatus, lastFailureOf } from "./lib/deploymentStatus";
 import { isBusy } from "./lib/format";
+import { holdOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
@@ -37,12 +39,24 @@ const STATUS_OPTIONS = [
   { value: "paused", label: "Paused" },
   { value: "stopped", label: "Stopped" },
   { value: "failed", label: "Failed" },
+  { value: "cancelled", label: "Cancelled" },
 ];
 
-function effectiveStatus(deployment) {
-  if (deployment.stopped) return "stopped";
-  if (deployment.suspended && !isBusy(deployment.status)) return "paused";
-  return deployment.status || "";
+/**
+ * "Failed" lists what the strip counts as "Last change failed": the last
+ * change says nothing about what serves, so such a deployment is also live,
+ * paused or stopped.
+ */
+function matchesStatus(deployment, wanted) {
+  // The server's status is "failed" for both.
+  if (wanted === "failed" || wanted === "cancelled")
+    return lastFailureOf(deployment)?.outcome === wanted;
+  // While it is being paused or started again it counts as that change.
+  const hold = holdOf(deployment)?.kind;
+  if (hold === "stopped" || (hold && !isBusy(deployment.status)))
+    return wanted === hold;
+  if (wanted === "live") return deriveDeploymentStatus(deployment).isLive;
+  return deployment.status === wanted;
 }
 
 /** What Deployments can deploy, in the words the P23 switch decides. */
@@ -104,8 +118,6 @@ function SecretsButton() {
 function ListBody() {
   const words = useProjectWords();
   const list = useDeploymentList();
-  const [params] = useSearchParams();
-  const previewState = params.get("state");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const deployments = useMemo(() => list.data ?? [], [list.data]);
@@ -113,7 +125,7 @@ function ListBody() {
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return deployments.filter((item) => {
-      if (statusFilter && effectiveStatus(item) !== statusFilter) return false;
+      if (statusFilter && !matchesStatus(item, statusFilter)) return false;
       if (!needle) return true;
       return (
         item.name?.toLowerCase().includes(needle) ||
@@ -130,20 +142,12 @@ function ListBody() {
   };
 
   let content;
-  if (previewState === "loading" || list.isLoading) content = <LoadingRows />;
-  else if (previewState === "error" || errorWithoutData(list))
+  if (list.isLoading) content = <LoadingRows />;
+  else if (errorWithoutData(list))
     content = (
-      <DeploymentErrorState
-        error={
-          list.error || {
-            state: "unavailable",
-            message: "Unable to load deployments right now.",
-          }
-        }
-        onRetry={() => list.refetch()}
-      />
+      <DeploymentErrorState error={list.error} onRetry={() => list.refetch()} />
     );
-  else if (previewState === "empty" || deployments.length === 0)
+  else if (deployments.length === 0)
     content = (
       <StatePanel
         testId="deployments-empty"
@@ -226,13 +230,12 @@ function ListBody() {
     );
 
   const showHeaderCreate =
-    previewState !== "empty" &&
-    (deployments.length > 0 || (list.error && list.data != null));
+    deployments.length > 0 || (list.error && list.data != null);
 
   const needsEngineSetup = errorWithoutData(list) && isDeploymentsOff(list.error);
   const frameBadge = needsEngineSetup
     ? "Set up"
-    : deployments.length > 0 && previewState !== "empty"
+    : deployments.length > 0
       ? deployments.length
       : null;
 

@@ -84,6 +84,13 @@ export const deploymentKeys = {
     id,
     "health",
   ],
+  metrics: (scope, id) => [
+    "omega-deployments",
+    scope,
+    "deployment",
+    id,
+    "metrics",
+  ],
   credentials: (scope) => ["omega-deployments", scope, "credentials"],
 };
 
@@ -153,13 +160,30 @@ export function useDeployment(id) {
   });
 }
 
-export function useDeploymentHealth(id, enabled = true) {
+/**
+ * `phase` names the change the answer belongs to. A new one asks again at once:
+ * an answer from the middle of a restart says nothing about its end.
+ */
+export function useDeploymentHealth(id, enabled = true, phase = null) {
   const api = useDeploymentsApi();
   const scope = useScope();
   return useQuery({
-    queryKey: deploymentKeys.health(scope, id),
+    queryKey: [...deploymentKeys.health(scope, id), phase],
     queryFn: () => api.health(id),
     enabled: Boolean(id) && enabled,
+    refetchInterval: healthPollInterval,
+    retry: retryRead,
+  });
+}
+
+/** The last hour of calls. An older server has no such route: no data then. */
+export function useDeploymentMetrics(id, enabled = true) {
+  const api = useDeploymentsApi();
+  const scope = useScope();
+  return useQuery({
+    queryKey: deploymentKeys.metrics(scope, id),
+    queryFn: () => api.metrics(id),
+    enabled: Boolean(id) && enabled && typeof api?.metrics === "function",
     refetchInterval: healthPollInterval,
     retry: retryRead,
   });
