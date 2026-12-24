@@ -233,8 +233,8 @@ function PictureOffer({ image, text, name, onDraw }) {
     <>
       {text && <TextResult text={text} />}
       <Typography typography="s2" color="text.secondary">
-        This picture is drawn when you ask for it. A very large one can hold up
-        the page for a while.
+        This picture is drawn when you ask for it. A very large or complicated
+        one can stop this browser tab: save your work first, or download it.
       </Typography>
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
         <Button

@@ -2,6 +2,7 @@ import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
 import { richResult, showsSomething } from "./richResult";
 import { formatSeconds } from "./runOptions";
 import { isRouteRefusedByGateway } from "./routeCapabilities";
+import { isKilled, OUT_OF_MEMORY } from "./terminalText";
 
 /**
  * The cells of the Code runner, folded from what a run streams back. Pure, so
@@ -14,6 +15,8 @@ import { isRouteRefusedByGateway } from "./routeCapabilities";
  *   newSession,    // that Python was started for this cell
  *   lostVariables, // it was started again since the last cell that used it
  *   stopAsked,     // Stop was pressed here
+ *   stopping,      // when, while that Stop is on its way; else null
+ *   restartAsked,  // Python was restarted here while the cell ran
  *   outputs,       // [{ n, kind: "stdout"|"stderr", text, box } |
  *                  //  { n, kind: "result", result: richResult(…) } |
  *                  //  { n, kind: "error", text }], `n` counts them and
@@ -80,6 +83,8 @@ export function newCell({ id, language, code, limit, startedAt, waking }) {
     newSession: false,
     lostVariables: false,
     stopAsked: false,
+    stopping: null,
+    restartAsked: false,
     outputs: [],
     cut: false,
     executionCount: null,
@@ -166,8 +171,10 @@ export function applyCodeEvent(cell, name, payload = {}) {
     case "result":
       return withOutputs(cell, addResult(cell.outputs, payload));
     case "error":
-      // Stopping Python raises KeyboardInterrupt in the cell: not its own error.
-      return cell.stopAsked && payload.name === "KeyboardInterrupt"
+      // Stopping Python raises KeyboardInterrupt in the cell, and restarting it
+      // ends the cell's Python: not the cell's own errors.
+      return (cell.stopAsked && payload.name === "KeyboardInterrupt") ||
+        (cell.restartAsked && payload.name === "KernelDied")
         ? cell
         : withOutputs(cell, addError(cell.outputs, payload));
     default:
@@ -208,27 +215,37 @@ export function finishCell(cell, said, elapsedMs) {
   const stopped = Boolean(answer.cancelled || answer.interrupted) && !timedOut;
   // A cell that lost its connection keeps what it showed until then.
   const outputs = cell.outputs.length > 0 ? cell.outputs : outputsOf(answer);
-  const failure = typeof answer.failure === "string" ? answer.failure : "";
+  let failure = typeof answer.failure === "string" ? answer.failure : "";
+  // The sandbox can only guess why its Python is gone.
+  if (failure && cell.restartAsked && !incomplete)
+    failure = "You restarted Python while this cell was running.";
+  const notItsOwn = new Set([
+    (timedOut || stopped) && "KeyboardInterrupt",
+    cell.restartAsked && "KernelDied",
+  ]);
   const raised = outputs.some((output) => output.kind === "error");
   let exitCode = typeof answer.exitCode === "number" ? answer.exitCode : null;
-  if (exitCode === null && !incomplete)
-    exitCode = raised || failure || timedOut || stopped ? 1 : 0;
+  // Python's session gives no exit code. A process without one was killed.
+  if (exitCode === null && !incomplete) {
+    if (raised || failure || timedOut || stopped) exitCode = 1;
+    else if (cell.kernel) exitCode = 0;
+  }
   return {
     ...cell,
     status: "done",
-    outputs:
-      timedOut || stopped
-        ? outputs.filter((output) => output.name !== "KeyboardInterrupt")
-        : outputs,
+    outputs: outputs.filter(({ name }) => !name || !notItsOwn.has(name)),
     executionCount:
       typeof answer.executionCount === "number" ? answer.executionCount : null,
     end: {
       exitCode,
+      signal: typeof answer.signal === "string" ? answer.signal : null,
       durationMs:
         typeof answer.durationMs === "number" ? answer.durationMs : elapsedMs,
       timedOut,
       stopped,
       incomplete,
+      // This page stopped waiting: how long it waited says nothing of the cell.
+      gaveUp: Boolean(answer.gaveUp),
       truncated: Boolean(answer.truncated),
       failure: failure || (incomplete ? INCOMPLETE_RUN_MESSAGE : ""),
     },
@@ -273,6 +290,7 @@ export function cellStatus(cell) {
   if (failure) return { label: "Python stopped", good: false };
   const raised = cell.outputs.some((output) => output.kind === "error");
   if (cell.kernel && raised) return { label: "error", good: false };
+  if (exitCode === null) return { label: "no exit code", good: false };
   return { label: `exit ${exitCode}`, good: exitCode === 0 && !raised };
 }
 
@@ -296,25 +314,45 @@ function liveNotes(cell) {
 /** The lines under a cell that its output does not say. */
 export function cellNotes(cell) {
   if (cell.status !== "done") return liveNotes(cell);
-  const { timedOut, stopped, failure, truncated, incomplete, durationMs } =
-    cell.end;
+  const {
+    timedOut,
+    stopped,
+    failure,
+    truncated,
+    incomplete,
+    gaveUp,
+    durationMs,
+    exitCode,
+    signal,
+  } = cell.end;
   const limit = cell.limit ? formatSeconds(cell.limit) : null;
   const notes = [];
   // Python's own last words already say it.
   if (failure && !cell.outputs.some((output) => output.name === "KernelDied"))
     notes.push(failure);
-  if (incomplete && limit && durationMs > cell.limit * 1000 * NEAR_LIMIT)
+  if (
+    incomplete &&
+    !gaveUp &&
+    limit &&
+    durationMs > cell.limit * 1000 * NEAR_LIMIT
+  )
     notes.push(
       `That was about its time limit of ${limit}, so it was most likely stopped then.`,
     );
+  if (!incomplete && exitCode === null)
+    notes.push(`Ended without an exit code${signal ? ` (${signal})` : ""}.`);
+  if (!cell.kernel && !stopped && !timedOut && isKilled(cell.end))
+    notes.push(OUT_OF_MEMORY);
+  // Python may go on although it was told to stop.
+  const mayRun = cell.kernel && !isEndKnown(cell);
   if (timedOut)
     notes.push(
-      `Stopped after ${limit ?? "its time limit"}. To give it longer, pick another time under "Stop after" and run it again.`,
+      `${mayRun ? "Told to stop" : "Stopped"} after ${limit ?? "its time limit"}. To give it longer, pick another time under "Stop after" and run it again.`,
     );
   if (stopped)
     notes.push(
       cell.stopAsked
-        ? "You stopped this cell."
+        ? `You ${mayRun ? "asked this cell to stop" : "stopped this cell"}.`
         : "This cell was stopped from outside this page, or its sandbox went to sleep, which clears the variables.",
     );
   if (cell.kernel && (timedOut || (stopped && cell.stopAsked)))
@@ -351,6 +389,14 @@ export const hasNoSession = (error) =>
 export const keepsNoVariables = (error) =>
   hasNoSession(error) || error?.status === 404 || error?.status === 405;
 
+/** Python was asked, and did not come up or did not answer. */
+const PYTHON_FAILED = new Set([
+  "kernel_failed",
+  "bridge_failed",
+  "timeout",
+  "no_answer",
+]);
+
 /** Why Python starts anew for each cell in this sandbox, and what to do. */
 export function freshReason(error) {
   const each =
@@ -365,7 +411,7 @@ export function freshReason(error) {
  * What a refused press of Run means: { kind, message }, where `kind` says what
  * the page offers: "busy" and "broken" a restart of Python, "asleep" to resume,
  * "refused" nothing (the same person gets the same answer), "other" to press
- * again.
+ * again, "restart" only a restart of Python (restartProblem).
  */
 export function runProblem(error) {
   const reason = error?.detail?.reason;
@@ -373,9 +419,9 @@ export function runProblem(error) {
     return {
       kind: "busy",
       message:
-        "Python in this sandbox is still running another cell: in another window, or one that did not stop yet. This cell was not run.",
+        "Python in this sandbox is still running another cell: in another window, or one that did not stop yet. This cell was not run, unless the connection broke just now: then it may be the one that runs.",
     };
-  if (reason === "kernel_failed" || reason === "bridge_failed")
+  if (PYTHON_FAILED.has(reason))
     return {
       kind: "broken",
       message:
@@ -392,5 +438,22 @@ export function runProblem(error) {
     message:
       error?.message ||
       "Could not execute code in this sandbox. Verify the sandbox is running.",
+  };
+}
+
+/** What a failed "Restart Python" means. No cell was meant to run. */
+export function restartProblem(error) {
+  if (error?.status === 409 && error.detail?.state === "hibernated")
+    return {
+      kind: "refused",
+      message:
+        "This sandbox is hibernated, so no Python runs in it. The next cell starts a new one.",
+    };
+  const why = PYTHON_FAILED.has(error?.detail?.reason)
+    ? "It did not start again."
+    : error?.message;
+  return {
+    kind: error?.status === 403 ? "refused" : "restart",
+    message: ["Python could not be restarted.", why].filter(Boolean).join(" "),
   };
 }
