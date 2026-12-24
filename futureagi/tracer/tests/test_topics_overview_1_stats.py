@@ -636,6 +636,7 @@ def test_the_process_reader_limit_comes_from_settings(settings, monkeypatch):
         ({"GRANIAN_WORKERS": "16"}, 6),
         ({"GRANIAN_WORKERS": "64"}, 2),
         ({"GRANIAN_WORKERS": "two"}, 32),
+        ({"GRANIAN_WORKERS": "2", "TOPICS_READER_CONNECTIONS": ""}, 16),
         ({"GRANIAN_WORKERS": "2", "TOPICS_READER_CONNECTIONS": "5"}, 5),
         ({"GRANIAN_WORKERS": "16", "TOPICS_READER_CONNECTIONS": "24"}, 24),
         ({"TOPICS_READER_CONNECTIONS": "0"}, 0),

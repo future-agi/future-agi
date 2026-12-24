@@ -82,7 +82,10 @@ branch other than `main`, add `--from-source`; see
 
 1. Copies `.env.example` to `.env` if missing, generates the secrets of a fresh
    install (see [Secrets](#secrets-that-must-be-changed)) and records the
-   setup. Nothing else in `.env` is required for a local install.
+   setup. Nothing else in `.env` is required for a local install. On Linux and
+   macOS, `.env` is kept private (`0600`); if `.env` is a symlink, re-running
+   the installer replaces the link itself with a private regular file
+   containing the preserved values rather than following the symlink target.
 2. Checks the host ports, the Docker VM's memory, CPUs and architecture, and
    that Docker can see the checkout.
 3. Pulls the images, or builds them with `--from-source`.
@@ -867,6 +870,65 @@ is published by Omega EE's `publish-ee-registry` workflow to
 and pinned by `@sha256:...` digest, and the check that `/omega/console/?embed=1`
 answers 200).
 
+#### Let the Console use the models of Future AGI
+
+A Console chat can answer with a model from Future AGI's model list. Omega EE
+signs each of these calls with a private key of its own, and Future AGI accepts
+them only after you registered the public half. Until then such a chat answers
+`host_model_unavailable`.
+
+1. On the Omega EE machine, make the key pair. The private key stays there, as
+   a `0600` file in a `0700` folder, owned by the user Omega EE runs as:
+
+   ```bash
+   install -d -m 700 ~/omega-run-key
+   (umask 077 && openssl genpkey -algorithm ed25519 -out ~/omega-run-key/key.pem)
+   openssl pkey -in ~/omega-run-key/key.pem -pubout -out ~/omega-run-key/key.pub.pem
+   ```
+
+   (macOS ships LibreSSL, which may not know `ed25519`: use OpenSSL 1.1.1 or newer.)
+
+2. In the Future AGI checkout, register the public key. Choose a deployment id
+   and a key id, up to 64 letters, digits, `.`, `_` or `-`. Use `app` for
+   Standalone and `backend` for Distributed:
+
+   ```bash
+   docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+     -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_console_run_signer_keys \
+     --add --deployment selfhost-1 --kid run-key-1 --operator you@example.com \
+     --public-key="$(cat ~/omega-run-key/key.pub.pem)"
+   ```
+
+3. List the keys. This changes nothing and needs no extra settings:
+
+   ```bash
+   docker compose exec -T app python manage.py agentcc_console_run_signer_keys
+   ```
+
+4. Set all five settings on Omega EE and restart it. With only some of them it
+   does not start and names the missing ones:
+
+   | Setting on Omega EE | Set it to |
+   | --- | --- |
+   | `OMEGA_CONSOLE_RUN_SIGNER_KEY_PATH` | the path of `key.pem` as Omega EE sees it |
+   | `OMEGA_CONSOLE_RUN_SIGNER_KID` | the key id, `run-key-1` above |
+   | `OMEGA_EE_DEPLOYMENT_ID` | the deployment id, `selfhost-1` above |
+   | `OMEGA_FA_API_ORIGIN` | the address of the Future AGI API, without a path |
+   | `OMEGA_FA_GATEWAY_ORIGIN` | the address of the LLM gateway, without a path |
+
+   Omega EE accepts `https://` addresses, and `http://` only for its own
+   machine (`localhost`). If Omega EE runs in a container, Future AGI therefore
+   needs [HTTPS](deploy/README.md#reverse-proxy--tls).
+
+To change a key, register the new one first (two may be active for a
+deployment), switch Omega EE over, then revoke the old one:
+
+```bash
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_console_run_signer_keys \
+  --revoke --kid run-key-1 --operator you@example.com
+```
+
 ### Hosted agent runs on boxd
 
 With `HOSTED_SANDBOX_PROVIDER=boxd`, each hosted run gets its own
@@ -1248,7 +1310,7 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 | `property-catalog-kafka`, `fi-property-catalog-consumer` | The observed-attribute catalog: the collector publishes span attributes to Kafka, the consumer indexes them for filter suggestions.                                                                                                                                                                                                                                                        |
 | `postgres`                                               | Primary transactional store.                                                                                                                                                                                                                                                                                                                                                               |
 | `clickhouse`                                             | Analytics store for traces, spans, dashboards and evaluation queries.                                                                                                                                                                                                                                                                                                                      |
-| `redis`                                                  | Cache, rate limits, locks and live updates (the channel layer). Also the invalidation bus between the backend and fi-collector: the backend (`REDIS_URL`) and fi-collector (`FI_AUTH_REDIS_ADDR`) must point at the **same** Redis. A mismatch is a silent failure: key revocation and project-delete cache invalidation stop working, and the collector's auth cache only expires by TTL. |
+| `redis`                                                  | Cache, rate limits, locks and live updates (the channel layer). Also the invalidation bus between the backend and fi-collector: the backend (`REDIS_URL`) and fi-collector (`FI_AUTH_REDIS_ADDR`) must point at the **same** Redis. A mismatch is a silent failure: key revocation and project-delete cache invalidation stop working, and the collector's auth cache only expires by TTL. **Required for gateway budgets and admission caps:** without Redis (or while Redis is unreachable), gateway blocking budgets and run budgets fail closed with HTTP `503` (`budget_state_unavailable`), daily admission cap activation is refused with HTTP `409` (`admission_cap_ledger_unavailable`, reporting `admission_cap_ledger: "absent"` or `"unavailable"` on `/readyz`), and starting the gateway with `redis.require_durable: true` / `--require-durable-state-store` refuses boot if Redis is missing or lacks `maxmemory-policy noeviction` and AOF persistence. |
 | `minio`                                                  | S3-compatible object storage (uploaded files, eval artifacts). The backend reaches it at `S3_ENDPOINT_URL` (a Docker host name); links returned to the browser use `MINIO_URL` (default `http://localhost:9005`). See [Opening the UI from another machine](#opening-the-ui-from-another-machine).                                                                                         |
 | `temporal`                                               | Durable workflow server. Shares the main Postgres.                                                                                                                                                                                                                                                                                                                                         |
 | `peerdb-*` (7 containers)                                | Postgres → ClickHouse change data capture.                                                                                                                                                                                                                                                                                                                                                 |
@@ -1610,15 +1672,18 @@ When you upgrade from an earlier release, note these changes:
 
 - **UI and LLM gateway default to `127.0.0.1`.** Standalone, Distributed and
   `docker-compose.frontend.yml` now default `FI_UI_BIND` and `FI_GATEWAY_BIND`
-  to `127.0.0.1` instead of `0.0.0.0`. An upgraded install keeps what it had:
-  when the UI or gateway container publishes its port on every interface and
-  `.env` (or `deploy/.env.production`) does not set the variable, a manual
-  `./bin/update apply` and `./bin/install` write `FI_UI_BIND=0.0.0.0` and/or
-  `FI_GATEWAY_BIND=0.0.0.0` and say so. Set them to `127.0.0.1` afterwards to
-  keep the UI and gateway to the host. Fresh installs, and upgrades that run
-  without those tools (a plain `git pull && docker compose up -d`, an
-  automatic update, or after `docker compose down` removed the containers),
-  get `127.0.0.1`: remote
+  to `127.0.0.1`; releases up to v1.68.0 listened on every interface. An
+  upgraded install keeps what it had: when the UI or gateway container
+  publishes its port on every interface and `.env` (or
+  `deploy/.env.production`) does not set the variable, a manual
+  `./bin/update apply` and `./bin/install` write `FI_UI_BIND=` and/or
+  `FI_GATEWAY_BIND=` and say so. The empty value means every IPv4 and IPv6
+  interface; only an unset variable means `127.0.0.1`. They write `0.0.0.0` or
+  `::` instead when the port was published on IPv4 only or IPv6 only. Set both
+  to `127.0.0.1` afterwards to keep the UI and gateway to the host. Fresh
+  installs, and upgrades that run without those tools (a plain
+  `git pull && docker compose up -d`, an automatic update, or after
+  `docker compose down` removed the containers), get `127.0.0.1`: remote
   browsers and clients on `:3000` or `:8090` then get connection refused until
   `.env` sets `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote
   callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
@@ -1637,11 +1702,25 @@ When you upgrade from an earlier release, note these changes:
     working. To keep the old behaviour, add `FI_UI_BIND=0.0.0.0` (and
     `FI_GATEWAY_BIND=0.0.0.0` for remote gateway callers) to
     `deploy/.env.production` before the `up`.
-  - **Security.** `0.0.0.0` publishes plain HTTP on every interface, and
-    Docker's published ports bypass host firewalls such as `ufw`. Restrict
-    the ports to your proxy (cloud firewall, security group or the
-    `DOCKER-USER` chain) and keep them off the internet, or leave the
+  - **Security.** `0.0.0.0` and an empty value publish plain HTTP on every
+    interface, and Docker's published ports bypass host firewalls such as
+    `ufw`. Restrict the ports to your proxy (cloud firewall, security group or
+    the `DOCKER-USER` chain) and keep them off the internet, or leave the
     variables unset and put the proxy on the host.
+- **Service provider error rate alerts measure providers with errors.** The
+  metric is now the share of providers that had at least one error, as the
+  alert pages describe it; v1.68 and earlier measured the share that had none.
+  Static alerts saved before v1.68 are converted and fire as before. Alerts
+  created on a v1.68 release keep their numbers and are now judged on the
+  share with errors, so one tuned to the values that release charted can fire
+  all the time or never: review their thresholds after the upgrade. The
+  migration prints how many there are, deleted ones included, on a line that
+  ends `already current, now read on the share with errors: <count>`, and no
+  such line when there are none.
+- **Hugging Face dataset imports use each organization's own key.**
+  `HUGGINGFACE_API_TOKEN` no longer has any effect. If `.env` sets it, save a
+  Hugging Face key under **Settings › AI Providers** in every organization
+  that imports gated or private datasets, before you upgrade.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.
@@ -1944,9 +2023,22 @@ workers may go on running. While a long write keeps it from a table it lets go
 after 2 seconds and tries again, for about 4 minutes; if it gives up, run it
 again. After a rollback the triggers go on noting which hours change, a few
 small rows per batch of sessions, and the hours are counted when you upgrade
-again. While any of those triggers is missing or switched off, no hour is
-counted, the pages read every session as before, and the workers log
-`topics_hours_unmarked` with the triggers' names.
+again. The schedule looks for those triggers on each pass, once a minute. From
+the pass that finds one missing or switched off, no hour is counted, the pages
+read every session as before, and the workers log `topics_hours_unmarked` with
+the triggers' names; until that pass the pages may still use the counts. To
+repair that, run the command below with `--install-triggers` in place of
+`--check`: it puts the missing triggers back while everything runs, counts the
+hours again, and prints the `ALTER TABLE … ENABLE TRIGGER` line for any that
+was switched off. Do not reverse the migration for it: the running app reads
+its tables.
+
+Sessions written while a trigger is off leave no note of it. If it is on again
+before the next pass, nothing in the log says so, and the pages keep the old
+counts of those hours. After any time with one of these triggers off, however
+short (`ALTER TABLE … DISABLE TRIGGER`, or a restore or load with
+`session_replication_role = replica`), run the command below with `--check`
+once they are on again.
 
 To count everything at once, or to check the counts against the sessions (in
 Standalone, use `app` in place of `backend`):
@@ -2008,6 +2100,28 @@ To pin an exact image digest, use a `docker-compose.override.yml`,
 never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
 
 ### Upgrading to this release
+
+- **Self-hosted billing and Stripe startup guard.** Self-hosted deployments
+  bill through enterprise license keys and contracts managed in Django admin,
+  not Stripe. Starting a self-hosted deployment (without `CLOUD_DEPLOYMENT`)
+  with `STRIPE_SECRET_KEY`, `WEBHOOK_SECRET_LIVE`, `WEBHOOK_SECRET_TEST`, or
+  `STRIPE_API_BASE` set fails closed at startup with `ImproperlyConfigured`
+  naming the variable(s) to unset. Remove any unused Stripe variables from
+  self-hosted `.env` files before upgrading.
+- **Redis requirement for gateway enforcement.** Redis is required for shared
+  gateway budgets, per-run budgets, daily admission caps, and auth/revocation
+  invalidation. Without Redis, blocking budgets and run budgets return HTTP
+  `503` (`budget_state_unavailable`) unless an organization explicitly sets
+  `budgets.fail_mode: open`, and enabling daily admission caps returns HTTP
+  `409` (`admission_cap_ledger_unavailable`). In multi-replica deployments,
+  configure durable Redis (`maxmemory-policy noeviction` + AOF) and pass
+  `--require-durable-state-store` (or `redis.require_durable: true`).
+- **Managed models opt-in (`AGENTCC_MANAGED_MODELS_ON_FOR_NEW_ORGS`).**
+  Unset/off by default on every shipped config. When explicitly enabled on a
+  deployment whose gateway serves a `managed: true` provider (routed via Vercel
+  AI Gateway at 0% default markup), newly created organizations start with
+  managed models enabled while existing organizations keep their current
+  setting.
 
 Changing only the image version (keeping an earlier `docker-compose.yml` and
 bumping `FUTURE_AGI_VERSION` alone, or using a retained-layout automatic update)

@@ -129,8 +129,8 @@ WARM_STAMP = "warm-build"
 # served (its key holds the hour, the topics and the open suggestions, so it
 # is out of date only by the sessions read or removed since) while one
 # rebuild runs in the background, and says so (``meta.refreshing``) so its
-# reader asks again; the rebuild's slot is freed after REBUILD_SLOT_S should
-# its process die.
+# reader asks again. The rebuild's slot is held for REBUILD_SLOT_S at most, and
+# lapses in seconds should its process be killed (``analytics._held``).
 KEPT_S = 3600
 FRESH_STAMP = "fresh"
 # The stamp is written just before its build, some 10 MB: for this long a
@@ -1536,7 +1536,7 @@ def map_model(
     if topic_id:
         result = _focus(project, lens, result, str(topic_id), this_start, end)
     if unit_ids is not None:
-        result = _matched(project, lens, result, unit_ids, (day0, end), this_start)
+        result = _matched(project, lens, result, unit_ids, (this_start, end))
     return {key: value for key, value in result.items() if key not in PRIVATE_KEYS}
 
 
@@ -1575,7 +1575,7 @@ def _hour_build(
         fresh, storing = _freshness(key, result)
         if fresh:
             return result
-        if result.get(BUILT_TO) == end.isoformat():
+        if result.get(BUILT_TO) == end.isoformat() and (storing or _may_rebuild()):
             # Lapsed. The same key holds the same hour, topics and
             # suggestions, so only units read or removed since are wrong in
             # it: served as it is while one rebuild runs, or while the build
@@ -1583,8 +1583,9 @@ def _hour_build(
             if not storing:
                 _revalidate(project, config, lens, unit, layout, end, key)
             return {**result, "meta": {**result["meta"], "refreshing": True}}
-        # Lapsed, and of a window that ended earlier or later in the hour:
-        # this read's own is built here, as once the build was gone.
+        # Lapsed, and of a window that ended earlier or later in the hour, or
+        # with no thread allowed to build the next: this read's own is built
+        # here, as once the build was gone.
         result = None
     if result is None:
         result = _build(
@@ -1710,51 +1711,64 @@ def _keep_only(key: str, ttl: int) -> None:
 
 def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
     """Builds ``key`` again in the background, once at a time across
-    processes (a single-flight slot); a read meanwhile is served the last
-    build."""
-    from tracer.services.exact_aggregation_cache import (
-        claim_single_flight_slot,
-        release_single_flight_slot,
-    )
+    processes (its slot); a read meanwhile is served the last build. One that
+    failed is not tried again for a minute (``analytics.tried_lately``).
+    Where the slot can't be asked for (the cache is down), the next read asks
+    again."""
+    from tracer.services.topics import analytics
 
-    slot = f"{key}:{REBUILD_STAMP}"
-    try:
-        token = claim_single_flight_slot(slot, timeout_seconds=REBUILD_SLOT_S)
-    except Exception:  # noqa: BLE001 - the next read asks again
-        logger.warning("topics_map_rebuild_slot_unclaimed", exc_info=True)
+    if analytics.tried_lately(key):
         return
-    if token is None:
+    slot = f"{key}:{REBUILD_STAMP}"
+    token, mine = analytics._take(slot, analytics.LOCK_LIFE_S)
+    if not mine:
         return
 
     def rebuild() -> None:
-        try:
-            with pg_memory.parallel_fallback():
-                days = day_names(end - timedelta(days=DAYS))
-                meta = _meta(project, lens, unit, days)
-                _hour_build(
-                    project, config, lens, unit, layout, meta, end, rebuild=True
+        with analytics._held(slot, token, REBUILD_SLOT_S):
+            try:
+                with pg_memory.parallel_fallback():
+                    days = day_names(end - timedelta(days=DAYS))
+                    meta = _meta(project, lens, unit, days)
+                    _hour_build(
+                        project, config, lens, unit, layout, meta, end, rebuild=True
+                    )
+            except Exception:  # noqa: BLE001 - the last build is served meanwhile
+                analytics.note_tried(key)
+                logger.warning(
+                    "topics_map_rebuild_failed",
+                    project_id=str(project.id),
+                    lens=lens,
+                    exc_info=True,
                 )
-        except Exception:  # noqa: BLE001 - the last build is served meanwhile
-            logger.warning(
-                "topics_map_rebuild_failed",
-                project_id=str(project.id),
-                lens=lens,
-                exc_info=True,
-            )
-        finally:
-            release_single_flight_slot(slot, token)
 
     if not _start_rebuild(rebuild):
-        release_single_flight_slot(slot, token)
+        analytics._let_go(slot, token)
+
+
+def _may_rebuild() -> bool:
+    """Whether this process may read on a thread of its own at all
+    (``analytics.reader_limit``, TOPICS_READER_CONNECTIONS)."""
+    from tracer.services.topics import analytics
+
+    return bool(analytics.reader_limit() > 0)
 
 
 def _start_rebuild(work: Callable[[], None]) -> bool:
-    """Runs ``work`` on a thread of its own, with its own database
-    connections, at most REBUILD_THREADS at once in this process; False
-    when none is free or no thread could be started (the caller serves the
-    kept build, and its next read asks again)."""
+    """Runs ``work`` on a thread of its own, with one of the process's reader
+    connections (``analytics.reader_limit``), at most REBUILD_THREADS at once
+    in this process; False when none of either is free or no thread could be
+    started (the caller serves the kept build, and its next read asks
+    again)."""
+    from tracer.services.topics import analytics
+
     if not _rebuilds.acquire(blocking=False):
-        logger.info("topics_map_rebuild_deferred")
+        logger.info("topics_map_rebuild_deferred", short_of="rebuilds")
+        return False
+    readers = analytics._readers()
+    if not readers.take(1):
+        _rebuilds.release()
+        logger.info("topics_map_rebuild_deferred", short_of="readers")
         return False
 
     def run(context) -> None:
@@ -1766,6 +1780,7 @@ def _start_rebuild(work: Callable[[], None]) -> bool:
             try:
                 connections.close_all()
             finally:
+                readers.give(1)
                 _rebuilds.release()
 
     thread = threading.Thread(
@@ -1778,6 +1793,7 @@ def _start_rebuild(work: Callable[[], None]) -> bool:
         thread.start()
     except RuntimeError:  # no thread to be had: the next read asks again
         logger.warning("topics_map_rebuild_thread_unstarted", exc_info=True)
+        readers.give(1)
         _rebuilds.release()
         return False
     return True
@@ -2253,21 +2269,19 @@ def _count_parts(project, lens, groups, window, pairs=None) -> None:
         focus["lobes"] = lobes
 
 
-def _matched(project, lens, model: dict, unit_ids, window, this_start) -> dict:
+def _matched(project, lens, model: dict, unit_ids, week) -> dict:
     """The build with the hub's filters drawn on it: dots that don't match
-    fade (``matches``), and ``meta.matched`` counts this week's matching
+    fade (``matches``), and ``meta.matched`` counts the week's matching
     units. The layout and every group stay as they are."""
     from tracer.services.topics import store
 
     wanted = {str(u) for u in unit_ids}
-    base = store.assignments(project, lens, window=window, include_other=True)
+    base = store.assignments(
+        project, lens, window=week, unit_ids=unit_ids, include_other=True
+    )
     if lens == "short":
         base = base.filter(topic_id__isnull=False)
-    matched = 0
-    if wanted:
-        matched = base.filter(
-            started_at__gte=this_start, unit_id__in=list(wanted)
-        ).count()
+    matched = base.count() if wanted else 0
     return {
         **model,
         "meta": {**model["meta"], "matched": matched},

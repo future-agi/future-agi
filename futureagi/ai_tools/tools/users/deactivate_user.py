@@ -32,6 +32,10 @@ class DeactivateUserTool(BaseTool):
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
+        from accounts.services.gateway_key_refs import (
+            revoke_member_gateway_keys_in_atomic,
+            revoke_member_mcp_oauth_grants,
+        )
         from accounts.services.organization_access import (
             can_manage_member,
             is_organization_admin,
@@ -128,6 +132,12 @@ class DeactivateUserTool(BaseTool):
                 has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, is_active=True
                 ).exists()
+                # Every organization's gateway keys go with an account that is
+                # turned off, else only the keys this organization issued.
+                revoke_member_gateway_keys_in_atomic(
+                    org if has_other_orgs else None, target_user.id
+                )
+                revoke_member_mcp_oauth_grants(target_user.id, organization_id=org.id)
                 if not has_other_orgs:
                     # Recorded as this organization's, so only it can turn the
                     # account back on.

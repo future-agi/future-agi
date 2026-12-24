@@ -43,6 +43,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.insights",
     "model_hub.tasks.agent",
     "model_hub.tasks.dataset_embeddings",
+    # Few-shot vector tombstones of cascaded feedback deletes
+    "model_hub.tasks.feedback_vectors",
     "model_hub.tasks.optimisation_runner",
     "model_hub.tasks.prompt_template_optimizer",
     "model_hub.tasks.develop_dataset",
@@ -72,7 +74,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.span_tombstones",
     # The Topics hours recounted after a write changed them
     "tracer.tasks.topic_hour_counts",
-    # What a trace or session delete could not finish at once
+    # Retry of what a trace or session delete could not finish at once
     "tracer.tasks.trace_delete_cascade",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
@@ -126,6 +128,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.schedules.managed_tool_pricing",
     # agentcc managed-credit settlement and reservation reconcilers
     "tfc.temporal.schedules.agentcc_managed",
+    # agentcc gateway email alerts
+    "tfc.temporal.schedules.agentcc_alerts",
     # agentcc gateway API key notices at each key's version
     "tfc.temporal.schedules.agentcc_key_notices",
     # agentcc gateway API key secret rotation: grace period expiry

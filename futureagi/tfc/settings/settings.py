@@ -2412,6 +2412,13 @@ RETELL_LIVEKIT_URL = os.getenv(
 )
 
 # Stripe
+from .stripe_billing import (  # noqa: E402
+    reject_stripe_on_self_hosted,
+    resolve_accept_live,
+)
+
+reject_stripe_on_self_hosted(os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT))
+
 STRIPE_REDIRECT_DOMAIN = os.getenv("STRIPE_REDIRECT_DOMAIN")
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
 BUSINESS_MONTHLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_MONTHLY_STRIPE_PRICE_ID")
@@ -2429,8 +2436,6 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # Keep one resolved value so OSS and EE billing routes cannot select different
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
-
-from .stripe_billing import resolve_accept_live  # noqa: E402
 
 BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
     os.environ
@@ -2922,6 +2927,11 @@ AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS = env_int(
 AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK = env_int(
     "AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK", 10_000, minimum=0
 )
+# The longest that one database query of the gateway's analytics and log pages
+# may run (0 disables the limit).
+AGENTCC_READ_QUERY_TIMEOUT_SECONDS = env_int(
+    "AGENTCC_READ_QUERY_TIMEOUT_SECONDS", 60, minimum=0
+)
 
 # Orgs created at or after this instant see only Environments in Simulate. Set it
 # to the start of the deploy that introduces the restriction, in UTC, the same
@@ -3115,6 +3125,25 @@ def _clickhouse_v2_connection(env, legacy):
     }
 
 
+# Every query type with a v2 builder (``_REGISTRY`` in
+# tracer/services/clickhouse/v2/dispatch.py), as compose and Helm list them.
+_CH25_QUERY_TYPES = (
+    "span_list,trace_list,session_list,voice_call_list,dashboard,monitor_metrics,"
+    "eval_metrics,filter_builder,trace_detail,annotation_labels"
+)
+
+
+def _ch25_query_types_v2_only(env):
+    """``CH25_QUERY_TYPES_V2_ONLY`` as set. Unset, it is every query type when
+    the legacy CDC chain is dropped: the v1 builders read the tables that drop
+    removes, so a process started without the variable would find none."""
+    value = env.get("CH25_QUERY_TYPES_V2_ONLY")
+    if value:
+        return value
+    dropped = (env.get("CH25_DROP_LEGACY_CDC_CHAIN") or "").strip().lower()
+    return _CH25_QUERY_TYPES if dropped in ("1", "true", "yes", "on") else ""
+
+
 # ─── ClickHouse 25.3 (v2) span store ────────────────────────────────────────
 # The new spans cluster (typed Maps + typed JSON; PLAN_V2_NO_CDC). Falls back
 # to the legacy CLICKHOUSE dict above for connection details if not set
@@ -3136,7 +3165,7 @@ CLICKHOUSE_V2 = {
     # Comma-separated query type names. See tracer/services/clickhouse/v2/shadow.py
     # for RoutingMode definitions. Anything not listed defaults to V1_ONLY.
     "QUERY_TYPES_V2_PRIMARY": os.getenv("CH25_QUERY_TYPES_V2_PRIMARY", ""),
-    "QUERY_TYPES_V2_ONLY": os.getenv("CH25_QUERY_TYPES_V2_ONLY", ""),
+    "QUERY_TYPES_V2_ONLY": _ch25_query_types_v2_only(os.environ),
     "QUERY_TYPES_SHADOW": os.getenv("CH25_QUERY_TYPES_SHADOW", ""),
     "QUERY_TYPES_DISABLED": os.getenv("CH25_QUERY_TYPES_DISABLED", ""),
 }

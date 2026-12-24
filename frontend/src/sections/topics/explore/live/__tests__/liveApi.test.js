@@ -16,6 +16,11 @@ vi.mock("../liveCohort", () => ({ cohortCacheParams: (params) => params }));
 
 import axios from "src/utils/axios";
 import {
+  REFRESH_POLL_MS,
+  REFRESH_POLLS,
+  refreshPoll,
+} from "../../api/refreshing";
+import {
   MAP_POLL_MS,
   SORTING_POLL_MS,
   mapPoll,
@@ -164,6 +169,77 @@ describe("a map served while a newer one is built", () => {
     expect(result.current.isError).toBe(false);
     await result.current.refetch();
     await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+});
+
+// After a new batch of sessions the list and the cards are answered with
+// their last build, and nothing said so: the numbers stayed up to 15 minutes
+// behind the page's own live rows until a reload.
+describe.each(["overview", "changes"])(
+  "the %s served while a newer one is built",
+  (kind) => {
+    const page = (body) => ({ data: { status: true, result: body } });
+    const read = () =>
+      renderHook(() => useLiveRead(kind, { project_id: "p1", lens: "want" }), {
+        wrapper,
+      });
+
+    it("is asked for again until the newer one is in, then no more", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        vi.mocked(axios.get)
+          .mockResolvedValueOnce(page({ n: 6, refreshing: true }))
+          .mockResolvedValueOnce(page({ n: 6, refreshing: true }))
+          .mockResolvedValue(page({ n: 7 }));
+        const { result } = read();
+        await waitFor(() => expect(result.current.data?.n).toBe(6));
+        await vi.advanceTimersByTimeAsync(REFRESH_POLL_MS);
+        await vi.advanceTimersByTimeAsync(REFRESH_POLL_MS);
+        await waitFor(() => expect(result.current.data.n).toBe(7));
+        await vi.advanceTimersByTimeAsync(3 * REFRESH_POLL_MS);
+        expect(axios.get).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stays on the page when asking again fails, unless it is refused", async () => {
+      vi.mocked(axios.get)
+        .mockResolvedValueOnce(page({ n: 6, refreshing: true }))
+        .mockRejectedValueOnce({ response: { status: 502 } })
+        .mockRejectedValue({ response: { status: 403 } });
+      const { result } = read();
+      await waitFor(() => expect(result.current.data?.n).toBe(6));
+      await result.current.refetch();
+      await waitFor(() => expect(result.current.data.refreshing).toBe(false));
+      expect(result.current.data.n).toBe(6);
+      expect(result.current.isError).toBe(false);
+      // It is no longer waited for: this read is the page's own.
+      await result.current.refetch();
+      await waitFor(() => expect(result.current.isError).toBe(true));
+    });
+  },
+);
+
+describe("refreshPoll", () => {
+  const state = (data, dataUpdateCount = 1, error = null) => ({
+    data,
+    dataUpdateCount,
+    error,
+  });
+
+  it("polls only an answer that says a newer one is coming, and not for ever", () => {
+    expect(refreshPoll(state({ refreshing: true }))).toBe(REFRESH_POLL_MS);
+    expect(refreshPoll(state({ meta: { refreshing: true } }))).toBe(
+      REFRESH_POLL_MS,
+    );
+    expect(refreshPoll(state({ refreshing: false }))).toBe(false);
+    expect(refreshPoll(state({}))).toBe(false);
+    expect(refreshPoll(state(undefined, 0))).toBe(false);
+    expect(refreshPoll(state({ refreshing: true }, REFRESH_POLLS))).toBe(false);
+    expect(refreshPoll(state({ refreshing: true }, 1, new Error()))).toBe(
+      false,
+    );
   });
 });
 

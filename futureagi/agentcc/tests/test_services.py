@@ -21,7 +21,13 @@ from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from agentcc.models import AgentccAPIKey, AgentccEmailAlert, AgentccRequestLog
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
-from agentcc.services import auth_bridge
+from agentcc.services import auth_bridge, gateway_client
+from agentcc.services.gateway_admin import base as gateway_admin_base
+from agentcc.services.gateway_admin import credits as gateway_credits
+from agentcc.services.gateway_admin import mcp as gateway_mcp
+from agentcc.services.gateway_admin import mcp_credentials as gateway_mcp_credentials
+from agentcc.services.gateway_admin import mcp_probe as gateway_mcp_probe
+from agentcc.services.gateway_admin import mcp_revisions as gateway_mcp_revisions
 from agentcc.services.gateway_client import (
     GatewayClient,
     GatewayClientError,
@@ -411,6 +417,115 @@ class TestGatewayClient:
             assert client.base_url == "http://localhost:8080"
             client.get_config()
         assert sent == [authorization]
+
+
+GATEWAY_ADDRESS = "http://agentcc-gateway:8080"
+ADMIN_ADDRESS = "http://agentcc-gateway:8081"
+
+
+@pytest.fixture
+def gateway_addresses(monkeypatch):
+    """Set the gateway addresses as an install does: ``set_addresses(admin_url)``."""
+
+    def set_addresses(admin_url):
+        monkeypatch.setenv("AGENTCC_GATEWAY_INTERNAL_URL", GATEWAY_ADDRESS)
+        monkeypatch.setattr(
+            gateway_client, "AGENTCC_GATEWAY_INTERNAL_URL", GATEWAY_ADDRESS
+        )
+        monkeypatch.setattr(gateway_client, "AGENTCC_ADMIN_TOKEN", "test_only")
+        monkeypatch.setattr(gateway_client, "AGENTCC_ADMIN_URL", admin_url)
+        if admin_url:
+            monkeypatch.setenv("AGENTCC_ADMIN_URL", admin_url)
+        else:
+            monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+
+    return set_addresses
+
+
+# One call per client that builds its own gateway connection, the reply it
+# accepts, and the request it must send.
+ADMIN_CLIENT_CALLS = [
+    pytest.param(
+        lambda: gateway_mcp.get_status("org-1"),
+        {"servers": []},
+        ("GET", "/-/mcp/status"),
+        id="mcp",
+    ),
+    pytest.param(
+        lambda: gateway_mcp_revisions.list_revisions("org-1"),
+        {"revisions": []},
+        ("GET", "/-/mcp/revisions"),
+        id="mcp-revisions",
+    ),
+    pytest.param(
+        lambda: gateway_mcp_credentials.purge("org-1", "server-1"),
+        {},
+        ("POST", "/-/mcp/credentials/purge"),
+        id="mcp-credentials",
+    ),
+    pytest.param(
+        lambda: gateway_mcp_probe.probe("org-1", "https://mcp.example.com"),
+        {"ok": True, "latency_ms": 1},
+        ("POST", "/-/mcp/probe"),
+        id="mcp-probe",
+    ),
+    pytest.param(
+        lambda: gateway_credits.get_credits("org-1"),
+        {},
+        ("GET", "/-/orgs/org-1/credits"),
+        id="credits",
+    ),
+    pytest.param(
+        lambda: get_gateway_client().account_pools_request("GET", "/-/account-pools"),
+        {"accounts": []},
+        ("GET", "/-/account-pools"),
+        id="account-pools",
+    ),
+]
+
+
+class TestAdminAddress:
+    """Every client sends admin routes to the admin address when one is set."""
+
+    @pytest.mark.parametrize(
+        ("admin_url", "expected_address"),
+        [(ADMIN_ADDRESS, ADMIN_ADDRESS), ("", GATEWAY_ADDRESS)],
+        ids=["admin-address", "no-admin-address"],
+    )
+    @pytest.mark.parametrize(("call", "reply", "expected"), ADMIN_CLIENT_CALLS)
+    def test_admin_routes_use_the_admin_address(
+        self, gateway_addresses, call, reply, expected, admin_url, expected_address
+    ):
+        gateway_addresses(admin_url)
+
+        with patch(
+            "httpx.Client.request", return_value=httpx.Response(200, json=reply)
+        ) as sent:
+            call()
+
+        method, path = expected
+        assert [request.args for request in sent.call_args_list] == [
+            (method, f"{expected_address}{path}")
+        ]
+
+    @pytest.mark.parametrize(
+        "client_class",
+        [gateway_admin_base.GatewayAdminClient, gateway_credits.GatewayAdminClient],
+        ids=["shared", "credits"],
+    )
+    def test_an_explicit_address_serves_admin_routes(
+        self, gateway_addresses, client_class
+    ):
+        gateway_addresses(ADMIN_ADDRESS)
+
+        with patch(
+            "httpx.Client.request", return_value=httpx.Response(200, json={})
+        ) as sent:
+            client_class(base_url="http://other-gateway:9000").request(
+                "GET", "/-/config"
+            )
+
+        assert sent.call_args.args == ("GET", "http://other-gateway:9000/-/config")
 
 
 @pytest.mark.integration

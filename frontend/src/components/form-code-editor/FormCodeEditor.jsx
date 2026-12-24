@@ -9,11 +9,16 @@ import {
 } from "@mui/material";
 import _ from "lodash";
 import PropTypes from "prop-types";
-import React, { useRef } from "react";
+import React, { useContext, useRef } from "react";
 import { Controller } from "react-hook-form";
 import Iconify from "../iconify";
 import { copyToClipboard } from "src/utils/utils";
+import { replayBlockProps } from "src/utils/replay-block";
 import { enqueueSnackbar } from "notistack";
+import {
+  PersonalKeyContext,
+  usePersonalKeyText,
+} from "../personal-key-snippet-context";
 
 export const FormCodeEditor = ({
   showError = true,
@@ -33,6 +38,9 @@ export const FormCodeEditor = ({
   const isDark = muiTheme.palette.mode === "dark";
   const editorTheme = customTheme || (isDark ? "vs-dark" : "vs");
   const editorRef = useRef(null);
+  // A read-only snippet next to a personal key control shows the person's key.
+  const showsPersonalKey = useContext(PersonalKeyContext) !== null && readOnly;
+  const withPersonalKey = usePersonalKeyText();
   const handleCopyClick = (data) => {
     if (data) {
       copyToClipboard(data);
@@ -72,6 +80,15 @@ export const FormCodeEditor = ({
       render={({ field: { ref, ...restField }, formState: { errors } }) => {
         const errorMessage = _.get(errors, `${fieldName}.message`);
         const isError = !!errorMessage;
+        // The key is only shown, never saved in the form. Monaco reports a new
+        // value of a read-only editor to onChange, so it gets none.
+        const shownField = showsPersonalKey
+          ? {
+              ...restField,
+              value: withPersonalKey(restField.value),
+              onChange: undefined,
+            }
+          : restField;
 
         return (
           <Box
@@ -99,7 +116,7 @@ export const FormCodeEditor = ({
                 >{`*`}</Typography>
               )}
             </Typography>
-            <Box>
+            <Box {...(showsPersonalKey ? replayBlockProps() : {})}>
               {showFormatButton && (
                 <Tooltip
                   sx={{ position: "absolute", top: 8, zIndex: 1, right: 40 }}
@@ -119,7 +136,7 @@ export const FormCodeEditor = ({
                 title="Copy"
                 arrow
               >
-                <IconButton onClick={() => handleCopyClick(restField.value)}>
+                <IconButton onClick={() => handleCopyClick(shownField.value)}>
                   {rest?.copyIcon ? (
                     rest?.copyIcon
                   ) : (
@@ -148,7 +165,7 @@ export const FormCodeEditor = ({
               )}
 
               <Editor
-                {...restField}
+                {...shownField}
                 {...rest}
                 theme={editorTheme}
                 onMount={handleEditorMount}

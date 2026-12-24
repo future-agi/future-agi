@@ -397,8 +397,8 @@ def _closed_until(result: dict, until: datetime) -> datetime:
 def _unit_root_span_ids(project, unit: str, failing: list[dict], window) -> list[str]:
     """One retained root span per failing unit of a topic, in ``failing``
     order: a run's own root, or for a session the root of the exchange it
-    broke on (its ``broke_turn``), else of its last."""
-    from tracer.services import analysis_retention
+    broke on (its ``broke_turn``), else of its last. ``roots_for_units``
+    leaves out the deleted ones."""
     from tracer.services.topics import unit_data
 
     since, until = window
@@ -406,18 +406,12 @@ def _unit_root_span_ids(project, unit: str, failing: list[dict], window) -> list
     found = unit_data.roots_for_units(
         str(project.id), unit, ids, (since, until + pairs.TRANSCRIPT_SPAN)
     )
-    every = [root for roots in found.values() for root in roots]
-    kept = {
-        (str(root.trace_id), str(root.id))
-        for root in analysis_retention.retained_spans(project.id, every)
-    }
     picked: list[str] = []
     for item in failing:
         # A later stored copy of a trace's root wins, as the transcript reads.
         latest: dict[str, Any] = {}
         for root in found.get(str(item["unit_id"])) or []:
-            if (str(root.trace_id), str(root.id)) in kept:
-                latest[str(root.trace_id)] = root
+            latest[str(root.trace_id)] = root
         roots = sorted(latest.values(), key=lambda root: root.start_time)
         if not roots:
             continue

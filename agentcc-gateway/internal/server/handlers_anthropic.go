@@ -214,7 +214,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if unreadable != "" {
 		refusal := models.ErrBadRequest("invalid_request", unreadable)
 		if ctx.Err() != nil { // the request ran out of time, not a bad body
-			refusal = models.ErrRequestTimeout("request timed out before provider call")
+			refusal = models.ErrEndedBeforeCall(ctx)
 		}
 		writeAnthropicErrorFromError(w, refusal)
 		return
@@ -407,7 +407,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 		var statusCode int
 		if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 			var callErr error
-			respBody, statusCode, callErr = ap.CountAnthropicTokens(ctx, passThrough.Body(), anthropicHeaders)
+			respBody, statusCode, callErr = ap.CountAnthropicTokens(models.WithRemovedErrorSecretsSink(ctx, rc), passThrough.Body(), anthropicHeaders)
 			if callErr == nil {
 				// The answer is passed through as the provider sent it: the
 				// log records its status and the count (rc has no answer).
@@ -477,7 +477,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 			h.recordProviderRateLimitRejection(rc, rlErr)
 			return rlErr
 		}
-		respBody, statusCode, callErr = ap.CreateAnthropicMessage(callCtx, body, headers)
+		respBody, statusCode, callErr = ap.CreateAnthropicMessage(models.WithRemovedErrorSecretsSink(callCtx, rc), body, headers)
 		if callErr != nil {
 			hold.Rollback()
 			return callErr
@@ -521,7 +521,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
-		h.recordAccountPoolStatusOutcome(rc, statusCode, err)
+		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, err)
 		// An error quoting a credential goes out with the fixed message (see
 		// withheldProviderError), named for its provider as any other.
 		writeAnthropicErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
@@ -529,12 +529,12 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	}
 
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
-		h.recordAccountPoolStatusOutcome(rc, statusCode, failure)
+		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolStatusOutcome(rc, statusCode, nil)
+	h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 
 	// A plugin answered it — a cache hit. Its response is canonical.
 	if respBody == nil {
@@ -751,7 +751,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// A cache hit an output check withheld is refused like a pre-stage block.
 	if err = pipelineErr(rc, err); err != nil {
 		postComplete = true
-		h.recordAccountPoolStatusOutcome(rc, statusCode, err)
+		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, err)
 		// An error quoting a credential goes out with the fixed message (see
 		// withheldProviderError), named for its provider as any other.
 		writeAnthropicErrorFromError(w, nativeStreamProviderFailure(rc, withheldProviderError(rc, 0, err)))
@@ -795,7 +795,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		h.endNativeAttempt(nativeAttempt, nativeReason)
 		postComplete = true
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
-		h.recordAccountPoolStatusOutcome(rc, statusCode, nil)
+		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	}
 
@@ -916,6 +916,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			ttft.Write(ev.Raw)
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
 				slog.Warn("error writing anthropic stream", "request_id", rc.RequestID, "error", writeErr)
+				markShutdownCut(ctx, rc, sawTerminal)
 				// Client gone, tokens still spent — detach from its context.
 				finalize(true)
 				return
@@ -1047,7 +1048,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and canonicalResp is never served.
 	if err = pipelineErr(rc, err); err != nil {
-		err = providerFailure(rc, err)
+		err = providerFailure(rc, h.attemptLimitError(w, rc, err))
 		var apiErr *models.APIError
 		if !errors.As(err, &apiErr) {
 			apiErr = &models.APIError{
@@ -1174,8 +1175,11 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		return
 	}
 	defer func() {
-		if opened != nil && opened.cancel != nil {
-			opened.cancel()
+		if opened != nil {
+			opened.lease.Abandon()
+			if opened.cancel != nil {
+				opened.cancel()
+			}
 		}
 	}()
 
@@ -1286,6 +1290,9 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// own translation ended it: none of the causes call_end names.
 	var streamFailure *models.APIError
 	var translatorEnded bool
+	// stopRead is set once the stream's message_stop was read: a shutdown that
+	// then closes the client's connection cut nothing of the provider's answer.
+	var stopRead bool
 	// upstreamErr is what the serving attempt's upstream ended with: its
 	// error, the request's end cutting it, or nil for a stream it finished.
 	// A stream the gateway's own translation ended was served by the
@@ -1293,23 +1300,33 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// to first chunk (openRoutedStream recorded a failed start), as chat
 	// records it: never for a caller that stopped the stream.
 	var upstreamErr error
-	defer func() {
-		if !callerStoppedStream(ctx, clientWriteFailed) {
-			h.recordProviderOutcome(ctx, opened.provider, opened.firstChunkLatency, upstreamErr)
+	settled := false
+	settle := func() {
+		if settled {
+			return
 		}
-	}()
+		settled = true
+		if !callerStoppedStream(ctx, clientWriteFailed) {
+			opened.lease.Complete(ctx, upstreamErr)
+			h.recordProviderOutcome(ctx, opened.provider, opened.firstChunkLatency, upstreamErr)
+		} else {
+			opened.lease.Abandon()
+		}
+	}
+	defer settle()
 	// Every terminal exit below must drain -> finalize -> cancel. Canceling
 	// first can discard even the already-admitted first chunk during replay.
 	finalize := func(detach bool) {
+		settle() // before the post-plugins: the caller may leave while they run
 		drainUsage()
-		markStreamCallEnd(rc, upstreamEnded || translatorEnded, ctx, opened.ctx, clientWriteFailed, streamFailure)
+		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)
 		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed))
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
 		// After the usage: the tee has finished writing the capture.
 		giveChecksTheStreamedAnswer(rc, capture)
 		held.beforeChecks(rc, capture.complete())
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
-		h.recordAccountPoolOutcome(rc, upstreamErr)
+		h.recordAccountPoolOutcome(ctx, rc, upstreamErr)
 		streamCancel()
 		opened.cancel()
 	}
@@ -1499,6 +1516,12 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				endStream(w, flusher, held, rc, anthropicfmt.StreamErrorEvent)
 				return
 			}
+			if isStop {
+				// The provider finished. Many callers close on message_stop, so
+				// this cannot wait until it is written.
+				stopRead = true
+				settle()
+			}
 			if _, writeErr := w.Write(event); writeErr != nil {
 				slog.Warn("error writing translated anthropic stream", "request_id", rc.RequestID, "error", writeErr)
 				clientWriteFailed = true
@@ -1555,6 +1578,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 
 		if translatorFailed && eventCh == nil && translatorErrCh == nil {
 			translatorEnded = true
+			drainReadyProviderErrors() // a queued provider error is its outcome
 			finalize(false)
 			settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent)
 			return

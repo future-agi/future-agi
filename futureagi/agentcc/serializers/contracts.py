@@ -308,6 +308,7 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
     catalog = serializers.BooleanField(required=False)
     credential_vault = serializers.BooleanField(required=False)
     client_oauth = serializers.BooleanField(required=False)
+    siem_export = serializers.BooleanField(required=False)
 
 
 class GatewayMCPStatusResultSerializer(serializers.Serializer):
@@ -484,6 +485,9 @@ class GatewayConfigPatchRequestSerializer(serializers.Serializer):
     managed_models = serializers.DictField(
         child=JsonValueField(allow_null=True), required=False
     )
+    # The config version the patch was made from. When a section in the patch
+    # has changed since that version, the save is refused with 409.
+    expected_version = serializers.IntegerField(required=False, min_value=1)
     change_description = serializers.CharField(
         required=False, allow_blank=True, max_length=500
     )
@@ -858,6 +862,33 @@ class OrgConfigBulkItemSerializer(serializers.Serializer):
     model_map = serializers.JSONField()
 
 
+ORG_CONFIG_BULK_MAX_PAGE_SIZE = 500
+
+
+class OrgConfigBulkQuerySerializer(serializers.Serializer):
+    limit = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=ORG_CONFIG_BULK_MAX_PAGE_SIZE,
+        help_text="Most orgs to return in one page. Without it, every org is "
+        "returned in one answer.",
+    )
+    after_id = serializers.UUIDField(
+        required=False,
+        help_text="Return the orgs after this org id: the next_after_id of the "
+        "page before. Needs limit.",
+    )
+
+    def validate(self, attrs):
+        # Without limit the answer is the full list, which a gateway reads as
+        # every org there is, so it must not start in the middle.
+        if "after_id" in attrs and "limit" not in attrs:
+            raise serializers.ValidationError(
+                {"limit": "limit is required with after_id."}
+            )
+        return attrs
+
+
 class OrgConfigBulkResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = serializers.DictField(child=OrgConfigBulkItemSerializer())
@@ -866,12 +897,36 @@ class OrgConfigBulkResponseSerializer(serializers.Serializer):
         help_text="Orgs with an active config that could not be built. The "
         "gateway keeps their last good config instead of dropping them.",
     )
+    next_after_id = serializers.UUIDField(
+        required=False,
+        help_text="The after_id of the next page. Sent only with limit, while "
+        "more orgs remain.",
+    )
 
 
 class SpendSummaryQuerySerializer(serializers.Serializer):
     period = serializers.ChoiceField(
         choices=("daily", "weekly", "monthly", "total"), required=False
     )
+    org_id = serializers.UUIDField(
+        required=False,
+        help_text="Answer for this organization only. orgs is empty when it has no spend.",
+    )
+    page_size = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=1000,
+        help_text="The most organizations in one answer. Without it, one answer has all of them.",
+    )
+    cursor = serializers.UUIDField(
+        required=False,
+        help_text="next_cursor of the previous page. Needs page_size.",
+    )
+
+    def validate(self, attrs):
+        if "cursor" in attrs and "page_size" not in attrs:
+            raise serializers.ValidationError({"cursor": "Needs page_size."})
+        return attrs
 
 
 class SpendSummaryOrgSerializer(serializers.Serializer):
@@ -885,6 +940,11 @@ class SpendSummaryResultSerializer(serializers.Serializer):
     period = serializers.ChoiceField(choices=("daily", "weekly", "monthly", "total"))
     period_start = serializers.DateTimeField()
     orgs = serializers.DictField(child=SpendSummaryOrgSerializer())
+    next_cursor = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Sent when page_size is set. Empty on the last page.",
+    )
 
 
 class SpendSummaryResponseSerializer(serializers.Serializer):

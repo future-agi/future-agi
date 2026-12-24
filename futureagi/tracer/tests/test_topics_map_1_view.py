@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import timedelta
 
 import pytest
 from django.core.cache import cache
@@ -210,6 +211,42 @@ def test_what_the_ai_did_is_always_a_map_grouping(auth_client, observe_project):
     assert response.json()["result"]["meta"]["state"] == "sorting"
 
 
+def test_a_filter_is_drawn_and_counted_from_every_match(
+    auth_client, observe_project, monkeypatch
+):
+    from tracer.services.topics import scope
+
+    seeded(observe_project)
+    asked = []
+    kept = {f"r-{i:03d}" for i in range(4)}
+
+    def matching_unit_ids(project_id, unit, filters, window, limit=None):
+        asked.append((window, limit))
+        return kept
+
+    monkeypatch.setattr(scope, "matching_unit_ids", matching_unit_ids)
+    filters = [
+        {
+            "column_id": "model",
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "gpt-5.1-mini",
+            },
+        }
+    ]
+    response = read(auth_client, observe_project, filters=json.dumps(filters))
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # No limit: a sample of the matches would fade dots that match and count
+    # only itself.
+    assert asked == [((NOW - timedelta(days=14), NOW), None)]
+    result = response.json()["result"]
+    assert result["meta"]["matched"] == 4
+    assert {p["id"] for p in result["points"] if p["matches"]} == kept
+    # What the build keeps for itself stays off a filtered answer too.
+    assert not [key for key in result if key.startswith("_")]
+
+
 def test_filters_that_cannot_be_resolved_leave_a_note(
     auth_client, observe_project, monkeypatch
 ):
@@ -243,3 +280,45 @@ def test_filters_that_cannot_be_resolved_leave_a_note(
     meta = response.json()["result"]["meta"]
     assert meta["filter_note"] == "Filter on Model isn't drawn on the map yet"
     assert meta["matched"] is None
+
+
+def test_my_annotations_match_the_callers_own_dots(
+    auth_client, observe_project, organization, workspace, user, monkeypatch
+):
+    """The filter is bound to whoever asks, as the Topics list beside the map
+    binds it: left unbound it keeps no session, so no dot matched."""
+    from tracer.services.topics import scope
+
+    seeded(observe_project)
+    asked = []
+
+    def matching_unit_ids(project_id, unit, filters, window, limit=None):
+        (item,) = filters
+        asked.append(item["filter_config"].get("user_id"))
+        return {"r-000", "r-001"} if asked[-1] == str(user.id) else {"r-002"}
+
+    monkeypatch.setattr(scope, "matching_unit_ids", matching_unit_ids)
+    filters = json.dumps(
+        [
+            {
+                "column_id": "my_annotations",
+                "filter_config": {
+                    "col_type": "ANNOTATION",
+                    "filter_type": "boolean",
+                    "filter_op": "equals",
+                    "filter_value": True,
+                },
+            }
+        ]
+    )
+    matched = []
+    for client in (auth_client, viewer(organization, workspace)):
+        response = read(client, observe_project, filters=filters)
+        assert response.status_code == status.HTTP_200_OK, response.content
+        result = response.json()["result"]
+        assert result["meta"]["filter_note"] is None
+        matched.append({p["id"] for p in result["points"] if p["matches"]})
+
+    assert asked[0] == str(user.id)
+    assert asked[1] not in (None, "", str(user.id))
+    assert matched == [{"r-000", "r-001"}, {"r-002"}]

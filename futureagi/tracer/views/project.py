@@ -103,6 +103,7 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadline,
     is_clickhouse_api_read_unavailable_error,
 )
+from tracer.services.clickhouse.v2.project_live_spans import project_has_live_span
 from tracer.services.clickhouse.v2.query_builders.user_list import (
     UserListQueryBuilderV2,
 )
@@ -234,36 +235,42 @@ _PROJECT_HAS_TRACES_READ_SETTINGS = {
 def _project_has_traces(project_id: str) -> bool | None:
     """Bounded ClickHouse presence check for a single Observe project's traces.
 
-    Reads the lightweight ``trace_count_rollup`` first and falls back to
-    ``spans`` for projects predating the rollup. Fails open to ``None`` on
-    ClickHouse errors or budget exhaustion so callers render a neutral state.
+    The lightweight ``trace_count_rollup`` says whether the project ever had a
+    trace, but never takes a deleted one back, so ``project_has_live_span``
+    decides. When that read fails or cannot tell, a project that had traces is
+    reported as having them. Fails open to ``None`` on ClickHouse errors or
+    budget exhaustion so callers render a neutral state.
     """
     try:
         service = V2AnalyticsQueryService()
         if not service.supports_per_query_read_settings:
             raise RuntimeError("has_traces check requires enforced per-query limits")
         deadline = ReadDeadline.start(_PROJECT_HAS_TRACES_TIMEOUT_MS)
-        remaining = deadline.remaining_ms()
-        rollup = service.execute_ch_query(
-            "SELECT 1 AS present FROM trace_count_rollup "
-            "PREWHERE project_id = %(pid)s LIMIT 1",
-            {"pid": project_id},
-            timeout_ms=remaining,
-            server_execution_cap_ms=remaining,
-            settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
+
+        def read(sql, params):
+            remaining = deadline.remaining_ms()
+            return service.execute_ch_query(
+                sql,
+                params,
+                timeout_ms=remaining,
+                server_execution_cap_ms=remaining,
+                settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
+            ).data
+
+        had_traces = bool(
+            read(
+                "SELECT 1 AS present FROM trace_count_rollup "
+                "PREWHERE project_id = %(pid)s LIMIT 1",
+                {"pid": project_id},
+            )
         )
-        if rollup.data:
-            return True
-        remaining = deadline.remaining_ms()
-        fallback = service.execute_ch_query(
-            "SELECT 1 AS present FROM spans "
-            "PREWHERE project_id = %(pid)s WHERE is_deleted = 0 LIMIT 1",
-            {"pid": project_id},
-            timeout_ms=remaining,
-            server_execution_cap_ms=remaining,
-            settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
-        )
-        return bool(fallback.data)
+        live: bool | None = None
+        try:
+            live = project_has_live_span(read, project_id)
+        except Exception:  # noqa: BLE001 - the rollup answers when this read can't
+            if not had_traces:
+                raise
+        return True if live is None else live
     except Exception:
         logger.warning(
             "project_has_traces_unavailable",
@@ -825,7 +832,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             serializer = ProjectNameUpdateSerializer(data=request.data)
             if serializer.is_valid():
-                validated_data = serializer.data
+                validated_data = serializer.validated_data
                 project_id = validated_data["project_id"]
                 new_name = validated_data["name"]
                 sampling_rate = validated_data.get("sampling_rate")
@@ -847,6 +854,19 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         "sampling_contact_attribute"
                     ]
                     update_fields.append("sampling_contact_attribute")
+                pii_keys = (
+                    "pii_redaction_enabled",
+                    "pii_redaction_mode",
+                    "pii_custom_rules",
+                )
+                pii_updates = {
+                    key: validated_data[key]
+                    for key in pii_keys
+                    if key in validated_data
+                }
+                if pii_updates:
+                    project.metadata = {**(project.metadata or {}), **pii_updates}
+                    update_fields.append("metadata")
                 project.save(update_fields=update_fields)
                 self._invalidate_pii_cache(project, [old_name, new_name])
                 if old_name != new_name and project.trace_type == "experiment":

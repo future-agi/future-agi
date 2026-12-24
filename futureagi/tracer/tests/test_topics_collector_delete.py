@@ -7,12 +7,15 @@ delete runs through its real route and the real test ClickHouse.
 
 from __future__ import annotations
 
+import re
 import uuid
 from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
@@ -22,8 +25,10 @@ from tfc.temporal.common.registry import TEMPORAL_ACTIVITY_MODULES
 from tfc.temporal.drop_in.workflow import TaskRunnerInput, _resolve_retry_policy
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.insights import InsightRun
+from tracer.models.instant_eval import InstantEvalRow
 from tracer.models.observation_span import EvalLogger, EvalTargetType
 from tracer.models.observe_comment import ObserveComment
+from tracer.models.project import Project
 from tracer.models.topics import (
     Topic,
     TopicAssignment,
@@ -37,15 +42,22 @@ from tracer.models.trace_session import TraceSession
 from tracer.services import analysis_retention, trace_delete
 from tracer.services.clickhouse.query_builders.base import NIL_UUID
 from tracer.services.clickhouse.v2 import collector_tombstones
+from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.eval_tasks import entries
 from tracer.services.topics import store, sweep, transcript
-from tracer.tasks import trace_delete_cascade
-from tracer.tests._ch_seed import seed_ch_spans
-from tracer.tests._topics import live, switch_on
+from tracer.tasks import span_tombstones, trace_delete_cascade
+from tracer.tests._ch_seed import (
+    seed_ch_spans,
+    seed_ch_trace_sessions,
+    seed_ch_traces,
+)
+from tracer.tests._topics import elsewhere, live, switch_on
 from tracer.tests.test_analysis_retention import instant, report
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
 from tracer.tests.test_observe_api_gaps import _api_key_client, _mint_api_key
+from tracer.views import public_query
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -60,31 +72,29 @@ def topics_on(_keep_service_state, settings, monkeypatch):
     return settings
 
 
-def _trace(project, session_id, *, minutes_ago=30) -> str:
-    """One collector trace of the session: a root span in ClickHouse only."""
+def _trace(project, session_id, *, minutes_ago=30, **fields) -> str:
+    """One collector trace of the session: a root span in ClickHouse only,
+    with these ``fields``."""
     at = timezone.now() - timedelta(minutes=minutes_ago)
-    trace_id = str(uuid.uuid4())
-    seed_ch_spans(
-        [
-            SimpleNamespace(
-                id=uuid.uuid4().hex[:16],
-                trace_id=trace_id,
-                project_id=project.id,
-                project=project,
-                trace_session_id=session_id,
-                parent_span_id=None,
-                name="chat",
-                observation_type="agent",
-                start_time=at,
-                end_time=at + timedelta(seconds=1),
-                created_at=at,
-                updated_at=at,
-                input="Where is my money?",
-                output="On its way.",
-            )
-        ]
-    )
-    return trace_id
+    span = {
+        "id": uuid.uuid4().hex[:16],
+        "trace_id": str(uuid.uuid4()),
+        "project_id": project.id,
+        "project": project,
+        "trace_session_id": session_id,
+        "parent_span_id": None,
+        "name": "chat",
+        "observation_type": "agent",
+        "start_time": at,
+        "end_time": at + timedelta(seconds=1),
+        "created_at": at,
+        "updated_at": at,
+        "input": "Where is my money?",
+        "output": "On its way.",
+        **fields,
+    }
+    seed_ch_spans([SimpleNamespace(**span)])
+    return str(span["trace_id"])
 
 
 def _asked(project, unit, row_id, session_id) -> EvalTask:
@@ -334,9 +344,54 @@ def test_a_deleted_trace_keeps_older_ask_runs_that_name_other_units(
     assert _gone(others) == {False}
 
 
+@pytest.mark.parametrize("way", ["one-request", "two-requests", "chunks"])
+def test_a_run_that_has_ended_leaves_no_result_on_a_trace_deleted_after_it(
+    observe_project, custom_eval_config, delete, monkeypatch, way
+):
+    """One finished Ask run read two traces. The first one deleted ends it;
+    its result on the other goes with that trace, whether they are deleted
+    in one request, one of them stored in Postgres, or in two, or as a
+    session of more traces than one chunk takes."""
+    session = TraceSession.objects.create(project=observe_project)
+    first = "postgres" if way == "one-request" else "clickhouse"
+    trace_ids = [
+        _stored(observe_project, session, where) for where in (first, "clickhouse")
+    ]
+    task = _asked(observe_project, "traces", trace_ids[0], str(session.id))
+    InstantEvalRow.objects.create(
+        task=task, row_id=trace_ids[1], unit="traces", time=timezone.now()
+    )
+    results = [
+        EvalLogger.objects.create(
+            trace_id=trace_id,
+            observation_span_id=uuid.uuid4().hex[:16],
+            custom_eval_config=custom_eval_config,
+            target_type=EvalTargetType.TRACE,
+            output_float=0.2,
+            eval_task_id=str(task.id),
+        )
+        for trace_id in trace_ids
+    ]
+
+    if way == "chunks":
+        monkeypatch.setattr("tracer.views.public_query.CHUNK", 1)
+        delete("public-thread", str(session.id), trace_ids)
+    elif way == "two-requests":
+        delete("public-traces", str(session.id), trace_ids[:1])
+        assert _gone([task, results[0]]) == {True}
+        assert _gone(results[1:]) == {False}
+        delete("public-traces", str(session.id), trace_ids[1:])
+    else:
+        delete("public-traces", str(session.id), trace_ids)
+
+    assert _gone([task, *results]) == {True}
+
+
 WAITS_FOR_CLICKHOUSE = (
     trace_delete_cascade.retire_ch_only_session_copies_task,
     trace_delete_cascade.retire_merged_session_copies_task,
+    trace_delete_cascade.retire_thread_results_task,
+    trace_delete_cascade.retire_session_results_task,
 )
 RETRIES = (trace_delete_cascade.retire_ch_only_dependents_task, *WAITS_FOR_CLICKHOUSE)
 
@@ -354,7 +409,7 @@ def _down(monkeypatch, module, step):
 @pytest.fixture
 def queued(monkeypatch, django_capture_on_commit_callbacks):
     """The retries queued so far, each a call that runs it once as the worker
-    does."""
+    does and is named after its task."""
     retries = []
 
     def queue(task):
@@ -363,6 +418,7 @@ def queued(monkeypatch, django_capture_on_commit_callbacks):
                 with django_capture_on_commit_callbacks(execute=True):
                     task._original_func(*args, **kwargs)
 
+            attempt.__name__ = task.__name__
             retries.append(attempt)
 
         return delay
@@ -664,6 +720,61 @@ def test_sessions_that_cannot_be_left_to_a_retry_of_their_own_are_not_forgotten(
     _assert_gone(read)
 
 
+def _row_deleted(project, trace_id) -> bool:
+    """Whether the trace's own row in the ClickHouse ``traces`` table is
+    marked deleted."""
+    (row,) = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            "SELECT argMax(is_deleted, _version) AS gone FROM traces"
+            " WHERE project_id = %(project_id)s AND id = %(trace_id)s GROUP BY id",
+            {"project_id": str(project.id), "trace_id": trace_id},
+        )
+        .data
+    )
+    return bool(row["gone"])
+
+
+@pytest.mark.parametrize("sessions_too", [False, True], ids=["row", "row-and-sessions"])
+def test_a_trace_row_that_cannot_be_marked_holds_nothing_back_and_is_retried(
+    observe_project, delete_failing, monkeypatch, sessions_too
+):
+    """The trace's own ClickHouse row comes after everything Postgres holds of
+    it. While it can't be marked, what was read of the session still goes: at
+    once, or, when ClickHouse can't name the session either, with the long
+    retry, which marks the row too. No retry ends work begun since."""
+    session_id = str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    row = {"id": trace_id, "project_id": observe_project.id, "name": "chat"}
+    seed_ch_traces([SimpleNamespace(**row)])
+    read = _read(observe_project, session_id)
+    of_trace = _read_by_trace(observe_project, trace_id, session_id)
+    was = _generation(observe_project)
+    mark = (collector_tombstones, "tombstone_trace_rows")
+
+    if sessions_too:
+        with _down(monkeypatch, collector_tombstones, "session_ids_of_traces"):
+            retry = delete_failing(trace_id, *mark)
+        _assert_kept(read)
+    else:
+        retry = delete_failing(trace_id, *mark)
+        _assert_gone(read)
+    assert retry.__name__ in {task.__name__ for task in WAITS_FOR_CLICKHOUSE}
+    assert _gone(of_trace) == {True}
+    assert _row_deleted(observe_project, trace_id) is False
+    since, _, _ = instant(observe_project, timezone.now())
+
+    with _down(monkeypatch, *mark), pytest.raises(ConnectionError):
+        retry()
+    _assert_gone(read)
+    assert _row_deleted(observe_project, trace_id) is False
+
+    retry()
+    assert _row_deleted(observe_project, trace_id) is True
+    assert _gone([since]) == {False}
+    assert _generation(observe_project) == was + 1
+
+
 @pytest.mark.parametrize("where", ["clickhouse", "postgres"])
 def test_a_retry_keeps_what_topics_read_since_the_delete(
     observe_project, delete_failing, monkeypatch, where
@@ -813,3 +924,413 @@ def test_a_traces_sessions_are_found_before_and_after_its_delete(observe_project
     assert sessions() == [session_id]
     assert collector_tombstones.session_ids_of_traces(uuid.uuid4(), trace_ids) == []
     assert collector_tombstones.session_ids_of_traces(observe_project.id, []) == []
+
+
+def test_a_sessions_deleted_traces_are_those_with_no_live_span(observe_project):
+    session_id, moved_to = str(uuid.uuid4()), str(uuid.uuid4())
+    gone = sorted(_trace(observe_project, session_id) for _ in range(3))
+    span = {"id": uuid.uuid4().hex[:16], "start_time": timezone.now()}
+    moved = _trace(observe_project, session_id, **span)
+    _trace(observe_project, moved_to, trace_id=moved, **span)
+    sent_again = _trace(observe_project, session_id)
+    _trace(observe_project, session_id)
+
+    def deleted(of, project_id=observe_project.id, **page):
+        return collector_tombstones.deleted_traces_of_sessions(
+            project_id, [of], **{"limit": 10, **page}
+        )
+
+    assert deleted(session_id) == deleted(moved_to) == []
+    project_id = observe_project.id
+    collector_tombstones.tombstone_spans(project_id, [*gone, sent_again], limit=10)
+    _trace(observe_project, session_id, trace_id=sent_again)
+
+    assert deleted(session_id) == gone
+    assert deleted(session_id, limit=2) == gone[:2]
+    assert deleted(session_id, limit=2, after=gone[1]) == gone[2:]
+    assert deleted(session_id, uuid.uuid4()) == []
+    # A span that moved is part of the session it is in now.
+    assert deleted(moved_to) == []
+    collector_tombstones.tombstone_spans(project_id, [moved], limit=10)
+    assert deleted(moved_to) == [moved]
+    assert deleted(session_id) == gone
+
+
+# ─── Eval results of a session deleted whole ─────────────────────────────────
+def _scored(task, config, *, trace_id=None, session_id=None) -> EvalLogger:
+    """What the task stored of a trace, or of a session as a whole."""
+    if session_id:
+        on = {"trace_session_id": session_id, "target_type": EvalTargetType.SESSION}
+    else:
+        on = {
+            "trace_id": trace_id,
+            "observation_span_id": uuid.uuid4().hex[:16],
+            "target_type": EvalTargetType.TRACE,
+        }
+    return EvalLogger.objects.create(
+        custom_eval_config=config,
+        output_float=0.2,
+        eval_explanation="The refund never arrived",
+        eval_task_id=str(task.id),
+        **on,
+    )
+
+
+def _task(project, unit) -> EvalTask:
+    """An eval task that is no Ask run: a delete does not end it."""
+    return EvalTask.objects.create(
+        project=project,
+        name="Answers",
+        filters={},
+        sampling_rate=100,
+        run_type=RunType.CONTINUOUS,
+        row_type=unit,
+        status=EvalTaskStatus.RUNNING,
+    )
+
+
+def _asked_of(project, unit) -> EvalTask:
+    """An Ask run that ended before the delete, for another reason."""
+    task = _asked(project, unit, str(uuid.uuid4()), str(uuid.uuid4()))
+    analysis_retention._retire_instant_task(
+        task.id, organization_id=project.organization_id
+    )
+    return task
+
+
+@pytest.fixture
+def delete_in_app(
+    observe_project,
+    auth_client,
+    monkeypatch,
+    queued,
+    django_capture_on_commit_callbacks,
+):
+    """Delete a session no Postgres row knows in the app, which queues the job
+    for its spans."""
+    task = span_tombstones.tombstone_session_spans_task
+
+    def apply_async(args, **options):
+        queued.append(lambda: task._original_func(*args))
+
+    monkeypatch.setattr(task, "apply_async", apply_async)
+
+    def run(session_id):
+        row = SimpleNamespace(project_id=observe_project.id, id=session_id, name="s")
+        seed_ch_trace_sessions([row])
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.delete(f"/tracer/trace-session/{session_id}/")
+        assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
+        assert len(queued) == 1
+
+    return run
+
+
+def _work(queued) -> None:
+    """Run every queued job once, and those they queue. A job that fails stays
+    queued, since the worker runs it again."""
+    failed = []
+    while queued:
+        job = queued.pop(0)
+        try:
+            job()
+        except (ConnectionError, RuntimeError):
+            failed.append(job)
+    queued.extend(failed)
+
+
+@pytest.mark.parametrize("stored_by", [_task, _asked_of], ids=["eval-task", "ask-run"])
+def test_a_session_deleted_in_the_app_leaves_no_result_on_it_or_on_its_traces(
+    observe_project,
+    organization,
+    user,
+    custom_eval_config,
+    delete_in_app,
+    queued,
+    monkeypatch,
+    stored_by,
+):
+    """Once its spans are gone, what was scored of them goes, however many
+    pages of traces there are, and nothing of another session or of a project
+    that uses the same ids. It ends no work begun since the delete."""
+    monkeypatch.setattr(trace_delete, "_RESULTS_TRACES", 2)
+    session_id, other_id = str(uuid.uuid4()), str(uuid.uuid4())
+    trace_ids = [_trace(observe_project, session_id) for _ in range(5)]
+    other_trace = _trace(observe_project, other_id)
+    of_traces, of_sessions = (
+        stored_by(observe_project, unit) for unit in ("traces", "sessions")
+    )
+    foreign = _task(elsewhere(organization, user), "traces")
+
+    def scored(task, **on):
+        return _scored(task, custom_eval_config, **on)
+
+    results = [scored(of_traces, trace_id=trace_id) for trace_id in trace_ids]
+    results.append(scored(of_sessions, session_id=session_id))
+    others = [
+        scored(of_traces, trace_id=other_trace),
+        scored(of_sessions, session_id=other_id),
+        scored(foreign, trace_id=trace_ids[0]),
+        scored(foreign, session_id=session_id),
+    ]
+
+    delete_in_app(session_id)
+    fenced = _generation(observe_project)
+    _work(queued)
+
+    assert queued == []
+    assert _gone(results) == {True}
+    assert _gone(others) == {False}
+    assert _generation(observe_project) == fenced
+
+
+@pytest.mark.parametrize(
+    ("module", "step"),
+    [
+        (collector_tombstones, "live_span_counts"),
+        (trace_delete_cascade.retire_session_results_task, "delay"),
+        (collector_tombstones, "deleted_traces_of_sessions"),
+    ],
+    ids=["spans-recounted", "results-queued", "results-swept"],
+)
+def test_a_session_job_that_stops_after_its_tombstones_is_finished_by_its_retry(
+    observe_project,
+    custom_eval_config,
+    delete_in_app,
+    queued,
+    monkeypatch,
+    module,
+    step,
+):
+    """The traces are no longer part of the session once their spans are
+    tombstones, so the retry finds them by those."""
+    session_id = str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    task = _task(observe_project, "traces")
+    result = _scored(task, custom_eval_config, trace_id=trace_id)
+    delete_in_app(session_id)
+
+    with _down(monkeypatch, module, step):
+        _work(queued)
+    live_now = collector_tombstones.live_span_counts(observe_project.id, [trace_id])
+    assert live_now == {}
+    assert _gone([result]) == {False}
+    assert len(queued) == 1
+
+    _work(queued)
+    assert queued == []
+    assert _gone([result]) == {True}
+
+
+def test_results_left_for_a_retry_go_without_what_was_sent_since_the_delete(
+    observe_project, custom_eval_config, delete_in_app, queued, monkeypatch
+):
+    """The customer's agent goes on under the same session id while the
+    session's old results wait to be removed. The job for the spans takes
+    whatever the session holds, so it is not run again for them, and what was
+    scored since stays, of the new trace and of the session."""
+    session_id = str(uuid.uuid4())
+    of_traces, of_sessions = (
+        _task(observe_project, unit) for unit in ("traces", "sessions")
+    )
+
+    def scored():
+        trace_id = _trace(observe_project, session_id)
+        return trace_id, [
+            _scored(of_traces, custom_eval_config, trace_id=trace_id),
+            _scored(of_sessions, custom_eval_config, session_id=session_id),
+        ]
+
+    _, old = scored()
+    delete_in_app(session_id)
+    with _down(monkeypatch, collector_tombstones, "deleted_traces_of_sessions"):
+        _work(queued)
+    sent_since, since = scored()
+
+    _work(queued)
+
+    assert queued == []
+    assert _gone(old) == {True}
+    live_now = collector_tombstones.live_span_counts(observe_project.id, [sent_since])
+    assert live_now == {sent_since: 1}
+    assert _gone(since) == {False}
+
+
+def test_a_deleted_sessions_results_go_a_batch_at_a_time(
+    observe_project, custom_eval_config, delete_in_app, queued, monkeypatch
+):
+    """One trace can have any number of results. Each transaction takes the
+    project, then a batch of them by id, the order in which every delete of
+    results locks them. One that fails undoes only itself."""
+    monkeypatch.setattr(trace_delete, "_RESULTS_BATCH", 2)
+    session_id = str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    results = [
+        _scored(_task(observe_project, "traces"), custom_eval_config, trace_id=trace_id)
+        for _ in range(5)
+    ]
+    delete_in_app(session_id)
+    remove, taken = entries.soft_delete_eval_results, []
+
+    def failing_third(batch):
+        taken.append(len(batch))
+        if len(taken) == 3:
+            raise ConnectionError("down")
+        return remove(batch)
+
+    monkeypatch.setattr(entries, "soft_delete_eval_results", failing_third)
+    with CaptureQueriesContext(connection) as ran:
+        _work(queued)
+
+    assert taken == [2, 2, 1]
+    left = EvalLogger.objects.filter(pk__in=[result.pk for result in results])
+    assert left.count() == 1
+    project, result = Project._meta.db_table, EvalLogger._meta.db_table
+    locked = [
+        (found[1], f'ORDER BY "{result}"."id" ASC' in found[0])
+        for query in ran.captured_queries
+        if (found := re.search(r'FROM "(\w+)".* FOR (NO KEY )?UPDATE', query["sql"]))
+        and found[1] in (project, result)
+    ]
+    assert locked == [(project, False), (result, True)] * 2 + [(project, False)]
+
+    _work(queued)
+    assert _gone(results) == {True}
+
+
+@pytest.mark.parametrize("where", ["clickhouse", "postgres"])
+@pytest.mark.parametrize("stored_by", [_task, _asked_of], ids=["eval-task", "ask-run"])
+def test_a_deleted_thread_leaves_no_result_on_the_session_as_a_whole(
+    observe_project, organization, user, custom_eval_config, delete, where, stored_by
+):
+    session, other = (
+        TraceSession.objects.create(project=observe_project) for _ in "ab"
+    )
+    for of in (session, session, other):
+        _stored(observe_project, of, where)
+    task = stored_by(observe_project, "sessions")
+    foreign = _task(elsewhere(organization, user), "sessions")
+    result, *others = (
+        _scored(by, custom_eval_config, session_id=str(of.id))
+        for by, of in ((task, session), (task, other), (foreign, session))
+    )
+
+    delete("public-thread", str(session.id), [])
+
+    assert _gone([result]) == {True}
+    assert _gone(others) == {False}
+
+
+def test_a_thread_deleted_in_part_keeps_the_results_of_the_session(
+    observe_project, custom_eval_config, key_client, monkeypatch
+):
+    """What is left of it is still a session, and deleting that finishes it."""
+    session_id = str(uuid.uuid4())
+    for _ in range(2):
+        _trace(observe_project, session_id)
+    task = _task(observe_project, "sessions")
+    result = _scored(task, custom_eval_config, session_id=session_id)
+    path = f"/tracer/public/v1/projects/{observe_project.id}/threads/{session_id}"
+    remove, asked = public_query.delete_traces, []
+
+    def failing_once(*args, **options):
+        asked.append(args)
+        if len(asked) == 2:
+            raise ConnectionError("down")
+        return remove(*args, **options)
+
+    def post():
+        return key_client.post(f"{path}/delete/", {"confirm": True}, format="json")
+
+    monkeypatch.setattr(public_query, "CHUNK", 1)
+    monkeypatch.setattr(public_query, "delete_traces", failing_once)
+
+    assert post().status_code == status.HTTP_207_MULTI_STATUS
+    assert _gone([result]) == {False}
+    assert post().status_code == status.HTTP_200_OK
+    assert _gone([result]) == {True}
+
+
+def _mirrored(project, session, **fields) -> str:
+    """One more trace of the session as the SDK stores it: a Postgres row, and
+    its span in ClickHouse, whose tombstone a delete only queues."""
+    row = Trace.objects.create(project=project, name="call", session=session, **fields)
+    return _trace(project, str(session.id), trace_id=str(row.id))
+
+
+@pytest.mark.parametrize(
+    ("merged_holds", "goes"),
+    [([], True), (["deleted"] * 2, True), (["deleted", "deleted", "live"], False)],
+    ids=["nothing", "deleted-traces", "deleted-traces-and-a-live-one"],
+)
+def test_a_trace_whose_tombstones_are_only_queued_keeps_no_result_of_a_thread(
+    observe_project, custom_eval_config, delete, queued, monkeypatch, merged_holds, goes
+):
+    """Postgres marks an SDK trace deleted at once, and ClickHouse shows its
+    spans until a queued job has run. Neither the thread just deleted nor a
+    trace deleted earlier under its other id counts as left: only a live
+    trace there keeps what is stored under that id."""
+    monkeypatch.setattr(trace_delete, "_RESULTS_TRACES", 1)
+    thread, merged = (
+        TraceSession.objects.create(project=observe_project) for _ in "ab"
+    )
+    trace_id = _mirrored(observe_project, thread)
+    under_merged = {
+        "deleted": lambda: _mirrored(observe_project, merged, deleted=True),
+        # The last by id, past the deleted ones.
+        "live": lambda: _trace(
+            observe_project, str(merged.id), trace_id=str(uuid.UUID(int=2**128 - 1))
+        ),
+    }
+    shown = [trace_id, *(under_merged[kind]() for kind in merged_holds)]
+    task = _task(observe_project, "sessions")
+    result = _scored(task, custom_eval_config, session_id=str(merged.id))
+    aliases = dict.fromkeys((str(thread.id), str(merged.id)), str(merged.id))
+    monkeypatch.setattr(analysis_retention, "_session_aliases", lambda ids: aliases)
+
+    delete("public-thread", str(thread.id), [trace_id])
+
+    live_now = collector_tombstones.live_span_counts(observe_project.id, shown)
+    assert live_now == dict.fromkeys(shown, 1)
+    assert queued == []
+    assert _gone([result]) == {goes}
+
+
+@pytest.mark.parametrize("left", [None, "merged", "own"], ids=["none", "one", "resent"])
+def test_a_deleted_threads_results_under_a_merged_id_go_with_its_last_trace(
+    observe_project, custom_eval_config, delete, queued, monkeypatch, left
+):
+    """The session was merged into another id, under which it was scored. While
+    ClickHouse can't say so, what is stored under its own id still goes, and
+    the retry finds the rest: unless a trace is left under the other id. A
+    result stored since the delete is of the session sent again, and that one
+    does not keep the older results."""
+    session_id, merged = str(uuid.uuid4()), str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    if left == "merged":
+        _trace(observe_project, merged)
+
+    def scored():
+        task = _task(observe_project, "sessions")
+        return [
+            _scored(task, custom_eval_config, session_id=of)
+            for of in (session_id, merged)
+        ]
+
+    own, other = scored()
+    with _down(monkeypatch, analysis_retention, "_session_aliases"):
+        delete("public-thread", session_id, [trace_id])
+    assert _gone([own]) == {True}
+    assert _gone([other]) == {False}
+    if left == "own":
+        _trace(observe_project, session_id)
+    since = scored()
+
+    aliases = {session_id: merged, merged: merged}
+    monkeypatch.setattr(analysis_retention, "_session_aliases", lambda ids: aliases)
+    assert len(queued) == 2
+    for retry in list(queued):
+        retry()
+
+    assert _gone([other]) == {left != "merged"}
+    assert _gone(since) == {False}

@@ -1461,12 +1461,13 @@ def _build_key_policies(org_id, policies):
     )
     if not policies:
         return []
+    # Only the two columns used: every save reads all active keys of the org.
     keys = {
-        str(key.id): key.gateway_key_id
-        for key in AgentccAPIKey.no_workspace_objects.filter(
+        str(key_id): gateway_key_id
+        for key_id, gateway_key_id in AgentccAPIKey.no_workspace_objects.filter(
             organization_id=org_id, deleted=False, status=AgentccAPIKey.ACTIVE
-        )
-        if key.gateway_key_id
+        ).values_list("id", "gateway_key_id")
+        if gateway_key_id
     }
     result = []
     for policy in policies:
@@ -2042,13 +2043,16 @@ def _build_payload(org_id, config, *, refuse_collisions=False, with_upstream_key
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),
         "privacy": _privacy_payload(org_id, config.privacy),
-        "tool_policy": config.tool_policy,
+        "tool_policy": _tool_policy_payload(config.tool_policy),
         "mcp": _mcp_payload(org_id, config.mcp),
         "a2a": config.a2a,
         "audit": config.audit,
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
+    tools_payload = _tools_payload(config)
+    if tools_payload is not None:
+        payload["tools"] = tools_payload
     managed_models = _managed_models_payload(
         org_id, config, with_upstream_keys=with_upstream_keys
     )
@@ -3117,6 +3121,28 @@ def _pushed_rollout_managed_models(org_id, routing, *, floor_estimate):
                     rollout_key: {**pushed[rollout_key], managed_key: cleaned},
                 }
     return pushed
+
+
+def _tool_policy_payload(tool_policy):
+    """Return ``tool_policy`` without legacy ``managed`` key forbidden by contract."""
+    if not isinstance(tool_policy, dict) or "managed" not in tool_policy:
+        return tool_policy
+    return {k: v for k, v in tool_policy.items() if k != "managed"}
+
+
+def _tools_payload(config):
+    """Return the ``tools`` section for the gateway payload, carrying legacy
+    ``tool_policy.managed`` forward when ``config.tools`` has no ``managed`` entry."""
+    stored_tools = getattr(config, "tools", None)
+    tools = copy.deepcopy(stored_tools) if isinstance(stored_tools, dict) else {}
+    tool_policy = getattr(config, "tool_policy", None)
+    if (
+        "managed" not in tools
+        and isinstance(tool_policy, dict)
+        and isinstance(tool_policy.get("managed"), dict)
+    ):
+        tools["managed"] = copy.deepcopy(tool_policy["managed"])
+    return tools or None
 
 
 def _managed_models_payload(org_id, config, *, with_upstream_keys=True):

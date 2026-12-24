@@ -719,6 +719,21 @@ describe("a field list that failed to read", () => {
     expect(onCatalogRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("shows no Retry over listed properties while they are read again", () => {
+    const line = "Reading the latest values…";
+    panel({
+      designedPicker: true,
+      catalogError: true,
+      catalogErrorText: line,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    expect(screen.getByText(line)).toBeVisible();
+    PROPERTIES.forEach(({ name }) =>
+      expect(screen.getAllByText(name)[0]).toBeVisible(),
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("draws Retry as a button, not a line of text", () => {
     panel({
       properties: [],

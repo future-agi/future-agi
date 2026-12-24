@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import statistics
+import uuid
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from typing import Any
@@ -120,7 +121,10 @@ def _in_window(span, window) -> bool:
 
 
 def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list]:
-    """{unit id: root spans, oldest first} for one batch of ids."""
+    """{unit id: root spans, oldest first} for one batch of ids, without those
+    of a trace or session deleted in Postgres, which ClickHouse can hold for
+    a while longer. Raises ``AnalysisSourceExpired`` when it can't tell."""
+    from tracer.services.analysis_retention import retained_spans
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
@@ -128,12 +132,14 @@ def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list
             spans = reader.roots_by_trace_ids(ids, project_id=str(project_id))
         else:
             spans = reader.roots_by_session_ids(ids, project_id=str(project_id))
+    wanted = [
+        span
+        for span in spans or []
+        if str(getattr(span, "project_id", project_id)) == str(project_id)
+        and _in_window(span, window)
+    ]
     grouped: dict[str, list] = defaultdict(list)
-    for span in spans or []:
-        if str(getattr(span, "project_id", project_id)) != str(project_id):
-            continue
-        if not _in_window(span, window):
-            continue
+    for span in retained_spans(project_id, wanted):
         key = span.trace_id if unit == TRACES else span.trace_session_id
         if key:
             grouped[_canonical(key)].append(span)
@@ -494,40 +500,75 @@ def project_eval_config_ids(project_id: str) -> list[str]:
     ]
 
 
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except ValueError:
+        return False
+    return True
+
+
 def _eval_rows(
     trace_ids: list[str], config_ids: list[str], window, deadline
 ) -> list[dict]:
     """The latest completed result per trace and eval config (columns as in
     the eval logger table: trace_id, custom_eval_config_id, output_bool,
-    output_float, output_str, created_at)."""
+    output_float, output_str, created_at).
+
+    Each result is read by its newest stored version, without ``FINAL``: the
+    ids and the window prune first, then ``LIMIT 1 BY id``, and only that
+    version is asked whether it is live and completed. A result scored again
+    gives its new value, and a deleted one gives none. Trace ids that are not
+    UUIDs are left out: the table can't hold them."""
     from tracer.services.clickhouse.eval_logger_table import (
         eval_completed_predicate,
         eval_logger_source,
+        eval_logger_version_column,
     )
+    from tracer.services.clickhouse.query_builders.base import _unix_microseconds
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
-    table, not_deleted = eval_logger_source()
-    params: dict = {"tu_ids": trace_ids, "tu_configs": config_ids}
-    where = [
-        not_deleted,
-        eval_completed_predicate(table),
-        "toString(trace_id) IN %(tu_ids)s",
-        "toString(custom_eval_config_id) IN %(tu_configs)s",
+    traces = tuple(trace_id for trace_id in trace_ids if _is_uuid(trace_id))
+    if not traces:
+        return []
+    table, live = eval_logger_source(include_cdc_tombstone_guard=True)
+    version = eval_logger_version_column(table)
+    params: dict = {"tu_ids": traces, "tu_configs": tuple(config_ids)}
+    # Compared as UUIDs, so the table's sort key finds the rows.
+    bounds = [
+        "trace_id IN %(tu_ids)s",
+        "custom_eval_config_id IN %(tu_configs)s",
     ]
     if window:
-        params["tu_start"], params["tu_end"] = window[0], window[1]
-        where += ["created_at >= %(tu_start)s", "created_at < %(tu_end)s"]
-    sql = (
-        "SELECT toString(trace_id) AS trace_id, "
-        "toString(custom_eval_config_id) AS config_id, "
-        "argMax(output_bool, created_at) AS passed, "
-        "argMax(output_float, created_at) AS score, "
-        "argMax(output_str, created_at) AS label "
-        f"FROM {table} WHERE {' AND '.join(where)} "
-        "GROUP BY trace_id, custom_eval_config_id"
-    )
+        # As instants: one eval table keeps this column in UTC, the other in
+        # the server's own zone.
+        params["tu_start_us"] = _unix_microseconds(window[0])
+        params["tu_end_us"] = _unix_microseconds(window[1])
+        bounds += [
+            "created_at >= fromUnixTimestamp64Micro(%(tu_start_us)s, 'UTC')",
+            "created_at < fromUnixTimestamp64Micro(%(tu_end_us)s, 'UTC')",
+        ]
+    where = " AND ".join(bounds)
+    sql = f"""
+        SELECT toString(trace_id) AS trace_id,
+            toString(custom_eval_config_id) AS config_id,
+            argMax(output_bool, created_at) AS passed,
+            argMax(output_float, created_at) AS score,
+            argMax(output_str, created_at) AS label
+        FROM (
+            SELECT id, trace_id, custom_eval_config_id, created_at,
+                output_bool, output_float, output_str, ({live}) AS row_live,
+                ({eval_completed_predicate(table)}) AS row_completed
+            FROM {table}
+            PREWHERE {where}
+            ORDER BY {version} DESC
+            LIMIT 1 BY id
+        )
+        WHERE row_live AND row_completed
+        GROUP BY trace_id, custom_eval_config_id
+    """  # noqa: S608 - fragments built in code; values are bound
     result = V2AnalyticsQueryService().execute_ch_query(
-        sql, params, timeout_ms=deadline.remaining_ms(), settings={}
+        sql, params, server_execution_cap_ms=deadline.remaining_ms(), settings={}
     )
     rows: Any = getattr(result, "data", result)
     return list(rows or [])
@@ -563,13 +604,19 @@ def evals_for_units(
     project_id: str, unit: str, unit_ids: list[str], window
 ) -> dict[str, dict]:
     """{unit id: {custom_eval_config_id: {passed, score, label}}}: the latest
-    result per trace and eval; a session's traces rolled up (``rollup``)."""
+    result per trace and eval; a session's traces rolled up (``rollup``).
+    A trace deleted in Postgres is left out here too, whichever the unit, and
+    this raises when it can't tell."""
+    from tracer.services.analysis_retention import deleted_source_ids
+
     deadline = _deadline()
     config_ids = project_eval_config_ids(str(project_id))
     if not config_ids:
         return {}
     if unit == TRACES:
-        owner = {_canonical(i): _canonical(i) for i in unit_ids or [] if i}
+        ids = [_canonical(i) for i in unit_ids or [] if i]
+        gone, _ = deleted_source_ids(project_id, ids)
+        owner = {i: i for i in ids if i not in gone}
     else:
         owner = {}
         for session_id, spans in roots_for_units(

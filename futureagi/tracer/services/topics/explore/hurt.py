@@ -38,7 +38,7 @@ from django.db.models.fields.json import HasKey, KeyTextTransform, KeyTransform
 
 from tracer.models.topics import Topic
 from tracer.services.topics import freshness, measures, split, stats, store
-from tracer.services.topics.explore import hurt_snapshot
+from tracer.services.topics.explore import data_stamp, hurt_snapshot
 from tracer.services.topics.explore.moved import (
     BRIDGE,
     OFF_NOTE,
@@ -1016,6 +1016,7 @@ def compute(
         grid=bool(params.get("grid")),
         filters=params.get("filters") or [],
         source=source,
+        stamp=data_stamp(project, lens),
     )
     # Explore's own copy of the card is as old as this one, and as short.
     kept = cache.get(key)

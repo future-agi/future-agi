@@ -156,6 +156,10 @@ from tracer.services.clickhouse.session_graph import (
     SESSION_SYSTEM_METRICS,
     fetch_session_graph_ch,
 )
+from tracer.services.clickhouse.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    is_skill_replay_overflow,
+)
 from tracer.services.clickhouse.v2.query_builders.session_detail import (
     build_session_detail_aggregate_query,
     build_session_detail_traces_query,
@@ -1500,6 +1504,34 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         self.perform_destroy(instance)
         return Response(status=drf_status.HTTP_204_NO_CONTENT)
 
+    @staticmethod
+    def _retire_deleted_session_again(request, trace_session_id) -> bool:
+        """Queue the span tombstones of an already deleted CH-only session.
+
+        The list, count and export show a session while it has live spans. If
+        the task queued by its delete was lost, the session stays there, and
+        deleting it again is what a person does next. Only a deletion marker
+        in the caller's projects counts; ``False`` means there is none. With
+        no live span left, the task only has the eval results swept again.
+        """
+        from tracer.models.trace_session import TraceSessionOverlay
+        from tracer.services.clickhouse.v2 import span_writer
+
+        project_id = (
+            TraceSessionOverlay._base_manager.using("default")
+            .filter(
+                trace_session_id=trace_session_id,
+                deleted=True,
+                project_id__in=_project_queryset_for_request(request).values("id"),
+            )
+            .values_list("project_id", flat=True)
+            .first()
+        )
+        if project_id is None:
+            return False
+        span_writer.retire_session_spans_on_commit(project_id, [trace_session_id])
+        return True
+
     def _destroy_ch_only_session(self, request):
         """Soft-delete a CH-only (collector) session under the same tenant gate."""
         from datetime import UTC, datetime
@@ -1509,6 +1541,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         trace_session_id = self.kwargs.get("pk")
         session_fields = _resolve_ch_session_fields(request, trace_session_id)
         if not session_fields:
+            if self._retire_deleted_session_again(request, trace_session_id):
+                return Response(status=drf_status.HTTP_204_NO_CONTENT)
             raise Http404("Trace session not found")
 
         project_id = session_fields["project_id"]
@@ -1568,9 +1602,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             # The session list, count and export aggregate live spans, so the
             # session only leaves them once its spans are tombstoned, as the
             # public thread delete does. Queued on commit; the task widens the
-            # survivor id to its remap group. Only the PG overlay marker and
-            # these ClickHouse tombstones are written: PG Trace rows stamped
-            # with this session id (if any) are not soft-deleted here.
+            # survivor id to its remap group, and has the eval results of the
+            # session and of its traces removed after them. PG Trace rows
+            # stamped with this session id (if any) are not soft-deleted.
             from tracer.services.clickhouse.v2 import span_writer
 
             span_writer.retire_session_spans_on_commit(
@@ -2114,6 +2148,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
                 if session_ids:
                     read_deadline.remaining_ms(floor_ms=1)
+                from tracer.services.attachments import session_deletion
+
+                deleted_ids = session_deletion.deleted_survivor_ids(
+                    [project_id], session_ids, deadline=read_deadline
+                )
                 session_fields = resolve_session_fields(
                     session_ids,
                     project_id=project_id,
@@ -2122,6 +2161,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 values = []
                 for row in page_rows:
                     value = str(row["val"])
+                    if value in deleted_ids:
+                        continue
                     fields = session_fields.get(value, {})
                     label = (
                         fields.get("display_name")
@@ -2669,6 +2710,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             except UnsupportedFilterShapeError:
                 raise
             except Exception as e:
+                if is_skill_replay_overflow(e):
+                    raise  # A size refusal, not a failure; answered below.
                 logger.exception(
                     "ClickHouse session-list failed",
                     error_type=type(e).__name__,
@@ -3036,6 +3079,18 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             # retryable hydration refusal); never fold them into a 500.
             raise
         except Exception as exc:
+            if is_skill_replay_overflow(exc):
+                # A SKILL filter over more load keys than one exact replay
+                # admits: a fixed size refusal, so retrying cannot help.
+                session_logger.warning(
+                    "session_list_skill_replay_too_large",
+                    error_type=type(exc).__name__,
+                )
+                return self._gm.custom_error_response(
+                    drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                    SKILL_LIST_TOO_LARGE_MESSAGE,
+                    code="runtime_read_too_large",
+                )
             if is_clickhouse_api_read_unavailable_error(exc):
                 session_logger.warning(
                     "session_list_query_unavailable",

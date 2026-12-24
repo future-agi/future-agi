@@ -462,10 +462,16 @@ def test_a_topics_groups_are_the_reads_of_its_units_facts(rolled):
     fact(project, rolled["refunds"], at(days=2, hours=7), sub=rolled["partial"])
     odd_kind = fact(project, rolled["refunds"], at(days=3, hours=7))
     TopicSessionFact.no_workspace_objects.filter(pk=odd_kind.pk).update(unit="traces")
-    for ids in (None, [str(rolled["refunds"].id)], [str(rolled["partial"].id)]):
+    kept = [None, [str(rolled["refunds"].id)], [str(rolled["partial"].id)]]
+    for ids, other in [*((ids, False) for ids in kept), (None, True)]:
         found = analytics.topic_groups(
-            project, "want", window=WINDOWS["on_the_hour"], topic_ids=ids
+            project,
+            "want",
+            window=WINDOWS["on_the_hour"],
+            topic_ids=ids,
+            include_other=other,
         )
+        assert any(row["topic_id"] is None for row in found) is other
         raw = list(
             store.with_fact_scope(
                 store.assignments(
@@ -473,7 +479,7 @@ def test_a_topics_groups_are_the_reads_of_its_units_facts(rolled):
                     "want",
                     window=WINDOWS["on_the_hour"],
                     topic_ids=ids,
-                    include_other=False,
+                    include_other=other,
                 ),
                 project,
                 WINDOWS["on_the_hour"],
@@ -1383,8 +1389,15 @@ def test_no_count_is_used_once_a_change_could_go_unmarked(rolled, neighbour):
         halted = {"hours": 0, "left": "triggers"}
         assert hour_counts.roll_up(project.id) == halted
         hour_counts._mark_every_hour(str(project.id))
-        with pytest.raises(CommandError, match=name):
-            call_command("backfill_topic_hour_counts", stdout=StringIO())
+        # The command says what switches it on; putting triggers back is for
+        # those that are gone, and leaves this one off.
+        assert hour_counts.gone() == []
+        for args in ([], ["--install-triggers"]):
+            with pytest.raises(CommandError) as said:
+                call_command("backfill_topic_hour_counts", *args, stdout=StringIO())
+            line = f"ALTER TABLE tracer_topic_assignment ENABLE TRIGGER {name};"
+            assert line in str(said.value)
+            assert "--install-triggers" not in str(said.value)
         assert _marks(project) == {}
         assert hour_counts.reading(project, "want", WINDOW) is None
     finally:
@@ -1394,6 +1407,27 @@ def test_no_count_is_used_once_a_change_could_go_unmarked(rolled, neighbour):
     for whole in (project, other):
         assert_counts_whole(whole)
         assert_reads_exact(whole)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_check_finds_what_was_written_with_a_trigger_off(rolled):
+    """Off and on again between two passes: nothing saw it off, and only the
+    check, which INSTALLATION.md asks for then, finds what it left out."""
+    project = rolled["project"]
+    table = "ALTER TABLE tracer_topic_session_fact"
+    with connection.cursor() as cursor:
+        cursor.execute(f"{table} DISABLE TRIGGER USER")
+    try:
+        store.facts(project).update(outcome="unresolved")
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(f"{table} ENABLE TRIGGER USER")
+    assert hour_counts.missing() == [] and _marks(project) == {}
+    assert hour_counts.roll_up(project.id)["hours"] == 0
+    with pytest.raises(CommandError, match="counted again"):
+        call_command("backfill_topic_hour_counts", "--check", stdout=StringIO())
+    assert_counts_whole(project)
+    assert_reads_exact(project)
 
 
 def test_the_check_finds_a_wrong_count_and_has_it_counted_again(rolled):

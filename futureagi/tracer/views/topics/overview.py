@@ -40,7 +40,7 @@ from tracer.serializers.topics_overview import (
     TopicOverviewResponseSerializer,
     TopicsApiQuerySerializer,
 )
-from tracer.services.topics import analytics, changes, faults, measures
+from tracer.services.topics import analytics, changes, faults, freshness, measures
 from tracer.services.topics.explore import hurt_snapshot
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
@@ -280,7 +280,10 @@ class TopicsApiView(TopicOverviewView):
             "project_id": project_id,
             "source": "live",
         }
-        return self._read(request, data)
+        # After a new batch the page is answered with its last build, and asks
+        # again; a script calls once, so it gets the list as it is now.
+        with freshness.fresh():
+            return self._read(request, data)
 
 
 class TopicMeasuresView(TopicsLicenseRequired, APIView):

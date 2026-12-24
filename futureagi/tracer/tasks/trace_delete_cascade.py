@@ -52,19 +52,20 @@ def retire_ch_only_session_copies_task(
 ):
     """Finish the cascade of a public trace delete that could not ask
     ClickHouse which sessions the traces were in, or which ids those were
-    merged with: remove what was read from them. A failure raises so the
-    activity is retried, and a repeat finds nothing left. It fences nothing,
-    so whatever was begun since the delete goes on. An Ask run or report made
-    since ``cutoff`` (the deletion time) and a Topics reading begun since
-    ``fenced_at`` (ISO 8601 both) are kept."""
+    merged with, or could not mark the traces' own ClickHouse rows: remove
+    what was read from the sessions and mark those rows. A failure raises so
+    the activity is retried, and a repeat finds nothing left. It fences
+    nothing, so whatever was begun since the delete goes on. An Ask run,
+    report or trace row made since ``cutoff`` (the deletion time) and a Topics
+    reading begun since ``fenced_at`` (ISO 8601 both) are kept."""
     from datetime import datetime
 
     from tracer.models.project import Project
-    from tracer.services.trace_delete import retire_sessions_of_ch_traces
+    from tracer.services.trace_delete import finish_ch_only_cascade
 
     if not Project.no_workspace_objects.filter(id=project_id).exists():
         return
-    retire_sessions_of_ch_traces(
+    finish_ch_only_cascade(
         project_id,
         list(trace_ids),
         cutoff=datetime.fromisoformat(cutoff),
@@ -101,4 +102,43 @@ def retire_merged_session_copies_task(
         whole=whole,
         cutoff=committed_at,
         fenced_at=committed_at,
+    )
+
+
+@temporal_activity(
+    max_retries=_OUTLAST_CLICKHOUSE, retry_delay=60, time_limit=300, queue="tasks_s"
+)
+def retire_thread_results_task(project_id: str, session_id: str, cutoff: str):
+    """Finish a public delete of a whole session that could not remove the eval
+    results stored on the session itself, or ask ClickHouse which ids it was
+    merged with. A failure raises so the activity is retried, and a repeat
+    finds nothing left. ``cutoff`` (ISO 8601) is when the last trace was
+    deleted: a result stored since is of a session sent again, and is kept."""
+    from datetime import datetime
+
+    from tracer.models.project import Project
+    from tracer.services.trace_delete import retire_results_of_thread
+
+    project = Project.no_workspace_objects.filter(id=project_id).first()
+    if project is None:
+        return
+    retire_results_of_thread(project, session_id, cutoff=datetime.fromisoformat(cutoff))
+
+
+@temporal_activity(
+    max_retries=_OUTLAST_CLICKHOUSE, retry_delay=60, time_limit=3600, queue="tasks_s"
+)
+def retire_session_results_task(project_id: str, session_ids: list[str], cutoff: str):
+    """Remove the eval results stored on sessions the app deleted that have no
+    Postgres row, and on their traces. Queued by
+    ``tombstone_session_spans_task`` once the tombstones of their spans are
+    written: ``cutoff`` (ISO 8601) is that moment, and what was stored of a
+    session since is of one sent again, and is kept. A failure raises so the
+    activity is retried, and a repeat finds what is left."""
+    from datetime import datetime
+
+    from tracer.services.trace_delete import retire_results_of_sessions
+
+    retire_results_of_sessions(
+        project_id, session_ids, cutoff=datetime.fromisoformat(cutoff)
     )

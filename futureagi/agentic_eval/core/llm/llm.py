@@ -20,6 +20,7 @@ import requests
 import structlog
 from anthropic import AnthropicBedrock, AsyncAnthropic, AsyncAnthropicBedrock
 from clickhouse_driver import Client
+from clickhouse_driver.errors import ErrorCodes, ServerException
 from google import genai
 from google.genai.types import HttpOptions
 from openai import (
@@ -32,6 +33,9 @@ from openai import (
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
 from agentic_eval.core.llm import direct_metering
+from agentic_eval.core.llm.audio_utils import (
+    preprocess_messages_for_provider,
+)
 from agentic_eval.core.llm.completion_result import (
     EmptyCompletionError,
     ProviderRequestRefusalError,
@@ -75,14 +79,6 @@ from model_hub.utils.custom_model_credentials import (
     vertex_token_exchange_error,
 )
 from model_hub.utils.litellm_client_guard import guarded_litellm_client
-
-logger = structlog.get_logger(__name__)
-
-# _record_call's default cost_response: the response its usage is counted from.
-_SAME_RESPONSE = object()
-from agentic_eval.core.llm.audio_utils import (
-    preprocess_messages_for_provider,
-)
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -108,6 +104,11 @@ from tfc.utils.storage import (
     read_own_storage_audio,
     upload_image_to_s3,
 )
+
+logger = structlog.get_logger(__name__)
+
+# _record_call's default cost_response: the response its usage is counted from.
+_SAME_RESPONSE = object()
 
 # executor = ThreadPoolExecutor(max_workers=10)
 
@@ -167,17 +168,28 @@ def _is_gateway_timeout(exc: Exception) -> bool:
     return False
 
 
+# No install step creates llm_logs, so a new installation has no such table.
+# Once ClickHouse says so, completions stop connecting for it and look again
+# after this many seconds.
+_LLM_LOGS_RECHECK_SECONDS = 600
+_llm_logs_missing_until = 0.0
+
+
 def log_to_clickhouse(log_data: LogData) -> None:
     """
     Log LLM usage data to ClickHouse database.
 
+    Best-effort: a failure is logged and never raised. Nothing is sent while
+    the ``llm_logs`` table is known to be missing.
+
     Args:
         log_data: Dictionary containing log information including timestamp, model name,
                  service name, request/response bodies, token counts, and response time.
-
-    Raises:
-        Exception: If there's an error connecting to or writing to ClickHouse.
     """
+    global _llm_logs_missing_until  # noqa: PLW0603 - one process-wide retry time
+
+    if time.monotonic() < _llm_logs_missing_until:
+        return
     try:
         client = Client(**get_clickhouse_client_kwargs())
 
@@ -206,6 +218,10 @@ def log_to_clickhouse(log_data: LogData) -> None:
             },
         )
     except Exception as e:
+        if isinstance(e, ServerException) and e.code == ErrorCodes.UNKNOWN_TABLE:
+            _llm_logs_missing_until = time.monotonic() + _LLM_LOGS_RECHECK_SECONDS
+            logger.info("llm_usage_log_table_missing")
+            return
         logger.exception("Error logging to ClickHouse: %s", str(e))
         # Don't raise the exception to prevent disrupting the main flow
         # but log it for monitoring purposes
@@ -992,7 +1008,8 @@ class LLM:
 
         With ``raise_on_transport_failure``, a run whose every attempt failed
         in transport (connection, timeout, gateway 5xx) raises
-        ``GatewayTransportError`` instead of returning None. Any other
+        ``GatewayTransportError`` instead of returning None. A refusal by the
+        organization's provider lock or data policy is raised. Any other
         failure, a missing client and a skipped gateway still return None."""
         if self._managed_route_active():
             # Managed route: the response, or a refusal; never None.
@@ -1039,6 +1056,8 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
+        from agentcc.services.platform_key import is_org_rule_refusal
+
         last_error: BaseException | None = None
         all_transport = True
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
@@ -1068,6 +1087,8 @@ class LLM:
             try:
                 response = gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
+                if is_org_rule_refusal(gw_err):
+                    raise
                 last_error = gw_err
                 if not _is_gateway_transport_error(gw_err):
                     all_transport = False
@@ -1167,13 +1188,13 @@ class LLM:
         payload: dict,
         extra_headers: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        kwargs = dict(
-            model=payload.get("model", self.model_name),
-            messages=payload["messages"],
-            temperature=payload.get("temperature", self.temperature),
-            max_tokens=payload.get("max_tokens", self.max_tokens),
-            extra_headers=extra_headers,
-        )
+        kwargs = {
+            "model": payload.get("model", self.model_name),
+            "messages": payload["messages"],
+            "temperature": payload.get("temperature", self.temperature),
+            "max_tokens": payload.get("max_tokens", self.max_tokens),
+            "extra_headers": extra_headers,
+        }
 
         for field in ("response_format", "stream", "stream_options", "tool_choice"):
             if field in payload:
@@ -1237,6 +1258,8 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
+        from agentcc.services.platform_key import is_org_rule_refusal
+
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
             try:
                 return await direct_metering.dispatch(
@@ -1246,6 +1269,8 @@ class LLM:
                     **kwargs,
                 )
             except Exception as gw_err:
+                if is_org_rule_refusal(gw_err):
+                    raise
                 logger.warning(
                     "async_gateway_attempt_failed",
                     error=gw_err.__class__.__name__
@@ -2569,7 +2594,7 @@ class LLM:
             logger.exception(
                 "protect_completion_request_failed", metric=metric, error=str(e)
             )
-            raise Exception(f"Protect call failed: {str(e)}")
+            raise Exception(f"Protect call failed: {str(e)}") from e
 
         usage = data.get("usage") or {}
 
@@ -3049,7 +3074,7 @@ class LLM:
                 except Exception as e2:
                     error_msg = f"All transcription methods failed: Groq: {str(e)}, OpenAI: {str(e2)}"
                     logger.error(error_msg)
-                    raise ValueError(error_msg)
+                    raise ValueError(error_msg) from e2
 
         except OwnStorageAudioRefused:
             # Audio in the platform's own bucket that this organization may
@@ -3082,7 +3107,7 @@ class LLM:
                 except Exception as ex:
                     raise ValueError(
                         f"Failed to decode base64 data from URI: {str(ex)}"
-                    )
+                    ) from ex
 
             abs_path = os.path.abspath(audio_input)
             if os.path.exists(abs_path):
@@ -3238,10 +3263,14 @@ class LLM:
             if managed_transport:
                 raise
         except Exception as e:
+            from agentcc.services.platform_key import is_org_rule_refusal
+
             if vertex_token_exchange_error(e) is None:
                 refusal = extract_provider_refusal(e)
                 if refusal is not None and (
-                    managed_transport or refusal[0] in (400, 422)
+                    managed_transport
+                    or refusal[0] in (400, 422)
+                    or is_org_rule_refusal(e)
                 ):
                     status_code, sanitized_msg = refusal
                     logger.warning(

@@ -190,6 +190,10 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
+from tracer.services.clickhouse.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    is_skill_replay_overflow,
+)
 from tracer.services.clickhouse.v2 import span_writer
 from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.physical_span_detail_reads import (
@@ -256,6 +260,7 @@ from tracer.utils.create_otel_span import (
     SpanFieldValueError,
     SpanIdCollisionError,
     admitted_otel_spans,
+    hold_projects_to_seed,
     insert_changed_span,
     mirrored_otel_spans,
     prepare_otel_span,
@@ -389,6 +394,7 @@ _SpanListReason = Literal[
     "bounded_statement_failed",
     "bounded_read_incomplete",
     "filter_unsupported",
+    "skill_replay_too_large",
     "recording_verdict_unavailable",
     "unclassified",
 ]
@@ -2740,6 +2746,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if len(admitted) > 1 and any(p.get("changed_pk") for p in admitted):
                     with transaction.atomic(using="default"):
+                        hold_projects_to_seed(admitted)
                         for parsed in admitted:
                             observation_span = store_otel_span(
                                 parsed, organization_id, span_rows
@@ -2841,6 +2848,22 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             status.HTTP_503_SERVICE_UNAVAILABLE, message, code=code
         )
 
+    def _span_list_skill_overflow(self, exc):
+        """A SKILL filter over more load keys than one exact replay admits.
+
+        A fixed size refusal, answered as on the trace lists: retrying cannot
+        help, narrowing the request can.
+        """
+        return self._span_list_503(
+            _SpanListFailure(
+                "skill_replay_too_large",
+                clickhouse_error_code(exc),
+                type(exc).__name__,
+            ),
+            SKILL_LIST_TOO_LARGE_MESSAGE,
+            code="runtime_read_too_large",
+        )
+
     @bounded_list_request(
         wall_ms=SPAN_LIST_WALL_DEADLINE_MS,
         resource="prototype_spans",
@@ -2921,6 +2944,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 code="service_unavailable",
             )
         except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
+            if is_skill_replay_overflow(exc):
+                return self._span_list_skill_overflow(exc)
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 logger.warning(
                     "span_list_query_unavailable",
@@ -3432,6 +3457,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except _TRAJECTORY_READ_ERRORS:
             raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
+            if is_skill_replay_overflow(exc):
+                return self._span_list_skill_overflow(exc)
             # A recording verdict not reached makes the page unavailable, as a
             # read that did not finish does; it is not a ClickHouse outcome.
             if isinstance(exc, (RecordingLookupUnavailable, TraceEvidenceUnavailable)):
@@ -6251,6 +6278,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 raise Exception("Observation span not found")  # noqa: B904
 
             failed_labels = []
+            failed_reasons = {}
             success_labels = []
             for label_id, given_annotation_value in annotation_values.items():
                 try:
@@ -6277,6 +6305,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     )
                     if validation_error:
                         failed_labels.append(label_id)
+                        failed_reasons[str(label_id)] = str(validation_error)
                         continue
 
                     score_value = _to_score_value(
@@ -6314,6 +6343,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         # An archived default queue is restored only by a
                         # queue manager, so the label is reported as failed.
                         failed_labels.append(label_id)
+                        failed_reasons[str(label_id)] = str(exc)
                         logger.warning(
                             "score_skip_default_queue_archived",
                             source_type="observation_span",
@@ -6329,6 +6359,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         # insert could accumulate duplicates the on_commit
                         # auto-attach hook can no longer migrate safely.
                         failed_labels.append(label_id)
+                        failed_reasons[str(label_id)] = (
+                            "No active default annotation queue is available "
+                            "for this span."
+                        )
                         logger.warning(
                             "score_skip_no_default_queue_scope",
                             source_type="observation_span",
@@ -6416,6 +6450,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             observation_span.project_version.save()
                 except AnnotationsLabels.DoesNotExist:
                     failed_labels.append(label_id)
+                    failed_reasons[str(label_id)] = "Annotation label not found"
 
             # Auto-create queue items for default queues and auto-complete (bidirectional sync)
             if success_labels:
@@ -6476,6 +6511,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 {
                     "id": str(observation_span.id),
                     "failed_labels": failed_labels,
+                    "failed_reasons": failed_reasons,
                     "success_labels": success_labels,
                 }
             )

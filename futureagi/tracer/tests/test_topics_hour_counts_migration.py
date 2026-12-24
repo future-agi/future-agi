@@ -6,8 +6,11 @@
   on in between.
 - A run that failed part way is run again as it is, and every project that
   held units is counted from its units again, whatever was counted meanwhile.
+- Two runs at once both succeed, and leave what one run leaves.
 - A reversal that gives up part way puts back what it had taken out, and no
   count is used from its first step on until the hours are counted again.
+- Triggers that are gone are put back by the ``backfill_topic_hour_counts``
+  command, without reversing it.
 """
 
 from __future__ import annotations
@@ -16,11 +19,17 @@ import importlib
 import pkgutil
 import threading
 import time
+from io import StringIO
 from types import SimpleNamespace
 
 import pytest
 from django.apps import apps
+from django.contrib.auth.management import create_permissions
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
+from django.core.management import CommandError, call_command
 from django.db import OperationalError, connection, connections, transaction
+from django.test.utils import CaptureQueriesContext
 
 from tracer import migrations
 from tracer.models.topics import (
@@ -267,6 +276,66 @@ def test_a_table_it_cannot_have_in_time_is_tried_again(out, monkeypatch):
     counts.assert_counts_whole(project)
 
 
+WAITING = """
+SELECT DISTINCT pid FROM pg_locks WHERE NOT granted
+  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+"""
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_runs_at_once_take_turns(out, monkeypatch):
+    """Two replicas that start together: both runs are at work when a long
+    write lets go of the facts, and the second finds what the first made."""
+    project = out["project"]
+    monkeypatch.setattr(migration, "LOCK_TIMEOUT", "20s")
+    unit = _unit(out)
+    long_write = _Writer(
+        lambda: TopicSessionFact.no_workspace_objects.filter(pk=unit.pk).update(
+            outcome="resolved"
+        )
+    )
+    long_write.step()
+    runs = [_in_thread(_install) for _ in range(2)]
+    try:
+        both = _wait_for(lambda: len(_rows(WAITING)) == 2)
+    finally:
+        long_write.end()
+        for running, _ in runs:
+            running.join(60)
+    assert [errors for _, errors in runs] == [[], []]
+    assert both
+    assert _there() == (6, 6, 3)
+    assert hour_counts.missing() == []
+    assert hour_counts.roll_up(project.id)["left"] is None
+    counts.assert_counts_whole(project)
+    counts.assert_reads_exact(project)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_django_finds_nothing_to_add_after_it(out):
+    """Django adds the content types and permissions it finds missing after a
+    migrate, so of two runs that end together one would fail on the other's.
+    The new tables' are there once their step is done, as Django has them."""
+    tracer = apps.get_app_config("tracer")
+    ours = ContentType.objects.filter(
+        app_label="tracer", model__in=[name.lower() for name in migration.TABLES]
+    )
+
+    def called() -> set:
+        found = Permission.objects.filter(content_type__in=ours)
+        return set(found.values_list("content_type__model", "codename", "name"))
+
+    create_permissions(tracer, verbosity=0)
+    as_django = called()
+    assert len(as_django) == 12
+    ours.delete()
+    _install()
+    assert called() == as_django
+    with CaptureQueriesContext(connection) as asked:
+        create_permissions(tracer, verbosity=0)
+    assert [q["sql"] for q in asked if "INSERT" in q["sql"]] == []
+
+
 @pytest.mark.django_db(transaction=True)
 def test_a_run_that_failed_is_run_again(out, monkeypatch):
     """It gives up on the assignments, whose triggers go in last: the facts'
@@ -424,6 +493,52 @@ def test_the_roll_up_looks_for_the_lock_the_writers_take():
 
 
 def test_the_roll_up_looks_for_every_trigger_that_marks():
-    made = {f"topic_hour_mark_{name}" for name, *_ in migration.TRIGGERS}
-    assert set(hour_counts.TRIGGERS) == made and len(made) == 6
-    assert hour_counts.missing() == []
+    made = {f"topic_hour_mark_{name}": on for name, on, *_ in migration.TRIGGERS}
+    assert hour_counts.TRIGGERS == made and len(made) == 6
+    assert hour_counts.missing() == hour_counts.gone() == []
+    assert hour_counts.MIGRATION == migration.__name__
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_command_puts_back_the_triggers_that_are_gone(world):
+    """While the app runs: its tables stay, and a page can be read at every
+    step. What was written while nothing marked it is counted again."""
+    project = world["project"]
+    assert hour_counts.roll_up(project.id)["left"] is None
+    counts.assert_counts_whole(project)
+    dropped = {
+        "topic_hour_mark_asg_ins": "tracer_topic_assignment",
+        "topic_hour_mark_fact_upd": "tracer_topic_session_fact",
+    }
+
+    def run(*args) -> str:
+        out = StringIO()
+        call_command("backfill_topic_hour_counts", *args, stdout=out)
+        return out.getvalue()
+
+    try:
+        with connection.cursor() as cursor:
+            for name, table in dropped.items():
+                cursor.execute(f"DROP TRIGGER {name} ON {table}")
+        fact(project, world["refunds"], at(hours=3))
+        assert hour_counts.gone() == list(dropped)
+
+        with pytest.raises(CommandError) as refused:
+            run()
+        assert "--install-triggers: " + ", ".join(dropped) in str(refused.value)
+        assert "reverse" not in str(refused.value)
+        counts.assert_reads_exact(project)
+
+        said = run("--install-triggers", "--check")
+        assert "Put back: " + ", ".join(dropped) in said
+    finally:
+        if hour_counts.gone():
+            _install()
+    assert _there() == (6, 6, 3) and hour_counts.missing() == []
+    counts.assert_counts_whole(project)
+    counts.assert_reads_exact(project)
+    # With every trigger there it is the command as it is without the option.
+    assert "Put back" not in run("--install-triggers")
+    assert TopicHourCountState.objects.get(project=project).marked_at is not None
+    fact(project, world["refunds"], at(hours=3))
+    assert TopicHourMark.objects.filter(project=project).exists()

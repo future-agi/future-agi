@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -139,6 +139,102 @@ def test_trace_units_name_their_session(reader):
     found = unit_data.attrs_for_units("p1", "traces", ["tr1", "tr2"], WINDOW)
     assert found["tr1"]["session_id"] == session
     assert found["tr2"]["session_id"] == ""
+
+
+def _in_postgres(project):
+    """A live session with two traces, one of them deleted, and a trace whose
+    session was deleted."""
+    from tracer.models.trace import Trace
+    from tracer.models.trace_session import TraceSession
+
+    session = TraceSession.objects.create(project=project)
+    ended = TraceSession.objects.create(project=project, deleted=True)
+    return SimpleNamespace(
+        session=str(session.pk),
+        ended=str(ended.pk),
+        left=str(Trace.objects.create(project=project, session=session).pk),
+        gone=str(
+            Trace.objects.create(project=project, session=session, deleted=True).pk
+        ),
+        last=str(Trace.objects.create(project=project, session=ended).pk),
+    )
+
+
+@pytest.mark.django_db
+def test_no_unit_is_read_from_a_deleted_trace_clickhouse_still_holds(
+    observe_project, reader, monkeypatch
+):
+    monkeypatch.setattr(
+        "tracer.services.analysis_retention._session_aliases",
+        lambda ids: {value: value for value in ids},
+    )
+    monkeypatch.setattr(unit_data, "project_eval_config_ids", lambda pid: ["e1"])
+    asked = []
+
+    def eval_rows(trace_ids, config_ids, window, deadline):
+        asked.extend(trace_ids)
+        return []
+
+    monkeypatch.setattr(unit_data, "_eval_rows", eval_rows)
+    of = _in_postgres(observe_project)
+    reader(
+        [
+            span(of.left, of.session, attrs_string={"channel": "chat"}),
+            span(of.gone, of.session, minutes=5, attrs_string={"channel": "phone"}),
+            span(of.last, of.ended),
+        ]
+    )
+    project_id = str(observe_project.pk)
+
+    of_sessions = (project_id, "sessions", [of.session, of.ended], WINDOW)
+    metrics = unit_data.metrics_for_units(*of_sessions)
+    assert set(metrics) == {of.session}
+    assert (metrics[of.session]["traces"], metrics[of.session]["tokens"]) == (1, 100)
+    attrs = unit_data.attrs_for_units(*of_sessions)
+    assert set(attrs) == {of.session}
+    assert attrs[of.session]["channel"] == "chat"
+    unit_data.evals_for_units(*of_sessions)
+    assert asked == [of.left]
+
+    of_traces = (project_id, "traces", [of.left, of.gone, of.last], WINDOW)
+    assert set(unit_data.metrics_for_units(*of_traces)) == {of.left}
+    assert set(unit_data.attrs_for_units(*of_traces)) == {of.left}
+    asked.clear()
+    unit_data.evals_for_units(*of_traces)
+    assert of.left in asked
+    assert of.gone not in asked
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "read", ["metrics_for_units", "attrs_for_units", "evals_for_units"]
+)
+def test_units_are_not_read_while_what_was_deleted_cannot_be_told(
+    observe_project, reader, monkeypatch, read
+):
+    """Which ids a deleted session was merged with is asked of ClickHouse.
+    With no answer the read fails, and a sort never takes that for a unit
+    with no data: it stops, to be tried again."""
+    from tracer.services import analysis_retention
+
+    def down(ids):
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(analysis_retention, "_session_aliases", down)
+    monkeypatch.setattr(unit_data, "project_eval_config_ids", lambda pid: ["e1"])
+    of = _in_postgres(observe_project)
+    reader([span(of.left, of.session)])
+    units = (str(observe_project.pk), "sessions", [of.session], WINDOW)
+
+    with pytest.raises(analysis_retention.AnalysisSourceExpired):
+        getattr(unit_data, read)(*units)
+
+    drain = pytest.importorskip("ee.agenthub.topics.drain")
+    attribute_lens = pytest.importorskip("ee.agenthub.topics.attribute_lens")
+    enable = pytest.importorskip("tfc.temporal.topics.enable")
+    for reading in (drain._unit_data, enable._unit_data, attribute_lens.stored_attrs):
+        with pytest.raises(analysis_retention.AnalysisSourceExpired):
+            reading(*units)
 
 
 def test_long_strings_are_not_kept():
@@ -308,6 +404,59 @@ def test_evals_of_traces_are_read_as_they_are(monkeypatch):
     assert unit_data.evals_for_units("p1", "traces", ["tr1"], WINDOW) == {
         "tr1": {"e1": {"passed": True, "score": 0.9, "label": "ok"}}
     }
+
+
+@pytest.fixture
+def eval_reads(monkeypatch):
+    """The statements ``_eval_rows`` sends, as (sql, params, options)."""
+    from tracer.services.clickhouse.v2 import query_service
+
+    sent = []
+
+    class Service:
+        def execute_ch_query(self, sql, params, **options):
+            sent.append((sql, params, options))
+            return SimpleNamespace(data=[])
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    return sent
+
+
+@pytest.mark.parametrize("table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
+def test_evals_are_read_by_their_newest_version(eval_reads, settings, table):
+    settings.CH25_EVAL_LOGGER_TABLE = table
+    trace, config = str(uuid.uuid4()), str(uuid.uuid4())
+    ist = timezone(timedelta(hours=5, minutes=30))
+    window = (WINDOW[0].astimezone(ist), WINDOW[1].astimezone(ist))
+    unit_data._eval_rows([trace], [config], window, unit_data._deadline())
+
+    [(sql, params, options)] = eval_reads
+    inner, outer = sql.split("LIMIT 1 BY id")
+    # Live and completed are asked of the newest version only.
+    version = "_version" if table.endswith("_v2") else "_peerdb_version"
+    assert f"ORDER BY {version} DESC" in inner
+    assert "WHERE" not in inner.replace("PREWHERE", "")
+    assert "WHERE row_live AND row_completed" in outer
+    assert ("_peerdb_is_deleted = 0" in inner) is (table == "tracer_eval_logger")
+    # The ids reach the sort key as they are stored.
+    assert "toString(trace_id) IN" not in sql
+    assert params["tu_ids"] == (trace,) and params["tu_configs"] == (config,)
+    # The window is two instants, whatever zone it came in.
+    assert params["tu_start_us"] == int(WINDOW[0].timestamp()) * 1_000_000
+    assert params["tu_end_us"] == int(WINDOW[1].timestamp()) * 1_000_000
+    # The unit read's own deadline stops the statement on the server.
+    assert 0 < options["server_execution_cap_ms"] <= unit_data.DEADLINE_MS
+
+
+def test_trace_ids_that_are_not_uuids_have_no_evals_to_read(eval_reads):
+    trace, config = str(uuid.uuid4()), str(uuid.uuid4())
+    deadline = unit_data._deadline()
+    assert unit_data._eval_rows(["tr-1"], [config], WINDOW, deadline) == []
+    assert eval_reads == []
+    unit_data._eval_rows(["tr-1", trace], [config], None, deadline)
+    [(sql, params, _)] = eval_reads
+    assert params == {"tu_ids": (trace,), "tu_configs": (config,)}
+    assert "created_at >=" not in sql
 
 
 def test_no_eval_configs_no_read(monkeypatch):

@@ -17,7 +17,8 @@ import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import { QuietTag } from "./components/StatusChip";
 import { RedeployDialog, RollbackDialog } from "./detail/actions";
-import { isStopped } from "./detail/actions/actionCopy";
+import HoldNotice from "./detail/manage/HoldNotice";
+import ManageMenu from "./detail/manage/ManageMenu";
 import { canRollBackTo } from "./detail/RevisionsTab";
 import {
   DeploymentEnvSecretsPane,
@@ -27,12 +28,14 @@ import {
   DeploymentTracesPane,
   TestEndpointDialog,
 } from "./detail/DeploymentLiveWorkspace";
+import SettingsTab from "./detail/SettingsTab";
 import {
   MISSING_ENDPOINT_URL_COPY,
   deriveDeploymentStatus,
   formatReplicaSummary,
 } from "./lib/deploymentStatus";
 import { isBusy } from "./lib/format";
+import { holdOf } from "./lib/holdState";
 import {
   DEPLOYMENT_TABS,
   deploymentPath,
@@ -64,7 +67,7 @@ function DetailBody({ id, tab }) {
     Boolean(
       deployment?.id &&
         deployment?.liveRevision &&
-        !deployment?.stopped &&
+        !holdOf(deployment) &&
         typeof api?.health === "function",
     ),
   );
@@ -112,7 +115,7 @@ function DetailBody({ id, tab }) {
   const canRedeploy =
     Number.isSafeInteger(deployment.liveRevision) &&
     deployment.liveRevision >= 1 &&
-    !isStopped(deployment) &&
+    !holdOf(deployment) &&
     !isBusy(deployment.status);
 
   const previousRevision =
@@ -125,6 +128,8 @@ function DetailBody({ id, tab }) {
       (r) => r.revision === deployment.liveRevision,
     ) ?? null;
 
+  const leave = () => navigate(deploymentsPath());
+
   const panels = {
     overview: (
       <DeploymentOverviewMetrics
@@ -135,7 +140,12 @@ function DetailBody({ id, tab }) {
     logs: <DeploymentLiveLogs deployment={deployment} />,
     revisions: <DeploymentRevisionsPane deployment={deployment} />,
     runs: <DeploymentTracesPane deployment={deployment} />,
-    settings: <DeploymentEnvSecretsPane deployment={deployment} />,
+    settings: (
+      <>
+        <DeploymentEnvSecretsPane deployment={deployment} />
+        <SettingsTab deployment={deployment} onDeleted={leave} />
+      </>
+    ),
   };
 
   return (
@@ -249,11 +259,14 @@ function DetailBody({ id, tab }) {
               Rollback
             </Button>
           )}
+          <ManageMenu deployment={deployment} onDeleted={leave} />
         </Box>
       }
     >
+      <HoldNotice deployment={deployment} onDeleted={leave} />
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
+          sx={{ boxShadow: "none" }}
           value={current}
           onChange={(_, value) =>
             navigate(deploymentPath(deployment.id, value))

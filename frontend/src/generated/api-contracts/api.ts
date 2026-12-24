@@ -278,7 +278,7 @@ import type {
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
-  AgentccOrgConfigsList200,
+  AgentccOrgConfigsBulkListParams,
   AgentccOrgConfigsListParams,
   AgentccProviderCredentialApi,
   AgentccProviderCredentialCreateApi,
@@ -639,6 +639,7 @@ import type {
   DatasetDeleteApi,
   DatasetDerivedMetricsReadParams,
   DatasetDerivedVariablesResponseApi,
+  DatasetDetailsResponseApi,
   DatasetEvalStatsResponseApi,
   DatasetExperimentRunsListParams,
   DatasetExplanationSummaryResponseApi,
@@ -1159,6 +1160,9 @@ import type {
   HarnessEnvironmentToolCallEvaluationApi,
   HarnessEventBatchApi,
   HarnessEventBatchResponseApi,
+  HarnessHandEditRefusalApi,
+  HarnessHandEditRequestApi,
+  HarnessHandEditUndoApi,
   HarnessHistoryResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
@@ -1550,8 +1554,10 @@ import type {
   ModelHubApiKeysListParams,
   ModelHubApiModelsListListParams,
   ModelHubDatasetAnnotationSummaryListParams,
+  ModelHubDatasetEvalStatsListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
+  ModelHubDatasetRunPromptStatsListParams,
   ModelHubDatasetsQueryListParams,
   ModelHubDatasetsRowsActivityListParams,
   ModelHubDatasetsSplitsExportListParams,
@@ -1824,6 +1830,7 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgConfigListResponseApi,
   OrgPackAttachApi,
   OrgPackAttachResponseApi,
   OrgPackDetachRequestApi,
@@ -3210,6 +3217,7 @@ import type {
   UserAlertMonitorLogWriteResponseApi,
   UserAlertMonitorMetricOptionsResponseApi,
   UserAlertMonitorPreviewGraphApi,
+  UserAlertMonitorThresholdPreviewResponseApi,
   UserChecksResponseApi,
   UserCodeExampleResponseApi,
   UserEvalMutationRequestApi,
@@ -21459,9 +21467,14 @@ export type agentccGatewaysUpdateConfigResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysUpdateConfigResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
 export type agentccGatewaysUpdateConfigResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
 };
 
 export type agentccGatewaysUpdateConfigResponseSuccess =
@@ -21470,6 +21483,7 @@ export type agentccGatewaysUpdateConfigResponseSuccess =
   };
 export type agentccGatewaysUpdateConfigResponseError = (
   | agentccGatewaysUpdateConfigResponse400
+  | agentccGatewaysUpdateConfigResponse409
   | agentccGatewaysUpdateConfigResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -28273,23 +28287,30 @@ export const agentccMcpVendorConnectionsConnectCreate = async (
 };
 
 export type agentccOrgConfigsListResponse200 = {
-  data: AgentccOrgConfigsList200;
+  data: OrgConfigListResponseApi;
   status: 200;
+};
+
+export type agentccOrgConfigsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
 };
 
 export type agentccOrgConfigsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
 };
 
 export type agentccOrgConfigsListResponseSuccess =
   agentccOrgConfigsListResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type agentccOrgConfigsListResponseError =
-  agentccOrgConfigsListResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type agentccOrgConfigsListResponseError = (
+  | agentccOrgConfigsListResponse400
+  | agentccOrgConfigsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type agentccOrgConfigsListResponse =
   | agentccOrgConfigsListResponseSuccess
@@ -28318,7 +28339,9 @@ export const getAgentccOrgConfigsListUrl = (
 };
 
 /**
- * Per-org gateway configuration management. Configs are versioned and immutable.
+ * With ``limit`` the versions come in pages. While older versions remain,
+``next_before_version`` is the ``before_version`` of the next page.
+ * @summary List the organization's config versions, newest first.
  */
 export const agentccOrgConfigsList = async (
   params?: AgentccOrgConfigsListParams,
@@ -28469,8 +28492,26 @@ export type agentccOrgConfigsBulkListResponse =
   | agentccOrgConfigsBulkListResponseSuccess
   | agentccOrgConfigsBulkListResponseError;
 
-export const getAgentccOrgConfigsBulkListUrl = () => {
-  return `/agentcc/org-configs/bulk/`;
+export const getAgentccOrgConfigsBulkListUrl = (
+  params?: AgentccOrgConfigsBulkListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/org-configs/bulk/?${stringifiedParams}`
+    : `/agentcc/org-configs/bulk/`;
 };
 
 /**
@@ -28479,13 +28520,20 @@ Returns all active org configs keyed by org ID, plus the ids of orgs whose
 payload cannot be built (any error but a transient one), or has no room in
 the response budget. A transient error (database, timeout, connection)
 fails the request (503) instead.
+
+With ``limit`` the orgs come in pages, in org id order. A page ends at
+``limit`` orgs, or before the org that would take it over the response
+budget, so no org is left out for the size of the others. While more orgs
+remain, ``next_after_id`` is the ``after_id`` of the next page.
+
 Authenticated by admin token (not user JWT).
  */
 export const agentccOrgConfigsBulkList = async (
+  params?: AgentccOrgConfigsBulkListParams,
   options?: RequestInit,
 ): Promise<agentccOrgConfigsBulkListResponse> => {
   return apiMutator<agentccOrgConfigsBulkListResponse>(
-    getAgentccOrgConfigsBulkListUrl(),
+    getAgentccOrgConfigsBulkListUrl(params),
     {
       ...options,
       method: "GET",
@@ -31749,6 +31797,10 @@ export const getAgentccSpendSummaryListUrl = (
 on startup.  Authenticated by admin token (not user JWT).
 
 GET /agentcc/spend-summary/?period=monthly
+
+With page_size=N an answer has at most N organizations, and next_cursor:
+send it as cursor to get the next page, until it is empty. Every
+organization is on one page. With org_id=ID it has that organization only.
  */
 export const agentccSpendSummaryList = async (
   params?: AgentccSpendSummaryListParams,
@@ -47042,16 +47094,36 @@ export type modelHubDatasetEvalStatsListResponse =
   | modelHubDatasetEvalStatsListResponseSuccess
   | modelHubDatasetEvalStatsListResponseError;
 
-export const getModelHubDatasetEvalStatsListUrl = (datasetId: string) => {
-  return `/model-hub/dataset/${datasetId}/eval-stats/`;
+export const getModelHubDatasetEvalStatsListUrl = (
+  datasetId: string,
+  params?: ModelHubDatasetEvalStatsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/eval-stats/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/eval-stats/`;
 };
 
 export const modelHubDatasetEvalStatsList = async (
   datasetId: string,
+  params?: ModelHubDatasetEvalStatsListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetEvalStatsListResponse> => {
   return apiMutator<modelHubDatasetEvalStatsListResponse>(
-    getModelHubDatasetEvalStatsListUrl(datasetId),
+    getModelHubDatasetEvalStatsListUrl(datasetId, params),
     {
       ...options,
       method: "GET",
@@ -47195,16 +47267,36 @@ export type modelHubDatasetRunPromptStatsListResponse =
   | modelHubDatasetRunPromptStatsListResponseSuccess
   | modelHubDatasetRunPromptStatsListResponseError;
 
-export const getModelHubDatasetRunPromptStatsListUrl = (datasetId: string) => {
-  return `/model-hub/dataset/${datasetId}/run-prompt-stats/`;
+export const getModelHubDatasetRunPromptStatsListUrl = (
+  datasetId: string,
+  params?: ModelHubDatasetRunPromptStatsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/run-prompt-stats/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/run-prompt-stats/`;
 };
 
 export const modelHubDatasetRunPromptStatsList = async (
   datasetId: string,
+  params?: ModelHubDatasetRunPromptStatsListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetRunPromptStatsListResponse> => {
   return apiMutator<modelHubDatasetRunPromptStatsListResponse>(
-    getModelHubDatasetRunPromptStatsListUrl(datasetId),
+    getModelHubDatasetRunPromptStatsListUrl(datasetId, params),
     {
       ...options,
       method: "GET",
@@ -58445,6 +58537,79 @@ export const modelHubDevelopsEditAndRunUserEvalCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(userEvalUpdateRequestApi),
+    },
+  );
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse200 = {
+  data: DatasetDetailsResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponseSuccess =
+  modelHubDevelopsEditDatasetBehaviorListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsEditDatasetBehaviorListResponseError = (
+  | modelHubDevelopsEditDatasetBehaviorListResponse400
+  | modelHubDevelopsEditDatasetBehaviorListResponse403
+  | modelHubDevelopsEditDatasetBehaviorListResponse404
+  | modelHubDevelopsEditDatasetBehaviorListResponse409
+  | modelHubDevelopsEditDatasetBehaviorListResponse500
+  | modelHubDevelopsEditDatasetBehaviorListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse =
+  | modelHubDevelopsEditDatasetBehaviorListResponseSuccess
+  | modelHubDevelopsEditDatasetBehaviorListResponseError;
+
+export const getModelHubDevelopsEditDatasetBehaviorListUrl = (
+  datasetId: string,
+) => {
+  return `/model-hub/develops/${datasetId}/edit_dataset_behavior/`;
+};
+
+export const modelHubDevelopsEditDatasetBehaviorList = async (
+  datasetId: string,
+  options?: RequestInit,
+): Promise<modelHubDevelopsEditDatasetBehaviorListResponse> => {
+  return apiMutator<modelHubDevelopsEditDatasetBehaviorListResponse>(
+    getModelHubDevelopsEditDatasetBehaviorListUrl(datasetId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -109479,7 +109644,8 @@ export const getOmegaHubV1ReviewSubmissionsFilesReadUrl = (
 };
 
 /**
- * A submission file as plain text; never rendered as HTML (SPEC §5.2).
+ * A submission file: a picture with its own type, anything else as plain text; never
+rendered as HTML (SPEC §5.2).
  */
 export const omegaHubV1ReviewSubmissionsFilesRead = async (
   submissionId: string,
@@ -123274,6 +123440,165 @@ export const simulateApiHarnessEnvironmentsDrafts = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse200 = {
+  data: HarnessDraftsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse422 = {
+  data: HarnessHandEditRefusalApi;
+  status: 422;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 422>;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponseSuccess =
+  simulateApiHarnessEnvironmentsHandEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsHandEditResponseError = (
+  | simulateApiHarnessEnvironmentsHandEditResponse400
+  | simulateApiHarnessEnvironmentsHandEditResponse403
+  | simulateApiHarnessEnvironmentsHandEditResponse404
+  | simulateApiHarnessEnvironmentsHandEditResponse409
+  | simulateApiHarnessEnvironmentsHandEditResponse422
+  | simulateApiHarnessEnvironmentsHandEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse =
+  | simulateApiHarnessEnvironmentsHandEditResponseSuccess
+  | simulateApiHarnessEnvironmentsHandEditResponseError;
+
+export const getSimulateApiHarnessEnvironmentsHandEditUrl = (id: string) => {
+  return `/simulate/api/harness-environments/${id}/drafts/hand-edits/`;
+};
+
+/**
+ * Change a rule, a use case, the objective or a tool's text by hand, in the environment's draft; returns the
+drafts. Makes no model call and no usage.
+ */
+export const simulateApiHarnessEnvironmentsHandEdit = async (
+  id: string,
+  harnessHandEditRequestApi: HarnessHandEditRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsHandEditResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsHandEditResponse>(
+    getSimulateApiHarnessEnvironmentsHandEditUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessHandEditRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse200 = {
+  data: HarnessDraftsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse422 = {
+  data: HarnessHandEditRefusalApi;
+  status: 422;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 422>;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseSuccess =
+  simulateApiHarnessEnvironmentsUndoHandEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseError = (
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse400
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse403
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse404
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse409
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse422
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse =
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseSuccess
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseError;
+
+export const getSimulateApiHarnessEnvironmentsUndoHandEditUrl = (
+  id: string,
+  editId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/drafts/hand-edits/${editId}/undo/`;
+};
+
+/**
+ * Undo one hand edit: what it replaced comes back where it was; returns the drafts.
+ */
+export const simulateApiHarnessEnvironmentsUndoHandEdit = async (
+  id: string,
+  editId: string,
+  harnessHandEditUndoApi: HarnessHandEditUndoApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsUndoHandEditResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsUndoHandEditResponse>(
+    getSimulateApiHarnessEnvironmentsUndoHandEditUrl(id, editId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessHandEditUndoApi),
     },
   );
 };
@@ -175151,6 +175476,64 @@ export const tracerUserAlertsPreviewGraph = async (
   );
 };
 
+export type tracerUserAlertsPreviewResponse200 = {
+  data: UserAlertMonitorThresholdPreviewResponseApi;
+  status: 200;
+};
+
+export type tracerUserAlertsPreviewResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerUserAlertsPreviewResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerUserAlertsPreviewResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 503>;
+};
+
+export type tracerUserAlertsPreviewResponseSuccess =
+  tracerUserAlertsPreviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerUserAlertsPreviewResponseError = (
+  | tracerUserAlertsPreviewResponse400
+  | tracerUserAlertsPreviewResponse503
+  | tracerUserAlertsPreviewResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerUserAlertsPreviewResponse =
+  | tracerUserAlertsPreviewResponseSuccess
+  | tracerUserAlertsPreviewResponseError;
+
+export const getTracerUserAlertsPreviewUrl = () => {
+  return `/tracer/user-alerts/preview/`;
+};
+
+/**
+ * Preview an unsaved definition over at most seven days / 168 intervals.
+ */
+export const tracerUserAlertsPreview = async (
+  userAlertMonitorApi: NonReadonly<UserAlertMonitorApi>,
+  options?: RequestInit,
+): Promise<tracerUserAlertsPreviewResponse> => {
+  return apiMutator<tracerUserAlertsPreviewResponse>(
+    getTracerUserAlertsPreviewUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(userAlertMonitorApi),
+    },
+  );
+};
+
 export type tracerUserAlertsReadResponse200 = {
   data: UserAlertMonitorApi;
   status: 200;
@@ -175417,6 +175800,71 @@ export const tracerUserAlertsGraphData = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerUserAlertsPreviewEditResponse200 = {
+  data: UserAlertMonitorThresholdPreviewResponseApi;
+  status: 200;
+};
+
+export type tracerUserAlertsPreviewEditResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerUserAlertsPreviewEditResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerUserAlertsPreviewEditResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerUserAlertsPreviewEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 503>;
+};
+
+export type tracerUserAlertsPreviewEditResponseSuccess =
+  tracerUserAlertsPreviewEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerUserAlertsPreviewEditResponseError = (
+  | tracerUserAlertsPreviewEditResponse400
+  | tracerUserAlertsPreviewEditResponse404
+  | tracerUserAlertsPreviewEditResponse503
+  | tracerUserAlertsPreviewEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerUserAlertsPreviewEditResponse =
+  | tracerUserAlertsPreviewEditResponseSuccess
+  | tracerUserAlertsPreviewEditResponseError;
+
+export const getTracerUserAlertsPreviewEditUrl = (id: string) => {
+  return `/tracer/user-alerts/${id}/preview/`;
+};
+
+/**
+ * Preview unsaved edits without changing the saved monitor.
+ */
+export const tracerUserAlertsPreviewEdit = async (
+  id: string,
+  userAlertMonitorApi: NonReadonly<UserAlertMonitorApi>,
+  options?: RequestInit,
+): Promise<tracerUserAlertsPreviewEditResponse> => {
+  return apiMutator<tracerUserAlertsPreviewEditResponse>(
+    getTracerUserAlertsPreviewEditUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(userAlertMonitorApi),
     },
   );
 };

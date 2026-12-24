@@ -39,10 +39,12 @@ callers use ``markers_in`` and draw no attribution.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import math
 import time as clock
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, time, timedelta
 
 import structlog
@@ -86,12 +88,18 @@ PROMPT_COMPONENT = "prompt"
 PROMPT_PREFIX = "Prompt "
 AGENT_KIND = "agent"
 RATE_UNIT = "pct"
+# The rate whose attribute has to be found first (``_votes``), and what is
+# found where nobody voted.
+VOTES_RATE = "thumbs_down_rate"
+NO_VOTES = ""
 # The path from an assignment to its fact's fields.
 FACT = "fact__"
 MARKERS_TTL_S = 60
 ATTRIBUTION_TTL_S = 600
 # A topic's attribution another caller is reading is waited for this long
-# (``_once``); the mark that it is under way lapses after ONCE_LOCK_S.
+# (``_once``); the mark that it is under way is held for ONCE_LOCK_S at most,
+# and lapses in seconds when its reader's process is killed
+# (``analytics._held``).
 ONCE_WAIT_S = 30.0
 ONCE_POLL_S = 0.05
 ONCE_LOCK_S = 60
@@ -260,15 +268,35 @@ def attribute(
     if not found:
         return []
     start, end = _bounds(window)
-    key = _attribution_key(project, lens, str(topic_id), measure_id, start, end, found)
+    votes = _votes(project, lens, measure_id, (start, end))
+    if votes == NO_VOTES:
+        return _unattributed(found)
+    key = _attribution_key(
+        project, lens, str(topic_id), measure_id, start, end, found, votes=votes
+    )
 
     def read() -> list[dict]:
         if _eval_changed(project, measure_id, start, end):
             return _unattributed(found)
         population = _Population(project, lens, (start, end))
-        return _evaluate(population, str(topic_id), found, measure_id)
+        return _evaluate(population, str(topic_id), found, measure_id, votes)
 
     return _once(key, read)
+
+
+def _votes(project, lens: str, measure_id: str, window) -> str | None:
+    """The attribute the rule reads a thumbs-down rate from, as the chart's
+    own line does (``analytics.resolved_measure``): the page's
+    (``measures.one_votes_measure``) or, where the page's window holds no
+    vote, the one these days hold. NO_VOTES when no session of theirs voted;
+    None for any other measure, and where the rule reads none
+    (``over_index``). Pages of other windows share these days, so an
+    attribution is kept under it (``_attribution_key``)."""
+    from tracer.services.topics import analytics
+
+    if lens == FALLS_SHORT_LENS or measure_id != VOTES_RATE:
+        return None
+    return analytics.resolved_measure(project, VOTES_RATE, window) or NO_VOTES
 
 
 def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
@@ -277,24 +305,25 @@ def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
     starts it beside its filters' read
     (``topic_detail.read_markers_ahead``) and asks for it again with its own
     parts, which then wait for that answer."""
+    from tracer.services.topics import analytics
+
     deadline = clock.monotonic() + ONCE_WAIT_S
     mark = f"{key}:running"
     while True:
         cached = _kept(key)
         if cached is not None:
             return cached
-        if cache.add(mark, 1, ONCE_LOCK_S):
+        token, mine = analytics._take(mark, analytics.LOCK_LIFE_S)
+        if mine is not False:
             break
         if clock.monotonic() >= deadline:
             # Too long: read it here, leaving the mark to its reader.
             return read()
         clock.sleep(ONCE_POLL_S)
-    try:
+    with analytics._held(mark, token, ONCE_LOCK_S) if mine else nullcontext():
         with freshness.building() as made_of:
             items = read()
         _keep(key, items, made_of)
-    finally:
-        cache.delete(mark)
     return items
 
 
@@ -353,13 +382,7 @@ def warm_bases(project, lens: str, *, window) -> None:
     found = markers_in(project, window)
     if not found:
         return
-    population = _Population(project, lens, _bounds(window))
-    _at_once(
-        {
-            index: (lambda marker=marker: population.sides(marker))
-            for index, marker in enumerate(found[-ATTRIBUTE_NEWEST:])
-        }
-    )
+    _Population(project, lens, _bounds(window)).find_bases(found)
 
 
 def _at_once(calls: dict) -> dict:
@@ -389,7 +412,7 @@ def attribute_many(
 ) -> dict[str, list[dict]]:
     """``{topic_id: attribute(...)}`` for at most the first 10 topics. The
     release list, the population and which basis each release uses are read
-    once for all of them."""
+    once for all of them, then the topics at once."""
     ids: list[str] = []
     for topic_id in topic_ids or []:
         text = str(topic_id) if topic_id else ""
@@ -400,29 +423,41 @@ def attribute_many(
     if not found:
         return {topic_id: [] for topic_id in ids}
     start, end = _bounds(window)
-    population: _Population | None = None
-    eval_changed: bool | None = None
+    votes = _votes(project, lens, measure_id, (start, end))
+    if votes == NO_VOTES:
+        return {topic_id: _unattributed(found) for topic_id in ids}
     out: dict[str, list[dict]] = {}
+    unread: dict[str, str] = {}
     moved = _moved(project)
     for topic_id in ids:
         key = _attribution_key(
-            project, lens, topic_id, measure_id, start, end, found, moved
+            project, lens, topic_id, measure_id, start, end, found, moved, votes=votes
         )
         cached = _kept(key)
-        if cached is not None:
+        if cached is None:
+            unread[topic_id] = key
+        else:
             out[topic_id] = cached
-            continue
+    if not unread:
+        return out
+    population = None
+    if not _eval_changed(project, measure_id, start, end):
+        population = _Population(project, lens, (start, end))
+        # Before the topics, which would each work them out at once.
+        population.find_bases(found)
+
+    def read(topic_id: str) -> list[dict]:
         with freshness.building() as made_of:
-            if eval_changed is None:
-                eval_changed = _eval_changed(project, measure_id, start, end)
-            if eval_changed:
+            if population is None:
                 items = _unattributed(found)
             else:
-                if population is None:
-                    population = _Population(project, lens, (start, end))
-                items = _evaluate(population, topic_id, found, measure_id)
-        _keep(key, items, made_of)
-        out[topic_id] = items
+                items = _evaluate(population, topic_id, found, measure_id, votes)
+        _keep(unread[topic_id], items, made_of)
+        return items
+
+    out.update(
+        _at_once({topic_id: functools.partial(read, topic_id) for topic_id in unread})
+    )
     return out
 
 
@@ -444,16 +479,17 @@ def _moved(project) -> str:
 
 
 def _attribution_key(
-    project, lens, topic_id, measure_id, start, end, found, moved=None
+    project, lens, topic_id, measure_id, start, end, found, moved=None, votes=None
 ) -> str:
     """Where a topic's attribution is kept; ``moved`` is ``_moved`` when the
-    caller has read it."""
+    caller has read it, ``votes`` the attribute a thumbs-down rate is read
+    from (``_votes``), which the measure's id does not say."""
     ids = ",".join(sorted(str(item["id"]) for item in found))
     parts = "|".join(
         [
             str(lens),
             topic_id,
-            str(measure_id),
+            str(measure_id) if votes is None else f"{measure_id}={votes}",
             _stamp(_hour_floor(start)),
             _stamp(_hour_ceil(end)),
             ids,
@@ -547,6 +583,16 @@ class _Population:
             Q(**{f"{prefix}started_at__lt": at}),
         )
 
+    def find_bases(self, found: list[dict]) -> None:
+        """Works out which units carry each release that is evaluated (the
+        newest ATTRIBUTE_NEWEST), at once."""
+        _at_once(
+            {
+                index: functools.partial(self.sides, marker)
+                for index, marker in enumerate(found[-ATTRIBUTE_NEWEST:])
+            }
+        )
+
     def _basis(self, marker: dict) -> tuple[str, str] | None:
         """Which units carry the release, kept as long as the release list
         (MARKERS_TTL_S): every topic a page or its cards attribute reads the
@@ -601,7 +647,11 @@ class _Population:
 
 
 def _evaluate(
-    population: _Population, topic_id: str, found: list[dict], measure_id: str
+    population: _Population,
+    topic_id: str,
+    found: list[dict],
+    measure_id: str,
+    votes: str | None = None,
 ) -> list[dict]:
     newest = {item["id"] for item in found[-ATTRIBUTE_NEWEST:]}
     topic = population.topic_facts(topic_id)
@@ -613,7 +663,7 @@ def _evaluate(
         if falls_short:
             on, off = population.sides(marker)
             return _over_index(population.facts, topic, on, off, grew)
-        return _rate_gap(population, topic_id, marker, measure_id)
+        return _rate_gap(population, topic_id, marker, measure_id, votes)
 
     # Each release's units and sides are read on their own: at once.
     rules = _at_once(
@@ -668,34 +718,51 @@ def _sides(units, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | N
 
 
 def _rate_gap(
-    population: _Population, topic_id: str, marker: dict, measure_id: str
+    population: _Population,
+    topic_id: str,
+    marker: dict,
+    measure_id: str,
+    votes: str | None = None,
 ) -> str | None:
+    from tracer.services.topics import analytics
+
     measure = _rate_measure(measure_id)
-    parsed = measures.parse_id(measure)
-    if parsed == "thumbs_down_rate":
-        # Its attribute is the page's (``measures.one_votes_measure``), or
-        # outside a page the one each side's own facts hold.
-        topic = population.topic_facts(topic_id)
-        on, off = population.sides(marker)
-        on_facts, off_facts = topic.filter(on), topic.filter(off)
-        if on_facts.count() < MIN_UNITS or off_facts.count() < MIN_UNITS:
-            return None
-        value_on = measures.value(measure, on_facts)
-        value_off = measures.value(measure, off_facts)
-    else:
-        on, off = population.sides(marker, FACT)
-        sides = _sides(population.topic_units(topic_id), on, off, parsed)
-        n_on, value_on = sides.get(1, (0, None))
-        n_off, value_off = sides.get(0, (0, None))
-        if n_on < MIN_UNITS or n_off < MIN_UNITS:
-            return None
+    # The thumbs-down rate reads the attribute found for the topic's
+    # attribution (``_votes``), or by itself the one the topic's own facts
+    # hold: both sides the same.
+    read = votes or measures.resolve_thumbs(
+        measures.parse_id(measure), population.topic_facts(topic_id)
+    )
+    if read is None:
+        return None
+    on, off = population.sides(marker, FACT)
+    units = population.topic_units(topic_id)
+    held = analytics.holding(units, population.project, read, population.window)
+    sides = _sides(held, on, off, read)
+    n_on, value_on = sides.get(1, (0, None))
+    n_off, value_off = sides.get(0, (0, None))
     if value_on is None or value_off is None:
         return None
     if measures.higher_is_better(measure):
         worse = value_off - value_on
     else:
         worse = value_on - value_off
-    return RATE_GAP if worse >= RATE_GAP_POINTS - EPSILON else None
+    if worse < RATE_GAP_POINTS - EPSILON:
+        return None
+    if held is not units:
+        # A unit without a reading counts too: looked for only now, as each
+        # look stops at the units it needs.
+        n_on, n_off = (_at_least(units, *side) for side in ((on, n_on), (off, n_off)))
+    return RATE_GAP if n_on >= MIN_UNITS and n_off >= MIN_UNITS else None
+
+
+def _at_least(units, side: Q, known: int) -> int:
+    """How many units one side of a release holds, MIN_UNITS at most;
+    ``known`` of them are."""
+    if known >= MIN_UNITS:
+        return known
+    found: int = units.filter(side).order_by()[:MIN_UNITS].count()
+    return found
 
 
 def _grew(population: _Population, topic, topic_id: str) -> bool:

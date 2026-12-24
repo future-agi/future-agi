@@ -448,12 +448,18 @@ def _unit_data(project_id, unit: str, unit_ids: list[str], window) -> tuple:
         return {}, {}, {}
     if not unit_ids:
         return {}, {}, {}
+    from tracer.services.analysis_retention import AnalysisSourceExpired
+
     read = []
     for name in ("attrs_for_units", "metrics_for_units", "evals_for_units"):
         try:
             read.append(
                 getattr(unit_data, name)(str(project_id), unit, unit_ids, window) or {}
             )
+        except AnalysisSourceExpired:
+            # What was deleted can't be told apart now: the step is tried
+            # again, as when the units can't be loaded for the same reason.
+            raise
         except Exception:  # noqa: BLE001 - a fact is still written without them
             logger.exception("topics_enable_unit_data_unread", part=name)
             read.append({})
@@ -766,12 +772,14 @@ def _write_facts(
     *,
     merge_only: bool,
     source_data: tuple,
-    held: dict,
+    held: dict | None = None,
 ) -> int:
     """A fact per read unit and its assignment per lens. On a new lens of a
     live project (``merge_only``) only that lens's reading and vector are
     merged into the stored fact. A unit that has lost the fact ``held`` names
-    (``_held_facts``) is left out, so what was removed does not come back."""
+    (``_held_facts``) is left out, so what was removed does not come back.
+    None, like an empty ``held``, says that no unit had a fact before it was
+    read: none can have lost one, and every reading is stored."""
     try:
         from tracer.services.topics import store
     except ImportError:
@@ -784,6 +792,7 @@ def _write_facts(
         for fact in store.facts(project, unit=unit, unit_ids=set(unit_ids))
     }
     attrs, metrics, evals = source_data
+    held = held or {}
     now = _now()
     written = 0
     for unit_id, reading in readings.items():

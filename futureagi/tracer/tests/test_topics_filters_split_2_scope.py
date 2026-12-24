@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from itertools import pairwise
 
 import pytest
@@ -707,8 +707,19 @@ def org_ch(monkeypatch):
                     name: round(seen) for name, seen in found.items()
                 }
 
+    def as_read(value):
+        """A parameter as ClickHouse reads it: a time says no zone, as one
+        that did would be written in the server's, and is taken as UTC."""
+        if isinstance(value, tuple):
+            return tuple(as_read(item) for item in value)
+        if isinstance(value, datetime):
+            assert value.tzinfo is None
+            return value.replace(tzinfo=UTC)
+        return value
+
     class Service:
         def execute_ch_query(self, sql, params, **kwargs):
+            params = {key: as_read(value) for key, value in params.items()}
             state["asked"].append((sql, params, kwargs))
             if state["clock"]:
                 state["clock"]["now"] += state["takes"]
@@ -1168,6 +1179,83 @@ def test_the_sample_plan():
 )
 def test_about(n, about):
     assert scope._about(n) == about
+
+
+# The driver writes an aware time in the server's own zone, with no zone in the
+# text, and ClickHouse reads that text as UTC: an aware bound would move the
+# window on a server that isn't in UTC.
+@pytest.fixture
+def server_in_india(monkeypatch):
+    """The statements an E22 read sends, as the driver writes them for a
+    ClickHouse server in Asia/Kolkata (``sent``); project a holds ``rows``,
+    by hour."""
+    from types import SimpleNamespace
+
+    from clickhouse_driver import Client
+
+    from tracer.services.clickhouse.v2 import query_service
+
+    client = Client("localhost")
+    # Never connected, so it is told the server's zone.
+    client.connection.context.server_info = SimpleNamespace(
+        get_timezone=lambda: "Asia/Kolkata"
+    )
+    state = {"rows": {}, "sent": []}
+
+    class Service:
+        def execute_ch_query(self, sql, params, **kwargs):
+            state["sent"].append(
+                client.substitute_params(sql, params, client.connection.context)
+            )
+            counted = state["rows"].items() if sql == scope._ORG_ROWS_SQL else ()
+            return SimpleNamespace(
+                data=[{"project_id": "a", "hour": hour, "n": n} for hour, n in counted]
+            )
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    return state
+
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def test_the_org_values_window_is_the_same_whatever_the_server_s_zone(server_in_india):
+    for window in (WINDOW, tuple(value.astimezone(IST) for value in WINDOW)):
+        scope._read_org_system_values(["a"], window)
+    rows, values = server_in_india["sent"][:2]
+    assert server_in_india["sent"] == [rows, values] * 2
+    assert "toStartOfHour(start_time) >= '2026-12-01 09:00:00'" in rows
+    assert "toStartOfHour(start_time) < '2026-12-08 09:30:45'" in rows
+    assert "start_time >= '2026-12-01 09:30:15'" in values
+    assert "start_time < '2026-12-08 09:30:45'" in values
+
+
+# Read over some of its hours, a large project had no values at all there: an
+# hour sent as 15:30 is no row's hour.
+def test_a_large_projects_hours_are_the_same_whatever_the_server_s_zone(
+    server_in_india,
+):
+    by_hour = {**dict.fromkeys(HOURS, 600_000), HOURS[100]: 60_000_000}
+    server_in_india["rows"] = by_hour
+    for window in (WINDOW, tuple(value.astimezone(IST) for value in WINDOW)):
+        scope._read_org_system_values(["a"], window)
+    rows, estimate, read = server_in_india["sent"][:3]
+    assert server_in_india["sent"] == [rows, estimate, read] * 2
+    assert estimate.startswith("EXPLAIN ESTIMATE")
+    hours = scope._org_hours({"a": by_hour}, scope.ORG_SCAN_ROWS)
+
+    def listed(asked):
+        return "(" + ", ".join(f"'{hour:%Y-%m-%d %H}:00:00'" for hour in asked) + ")"
+
+    for statement in (estimate, read):
+        whole = sorted((*hours.alone, *hours.spread))
+        assert f"toStartOfHour(start_time) IN {listed(whole)}\n" in statement
+        assert f"toStartOfHour(start_time) IN {listed(hours.alone)}, 0,\n" in statement
+        assert f"toStartOfHour(start_time) IN {listed(hours.starts)}, 3" in statement
+        assert listed(hours.in_blocks) == "('2026-12-05 13:00:00')"
+        assert f"toStartOfHour(start_time) IN {listed(hours.in_blocks)}\n" in statement
+        assert statement.count("start_time >= '2026-12-01 09:30:15'") == 2
+        assert statement.count("start_time < '2026-12-08 09:30:45'") == 2
 
 
 def test_an_org_values_read_out_of_time_is_unavailable(monkeypatch):

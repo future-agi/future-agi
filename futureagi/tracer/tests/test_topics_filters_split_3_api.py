@@ -366,6 +366,63 @@ def test_suggestions_are_cached(auth_client, observe_project, monkeypatch):
     assert len(calls) == 2
 
 
+def test_suggestions_on_my_annotations_are_the_callers_own(
+    auth_client, observe_project, organization, workspace, user, monkeypatch
+):
+    """Two people ask with the same filter: what was worked out on the
+    sessions one of them annotated is never answered to the other."""
+    asked: list = []
+
+    def matching_unit_ids(project_id, unit, filters, window, limit=None):
+        (item,) = filters
+        asked.append(item["filter_config"].get("user_id"))
+        return {f"annotated-by-{asked[-1]}"}
+
+    def fake_suggest(project, *, unit_ids, **kwargs):
+        (unit_id,) = unit_ids
+        return [
+            {
+                "key": unit_id,
+                "label": unit_id,
+                "type": "attribute",
+                "value_type": "string",
+                "gap": -0.36,
+                "gap_label": "↓36",
+                "topic_id": str(uuid.uuid4()),
+                "why": "36 points lower",
+                "top": True,
+            }
+        ]
+
+    monkeypatch.setattr(topic_scope, "matching_unit_ids", matching_unit_ids)
+    monkeypatch.setattr(split_service, "suggest", fake_suggest)
+    body = {
+        "start": "2026-12-01T00:00:00Z",
+        "end": "2026-12-08T00:00:00Z",
+        "filters": [
+            {
+                "column_id": "my_annotations",
+                "filter_config": {
+                    "col_type": "ANNOTATION",
+                    "filter_type": "boolean",
+                    "filter_op": "equals",
+                    "filter_value": True,
+                },
+            }
+        ],
+    }
+    keys = []
+    for client in (auth_client, viewer(organization, workspace), auth_client):
+        response = suggest(client, observe_project, **body)
+        assert response.status_code == status.HTTP_200_OK, response.content
+        keys.append(response.json()["result"]["suggested"][0]["key"])
+
+    # One read each; the first person's second look is their kept answer.
+    assert len(asked) == 2 and asked[0] == str(user.id)
+    assert asked[1] not in (None, "", str(user.id))
+    assert keys == [f"annotated-by-{asked[n]}" for n in (0, 1, 0)]
+
+
 def test_prompt_version_has_one_name_in_split_by_filters_and_all_projects():
     labels = {column: label for column, label, _, _ in topic_scope.ORG_FIELDS}
     pinned = {

@@ -18,7 +18,8 @@ marked hour is read from its units. So:
   marked once (``_mark_every_hour``), then recounted as any other;
 - without the triggers a change would go unmarked, so ``roll_up`` first
   looks that they are all there and on (``halted``): while one is not,
-  nothing is recounted and every project is read from its units.
+  nothing is recounted and every project is read from its units. One off
+  and on again between two passes is not seen: ``check`` is for that.
 
 The parts:
 
@@ -30,11 +31,13 @@ The parts:
 - ``roll_up`` / ``roll_up_all``: the marked hours recounted, newest first,
   of one project or of every one that has some;
 - ``halted``: whether a change could go unmarked, and then no count used;
+- ``put_back``: the triggers that are gone, made again;
 - ``check``: the counts set against a recount, lens-day by lens-day.
 """
 
 from __future__ import annotations
 
+import importlib
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -245,14 +248,18 @@ def day_rows(
     return _rows(counted.values("topic_id", day=TruncDate("hour", tzinfo=UTC)), fields)
 
 
-def group_rows(project, lens: str, found: Reading, topic_ids=None) -> list[dict] | None:
+def group_rows(
+    project, lens: str, found: Reading, topic_ids=None, include_other: bool = False
+) -> list[dict] | None:
     """The counted hours by unit kind, raw topic and sub-topic
-    (``GROUP_KEYS``; None is no sub-topic), Other left out, with every count;
-    None when a read of the units' own facts would count some of them
-    elsewhere or not at all (``odd``)."""
+    (``GROUP_KEYS``; None is no sub-topic, or Other, left out unless
+    ``include_other``), with every count; None when a read of the units' own
+    facts would count some of them elsewhere or not at all (``odd``)."""
     from tracer.models.topics import NO_TOPIC
 
-    counted = _counted(project, lens, found, topic_ids).exclude(topic_id=NO_TOPIC)
+    counted = _counted(project, lens, found, topic_ids)
+    if not include_other:
+        counted = counted.exclude(topic_id=NO_TOPIC)
     rows = _rows(counted.values(*GROUP_KEYS), (*COUNTS, *MORE))
     if any(row.pop("odd") for row in rows):
         return None
@@ -465,18 +472,23 @@ JOIN pg_locks AS l ON l.locktype = 'advisory' AND l.objsubid = 2
 WHERE l.granted AND l.pid IS DISTINCT FROM pg_backend_pid()
   AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
 """
-# The triggers that mark what a write changed (migration 0175), and those of
-# them that are there and fire.
-TRIGGERS = tuple(
-    f"topic_hour_mark_{table}_{event}"
-    for table in ("asg", "fact")
+# The triggers that mark what a write changed, by name with the table each is
+# on, and the migration that makes them.
+MIGRATION = "tracer.migrations.0175_topic_hour_counts"
+TRIGGERS = {
+    f"topic_hour_mark_{short}_{event}": table
+    for short, table in (
+        ("asg", "tracer_topic_assignment"),
+        ("fact", "tracer_topic_session_fact"),
+    )
     for event in ("ins", "upd", "del")
-)
-FIRING_SQL = """
-SELECT tgname FROM pg_trigger
+}
+# Those of them that are there, and whether each fires.
+THERE_SQL = """
+SELECT tgname, tgenabled IN ('O', 'A') FROM pg_trigger
 WHERE tgrelid IN ('tracer_topic_assignment'::regclass,
                   'tracer_topic_session_fact'::regclass)
-  AND tgname = ANY(%(names)s::text[]) AND tgenabled IN ('O', 'A')
+  AND tgname = ANY(%(names)s::text[])
 """
 # Lists the projects holding units that have no state row, as not marked (one
 # index probe a project).
@@ -528,8 +540,27 @@ def _mark(pid: str, lens: str, hours: Iterable[datetime]) -> None:
 def missing() -> list[str]:
     """The triggers that should mark every change and do not: not there (a
     reversal of their migration that stopped part way) or switched off."""
-    firing = {row[0] for row in _fetch(FIRING_SQL, names=list(TRIGGERS))}
-    return [name for name in TRIGGERS if name not in firing]
+    there = dict(_fetch(THERE_SQL, names=list(TRIGGERS)))
+    return [name for name in TRIGGERS if not there.get(name)]
+
+
+def gone() -> list[str]:
+    """The triggers ``missing`` that are not there at all. The others are
+    switched off, by someone, and left for them to switch on again."""
+    there = dict(_fetch(THERE_SQL, names=list(TRIGGERS)))
+    return [name for name in TRIGGERS if name not in there]
+
+
+def put_back() -> None:
+    """Makes again the triggers that are ``gone``, while the app runs, as
+    their migration made them: a table at a time, trying again while a long
+    write holds it. What is there already is left as it is, and every project
+    is read from its units until its hours are counted again."""
+    from django.apps import apps
+
+    migration = importlib.import_module(MIGRATION)
+    with connection.schema_editor(atomic=False) as editor:
+        migration.install(apps, editor)
 
 
 def halted() -> list[str]:

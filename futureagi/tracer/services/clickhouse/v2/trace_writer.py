@@ -75,6 +75,9 @@ _client_lock = threading.Lock()
 # ClickHouse's insert-time dedup (optimize_on_insert, on by default) would
 # keep only the newest of them.
 NO_INSERT_DEDUP: dict[str, Any] = {"optimize_on_insert": 0}
+# Traces read back per mirror insert: each row holds the trace's full input,
+# output and metadata.
+_MIRROR_CHUNK = 500
 
 
 def _truthy(v: str | None) -> bool:
@@ -130,12 +133,31 @@ def _reset_client() -> None:
         _client = None
 
 
-def _trace_to_row(t, *, version_from_updated_at: bool = False) -> list[Any]:
+def _tag_names(tags: Any) -> Any:
+    """A PG tag list as CH readers expect it: a ``{"name", "color"}`` object, a
+    tag saved with its colour, becomes its name; any other item stays as it is."""
+    if not isinstance(tags, list):
+        return tags if tags is not None else []
+    return [
+        tag["name"]
+        if isinstance(tag, dict) and isinstance(tag.get("name"), str)
+        else tag
+        for tag in tags
+    ]
+
+
+def _trace_to_row(
+    t, *, version_from_updated_at: bool = False, version_ns: int | None = None
+) -> list[Any]:
     """Map a Trace model instance to a CH `traces` row (column order above).
+
+    Tags are written as names, as the collector and the CH-only tag edit write
+    them: the trace tag filter matches strings.
 
     ``_version`` chooses the ReplacingMergeTree merge winner:
 
-    • Live dual-write (default): wall-clock ``now()`` in ns. We CANNOT use
+    • Live dual-write (default): wall-clock ``now()`` in ns, or ``version_ns``
+      when the caller took it before reading the row. We CANNOT use
       ``updated_at`` here — ``_bulk_update_traces`` calls Django ``bulk_update``
       with update_fields={input,output,session} and NO ``updated_at``, so the
       auto_now field is not bumped. A create-mirror then an update-mirror would
@@ -149,11 +171,10 @@ def _trace_to_row(t, *, version_from_updated_at: bool = False) -> list[Any]:
     updated = t.updated_at
     if updated.tzinfo is None:
         updated = updated.replace(tzinfo=UTC)
-    version_ns = (
-        int(updated.timestamp() * 1_000_000_000)
-        if version_from_updated_at
-        else time.time_ns()
-    )
+    if version_from_updated_at:
+        version_ns = int(updated.timestamp() * 1_000_000_000)
+    elif version_ns is None:
+        version_ns = time.time_ns()
     return [
         str(t.id),
         str(t.project_id),
@@ -161,9 +182,7 @@ def _trace_to_row(t, *, version_from_updated_at: bool = False) -> list[Any]:
         t.name,
         _as_uuid_str(t.session_id),
         t.external_id or None,
-        json.dumps(
-            t.tags if t.tags is not None else [], default=str, ensure_ascii=False
-        ),
+        json.dumps(_tag_names(t.tags), default=str, ensure_ascii=False),
         _to_json_text(t.metadata),
         _value_or_empty_json(t.input),
         _value_or_empty_json(t.output),
@@ -393,28 +412,61 @@ def insert_trace_rows(rows, *, source_intent=None, selected_store=None):
         return receipt
 
 
-def mirror_traces_to_clickhouse(trace_ids: Iterable[Any]) -> None:
-    """Upsert the current PG state of the given trace ids into CH ``traces``.
+def mirror_traces_on_commit(trace_ids: Iterable[Any]) -> None:
+    """Mirror these traces to CH ``traces`` once the caller's PG write commits.
 
-    Best-effort: never raises. Re-reads PG so the row mirrored is exactly what
-    committed (covers create + name promotion + status update in one place).
-    Call inside ``transaction.on_commit`` from the PG write sites.
+    For the writers that are not ingestion: REST create and edit, and tag edits.
+    The trace list, the tag filter and the public API read tags from CH
+    ``traces`` only. Schedules nothing while the mirror is off.
     """
     if not dual_write_enabled():
         return
     ids = [str(i) for i in trace_ids if i]
     if not ids:
         return
-    try:
-        from tracer.models.trace import Trace
+    from django.db import transaction
 
-        # all_objects: include soft-deleted so a deletion mirrors as is_deleted=1
-        # (default `objects` excludes deleted → a delete would never propagate).
-        manager = getattr(Trace, "all_objects", Trace.objects)
-        rows = [_trace_to_row(t) for t in manager.using("default").filter(id__in=ids)]
-        if not rows:
+    transaction.on_commit(lambda: mirror_traces_to_clickhouse(ids))
+
+
+def mirror_traces_to_clickhouse(trace_ids: Iterable[Any]) -> None:
+    """Upsert the current PG state of the given trace ids into CH ``traces``.
+
+    Best-effort: never raises. Re-reads PG so the row mirrored is exactly what
+    committed (covers create + name promotion + status update in one place).
+    Call inside ``transaction.on_commit`` from the PG write sites. Read and
+    inserted ``_MIRROR_CHUNK`` traces at a time; the first failure ends the call,
+    so a CH outage costs one timeout and not one per chunk.
+    """
+    if not dual_write_enabled():
+        return
+    ids = [str(i) for i in trace_ids if i]
+    for start in range(0, len(ids), _MIRROR_CHUNK):
+        try:
+            _mirror_trace_chunk(ids[start : start + _MIRROR_CHUNK])
+        except Exception as e:  # noqa: BLE001 — best-effort by design
+            # The class only: a ClickHouse error can quote trace content.
+            log.warning(
+                "trace_dual_write_failed",
+                error_type=type(e).__name__,
+                n=len(ids) - start,
+            )
+            _reset_client()
             return
+
+
+def _mirror_trace_chunk(ids: list[str]) -> None:
+    from tracer.models.trace import Trace
+
+    # Taken before the read: when two mirrors of one trace overlap, the one that
+    # follows the last write then outranks one that read the row before it.
+    version_ns = time.time_ns()
+    # all_objects: include soft-deleted so a deletion mirrors as is_deleted=1
+    # (default `objects` excludes deleted → a delete would never propagate).
+    manager = getattr(Trace, "all_objects", Trace.objects)
+    rows = [
+        _trace_to_row(t, version_ns=version_ns)
+        for t in manager.using("default").filter(id__in=ids)
+    ]
+    if rows:
         insert_trace_rows(rows)
-    except Exception as e:  # noqa: BLE001 — best-effort by design
-        log.warning("trace_dual_write_failed", err=str(e), n=len(ids))
-        _reset_client()

@@ -1,6 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { readNewer, refreshPoll } from "../../api/refreshing";
 import { topicsKeys } from "../../api/topicsKeys";
 import { errorStatus } from "../../api/configApi";
 
@@ -76,26 +77,32 @@ export function useOrgOverview(
 ) {
   const narrowed = filters?.length ? JSON.stringify(filters) : undefined;
   const counts = part === "counts";
+  const client = useQueryClient();
+  const queryKey = topicsKeys.org({
+    view: counts ? "counts" : "overview",
+    ...range,
+    ...(narrowed && { filters: narrowed }),
+  });
+  const read = async (signal) =>
+    result(
+      await axios.get(apiPath("/tracer/topics/org-overview/"), {
+        params: {
+          ...range,
+          filters: narrowed,
+          ...(counts && { part: "counts" }),
+        },
+        signal,
+      }),
+    );
   return useQuery({
-    queryKey: topicsKeys.org({
-      view: counts ? "counts" : "overview",
-      ...range,
-      ...(narrowed && { filters: narrowed }),
-    }),
+    queryKey,
     select,
-    queryFn: async ({ signal }) =>
-      result(
-        await axios.get(apiPath("/tracer/topics/org-overview/"), {
-          params: {
-            ...range,
-            filters: narrowed,
-            ...(counts && { part: "counts" }),
-          },
-          signal,
-        }),
-      ),
+    queryFn: ({ signal }) =>
+      readNewer(() => read(signal), client, queryKey, signal),
     enabled: Boolean(enabled),
     staleTime: 60_000,
+    // Asked again while the server builds a newer page than its answer.
+    refetchInterval: (query) => refreshPoll(query.state),
     placeholderData: narrowed && !counts ? (previous) => previous : undefined,
     retry,
     meta: { errorHandled: true },

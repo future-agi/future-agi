@@ -406,7 +406,12 @@ def test_switching_the_signal_reads_the_counts_once(observe_project):
     with CaptureQueriesContext(connection) as switched:
         second = read("corrected")
 
-    counted = [q for q in switched.captured_queries if "COUNT(" in q["sql"].upper()]
+    # The releases counted for the data stamp are none of the card's.
+    counted = [
+        q
+        for q in switched.captured_queries
+        if "COUNT(" in q["sql"].upper() and "tracer_change_marker" not in q["sql"]
+    ]
     assert counted == []
     assert first["items"][0]["signal_rate"] == pytest.approx(0.5)
     assert second["extra"]["signal"] == "corrected"

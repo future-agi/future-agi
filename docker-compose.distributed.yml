@@ -88,6 +88,8 @@ x-backend-env: &backend-env
   ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://backend}
   OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-}
   OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+  OMEGA_OS_API_KEY: ${OMEGA_OS_API_KEY:-}
+  OMEGA_TRIGGER_ASSERTION_SECRET: ${OMEGA_TRIGGER_ASSERTION_SECRET:-}
   ALK_HARNESS_SANDBOX_URL: ${ALK_HARNESS_SANDBOX_URL:-}
   ALK_HARNESS_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
 
@@ -206,6 +208,11 @@ x-backend-env: &backend-env
   PG_DB: ${PG_DB:-futureagi}
   PGBOUNCER_HOST: postgres
   PGBOUNCER_PORT: 5432
+  # The connections and memory Topics pages may take of it, for the API and
+  # every worker (deploy/env-reference.toml). Omitted when unset, so settings
+  # derive the connections from GRANIAN_WORKERS.
+  TOPICS_READER_CONNECTIONS:
+  TOPICS_READ_WORK_MEM:
 
   # ClickHouse
   CH_HOST: clickhouse

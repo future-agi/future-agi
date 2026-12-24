@@ -13,6 +13,7 @@ simply absent.
 """
 
 import time
+import uuid
 from datetime import UTC, datetime
 
 import structlog
@@ -40,6 +41,8 @@ _READ_CHUNK = 500
 # type, so these are read as JSON text, the form the span writer inserts
 # (``adapter._to_json_text``); other readers do the same (span_reader).
 _JSON_COLUMNS = frozenset({"resource_attrs", "metadata"})
+# Columns of a ``traces`` row that its tombstone leaves at their defaults.
+_TRACE_CONTENT_COLUMNS = frozenset({"metadata", "input", "output", "error"})
 # A span's live identity: the table sort key with the exact start_time, which
 # is how the trace-detail and trace-root readers group a span. One span id can
 # have several (a collector row and a mirror, or a move the mirror could not
@@ -136,6 +139,60 @@ def session_ids_of_traces(project_id, trace_ids) -> list[str]:
     return sorted(str(row["session_id"]) for row in rows)
 
 
+def deleted_traces_of_sessions(
+    project_id, session_ids, *, after: str = "", limit: int
+) -> list[str]:
+    """Up to ``limit`` ids, in order from ``after``, of the project's traces
+    that were part of these sessions and hold no live span any more.
+
+    A tombstone is a copy of its span, so the answer keeps naming a trace
+    whose delete got no further than its tombstones. A trace with any live
+    span is left out: it was sent again, or it is part of another session.
+    A span belongs to the session its newest version carries.
+    """
+    ids = _ids(session_ids)
+    if not ids:
+        return []
+    rows = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            f"""
+        SELECT trace_id
+        FROM (
+            SELECT trace_id,
+                   argMax(tuple(is_deleted, trace_session_id), _version) AS latest
+            FROM spans
+            PREWHERE project_id = %(project_id)s
+            WHERE trace_id > %(after)s
+              AND trace_id IN (
+                SELECT DISTINCT trace_id
+                FROM spans
+                PREWHERE project_id = %(project_id)s
+                WHERE trace_session_id IN %(session_ids)s
+              )
+            GROUP BY {_LIVE_IDENTITY}
+        )
+        GROUP BY trace_id
+        HAVING countIf(latest.1 = 0) = 0
+           AND countIf(latest.2 IN %(session_ids)s) > 0
+        ORDER BY trace_id
+        LIMIT %(limit)s
+        """,
+            {
+                "project_id": str(project_id),
+                "session_ids": ids,
+                "after": str(after),
+                "limit": int(limit),
+            },
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings={"max_threads": 1},
+            server_execution_cap_ms=_READ_TIMEOUT_MS,
+        )
+        .data
+    )
+    return [str(row["trace_id"]) for row in rows]
+
+
 def every_span_deleted(project_id, *, trace_ids=(), session_ids=()) -> bool:
     """Whether ClickHouse holds spans of these traces, or of these sessions,
     and each one is deleted.
@@ -182,6 +239,131 @@ def every_span_deleted(project_id, *, trace_ids=(), session_ids=()) -> bool:
         .data
     )
     return bool(rows) and int(rows[0]["n_spans"]) > 0 and int(rows[0]["n_live"]) == 0
+
+
+def deleted_trace_ids(
+    project_id, trace_ids, *, observation_type: str, service_name: str
+) -> set[str]:
+    """The ids among ``trace_ids`` whose spans of one producer are all deleted.
+
+    For a producer that sends the same trace id again and again (a voice call
+    pulled on every poll): a tombstone and no live identity means the trace was
+    deleted here, while an id never stored, or stored again since, is absent.
+    ``observation_type`` and ``service_name`` name the producer's spans. They
+    follow ``project_id`` in the sort key, so the read touches only its rows,
+    not the project's other spans. Raises what the read raises.
+    """
+    ids = _ids(trace_ids)
+    if not ids:
+        return set()
+    rows = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            f"""
+        SELECT trace_id
+        FROM (
+            SELECT trace_id, argMax(is_deleted, _version) AS latest_is_deleted
+            FROM spans
+            PREWHERE project_id = %(project_id)s
+                 AND observation_type = %(observation_type)s
+                 AND service_name = %(service_name)s
+            WHERE trace_id IN %(trace_ids)s
+            GROUP BY {_LIVE_IDENTITY}
+        )
+        GROUP BY trace_id
+        HAVING min(latest_is_deleted) = 1
+        """,
+            {
+                "project_id": str(project_id),
+                "observation_type": observation_type,
+                "service_name": service_name,
+                "trace_ids": ids,
+            },
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings={"max_threads": 1},
+            server_execution_cap_ms=_READ_TIMEOUT_MS,
+        )
+        .data
+    )
+    return {str(row["trace_id"]) for row in rows or []}
+
+
+def tombstone_trace_rows(project_id, trace_ids, *, written_before=None) -> int:
+    """Write an ``is_deleted=1`` row to ``traces`` for each of these traces.
+
+    ``spans`` tombstones hide a trace from the lists, which read spans. What
+    reads ``traces`` itself (the SQL workbench relation, tag suggestions) goes
+    by that table's own ``is_deleted``. The latest live row is read and
+    inserted again with a newer ``_version``. ``created_at`` is kept: it is
+    the partition key, so the pair stays in one partition. The trace's content
+    (``_TRACE_CONTENT_COLUMNS``) is neither read nor repeated.
+
+    ``written_before`` (the deletion time) leaves a row written after it
+    alone, so a retry never hides a trace that was sent again. A trace with no
+    live row is skipped, which makes a repeated call harmless. Raises when
+    ClickHouse refuses the read or the insert. Returns the rows written.
+    """
+    ids = [trace_id for trace_id in _ids(trace_ids) if _is_uuid(trace_id)]
+    columns = [
+        name
+        for name in trace_writer._TRACE_COLUMNS
+        if name not in _TRACE_CONTENT_COLUMNS
+    ]
+    column_list = ", ".join(columns)
+    deleted_at = columns.index("is_deleted")
+    updated_at = columns.index("updated_at")
+    version_at = columns.index("_version")
+    having = "argMax(is_deleted, _version) = 0"
+    params: dict[str, object] = {"project_id": str(project_id)}
+    if written_before is not None:
+        having += " AND max(_version) <= %(written_before)s"
+        params["written_before"] = int(written_before.timestamp() * 1_000_000) * 1000
+    written = 0
+    for start in range(0, len(ids), _READ_CHUNK):
+        rows = (
+            V2AnalyticsQueryService()
+            .execute_ch_query(
+                f"""
+        SELECT argMax(tuple({column_list}), _version) AS trace_row
+        FROM traces
+        PREWHERE project_id = %(project_id)s
+          AND id IN %(trace_ids)s
+        GROUP BY project_id, id
+        HAVING {having}
+        """,
+                {**params, "trace_ids": tuple(ids[start : start + _READ_CHUNK])},
+                timeout_ms=_READ_TIMEOUT_MS,
+                settings={"max_threads": 1},
+                server_execution_cap_ms=_READ_TIMEOUT_MS,
+            )
+            .data
+        )
+        now = datetime.now(UTC)
+        batch = []
+        for row in rows or []:
+            values = list(row["trace_row"])
+            values[deleted_at] = 1
+            values[updated_at] = now
+            values[version_at] = max(time.time_ns(), int(values[version_at]) + 1)
+            batch.append(values)
+        if not batch:
+            continue
+        try:
+            trace_writer.insert_rows("traces", batch, columns)
+        except Exception:
+            trace_writer._reset_client()
+            raise
+        written += len(batch)
+    return written
+
+
+def _is_uuid(value: str) -> bool:
+    """``traces.id`` is a UUID; any other trace id has no row there."""
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
 
 
 def tombstone_spans(project_id, trace_ids, *, limit: int, collect=None) -> int:

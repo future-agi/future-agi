@@ -1349,3 +1349,121 @@ def test_a_topics_releases_are_attributed_at_once(observe_project, monkeypatch):
         ("m2", None),
     ]
     assert [item["attributed"] for item in items] == [False, True, False]
+
+
+V24, V23 = {"prompt_version": "v2.4"}, {"prompt_version": "v2.3"}
+RELEASE = {
+    "id": "m1",
+    "name": "Prompt v2.4",
+    "at": NOW - timedelta(days=3),
+    "version": "v2.4",
+}
+
+
+@pytest.mark.parametrize("limit", [10_000, 1], ids=["few vote", "many vote"])
+def test_a_release_gap_on_votes_counts_the_units_that_did_not_vote(
+    observe_project, monkeypatch, limit
+):
+    """The rate is of the few votes, the units each side needs are all of its
+    units, voted or not."""
+    from tracer.services.topics import measures
+
+    monkeypatch.setattr(analytics, "HOLDERS_MAX_UNITS", limit)
+    live(observe_project)
+    # On the release and off it: units, and how they voted.
+    down, up = {"thumbs_down": True}, {"thumbs_down": False}
+    sides = {
+        "Refund status": (30, [down] * 3, 30, [up] * 2),
+        "One short off it": (30, [down] * 3, 29, [up] * 2),
+        "One short on it": (29, [down] * 3, 30, [up] * 2),
+        "Better on it": (30, [up] * 3, 30, [down] * 2),
+        "No vote off it": (30, [down] * 3, 30, []),
+        "Seven points": (30, [down] * 7 + [up] * 23, 30, [down] * 5 + [up] * 25),
+        "Ten points": (30, [down] * 8 + [up] * 22, 30, [down] * 5 + [up] * 25),
+    }
+    topics = {}
+    for name, (n_on, on, n_off, off) in sides.items():
+        topics[name] = topic(observe_project, name)
+        for version, n, votes in ((V24, n_on, on), (V23, n_off, off)):
+            for vote in [*votes, *[{}] * (n - len(votes))]:
+                fact(observe_project, topics[name], attrs={**version, **vote})
+    population = release_attribution._Population(observe_project, "want", WINDOW)
+
+    def gap(name, measure_id):
+        return release_attribution._rate_gap(
+            population, str(topics[name].id), RELEASE, measure_id
+        )
+
+    worse = {"Refund status", "Ten points"}
+    for measure_id in ("thumbs_down_rate", "attr:thumbs_down"):
+        found = {name for name in sides if gap(name, measure_id) == "rate_gap"}
+        assert found == worse, measure_id
+    # The same two sides as each one's own reads of its facts.
+    on, off = population.sides(RELEASE)
+    for name, (n_on, _, n_off, _) in sides.items():
+        facts = population.topic_facts(str(topics[name].id))
+        assert (facts.filter(on).count(), facts.filter(off).count()) == (n_on, n_off)
+        if name in worse:
+            down_on, down_off = (
+                measures.value("attr:thumbs_down", facts.filter(side))
+                for side in (on, off)
+            )
+            assert down_on - down_off >= release_attribution.RATE_GAP_POINTS
+
+
+def test_both_sides_of_a_release_read_the_same_votes(observe_project):
+    """Outside a page, whose attribute it is then, a topic's votes are the
+    ones most of its units hold: never one attribute set against another."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 40, 40, attrs={**V24, "thumbs_down": True})
+    many(observe_project, refunds, 35, 35, attrs={**V23, "annotation.thumbs": False})
+    population = release_attribution._Population(observe_project, "want", WINDOW)
+    found = release_attribution._rate_gap(
+        population, str(refunds.id), RELEASE, "thumbs_down_rate"
+    )
+    assert found is None
+
+
+def test_the_units_of_a_release_are_found_before_the_topics_read_it(
+    observe_project, monkeypatch
+):
+    """Many topics are read at once, and each needs them: found once, first."""
+    live(observe_project)
+    names = ("Refund status", "Delivery", "Billing")
+    topics = [topic(observe_project, name) for name in names]
+    for owner, resolved in zip(topics, (20, 40, 10), strict=True):
+        many(observe_project, owner, 40, resolved, attrs=V24)
+        many(observe_project, owner, 30, 27, attrs=V23)
+    found = [{**RELEASE, "id": "m0", "at": NOW - timedelta(days=6)}, RELEASE]
+    monkeypatch.setattr(release_attribution, "markers_in", lambda *args: found)
+    done: list = []
+    read_basis = release_attribution._Population._read_basis
+    evaluate = release_attribution._evaluate
+
+    def basis(self, marker):
+        done.append("units")
+        return read_basis(self, marker)
+
+    def rule(population, topic_id, *args):
+        done.append(topic_id)
+        return evaluate(population, topic_id, *args)
+
+    monkeypatch.setattr(release_attribution._Population, "_read_basis", basis)
+    monkeypatch.setattr(release_attribution, "_evaluate", rule)
+    ids = [str(row.id) for row in topics]
+    of = {"window": WINDOW, "measure_id": "resolution_rate"}
+    many_of = release_attribution.attribute_many(observe_project, "want", ids, **of)
+    assert done == ["units", "units", *ids]
+    rules = {tid: [item["rule"] for item in items] for tid, items in many_of.items()}
+    assert rules == {
+        ids[0]: ["rate_gap"] * 2,
+        ids[1]: [None] * 2,
+        ids[2]: ["rate_gap"] * 2,
+    }
+    # Kept a topic at a time, as each one's own page reads it.
+    done.clear()
+    for topic_id in ids:
+        alone = release_attribution.attribute(observe_project, "want", topic_id, **of)
+        assert alone == many_of[topic_id]
+    assert done == []

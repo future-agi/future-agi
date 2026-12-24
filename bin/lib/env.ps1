@@ -35,9 +35,15 @@ function Test-EnvUnixHost {
 }
 function Set-EnvPathPrivate {
   param([string]$Path)
-  $method = [System.IO.File].GetMethod('SetUnixFileMode', [Type[]]@([string], [System.IO.UnixFileMode]))
+  $modeType = 'System.IO.UnixFileMode' -as [type]
+  $method = if ($null -ne $modeType) {
+    [System.IO.File].GetMethod('SetUnixFileMode', [Type[]]@([string], $modeType))
+  } else {
+    $null
+  }
   if ($null -ne $method) {
-    [System.IO.File]::SetUnixFileMode($Path, [System.IO.UnixFileMode]'UserRead, UserWrite')
+    $mode = [Enum]::Parse($modeType, 'UserRead, UserWrite')
+    [void]$method.Invoke($null, @($Path, $mode))
   } else {
     & chmod 600 -- $Path
     if ($LASTEXITCODE -ne 0) { throw "chmod failed on $Path" }

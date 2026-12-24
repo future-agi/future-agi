@@ -77,6 +77,8 @@ import {
   compactCount,
   errorFeedRange,
   featureRequest,
+  filterRefusal,
+  mayRetry,
   simulateTip,
 } from "./liveModel";
 
@@ -3700,6 +3702,9 @@ export default function LiveInsights({
       question: `Why is “${item.name}” worse on ${group}?`,
     });
   const retry = <Button onClick={() => query.refetch()}>Retry</Button>;
+  // Why the server can't read the page's filters: no other part of the page
+  // says so while a view shows.
+  const refusal = filterRefusal(query.error);
   // A view draws its rows; Fix first also draws when every lost unit is in
   // hidden topics, as their Others row.
   const drawn =
@@ -3807,8 +3812,8 @@ export default function LiveInsights({
         )}
       </Stack>
       {query.isError ? (
-        <Alert severity="warning" action={retry}>
-          Could not load this view.
+        <Alert severity="warning" action={mayRetry(refusal) ? retry : null}>
+          {refusal ?? "Could not load this view."}
         </Alert>
       ) : query.isLoading ? (
         <Skeleton height={240} variant="rounded" />

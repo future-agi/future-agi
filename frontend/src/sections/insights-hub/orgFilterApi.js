@@ -62,6 +62,8 @@ export function useOrgFilterFields(range, enabled = true) {
 // What the panel says when the field list could not be read and the server
 // gave no sentence of its own.
 export const ORG_FIELDS_FAILED = "Filter fields could not load. Try again.";
+// What it says while they are read again, over the fields it still lists.
+export const ORG_FIELDS_READING = "Reading the latest values…";
 
 /**
  * The panel's line for a failed field read: the server's own sentence
@@ -91,6 +93,23 @@ export function orgFieldsStale(result) {
   return readAt
     ? `The latest values could not load. These were read on ${readAt}.`
     : "The latest values could not load. These are from an earlier read.";
+}
+
+/**
+ * What the panel says over the fields it lists, as its `catalog*` props: an
+ * earlier read's, or a read's that failed after them, with Retry
+ * (`readAgain`). While they are read again the line says that instead, and
+ * there is no Retry to press twice: each press would only cancel the read
+ * the one before it started.
+ */
+export function orgFieldsNote(query, readAgain) {
+  const text = orgFieldsError(query) ?? orgFieldsStale(query?.data);
+  const reading = Boolean(text && query.data && query.isFetching);
+  return {
+    catalogError: text !== null,
+    catalogErrorText: reading ? ORG_FIELDS_READING : text,
+    onCatalogRetry: reading ? undefined : readAgain,
+  };
 }
 
 /**

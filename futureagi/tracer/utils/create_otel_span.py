@@ -30,7 +30,7 @@ from django.db import (
 from django.utils.crypto import salted_hmac
 
 from tracer.models.observation_span import ObservationSpan
-from tracer.models.project import PROJECT_TYPES
+from tracer.models.project import PROJECT_TYPES, Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import (
     CuratedEndUser,
@@ -1566,6 +1566,27 @@ def mirrored_otel_spans() -> Iterator[list[dict[str, Any]]]:
             )
 
 
+def hold_projects_to_seed(parsed_spans: Iterable[dict]) -> None:
+    """Take, for the caller's transaction, each project whose first session is
+    among these spans. Storing one writes the project's session settings after
+    its trace, and a delete takes the project before its traces: call this
+    before the first span is stored, so that neither waits for the other."""
+    ids = {
+        parsed["project"].pk
+        for parsed in parsed_spans
+        if parsed.get("session_name") is not None
+        and not parsed["project"].session_config
+    }
+    if ids:
+        list(
+            Project._base_manager.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk__in=ids)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+
+
 def store_otel_span(
     parsed_data: dict,
     organization_id: UUID | str,
@@ -1596,6 +1617,7 @@ def store_otel_span(
         _admit_single_span(parsed_data)
     if parsed_data.get("changed_pk"):
         with transaction.atomic(using="default"):
+            hold_projects_to_seed([parsed_data])
             return _store_otel_span(parsed_data, organization_id, span_rows)
     return _store_otel_span(parsed_data, organization_id, span_rows)
 
@@ -1724,12 +1746,15 @@ def _store_otel_span(
             trace.input = input_val
         if output_val:
             trace.output = output_val
+    # Whether this span gave the trace tags or a session it did not have yet.
+    trace_changed = False
     span_tags = getattr(observation_span, "tags", None)
     if span_tags:
         from tracer.utils.trace_ingestion import _merge_trace_tags
 
         merged_tags = _merge_trace_tags(getattr(trace, "tags", None), span_tags)
         if merged_tags:
+            trace_changed = merged_tags != trace.tags
             trace.tags = merged_tags
     trace.save()
 
@@ -1747,6 +1772,7 @@ def _store_otel_span(
         ts_id = deterministic_trace_session_id(
             observation_span.project.id, parsed_data["session_name"]
         )
+        trace_changed = trace_changed or str(trace.session_id) != str(ts_id)
         trace.session_id = ts_id
         trace.save()
         _ch_session = CuratedSession(
@@ -1763,9 +1789,11 @@ def _store_otel_span(
     # CH25: mirror the trace into the CH `traces` table (the app-level
     # replacement for the removed PeerDB CDC path that fed trace_dict). Gate on
     # the ROOT span — it carries the trace's identity + input/output, so this
-    # fires ~once per trace instead of once per span. Post-commit + best-effort
-    # so a CH hiccup never breaks PG ingestion.
-    if observation_span.parent_span_id is None:
+    # fires ~once per trace instead of once per span — or on a child span that
+    # changed the trace, which can arrive after the root was mirrored.
+    # Post-commit + best-effort so a CH hiccup never breaks PG ingestion.
+    is_root = observation_span.parent_span_id is None
+    if is_root or trace_changed:
         from tracer.services.clickhouse.v2.trace_writer import (
             mirror_traces_to_clickhouse,
         )
@@ -1774,6 +1802,7 @@ def _store_otel_span(
             lambda tid=str(trace.id): mirror_traces_to_clickhouse([tid])
         )
 
+    if is_root:
         # CH25 (P3b flip): mirror the curated EndUser / TraceSession into CH
         # `end_users` / `trace_sessions`, keyed by the DETERMINISTIC id stamped
         # above (_ch_end_user ~L80, _ch_session ~L165). The PG get_or_create is

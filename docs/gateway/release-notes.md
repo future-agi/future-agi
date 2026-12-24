@@ -7,6 +7,576 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A webhook says when the cost of a request is not known
+
+- `cost` in the payload of a gateway webhook is now `null` when no price is
+  known for the model. Before, it was `0.0`, the same as for a request that cost
+  nothing.
+- When the gateway had no price and the backend's own catalogue has one, the
+  payload now has the cost that the request log shows. Before, it was `0.0`.
+- A request that cost nothing, such as a refused one or one answered from the
+  cache, still has `0.0`.
+
+Proof: `test_an_unknown_cost_is_null`,
+`test_a_request_that_cost_nothing_is_zero`,
+`test_a_known_cost_is_the_one_of_the_request_log`.
+
+**Who notices:** receivers that calculate with `cost`, when a model has no
+price. **What to do:** treat `null` as "not known", or set a price for the model
+in the gateway's settings.
+
+### Some refusals change their status and code
+
+- A model id in another letter case than the one your provider lists answers 404
+  `model_not_found` with the listed id, not 403, when the key may call that
+  model. A request with `models[]` or
+  `fallbacks[]` then moves to its next model.
+- A not-found answer suggests only models that the key may call.
+- A server tool that the route cannot run answers 400 `server_tool_unsupported`,
+  not 403 `model_not_permitted` (C11).
+- With a tool policy on, the older `functions` and `function_call` fields follow
+  it as `tools` does, and the name that the policy checks is the name that is
+  sent. A malformed value in either field answers 400 `invalid_functions` or
+  `invalid_function_call`.
+- OCR or image generation on an OpenAI-compatible provider without that
+  endpoint, such as Groq, answers 400 `route_not_supported_upstream`, not 404
+  or 502. So does an Assistants or Threads call that OpenAI answers with 404.
+- Groq's over-long prompt carries `metadata.error_class` `context_length`.
+- The `x-agentcc-race-winner` header is removed. It was never sent: the `fastest`
+  strategy runs as round-robin, and the start-up log now says so. The metadata
+  name `race_winner` is no longer reserved.
+
+Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
+`TestDXAnswersNameNoModelTheKeyMayNotCall`,
+`TestDXOtherLetterCaseMovesToTheCallersFallbacks`, `TestWebSearchNeverToBedrock`,
+`TestAssistantsOn404NamesTheRetiredAPIForOpenAIOnly`,
+`TestGroqCompletionsNonStreamAndMetadataStripping`, `TestClassifyErrorTable`,
+`TestLegacyFunctionNameCheckedIsTheNameSent`,
+`TestLegacyFunctionsCombinedMaxToolsAndMalformedPayloads`,
+`TestFastestStrategyWarnsThatItDoesNotRace`.
+
+**Who notices:** a client that matches the old status or code. **What to do:**
+match the new ones.
+
+### The Logs export holds every column the table can show
+
+- `GET /agentcc/request-logs/export/` adds `application`, `service`, `agent_id`,
+  `agent_step`, `agent_run_id`, `api_key_id`, `api_key_name`, `billing_mode`,
+  `credential_type` and `attempt_count` after the columns it had.
+- Each custom property your organization declared is a `metadata.<name>` column
+  at the end of the CSV file, and a field of the `metadata` object of each JSON
+  row. Metadata you did not declare as a custom property is not in the file.
+- `api_key_name` is the name the key had when the request was made. It is empty
+  where the gateway recorded none, as for a refused tool call; `api_key_id` is
+  still there.
+- A program that reads the CSV file by position keeps working: the first 19
+  columns did not change.
+
+Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
+`test_csv_keeps_its_first_columns_and_adds_only_declared_properties`,
+`test_json_holds_the_agent_the_key_and_the_custom_properties`
+
+### Batches and the tool catalogue: answers that match what happened
+
+- An unknown batch on `/v1/batches` answers 404 with the `/v1` error object
+  and code `batch_not_found`. The body was `{"error": "batch not found"}`.
+- Cancelling a batch that had already failed answers `failed`. It answered
+  `completed`.
+- An item that a cancel cut off while it was running says so, and that its
+  outcome and charge are unknown. It read as a provider that could not be
+  reached.
+- `Idempotency-Key` on `/v1/batches` and `/-/batches` takes printable ASCII
+  of at most 255 characters. It had taken 128 letters, digits and `: _ . -`.
+- A dry run on `/v1/tools/execute` refuses an argument of the wrong type, and
+  an unknown argument when the tool's schema allows no others.
+- A `/v1/tools` page past the end is an empty list, not `null`.
+
+Proof: `TestReplicatedCancelOfAFailedBatchAnswersFailed`,
+`TestReplicatedCancelNamesTheItemItCutOff`, `TestCallerBatchIdempotencyKey`,
+`TestExecuteToolChecksArgumentsAgainstTheSchema`, `TestEmptyListingsAreNotNil`.
+
+**Who notices:** a client that reads `error` as a string from a `/v1/batches`
+404, and one whose dry runs passed with arguments the tool does not take.
+**What to do:** read `error.code`, and correct the arguments.
+
+### A config save is refused when someone else changed the same section
+
+- `update-config` takes an optional `expected_version`, the config version that
+  the change is based on. If a section in the request has changed since that
+  version, it answers 409 and saves nothing. A request without the field works
+  as before. The save of a guardrail policy keeps the version number, so that
+  change is not detected.
+- The console sends it from the Org config editor, the deny lists, the MCP deny
+  rules, the run guard and the daily caps. The other pages do not send it yet.
+- Turning daily caps off keeps the other sections of the config. It had cleared
+  them.
+- While you edit an entry of a deny list, the other entries of the same section
+  are locked.
+
+Proof: `agentcc/tests/test_config_patch_expected_version.py`, and the browser
+flow `GW-E2E-073`.
+
+**Who notices:** two people who change the same settings at the same time.
+**What to do:** after the message, open the settings again and make the change
+again.
+
+### Failover and fallback models follow the provider's own status
+
+- With no status list set, a request now also moves to the next provider or
+  fallback model when the provider itself answers 401, 402, 403 or 404: it
+  refused the key, the credit, the access or the model. 429, 500, 502, 503,
+  504 and timeouts move it as before.
+- A provider's 4xx is judged by that status alone, whatever its error body
+  looks like. Before, a 4xx counted as the 502 it was answered with when the
+  gateway could not read its body or, for Anthropic and Gemini, did not know
+  its error type. So a 400 could move a request to another model, for example
+  Gemini's `FAILED_PRECONDITION`, and now does not. A list that names only 5xx
+  codes no longer matches such a 4xx.
+- The gateway's own 401, 402, 403 and 404, and a provider's 403 for content
+  moderation, never move a request, even when the list names the code. The
+  moderation mark in OpenRouter's `error.metadata` counts as one when the
+  provider's API format is `openai`. A request that sent `models` still moves
+  past a model that no provider serves, or that the key or the organization's
+  rules do not allow.
+- `models`, `fallbacks` and the fallback `on_status_codes` of
+  `x-agentcc-config` follow the same rule. Retry and circuit-breaker lists do
+  not change.
+- A request on the organization's own key never moves to Future AGI credits,
+  unless the operator turned on `managed.mixed_billing_chains`. A provider
+  that the organization's rules refuse is never tried.
+- A Responses request that every provider refused names the provider that
+  refused last, not the one it was routed to first.
+
+Chat and Messages move to the next provider and then down the chain.
+`/v1/responses` moves only to the next provider of the same model. A queued
+chat job and the other endpoints make one call and answer the provider's
+error, as before.
+
+This replaces the default list in C49 and, for failover, the matching in F38.
+
+Proof: `internal/routing` `TestShouldFailoverJudgesTheProvidersOwnStatus`,
+`internal/server` `TestModelFallbackFollowsTheProvidersOwnStatus`,
+`TestARefusedOwnKeyNeverMovesTheRequestToCredits`,
+`TestAProvidersRefusalMovesOnlyWhereTheOrgRulesAllow`,
+`TestOrgFailoverMovesPastARejectedOwnKey`,
+`TestOnlyChatAndMessagesMoveToAnotherModelAfterARefusal`,
+`TestOwnModelsAreHeldToTheCallersStatusList`,
+`TestResponsesFailoverKeepsWhoPays`.
+
+**Who notices:** an organization that has failover on, or a fallback chain, and
+set no status codes of its own. It gets the new default: more of its requests
+move, which can change their cost. A key that a provider refuses no longer
+shows as failed requests when another provider or model answers. An alert on
+the error rate counts only the final answer, so it can stay silent. The
+request log shows the refused attempt. An organization that pressed "Reset
+defaults" on the Fallbacks page before holds the old codes as its own list. It
+does not get 401 to 404, and a 401, 403 or 404 with a body that the gateway
+could not read no longer moves its requests. **What to do:** in that case,
+press "Reset defaults" again to get the new list. To keep the old triggers,
+set the failover status codes to 429, 500, 502, 503 and 504. That list does
+not apply to a request that sends its own `models`: such a caller sets
+`on_status_codes` in `x-agentcc-config`. Check the request log for refused
+keys.
+
+### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
+
+- `/v1/responses` failover checks the key's access groups on the model of each
+  routing target (`model_override`), with and without streaming. Chat already
+  did. A target that the groups do not hold is never called.
+- A target that the access groups refuse no longer counts toward
+  `routing.failover.max_attempts`. A request can now see more real provider
+  calls than before, up to that limit.
+- When the access groups refuse every target, the caller gets a 403
+  `permission_denied` that gives the key's access as the reason. Chat gave a
+  503 `all_providers_unavailable` before. If an allowed target is only down
+  for now, the answer stays a 503.
+- A streaming chat request with its own `models[]` moves on to the next model
+  when the key may use no target, as a non-streaming one does.
+
+Proof: `TestFailoverRefusesAnAliasTheKeyMayNotUse`,
+`TestFailoverRefusalIsNotTheAnswerWhileAnAllowedTargetIsDown`,
+`TestFailoverTargetsAreHeldToTheKeysAccessGroups`,
+`TestFailoverServesTheRequestedModelUnderItsOtherName`,
+`TestFailoverReachesATargetTheAccessGroupsHold`,
+`TestChatFallsBackWhenTheKeyMayUseNoTarget`.
+
+**Who notices:** a key with access groups whose model has routing targets with
+a `model_override`. **What to do:** if the key may use a target, add the
+target's model to one of the key's groups.
+
+### Connected accounts: a failed test names the provider's reason
+
+- `POST /v1/account-pools/test` answers an `upstream_error` with the provider's
+  own status in `upstream_status`, and with `provider_error_type` and
+  `retry_after_seconds` when they are known. `error.message` says the same, for
+  example "The provider answered 429 (rate_limit_error). Try again in 40
+  seconds."
+- `retry_after_seconds` is the provider's time, or the account's own rest after
+  the failed test when that is longer. When several accounts were tried, the
+  answer is that of the last one.
+- The error type is one of a fixed list. The provider's own text is still never
+  in the answer.
+- `upstream_status` was 502 for some answers of Anthropic and Gemini, such as a
+  529 or a 503.
+- The log line `accountpool.test_probe` of a failed test has `upstream_status`,
+  `provider_error_type` and `retry_after_seconds`. There, the last one is the
+  provider's time only.
+
+Proof: `TestAccountPoolTestNamesTheProvidersReason`,
+`TestAccountPoolTestReadsAnErrorWithNoProviderType`,
+`TestAccountPoolTestGivesTheTimeOfTheLastAccountTried`,
+`TestAccountPoolTestLogsNoFailureWhenAnotherAccountAnswers`,
+`TestAccountPoolTestDoesNotRestTheAccountForTheProvidersTime`.
+
+**Who notices:** people who test a connected account, and a client that matches
+the text of `error.message`. **What to do:** match `upstream_status` instead.
+
+### Responses: background on Groq, the `store` field, and own-key labels
+
+- A `/v1/responses` request with `background: true` to Groq answers 400
+  `background_not_supported` before it is sent. Groq ran the whole request
+  first, and the gateway then refused the answer. Failover skips Groq and
+  OpenRouter for a background request.
+- A response that the gateway keeps says `"store": true`, also when the
+  provider answers `false`. A failed or incomplete streamed response is not
+  kept, and its last event stays as the provider sent it.
+- `x-agentcc-billing-mode: byok` is now also set on Responses, completions,
+  image, audio, search and OCR calls that an organization's own provider key
+  serves.
+
+Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
+`TestResponses_BackgroundFailoverSkipsATargetWithoutBackground`,
+`TestResponsesStream_StoredResponseLifecycle`,
+`TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID`.
+
+**Who notices:** a caller that sends background requests to Groq. **What to
+do:** send them without `background`.
+
+### The config history loads in pages
+
+- **Config history** in the console shows the newest 20 versions, and **Load
+  older versions** adds the next ones.
+- `GET /agentcc/org-configs/` takes `limit` (1 to 100) and `before_version`,
+  and returns the versions newest first. While older versions remain, the
+  answer has `next_before_version`: send it as `before_version` to get the
+  next page. Without `limit` the answer holds every version, as before.
+
+Proof: `agentcc/tests/test_org_config_list_pages.py`,
+`ConfigHistoryDrawer.pages.test.tsx`.
+
+**Who notices:** an organization with many config versions: its history opens
+faster. A script that sent `limit` to this endpoint now gets that many
+versions, or a 400 above 100; it was ignored before. **What to do:** such a
+script must follow `next_before_version`, or leave `limit` out.
+
+### A config rollback reaches the gateway
+
+- The gateway keeps the org config that was saved or activated last. It kept
+  the one with the highest version number, so an older version that you
+  activated again did not take effect until the next sync.
+- `PUT /-/orgs/{org_id}/config` has a new field, `applied`. It is `false` when
+  the gateway kept a newer config than the one in the request. A save or an
+  activation then answers `gateway_synced: false` with a `gateway_warning`.
+
+Proof: `TestStoreSetKeepsTheLastSavedOrActivatedConfig`,
+`TestSetOrgConfigSaysWhetherThePushWasApplied`,
+`agentcc/tests/test_org_config_api.py`
+`test_a_push_the_gateway_did_not_apply_is_reported`.
+
+**Who notices:** an admin who activates an older config version. **What to
+do:** nothing.
+
+### A gateway loads the org configs in pages, and is ready after the first load
+
+- The gateway asks the control plane for 100 organizations at a time. Before,
+  one answer held all of them: with about 1,000 organizations it took longer
+  than the gateway waits, and above 10 MiB the gateway could not read it. Until
+  a load succeeded, the gateway refused every organization's key.
+- The pages are applied together. If one fails, the last good configs stay and
+  the gateway tries again.
+- `/readyz` answers 503 until the first load is applied. The reason it gives is
+  `waiting for the first org config load from the control plane`. An
+  organization whose config cannot be built does not hold it back. A new
+  install whose database has no tables yet still reports ready, and so does a
+  gateway without a control plane.
+- Each load logs its number of organizations and pages, its size and its time.
+  A load above 100 MiB logs one warning.
+- The key sync no longer waits for the org configs: a long load does not delay
+  the refusal of a revoked key.
+
+Proof: `internal/tenant` `TestOrgSync_*`,
+`TestPeriodicSync_ALongOrgLoadDoesNotDelayTheKeySync`, `internal/server`
+`TestReadyz_WaitsForTheFirstOrgConfigLoad`, `cmd/agentcc`
+`TestReadiness_WaitsForTheOrgConfigsOfManyOrgs`.
+
+**Who notices:** whoever runs a gateway with a control plane: a gateway that
+starts can report ready later, by the time its organizations take to load, and
+stays not ready while the control plane cannot answer
+`/agentcc/org-configs/bulk/`. **What to do:** nothing. The gateway and the
+backend can be updated in either order; the pages need both.
+
+### `/readyz` shows a status and a reason, and no settings
+
+`GET /readyz` needs no token. Its answer no longer has `state_store`, the
+settings of the gateway's Redis, or `detail`, the text of a connected accounts
+error. Both are on `GET /-/health`, which needs the admin token: `state_store`
+and `account_pool_error`. `/-/health` answers on the gateway's serving port,
+also when `admin.listen_addr` is set. The status codes of `/readyz`, its
+`reason` and its other fields do not change.
+
+Proof: `TestReadyz_ShowsNoSettingsAndNoErrorText`,
+`TestHealthShowsTheRedisSettingsToAnAdmin`,
+`TestHealthShowsTheAccountPoolErrorToAnAdmin`.
+
+**Who notices:** a monitor that reads `state_store` or `detail` from `/readyz`.
+**What to do:** read `state_store` from `/-/health` with the admin token, or use
+the metric `agentcc_state_store_durable`. For an account pool error, read the
+start-up log: the error stops the start, so a running gateway does not show it.
+
+### Settings that cannot work are refused when you save them
+
+- A cache lifetime must be a number of seconds or one number with a unit
+  (`300`, `5m`, `1h`, `2d`), from 1 second. `0` still means the gateway's
+  default.
+- A negative budget limit, a provider timeout or concurrency above 2147483647,
+  a provider API key with characters outside ASCII, and an empty deny pattern
+  in an input-validation check answer 400.
+- A value that is already stored does not stop a save that leaves it out.
+- An unknown id of a custom property or a shadow experiment, or in a config
+  diff, answers 404, not 400.
+- Monthly analytics buckets are calendar months.
+
+Proof: `agentcc/tests/test_control_plane_values.py`.
+
+**Who notices:** a script that saves one of these values. **What to do:**
+correct the value that the message names.
+
+### Provider lock and data policy: a call goes to a provider they allow
+
+- When several providers list a model and the organization's rules refuse one
+  of them, the call goes to one that they allow. Before, it got a 403 when
+  the refused provider came first. This holds on chat and on each endpoint
+  that chooses the provider from the model, and for a fallback to a model of
+  the organization's own providers. It does not hold on the gateway's own
+  providers for a scheduled replay, a conditional route, an `auto` candidate
+  or a model fallback: there the call keeps its 403, or `auto` or the fallback
+  leaves the candidate out. A routing target that sends another model than the
+  requested one also keeps its 403 when the data policy refuses that model.
+- When the rules refuse every provider of the model, the answer stays the 403
+  `model_not_permitted` with the rule in `metadata.reason`.
+- A provider that the caller names, in a header or as `<provider>/<model>`, is
+  still refused and never replaced.
+- Refused providers leave before the routing strategy runs. Round robin gives
+  the allowed targets equal turns, and weights share the traffic among them.
+- A call never moves from the organization's own key to Future AGI credits
+  because of this.
+- A key with a model list can use a failover target that sends the requested
+  model under its other name (`<model>` or `<provider>/<model>`), on chat and
+  Responses. Before, the target was refused. Roles and budgets still judge it.
+
+Proof: `internal/server` `TestACallGoesToTheProviderTheOrgRulesAllow`,
+`TestAProviderTheCallerNamesIsNotReplaced`,
+`TestARuleGivesAnInternalKeyNoOtherProvider`,
+`TestAFallbackFromCreditsGoesToTheOwnProviderTheRulesAllow`,
+`TestARefusalOutlivesAProviderThatCannotBeBuilt`,
+`TestAStickySessionStaysOnlyOnAProviderTheRulesAllow`,
+`TestAModelFallbackGoesToTheProviderTheOrgRulesAllow`,
+`TestTheRoutingStrategyRunsAmongTheAllowedProviders`,
+`TestARefusedOwnProviderIsNotReplacedByCredits`,
+`TestFailoverServesTheRequestedModelUnderItsOtherName`,
+`TestFailoverHoldsTheOtherNameToRolesAndBudgets`.
+
+**Who notices:** an organization with a provider lock or a data policy that
+has a model on more than one provider. Calls that got a 403 are now served,
+and paid, at the allowed provider. **What to do:** nothing. To keep a model
+off a provider that the rules allow, remove it from that provider's list.
+
+### Provider lock and data policy: they hold on every endpoint that calls a provider
+
+An organization's `routing.provider_lock` and `routing.data_policy` applied
+to chat completions and Messages only. They now also apply to:
+
+- Responses, completions, embeddings (MCP tool search included), image
+  generation, speech, transcription, translation, rerank, OCR, search, and
+  the Gemini routes under `/v1beta`.
+- Every provider that a failover tries, on chat and on Responses, and the
+  provider of a model fallback on completions and the Gemini routes.
+- The failover of a scheduled chat job. Such a job can now fail when the
+  rules allow none of the providers left to try.
+- Assistants, threads and vector stores, a list and a read too, because
+  OpenAI keeps these objects. A delete, and the cancel of a run, still pass.
+- A chat call with a provider key in the header. The platform makes these for
+  an organization, for example in an evaluation.
+- `/v1/decisions` and `/v1/systemone`. A call with an internal key is held to
+  the rules of the organization of that key.
+- The speech WebSocket routes of Deepgram and Cartesia. The refusal comes
+  before the WebSocket opens, as JSON. When the organization has more than
+  one provider for the vendor, the next allowed one serves the session.
+- Video jobs, when they are submitted.
+- The copy of a chat request that a mirror sends. A refused copy is skipped
+  and logged at debug level with reason `org_policy`. The request itself does not change.
+- An asynchronous chat job in the shared store, again when it runs. When the
+  rules changed after the submit, the job fails with the 403.
+
+A call that the rules refuse gets chat's answer: 403 `model_not_permitted`,
+with the rule in `metadata.reason`. The Gemini routes give it in Google's
+format, with the rule in `error.details[0].metadata.reason`. The refused
+provider is not called, and no credits are held or charged.
+
+In a failover, a refused provider no longer uses one of `max_attempts`:
+
+- When a later provider is allowed, it serves the call. Chat could answer
+  503 `all_providers_unavailable` before.
+- A provider that the key's own provider list leaves out uses no attempt
+  either, in chat over the organization's own providers.
+- This also fixes chat over the organization's own providers. A lock that
+  refused some of them made calls fail although an allowed one was healthy.
+  In a test with round robin over three providers, two of them denied, 4 of
+  6 calls got a 503 with `max_attempts` 1, and 1 of 6 with `max_attempts` 2.
+  Now all 6 succeed in both cases. Such a request can make one more real
+  provider call than before.
+- When the rules refuse every provider of the model, the answer is the 403.
+  Chat answered 503 before. If an allowed provider is only down for now, the
+  answer stays a 503.
+
+An error of the Gemini routes from a key, model or rule check now gives its
+reason in `error.details[0].metadata.reason`, for every organization. An
+organization with neither rule sees two other changes, both for a key with
+its own lists. In chat over the organization's own providers, a provider
+outside the key's provider list uses no attempt. In a failover where the key
+may use no target, the answer is the key's 403 in any order of the targets.
+
+**Limits**
+
+- The rules are checked on the provider that routing picks first. When they
+  refuse it, the call gets the 403, also when another provider of the
+  organization lists the model. For an organization key, routing picks the
+  first provider by name.
+- A video job keeps the provider it was accepted for. A rule that is set
+  later does not stop it. Its status, cancel and delete keep working. A
+  repeat of the submit is refused.
+- An organization whose rules refuse `openai` can no longer list or read the
+  assistants, threads and vector stores it has there through the gateway. It
+  can still delete them by id and cancel a run. The limits of the key hold on
+  these calls as before.
+- `zdr`, `data_collection` and `allowed_regions` read the settings of the
+  organization's own provider with that name. An organization that has one of
+  these rules and no settings for the provider now gets the 403 where another
+  credential pays: a video submit, a speech session on the platform's
+  credential, and a chat call or a decision with a provider key in the header.
+  An entry counts only when it is enabled and has its own key.
+- A call with a provider key in the header is judged on the gateway's own name
+  of the provider: `gemini` for Google AI Studio, `together` for Together AI and
+  `fireworks` for Fireworks AI. Use these names in the lock. Two names of one
+  vendor, such as `kimi` and `moonshot`, are two providers for the lock.
+- `GET /v1/responses/{id}` still asks the provider for the state of a
+  background response that it accepted before a rule was set.
+- A speech session that is open when a rule is set continues until it ends.
+- `block_preview_in_envs` holds on chat, embeddings and rerank only, and on the
+  copies that a mirror sends.
+
+Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
+`TestOrgRulesHoldOnToolSearchEmbeddings`,
+`TestKeyRefusalComesBeforeTheOrgRules`,
+`TestCallerCannotNameARemovingOperation`,
+`TestSpeechSessionUsesAProviderTheOrgRulesAllow`,
+`TestPlatformSpeechSessionIsHeldToTheOrgRules`,
+`TestInternalDecisionIsHeldToTheRulesOfItsKeysOrg`,
+`TestVideoJobKeepsTheProviderItWasAcceptedFor`,
+`TestMirrorCopyIsHeldToTheOrgRules`,
+`TestMirrorCopyToAPreviewModelIsHeldToItsEnvironment`,
+`TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns`,
+`TestBatchLinesAreHeldToTheOrgRules`,
+`TestFailoverTargetsAreHeldToTheOrgRules`,
+`TestResolutionFallbackIsHeldToTheOrgRules`,
+`TestScheduledFailoverIsHeldToTheOrgRules`,
+`TestOrgFailoverPassesOverTargetsTheOrgRulesRefuse`,
+`TestOrgFailoverPassesOverProvidersTheKeyMayNotUse`,
+`TestFailoverAnswersMixedRefusalsInAnyOrder`,
+`TestOrgFailoverKeepsUnavailableWhileTheAllowedTargetIsDown`,
+`TestOrgWithoutARuleCostsNoLookup`,
+`TestOrgRulesNeverMoveACallToCredits`.
+
+**Who notices:** an organization with a provider lock or a data policy that
+calls these endpoints, or runs scheduled jobs with failover. Its evaluations
+and other runs of the platform are held to the rules too. A key with its
+own provider list, in chat over the organization's own providers with a
+strategy or failover, gets fewer 503 answers. **What to do:** before the
+upgrade, check that the lock allows each provider these calls use.
+Before a rule refuses `openai`, note the ids of the
+assistants, threads and vector stores you have there: you need them to delete
+these later.
+For `zdr` and `data_collection: deny` on your own keys, mark the provider as
+`zdr_attested`. For `allowed_regions`, set its `data_region`. Evaluations need
+this too: save the provider, enabled and with its key, in the gateway under
+the gateway's name for it, also when its key is already in Settings > AI
+Providers.
+
+### Own-key prices: chat models that can draw, 12-hour cache writes, and price refreshes
+
+- A model with a price per output image, such as `gemini-3.1-pro-preview` on
+  Vertex AI, gets a cost for an answer that holds no image. It was recorded
+  as `unpriced`. An image model with a token price, such as
+  `gemini-2.5-flash-image`, gets one too when it answers a chat with text.
+  From a Gemini-format provider this applies on chat, completions, messages
+  and `generateContent`, streamed or not; from another provider, on chat that
+  is not streamed. An answer with an image or a file, a stream from an
+  OpenAI-format provider, and an answer that the gateway passes through
+  unread, such as `/v1/completions` from an OpenAI-format provider, stay
+  `unpriced`: the token price alone could be too low.
+- OpenAI cache writes kept for 12 hours on `/v1/responses` are charged at
+  their own rate, 2.5 times the input price, when the call uses your own key.
+  They were charged at the 30-minute rate.
+- `mistral-large-latest` and `mistral-large` are priced as Mistral Large 4,
+  the model both names serve now: $0.70 per million input tokens, $0.07 for
+  cached ones and $2.10 for output. `mistral-large` was at $2 and $6, so its
+  cost goes down. For `mistral-large-latest` on Mistral itself, the default
+  daily price fetch already gave the new price.
+  A host with no price of its own for these
+  names follows them. If your host serves an older Large model under one, set
+  its price in `model_database.overrides`, with one key for each name that the
+  host serves: `<provider>/mistral-large`, `<provider>/mistral-large-latest`.
+  A key changes that provider only. Give it `pricing` in USD per token
+  (`input_per_token`, `output_per_token`, `cached_input_per_token`) and
+  `capabilities` (`function_calling`, `vision`, `response_schema`). With the
+  price alone, a request for `<provider>/mistral-large` with tools, an image
+  or a JSON schema gets a 400. Full example:
+  <https://docs.futureagi.com/docs/command-center/features/cost-tracking#custom-model-pricing>.
+  The trace collector's bundled price for `mistral/mistral-large-latest`
+  changes too.
+- The platform's own price of `mistral/mistral-large-latest` changes from $0.50
+  and $1.50 to $0.70 and $2.10. Platform features that use this model, such as
+  evaluations, cost more from now on. An experiment row with a cost limit
+  reaches it after fewer tokens. Past charges do not change. A dataset
+  calculates the cost of a run prompt each time it shows it, so past runs on
+  this model show the new price. That is display only.
+- A refresh of the managed providers' models keeps the daily price list, and
+  the daily fetch and a config reload keep the managed models. Each dropped
+  the other's before.
+- An own-key call to a model that a managed provider lists too, under the same
+  provider name, pays the price list's prices, with its cache-write and
+  long-prompt rates. Managed calls keep the managed provider's prices.
+- After `POST /-/modeldb/refresh`, a model the new list prices at zero is
+  still recorded as free. Such a call was recorded as `unpriced`. A config
+  reload keeps the new list, and the next good daily fetch replaces it. Until
+  then `GET /-/model-catalogue/source` answers with the source `refreshed`.
+
+Proof: `TestVertexGeminiIsPricedOnEachRouteWhenItsAnswerHasNoImage`,
+`TestEachListedChatModelPricesATextCall`,
+`TestAnOutputImagePriceNeedsAnAnswerWithNoImage`,
+`TestResponsesChargesCacheWritesByLifetime`,
+`TestBundledPricesMatchTheVendorsPage`, `TestAPriceRefreshKeepsTheOtherLayers`,
+`TestAnOwnKeyCallPaysTheListedPriceOfAManagedModel`,
+`TestAnAdminPriceRefreshStaysAndKeepsWhatIsFree`.
+
+**Who notices:** an organization that calls these models with its own provider
+key. Its recorded cost goes up, except for Mistral Large as described above,
+and that cost counts toward its budgets.
+Platform features that bill from the cost the gateway reports, such as the
+agent evaluator and Falcon chat, follow the new price. An organization that uses
+`mistral/mistral-large-latest` in the platform pays its new price too.
+**What to do:** check the limit of a budget that covers these models.
+
 ### Alerts are sent in the background
 
 - A request no longer waits for the alert channels of the rules it fires. A
@@ -27,6 +597,105 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
 
+### Helm: a stopping gateway pod gets up to 85 seconds
+
+`agentccGateway.terminationGracePeriodSeconds` is now 85, not 45. With 45, a
+gateway with slow requests, a slow Redis or a slow app could be killed before it
+had settled credits and sent its request logs. The value is the preStop wait
+(10 s), plus `server.shutdown_timeout` (30 s), plus 45 s: up to 7 s to end the
+requests that are still open, up to 28 s for credits, logs and traces, and 10 s
+of room. It is only an upper limit: the pod ends as soon as the gateway is done.
+
+Proof: `gateway_grace_failures` in
+`deploy/helm/futureagi/hack/rendered_checks.py`, on each rendered value set.
+
+**Who notices:** whoever runs the gateway with the Helm chart. In the worst case
+a rollout or the drain of a node waits 40 seconds longer for a gateway pod.
+**What to do:** nothing with the default. If you set your own value, it stays:
+keep it at least the preStop wait plus `server.shutdown_timeout` plus 45 s.
+
+### MCP analytics: a good tool call is not shown as "Blocked"
+
+The analytics of Connectors & MCP counted every tool call as a guardrail block,
+because the gateway sends an empty list of blocking checks with each call. The
+success rate was 0%. Now a call is a block only when a guardrail or a rule of the
+organization refused it. A call refused for another reason counts under errors:
+a rate limit, a budget, missing credits, the run guard, a missing sign-in, or a
+tool that is quarantined or not listed. Calls that are already stored are counted
+correctly too.
+
+Proof: `test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it`.
+
+**Who notices:** everyone who reads MCP analytics, also for past days. The success
+rate goes up and the guardrail blocks go down. Errors go up by the calls refused
+for those other reasons. **What to do:** nothing.
+
+### Alert rules count the requests that the gateway refuses before routing
+
+- A request that the gateway refused while it chose the provider was in the
+  request log but in no alert rule. Examples are an unknown model, a provider
+  that the provider lock excludes, and the cost limit of a single request. These
+  requests now count in Error Count and Request Count, and the `4xx` status
+  filter matches them. The refusals of a budget and of a rate limit counted
+  before.
+- Most of these refusals end in a few milliseconds. They count in Average Latency
+  too, as budget refusals do. A key that is not valid still counts for no
+  organization.
+- The operator's own rules in the gateway config count these requests as well.
+
+Proof: `TestRouteRefusalCountsInAlertRules`,
+`TestRouteRefusalOfAnUnknownKeyCountsInNoAlertRule`.
+
+**Who notices:** an organization with an alert rule and a client that asks for
+models it cannot get. The rule can fire where it was silent. **What to do:** to
+count provider errors only, set the status filter of the rule to Provider.
+
+### Threshold alert emails are sent, and Try again sends old webhook events
+
+- Email alerts on a threshold (error rate, p95 latency, spend) are now
+  checked every minute and send emails. Their schedule was not registered
+  before, so they never sent one. An alert without its own limits uses the
+  defaults: 5 % failed requests, a p95 latency of 5,000 ms, or a cost of
+  10 USD, each over 5 minutes. The failed-request and latency checks need at
+  least 5 requests in that window.
+- **Try again** sends a webhook event of any age, and starts the delivery at
+  once.
+- The 24 hour limit for pending webhook events
+  (`AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS`) counts from when an event was
+  last due, not from when it was created.
+- Each webhook event is claimed before it is sent, so two senders do not send
+  the same event at the same time. A receiver must still accept a repeat: an
+  event is sent again when a worker stops before it stores the result.
+- One delivery takes at most 20 seconds in total. A webhook URL that answers
+  301, 302 or 303 now shows Failed; before, it showed Delivered, but the
+  receiver did not get the event.
+
+Proof: `agentcc/tests/test_webhook_delivery_claims.py`,
+`agentcc/tests/test_ops_alert_dispatcher_and_digests.py`, E2E `GW-E2E-061`.
+
+**Who notices:** an organization with a threshold email alert, also on a
+self-hosted install: emails can start within a minute of the deploy.
+**What to do:** check the limits and recipients of your email alerts before
+you upgrade. If a webhook URL redirects, save its final URL. See U18 for the
+schedules.
+
+### Webhook deliveries: the error is a sentence, not a code
+
+- The delivery log in the console, `GET /agentcc/webhook-events/` and the answer
+  of "Send test" (`POST /agentcc/webhooks/{id}/test/`) showed codes such as
+  `webhook_connection_error`. They now say what happened: the
+  URL did not answer in time, the connection or the TLS setup failed, the URL
+  redirects, or the request failed.
+- Errors that an older release saved with other text show as `HTTP <status>`
+  or as "The request to the webhook URL failed."
+
+Proof: `agentcc/tests/test_webhook_outbound_api.py`.
+
+**Who notices:** a script that compares `last_error`, or the error of a test
+send, with one of the codes. **What to do:** use `status` and
+`last_response_code`, or `success` and `status_code` of a test send. The stored
+values do not change.
+
 ### Analytics charts: at most 2,000 time buckets, and 50 model or provider series
 
 - `usage-timeseries`, `latency-stats`, `error-breakdown` and
@@ -41,6 +710,79 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 **Who notices:** a script that calls these endpoints over a long window. With
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
+
+### Analytics and log pages: a query ends after 60 seconds
+
+Each database query of the gateway's Analytics, Logs and Sessions pages, and of
+MCP analytics, now ends after 60 seconds. Before, a query without an end kept
+running after the user had left the page. The answer is a 400 with the code
+`query_timeout`: "This took too long. Choose a shorter time range." The details
+of one request, exports, log ingestion and the gateway's own sync have no such
+limit.
+
+**Who notices:** a self-hosted install whose pages need more than 60 seconds for
+one query. **What to do:** choose a shorter time range, or set
+`AGENTCC_READ_QUERY_TIMEOUT_SECONDS` on the backend. `0` switches the limit off.
+
+Proof: `futureagi/agentcc/tests/test_read_time_limit.py`.
+
+### Logs: Export > JSON is one JSON array, and a cut tool error shows that it is cut
+
+- `GET /agentcc/request-logs/export/?export_format=json` answers one JSON array,
+  as `application/json`. Before, `agentcc-logs.json` held one object on each
+  line, which a JSON reader refuses. This does not change the fields of a
+  row. The rows are still streamed. If the export stops before the end, the array stays open,
+  so a JSON reader refuses the file.
+- The export of MCP tool calls keeps one object on each line, and its file name
+  now says so: `mcp-tool-calls.ndjson`, before `mcp-tool-calls.json`.
+- A tool call's error message longer than 512 characters now ends with "…". It
+  still fits in 512 characters. Before, the cut had no sign. Calls that are
+  already stored keep their text.
+
+**Who notices:** a script that reads the JSON export line by line. **What to
+do:** parse the whole answer as one array. With `jq`, read `.[]`.
+
+Proof: `test_export_json`, `test_agentcc_export_json_streams_one_array`,
+`TestErrorMessageScrubbedAndCut`, `test_oversized_fields_clamp_or_drop_and_model_str`.
+
+### Request metadata: names up to 64 characters, values up to 8 KiB
+
+- A metadata name longer than 64 characters, or a value larger than 8 KiB,
+  answers 400 `invalid_metadata`, in the `x-agentcc-metadata` header and in
+  the body's `metadata` field. A value that is not a string counts by the
+  size of its JSON text. The limit of 64 names in all is as before.
+- The agent context object under `metadata.agent` or `metadata.omega` is not
+  held to the value limit.
+
+Proof: `internal/server`
+`TestEnforceCallerMetadataLimits_KeyLengthAndValueSize`.
+
+**Who notices:** a caller that sends a longer name, or a whole document as a
+metadata value. **What to do:** shorten the name, and send long content in the
+request itself.
+
+### Evaluations and prompt runs stop when the gateway refuses them for an organization rule
+
+**Who notices:** an organization with a provider lock or a data policy. An
+evaluation or a prompt run with a provider or a model that the rule refuses
+worked before, and now fails. **What to do:** choose a model that the rule
+allows, or change the rule. For `zdr` and `data_collection: deny` on your own
+keys, mark the provider as `zdr_attested`. For `allowed_regions`, set its
+`data_region`. Both are settings of a provider in the gateway, so add the
+provider there first if its key is saved only under **Settings > AI
+Providers**.
+
+- This is about the model calls that prompt runs, dataset columns,
+  experiments and evaluations send through the gateway. When the gateway
+  refuses such a call because of the organization's `routing.provider_lock` or
+  `routing.data_policy`, the call now ends there. It is not sent to the
+  provider in another way, and no other model answers.
+- The run or the row ends with an error. A saved provider key is not marked
+  as rejected by such a refusal.
+- A 403 for another reason, such as a limit of the platform's own key, is
+  handled as before.
+
+Proof: `futureagi/agentic_eval/tests/test_org_rule_refusals.py`.
 
 ### Org rate limits: embeddings counted, the user header everywhere, token limits admit by estimate
 
@@ -87,6 +829,31 @@ output too, and its requests without `max_tokens` are refused every time
 when the prompt plus that number is above its token limit.
 Embeddings traffic now counts against the organization's limits.
 
+### A budget switched on in the middle of a period counts the earlier spend on large installs
+
+- When an organization's config changes, the gateway reads the spend of that
+  organization only. It read the summary of every organization, and on a large
+  install this took longer than its 5 seconds, so the budget did not count
+  what was spent before.
+- A slow answer is used, and a read that fails is tried again, with longer
+  waits, while the organization has a budget. Until one succeeds, calls are
+  not refused for spend that the gateway did not record itself. A control
+  plane that is older than this release is asked only once per change.
+- Without Redis, a budget that is changed to a longer period also counts the
+  earlier spend of that period.
+- Budgets for teams and tags still start from zero, and so does a key budget
+  that names the key by its ID or prefix instead of its name.
+
+Proof: `TestOrgReseedAsksForTheChangedOrgOnly`, `TestOrgReseedUsesASlowAnswer`,
+`TestOrgReseedRetriesOnlyThePeriodThatFailed`,
+`TestOrgReseedRetriesSlowlyAndLogsAFailureOnce`,
+`TestReseedOrg_LongerPeriodCountsItsEarlierSpend`,
+`TestOrgReseedFallsBackOnceForAControlPlaneWithoutOrgID`.
+
+**Who notices:** an organization that sets a budget below what it already spent
+this period: its calls are now refused once the spend is read, normally within
+seconds. **What to do:** nothing.
+
 ### Model Hub provider and BYOK keys are encrypted at rest by default
 
 New and edited Model Hub provider keys, BYOK JSON credentials, dataset secrets
@@ -102,6 +869,64 @@ the missing setting. `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` is now an
 opt-out for a rolling upgrade from a release that cannot read `enc::`; before
 rolling back to such a release, set it and run
 `python manage.py encrypt_provider_credentials --reverse`.
+
+### The memory response cache has a limit in bytes
+
+- The `memory` cache backend removed old replies by count only, 10,000 by
+  default, so large replies could use all the memory of the gateway. It now
+  has a limit on their size too, `cache.max_size_bytes`
+  (`AGENTCC_CACHE_MAX_SIZE_BYTES`), and removes the least recently used replies
+  until both limits fit.
+- The default is a quarter of the Go memory limit (`GOMEMLIMIT`) and at least
+  64 MiB. It is 192 MiB with `docker-compose.yml` and the Helm chart, which set
+  that limit to 768 MiB. Without `GOMEMLIMIT` it is 410 MiB in a 2 GiB
+  container. A negative value turns the limit off.
+- A reply larger than the limit is served and not stored.
+- The semantic `memory` backend has a limit of its own with the same default,
+  `cache.semantic.max_size_bytes` (`AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES`).
+  In a container under 1 GiB with both caches on, set both limits lower than the
+  default.
+
+Proof: `TestMemoryStoresEvictByBytes`,
+`TestMemoryStoresSkipAReplyLargerThanTheLimit`,
+`TestStoreSizeMatchesTheHeap`, `TestResolveMaxBytes`.
+
+**Who notices:** a self-hosted gateway with the `memory` cache whose stored
+replies take more than the default: it keeps fewer of them, so it has fewer
+hits. **What to do:** nothing, or set the limits to the memory you want to
+give the cache.
+
+### A limit refusal says which limit it is, also with a guardrail
+
+- With an enforced guardrail on a key, a request that a gateway limit refused
+  answered the generic `request_failed` "Request failed before inspected content
+  could be released". It now answers the limit's own code, type and message:
+  organization, team, user, key and tag budgets, the daily model-spend cap, rate
+  limits, the request quota and a paused organization, key credits, Future AGI
+  credits, the spend guard, and an agent key's budget. The HTTP status does not
+  change.
+- A budget refusal carries `error.refusal`, `error.cause` and `error.next` in the
+  OpenAI format, as it does without a guardrail. Its message is the cause and the
+  next step, with the reset time when it is known. It does not name the budget
+  level or the model.
+- A rate limit carries `Retry-After` and its `x-ratelimit-*` headers again. The
+  `x-agentcc-ratelimit-scope` header and `error.metadata` stay left out, because
+  they can name the user or the model of the request.
+- `/v1beta` `generateContent` on a model of another provider follows the same
+  rule as every other endpoint. With an output guardrail, a limit refusal
+  answered 403 `output_guardrail_unsupported`. With an input guardrail, an error
+  message could name the requested model.
+- An error that comes from a provider stays generic, whatever code it carries.
+
+Proof: `TestGatewayLimitIsNamedUnderAnEnforcedGuardrail`,
+`TestInspectedLimitRefusalRequiresTheGatewaysMark`,
+`TestProviderErrorThatLooksLikeAGatewayLimitStaysHidden`,
+`TestRateLimitRefusalIsReleasedWithoutTheRequestsNames`.
+
+**Who notices:** a client of a key with an enforced guardrail that matches
+`request_failed` on a 402 or 429. **What to do:** match the limit's code, such as
+`org_budget_exceeded` or `rate_limit_exceeded`, and wait for `Retry-After` when
+it is there.
 
 ### A budget block answers 429 insufficient_quota, not rate_limit_error
 
@@ -123,6 +948,141 @@ that backed off and retried on 429 `rate_limit_error` for a budget block must
 stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
 and the console say "Budget exceeded" for these refusals.
 
+### OpenAI prices: GPT-6.2 Astra, and long prompts to GPT-5.6 Sol and GPT-6.2 Sol
+
+- Input and output of `gpt-6.2-astra` cost what OpenAI lists, twice as much as
+  before. A prompt over 272,000 tokens to it, to `gpt-5.6-sol` or to
+  `gpt-6.2-sol` has OpenAI's long-prompt price. In USD per million tokens, for
+  calls with your own OpenAI key:
+
+  | Model and prompt                     | Old input, output | New input, output |
+  | ------------------------------------ | ----------------- | ----------------- |
+  | `gpt-6.2-astra`                      | 4, 20             | 8, 40             |
+  | `gpt-6.2-astra`, over 272,000 tokens | 4, 20             | 16, 60            |
+  | `gpt-5.6-sol`, over 272,000 tokens   | 8, 30             | 10, 45            |
+  | `gpt-6.2-sol`, over 272,000 tokens   | 2, 10             | 4, 15             |
+
+  The daily price fetch did not correct these.
+
+- The platform's own price of `gpt-6.2-astra` changes too, from $4 and $20 to
+  $8 and $40. Platform features that use this model, such as evaluations, cost
+  more from now on.
+- The gateway's bundled price of `gpt-5.6`, the alias of `gpt-5.6-sol`, changes
+  from $4 and $20 to $5 and $30. The default daily fetch already gave the right
+  price, so this matters only when the fetch is off, fails or reads another
+  list.
+- The trace collector's bundled prices for `gpt-5.6-sol` and `gpt-5.6` change
+  from $4 and $20 to $5 and $30. The collector does not read prices for
+  prompts over 272,000 tokens, so their cost on a trace stays too low.
+- Costs that the gateway already recorded, and past charges, do not change. A
+  dataset calculates the cost of a run prompt each time it shows it, so past
+  runs on `gpt-6.2-astra` show the new price. That is display only.
+
+Proof: `TestOpenAIModelsCostTheListedPrice`,
+`TestBundledOpenAIRatesKeepTheirRatios`,
+`TestBundledOpenAINamesHaveOnePrice`, `TestEmbeddedPriceOfGPT56Sol`.
+
+**Who notices:** an organization that calls `gpt-6.2-astra`, or sends such long
+prompts, with its own OpenAI key. Its recorded cost goes up, and that cost
+counts toward its budgets. Platform features that bill from the cost the
+gateway reports, such as the agent evaluator and Falcon chat, follow the new
+price. An organization that uses `gpt-6.2-astra` in the platform also pays more.
+**What to do:** check the limit of a budget that covers these models.
+
+### An organization's budget holds what each call in flight can cost
+
+Versions v1.68.0 and v1.68.1 are affected, and no version before them: one
+call in flight could hold an organization's whole limit, so other calls were
+refused with a budget error although little was spent, most often right after
+a start or at a new budget period.
+
+- Every call counts against a blocking budget while it runs, at an estimate
+  of its cost, on every replica that shares Redis. The estimate uses the
+  price the call is recorded at: the organization's own, else the
+  catalogue's, else that of the second price list.
+- Messages, Responses, Gemini and text completions are now estimated like
+  chat. Before, each of them held the cost of the largest call so far, or the
+  whole limit, so parallel calls were refused with money left.
+- The estimate counts the request's output limit up to 4,096 tokens
+  (`managed.reserve_default_output_tokens`). Chat counted all of it before.
+- A call whose cost only its answer tells holds `budgets.default_hold_usd`, a
+  new setting of config.yaml, $0.10 by default: a transcription, a
+  translation, OCR, a body the gateway cannot read, and a text call to
+  OpenRouter, Perplexity or xAI for a model that has no price here. The last
+  one applies when the provider's type or name is `openrouter`, `perplexity`
+  or `xai`, the gateway calls the vendor's own address, and
+  `ignore_provider_cost` is not set.
+- With no room left beside the calls in flight, a call answers 429
+  `budget_throttled` with `Retry-After: 1`. The budget is not spent. A call
+  that runs alone is accepted while there is money left.
+- Any other call to a model with no price holds nothing, also when the
+  provider's answer states a cost, and also an embedding or image call to
+  OpenRouter, Perplexity or xAI. A stated cost is counted when the call ends;
+  with none, the call adds $0 and is marked `unpriced`. Before, it was charged
+  up to the whole limit. A price of 0 is a price.
+- When a call had a price before it was sent and its answer is recorded with no
+  cost, the budget counts the estimate of the attempt that answered, and the
+  call is marked `unpriced`. An example is a text call to
+  `gemini-3.1-pro-preview` on Vertex. Before, it was charged what it held. The
+  default hold is never charged.
+- A chat model that is listed with a price for an image it makes, such as that
+  one, holds the price of its tokens.
+- Before a fallback or failover target is called, the hold is raised to what
+  that call can cost. With no room for it the target is skipped, with the
+  reason `skipped_budget` in the request log, and the caller gets the error of
+  the provider before it. When no provider was called, the caller gets 429
+  `budget_throttled`.
+- Levels with only per-model limits are enforced for parallel calls.
+- `budgets.admission_estimate` (strict mode, off by default) can now be saved.
+  It checks Messages, Responses, Gemini and text completions like chat, counts
+  the full output limit, and refuses a call it cannot price with 400
+  `budget_unenforceable`.
+
+Spend can pass a hard limit by one call that runs alone, plus, for each
+parallel call, what it costs above its hold: the error of the token estimate,
+output above 4,096 tokens, or a cost above the default hold. Without Redis
+this is so on each replica.
+
+The hold prices the whole prompt at the normal input rate. A call that writes
+to the provider's prompt cache costs more than that, so it can pass the limit
+by the difference: for Claude, a quarter of the input price, or the full input
+price for the one-hour cache. The real cost is booked when the call ends.
+
+Content that the request only names counts almost nothing in the hold: an
+earlier response, a conversation, a file id, a video link. The gateway cannot
+read its size before the call. A call that runs over the end of a period is
+held in the period it started in; other replicas do not count it in the new
+one. Other replicas count a live speech session for its first 40 seconds only.
+
+A Responses call with `background: true` on the organization's own provider
+key is recorded without a cost, so a budget does not count it.
+
+An estimate that is counted because the answer has no cost includes the
+request's output limit up to 4,096 tokens, so a short answer is counted too
+high, and a longer one too low. In strict mode it includes the full limit.
+
+When a provider other than OpenRouter, Perplexity or xAI states the cost of a
+model that has no price here, the call holds nothing, so calls at the same time
+can pass the limit by their cost. An organization that wants a hold sets its
+own price for the model.
+
+Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
+`TestUnpricedCallHoldsAndBooksNothing`, `TestUnpricedAnswer*`;
+`internal/plugins/cost` `TestAdmissionPrice*`; `cmd/agentcc`
+`TestABurstStopsAtTheLimit`, `TestAListedModelRecordedWithNoCostClosesTheBudget`,
+`TestParallelCallsWithAHighOutputLimitAreAdmitted`,
+`TestStrictAdmissionCountsTheWholeOutputLimit`,
+`TestCallsWithNoPriceLeaveRoomForPaidOnes`; `internal/server`
+`TestModelFallbackWaitsForBudgetRoom`,
+`TestResponsesFailoverWaitsForBudgetRoom`,
+`TestNoBudgetRoomForAnyTargetIsTheAnswer`.
+
+**Who notices:** an organization with a hard budget: parallel calls stop near
+the limit and not before it, and calls to a model with no price no longer
+spend the budget. **What to do:** retry `budget_throttled` after its
+`Retry-After`. Set a price for each model that must count. To keep chat at its
+full output limit, turn on `budgets.admission_estimate`.
+
 ### Guardrail checks fail closed by default
 
 `guardrails.fail_open` now defaults to `false`: a guardrail check that errors
@@ -141,6 +1101,81 @@ Proof: `TestFailClosedByDefaultWhenAGuardrailCheckErrorsOrTimesOut`,
 `TestGuardrailsFailOpenExplicitTrueIsKept`; frontend
 `GuardrailConfigTab.R7i.test.jsx`.
 
+### Requests stay fast while request logs are sent
+
+Every 5 seconds the gateway encodes the request logs it holds and sends them to
+the control plane. On a gateway with one CPU, this made the requests around it
+slow. The gateway now rests between the records while it encodes them.
+
+A request log can therefore reach the console up to 2.5 seconds later than
+before, while the gateway keeps up with its load. You notice the difference
+most on a gateway with one CPU that has request logging on. The content of the
+logs does not change, and there is no new setting. You do not need to do
+anything.
+
+Proof: `TestLogFlusher_NetworkGoesOnWhileAFlushEncodes`,
+`TestEncodeLogs_WritesTheBytesOfOneMarshal`,
+`TestLogFlusher_FlushAfterAFailureDoesNotRest`.
+
+### Revoking a key holds when the gateway breaks the connection
+
+When the gateway closed or reset the connection in the middle of its answer,
+for example during a restart, Revoke in the console answered an error and the
+key stayed active on the platform. The key is now revoked on the platform at
+once, the answer carries the warning that the gateway could not be reached, and
+the platform sends the revoke again until the gateway confirms it. A rotation
+that revokes the old key now returns the new secret with that warning; it
+answered an error and the new secret was lost.
+
+The platform's other calls to the gateway treat such a break as a gateway that
+does not answer. The calls that do something new each time keep their old
+answer, because the gateway may have done the work: creating a key, submitting
+a batch, running an MCP tool and sending a test alert.
+
+Proof: `agentcc/tests/test_gateway_client_broken_connection.py`.
+
+**Who notices:** a person who revokes or rotates a key while the gateway
+restarts; a person who deletes a key or a workspace then, who is told that the
+gateway call failed instead of getting a server error; a reader of the list of
+decision models, who gets 503 instead of 500. **What to do:** delete again when
+the gateway is back. The platform still shows the key or the workspace until
+then, and the gateway may already refuse the key, or some keys of the
+workspace.
+
+### A gateway that stops answers and logs the requests that it cuts
+
+When the gateway stops, open requests get `server.shutdown_timeout` (30 s by
+default) to finish. Before, a request still open at that deadline lost its
+connection, and it had no log, cost or credit settlement. Now:
+
+- A stream that already sent output ends with an error event with the code
+  `server_shutdown`. It is logged with status 503, and its holds are settled.
+- A request with no answer yet gets 503 with the code `server_shutdown`, on
+  chat, completions, Messages, Responses and generateContent. The log says the
+  same. That is so too when the gateway was still checking the request.
+- A stream whose client stopped reading is logged too, with status 503, on
+  chat, completions, Messages, Responses and generateContent.
+- On FutureAGI credits, a stream that the shutdown cuts before its first chunk
+  costs what a client's cancel at that point costs: nothing while the provider
+  has not answered. A call that is not a stream is still charged, as when
+  its client cancels it.
+- Give the container or pod enough time to stop: the preStop wait, if there is
+  one, plus `server.shutdown_timeout`, plus 45 s. That is 75 s with the
+  defaults and no preStop wait. The 45 s are up to 7 s to end these requests,
+  up to 28 s to settle credits and send logs, and 10 s of room. The gateway
+  exits as soon as it is done. If it is killed before that, these requests are
+  not logged.
+
+Proof: `TestStreamLongerThanShutdownTimeoutLogsCostAndEmitsErrorEvent`,
+`TestUnansweredCallCutByShutdownIsTheGatewaysOwn503`,
+`TestShutdownLogsStreamsWhoseClientsStoppedReading`,
+`TestStreamCutByShutdownWhileItsClientIsBlocked`,
+`TestManagedStreamCutByShutdownBeforeItsFirstChunkCostsNothing`.
+
+**Who notices:** a client with a request open while the gateway restarts, and
+whoever runs the gateway. **What to do:** retry a request that got the 503, and
+check the stop time of the container.
+
 ### Tool capabilities are on by default
 
 A tool capability (search, fetch and the like) is on for an organization when
@@ -153,11 +1188,80 @@ need `tools.managed.enabled`, an account and credit (`402` when credit is
 short, `503 managed_billing_unavailable` with no account), are held and
 settled as before, and respect `max_cost_usd_per_call`.
 
+### Deployment grants end with their agent key
+
+An agent key can have deployment grants, each a gateway key of its own.
+
+- Revoking or deleting an agent key in the console also revokes the deployment
+  grants made from it.
+- So does replacing it with **Rotate key**, a revoke or a delete in Django
+  admin, and a revoke on the gateway that a key sync learns of. An earlier
+  expiry set in Django admin shortens the grants too.
+- After **Rotate secret**, the grants made before the rotation end together with
+  the old secret.
+
+They kept working until they expired, at most 7 days after they were made. The
+grants of a key that was stopped before this version still run until then.
+
+When the revoke of the old key fails during **Rotate key**, the answer now always
+carries the new secret, with a warning.
+
+Proof: `agentcc/tests/test_deployment_grants_and_adoption.py`.
+
+**Who notices:** a deployment that runs on a grant of an agent key that you
+stop or rotate. After **Rotate secret** it works until the old secret ends; then
+its calls are refused. **What to do:** choose a grace period that is long enough
+for your deployments, and start each of them again before it ends.
+
 ### Scoped allow for the connectors runtime
 
 `mcp.egress.connectors_runtime` (`AGENTCC_CONNECTORS_RUNTIME_ADDR`) lets the
 gateway reach the connectors runtime for catalog-declared calls only, without a
 `private_allow` entry. Off unless set. See `mcp.md`.
+
+### Keys: a gateway that is not available is a 503
+
+Creating, changing, deleting or syncing a gateway key asks the gateway. When
+the gateway was down or still starting, the answer was a 400 with an internal
+message. It is now a 503 with the code `gateway_unavailable`: "The gateway is
+not available right now. Try again in a moment." The platform keeps the key as
+it was, so send the same request again. A delete can already have stopped the
+key on the gateway; the second request then completes it.
+
+When the gateway refuses the change itself, the answer stays a 400 with its
+reason. Revoking a key does not change: it holds on the platform at once, and
+the answer warns when the gateway could not be reached.
+
+**Limits:** when the connection ends before the gateway answers a create, the
+gateway can hold a key that the platform does not list. Nobody received its
+secret, and a gateway that syncs with the platform drops the key at one of its
+next syncs. Create the key again.
+
+Proof: `agentcc/tests/test_api_key_gateway_errors.py`.
+
+**Who notices:** a script that creates keys right after a deploy and reads the
+status. **What to do:** try again on a 503.
+
+### A caller's time limit no longer takes a connected account out of use
+
+- A connected account keeps serving its workspace when one caller's time limit
+  (`x-agentcc-timeout` or `x-agentcc-deadline-ms`) ends a request, when that
+  caller leaves, or when the gateway refuses the request itself, for example
+  for a budget. Each of these had put the account into cooldown for everyone.
+- The account still cools down after its own 429 or 5xx, and after the
+  gateway's own timeout. One exception: its failure may not count when the
+  gateway then refuses the retry. Messages and Google routes do not read
+  `x-agentcc-deadline-ms`, so there the gateway's timeout ends the call.
+- A 401 still marks it for sign-in, except on non-stream Google
+  `generateContent`, which does not yet report the account.
+- A caller's time limit also no longer counts as a failure of the shared Redis
+  connection in tool-call budgets, MCP approvals, rate-limit usage and
+  idempotency keys. A Redis that does not answer still does.
+
+Proof: `TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure`,
+`TestAccountPoolFailoverPastTheDeadlineCoolsOnlyTheCalledAccount`,
+`TestCallerDeadlineOnRequestStoresDoesNotOpenTheSharedBreaker`,
+`TestHungRedisOpensTheBreakerForRequestStores`.
 
 ### Provider failures name their cause class
 
@@ -167,6 +1271,29 @@ or credits are exhausted) or `provider_auth` (a provider 401 or 403). Codes,
 types and statuses are unchanged; a plain rate limit and the gateway's own
 refusals carry none. A stream that fails after it started carries the same
 metadata in its error event.
+
+### Org config loads: a failed page is asked for again, and a size limit
+
+- When the control plane does not answer one page of the org configs in time, or
+  answers it with a 5xx or 429, the gateway asks for that page again, up to
+  three times. Before, it started again at the first page.
+- All org configs of one load together may have 500 MiB. The setting is
+  `control_plane.org_sync_max_bytes` (`AGENTCC_ORG_SYNC_MAX_BYTES`). Above it
+  the gateway keeps the configs it has, and no organization is dropped. A
+  gateway that has just started does not get ready: `/readyz` answers 503 with
+  `waiting for the first org config load from the control plane`.
+- The startup sync and the periodic sync no longer load the same org configs
+  one directly after the other.
+
+Proof: `internal/tenant` `TestOrgSync_*`,
+`TestRunControlPlaneSync_LoadsTheOrgConfigsOnce`, `internal/config`
+`TestControlPlaneConfig_EffectiveOrgSyncMaxBytes`.
+
+**Who notices:** an operator whose org configs together come near 500 MiB. The
+warning `the org configs are very large` comes first, at 100 MiB. **What to
+do:** look for the ERROR line `the org configs are too large to load`, which
+names the size, the limit and the setting. Then raise the setting together with
+the gateway's memory, or make the configs smaller.
 
 ### MCP tool-span content capture
 
@@ -283,6 +1410,23 @@ Proof: `TestProviderPresetLoadBeforeValidation`,
 `TestHostedProfileProviderPresetKeepsExplicitInsecureRefusals` in the
 gateway's config and providers packages. Upstream request checks use synthetic local servers, not
 vendor APIs.
+
+### The console can tell whether SIEM export is on
+
+The MCP status answer (`GET /agentcc/gateways/{id}/mcp-status/`) now includes
+`features.siem_export`, the value of the platform's
+`AGENTCC_SIEM_EXPORT_ENABLED` switch. Before, the answer left it out, so the
+SIEM export card under Settings > General always said that the status could not
+be checked. The card now shows On or Off. The switch and its default (off) do not
+change.
+
+Proof: `test_mcp_status_reports_siem_export_feature_from_the_deployment_switch`
+covers the switch on, off and unset, with the gateway reachable and
+unreachable. It calls the view with a stubbed gateway probe.
+
+**Who notices:** anyone who opens Settings > General.
+**What to do:** nothing. On an install with the switch on, note that no schedule
+sends the queue: run `python manage.py agentcc_siem_deliver` regularly.
 
 ### Decision routes and checks on the request
 
@@ -807,13 +1951,18 @@ route now answers 404 `assistants_disabled` and sends nothing upstream
 (before, they were proxied). The default stays `true`.
 
 **U18. Register the alert and webhook Temporal schedules.**
-Email alerts and webhook retries are defined on two Temporal schedules in
-`futureagi/tfc/temporal/schedules/agentcc_alerts.py`:
-`agentcc-alerts-evaluator` (every minute) and `agentcc-webhook-delivery`
-(every 30 s). Run `python manage.py register_temporal_schedules` after the
-deploy, as for every new schedule; until it runs, request-level alert
-emails and a console Retry are still sent when Temporal accepts the start,
-but threshold alerts, alerts held by a cooldown and webhook retries wait.
+Email alerts and webhook events are sent by three Temporal schedules:
+`agentcc-alerts-evaluator` (every minute), in
+`futureagi/tfc/temporal/schedules/agentcc_alerts.py`, and
+`agentcc-webhook-delivery` (every 30 s) and `agentcc-webhook-maintenance`
+(every hour), in `futureagi/tfc/temporal/schedules/agentcc_webhooks.py`. The
+bootstrap step of the Helm chart and of the Compose files registers them. If
+your deploy sets `REGISTER_TEMPORAL_SCHEDULES=false` or has no such step, run
+`python manage.py register_temporal_schedules` after the deploy. Until it
+runs, request-level alert emails and a console Try again are still sent when
+Temporal accepts the start, but threshold alerts, alerts held by a cooldown,
+new webhook events and webhook retries wait. (Webhook events do not wait where
+a Celery Beat process runs.)
 The nullable `last_error` and `last_error_at` delivery-status columns on
 `AgentccEmailAlert` are added by `prism` migration
 `0037_email_alert_last_error` (metadata-only on PostgreSQL).
@@ -1108,8 +2257,7 @@ way, a per-model budget counts the request under the requested model.
   counts, and Gemini grounding. Such an attempt is marked `usage_estimated`,
   because the fee is the gateway's estimate of your own provider's bill.
 - A request with a server tool, pinned to a provider that cannot run it,
-  gets 403 `model_not_permitted` with `metadata.reason`
-  `server_tool_unsupported`, and no upstream is called.
+  gets 400 `server_tool_unsupported`, and no upstream is called.
 - Gemini grounded responses are never stored in the response cache, because
   the Gemini API terms forbid it.
 
@@ -1199,21 +2347,24 @@ platform's API does not offer it (C22).
 
 **C18. The guardrail policy header needs permission.** When the gateway has
 any guardrail rule in its config file, `X-Guardrail-Policy` from a key
-without `allow_policy_override` gets 403 before the provider is called, and
-an invalid value gets 400. Before, on a gateway whose rules were all on the
-output, the header could skip those rules. Every route a check on the
-request reads (C32) now reads the header, as `/v1/chat/completions` and
-`/v1/completions` do: `/v1/messages` and its `count_tokens`, `/v1beta`
-`generateContent`, `streamGenerateContent` and `countTokens`, and
-`/v1/responses`, streamed, not streamed or in the background, whether the
-request is passed through to the provider's own API or translated. A key
-with `allow_policy_override` gets `log-only`, `disabled` and `strict` there
-as on chat, and a key without it that sends the header gets 403 before the
-provider is called. Before, those routes ignored the header: a permitted
-override changed nothing, and a key without the permission was not
-refused. The routes in C35 read it too, the same way: `/v1/embeddings`,
-`/v1beta` `embedContent`, images, the audio routes, rerank, search, OCR,
-`/v1/videos`, the Assistants API and vector store search.
+without `allow_policy_override` gets 403 before the provider is called. A
+value that is not `log-only`, `disabled` or `strict` gets 400
+`invalid_policy`, also on a gateway with no such rule or with guardrails
+off. Before, on a gateway whose rules were all on the output, the header
+could skip those rules, and with no rule its value was not checked. Every
+route a check on the request reads (C32) now reads the header, as
+`/v1/chat/completions` and `/v1/completions` do: `/v1/messages` and its
+`count_tokens`, `/v1beta` `generateContent`, `streamGenerateContent` and
+`countTokens`, and `/v1/responses`, streamed, not streamed or in the
+background, whether the request is passed through to the provider's own API
+or translated. A key with `allow_policy_override` gets `log-only`,
+`disabled` and `strict` there as on chat, and a key without it that sends
+the header gets 403 before the provider is called. Before, those routes
+ignored the header: a permitted override changed nothing, and a key without
+the permission was not refused. The routes in C35 read it too, the same
+way: `/v1/embeddings`, `/v1beta` `embedContent`, images, the audio routes,
+rerank, search, OCR, `/v1/videos`, the Assistants API and vector store
+search.
 
 **C19. Deleting a key revokes it on the gateway.** Deleting a key in the
 console now revokes it on the gateway too; before, the delete only marked
@@ -1852,7 +3003,7 @@ logs. Rename a dimension of your own that uses one.
   `model_map_matched`, `model_map_provider`, `model_max_output_tokens`,
   `no_perf_disclosure`, `original_model`, `original_provider`,
   `output_tokens`, `privacy_mode`, `privacy_redacted`, `prompt_tokens`,
-  `provider_lock_target`, `provider_locked`, `quality`, `race_winner`,
+  `provider_lock_target`, `provider_locked`, `quality`,
   `request_unavailable`, `response_content_type`, `response_size_bytes`,
   `routing_rule`, `routing_strategy`, `routing_strategy_applied`,
   `tools_filtered`, `tools_requested`, `translation_drops`,
@@ -2371,9 +3522,11 @@ organization's checks ignore it, C18). Where the gateway has such rules, the
 key must allow it (`allow_policy_override`; without it, 403). It takes a
 mode, not policy ids. When both are sent,
 `X-Guardrail-Policy` wins. Before, the alias was ignored, so a request that
-sent it got the organization's checks unchanged. Where the gateway has
-such rules, a request that sends policy ids in it is now refused (403, or
-400 `invalid_policy` where the key allows overrides).
+sent it got the organization's checks unchanged. A request that sends policy
+ids in it, or any other value that is not one of the three modes, is now
+refused on every gateway, with or without such rules: 400 `invalid_policy`,
+or 403 where the gateway has such rules and the key does not allow
+overrides.
 
 **C64. A provider's own client timeout answers 504.** When the HTTP
 client timeout of an OpenAI-compatible, Azure or Bedrock provider (its
@@ -3220,6 +4373,12 @@ always wins. A virtual server that names no key, agent or user is open to
 every key of its organization. The MCP tools page's Virtual servers tab
 edits them.
 
+An MCP client can sign in to a virtual server for a person, who approves it
+on the console's consent page (`/gateway/mcp/authorize`).
+Approving gives the client new access, so the page needs the person's own
+password or OAuth sign-in: an API key, a SAML session and a session that
+support started get 403. The platform's own MCP server has the same rule.
+
 **N16. One record for every tool call.** Every `tools/call` through
 `/mcp` or a virtual server is recorded once, whatever its outcome:
 `success`, `is_error`, `denied` (with its code, such as `tool_denied` or
@@ -3231,12 +4390,16 @@ result only under content mode `full`, and never a key, a bearer or the
 session id. Every result a call returns carries
 `_meta["io.futureagi/tool_call"]` with that record's `tool_call_id`.
 
-- `GET /agentcc/mcp/tool-calls/` lists the organization's calls, newest
-  first, 50 to a page (`limit` up to 100), filtered by `run_id`,
-  `agent_id`, `api_key_id`, `server_id`, `tool` or `outcome` (each a comma
-  list), `billing_mode`, and `from` and `to` (ISO 8601).
-  `GET /agentcc/mcp/tool-calls/{id}/` is one call. The MCP tools page's
-  Tool calls tab shows them.
+- `GET /agentcc/mcp/tool-calls/` lists calls, newest first, 50 to a page
+  (`limit` up to 100), filtered by `run_id`, `agent_id`, `api_key_id`,
+  `server_id`, `tool` or `outcome` (each a comma list), `billing_mode`,
+  and `from` and `to` (ISO 8601). An organization Owner or Admin reads the
+  whole organization's calls; anyone else, and a workspace-bound API key,
+  reads only the calls made as that user. The same rule covers one call
+  (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
+  and the arguments and result shown on an approval
+  (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls tab
+  shows them.
 
 **N17. Apps from the connector catalogue.** The gateway ships a catalogue
 of apps (`agentcc-gateway/catalog/connectors`), and the Integrations page
@@ -4076,12 +5239,21 @@ neither served nor named is dropped, as before.
 ### Present but switched off
 
 - **Managed models and credits.** The code to serve models with FutureAGI's
-  own upstream keys, hold and settle prepaid credit, and answer 402 is in
-  this release, but nothing turns it on. No shipped config marks a provider
-  `managed: true`. Without one, the managed admin routes answer 404
-  `managed_models_disabled`, and the console offers no managed models (N7).
-  Do not mark a provider `managed: true` in this release: settled
-  managed spend does not reach the billing ledger yet.
+  own upstream keys (via Vercel AI Gateway at 0% default markup), hold and
+  settle prepaid credit, answer 402, drain settled spend into the billing
+  ledger (`drain_managed_settlements_activity`), and reconcile pending holds
+  (`reconcile_managed_reservations_activity`) is in this release, and stays
+  switched off by default. No shipped config marks a provider `managed: true`,
+  and `AGENTCC_MANAGED_MODELS_ON_FOR_NEW_ORGS` is unset by default. Without a
+  managed provider, managed admin routes answer 404 `managed_models_disabled`
+  and the console offers no managed models (N7).
+- **Self-hosted Stripe startup refusal and Redis requirement.** Self-hosted
+  deployments refuse startup (`ImproperlyConfigured`) if `STRIPE_SECRET_KEY`,
+  `WEBHOOK_SECRET_LIVE`, `WEBHOOK_SECRET_TEST`, or `STRIPE_API_BASE` is set
+  without `CLOUD_DEPLOYMENT`. Redis is required for shared budgets, run
+  budgets, and daily admission caps; without it, blocking budgets fail closed
+  with HTTP `503` (`budget_state_unavailable`) and daily cap activation returns
+  HTTP `409` (`admission_cap_ledger_unavailable`).
 - **Managed tools.** `tools.enabled` defaults to false, and a managed tool
   call answers 503 `managed_capability_unavailable`.
 - **Settings that nothing reads yet.** `security.*`,
@@ -4410,7 +5582,7 @@ their components in `frontend/src/sections/gateway/`.
 | U15                            | Migration `futureagi/model_hub/migrations/0135_encrypt_provider_and_secret_key_fields.py`, management command `futureagi/model_hub/management/commands/encrypt_provider_credentials.py` (`--dry-run`, `--repair`, `--reverse`), and Django `futureagi/model_hub/tests/test_provider_credential_encryption.py`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | U16                            | `TestR7OrgPluginsInstalled` (real binary, node switches off, a trusted proxy set: org `ip_acl`, a hard budget, a denied tool and an org alert rule each take effect; an org that set nothing is unaffected), `TestR7OrgSectionsEnforcedFollowsTheNode`, `TestR7OrgPluginsInstalledNoRedisForUnsetOrg`; `TestR7OrgIPACLEveryPipelineRoute`, `TestR7NodeIPACLEveryPipelineRoute`, `TestR7KeyAllowedIPsEveryPipelineRoute`, `TestR7OrgIPACLReadsTheTrustedClientIP`, `TestR7ClientIPPlugin`, `TestR7OrgIPACLAsyncJob`; key-gated routes `TestR7OrgIPACLKeyGatedRoutesWithTheNodeSwitch`, `TestR7iOrgIPACLKeyGatedRoutesWithoutTheNodeSwitch`; A2A `TestR7A2ATaskModelCallIPRules`, `TestR7A2ATaskModelCallNodeIPACL`; the trusted-proxy rule `TestR7iOrgIPACLEnforcedOnThePeerWithoutTrustedProxies`, `TestR7iOrgIPACLEnforcedWithTrustedProxies`, `TestR7iNodeIPACLSwitchKeepsOrgRulesWithoutTrustedProxies`, `TestR7iOrgIPACLKeyGatedRoutesWithoutTrustedProxies`, middleware `TestR7iResolvesClientIPAndOrgIPACLWarning`; vitest `OrgConfigEditor.R7iTrustedProxy.test.jsx`, `GatewaySettingsSection.R7ConsoleA.test.jsx`; batch items `TestR7fBatchItemsAreJudgedByTheSubmittingAddress` (real binary: with an org allow list, and with the node switch on, a batch submitted from an allowed address succeeds and one from an address outside the list is refused, including behind a trusted proxy), `TestR7fBatchIPRuleTextsMatchTheGateway`; `TestR7AssistantsSwitch`, `TestR7PrometheusPath` (U17)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | U17                            | `TestR7AssistantsSwitch` (33 routes, 0 upstream calls), `TestR7PrometheusPath` (custom path 200, `/-/metrics` 404, no admin token 401, no leading slash, unset keeps `/-/metrics`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| U18                            | `futureagi/tfc/temporal/schedules/agentcc_alerts.py` (`agentcc-alerts-evaluator`, `agentcc-webhook-delivery`), `futureagi/tfc/management/commands/register_temporal_schedules.py`, `futureagi/agentcc/migrations/0037_email_alert_last_error.py`, Django `test_email_alert_delivery_status.py` and `test_webhook_outbound_api.py`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| U18                            | `futureagi/tfc/temporal/schedules/agentcc_alerts.py` (`agentcc-alerts-evaluator`), `futureagi/tfc/temporal/schedules/agentcc_webhooks.py` (`agentcc-webhook-delivery`, `agentcc-webhook-maintenance`), `futureagi/tfc/management/commands/register_temporal_schedules.py`, `futureagi/agentcc/migrations/0037_email_alert_last_error.py`, Django `test_email_alert_delivery_status.py` and `test_webhook_outbound_api.py`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | U19                            | Go `internal/cache`: `TestR7RedisTLSSingleWorks`, `TestR7RedisTLSVerifiesServerName`, `TestR7RedisTLSUntrustedCertificateRefused`, `TestR7RedisTLSClusterWorks`, `TestR7RedisTLSClusterRefusesADatabase`, `TestR7RedisTLSSentinelWorks` (the password reaches the master, not the sentinels), `TestR7RedisTLSSentinelAddressIsTheMasterName`, `TestR7RedisTLSOffPlaintextModesWork`, `TestR7RedisTLSUnknownModeRefused`, `TestR7RedisTLSOffRealRedis`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | U20                            | `futureagi/tfc/temporal/schedules/agentcc_batches.py` (`agentcc-batches`), `futureagi/tfc/management/commands/register_temporal_schedules.py`, Django `test_batch_submit_idempotency.py`, `test_gateway_batch_availability.py`, `test_gateway_batch_owner.py`, `test_gateway_batch_scope.py`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | U21                            | `agentcc-gateway/internal/server/admin_orgs.go` (`PUT /-/orgs/{org_id}/config` and the bulk endpoint decode with `DisallowUnknownFields`, at this release and at the dev baseline, whose `AlertRuleConfig` has no `severity`); contract `r7_monitor_alert_severity_test.go`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -4477,7 +5649,7 @@ their components in `frontend/src/sections/gateway/`.
 | C58                            | `TestR7RouteHint`, `TestR7RequireCapability`, `TestR7RequireCapabilityChooseAuto`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | C61                            | frontend `EmailAlertDialog.R7Alerts.test.jsx` (`EmailAlertsCard (R7 alerts)`, `refuses a threshold outside its range before saving`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | C62                            | middleware `TestR7AgentccConfigHeaderExpandsIntoTheDocumentedHeaders`, `TestR7AgentccConfigHeaderExplicitHeaderWins`, `TestR7AgentccConfigHeaderRefusesWhatItCannotApply`, `TestR7AgentccConfigHeaderAcceptsUpTo16KiB`, `TestR7AgentccConfigHeaderReadsTheSDKNestedSections`, `TestR7AgentccConfigHeaderNestedExplicitHeaderWins`, `TestR7AgentccConfigHeaderNestedRefusals`, `TestR7AgentccConfigIgnoredIsExposedToBrowsers`, `TestR7ExactWholeNumber`; server `TestR7AgentccConfigHeaderEndToEnd`, `TestR7AgentccConfigHeaderSDKNestedEndToEnd`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| C63                            | middleware `TestR7GuardrailPolicyAliasIsReadAsXGuardrailPolicy`; server `TestR7GuardrailPolicyAliasEndToEnd`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| C63                            | middleware `TestR7GuardrailPolicyAliasIsReadAsXGuardrailPolicy`; server `TestR7GuardrailPolicyAliasEndToEnd`, `TestInvalidGuardrailPolicyRejectedWithoutActiveGuardrails`; guardrails `TestGuardrailPlugin_InvalidPolicyRejectedWithZeroStaticRules`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | C64                            | openai, azure and bedrock `TestR7RetryOnTimeout*ClientTimeoutIsAGatewayTimeout`; routing `TestR7CircuitBreakerCountsProviderTimeoutsWhateverTheList`; server `TestR7RetryOnTimeout`; openai (`timeout_test.go`) `TestChatCompletion_ProviderCeilingIsAGatewayTimeout`, `TestStreamChatCompletion_ProviderCeilingIsAGatewayTimeout`, `TestChatCompletion_StalledBodyIsAGatewayTimeout`, `TestStreamChatCompletion_StalledFirstChunkIsAGatewayTimeout`, `TestChatCompletion_UnreachableProviderStaysAnUpstreamError`, `TestChatCompletion_RequestDeadlineIsStillAGatewayTimeout`; `internal/providers/common` `TestTimedOut`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | C65                            | middleware `TestR7ClientRequestIDDedicatedHeaderWinsOverAProperty`; server `TestR7ClientRequestIDEndToEnd`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | C66                            | Go `internal/plugins/ratelimit`, through each route's handler (`r7_limits_routes_test.go`): `TestR7RoutesOrgRPMCounted` and `TestR7RoutesOrgTPMCounted` (chat completions, completions, Responses, Anthropic Messages, Gemini generateContent: the org's second request is refused, with each API's error), `TestR7RoutesAnthropicCountTokensCounted`, `TestR7RoutesNotCounted` (embeddings, images, audio speech, OCR, Assistants consume none of `global_rpm`, `per_key_rpm`, `per_user_rpm` and are served with the org over its limits), `TestR7RoutesPerUserRPM` (the body's user on completions and Responses; no user on Messages and Gemini), `TestR7RoutesCacheHitNotCountedOrRefused`; `TestR7OrgWideRPMSharedAcrossKeys`, `TestR7OrgWideRPMRefusedRequestConsumesNothing`, `TestR7OrgWideRPMHeaders`, `TestR7OrgWideRPMThroughGateway`, `TestR7OrgWideRPMAcrossReplicas` (two plugins on one Redis), `TestR7OrgTPMSettlesOnUsage`, `TestR7OrgTPMReservesThenRefundsAFailedCall`, `TestR7OrgTPMStreamWithoutUsageKeepsEstimate`, `TestR7OrgTPMHeaders`, `TestR7OrgTPMThroughGateway`, `TestR7OrgTPMThroughGatewayStream`, `TestR7OrgTPMAcrossReplicas`, `TestR7OrgTPMAcrossReplicasPassThroughUsage`, `TestR7PerKeyTPM`, `TestR7PerModelRPM`, `TestR7PerUserRPM`, `TestR7PerUserRPMThroughGateway`, `TestR7PerUserRPMKeyOwnerIsNotAUser`, `TestR7PerUserRPMLongUserIDs`, `TestR7PerUserRPMAcrossReplicasHashesLongIDs`, `TestR7OrgLimitNotCallerSettable`, `TestR7OrgLimitNotCallerSettableThroughGateway`, `TestR7OrgWideRPMOffWithTheNodeSwitch`, `TestR7OrgWideRPMNoLimitsNoRoundTripOrAlloc`; plugin level only, no route sends it today: `TestR7OrgTPMEmbeddings` (an embeddings request's estimate, for when the embeddings route applies the org's limits); `internal/redisstate`: `TestR7OrgWideRPMRedisRefusalCountsNothing`, `TestR7OrgTPMRedisSettleClampsAtZero`; the speech relays (`r7_limits_speech_test.go`): `TestR7SpeechRelaySessionsCountAgainstTheOrgsRPM`, `TestR7SpeechRelaySessionsCountAgainstPerKeyAndPerModelRPM`, `TestR7SpeechRelaySessionsAddNoTokens`, `TestR7SpeechRelaySessionsThatNameNoModelAreNotCountedPerModel`, `TestR7SpeechRelaySessionsAreRefusedWhileATokenLimitIsSpent`; console `settings/RateLimitingConfigTab.R7Limits.test.jsx`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |

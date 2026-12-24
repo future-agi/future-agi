@@ -16,11 +16,14 @@ read would stay short of it long after the part can be read again. So:
   the copy notes both again (``note_kept``);
 - it is kept for the shorter of its two limits (``Build.life``): nothing is
   shown more than MAX_AGE_S after it was read, however many copies it went
-  through, and an answer short of a part is kept DEGRADED_CACHE_S at most.
+  through, and an answer short of a part is kept DEGRADED_CACHE_S at most, and
+  no page is while its last build, a whole one, can be shown
+  (``analytics.short_of_last``).
 
 ``fresh`` is for a read that is to leave the page as it is now in the cache
-(a read ahead, a card built for another page's rows): inside it no page
-answers with its last build (``analytics.serve_last``).
+(a read ahead, a card built for another page's rows), or that nobody makes
+again for the newer one (a script's): inside it no page answers with its last
+build (``analytics.serve_last``).
 
 A build and ``fresh`` are the context's own, so the threads a build reads in
 (``analytics.prefetch``) note into the same build.
@@ -33,6 +36,10 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+
+import structlog
+
+logger = structlog.get_logger(__name__)
 
 # Nothing a page shows was read longer ago than this.
 MAX_AGE_S = 900
@@ -164,8 +171,8 @@ def mark_missed(what: str) -> None:
     when the answer short of it has gone is taken to stay so (filters no read
     of the window has time for, a project whose topics always fail): the next
     answer is kept as a whole one, a page's last build with it, and not read
-    again every DEGRADED_CACHE_S for nothing. After MISSED_S a miss is new
-    again."""
+    again every DEGRADED_CACHE_S for nothing. Once ``what`` has been read
+    (``not_missed``), and after MISSED_S, a miss is new again."""
     from django.core.cache import cache
 
     key = f"{MISSED_PREFIX}:{what}"
@@ -176,9 +183,20 @@ def mark_missed(what: str) -> None:
         if first is None:
             cache.set(key, now, MISSED_S)
     except Exception:  # noqa: BLE001 - nothing is kept in an outage anyway
-        pass
+        logger.warning("topics_miss_not_kept", exc_info=True)
     if first is None or now - first <= DEGRADED_CACHE_S:
         mark_degraded("missed")
+
+
+def not_missed(what: str) -> None:
+    """``what`` was read just now, so a miss of it before (``mark_missed``)
+    was a passing one, and says nothing of the next."""
+    from django.core.cache import cache
+
+    try:
+        cache.delete(f"{MISSED_PREFIX}:{what}")
+    except Exception:  # noqa: BLE001 - it goes by itself after MISSED_S
+        logger.warning("topics_miss_not_forgotten", exc_info=True)
 
 
 def mark_degraded(*reasons: str) -> None:
@@ -189,6 +207,12 @@ def mark_degraded(*reasons: str) -> None:
     build = _build.get()
     if build is not None:
         build.degraded.extend(reasons or ("degraded",))
+
+
+def short() -> bool:
+    """Whether the build under way is short of a part (``mark_degraded``)."""
+    build = _build.get()
+    return build is not None and bool(build.degraded)
 
 
 def left(at: float) -> int:

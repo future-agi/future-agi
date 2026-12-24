@@ -25,10 +25,12 @@ Every fact and assignment read goes through ``tracer.services.topics.store``
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
 import re
+from collections.abc import Callable
 from typing import Any, cast
 
 import structlog
@@ -37,7 +39,16 @@ from django.db.models import Count
 
 from tracer.models.topics import Topic, TopicConfig
 from tracer.serializers.topics import BUILTIN_LENSES
-from tracer.services.topics import analytics, freshness, measures, scope, store
+from tracer.services.topics import (
+    analytics,
+    freshness,
+    hour_counts,
+    measures,
+    pg_memory,
+    scope,
+    store,
+)
+from tracer.services.topics.explore import data_stamp
 from tracer.services.topics.measures import one_votes_measure
 
 logger = structlog.get_logger(__name__)
@@ -260,7 +271,10 @@ def load_topic(project, topic_id: str):
 def project_value(project, config, window, unit_ids, measure_id) -> float | None:
     unit = getattr(config, "unit", None) or "sessions"
     facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
-    value = measures.value(measure_id, facts)
+    measure = measures.resolve_thumbs(measures.parse_id(measure_id), facts)
+    if measure is None:
+        return None
+    value = measures.value(measure, analytics.holding(facts, project, measure, window))
     return None if value is None else float(value)
 
 
@@ -298,32 +312,87 @@ def _row(key, n, value, info, *, row_lens: str, sub: bool) -> dict:
     }
 
 
+def _value_reader(
+    project, unit, window, asg, field, measure_id, groups
+) -> Callable[[list], float | None]:
+    """``value(raws)``: the measure over the facts of the units ``asg`` sorts
+    into some raw topics (or sub-topics, by ``field``; None is none), of one
+    unit kind. A rate the units add up to is summed off their counts
+    (``groups``); any other measure is read for every topic at once."""
+    facts = store.facts(project, unit=unit, window=window)
+    measure = measures.resolve_thumbs(measures.parse_id(measure_id), facts)
+    if measure is None:
+        return lambda raws: None
+    mine: dict[str | None, dict] = {}
+    for row in groups or []:
+        if row["unit"] == unit:
+            raw = None if row[field] is None else str(row[field])
+            added = {k: v for k, v in row.items() if k not in hour_counts.GROUP_KEYS}
+            mine[raw] = hour_counts.added(mine.get(raw, {}), added)
+
+    @functools.cache
+    def units():
+        scoped = store.with_fact_scope(asg, project, window).filter(fact__unit=unit)
+        return analytics.holding(scoped, project, measure, window)
+
+    @functools.cache
+    def read() -> dict[str | None, dict]:
+        grouped = units().order_by().values(field)
+        with pg_memory.roomy(grouped.db):
+            return {
+                None if row[field] is None else str(row[field]): row
+                for row in grouped.annotate(**measures.aggregates(measure, "fact__"))
+            }
+
+    def value(raws: list) -> float | None:
+        if groups is not None:
+            row: dict = {}
+            for raw in raws:
+                row = hour_counts.added(row, mine.get(raw, {}))
+            held, found = analytics.group_value(measure, row)
+            if held:
+                return cast(float | None, found)
+        if len(raws) == 1:
+            row = read().get(raws[0], {})
+        elif measures.kind_of(measure) == measures.RATE:
+            rows = [read().get(raw, {}) for raw in raws]
+            row = {part: sum(r.get(part) or 0 for r in rows) for part in ("m_k", "m_n")}
+        else:
+            # A mean of several topics is no mean of theirs: read over them all.
+            both = units().filter(**{f"{field}__in": raws})
+            row = both.order_by().aggregate(**measures.aggregates(measure, "fact__"))
+        return cast(float | None, measures.from_aggregates(measure, row))
+
+    return value
+
+
 def gather_rows(
     project, config, row_lens, window, unit_ids, measure_id, topic_id=None
 ) -> list[dict]:
     """One row per topic of the lens (or per sub-topic of ``topic_id``) with
     its units ``n`` and measure ``v`` in the window. Merged topics count
-    under the topic they went into."""
+    under the topic they went into. The units and a rate they add up to are
+    summed from the hour counts (``analytics.topic_groups``), where those
+    hold the window and no hub filter narrows it; else from the units, and
+    any other measure, in one grouped read each (``_value_reader``)."""
     unit = getattr(config, "unit", None) or "sessions"
-    if topic_id:
-        asg = store.assignments(
-            project,
-            row_lens,
-            window=window,
-            unit_ids=unit_ids,
-            topic_ids=[topic_id],
-            include_other=False,
-        )
-        field = "sub_topic_id"
-    else:
-        asg = store.assignments(
-            project, row_lens, window=window, unit_ids=unit_ids, include_other=True
-        )
-        field = "topic_id"
-    counts = {
-        (None if row[field] is None else str(row[field])): row["n"]
-        for row in asg.order_by().values(field).annotate(n=Count("id"))
+    field = "sub_topic_id" if topic_id else "topic_id"
+    kept = {
+        "window": window,
+        "topic_ids": [topic_id] if topic_id else None,
+        "include_other": not topic_id,
     }
+    asg = store.assignments(project, row_lens, unit_ids=unit_ids, **kept)
+    groups = None
+    if unit_ids is None:
+        groups = analytics.topic_groups(project, row_lens, **kept)
+    counted = groups
+    if counted is None:
+        counted = asg.order_by().values(field).annotate(n=Count("id"))
+    counts: dict[str | None, int] = {}
+    for row in counted:
+        raw = None if row[field] is None else str(row[field])
+        counts[raw] = counts.get(raw, 0) + row["n"]
     if not counts:
         return []
     ids = [key for key in counts if key is not None]
@@ -341,22 +410,17 @@ def gather_rows(
         missing = [t for t in set(alias.values()) if t not in info]
         for t in Topic.objects.filter(project=project, id__in=missing).values(*fields):
             info[str(t["id"])] = t
-    groups: dict = {}
-    for raw, n in counts.items():
+    topics: dict = {}
+    # In one order whichever read counted them, as steps of one size keep it.
+    for raw, n in sorted(counts.items(), key=lambda item: str(item[0])):
         key = None if raw is None else alias.get(raw, raw)
-        group = groups.setdefault(key, {"raw": [], "n": 0})
+        group = topics.setdefault(key, {"raw": [], "n": 0})
         group["raw"].append(raw)
         group["n"] += n
-    facts = store.facts(project, unit=unit, window=window)
+    value_of = _value_reader(project, unit, window, asg, field, measure_id, groups)
     rows = []
-    for key, group in groups.items():
-        if key is None:
-            members = asg.filter(**{f"{field}__isnull": True})
-        else:
-            members = asg.filter(**{f"{field}__in": group["raw"]})
-        value = measures.value(
-            measure_id, facts.filter(id__in=members.values("fact_id"))
-        )
+    for key, group in topics.items():
+        value = value_of(group["raw"])
         rows.append(
             _row(
                 key,
@@ -856,6 +920,9 @@ def attach_why(
             unit_ids=unit_ids,
             topic_ids=[item["topic_id"] for item in targets],
             with_why=True,
+            # Only the rows' changes and links are read here: without their
+            # users, their days and the units their shares are of.
+            _context={"lean": True, "matched": 0},
         )
     except (ImportError, ValueError, LookupError):
         logger.warning("topics_explore_moved_why_failed", project_id=str(project.id))
@@ -894,6 +961,7 @@ def compute(
         topic_id=topic_id,
         filters=params.get("filters") or [],
         source=source,
+        stamp=data_stamp(project, lens),
     )
     # Explore's own copy of the card is as old as this one, and as short.
     kept = cache.get(key)

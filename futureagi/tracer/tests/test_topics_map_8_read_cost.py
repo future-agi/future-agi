@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections import Counter, defaultdict
 from datetime import timedelta
 
@@ -854,6 +855,64 @@ def test_rebuilds_at_once_are_capped_per_process(monkeypatch):
     assert ran == [1, 1, 2]
 
 
+def test_a_rebuild_takes_one_of_the_process_reader_connections(monkeypatch):
+    """The operator counts TOPICS_READER_CONNECTIONS for a process in
+    ``max_connections``: a map's rebuild is within it, not on top of it."""
+    from tracer.services.topics import analytics
+
+    readers = analytics._Slots(1)
+    monkeypatch.setattr(analytics, "_readers", lambda: readers)
+    go, ran = threading.Event(), []
+
+    def work():
+        ran.append(readers.free)
+        go.wait(10)
+
+    assert map_read._start_rebuild(work)
+    # Its other place for a rebuild is free, no connection is.
+    assert not map_read._start_rebuild(work)
+    go.set()
+    for thread in _rebuild_threads():
+        thread.join(10)
+    assert ran == [0] and readers.free == 1
+    # Neither the reader nor the place is lost when no thread can be had.
+    with monkeypatch.context() as patched:
+
+        def no_thread(*args, **kwargs):
+            raise RuntimeError("can't start new thread")
+
+        patched.setattr(threading.Thread, "start", no_thread)
+        for _ in range(map_read.REBUILD_THREADS + 1):
+            assert not map_read._start_rebuild(work)
+    assert readers.free == 1
+    assert map_read._start_rebuild(lambda: ran.append("again"))
+    for thread in _rebuild_threads():
+        thread.join(10)
+    assert ran == [0, "again"]
+
+
+def test_with_no_reader_connection_allowed_the_read_builds_the_map(
+    live_project, no_map_lobes, monkeypatch, settings
+):
+    """TOPICS_READER_CONNECTIONS=0 never opens one: a lapsed map is built in
+    the request, not served as it was until its hour is over."""
+    settings.TOPICS_READER_CONNECTIONS = 0
+    started: list = []
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    maps.model_for(live_project)
+    _lapse(live_project)
+    maps.group(live_project, "want", refunds, 1, prefix="new", days_ago=2)
+
+    result = maps.model_for(live_project)
+
+    cluster = next(c for c in result["clusters"] if c["id"] == str(refunds.id))
+    assert cluster["size"] == 7 and result["meta"]["refreshing"] is False
+    assert started == []
+
+
 def test_a_lapsed_read_past_the_cap_is_served_and_asks_again(
     live_project, no_map_lobes, monkeypatch
 ):
@@ -882,6 +941,81 @@ def test_a_lapsed_read_past_the_cap_is_served_and_asks_again(
     token = claim_single_flight_slot(slot, timeout_seconds=5)
     assert token is not None
     release_single_flight_slot(slot, token)
+
+
+def test_a_map_whose_rebuild_failed_is_tried_again_a_minute_on(
+    live_project, no_map_lobes, monkeypatch
+):
+    """Asked for again every few seconds, a lapsed map whose rebuild failed
+    was read again each time, while the database was already slow."""
+    from tracer.services.topics import analytics
+
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    started: list = []
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
+    maps.model_for(live_project)
+    _lapse(live_project)
+
+    def poll() -> bool:
+        refreshing: bool = maps.model_for(live_project)["meta"]["refreshing"]
+        return refreshing
+
+    def down(*args):
+        raise RuntimeError("canceling statement due to statement timeout")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(map_read, "_build", down)
+        assert poll() is True
+        started[0]()
+        assert [poll(), poll(), poll()] == [True] * 3
+    assert len(started) == 1
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 0)
+    assert poll() is True
+    assert len(started) == 2
+    started[1]()
+    assert poll() is False
+
+
+def test_a_map_whose_rebuild_was_killed_is_rebuilt_again_in_seconds(
+    live_project, no_map_lobes, monkeypatch
+):
+    """Its slot was held for five minutes, and the map stayed as it was."""
+    from tracer.services.topics import analytics
+
+    monkeypatch.setattr(analytics, "LOCK_LIFE_S", 2)
+    monkeypatch.setattr(analytics, "LOCK_RENEW_S", 0.2)
+    monkeypatch.setattr(analytics, "_keeper", analytics._Keeper())
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    started: list = []
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
+    maps.model_for(live_project)
+    _lapse(live_project)
+    maps.model_for(live_project)
+    maps.model_for(live_project)
+    assert len(started) == 1
+    # Its process is gone: nothing does that work, nor renews its slot.
+    time.sleep(2.5)
+    maps.model_for(live_project)
+    assert len(started) == 2
+
+    # One that goes on keeps its slot for longer than that.
+    slot = f"{_key(live_project)}:{map_read.REBUILD_STAMP}"
+    held: list = []
+    real = map_read._hour_build
+
+    def slow(*args, **kwargs):
+        time.sleep(3)
+        held.append(cache.get(slot))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(map_read, "_hour_build", slow)
+    started[1]()
+    assert len(held) == 1 and held[0] is not None
+    assert cache.get(slot) is None
 
 
 # ─── Redis: a build drops the one it replaces ────────────────────────────────

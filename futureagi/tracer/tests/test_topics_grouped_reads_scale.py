@@ -7,7 +7,10 @@
   in the background builds the next; a topic change still reads again at
   once, and a page with a part that could not be read is never kept as the
   last build. Reads that find no last build wait for one build together,
-  though the newest read moves while it runs.
+  though the newest read moves while it runs, and for a builder that was
+  killed only until its lock is no longer renewed. A last build says that a
+  newer one is on its way, stays on show while the newer one comes back short
+  of a part, and is not followed by another try without a pause.
 - A read ahead, and the card on All projects, are never answered with a last
   build, and nothing is kept past STALE_MAX_S after the oldest read in it
   (``freshness``), nor more than briefly when it is short of a part another
@@ -24,10 +27,12 @@ The hour counts those reads sum are tested in ``test_topics_hour_counts``.
 
 from __future__ import annotations
 
+import functools
 import os
 import threading
 import time
 import uuid
+from contextlib import nullcontext, suppress
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -37,11 +42,18 @@ from django.db import connection, connections, transaction
 from django.db.backends.signals import connection_created
 from django.test import override_settings
 
-from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
+from tracer.models.topics import (
+    Topic,
+    TopicAssignment,
+    TopicConfig,
+    TopicSessionFact,
+    TopicStatus,
+)
 from tracer.services.topics import (
     analytics,
     changes,
     detail_warm,
+    explore,
     freshness,
     hour_counts,
     measures,
@@ -52,7 +64,7 @@ from tracer.services.topics import (
     store,
     topic_detail,
 )
-from tracer.services.topics.explore import ahead
+from tracer.services.topics.explore import ahead, hurt
 from tracer.tests import test_topics_overview_2_reads as reads
 from tracer.tests.test_topics_overview_2_reads import (
     EVAL_ID,
@@ -69,6 +81,13 @@ pytestmark = pytest.mark.django_db
 # The Topics list's pinned world (every case the reads fold), as a fixture
 # of this module too.
 world = reads.world
+
+
+@pytest.fixture(autouse=True)
+def rebuilt_for_every_batch(monkeypatch):
+    """However new a page's last build is, a batch read since has it built
+    again: the test that says how often sets that back."""
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 0)
 
 
 # ── roomy ───────────────────────────────────────────────────────────────────
@@ -162,17 +181,55 @@ def later(monkeypatch):
 
 @pytest.mark.django_db(transaction=True)
 def test_a_new_batch_serves_the_last_build_while_the_next_is_read(world, later):
-    first = by_name(_list(world))
-    assert first["Refunds"]["sessions"] == 6
+    first = _list(world)
+    assert by_name(first)["Refunds"]["sessions"] == 6
+    assert "refreshing" not in first
     _new_batch(world)
 
-    served = by_name(_list(world))
-    assert served["Refunds"]["sessions"] == 6
+    # Told that a newer list is on its way, so it is asked for again.
+    assert _list(world) == {**first, "refreshing": True}
     assert len(later) == 1
 
     later.pop()()
-    rebuilt = by_name(_list(world))
-    assert rebuilt["Refunds"]["sessions"] == 7
+    rebuilt = _list(world)
+    assert by_name(rebuilt)["Refunds"]["sessions"] == 7
+    assert "refreshing" not in rebuilt
+    assert later == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_page_whose_sessions_are_always_being_read_is_built_once_a_minute(
+    world, later, monkeypatch
+):
+    """A page shown behind is asked for again every 5 s. With a batch read
+    between each two, every one of those reads built it again."""
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 60)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    first = _list(world)
+    _new_batch(world)
+    now += 61
+    assert _list(world) == {**first, "refreshing": True}
+    later.pop()()
+    batches = 1
+    for _ in range(11):
+        now += 5
+        batches += 1
+        _new_batch(world, minutes=5 + batches)
+        page = _list(world)
+        # The page as it is: no newer one is on its way.
+        assert by_name(page)["Refunds"]["sessions"] == 7
+        assert "refreshing" not in page
+    assert later == []
+    now += 5
+    assert _list(world)["refreshing"] is True
+    assert len(later) == 1
+    # A read ahead does not wait for the minute to be over.
+    later.pop()()
+    _new_batch(world, minutes=20)
+    with freshness.fresh():
+        page = _list(world)
+    assert by_name(page)["Refunds"]["sessions"] == 6 + batches + 1
     assert later == []
 
 
@@ -197,6 +254,28 @@ def test_a_topic_change_reads_again_at_once(world, later):
     rows = by_name(_list(world))
     assert rows["Refund requests"]["sessions"] == 7
     assert later == []
+
+
+def test_a_hidden_topics_page_read_first_leaves_the_list_its_counts(world):
+    """Hidden from its own page, which stays open and is read again at once,
+    before the list is: no topic asked for there is open, and what that read
+    kept was found as every topic's."""
+    refunds = world["refunds"]
+    before = by_name(_list(world))
+    refunds.status = TopicStatus.HIDDEN
+    refunds.save(update_fields=["status"])
+    page = _page(world)["topic"]
+    assert (page["hidden"], page["sessions"]) == (True, 6)
+
+    listed = _list(world)
+    rows = by_name(listed)
+    assert set(rows) == {"Billing", "New thing"}
+    for name, row in rows.items():
+        for part in ("sessions", "users", "measure", "outcomes"):
+            assert row[part] == before[name][part]
+    assert (rows["Billing"]["sessions"], rows["Billing"]["users"]) == (5, 3)
+    # Its sessions are Other's now, with the hidden and unsorted ones.
+    assert listed["other"]["sessions"] == 6 + 4
 
 
 def test_inside_a_transaction_a_page_is_built_at_once(world, later):
@@ -228,15 +307,55 @@ def test_with_no_reader_threads_the_page_is_built_at_once(world, monkeypatch):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_with_no_reader_threads_a_read_beside_the_build_is_told_of_it(
+    world, monkeypatch
+):
+    """Two people open the list after a batch: the first read builds it, the
+    second gets the build before it at once, and is told to ask again."""
+    monkeypatch.setattr(analytics, "reader_limit", lambda: 0)
+    monkeypatch.setattr(analytics, "_readers", lambda: analytics._Slots(0))
+    before = _list(world)
+    _new_batch(world)
+    building, go, built = threading.Event(), threading.Event(), []
+    body = analytics._overview_body
+
+    def slow(*args, **kwargs):
+        building.set()
+        assert go.wait(60)
+        return body(*args, **kwargs)
+
+    monkeypatch.setattr(analytics, "_overview_body", slow)
+
+    def first():
+        try:
+            built.append(_list(world))
+        finally:
+            connections.close_all()
+
+    thread = threading.Thread(target=first)
+    thread.start()
+    try:
+        assert building.wait(60)
+        assert _list(world) == {**before, "refreshing": True}
+        assert built == []
+    finally:
+        go.set()
+        thread.join(60)
+    (page,) = built
+    assert by_name(page)["Refunds"]["sessions"] == 7 and "refreshing" not in page
+    assert _list(world) == page
+
+
+@pytest.mark.django_db(transaction=True)
 def test_with_every_reader_busy_the_last_build_is_served(world, monkeypatch):
     """The readers are taken now, not switched off: nobody waits for a page
     that has a good last build."""
     _list(world)
     _new_batch(world)
-    monkeypatch.setattr(analytics, "_readers", lambda: analytics._Slots(0))
-    assert by_name(_list(world))["Refunds"]["sessions"] == 6
+    with monkeypatch.context() as busy:
+        busy.setattr(analytics, "_readers", lambda: analytics._Slots(0))
+        assert by_name(_list(world))["Refunds"]["sessions"] == 6
     # The page's next read, with a reader free, starts the rebuild.
-    monkeypatch.undo()
     started: list = []
     monkeypatch.setattr(
         analytics, "_rebuild_later", lambda lock, build: started.append(lock) or True
@@ -260,10 +379,11 @@ def test_the_change_cards_serve_their_last_build(world, later):
 
     first = read()
     _new_batch(world)
-    assert read() == first
+    assert read() == {**first, "refreshing": True}
     assert len(later) == 1
     later.pop()()
     assert later == []
+    assert "refreshing" not in read()
 
 
 def _page(world, **kwargs):
@@ -281,10 +401,12 @@ def _page(world, **kwargs):
 def test_a_topic_page_serves_its_last_build(world, later):
     assert _page(world)["topic"]["sessions"] == 6
     _new_batch(world)
-    assert _page(world)["topic"]["sessions"] == 6
+    served = _page(world)
+    assert (served["topic"]["sessions"], served["refreshing"]) == (6, True)
     assert len(later) == 1
     later.pop()()
-    assert _page(world)["topic"]["sessions"] == 7
+    rebuilt = _page(world)
+    assert rebuilt["topic"]["sessions"] == 7 and "refreshing" not in rebuilt
 
 
 @pytest.mark.django_db(transaction=True)
@@ -306,6 +428,93 @@ def test_a_page_missing_a_part_is_never_the_last_build(world, monkeypatch, later
 
 
 @pytest.mark.django_db(transaction=True)
+def test_a_topic_page_with_a_part_down_is_built_once_a_minute(
+    world, later, monkeypatch
+):
+    """Its release marks time out. Asked for again every 5 s, the page was
+    built again each time, on up to sixteen connections, while the database was
+    already short of time."""
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 60)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    built, down = [], ["marks"]
+    body = topic_detail._detail_body
+    monkeypatch.setattr(
+        topic_detail, "_detail_body", lambda ctx: built.append(1) or body(ctx)
+    )
+    assert _page(world)["topic"]["sessions"] == 6
+    marks = _failing("marks", topic_detail._markers, down)
+    monkeypatch.setattr(topic_detail, "_markers", marks)
+    _new_batch(world)
+
+    def poll(times: int) -> None:
+        nonlocal now
+        for _ in range(times):
+            now += 5
+            page = _page(world)
+            assert (page["topic"]["sessions"], page["refreshing"]) == (6, True)
+            while later:
+                later.pop()()
+
+    now += 60
+    poll(12)
+    assert len(built) == 2
+    poll(1)
+    assert len(built) == 3
+    # Read again: the next try, a minute on, is the page.
+    down.clear()
+    now += 55
+    poll(1)
+    page = _page(world)
+    assert page["topic"]["sessions"] == 7 and "refreshing" not in page
+    assert len(built) == 4 and later == []
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("name", ["list", "cards", "topic page", "all projects"])
+def test_a_rebuild_short_of_a_part_leaves_the_whole_page_on_show(
+    world, later, monkeypatch, name
+):
+    """The rebuild behind the page on screen misses a part another read may
+    find. Kept as the page's own copy, it was the next answer: "Nothing new"
+    in the place of the drop shown a moment before, with nothing to say that
+    it would be asked for again."""
+    project = world["project"]
+    key = org_overview._cache_key([project], WINDOW, "prev7", [])
+    module, body, read = {
+        "list": (analytics, "_overview_body", lambda: _list(world)),
+        "cards": (changes, "_cards_body", lambda: _cards(world, window=WINDOW)),
+        "topic page": (topic_detail, "_detail_body", lambda: _page(world)),
+        "all projects": (
+            org_overview,
+            "_compute",
+            lambda: org_overview.overview([project], window=WINDOW, compare="prev7"),
+        ),
+    }[name]
+    real, short = getattr(module, body), []
+
+    def build(*args, **kwargs):
+        if short:
+            freshness.mark_degraded("part")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, body, build)
+    whole = read()
+    _new_batch(world)
+    # All projects' copy is not named for the newest read: it lapses.
+    cache.delete(key)
+    behind = {**whole, "refreshing": True}
+    assert read() == behind
+    short.append(1)
+    later.pop()()
+    assert read() == behind
+    short.clear()
+    later.pop()()
+    assert "refreshing" not in read()
+    assert later == []
+
+
+@pytest.mark.django_db(transaction=True)
 def test_all_projects_serves_its_last_build_once_its_copy_expires(world, later):
     project = world["project"]
 
@@ -314,15 +523,18 @@ def test_all_projects_serves_its_last_build_once_its_copy_expires(world, later):
 
     first = read()
     cache.delete(org_overview._cache_key([project], WINDOW, "prev7", []))
-    assert read() == first
+    served = {**first, "refreshing": True}
+    assert read() == served
     assert len(later) == 1
     # A project's first sort, or a new grouping's, writes its progress to the
     # settings batch by batch: the page of all of them is not lost each time.
     config = TopicConfig.objects.get(project=project)
     config.backfill_progress = {"done": 50, "total": 900}
     config.save(update_fields=["backfill_progress", "updated_at"])
-    assert read() == first
+    assert read() == served
     assert len(later) == 2
+    later.pop()()
+    assert read() == first
 
 
 @pytest.mark.django_db(transaction=True)
@@ -366,6 +578,162 @@ def test_all_projects_short_of_one_is_read_again_soon(world, later, monkeypatch)
     assert read()["projects"][0]["new_topics"] == 1
     assert lives[2:] == [org_overview.CACHE_SECONDS]
     assert cache.get(last) is not None and later == []
+
+
+def _failing(name: str, real, down: list):
+    """``real``, which fails while ``name`` is in ``down``."""
+
+    @functools.wraps(real)
+    def call(*args, **kwargs):
+        if name in down:
+            raise RuntimeError("down")
+        return real(*args, **kwargs)
+
+    return call
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("filtered", [False, True], ids=["every session", "filtered"])
+@pytest.mark.parametrize("part", ["card", "lines"])
+def test_a_part_read_since_it_was_missed_is_missed_anew(
+    world, later, monkeypatch, part, filtered
+):
+    """A project's card, or a mover's line, fails once, is read for some
+    minutes, and fails once more: that page is not kept as a whole one, nor in
+    the place of the last whole one. A part still missed after it is."""
+    monkeypatch.setattr(org_overview, "MOVER_MIN_UNITS", 1)
+    project, down = world["project"], []
+    filters: list = []
+    if filtered:
+        filters = [{"column_id": "model", "filter_config": {"filter_value": "m"}}]
+        units = set(store.facts(project).values_list("unit_id", flat=True))
+        monkeypatch.setattr(scope, "matching_unit_ids", lambda *args, **kw: set(units))
+    key = org_overview._cache_key([project], WINDOW, "prev7", filters)
+    last = analytics.last_key("org", "all", {"key": key})
+    monkeypatch.setattr(changes, "cards", _failing("card", changes.cards, down))
+    lines, daily = org_overview._sparklines, analytics.daily
+
+    def sparklines(movers, **kwargs):
+        # The page's last read of the days, once every other is done.
+        assert movers
+        with monkeypatch.context() as patched:
+            patched.setattr(analytics, "daily", _failing("lines", daily, down))
+            lines(movers, **kwargs)
+
+    monkeypatch.setattr(org_overview, "_sparklines", sparklines)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+
+    def read(*missing) -> tuple[bool, dict]:
+        """The page read ahead without those parts: whether it is short of
+        them, so not kept while there is a whole one, and its last build."""
+        down[:] = missing
+        with monkeypatch.context() as patched:
+            lives: list = []
+            patched.setattr(
+                org_overview, "_cache_set", lambda key, value, life: lives.append(life)
+            )
+            org_overview._read_ahead(
+                [project], window=WINDOW, compare="prev7", filters=filters
+            )
+        assert all(life > freshness.DEGRADED_CACHE_S for life in lives)
+        assert len(lives) <= 1
+        return not lives, cache.get(last)["value"]
+
+    short, good = read()
+    assert not short
+    assert read(part) == (True, good)
+    # Whole again a minute later; the part is missed again eight minutes on.
+    now += 60
+    assert read() == (False, good)
+    now += 480
+    assert read(part) == (True, good)
+    # Still missed once that page has gone: that is how the page is now.
+    now += freshness.DEGRADED_CACHE_S + 1
+    short, page = read(part)
+    assert not short and page != good
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_part_that_always_fails_beside_one_that_does_not_settles(
+    world, later, monkeypatch
+):
+    """Where it falls short never reads, What users want always does: its
+    being read is no sign that the other one's miss was a passing one."""
+    project = world["project"]
+    real = analytics.topic_rows
+
+    @functools.wraps(real)
+    def rows(project, lens, **kwargs):
+        if lens == "short":
+            raise RuntimeError("down")
+        return real(project, lens, **kwargs)
+
+    monkeypatch.setattr(analytics, "topic_rows", rows)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    short: list = []
+    for _ in range(3):
+        with freshness.building() as page:
+            org_overview._compute([project], window=WINDOW, compare="prev7", filters=[])
+        short.append(bool(page.degraded))
+        now += freshness.DEGRADED_CACHE_S + 1
+    assert short == [True, False, False]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_list_whose_releases_were_not_read_is_read_again_soon(
+    world, later, monkeypatch
+):
+    """Its rows name no release only until the next read can say: it is no
+    whole answer, nor the list's last build, unless they still fail then."""
+    from tracer.services.topics import release_attribution
+
+    release = {"id": "m1", "name": "Prompt v2.4", "at": at(days=3)}
+    refunds = str(world["refunds"].id)
+    down = [True]
+
+    def attribute_many(project, lens, ids, **kwargs):
+        if down[0]:
+            raise RuntimeError("canceling statement due to statement timeout")
+        return {refunds: [{**release, "attributed": True, "rule": "rate_gap"}]}
+
+    monkeypatch.setattr(release_attribution, "attribute_many", attribute_many)
+    lives: list = []
+    lasts: list = []
+    life, call = freshness.life, analytics._cache_call
+
+    def cache_call(method, *args):
+        if method == "set" and args[0].startswith(analytics.STALE_PREFIX):
+            lasts.append(not args[0].endswith(":handed"))
+        return call(method, *args)
+
+    monkeypatch.setattr(
+        freshness, "life", lambda *a: lives.append(life(*a)) or lives[-1]
+    )
+    monkeypatch.setattr(analytics, "_cache_call", cache_call)
+
+    def named() -> str | None:
+        row = by_name(_list(world, daily_measure=True))["Refunds"]
+        return (row["release"] or {}).get("name")
+
+    assert named() is None
+    assert (lives, lasts) == ([freshness.DEGRADED_CACHE_S], [False])
+    # The next batch's list reads them, and is a whole one.
+    what = f"releases:{world['project'].id}:want:resolution_rate"
+    missed = f"{freshness.MISSED_PREFIX}:{what}"
+    cache.set(missed, cache.get(missed) - freshness.DEGRADED_CACHE_S - 1, 60)
+    down[0] = False
+    _new_batch(world)
+    assert named() == "Prompt v2.4"
+    assert lives[1] > freshness.DEGRADED_CACHE_S and lasts[1:] == [True]
+    # Missed once more after it: the list before is not lost to it.
+    down[0] = True
+    _new_batch(world, minutes=6)
+    assert named() == "Prompt v2.4"
+    later.pop()()
+    assert (lives[2:], lasts[2:]) == ([], [False])
+    assert named() == "Prompt v2.4"
 
 
 @pytest.mark.django_db(transaction=True)
@@ -565,7 +933,7 @@ def test_all_projects_card_agrees_with_its_row_after_a_rebuild(
     _many(world, 60, at(hours=4), "unresolved")
     _new_batch(world)
     cache.delete(key)
-    assert read() == first
+    assert read() == {**first, "refreshing": True}
     (rebuild,) = later
     del later[:]
     rebuild()
@@ -876,6 +1244,113 @@ def test_a_build_short_of_a_part_never_takes_the_last_builds_place(later):
     assert cache.get(last)["value"] == "whole again"
 
 
+def _behind(page: str) -> str:
+    return f"{page}, behind"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("how", ["fails", "is not to be kept", "is short"])
+def test_a_page_whose_rebuild_came_to_nothing_is_tried_again_a_minute_on(
+    later, monkeypatch, how
+):
+    """Its reads meanwhile get the last build, and are told to ask again: one
+    of them builds the page once the minute is over."""
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 60)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    last = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}"
+    builds: list = []
+
+    def build():
+        builds.append(1)
+        if len(builds) != 2:
+            return f"whole {len(builds)}", True
+        if how == "fails":
+            raise RuntimeError("down")
+        if how == "is short":
+            freshness.mark_degraded("part")
+        return "short", how != "is not to be kept"
+
+    def poll() -> str:
+        page = analytics.serve_last(last, lambda: None, build, _behind)
+        while later:
+            with suppress(RuntimeError):
+                later.pop()()
+        return page
+
+    assert poll() == "whole 1"
+    now += 61
+    for _ in range(12):
+        assert poll() == "whole 1, behind"
+        now += 5
+    assert len(builds) == 2
+    assert poll() == "whole 1, behind"
+    # The one built then is the page, however lately the one before failed.
+    assert len(builds) == 3 and poll() == "whole 3"
+
+
+def test_a_build_nobody_needs_any_more_did_not_fail(monkeypatch):
+    """A read ahead that ends with the page it was started beside
+    (``analytics.beside``) says nothing of the next build of its own page."""
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 60)
+    last = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}"
+
+    def build(error):
+        raise error
+
+    with pytest.raises(analytics.ReadNotNeeded):
+        analytics.build_and_keep(last, lambda: build(analytics.ReadNotNeeded()))
+    assert not analytics.tried_lately(last)
+    with pytest.raises(RuntimeError):
+        analytics.build_and_keep(last, lambda: build(RuntimeError("down")))
+    assert analytics.tried_lately(last)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_with_no_reader_threads_a_short_build_is_not_shown_for_a_whole_one(
+    monkeypatch,
+):
+    """The read that built it answers as the ones after it do."""
+    monkeypatch.setattr(analytics, "reader_limit", lambda: 0)
+    last = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}"
+    builds = iter(["whole", "short", "whole again"])
+
+    def build():
+        made = next(builds)
+        if made == "short":
+            freshness.mark_degraded("part")
+        return made, True
+
+    def read():
+        return analytics.serve_last(last, lambda: None, build, _behind)
+
+    assert [read(), read(), read()] == ["whole", "whole, behind", "whole again"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_page_built_after_one_that_failed_is_not_said_to_be_behind():
+    """The first builds of a page, with no last build to show: the failed one
+    is no sign that the whole one after it is not the newest."""
+    last = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}"
+    builds: list = []
+
+    def build():
+        builds.append(1)
+        if len(builds) == 1:
+            raise RuntimeError("down")
+        return "whole", True
+
+    def read():
+        return analytics.serve_last(last, lambda: None, build, _behind)
+
+    with pytest.MonkeyPatch.context() as minute:
+        minute.setattr(analytics, "REBUILD_EVERY_S", 60)
+        with pytest.raises(RuntimeError):
+            read()
+        assert [read(), read()] == ["whole", "whole"]
+    assert len(builds) == 2
+
+
 @pytest.mark.django_db(transaction=True)
 def test_a_rebuild_outlives_the_read_it_was_started_in():
     """Started by a read beside a page (``analytics.beside``), it goes on once
@@ -1046,6 +1521,127 @@ def test_a_shared_read_past_its_lock_lets_no_other_reads_lock_go(monkeypatch):
     assert cache.get(locks[1]) is None
 
 
+@pytest.fixture
+def quick_locks(monkeypatch):
+    """A lock that is not renewed goes in two seconds, not LOCK_LIFE_S; renewed
+    by a thread of the test's own, not one that sleeps LOCK_RENEW_S already.
+    Ten times a life, so a short stall loses none."""
+    monkeypatch.setattr(analytics, "LOCK_LIFE_S", 2)
+    monkeypatch.setattr(analytics, "LOCK_RENEW_S", 0.2)
+    monkeypatch.setattr(analytics, "_keeper", analytics._Keeper())
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("lock_cache", "quick_locks")
+@pytest.mark.parametrize("fresh", [False, True], ids=["a read", "a read ahead"])
+def test_a_page_whose_builder_was_killed_is_built_again_at_once(monkeypatch, fresh):
+    """Its process takes the lock and is gone: nothing renews it."""
+    page = _Page()
+    page.go.set()
+    with monkeypatch.context() as killed:
+
+        def gone(*args):
+            raise SystemExit
+
+        # Neither the read nor the end of its lock is reached.
+        killed.setattr(analytics, "_held", gone)
+        with pytest.raises(SystemExit):
+            page.read()
+    assert cache.get(f"{page.last}:building") is not None
+
+    began = time.monotonic()
+    with freshness.fresh() if fresh else nullcontext():
+        assert page.read() == {"build": 1}
+    assert time.monotonic() - began < analytics.REBUILD_LOCK_S / 4
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("lock_cache", "quick_locks")
+@pytest.mark.parametrize("kind", ["page", "behind", "shared", "releases"])
+def test_a_lock_is_kept_for_as_long_as_its_read_goes_on(kind):
+    """Past the life of a lock that nobody renews, then let go."""
+    from tracer.services.topics import release_attribution
+
+    lock, held = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}:building", []
+
+    def body():
+        for _ in range(7):
+            time.sleep(0.5)
+            held.append(cache.get(lock))
+        return "read", True
+
+    if kind == "page":
+        last = lock.removesuffix(":building")
+        assert analytics.serve_last(last, lambda: None, body) == "read"
+    elif kind == "behind":
+        assert analytics._rebuild_later(lock, body)
+        for thread in threading.enumerate():
+            if thread.name == "topics-rebuild":
+                thread.join(60)
+    elif kind == "releases":
+        lock = f"{lock}:running"
+        key = lock.removesuffix(":running")
+        assert release_attribution._once(key, body) == ("read", True)
+    else:
+        with pytest.MonkeyPatch.context() as patched:
+            taken = analytics._take
+
+            def take(name, seconds):
+                nonlocal lock
+                lock = name
+                return taken(name, seconds)
+
+            patched.setattr(analytics, "_take", take)
+            read = analytics.shared_read(
+                "rows", uuid.uuid4(), "want", {}, body, stamp="s"
+            )
+        assert read == ("read", True)
+    assert len(held) == 7 and None not in held and len(set(held)) == 1
+    assert cache.get(lock) is None
+
+
+@pytest.mark.usefixtures("lock_cache", "quick_locks")
+def test_a_lock_is_not_renewed_for_ever(monkeypatch):
+    """A read that hangs holds its page for as long as it may take at most,
+    and another read's lock is not renewed for it."""
+    lock = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}:building"
+    token, taken = analytics._take(lock, analytics.LOCK_LIFE_S)
+    assert taken
+    with analytics._held(lock, token, 1):
+        ends = time.monotonic() + 20
+        while cache.get(lock) is not None and time.monotonic() < ends:
+            time.sleep(0.05)
+        assert cache.get(lock) is None
+        cache.set(lock, "another", 1)
+        time.sleep(1.5)
+        assert cache.get(lock) is None
+    # The thread that renews them ends with the last of them.
+    ends = time.monotonic() + 10
+    while analytics._keeper.thread is not None and time.monotonic() < ends:
+        time.sleep(0.05)
+    assert analytics._keeper.thread is None and analytics._keeper.held == {}
+
+
+def test_with_no_thread_to_renew_it_a_lock_is_taken_for_the_whole_read(monkeypatch):
+    lock = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}:building"
+    monkeypatch.setattr(analytics, "_keeper", analytics._Keeper())
+    monkeypatch.setattr(analytics, "LOCK_LIFE_S", 1)
+
+    class NoneLeft:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(analytics.threading, "Thread", NoneLeft)
+    token, _ = analytics._take(lock, analytics.LOCK_LIFE_S)
+    with analytics._held(lock, token, 30):
+        time.sleep(1.5)
+        assert cache.get(lock) == token
+    assert cache.get(lock) is None
+
+
 def test_a_build_whose_reader_died_holds_nobody_past_its_lock(monkeypatch):
     page = _Page()
     page.go.set()
@@ -1206,6 +1802,72 @@ def test_an_eval_measure_still_reads_the_units(world):
     """A measure the hour counts do not hold reads every unit, as before."""
     rows = by_name(_list(world, measure_id=f"eval:{EVAL_ID}"))
     assert rows["Refunds"]["measure"]["value"] == pytest.approx(0.5)
+
+
+# ── Explore ─────────────────────────────────────────────────────────────────
+def _explore(world, view: str) -> dict:
+    """One view as its page asks for it: the answer kept under the request
+    and the data stamp, else drawn and kept."""
+    request = {
+        "lens": "want",
+        "window": WINDOW,
+        "compare": "prev7",
+        "measure_id": "resolution_rate",
+        "topic_id": None,
+        "params": {"filters": [], "unit": "sessions"},
+    }
+    key = explore.result_key(view, world["project"], **request)
+    return explore.kept(key) or explore.run(
+        view,
+        world["project"],
+        **request,
+        unit_ids=None,
+        source=explore.SOURCE_LIVE,
+        keep_as=key,
+    )
+
+
+def test_explore_shows_an_edit_and_a_batch_at_once(world):
+    """Each card also keeps what it read, for two minutes. That copy was found
+    again after an edit or a new batch, and kept as the new answer for as long
+    as an answer lives."""
+
+    def moved():
+        """The topics named, and the rate the week ends on."""
+        items = _explore(world, "moved")["items"]
+        return {item["name"] for item in items}, items[-1]["value"]
+
+    def silent():
+        items = _explore(world, "silent")["items"]
+        return {item["name"]: item["sessions"] for item in items}["Refunds"]
+
+    names, end = moved()
+    assert {"Refunds", "Billing"} <= names and end == pytest.approx(9 / 16, abs=0.001)
+    assert silent() == 6
+    billing = Topic.objects.filter(pk=world["billing"].pk)
+    billing.update(status=TopicStatus.MERGED, merged_into=world["refunds"])
+    names, _ = moved()
+    assert "Refunds" in names and "Billing" not in names
+    _new_batch(world)
+    _, end = moved()
+    assert end == pytest.approx(10 / 17, abs=0.001)
+    assert silent() == 6 + 5 + 1
+
+
+def test_who_is_hit_hardest_is_read_again_after_a_batch(world, monkeypatch):
+    read: list = []
+
+    def compute(project, **kwargs):
+        read.append(1)
+        return hurt.envelope(
+            title=hurt.TITLE, state="ok", items=[{"name": "Refunds", "n": len(read)}]
+        )
+
+    monkeypatch.setattr(hurt, "_compute", compute)
+    assert _explore(world, "hurt")["items"][0]["n"] == 1
+    assert _explore(world, "hurt")["items"][0]["n"] == 1
+    _new_batch(world)
+    assert _explore(world, "hurt")["items"][0]["n"] == 2
 
 
 # ── Which groups ────────────────────────────────────────────────────────────

@@ -13,8 +13,7 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import TopicsActionSlot from "src/sections/topics/TopicsActionSlot";
 import { InertDatePill } from "./HubFrame";
 import {
-  orgFieldsError,
-  orgFieldsStale,
+  orgFieldsNote,
   orgFilterProperties,
   useOrgFilterFields,
 } from "./orgFilterApi";
@@ -65,7 +64,6 @@ export default function OrgScope({
     () => orgFilterProperties(fields.data?.fields),
     [fields.data],
   );
-  const staleText = orgFieldsStale(fields.data);
   const applied = rows.length;
   const icon = <Iconify icon="solar:filter-linear" width={14} />;
   return (
@@ -114,10 +112,8 @@ export default function OrgScope({
             // says it is loading, not "No properties found".
             catalogLoading={fields.isLoading}
             // Fields kept from an earlier read are listed, with a line that
-            // says so and Retry.
-            catalogError={fields.isError || staleText !== null}
-            catalogErrorText={orgFieldsError(fields) ?? staleText}
-            onCatalogRetry={readAgain}
+            // says so and Retry, or that they are being read again.
+            {...orgFieldsNote(fields, readAgain)}
             skillFields={false}
             aiGrounding="schema"
             aiPlaceholder="Ask AI — e.g. 'show sessions with errors'"

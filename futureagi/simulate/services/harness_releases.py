@@ -74,6 +74,7 @@ from simulate.services.hosted_harness import (
     create_hosted_job,
     next_run_cycle,
     revoke_prior_attempt_credentials,
+    still_stopping_error,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.hosted_runner import TARGET_API_KEY_ENV
@@ -493,15 +494,16 @@ def base_suite_of(suites: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     """Select the release's primary base suite, matching `readyEnvironments.js`."""
     if not suites:
         return None
-    for suite in suites:
+    latest = list(reversed(suites))
+    for suite in latest:
         if str(suite.get("name") or "").endswith("_base"):
             return dict(suite)
-    for suite in suites:
+    for suite in latest:
         scenario_count = int(suite.get("scenario_count") or 0)
         origins = suite.get("origins") or {}
         if origins.get("base") == scenario_count:
             return dict(suite)
-    return dict(suites[0])
+    return dict(latest[0])
 
 
 def serialize_releases(
@@ -4396,11 +4398,9 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 )
             return locked, False
         if _parked_attempt_stopping(locked):
-            raise _error(
-                "customization_still_stopping",
+            raise still_stopping_error(
+                "customization",
                 "This copy is still stopping. Try again in a moment.",
-                409,
-                retryable=True,
             )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})
