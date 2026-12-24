@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -413,6 +414,14 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		if !result.Allowed {
 			releaseHolds()
 			rc.Metadata["budget_blocked_by"] = result.BlockedBy
+			if est > 0 { // the message states the spend alone, which can be below the limit
+				budget := result.BlockedBy
+				if strings.HasPrefix(budget, "user:") {
+					budget = "user" // the caller's value, which can be an e-mail address
+				}
+				slog.Info("budget: call refused", "request_id", rc.RequestID, "budget", budget, "model", id.model,
+					"estimate_usd", est, "prompt_tokens", billing.EstimateInputTokens(rc.Request))
+			}
 			stampRefusal(rc, result.BlockedLevel, result.BlockedPeriod, result.BlockedPeriodStart, tenant.BudgetActionBlock)
 			return pipeline.ResultError(trackerBudgetBlock(trackerScope(result.BlockedBy), result.BlockMsg, result.BlockedPeriod, result.BlockedPeriodStart, p.clock()))
 		}
@@ -678,11 +687,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 		switch judgeHold(c.limit, spend, held, holdAmt, strict) {
 		case limitSpent:
-			msg := fmt.Sprintf("org budget exceeded: spent $%s of $%s %s limit", usdAmount(spend), usdAmount(c.limit), c.period)
-			if c.level != "org" {
-				msg = fmt.Sprintf("%s '%s' budget exceeded: spent $%s of $%s %s limit", c.level, c.key, usdAmount(spend), usdAmount(c.limit), c.period)
-			}
-			if err := past(msg); err != nil {
+			if err := past(spentMessage(c.level, c.key, "", spend, c.limit, c.period)); err != nil {
 				return err
 			}
 		case overWorstCase:
@@ -722,8 +727,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			}
 			switch judgeHold(modelLimit, ms, modelHeld[cm], holdAmt, strict) {
 			case limitSpent:
-				msg := fmt.Sprintf("%s '%s' per-model budget exceeded: %s spent $%s of $%s %s limit", c.level, c.key, named, usdAmount(ms), usdAmount(modelLimit), c.period)
-				if err := past(msg); err != nil {
+				if err := past(spentMessage(c.level, c.key, named, ms, modelLimit, c.period)); err != nil {
 					return err
 				}
 			case overWorstCase:
@@ -1254,7 +1258,7 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext) {
 	if !p.unpricedWarned.first(model) {
 		return
 	}
-	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, or at $0 without one",
+	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, or at $0 without one or on Future AGI credits",
 		"alert", "budget_cost_source_unpriced",
 		"cost_source", string(models.CostSourceUnpriced),
 		"model", model,

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from omega_hub import conf
@@ -18,7 +19,7 @@ from omega_hub.models import (
     Report,
     Submission,
 )
-from omega_hub.services import bundle_locks, checker_presence, notify
+from omega_hub.services import bundle_locks, checker_presence, notify, outbox
 
 
 def _age(value, now) -> float:
@@ -66,6 +67,8 @@ def snapshot(*, now=None) -> dict[str, float]:
         "omega_hub_checker_errors_total_1h": float(errors.count()),
         "omega_hub_email_outbox_pending": float(outbox_pending.count()),
         "omega_hub_email_outbox_oldest_pending_age_seconds": _age(oldest_pending, now),
+        "omega_hub_email_outbox_dead": float(outbox.given_up().count()),
+        "omega_hub_email_outbox_dead_untold": float(_untold().count()),
         # Zero means no checker has claimed yet; queue age is the separate
         # signal used for stall paging and avoids false pages after idle time.
         "omega_hub_checker_seconds_since_last_claim": _age(latest_claim, now),
@@ -78,6 +81,19 @@ def snapshot(*, now=None) -> dict[str, float]:
         "omega_hub_ops_alert_recipients": float(len(notify.ops_recipients())),
         "omega_hub_bundle_locks_overdue": float(bundle_locks.overdue(now)),
     }
+
+
+def _untold() -> QuerySet[EmailOutbox]:
+    """The given-up emails that no delivered page has named yet: these page. In a long outage the
+    page is lost too, so the alert lasts until one arrives. A lost page does not count itself."""
+    lost = outbox.given_up().exclude(template="ops_alert")
+    pages = EmailOutbox.objects.filter(
+        template="ops_alert",
+        subject=notify.alert_subject("omega_hub_email_dead"),
+        status=EmailOutboxStatus.SENT,
+    )
+    told = _first(pages.order_by("-created_at"), "created_at")
+    return lost if told is None else lost.filter(dead_at__gt=told)
 
 
 def storage_ready() -> dict[str, float]:

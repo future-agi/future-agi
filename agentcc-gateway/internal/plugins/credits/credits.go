@@ -46,6 +46,7 @@ type Plugin struct {
 	// model unpriced, its max output unknown and the org's
 	// default_max_tokens_estimate unset. Set them before the gateway serves.
 	prices       models.PriceLookup
+	ownKeyPrices models.PriceLookup // prices for a prepaid key's call on the org's own provider; nil reads prices
 	maxOutput    func(providerID, model string) int
 	orgMaxTokens func(orgID string) int
 }
@@ -150,6 +151,10 @@ func (p *Plugin) SetSettings(s Settings) { p.settings = s }
 // SetPrices sets the price lookup worst-case estimates read, at call time
 // (the gateway's injected Handlers.Deps().Prices).
 func (p *Plugin) SetPrices(prices models.PriceLookup) { p.prices = prices }
+
+// SetOwnKeyPrices sets the price lookup a prepaid key's hold reads for a call
+// on the org's own provider, which the org's managed credit never pays for.
+func (p *Plugin) SetOwnKeyPrices(prices models.PriceLookup) { p.ownKeyPrices = prices }
 
 // SetMaxOutput sets the lookup of a model's max output tokens; 0 is unknown.
 func (p *Plugin) SetMaxOutput(fn func(providerID, model string) int) { p.maxOutput = fn }

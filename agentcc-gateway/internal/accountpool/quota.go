@@ -351,6 +351,31 @@ func (q *QuotaTracker) IsCapped(acct *Account) bool {
 	return false
 }
 
+// hold is what keeps acct from taking a request now: a cap it has reached (the
+// daily token cap resets at the next UTC day, the monthly USD cap at the next
+// UTC month), or else its cooldown. A resting hold with no wait is an account
+// whose calls in flight hold what is left of a cap (Reserve).
+func (q *QuotaTracker) hold(acct *Account) AccountHold {
+	now := q.now().UTC()
+	snap := q.Snapshot(acct)
+	h := AccountHold{Reason: HoldResting, Provider: acct.Provider}
+	if snap.CooldownUntil != nil {
+		h.Wait = snap.CooldownUntil.Sub(now)
+	}
+	if snap.DailyTokenCap > 0 && snap.DailyTokensUsed >= snap.DailyTokenCap {
+		h.Reason, h.Cap = HoldCapped, "daily token cap"
+		h.ResetsAt = time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC)
+	}
+	if snap.MonthlyUSDCap > 0 && snap.MonthlyUSDUsed >= snap.MonthlyUSDCap {
+		h.Reason, h.Cap = HoldCapped, "monthly spend cap"
+		h.ResetsAt = time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	if h.Reason == HoldCapped {
+		h.Wait = h.ResetsAt.Sub(now)
+	}
+	return h
+}
+
 // Snapshot computes a live QuotaSnapshot for acct.
 func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 	if acct == nil {
