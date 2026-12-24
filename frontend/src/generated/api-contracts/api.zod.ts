@@ -12253,7 +12253,7 @@ export const AgentccMcpApprovalsListResponse = zod.object({
       org_id: zod.string().min(1),
       virtual_server_id: zod.string().min(1),
       tool: zod.string().min(1),
-      args_hash: zod.string().min(1),
+      args_hash: zod.string().min(1).optional(),
       agent_run_id: zod.string().min(1).optional(),
       principal: zod.object({
         kind: zod.string().min(1),
@@ -12341,7 +12341,7 @@ export const AgentccMcpApprovalsReadResponse = zod.object({
     org_id: zod.string().min(1),
     virtual_server_id: zod.string().min(1),
     tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
+    args_hash: zod.string().min(1).optional(),
     agent_run_id: zod.string().min(1).optional(),
     principal: zod.object({
       kind: zod.string().min(1),
@@ -12448,7 +12448,7 @@ export const AgentccMcpApprovalsDecisionCreateResponse = zod.object({
     org_id: zod.string().min(1),
     virtual_server_id: zod.string().min(1),
     tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
+    args_hash: zod.string().min(1).optional(),
     agent_run_id: zod.string().min(1).optional(),
     principal: zod.object({
       kind: zod.string().min(1),
@@ -84666,6 +84666,16 @@ export const OmegaHubV1ReviewSubmissionsTakeOverCreateParams = zod.object({
 export const OmegaHubV1ReviewSubmissionsTakeOverCreateBody = zod
   .looseObject({})
   .describe("No body: send nothing, or {}.");
+
+export const OmegaHubV1ReviewVersionsUnyankCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  version: zod.string(),
+});
+
+export const OmegaHubV1ReviewVersionsUnyankCreateBody = zod.object({
+  note: zod.string(),
+});
 
 export const OmegaHubV1ReviewVersionsYankCreateParams = zod.object({
   publisher: zod.string(),
@@ -215168,6 +215178,14 @@ export const UsageV2AddonDeleteResponse = zod.object({
 });
 
 /**
+ * POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the
+Security Pack now, for the person to agree to before it is added. Reads
+ */
+export const UsageV2AddonPreviewCreateBody = zod.object({
+  addon: zod.enum(["security_pack"]),
+});
+
+/**
  * GET/PUT /usage/v2/auto-reload/: read, enable (with auto-reload-v1 consent
 & saved payment method), or disable automatic credit reloads.
  */
@@ -215489,7 +215507,7 @@ export const UsageV2DowngradeToFreeCreateResponse = zod.object({
 
 /**
  * Get invoice history for the billing page (local month-close rows merged
-with Stripe subscription/proration invoices).
+with Stripe subscription/proration invoices, and card payments for credits).
  */
 
 export const UsageV2InvoicesListResponse = zod.object({
@@ -215517,7 +215535,8 @@ export const UsageV2InvoicesListResponse = zod.object({
 });
 
 /**
- * Get invoice detail with line items (local UUID or Stripe ``in_...`` id).
+ * Get invoice detail with line items (local UUID, Stripe ``in_...`` id, or
+the id of a card payment for credits).
  */
 export const UsageV2InvoicesReadParams = zod.object({
   invoice_id: zod.string(),

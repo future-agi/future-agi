@@ -244,10 +244,10 @@ export function ConfirmDangerDialog({
   const lossId = React.useId();
   const canSubmit = !pending && (!requireText || typed === requireText);
 
-  const handleClose = () => {
+  const handleClose = (event, reason) => {
     if (pending) return;
     setTyped("");
-    onClose();
+    onClose(event, reason);
   };
 
   return (
@@ -260,9 +260,18 @@ export function ConfirmDangerDialog({
       aria-describedby={lossId}
       data-testid={testId}
     >
-      <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>{title}</DialogTitle>
+      <DialogTitle
+        sx={{ typography: "m1", fontWeight: 600, overflowWrap: "anywhere" }}
+      >
+        {title}
+      </DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-        <Typography id={lossId} typography="s2" color="text.secondary">
+        <Typography
+          id={lossId}
+          typography="s2"
+          color="text.secondary"
+          sx={{ overflowWrap: "anywhere" }}
+        >
           {description}
         </Typography>
         {requireText ? (
@@ -322,11 +331,18 @@ ConfirmDangerDialog.propTypes = {
   testId: PropTypes.string,
 };
 
-/** A button that takes something away: it asks once and says what is lost. */
+/** The second click of a double click comes within this time. */
+const DOUBLE_CLICK_MS = 500;
+
+/**
+ * A button that takes something away: it asks once and says what is lost.
+ * `color` is for a button that also gives something new, like a new secret.
+ */
 export function DangerButton({
   children,
   title,
   description,
+  color = "error",
   disabled = false,
   onConfirm,
   testId,
@@ -335,16 +351,22 @@ export function DangerButton({
   // The question can still be pressed while it fades out. It is answered once:
   // a double click sends one request, and after Cancel none.
   const open = useRef(false);
+  const openedAt = useRef(0);
   const ask = (next) => {
+    if (next) openedAt.current = Date.now();
     open.current = next;
     setAsking(next);
   };
+  // The second half of a double click on the button lands in the question. On
+  // a phone that can be its last button, beside it the dark page: neither is
+  // an answer.
+  const tooSoon = () => Date.now() - openedAt.current < DOUBLE_CLICK_MS;
   return (
     <>
       <Button
         size="small"
         variant="outlined"
-        color="error"
+        color={color}
         disabled={disabled}
         onClick={() => ask(true)}
         data-testid={testId}
@@ -356,9 +378,12 @@ export function DangerButton({
         title={title}
         description={description}
         confirmLabel={children}
-        onClose={() => ask(false)}
+        onClose={(_, reason) => {
+          if (reason === "backdropClick" && tooSoon()) return;
+          ask(false);
+        }}
         onConfirm={() => {
-          if (!open.current) return;
+          if (!open.current || tooSoon()) return;
           ask(false);
           onConfirm();
         }}
@@ -373,6 +398,7 @@ DangerButton.propTypes = {
   children: PropTypes.string.isRequired,
   title: PropTypes.string.isRequired,
   description: PropTypes.string.isRequired,
+  color: PropTypes.string,
   disabled: PropTypes.bool,
   onConfirm: PropTypes.func.isRequired,
   testId: PropTypes.string,

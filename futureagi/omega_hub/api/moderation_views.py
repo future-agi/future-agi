@@ -230,6 +230,18 @@ class MaintainerYankView(MaintainerView):
         return Response({"version": found.version, "status": found.status})
 
 
+@workspace_read_only
+class MaintainerUnyankView(MaintainerView):
+    def post(self, request, publisher, name, version):
+        found = _entry(publisher, name).versions.filter(version=version).first()
+        if found is None:
+            raise HubError("OMEGA_HUB_NOT_FOUND", 404)
+        found = moderation.unyank_version(
+            request.user, found, body(request).get("note")
+        )
+        return Response({"version": found.version, "status": found.status})
+
+
 def _pick_row(pick: Pick) -> dict:
     return {
         "id": str(pick.pk),
