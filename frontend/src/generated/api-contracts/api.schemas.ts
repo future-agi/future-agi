@@ -7178,7 +7178,7 @@ export interface MCPApprovalApi {
   /** @minLength 1 */
   tool: string;
   /** @minLength 1 */
-  args_hash: string;
+  args_hash?: string;
   /** @minLength 1 */
   agent_run_id?: string;
   principal: MCPApprovalPrincipalApi;
@@ -94634,6 +94634,17 @@ export interface AddonPostResultApi {
 export interface AddonPostResponseApi {
   status: boolean;
   result: AddonPostResultApi;
+}
+
+export type AddonPreviewV2RequestApiAddon =
+  (typeof AddonPreviewV2RequestApiAddon)[keyof typeof AddonPreviewV2RequestApiAddon];
+
+export const AddonPreviewV2RequestApiAddon = {
+  security_pack: "security_pack",
+} as const;
+
+export interface AddonPreviewV2RequestApi {
+  addon: AddonPreviewV2RequestApiAddon;
 }
 
 export interface AutoReloadSettingsV2RequestApi {

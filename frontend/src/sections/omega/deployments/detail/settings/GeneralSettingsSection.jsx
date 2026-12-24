@@ -19,6 +19,7 @@ import { deploymentsPath } from "../../lib/links";
 import {
   ConfirmDangerDialog,
   CopyableValue,
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -659,16 +660,20 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
                 >
                   Rotate webhook secret
                 </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="error"
+                <DangerButton
+                  title={`Disconnect ${source.repo || "this repository"}?`}
+                  description={
+                    // The server takes the previews down only for this kind.
+                    source.mode === "public-webhook"
+                      ? "A push no longer deploys, and the open previews are taken down. What runs now stays."
+                      : "A push no longer deploys. What runs now stays."
+                  }
                   disabled={!canManage || saving}
-                  onClick={handleDisconnect}
-                  data-testid="github-disconnect-btn"
+                  onConfirm={handleDisconnect}
+                  testId="github-disconnect-btn"
                 >
                   Disconnect
-                </Button>
+                </DangerButton>
               </>
             ) : null}
           </Box>
