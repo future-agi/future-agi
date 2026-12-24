@@ -1813,6 +1813,27 @@ Proof: `TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure`,
 `TestCallerDeadlineOnRequestStoresDoesNotOpenTheSharedBreaker`,
 `TestHungRedisOpensTheBreakerForRequestStores`.
 
+### Streams on `/v1/completions` that end early are counted as on chat
+
+- A stream on `/v1/completions` that ends before the provider has sent its usage
+  is now included in usage, spend and limits, as one on chat is: on an estimate
+  of the prompt and of the text that had arrived. The request log marks it
+  `usage_estimated`. A stream that ends before its first words is not estimated.
+- The same holds for a provider that sends no usage at all. The stream then ends
+  with the estimate: on the usage piece for a caller that asked for usage, and
+  on the last piece of the answer for one that did not.
+
+Proof: `TestStreamCutShortIsPricedFromItsOutput`,
+`TestStreamItsCallerLeavesIsPricedFromItsOutput`,
+`TestStreamWithoutUsageIsPricedFromItsOutput`,
+`TestScopedKeyBudgetCountsABYOKChatStreamWithNoUsage`,
+`TestScopedKeyBudgetDoesNotCountAStreamThatBroughtNothing`.
+
+**Who notices:** organizations whose clients stream from `/v1/completions` and
+often stop early: their usage and spend may rise, and these calls count toward
+budgets and toward limits on tokens per minute.
+**What to do:** nothing. Review the limits of such clients if needed.
+
 ### Provider failures name their cause class
 
 A provider failure's client error carries `error.metadata.error_class` of
@@ -4420,8 +4441,8 @@ asked. The `agentcc` 1.0.0 and `@agentcc/client` 1.0.0 SDKs never set
 `usage` stream event carry it. Two limits: a provider stream that never
 sends a `finish_reason` gives a client that did not ask no usage, because no
 chunk can carry it; and on `/v1/completions` a client that did not ask gets
-the usage when the provider sends it. Before, every chat stream ended with
-two chunks with
+the usage, or the gateway's estimate when the provider sends none. Before,
+every chat stream ended with two chunks with
 empty `choices` (the provider's usage chunk and the gateway's own final
 chunk), whatever the request asked, and the OpenAI SDK loop raised
 `IndexError` in Python or `TypeError` in TypeScript at the end of every
