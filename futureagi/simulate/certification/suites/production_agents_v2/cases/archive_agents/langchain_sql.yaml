@@ -1,0 +1,20 @@
+case_key: langchain_sql
+name: LangChain SQL archive agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: langchain-sql-agentcc-r2
+  source_fingerprint: c6a9419e1ca1e7a264b47b05b12fbb1622c79a08deaccb392392797b44b96432
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: archive_agents/langchain-sql-agentcc-r2
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+authorization: futureagi
+expect:
+  outcome: completed

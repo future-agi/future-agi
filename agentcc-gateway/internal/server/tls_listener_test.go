@@ -436,15 +436,21 @@ func TestStartWithoutTLSOpensOnlyHTTP(t *testing.T) {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Start() }()
+	// ready comes before the listeners, so wait for the addresses too.
+	listeners := func() map[string]string {
+		srv.lifecycle.Lock()
+		defer srv.lifecycle.Unlock()
+		return srv.listenAddrs
+	}
 	deadline := time.Now().Add(5 * time.Second)
-	for !srv.ready.Load() {
+	for !srv.ready.Load() || len(listeners()) == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("not ready")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if len(srv.listenAddrs) != 1 || srv.listenAddrs["http"] != cfg.Addr() {
-		t.Errorf("listeners = %v, want only http on %s", srv.listenAddrs, cfg.Addr())
+	if addrs := listeners(); len(addrs) != 1 || addrs["http"] != cfg.Addr() {
+		t.Errorf("listeners = %v, want only http on %s", addrs, cfg.Addr())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

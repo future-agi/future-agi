@@ -10,15 +10,15 @@ import {
  * object, and the list request, the panel rows and the chips are all computed
  * from that one object, so no chip can name a filter the request leaves out.
  * Sorting, paging and the search box text belong to the view, not to this
- * file. The file-text phrase comes from the panel's File text row; the view
- * keeps it in memory and hands it to the functions that take `content`. It
- * never enters the URL, nor the browser storage behind the chips row's Save
- * (writeSavedFilters, readSavedFilters), which holds filter params only.
+ * file. Neither the search box text nor the file-text phrase goes in the URL,
+ * nor the browser storage behind the chips row's Save (writeSavedFilters,
+ * readSavedFilters), which holds filter params only; the view keeps them in
+ * memory and passes them in, the phrase to the functions that take `content`.
  */
 
-// Off unless the build sets VITE_SKILL_CONTENT_SEARCH=on. While the phrase is
-// sent as content_search in the list request's query string, turn it on only
-// where request logs (ingress, APM) strip query strings.
+// File-text search sends the phrase only in the JSON body of the library
+// request (POST /model-hub/skills/search/), never in a URL. It is offered only
+// in a build with VITE_SKILL_CONTENT_SEARCH=on.
 export const contentSearchEnabled = () =>
   import.meta.env.VITE_SKILL_CONTENT_SEARCH === "on";
 
