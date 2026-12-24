@@ -1042,6 +1042,15 @@ Embeddings traffic now counts against the organization's limits.
   calls are sent as always. Logs that the control plane took without the gateway
   hearing of it, as when the gateway is killed at that moment, can still be
   counted twice.
+- A budget that is set or changed while waiting logs are sent counts what the
+  control plane has recorded at once, as before, and the waiting logs some seconds
+  later.
+- **When you update with many request logs waiting:** a gateway of an earlier
+  version sends them without a pause. A new one next to it can then answer 503
+  `budget_state_unavailable` for budgets with room, until those logs are sent. If
+  the control plane was away, update after the waiting logs are sent
+  (`agentcc_logspool_pending_batches` is 0). After a gateway was killed while it sent
+  waiting logs, the next start can answer so for about ten seconds.
 - A spend summary of the day, week or month before, as when the period ends
   during the read, is read again and not counted in the new period. This too
   holds for every period.
