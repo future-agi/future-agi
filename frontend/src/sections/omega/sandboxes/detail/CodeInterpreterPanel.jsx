@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -95,16 +101,31 @@ export default function CodeInterpreterPanel({
   // The field is drawn from here: the kept text follows a moment later, and a
   // field that waits for its own text moves the cursor to the end.
   const [text, setText] = useState(code.code);
-  const write = (next) => {
-    setText(next);
-    code.change({ code: next });
-  };
+  const { change, stop } = code;
+  const write = useCallback(
+    (next) => {
+      setText(next);
+      change({ code: next });
+    },
+    [change],
+  );
   const [restarting, setRestarting] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
   const earlier = code.cells.length - CELLS_OPEN;
   const live = code.running !== null;
   const field = useRef(null);
   const pressedStop = useRef(false);
+  const stopCell = useCallback(() => {
+    pressedStop.current = true;
+    stop();
+  }, [stop]);
+  const editCell = useCallback(
+    ({ language, code: source }) => {
+      change({ language });
+      write(source);
+    },
+    [change, write],
+  );
   // The Stop button goes away with the run, and the keyboard's place with it.
   useEffect(() => {
     if (live || !pressedStop.current) return;
@@ -301,14 +322,8 @@ export default function CodeInterpreterPanel({
               key={cell.id}
               cell={cell}
               stopping={code.stopping}
-              onStop={() => {
-                pressedStop.current = true;
-                code.stop();
-              }}
-              onEdit={() => {
-                code.change({ language: cell.language });
-                write(cell.code);
-              }}
+              onStop={stopCell}
+              onEdit={editCell}
             />
           ),
         )}
