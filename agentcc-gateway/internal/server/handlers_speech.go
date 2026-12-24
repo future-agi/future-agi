@@ -240,6 +240,12 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	}
 	relaySession := realtime.NewSession("speech-"+rc.RequestID, rc.RequestID, orgID, rc.Model, rc.Provider, client, upstream)
 	expire := time.AfterFunc(speechMaxSession, func() { relaySession.Close("max_duration") })
+	if stop := serverStop(r.Context()); stop != nil {
+		defer context.AfterFunc(stop, func() {
+			relaySession.Close("server_shutdown")
+			sessionCancel()
+		})()
+	}
 	relayConfig := realtime.RelayConfig{
 		PingInterval:   30 * time.Second,
 		PongTimeout:    10 * time.Second,
