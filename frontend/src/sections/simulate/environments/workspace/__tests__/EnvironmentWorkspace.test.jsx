@@ -32,6 +32,7 @@ vi.mock("src/api/harness/harness", () => ({
   getHarnessJob: vi.fn(),
   listHarnessJobs: vi.fn(),
   harnessIdempotencyKey: vi.fn(() => "idem-key-1"),
+  sendHarnessConversationMessage: vi.fn(),
 }));
 
 // Keep the real `endpoints` so the executions URL assertion is genuine; only
@@ -42,7 +43,9 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 });
 
 const { enqueueSnackbar } = await import("notistack");
-const { getHarnessJob } = await import("src/api/harness/harness");
+const { getHarnessJob, sendHarnessConversationMessage } = await import(
+  "src/api/harness/harness"
+);
 const axiosMod = await import("src/utils/axios");
 const axios = axiosMod.default;
 const { endpoints } = axiosMod;
@@ -2747,5 +2750,214 @@ describe("EnvironmentWorkspace unsaved changes", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("Synthetic design attachment gating and continuation (P1-13)", () => {
+  const makeSyntheticDesignJob = ({
+    id = "job-synth-1",
+    stage = "completed",
+    state = stage,
+    failure = null,
+    extraMetadata = {},
+    runtimeAvailable = true,
+  } = {}) => ({
+    job: {
+      job_id: id,
+      metadata: {
+        name: "OCR Invoice Design",
+        design: {
+          name: "ocr_invoice_design",
+          requirements: "Generate synthetic invoice OCR tasks.",
+          modality: "ocr_document",
+          documents: [],
+          approved: stage === "generating_environment" || stage === "completed",
+        },
+        ...extraMetadata,
+      },
+      scenario_count: 10,
+    },
+    status: {
+      state,
+      stage,
+      created_at: NOW,
+      ...(failure ? { failure } : {}),
+    },
+    conversation: {
+      conversation_id: `conv-${id}`,
+      state: "idle",
+      messages: [],
+      events: [],
+      runtime: { state: "cold", available: runtimeAvailable },
+    },
+    stage_outputs: [],
+    scenarios: [JOB_SCENARIO],
+  });
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
+    resetEnvironmentsStore();
+    clearScenarioSelection();
+    getHarnessJob.mockReset();
+    sendHarnessConversationMessage.mockReset();
+    axios.get.mockReset();
+    axios.post.mockReset();
+    enqueueSnackbar.mockReset();
+    axios.get.mockImplementation((url) => {
+      const m = url.match(/\/harness-environments\/([^/]+)\/$/);
+      if (m) {
+        return Promise.resolve({
+          data: {
+            ...DETAIL_NOT_AUTHORED,
+            id: m[1],
+            overview: { id: m[1], name: "OCR Invoice Design" },
+          },
+        });
+      }
+      return Promise.resolve({ data: EXECUTIONS });
+    });
+  });
+
+  it("does NOT offer file attach on live (completed) synthetic designs", async () => {
+    getHarnessJob.mockResolvedValue(
+      makeSyntheticDesignJob({ stage: "completed" }),
+    );
+    renderWorkspace("/dashboard/simulate/environments/job-synth-1");
+    await screen.findByPlaceholderText(CONSOLE_COPY.placeholder);
+    expect(screen.queryByRole("button", { name: CONSOLE_COPY.attach })).toBeNull();
+  });
+
+  it("does NOT offer file attach while a synthetic design is building", async () => {
+    getHarnessJob.mockResolvedValue(
+      makeSyntheticDesignJob({ stage: "generating_environment" }),
+    );
+    renderWorkspace("/dashboard/simulate/environments/job-synth-1");
+    await screen.findByPlaceholderText(CONSOLE_COPY.placeholder);
+    expect(screen.queryByRole("button", { name: CONSOLE_COPY.attach })).toBeNull();
+  });
+
+  it("does NOT offer file attach on non-continuable failed synthetic designs or source-reviewed designs", async () => {
+    getHarnessJob.mockResolvedValue(
+      makeSyntheticDesignJob({
+        stage: "failed",
+        failure: { code: "sandbox_crashed", message: "Crashed" },
+        runtimeAvailable: false,
+      }),
+    );
+    const { unmount } = renderWorkspace(
+      "/dashboard/simulate/environments/job-synth-1",
+    );
+    await screen.findByText(/Requested environment/i);
+    expect(screen.queryByRole("button", { name: CONSOLE_COPY.attach })).toBeNull();
+    unmount();
+
+    getHarnessJob.mockResolvedValue(
+      makeSyntheticDesignJob({
+        stage: "failed",
+        failure: { code: "design_waiting", message: "Waiting for answer" },
+        runtimeAvailable: false,
+        extraMetadata: {
+          design_source_selection: {
+            document_ids: ["doc-0"],
+            knowledge_base: [],
+          },
+          design_source_pin: {
+            review_id: "rev-1",
+            id: "snap-1",
+            digest: "sha256:abc",
+          },
+        },
+      }),
+    );
+    renderWorkspace("/dashboard/simulate/environments/job-synth-1");
+    await screen.findByText(/Requested environment/i);
+    expect(screen.queryByRole("button", { name: CONSOLE_COPY.attach })).toBeNull();
+  });
+
+  it("offers file attach on design_waiting / design_unfinished, continues with document_ids, and sends typed text before navigating", async () => {
+    const events = [];
+    const pausedJob = makeSyntheticDesignJob({
+      id: "job-synth-1",
+      stage: "failed",
+      failure: { code: "design_waiting", message: "Waiting for your answer" },
+      runtimeAvailable: false,
+    });
+    const continuedJob = makeSyntheticDesignJob({
+      id: "job-synth-2",
+      stage: "queued",
+      runtimeAvailable: true,
+    });
+    getHarnessJob.mockImplementation((id) =>
+      Promise.resolve(id === "job-synth-2" ? continuedJob : pausedJob),
+    );
+    axios.post.mockImplementation((url) => {
+      if (url.includes("/harness-environment-designs/documents/")) {
+        events.push("upload");
+        return Promise.resolve({
+          data: {
+            id: "11111111-1111-4111-8111-111111111111",
+            name: "sample.png",
+            content_type: "image/png",
+            sha256: "a".repeat(64),
+            size: 128,
+          },
+        });
+      }
+      if (url.includes("/harness-environment-designs/job-synth-1/continue/")) {
+        events.push("continue");
+        return Promise.resolve({ data: continuedJob });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+    sendHarnessConversationMessage.mockImplementation(async (id, payload) => {
+      events.push(`send:${id}`);
+      return { conversation_id: `conv-${id}`, messages: [payload] };
+    });
+
+    const { container } = renderWorkspace(
+      "/dashboard/simulate/environments/job-synth-1",
+    );
+
+    const attachBtn = await screen.findByRole("button", {
+      name: CONSOLE_COPY.attach,
+    });
+    expect(attachBtn).toBeEnabled();
+
+    const fileInput = container.querySelector('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    const sampleFile = new File(["png-bytes"], "sample.png", {
+      type: "image/png",
+    });
+    fireEvent.change(fileInput, { target: { files: [sampleFile] } });
+
+    const textbox = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
+    fireEvent.change(textbox, {
+      target: { value: "Use this invoice layout for the next batch." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments/job-synth-2",
+      ),
+    );
+
+    expect(events).toEqual(["upload", "continue", "send:job-synth-2"]);
+    expect(axios.post).toHaveBeenCalledWith(
+      "/simulate/api/harness-environment-designs/job-synth-1/continue/",
+      {
+        idempotency_key: "idem-key-1",
+        document_ids: ["11111111-1111-4111-8111-111111111111"],
+      },
+    );
+    expect(sendHarnessConversationMessage).toHaveBeenCalledWith(
+      "job-synth-2",
+      expect.objectContaining({
+        kind: "user_message",
+        content:
+          "Use this invoice layout for the next batch.\nAttached samples: sample.png",
+      }),
+    );
   });
 });

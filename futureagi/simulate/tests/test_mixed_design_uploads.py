@@ -340,3 +340,74 @@ def test_p2_32_duplicate_media_names_with_source_selection_rejected_at_create(
             },
         )
     assert exc_info.value.code == "design_documents_duplicate_name"
+
+
+@pytest.mark.django_db
+def test_p1_13_continue_with_new_documents_on_source_reviewed_design_raises_409_source_review_required(
+    organization, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from simulate.models import HostedHarnessConversation
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    _stub_private_storage(monkeypatch)
+    reviewed_pdf = harness_designs.store_design_document(
+        organization, None, None, name="policy.pdf", body=_MINIMAL_PDF
+    )
+    extra_png = harness_designs.store_design_document(
+        organization, None, None, name="extra_sample.png", body=_MINIMAL_PNG
+    )
+    payload = harness_designs.design_payload(
+        organization,
+        name="Source Reviewed Continue",
+        requirements="Follow the uploaded refund policy.",
+        modality="ocr_document",
+        source_selection={
+            "document_ids": [str(reviewed_pdf.id)],
+            "document_purposes": {str(reviewed_pdf.id): "policy"},
+            "knowledge_base": [],
+        },
+        personal_data_mode="synthetic_replace",
+    )
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"reviewed-continue-{uuid4().hex[:8]}",
+    )
+    job.state = HostedHarnessJob.State.FAILED
+    job.failure = {"code": "design_waiting"}
+    job.payload["metadata"]["design_source_pin"] = {
+        "review_id": "rev-approved-1",
+        "id": "snap-approved-1",
+        "digest": "sha256:" + "a" * 64,
+        "owner_id": str(job.id),
+    }
+    job.payload["metadata"]["source_review_id"] = "rev-approved-1"
+    job.save(update_fields=["state", "failure", "payload"])
+    HostedHarnessConversation.no_workspace_objects.update_or_create(
+        job=job,
+        defaults={
+            "organization": organization,
+            "latest_workspace_object_key": "checkpoints/reviewed-design.tar.gz",
+        },
+    )
+
+    # Appending a new unreviewed document to a source-reviewed design MUST fail with 409.
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_designs.continued_payload(
+            organization,
+            job,
+            document_ids=[str(extra_png.id)],
+        )
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "source_review_required"
+
+    # Continuing with no new documents (or only already-reviewed IDs) still works cleanly.
+    resumed = harness_designs.continued_payload(
+        organization,
+        job,
+        document_ids=[str(reviewed_pdf.id)],
+    )
+    assert resumed["metadata"]["design_source_pin"]["review_id"] == "rev-approved-1"
+    assert [d["id"] for d in resumed["metadata"]["design"]["documents"]] == [
+        str(reviewed_pdf.id)
+    ]

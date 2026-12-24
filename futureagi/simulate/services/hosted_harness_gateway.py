@@ -6969,8 +6969,13 @@ def _requires_strict_process_isolation(
                     env_manifest
                 ):
                     return True
-        except Exception:  # noqa: BLE001 - unit tests with non-DB stubs fall through
-            pass
+        except Exception:  # noqa: BLE001 - fail closed when isolation cannot be verified
+            logger.warning(
+                "strict_process_isolation_suite_lookup_failed job=%s",
+                getattr(job, "pk", None),
+                exc_info=True,
+            )
+            return True
 
     if isinstance(job, HostedHarnessJob) and getattr(job, "pk", None):
         try:
@@ -6991,8 +6996,13 @@ def _requires_strict_process_isolation(
                 .exists()
             ):
                 return True
-        except Exception:  # noqa: BLE001 - non-DB test stubs
-            pass
+        except Exception:  # noqa: BLE001 - fail closed when isolation cannot be verified
+            logger.warning(
+                "strict_process_isolation_scenario_lookup_failed job=%s",
+                getattr(job, "pk", None),
+                exc_info=True,
+            )
+            return True
 
     return False
 
@@ -7047,23 +7057,23 @@ def _record_container_agent_companion(attempt_or_id: Any, sandbox_id: str) -> No
     if not attempt_id or not cleaned_sandbox_id:
         return
     try:
-        attempt_obj = (
-            attempt_or_id
-            if isinstance(attempt_or_id, HostedHarnessAttempt)
-            else HostedHarnessAttempt.no_workspace_objects.filter(pk=attempt_id).first()
-        )
-        if attempt_obj is not None:
-            runtime_meta = (
-                dict(attempt_obj.sandbox_runtime)
-                if isinstance(attempt_obj.sandbox_runtime, Mapping)
-                else {}
+        with transaction.atomic():
+            locked = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .filter(pk=attempt_id)
+                .first()
             )
-            runtime_meta["container_agent_sandbox_id"] = cleaned_sandbox_id
-            attempt_obj.sandbox_runtime = runtime_meta
-            HostedHarnessAttempt.no_workspace_objects.filter(pk=attempt_obj.pk).update(
-                sandbox_runtime=runtime_meta,
-                updated_at=timezone.now(),
-            )
+            if locked is not None:
+                runtime_meta = (
+                    dict(locked.sandbox_runtime)
+                    if isinstance(locked.sandbox_runtime, Mapping)
+                    else {}
+                )
+                runtime_meta["container_agent_sandbox_id"] = cleaned_sandbox_id
+                locked.sandbox_runtime = runtime_meta
+                locked.save(update_fields=["sandbox_runtime", "updated_at"])
+                if isinstance(attempt_or_id, HostedHarnessAttempt):
+                    attempt_or_id.sandbox_runtime = locked.sandbox_runtime
     except Exception:  # noqa: BLE001 - best-effort durable companion record
         logger.warning(
             "container_agent_companion_db_write_failed attempt=%s sandbox_id=%s",

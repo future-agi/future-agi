@@ -1116,6 +1116,106 @@ class TestTwoSandboxOrchestration:
         )
         assert _requires_strict_process_isolation(job2, steps) is True
 
+    @pytest.mark.django_db
+    def test_r2_p2_5_record_container_agent_companion_preserves_concurrent_runtime_fields(
+        self, organization
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from simulate.services.hosted_harness_gateway import (
+            _record_container_agent_companion,
+        )
+
+        job, _ = create_hosted_job(
+            organization,
+            hosted_job_payload(),
+            idempotency_key=f"companion-lock-{uuid.uuid4().hex[:8]}",
+        )
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            token_hash="t" * 64,
+            fence_hash="f" * 64,
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.RUNNING,
+            provider_ref="sbx-a-lock",
+            sandbox_runtime={"entrypoint_command_id": "cmd-1"},
+        )
+
+        # Simulate a concurrent writer (e.g. record_sandbox_runtime) updating billing fields
+        # in the DB after `attempt` was loaded in memory.
+        HostedHarnessAttempt.no_workspace_objects.filter(pk=attempt.pk).update(
+            sandbox_runtime={
+                "entrypoint_command_id": "cmd-1",
+                "started_at": "2026-12-24T00:00:00+00:00",
+                "billed_seconds": 42,
+            }
+        )
+
+        # Recording the companion using the stale in-memory `attempt` must lock & reload
+        # from DB rather than clobbering concurrent billing fields.
+        _record_container_agent_companion(attempt, "sbx-b-lock")
+
+        attempt.refresh_from_db()
+        assert attempt.sandbox_runtime["container_agent_sandbox_id"] == "sbx-b-lock"
+        assert attempt.sandbox_runtime["started_at"] == "2026-12-24T00:00:00+00:00"
+        assert attempt.sandbox_runtime["billed_seconds"] == 42
+        assert attempt.sandbox_runtime["entrypoint_command_id"] == "cmd-1"
+
+    @pytest.mark.django_db
+    def test_r2_p2_6_strict_isolation_fails_closed_on_db_error(
+        self, organization, settings, monkeypatch
+    ):
+        from django.db import DatabaseError
+
+        from simulate.models import HarnessSuiteRelease, HostedHarnessScenario
+
+        settings.RL_SESSION_REQUIRE_ISOLATION = False
+        steps = (
+            SandboxCommandStep("python -m fi.alk.harness.hosted_entrypoint", harness=True),
+        )
+
+        # 1. Transient DB error during HarnessSuiteRelease lookup -> fails CLOSED (True).
+        payload_suite = hosted_job_payload()
+        payload_suite["source"] = {"kind": "archive"}
+        payload_suite["metadata"] = {
+            "code_agent": {"start": "python agent.py"},
+            "release_composition": {
+                "suite": {"digest": "sha256:" + "c" * 64, "name": "any_suite"}
+            },
+        }
+        job_suite, _ = create_hosted_job(
+            organization,
+            payload_suite,
+            idempotency_key=f"iso-db-suite-{uuid.uuid4().hex[:8]}",
+        )
+        with monkeypatch.context() as mp:
+            def _boom_suite(*_a: Any, **_kw: Any) -> Any:
+                raise DatabaseError("transient db error")
+
+            mp.setattr(
+                HarnessSuiteRelease.no_workspace_objects, "filter", _boom_suite
+            )
+            assert _requires_strict_process_isolation(job_suite, steps) is True
+
+        # 2. Transient DB error during HostedHarnessScenario lookup -> fails CLOSED (True).
+        payload_scen = hosted_job_payload()
+        payload_scen["source"] = {"kind": "github"}
+        payload_scen["metadata"] = {"code_agent": {"start": "python agent.py"}}
+        job_scen, _ = create_hosted_job(
+            organization,
+            payload_scen,
+            idempotency_key=f"iso-db-scen-{uuid.uuid4().hex[:8]}",
+        )
+        with monkeypatch.context() as mp:
+            def _boom_scen(*_a: Any, **_kw: Any) -> Any:
+                raise DatabaseError("transient db error")
+
+            mp.setattr(
+                HostedHarnessScenario.no_workspace_objects, "filter", _boom_scen
+            )
+            assert _requires_strict_process_isolation(job_scen, steps) is True
+
 
 # ---------------------------------------------------------------------------
 # 4. E2B Inspection Sandbox `purpose` Forwarding (`harness_image_world_sandbox.py`)

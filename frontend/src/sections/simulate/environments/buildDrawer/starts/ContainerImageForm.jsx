@@ -70,13 +70,28 @@ const AGENT_INPUT_MODALITY_IDS = new Set(
   AGENT_INPUT_MODALITY_OPTIONS.map((opt) => opt.id),
 );
 
+const SUPPORTED_AGENT_CONTRACT_PROTOCOLS = new Set([
+  "http_alk_invoke",
+  "http_multipart",
+  "http_json",
+]);
+
+function isSupportedAgentContract(candidate) {
+  return Boolean(
+    candidate &&
+      typeof candidate === "object" &&
+      SUPPORTED_AGENT_CONTRACT_PROTOCOLS.has(candidate.protocol),
+  );
+}
+
 function pickTopCandidateIndex(candidates) {
   if (!Array.isArray(candidates) || candidates.length === 0) return -1;
-  let bestIdx = 0;
-  let bestConf = Number(candidates[0]?.confidence ?? -1);
-  for (let i = 1; i < candidates.length; i += 1) {
+  let bestIdx = -1;
+  let bestConf = -Infinity;
+  for (let i = 0; i < candidates.length; i += 1) {
+    if (!isSupportedAgentContract(candidates[i])) continue;
     const conf = Number(candidates[i]?.confidence ?? -1);
-    if (conf > bestConf) {
+    if (bestIdx === -1 || conf > bestConf) {
       bestConf = conf;
       bestIdx = i;
     }
@@ -180,7 +195,7 @@ export default function ContainerImageForm({
   const [imageRef, setImageRef] = useState("");
   const [purpose, setPurpose] = useState("world");
   const [inputModality, setInputModality] = useState("auto");
-  const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(0);
+  const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(-1);
   const [runtime, setRuntime] = useState(presetRuntime);
   const [worldName, setWorldName] = useState(presetName);
   const [showCredentials, setShowCredentials] = useState(false);
@@ -228,7 +243,7 @@ export default function ContainerImageForm({
             ? data.agent_contract_candidates
             : [];
           const topIdx = pickTopCandidateIndex(candidates);
-          setSelectedCandidateIndex(topIdx >= 0 ? topIdx : 0);
+          setSelectedCandidateIndex(topIdx);
           const detected =
             topIdx >= 0 ? candidates[topIdx]?.detected_input_modality : null;
           if (
@@ -272,7 +287,7 @@ export default function ContainerImageForm({
       setWorld(null);
       clearActiveWorldId();
     }
-    setSelectedCandidateIndex(0);
+    setSelectedCandidateIndex(-1);
     setInspectFailure(null);
     setReviewError(null);
     setBuildError(null);
@@ -304,10 +319,17 @@ export default function ContainerImageForm({
   const agentCandidates = Array.isArray(world?.agent_contract_candidates)
     ? world.agent_contract_candidates
     : [];
-  const selectedAgentContract =
-    isAgentMode && agentCandidates.length > 0
-      ? agentCandidates[selectedCandidateIndex] || agentCandidates[0]
+  const rawSelectedAgentContract =
+    isAgentMode &&
+    selectedCandidateIndex >= 0 &&
+    selectedCandidateIndex < agentCandidates.length
+      ? agentCandidates[selectedCandidateIndex]
       : null;
+  const selectedAgentContract = isSupportedAgentContract(
+    rawSelectedAgentContract,
+  )
+    ? rawSelectedAgentContract
+    : null;
 
   const missingReviewLabels = world
     ? REVIEW_SECTION_META.filter((s) => !world.reviews?.[s.key]).map(
@@ -374,7 +396,7 @@ export default function ContainerImageForm({
           ? response.agent_contract_candidates
           : [];
         const topIdx = pickTopCandidateIndex(candidates);
-        setSelectedCandidateIndex(topIdx >= 0 ? topIdx : 0);
+        setSelectedCandidateIndex(topIdx);
         if (inputModality === "auto" && topIdx >= 0) {
           const detected = candidates[topIdx]?.detected_input_modality;
           if (detected && AGENT_INPUT_MODALITY_IDS.has(detected)) {
@@ -435,8 +457,7 @@ export default function ContainerImageForm({
   };
 
   const handleBuild = async () => {
-    const reviewReady = isAgentMode || allReviewed;
-    if (!world?.id || !reviewReady || nameInvalid || busy || isLocked) return;
+    if (!world?.id || !allReviewed || nameInvalid || busy || isLocked) return;
     setBuilding(true);
     setBuildError(null);
     try {
@@ -501,10 +522,10 @@ export default function ContainerImageForm({
   };
 
   const footerDisabled =
-    !world || (!isAgentMode && !allReviewed) || nameInvalid || busy || isLocked;
+    !world || !allReviewed || nameInvalid || busy || isLocked;
 
   let footerHint = isAgentMode
-    ? "The image is never started during inspection; confirm the detected agent contract and input modality before building."
+    ? "The image is never started during inspection; confirm the detected agent contract, input modality, and review checks before building."
     : "The image is never started; unsupported or empty images are refused, not guessed at.";
   if (isPublished) {
     footerHint =
@@ -514,11 +535,11 @@ export default function ContainerImageForm({
   } else if (nameInvalid) {
     footerHint =
       "Fix the world name format before building (lowercase letters, numbers, and underscores).";
-  } else if (isAgentMode && world) {
-    footerHint =
-      "Ready to build an evaluation environment targeting the agent in this image.";
   } else if (world && !allReviewed) {
     footerHint = `Next: ${remainingReviewLine.charAt(0).toLowerCase()}${remainingReviewLine.slice(1)}`;
+  } else if (isAgentMode && world && allReviewed) {
+    footerHint =
+      "Ready to build an evaluation environment targeting the agent in this image.";
   } else if (world && allReviewed) {
     footerHint =
       "Building proves it resets and grades (4 checks) and writes starter scenarios.";
@@ -1076,15 +1097,23 @@ export default function ContainerImageForm({
                   <RadioGroup
                     aria-label="Detected agent contract"
                     name="agent-contract-candidate"
-                    value={String(selectedCandidateIndex)}
+                    value={
+                      selectedCandidateIndex >= 0
+                        ? String(selectedCandidateIndex)
+                        : ""
+                    }
                     onChange={(e) => {
                       const nextIdx = Number(e.target.value);
-                      if (!Number.isNaN(nextIdx)) {
+                      if (
+                        !Number.isNaN(nextIdx) &&
+                        isSupportedAgentContract(agentCandidates[nextIdx])
+                      ) {
                         setSelectedCandidateIndex(nextIdx);
                       }
                     }}
                   >
                     {agentCandidates.map((candidate, idx) => {
+                      const supported = isSupportedAgentContract(candidate);
                       const headline = formatContractHeadline(candidate);
                       const confPct = Math.round(
                         Number(candidate.confidence || 0) * 100,
@@ -1101,11 +1130,12 @@ export default function ContainerImageForm({
                             py: 1,
                             borderTop: idx ? "1px solid" : "none",
                             borderColor: "divider",
+                            opacity: supported ? 1 : 0.65,
                           }}
                         >
                           <FormControlLabel
                             value={String(idx)}
-                            disabled={busy || isLocked}
+                            disabled={busy || isLocked || !supported}
                             control={<Radio size="small" sx={{ py: 0.25 }} />}
                             label={
                               <Stack spacing={0.5} sx={{ ml: 0.25 }}>
@@ -1126,6 +1156,9 @@ export default function ContainerImageForm({
                                     {headline}
                                   </Typography>
                                   <QuietTag>{candidate.protocol}</QuietTag>
+                                  {!supported && (
+                                    <QuietTag>Unsupported</QuietTag>
+                                  )}
                                   {candidate.field_name && (
                                     <QuietTag>
                                       {`field: ${candidate.field_name}`}
@@ -1159,16 +1192,14 @@ export default function ContainerImageForm({
                 )}
               </Box>
             </StartCard>
-
-            <WhatWeDidntReadCard items={world.not_read} />
           </>
         )}
 
-        {world && !isAgentMode && (
+        {world && (
           <>
-            {/* Step 2: Tables */}
+            {/* Step 2 (or 3 in agent mode): Tables */}
             <StartCard
-              title={`2. Tables (${world.tables.length})`}
+              title={`${isAgentMode ? 3 : 2}. Tables (${world.tables.length})`}
               subtitle={
                 world.artifact_sources?.tables === "supplied"
                   ? "Supplied schema (not found in image). Generated data fills these."
@@ -1248,9 +1279,9 @@ export default function ContainerImageForm({
               )}
             </StartCard>
 
-            {/* Step 3: Tools */}
+            {/* Step 3 (or 4 in agent mode): Tools */}
             <StartCard
-              title={`3. Tools (${world.tools.length})`}
+              title={`${isAgentMode ? 4 : 3}. Tools (${world.tools.length})`}
               subtitle={
                 world.artifact_sources?.tools === "supplied"
                   ? "Supplied specification (not found in image). What the API does when the agent calls it."
@@ -1335,9 +1366,9 @@ export default function ContainerImageForm({
               )}
             </StartCard>
 
-            {/* Step 4: Personal data */}
+            {/* Step 4 (or 5 in agent mode): Personal data */}
             <StartCard
-              title={`4. Personal data (${world.personal_data.length} ${world.personal_data.length === 1 ? "column" : "columns"})`}
+              title={`${isAgentMode ? 5 : 4}. Personal data (${world.personal_data.length} ${world.personal_data.length === 1 ? "column" : "columns"})`}
               subtitle="None of the image's own values reach the world."
               action={
                 <LooksRightToggle
@@ -1438,9 +1469,9 @@ export default function ContainerImageForm({
               )}
             </StartCard>
 
-            {/* Step 5: Relationships */}
+            {/* Step 5 (or 6 in agent mode): Relationships */}
             <StartCard
-              title={`5. Relationships (${world.relationships.length})`}
+              title={`${isAgentMode ? 6 : 5}. Relationships (${world.relationships.length})`}
               subtitle="Generated data keeps these, so every reference resolves."
               action={
                 <LooksRightToggle

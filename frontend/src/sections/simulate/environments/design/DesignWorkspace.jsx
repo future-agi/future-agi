@@ -311,6 +311,8 @@ export default function DesignWorkspace({
   envId,
   chat,
   canEdit,
+  canAttach = false,
+  onSend = null,
   question,
   typeAsk = null,
   drafting,
@@ -356,18 +358,19 @@ export default function DesignWorkspace({
             turns={turns}
             running={chat.running}
             working={chat.working}
-            onSend={chat.send}
+            onSend={onSend || chat.send}
+            canAttach={Boolean(canAttach)}
             onStop={chat.stop}
             canStop={chat.canStop}
             stopping={chat.stopping}
-            frozen={Boolean(review) || !canEdit || chat.frozen}
+            frozen={Boolean(review) || !canEdit || (!canAttach && chat.frozen)}
             frozenReason={
               review
                 ? reviewChatFrozenReason ||
                   "Review the sources to start the builder."
                 : chat.frozenReason
             }
-            unavailable={chat.unavailable}
+            unavailable={!canAttach && chat.unavailable}
             answerWithOptions={chat.answerWithOptions}
             onCollapse={collapse}
             collapseRef={collapseRef}
@@ -417,6 +420,8 @@ DesignWorkspace.propTypes = {
   envId: PropTypes.string,
   chat: PropTypes.object.isRequired,
   canEdit: PropTypes.bool,
+  canAttach: PropTypes.bool,
+  onSend: PropTypes.func,
   question: PropTypes.object,
   // The builder's open agent type question, before its first proposal.
   typeAsk: PropTypes.object,

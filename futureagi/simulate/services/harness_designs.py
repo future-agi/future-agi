@@ -734,8 +734,22 @@ def continued_payload(
                 "Accept the source review before continuing.",
                 409,
             )
+        if new_docs:
+            raise _error(
+                "source_review_required",
+                "Adding new documents to a source-reviewed design requires a new source review.",
+                409,
+            )
         for key in ("design_source_selection", "design_source_pin", "source_review_id"):
             payload["metadata"][key] = previous[key]
+    elif new_docs and (
+        previous.get("design_source_pin") or previous.get("source_review_id")
+    ):
+        raise _error(
+            "source_review_required",
+            "Adding new documents to a source-reviewed design requires a new source review.",
+            409,
+        )
     return payload
 
 

@@ -64,6 +64,7 @@ const {
   _actualBuildImageWorld,
   inspectImageWorld,
   getImageWorld,
+  reviewImageWorld,
   buildImageWorld,
 } = await import("src/api/simulate-environments/containerImageWorlds");
 const { default: ContainerImageForm } = await import(
@@ -138,6 +139,7 @@ beforeEach(() => {
   localStorage.clear();
   inspectImageWorld.mockReset();
   getImageWorld.mockReset();
+  reviewImageWorld.mockReset();
   buildImageWorld.mockReset();
   mocks.navigate.mockReset();
   mocks.axiosPost.mockReset();
@@ -192,8 +194,19 @@ describe("ContainerImageForm — world vs agent purpose toggle", () => {
     ).toBeInTheDocument();
   });
 
-  it("passes purpose='agent' on inspect, auto-selects top candidate & detected modality, and forwards selection on build", async () => {
-    inspectImageWorld.mockResolvedValueOnce(AGENT_INSPECTION_RESPONSE);
+  it("passes purpose='agent' on inspect, requires all 4 reviews before build, disables CLI candidates, and forwards HTTP selection on build", async () => {
+    let currentWorld = {
+      ...AGENT_INSPECTION_RESPONSE,
+      reviews: { ...AGENT_INSPECTION_RESPONSE.reviews },
+    };
+    inspectImageWorld.mockResolvedValueOnce(currentWorld);
+    reviewImageWorld.mockImplementation(async (_id, { section, approved }) => {
+      currentWorld = {
+        ...currentWorld,
+        reviews: { ...currentWorld.reviews, [section]: approved },
+      };
+      return currentWorld;
+    });
     buildImageWorld.mockResolvedValueOnce({
       job: { job_id: "job-agent-42" },
     });
@@ -231,9 +244,10 @@ describe("ContainerImageForm — world vs agent purpose toggle", () => {
       within(card).getByText("python /app/run.py {ALK_MEDIA_PATH}"),
     ).toBeInTheDocument();
     expect(within(card).getByText("cli_subprocess")).toBeInTheDocument();
+    expect(within(card).getByText("Unsupported")).toBeInTheDocument();
     expect(within(card).getByText("45% confidence")).toBeInTheDocument();
 
-    // Highest-confidence candidate (index 1: 0.92 > 0.45) is auto-selected.
+    // Supported HTTP candidate (index 1) is auto-selected; CLI candidate (index 0) is disabled.
     const candidate0Radio = within(
       screen.getByTestId("agent-contract-candidate-0"),
     ).getByRole("radio");
@@ -242,8 +256,9 @@ describe("ContainerImageForm — world vs agent purpose toggle", () => {
     ).getByRole("radio");
     expect(candidate1Radio).toBeChecked();
     expect(candidate0Radio).not.toBeChecked();
+    expect(candidate0Radio).toBeDisabled();
 
-    // Input modality auto-updated to the top candidate's detected_input_modality (OCR & Documents).
+    // Input modality auto-updated to the top supported candidate's detected_input_modality (OCR & Documents).
     const modalitySection = screen.getByTestId(
       "container-image-input-modality-section",
     );
@@ -251,14 +266,30 @@ describe("ContainerImageForm — world vs agent purpose toggle", () => {
       MODALITY.ocr_document.label,
     );
 
-    // Build button is enabled directly without world-schema review checkboxes.
+    // R2-P1-1: Build button MUST stay disabled until all 4 review sections are approved.
     const buildBtn = screen.getByRole("button", { name: "Build environment" });
+    expect(buildBtn).toBeDisabled();
+
+    for (const label of [
+      "Tables",
+      "Tools",
+      "Personal data",
+      "Relationships",
+    ]) {
+      expect(buildBtn).toBeDisabled();
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: `${label}: Looks right` }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByRole("checkbox", { name: `${label}: Looks right` }),
+        ).toBeChecked(),
+      );
+    }
+
     expect(buildBtn).toBeEnabled();
 
-    // Switch candidate to CLI subprocess and override modality to Speech & ASR.
-    fireEvent.click(candidate0Radio);
-    expect(candidate0Radio).toBeChecked();
-
+    // Override modality to Speech & ASR and build (HTTP candidate stays selected).
     fireEvent.mouseDown(within(modalitySection).getByRole("combobox"));
     const listbox = await screen.findByRole("listbox");
     fireEvent.click(within(listbox).getByText(MODALITY.speech_asr.label));
@@ -270,11 +301,91 @@ describe("ContainerImageForm — world vs agent purpose toggle", () => {
       name: "invoice_agent",
       purpose: "agent",
       input_modality: "speech_asr",
-      agent_contract: AGENT_CANDIDATES[0],
+      agent_contract: AGENT_CANDIDATES[1],
     });
     expect(mocks.navigate).toHaveBeenCalledWith(
       "/dashboard/simulate/environments/job-agent-42",
     );
+  });
+
+  it("R2-P2-8: auto-picks HTTP candidate over a higher-confidence CLI subprocess candidate", async () => {
+    const cliRankedHigher = [
+      {
+        protocol: "cli_subprocess",
+        method: "POST",
+        path: null,
+        port: null,
+        field_name: null,
+        detected_input_modality: "text",
+        command: ["python", "/app/run.py"],
+        confidence: 0.95,
+      },
+      {
+        protocol: "http_json",
+        method: "POST",
+        path: "/invoke",
+        port: 8000,
+        field_name: null,
+        detected_input_modality: "multimodal_vqa",
+        command: [],
+        confidence: 0.65,
+      },
+    ];
+    inspectImageWorld.mockResolvedValueOnce({
+      ...AGENT_INSPECTION_RESPONSE,
+      agent_contract_candidates: cliRankedHigher,
+      reviews: {
+        tables: true,
+        tools: true,
+        personal_data: true,
+        relationships: true,
+      },
+    });
+    buildImageWorld.mockResolvedValueOnce({
+      job: { job_id: "job-agent-http" },
+    });
+
+    renderForm();
+
+    fireEvent.click(
+      screen.getByRole("radio", { name: /Test the agent in this image/i }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
+      target: { value: PINNED_AGENT_IMAGE },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
+
+    await screen.findByTestId("agent-contract-candidates-card");
+
+    const cliRadio = within(
+      screen.getByTestId("agent-contract-candidate-0"),
+    ).getByRole("radio");
+    const httpRadio = within(
+      screen.getByTestId("agent-contract-candidate-1"),
+    ).getByRole("radio");
+
+    expect(cliRadio).toBeDisabled();
+    expect(cliRadio).not.toBeChecked();
+    expect(httpRadio).toBeChecked();
+
+    // Auto-detected modality follows the HTTP candidate, not the unsupported CLI one.
+    const modalitySection = screen.getByTestId(
+      "container-image-input-modality-section",
+    );
+    expect(within(modalitySection).getByRole("combobox")).toHaveTextContent(
+      MODALITY.multimodal_vqa.label,
+    );
+
+    const buildBtn = screen.getByRole("button", { name: "Build environment" });
+    expect(buildBtn).toBeEnabled();
+    fireEvent.click(buildBtn);
+
+    await waitFor(() => expect(buildImageWorld).toHaveBeenCalledTimes(1));
+    expect(buildImageWorld).toHaveBeenCalledWith("img-agent-1", {
+      purpose: "agent",
+      input_modality: "multimodal_vqa",
+      agent_contract: cliRankedHigher[1],
+    });
   });
 
   it("forwards explicit purpose, input_modality, and agent_contract in containerImageWorlds API client", async () => {

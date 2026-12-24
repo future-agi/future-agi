@@ -18,6 +18,7 @@ import {
 } from "react-router-dom";
 
 import {
+  CONTINUABLE_DESIGN_CODES,
   designProgress,
   errorMessage,
 } from "src/pages/dashboard/harness/harnessShared";
@@ -48,7 +49,10 @@ import {
 import { useBuildProgress } from "src/api/simulate-environments/buildProgress";
 import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
-import { harnessIdempotencyKey } from "src/api/harness/harness";
+import {
+  harnessIdempotencyKey,
+  sendHarnessConversationMessage,
+} from "src/api/harness/harness";
 import {
   continueHarnessDesign,
   uploadHarnessDesignDocument,
@@ -1400,6 +1404,89 @@ export default function EnvironmentWorkspace() {
   // Once approved, a design builds like any other build: the strip above the tabs.
   const designBuilds =
     Boolean(design) && building && !question && !drafting && !reviewStage;
+  // A template-seeded env stays locked until forked: the version pin is
+  // read-only, the header overflow is hidden and Overview offers Fork instead.
+  const locked = source === "client" && !!envState.seededFromTemplate;
+  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
+  const syntheticDesign = Boolean(
+    design && SYNTHETIC_DESIGN_MODALITIES.has(design.modality),
+  );
+  const designFailureCode =
+    jobStatus?.failure?.code ?? jobStatus?.public_failure?.code ?? null;
+  const designFailedContinuable =
+    buildFailed &&
+    jobStatus?.stage !== "canceled" &&
+    jobStatus?.state !== "canceled" &&
+    CONTINUABLE_DESIGN_CODES.includes(designFailureCode);
+  const hasSourceReview = Boolean(
+    metadata.design_source_selection ||
+      metadata.design_source_pin ||
+      metadata.source_review_id ||
+      metadata.source_review?.id,
+  );
+  const syntheticDesignAttachable =
+    backed &&
+    Boolean(jobQuery.data) &&
+    syntheticDesign &&
+    !metadata.adaptation &&
+    !benchmarkLocked &&
+    !hasSourceReview &&
+    !reviewStage &&
+    designFailedContinuable &&
+    canEdit &&
+    !locked;
+  const handleSyntheticDesignSend = async (text, files = []) => {
+    const trimmedText = (text || "").trim();
+    if (!files?.length && !designFailedContinuable) return chat.send(text);
+    if (files?.length && !syntheticDesignAttachable) return chat.send(text);
+    try {
+      const uploaded = files?.length
+        ? await Promise.all(
+            files.map((file) => uploadHarnessDesignDocument(file)),
+          )
+        : [];
+      const documentIds = uploaded.map((doc) => doc?.id).filter(Boolean);
+      const names = (files || []).map((file) => file.name).join(", ");
+      const message = [
+        trimmedText,
+        names ? `Attached samples: ${names}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const continuePayload = {
+        idempotency_key: harnessIdempotencyKey(),
+        ...(documentIds.length ? { document_ids: documentIds } : {}),
+      };
+      const continued =
+        documentIds.length || designFailedContinuable
+          ? await continueHarnessDesign(envId, continuePayload)
+          : null;
+      if (continued?.job?.job_id && continued.job.job_id !== envId) {
+        const nextJobId = continued.job.job_id;
+        if (message) {
+          try {
+            await sendHarnessConversationMessage(nextJobId, {
+              content: message,
+              client_request_id: harnessIdempotencyKey(),
+              kind: "user_message",
+              payload: {},
+            });
+          } catch (sendErr) {
+            enqueueSnackbar(errorMessage(sendErr), { variant: "error" });
+          }
+        }
+        queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+        navigate(paths.dashboard.simulate.environments.detail(nextJobId));
+        return undefined;
+      }
+      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      if (message) return chat.send(message);
+      return undefined;
+    } catch (uploadErr) {
+      enqueueSnackbar(errorMessage(uploadErr), { variant: "error" });
+      return undefined;
+    }
+  };
   // Still deriving OR terminally failed: the workspace header over the two-pane
   // build stage (console + hero/pipeline). A failed build keeps this layout —
   // the chat stays usable and the pipeline shows which stage failed — but the
@@ -1480,6 +1567,10 @@ export default function EnvironmentWorkspace() {
             envId={envId}
             chat={chat}
             canEdit={canEdit}
+            canAttach={syntheticDesignAttachable}
+            onSend={
+              syntheticDesignAttachable ? handleSyntheticDesignSend : undefined
+            }
             question={question}
             typeAsk={typeAsk || null}
             drafting={drafting}
@@ -1643,10 +1734,6 @@ export default function EnvironmentWorkspace() {
     );
   }
 
-  // A template-seeded env stays locked until forked: the version pin is
-  // read-only, the header overflow is hidden and Overview offers Fork instead.
-  const locked = source === "client" && !!envState.seededFromTemplate;
-
   const activeTab = tab;
   // `extra` and `opts` ride through to setTab, e.g. a replacing navigation.
   const onTabChange = (id, extra, opts) => setTab(id, extra, opts);
@@ -1663,7 +1750,6 @@ export default function EnvironmentWorkspace() {
     backedScenarioCount != null
       ? Math.max(0, backedScenarioCount - unscorable.size)
       : null;
-  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
   const unconnectedBenchmark = isBenchmarkAwaitingAgent(env);
   const runnable =
     !unconnectedBenchmark &&
@@ -1684,9 +1770,6 @@ export default function EnvironmentWorkspace() {
   const selectionActive = (selection.count ?? selection.ids.length) > 0;
 
   const envLive = env.buildStatus === BUILD_STATUS.READY;
-  const syntheticDesign = Boolean(
-    design && SYNTHETIC_DESIGN_MODALITIES.has(design.modality),
-  );
   const attachable =
     backed &&
     jobQuery.data &&
@@ -1696,49 +1779,7 @@ export default function EnvironmentWorkspace() {
     envLive &&
     canEdit &&
     !locked;
-  const syntheticDesignAttachable =
-    backed &&
-    Boolean(jobQuery.data) &&
-    syntheticDesign &&
-    !metadata.adaptation &&
-    !benchmarkLocked &&
-    (envLive || designBuilds) &&
-    canEdit &&
-    !locked;
   const WorkspaceConsole = attachable ? SourceBuilderConsole : BuilderConsole;
-  const handleSyntheticDesignSend = async (text, files = []) => {
-    if (!files?.length) return chat.send(text);
-    try {
-      const uploaded = await Promise.all(
-        files.map((file) => uploadHarnessDesignDocument(file)),
-      );
-      const documentIds = uploaded.map((doc) => doc?.id).filter(Boolean);
-      const names = files.map((file) => file.name).join(", ");
-      let continued = null;
-      if (documentIds.length) {
-        continued = await continueHarnessDesign(envId, {
-          idempotency_key: harnessIdempotencyKey(),
-          document_ids: documentIds,
-        });
-      }
-      if (continued?.job?.job_id && continued.job.job_id !== envId) {
-        queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
-        navigate(
-          paths.dashboard.simulate.environments.detail(continued.job.job_id),
-        );
-        return undefined;
-      }
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
-      const message = [text, names ? `Attached samples: ${names}` : ""]
-        .filter(Boolean)
-        .join("\n");
-      if (message) return chat.send(message);
-      return undefined;
-    } catch (uploadErr) {
-      enqueueSnackbar(errorMessage(uploadErr), { variant: "error" });
-      return undefined;
-    }
-  };
 
   // The tab count, the "no evals" gap and the Runs summary read the
   // applied eval set. For a backed env that set is the detail's
