@@ -129154,6 +129154,8 @@ export const getSimulateApiHarnessJobsHealthUrl = () => {
 /**
  * ``private_github_available`` is false exactly where job creation refuses a
 private GitHub source, so the source panel can say so before a submit.
+The internal sandbox ``snapshot`` identity is included only for
+certification-allowlisted organizations.
  * @summary The provider's health, and whether a private GitHub source is offered.
  */
 export const simulateApiHarnessJobsHealth = async (
