@@ -1145,12 +1145,13 @@ func userIDHashAttr(attrs pcommon.Map) string {
 // userMetadataText reads `user.metadata` (SpanAttributes.USER_METADATA) and
 // renders it as the JSON text the CH `end_users.metadata` String column holds.
 // Mirrors Django otel.py L853 `attributes.get(USER_METADATA, {})` composed with
-// curated_writer._metadata_to_text: absent → "{}", a string is trusted as-is
-// (the SDK serializes the dict before putting it on the span attribute), any
-// other value is JSON-encoded.
+// curated_writer._metadata_to_text: absent or an empty value → "{}" (Python
+// drops an empty OTLP value, trace_ingestion._convert_attribute_items), a string
+// is trusted as-is (the SDK serializes the dict before putting it on the span
+// attribute), any other value is JSON-encoded.
 func userMetadataText(attrs pcommon.Map) string {
 	v, ok := attrs.Get(attrUserMetadata)
-	if !ok {
+	if !ok || v.Type() == pcommon.ValueTypeEmpty {
 		return "{}"
 	}
 	if v.Type() == pcommon.ValueTypeStr {

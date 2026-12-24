@@ -31,7 +31,9 @@
 // stamp `version = now()` (UTC) per write: a later collector mirror always
 // out-versions an earlier one, and it is always >= any historical `updated_at`
 // a backfill re-run carries, so the backfill can never clobber a fresher live
-// row (curated_writer.py L42-47). is_deleted is always 0 — a freshly-ingested
+// row (curated_writer.py L42-47). An end_users row with neither a hash nor
+// metadata is the exception: it gets the Unix epoch (endUserVersion) so it
+// never erases a stored row's values. is_deleted is always 0 — a freshly-ingested
 // entity is never soft-deleted (curated_writer.py L269).
 //
 // CROSS-BATCH DUPLICATES need no handling here: RMT collapses them by version on
@@ -137,7 +139,7 @@ type Batch struct {
 	endUsers []EndUser
 	sessions []Session
 	traces   []Trace
-	euSeen   map[string]struct{} // dedup set keyed by EndUserID
+	euSeen   map[string]int      // index into endUsers keyed by EndUserID
 	sessSeen map[string]struct{} // dedup set keyed by TraceSessionID
 	trcIdx   map[traceKey]int    // dedup index keyed by (ProjectID, trace ID)
 }
@@ -145,26 +147,39 @@ type Batch struct {
 // NewBatch returns an empty Batch ready to collect identities.
 func NewBatch() *Batch {
 	return &Batch{
-		euSeen:   make(map[string]struct{}),
+		euSeen:   make(map[string]int),
 		sessSeen: make(map[string]struct{}),
 		trcIdx:   make(map[traceKey]int),
 	}
 }
 
 // AddEndUser records a distinct end_user identity. The FIRST occurrence of an
-// EndUserID wins; later duplicates in the same batch are dropped (the RMT would
-// collapse them anyway, but emitting one row keeps the insert minimal and makes
-// the dedup invariant observable — N spans across M users → exactly M rows).
+// EndUserID keeps its identity fields; a later duplicate in the same batch only
+// replaces UserIDHash / Metadata when it carries them, so one row per user still
+// holds the last value set in the batch (N spans across M users → exactly M rows).
 func (b *Batch) AddEndUser(eu EndUser) {
 	if eu.EndUserID == "" {
 		return
 	}
-	if _, dup := b.euSeen[eu.EndUserID]; dup {
+	if idx, dup := b.euSeen[eu.EndUserID]; dup {
+		if eu.carriesHash() {
+			b.endUsers[idx].UserIDHash = eu.UserIDHash
+		}
+		if eu.carriesMetadata() {
+			b.endUsers[idx].Metadata = eu.Metadata
+		}
 		return
 	}
-	b.euSeen[eu.EndUserID] = struct{}{}
+	b.euSeen[eu.EndUserID] = len(b.endUsers)
 	b.endUsers = append(b.endUsers, eu)
 }
+
+// carriesHash / carriesMetadata report whether the span set the attribute: the
+// converter writes "" / "{}" when it is absent (Python: curated_writer
+// end_user_carries_hash / end_user_carries_metadata).
+func (eu EndUser) carriesHash() bool { return eu.UserIDHash != "" }
+
+func (eu EndUser) carriesMetadata() bool { return eu.Metadata != "" && eu.Metadata != "{}" }
 
 // AddSession records a distinct trace_session identity (first-occurrence wins,
 // same rationale as AddEndUser).
@@ -257,9 +272,10 @@ func mergeTagsJSON(existing, incoming string) string {
 
 // Merge folds another batch's distinct identities into this one, deduping
 // across both with the same keys as the Add* methods (EndUserID,
-// TraceSessionID, and (ProjectID, ID) for traces); first occurrence wins and
-// insertion order is kept. Used by the server to accumulate ALL payloads received
-// between flushes into ONE drain-scoped batch, so each drain emits at most one
+// TraceSessionID, and (ProjectID, ID) for traces); first occurrence wins (an
+// end user's hash / metadata follow AddEndUser) and insertion order is kept.
+// Used by the server to accumulate ALL payloads received between flushes
+// into ONE drain-scoped batch, so each drain emits at most one
 // end_users + one trace_sessions + one traces insert — bounding the best-effort
 // latency and avoiding many tiny RMT parts (CH "too many parts") at 100K
 // spans/s. A nil `other` is a no-op.
@@ -367,7 +383,8 @@ func (cw *Writer) Write(ctx context.Context, b *Batch, now time.Time) error {
 //   - metadata          : non-null String DEFAULT "{}" (already "{}" / JSON).
 //   - first_seen        : DateTime64(6,'UTC') — `now` (the entity's first
 //     observed activity in this stream; no PG source post-flip).
-//   - version           : DateTime64(6,'UTC') — `now` (latest-wins; see pkg doc).
+//   - version           : DateTime64(6,'UTC') — `now` (latest-wins; see pkg doc),
+//     or the Unix epoch for a row without hash and metadata (endUserVersion).
 //   - is_deleted        : UInt8 0 (freshly ingested → never soft-deleted).
 func endUserRow(eu EndUser, now time.Time) map[string]any {
 	return map[string]any{
@@ -379,9 +396,20 @@ func endUserRow(eu EndUser, now time.Time) map[string]any {
 		"user_id_hash":    eu.UserIDHash,
 		"metadata":        eu.Metadata,
 		"first_seen":      formatDateTime64(now),
-		"version":         formatDateTime64(now),
+		"version":         formatDateTime64(endUserVersion(eu, now)),
 		"is_deleted":      uint8(0),
 	}
+}
+
+// endUserVersion is `now`, except for a row that carries neither a hash nor
+// metadata: that row gets the Unix epoch, so it creates the user when no row
+// exists but never replaces a stored row and erases its values (the RMT keeps
+// whole rows). Mirrors curated_writer._curated_end_user_to_row.
+func endUserVersion(eu EndUser, now time.Time) time.Time {
+	if eu.carriesHash() || eu.carriesMetadata() {
+		return now
+	}
+	return time.Unix(0, 0).UTC()
 }
 
 // sessionRow maps a Session → a CH `trace_sessions` JSONEachRow row, matching

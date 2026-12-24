@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -125,6 +126,99 @@ func TestBatch_DedupWithinBatch(t *testing.T) {
 	// First-occurrence wins → insertion order preserved.
 	if b.EndUsers()[0].EndUserID != "eu-A" || b.EndUsers()[1].EndUserID != "eu-B" {
 		t.Errorf("end_users order: %+v", b.EndUsers())
+	}
+}
+
+// A later span of the same user replaces the hash / metadata only when it
+// carries them; "" / "{}" (the converter's absent values) never erase them.
+func TestBatch_DedupKeepsLastCarriedHashAndMetadata(t *testing.T) {
+	base := EndUser{ProjectID: "p", EndUserID: "eu-A", OrganizationID: "o", UserID: "ua"}
+	full := base
+	full.UserIDHash, full.Metadata = "H1", `{"plan":"pro"}`
+	bare := base
+	bare.UserIDHash, bare.Metadata = "", "{}"
+	h2 := bare
+	h2.UserIDHash = "H2"
+	free := bare
+	free.Metadata = `{"plan":"free"}`
+
+	cases := []struct {
+		name     string
+		spans    []EndUser
+		wantHash string
+		wantMeta string
+	}{
+		{"full then bare", []EndUser{full, bare}, "H1", `{"plan":"pro"}`},
+		{"bare then full", []EndUser{bare, full}, "H1", `{"plan":"pro"}`},
+		{"full, bare, hash only", []EndUser{full, bare, h2}, "H2", `{"plan":"pro"}`},
+		{"full then metadata only", []EndUser{full, free}, "H1", `{"plan":"free"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := NewBatch()
+			for _, eu := range tc.spans {
+				b.AddEndUser(eu)
+			}
+			if got := len(b.EndUsers()); got != 1 {
+				t.Fatalf("rows: got %d want 1", got)
+			}
+			got := b.EndUsers()[0]
+			if got.UserIDHash != tc.wantHash || got.Metadata != tc.wantMeta {
+				t.Errorf("got hash=%q meta=%q want hash=%q meta=%q",
+					got.UserIDHash, got.Metadata, tc.wantHash, tc.wantMeta)
+			}
+		})
+	}
+}
+
+// A row without hash and metadata is versioned at the epoch so it never
+// replaces a stored row in the end_users RMT; a row carrying either is `now`.
+// The cases are shared with the Python writer's test.
+func TestEndUserRow_VersionEpochWithoutHashAndMetadata(t *testing.T) {
+	raw, err := os.ReadFile("testdata/end_user_carries.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Cases []struct {
+			Name            string `json:"name"`
+			UserIDHash      string `json:"user_id_hash"`
+			Metadata        string `json:"metadata"`
+			CarriesHash     bool   `json:"carries_hash"`
+			CarriesMetadata bool   `json:"carries_metadata"`
+			Version         string `json:"version"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Cases) == 0 {
+		t.Fatal("testdata/end_user_carries.json has no cases")
+	}
+	now := time.Date(2026, 6, 1, 12, 30, 45, 123456000, time.UTC)
+	nowText := formatDateTime64(now)
+	versions := map[string]string{"epoch": "1970-01-01 00:00:00.000000", "now": nowText}
+	base := EndUser{ProjectID: "p", EndUserID: "eu-A", OrganizationID: "o", UserID: "ua"}
+	for _, tc := range doc.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			eu := base
+			eu.UserIDHash, eu.Metadata = tc.UserIDHash, tc.Metadata
+			if eu.carriesHash() != tc.CarriesHash || eu.carriesMetadata() != tc.CarriesMetadata {
+				t.Errorf("carries: got hash=%v meta=%v want hash=%v meta=%v",
+					eu.carriesHash(), eu.carriesMetadata(), tc.CarriesHash, tc.CarriesMetadata)
+			}
+			want, ok := versions[tc.Version]
+			if !ok {
+				t.Fatalf("unknown version %q", tc.Version)
+			}
+			row := endUserRow(eu, now)
+			if row["version"] != want {
+				t.Errorf("version: got %v want %v", row["version"], want)
+			}
+			if row["first_seen"] != nowText {
+				t.Errorf("first_seen: got %v want %v", row["first_seen"], nowText)
+			}
+		})
 	}
 }
 
