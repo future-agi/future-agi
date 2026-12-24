@@ -86,15 +86,19 @@ func Bound(req *models.ChatCompletionRequest, q *models.InclusivePrice) (int64, 
 		plan, err := routerbilling.Bound(q.Model, q.SnapshotModels, false, universe, routerbilling.Caps{InputTokens: int(q.ContextLimit) * n, MaxTokens: out, N: n, Images: int(images)}, 1000_000_000)
 		return plan.HoldMicros(), err
 	}
-	input, err := maxRate(q.Prompt, q.CacheRead, q.CacheWrite)
+	stepInput, stepOutput, stepImage := "", "", ""
+	if q.StepInput != "" && req.MaxPromptTokens() >= int(q.StepFrom) {
+		stepInput, stepOutput, stepImage = q.StepInput, q.StepOutput, q.StepImage
+	}
+	input, err := maxRate(q.Prompt, q.CacheRead, q.CacheWrite, stepInput)
 	if err != nil {
 		return 0, err
 	}
-	output, err := maxRate(q.Completion, q.Reasoning)
+	output, err := maxRate(q.Completion, q.Reasoning, q.ImageOutRate, stepOutput)
 	if err != nil {
 		return 0, err
 	}
-	image, err := amount(q.Image)
+	image, err := maxRate(q.Image, stepImage)
 	if err != nil {
 		return 0, err
 	}

@@ -609,3 +609,130 @@ def test_the_turns_keep_the_marked_one_in_a_long_conversation():
     assert len(turns) == pairs.MAX_TURNS
     assert [turn["text"] for turn in turns if turn["differs"]] == ["t9"]
     assert turns[-1]["text"] == "t10"
+
+
+def _link_guard_agent(project, organization, workspace):
+    from simulate.models import AgentDefinition
+    from simulate.models.agent_definition import AgentTypeChoices, ProviderCredentials
+
+    return AgentDefinition.no_workspace_objects.create(
+        agent_name="Guard Test Agent",
+        agent_type=AgentTypeChoices.VOICE,
+        inbound=True,
+        description="Guard test agent",
+        provider=ProviderCredentials.ProviderType.VAPI.value,
+        organization=organization,
+        workspace=workspace,
+        production_project=project,
+    )
+
+
+def test_a_restricted_org_guard_saves_a_dataset_without_a_scenario(
+    pairs_story, editor, organization, workspace, monkeypatch, settings
+):
+    from simulate.models import Scenarios
+
+    settings.RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = organization.created_at
+    project = pairs_story["project"]
+    _link_guard_agent(project, organization, workspace)
+    saved = _completed(pairs_story)
+
+    run, _ = _loaded(pairs_story, set(pairs_story["units"].values()))
+    cell_calls = []
+    monkeypatch.setattr(events, "connected_rows", run)
+    monkeypatch.setattr(why_actions, "_unit_root_span_ids", lambda *_: ["span-1"])
+    monkeypatch.setattr(
+        why_actions,
+        "create_new_cells",
+        lambda *args, **kwargs: cell_calls.append((args, kwargs)),
+    )
+
+    response = editor.post(
+        "/tracer/why/actions/guard/",
+        {"explanation_id": str(saved.pk), "max_sessions": 200},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    result = response.json()["result"]
+    dataset_id = result["dataset_id"]
+    assert result["scenario_id"] is None
+    assert result["simulate_url"] is None
+    assert result["dataset_url"] == f"/dashboard/develop/{dataset_id}?tab=data"
+    assert len(cell_calls) == 1
+    assert not Scenarios.no_workspace_objects.filter(
+        name=result["dataset_name"], organization=organization, deleted=False
+    ).exists()
+
+
+def test_an_unrestricted_org_guard_still_makes_a_scenario(
+    pairs_story, editor, organization, workspace, monkeypatch, settings
+):
+    settings.RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = None
+    project = pairs_story["project"]
+    _link_guard_agent(project, organization, workspace)
+    saved = _completed(pairs_story)
+    scenario_uuid = str(uuid4())
+
+    run, _ = _loaded(pairs_story, set(pairs_story["units"].values()))
+    monkeypatch.setattr(events, "connected_rows", run)
+    monkeypatch.setattr(why_actions, "_unit_root_span_ids", lambda *_: ["span-1"])
+    monkeypatch.setattr(why_actions, "_write_cells_now", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        why_actions.scenario_service,
+        "create_scenario",
+        lambda **kwargs: {"id": scenario_uuid},
+    )
+
+    response = editor.post(
+        "/tracer/why/actions/guard/",
+        {"explanation_id": str(saved.pk), "max_sessions": 200},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    result = response.json()["result"]
+    assert result["scenario_id"] == scenario_uuid
+    assert result["simulate_url"] == f"/dashboard/simulate/scenarios/{scenario_uuid}"
+
+
+def test_a_restricted_org_repeat_guard_does_not_link_an_old_scenario(
+    pairs_story, editor, organization, workspace, monkeypatch, settings
+):
+    from model_hub.models.develop_dataset import Dataset
+    from simulate.models import Scenarios
+
+    settings.RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = organization.created_at
+    project = pairs_story["project"]
+    agent = _link_guard_agent(project, organization, workspace)
+    saved = _completed(pairs_story)
+
+    run, _ = _loaded(pairs_story, set(pairs_story["units"].values()))
+    monkeypatch.setattr(events, "connected_rows", run)
+    monkeypatch.setattr(why_actions, "_unit_root_span_ids", lambda *_: ["span-1"])
+
+    lead = saved.result["events"][0]
+    label = " ".join(str(lead.get("label") or lead["kind"]).split())
+    guard_name = f"Guard · {label} · {str(saved.id)[:8]}"[:255]
+    Dataset.no_workspace_objects.create(
+        name=guard_name,
+        organization=organization,
+        workspace=workspace,
+    )
+    Scenarios.no_workspace_objects.create(
+        name=guard_name,
+        source="Legacy scenario",
+        source_type=Scenarios.SourceTypes.AGENT_DEFINITION,
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    response = editor.post(
+        "/tracer/why/actions/guard/",
+        {"explanation_id": str(saved.pk), "max_sessions": 200},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    result = response.json()["result"]
+    assert result["existing"] is True
+    assert result["scenario_id"] is None
+    assert result["simulate_url"] is None

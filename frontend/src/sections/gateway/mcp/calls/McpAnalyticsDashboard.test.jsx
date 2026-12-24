@@ -42,13 +42,55 @@ const LIVE_PAYLOAD = {
     active_connectors: 2,
   },
   buckets: [
-    { label: "Dec 04", total_calls: 4, success_calls: 4, errors: 0, guardrail_blocks: 0 },
-    { label: "Dec 05", total_calls: 6, success_calls: 6, errors: 0, guardrail_blocks: 0 },
-    { label: "Dec 06", total_calls: 5, success_calls: 5, errors: 0, guardrail_blocks: 0 },
-    { label: "Dec 07", total_calls: 8, success_calls: 7, errors: 1, guardrail_blocks: 0 },
-    { label: "Dec 08", total_calls: 7, success_calls: 7, errors: 0, guardrail_blocks: 0 },
-    { label: "Dec 09", total_calls: 6, success_calls: 5, errors: 0, guardrail_blocks: 1 },
-    { label: "Dec 10", total_calls: 6, success_calls: 6, errors: 0, guardrail_blocks: 0 },
+    {
+      label: "Dec 04",
+      total_calls: 4,
+      success_calls: 4,
+      errors: 0,
+      guardrail_blocks: 0,
+    },
+    {
+      label: "Dec 05",
+      total_calls: 6,
+      success_calls: 6,
+      errors: 0,
+      guardrail_blocks: 0,
+    },
+    {
+      label: "Dec 06",
+      total_calls: 5,
+      success_calls: 5,
+      errors: 0,
+      guardrail_blocks: 0,
+    },
+    {
+      label: "Dec 07",
+      total_calls: 8,
+      success_calls: 7,
+      errors: 1,
+      guardrail_blocks: 0,
+    },
+    {
+      label: "Dec 08",
+      total_calls: 7,
+      success_calls: 7,
+      errors: 0,
+      guardrail_blocks: 0,
+    },
+    {
+      label: "Dec 09",
+      total_calls: 6,
+      success_calls: 5,
+      errors: 1,
+      guardrail_blocks: 1,
+    },
+    {
+      label: "Dec 10",
+      total_calls: 6,
+      success_calls: 6,
+      errors: 0,
+      guardrail_blocks: 0,
+    },
   ],
   apps: [
     {
@@ -177,12 +219,17 @@ describe("McpAnalyticsDashboard", () => {
     ).toBeInTheDocument();
     expect(screen.getByTestId("mcp-kpi-total-calls")).toHaveTextContent("42");
     expect(screen.getByTestId("mcp-kpi-latency")).toHaveTextContent("88 ms");
-    expect(screen.getByTestId("mcp-kpi-p95-latency")).toHaveTextContent("210 ms");
+    expect(screen.getByTestId("mcp-kpi-p95-latency")).toHaveTextContent(
+      "210 ms",
+    );
     expect(screen.getByTestId("mcp-kpi-guardrails")).toHaveTextContent("1");
     expect(screen.getByTestId("mcp-kpi-actors")).toHaveTextContent(
       "3 users · 2 keys",
     );
-    expect(screen.getByTestId("mcp-analytics-trend-chart")).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("chart").textContent)).toEqual([
+      { name: "Successful calls", data: [4, 6, 5, 7, 7, 5, 6] },
+      { name: "Errors & blocks", data: [0, 0, 0, 1, 0, 1, 0] },
+    ]);
     expect(
       screen.getByTestId("mcp-analytics-app-row-slack"),
     ).toBeInTheDocument();
@@ -246,6 +293,26 @@ describe("McpAnalyticsDashboard", () => {
     );
   });
 
+  it("shows a call that waits for an approval as held, not as an error", async () => {
+    const [call] = LIVE_PAYLOAD.recent_calls;
+    const recent_calls = [
+      { ...call, id: 1, outcome: undefined, status: "held_for_approval" },
+      { ...call, id: 2, outcome: undefined, status: "denied" },
+    ];
+    api.get.mockResolvedValue({
+      data: { result: { ...LIVE_PAYLOAD, recent_calls } },
+    });
+    renderMcp(<McpAnalyticsDashboard gatewayId="gw-1" />);
+    fireEvent.click(await screen.findByTestId("mcp-analytics-subtab-recent"));
+
+    const chip = (label) => screen.getByText(label).parentElement;
+    expect(chip("Held for approval")).toBeVisible();
+    // Another tone than a refusal: the chip's style is another one.
+    expect(chip("Held for approval").className).not.toBe(
+      chip("Denied").className,
+    );
+  });
+
   it("uses org-level /agentcc/mcp/analytics/ when gatewayId is absent and shows honest empty state", async () => {
     api.get.mockResolvedValue({ data: buildEmptyMcpAnalytics("7d", "all") });
 
@@ -272,5 +339,20 @@ describe("McpAnalyticsDashboard", () => {
     ).toBeInTheDocument();
     expect(screen.getByTestId("mcp-analytics-retry-btn")).toBeInTheDocument();
     expect(screen.queryByText(/Slack|HubSpot|4,210/)).toBeNull();
+  });
+
+  it("asks for a shorter time range when the query took too long", async () => {
+    const detail = "This took too long. Choose a shorter time range.";
+    api.get.mockRejectedValue({
+      statusCode: 400,
+      code: "query_timeout",
+      detail,
+    });
+
+    renderMcp(<McpAnalyticsDashboard gatewayId="gw-1" />);
+
+    expect(await screen.findByTestId("mcp-analytics-error")).toHaveTextContent(
+      detail,
+    );
   });
 });

@@ -822,11 +822,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "Billing V2 extended retention: sums the bytes an org stores "
                 "(spans, gateway logs, eval results, recordings) to bill it per "
                 "GB; every stored span counts, hidden projects included, and "
-                "only a byte total leaves it"
+                "only a total leaves it, in bytes or in spans"
             ),
         )
         for name in (
-            "_measure_clickhouse_span_bytes",
+            "_clickhouse_span_count",
             "_measure_stored_rows_bytes",
             "_pg_sum_column_sizes",
         )
@@ -1086,6 +1086,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "simulate.services.run_results_v3_scan": {
+        "_HOSTED_LINKS_FP_SQL": filed(
+            NO_SPAN_TABLE,
+            why="fingerprints hosted harness scenario and execution rows for incremental polling",
+            table="HostedHarnessScenario and HostedHarnessExecution",
+        ),
         "_SCAN_SQL": filed(
             NO_SPAN_TABLE,
             why="run results scan reads call execution and scenario rows",
@@ -1095,6 +1100,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why="run verdicts scan reads call execution and hosted harness rows",
             table="CallExecution, HostedHarnessScenario, HostedHarnessExecution, HostedHarnessJob",
+        ),
+        "_VERSION_SCAN_SQL": filed(
+            NO_SPAN_TABLE,
+            why="reads call execution and scenario MVCC version tokens for incremental polling",
+            table="CallExecution and Scenarios",
+        ),
+        "_cell_fingerprint": filed(
+            NO_SPAN_TABLE,
+            why="fingerprints dataset cell rows for incremental polling",
+            table="Cell",
         ),
     },
     "simulate.services.run_traces_v3": {
@@ -4009,7 +4024,7 @@ TELEMETRY_MODULE_PREFIX = "tfc.deployment_telemetry."
 BILLED_STORAGE_MEASURES = frozenset(
     f"ee.cloud.billing.billing_v2_views:{name}"
     for name in (
-        "_measure_clickhouse_span_bytes",
+        "_clickhouse_span_count",
         "_measure_stored_rows_bytes",
         "_pg_sum_column_sizes",
     )

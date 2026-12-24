@@ -242,6 +242,8 @@ class GatewayBatchSummarySerializer(serializers.Serializer):
 
 class GatewayBatchDetailResultSerializer(GatewayBatchSubmitResultSerializer):
     completed_at = serializers.DateTimeField(required=False)
+    expires_at = serializers.DateTimeField(required=False)
+    error_code = serializers.CharField(required=False)
     results = serializers.ListField(child=serializers.JSONField(), required=False)
     summary = GatewayBatchSummarySerializer(required=False)
 
@@ -283,6 +285,17 @@ class GatewayProviderStatusSerializer(serializers.Serializer):
     request_count = serializers.IntegerField(required=False)
     avg_latency = serializers.FloatField(required=False)
     error_rate = serializers.FloatField(required=False)
+    pushed = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the config sent to the gateway includes this provider. "
+            "It does not confirm that the gateway has applied it."
+        ),
+    )
+    status_reason = serializers.CharField(
+        required=False,
+        help_text="Why the provider is left out; present only when pushed is false.",
+    )
 
 
 class GatewayProvidersResultSerializer(serializers.Serializer):
@@ -308,6 +321,7 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
     catalog = serializers.BooleanField(required=False)
     credential_vault = serializers.BooleanField(required=False)
     client_oauth = serializers.BooleanField(required=False)
+    siem_export = serializers.BooleanField(required=False)
 
 
 class GatewayMCPStatusResultSerializer(serializers.Serializer):
@@ -358,6 +372,15 @@ class GatewayMCPToolTestResultSerializer(serializers.Serializer):
         choices=("pass", "blocked", "skipped"), required=False
     )
     error = serializers.CharField(required=False, allow_blank=True)
+    code = serializers.ChoiceField(
+        choices=("mcp_run_unconfirmed", "mcp_result_withheld"),
+        required=False,
+        help_text=(
+            "Set when the tool's result is not here: the tool may have run "
+            "(mcp_run_unconfirmed), or it ran and the gateway withheld the "
+            "result (mcp_result_withheld)."
+        ),
+    )
     server = serializers.CharField(required=False, allow_blank=True)
 
 
@@ -484,6 +507,9 @@ class GatewayConfigPatchRequestSerializer(serializers.Serializer):
     managed_models = serializers.DictField(
         child=JsonValueField(allow_null=True), required=False
     )
+    # The config version the patch was made from. When a section in the patch
+    # has changed since that version, the save is refused with 409.
+    expected_version = serializers.IntegerField(required=False, min_value=1)
     change_description = serializers.CharField(
         required=False, allow_blank=True, max_length=500
     )

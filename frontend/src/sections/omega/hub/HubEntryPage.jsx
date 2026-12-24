@@ -264,13 +264,17 @@ export default function HubEntryPage() {
   const me = useHubMe();
   const data = entry.data;
   const latest = data?.latest?.version;
-  const wanted = search.get("version") || latest;
+  const versions = useHubVersions(publisher, name, Boolean(data));
+  // With every version yanked there is no latest one: the page shows the
+  // newest yanked version, whose title the entry already carries, and says so.
+  const nothingLive = Boolean(data) && !latest;
+  const fallback = nothingLive ? versions.data?.[0]?.version : undefined;
+  const wanted = search.get("version") || latest || fallback;
   const pinned = useHubVersion(
     publisher,
     name,
     wanted && wanted !== latest ? wanted : null,
   );
-  const versions = useHubVersions(publisher, name, Boolean(data));
   const cliReleased = useOmegaPart(OMEGA_PART.HUB_CLI);
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down("lg"), { noSsr: true });
@@ -314,7 +318,13 @@ export default function HubEntryPage() {
       >
         <Tombstone tombstone={entry.error.tombstone} />
         {me.data?.isMaintainer && (
-          <RestoreButton publisher={publisher} name={name} />
+          <RestoreButton
+            publisher={publisher}
+            name={name}
+            forPublisher={
+              entry.error.tombstone.category === "publisher's request"
+            }
+          />
         )}
       </HubFrame>
     );
@@ -352,7 +362,14 @@ export default function HubEntryPage() {
   }
 
   const unavailableVersion = [404, 410].includes(pinned.error?.status);
-  const signedIn = Boolean(me.data?.user);
+  // Signed in, signed out, or (undefined) not known yet: the account answer
+  // is still on its way, or it failed and can be asked for again.
+  const signedOut = [401, 403].includes(me.error?.status);
+  const signedIn = me.data
+    ? Boolean(me.data.user)
+    : signedOut
+      ? false
+      : undefined;
   const manifest = version?.manifest || {};
   const commands =
     cliReleased && version ? cliCommands(data.ref, version.version) : null;
@@ -428,6 +445,29 @@ export default function HubEntryPage() {
           </Button>
         )}
       </Box>
+    );
+  } else if (
+    nothingLive &&
+    !wanted &&
+    (versions.isError || versions.isSuccess)
+  ) {
+    // Nothing to show: the version list failed, or it is empty.
+    panel = versions.isError ? (
+      <HubError
+        compact
+        title="The version list did not load"
+        error={versions.error}
+        onRetry={() => versions.refetch()}
+      />
+    ) : (
+      <HubState
+        compact
+        icon="file"
+        titleComponent="h3"
+        testId="hub-entry-no-version"
+        title="No version to show"
+        description="This entry has no version on the Hub."
+      />
     );
   } else if (!version) {
     panel = <TabSkeleton />;
@@ -636,14 +676,24 @@ export default function HubEntryPage() {
         entry={data}
         version={version}
         signedIn={signedIn}
+        onRetryAccount={
+          me.isError && signedIn === undefined ? () => me.refetch() : undefined
+        }
         isMaintainer={Boolean(me.data?.isMaintainer)}
+        isOwner={(me.data?.publishers || []).some(
+          (own) => own.handle === data.publisher?.handle,
+        )}
         onReport={() => setReporting(true)}
         commands={commands}
         downloadHref={downloadHref}
       />
       {data.ranked === false && <UnrankedNotice reason={data.unrankedReason} />}
       {version?.status === "yanked" && (
-        <YankedNotice version={version.version} reason={version.yankedReason} />
+        <YankedNotice
+          version={version.version}
+          reason={version.yankedReason}
+          onlyVersion={nothingLive}
+        />
       )}
       {narrow ? (
         <Box

@@ -33,6 +33,10 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 15 }),
+}));
+
 vi.mock("src/utils/format-number", () => ({
   fCurrency: (val, compact) => `$${Number(val || 0).toFixed(compact ? 4 : 2)}`,
 }));
@@ -477,7 +481,7 @@ describe("BillingPageV2", () => {
 
       await waitFor(() => {
         expect(mockPut).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
-          hard_cap_usd: 700,
+          hard_cap_usd: "700",
         });
       });
     } finally {

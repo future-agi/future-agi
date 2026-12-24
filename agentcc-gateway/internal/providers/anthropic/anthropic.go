@@ -34,6 +34,7 @@ type Provider struct {
 	httpClient  *http.Client
 	slots       *admission.Limiter
 	headers     map[string]string
+	minimax     bool
 }
 
 // New creates a new Anthropic provider.
@@ -71,6 +72,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		},
 		slots:   admission.New(id, cfg.MaxConcurrent, cfg.QueueTimeout),
 		headers: cfg.Headers,
+		minimax: cfg.Type == "minimax",
 	}, nil
 }
 
@@ -116,7 +118,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer p.releaseSemaphore()
 
-	ar, err := translateRequest(req)
+	ar, err := p.translateRequest(req)
 	if err != nil {
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) {
@@ -189,7 +191,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		defer p.releaseSemaphore()
 
-		ar, err := translateRequest(req)
+		ar, err := p.translateRequest(req)
 		if err != nil {
 			var apiErr *models.APIError
 			if errors.As(err, &apiErr) {
@@ -216,7 +218,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		p.setHeaders(httpReq)
 		httpReq.Header.Set("Accept", "text/event-stream")
 
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("anthropic: request timed out")
@@ -337,6 +339,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic response")
 	}
 	if resp.StatusCode >= 400 {
+		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
 		respBody = p.redactNativeErrorBody(respBody)
 	}
 
@@ -371,6 +374,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic count_tokens response")
 	}
 	if resp.StatusCode >= 400 {
+		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
 		respBody = p.redactNativeErrorBody(respBody)
 	}
 
@@ -392,7 +396,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	p.setNativeHeaders(httpReq, headers)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {

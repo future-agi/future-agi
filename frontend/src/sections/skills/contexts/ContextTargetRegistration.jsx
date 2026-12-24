@@ -22,7 +22,9 @@ const SUMMARY = [
 // Pixel strings on purpose: in sx a bare `1` means 100%.
 const visuallyHidden = { position: "absolute", width: "1px", height: "1px", p: 0, m: "-1px", overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0, flexBasis: "auto" };
 
-export default function ContextTargetRegistration({ contextId, canRegister, variant = "outlined" }) {
+// The first connected app replaces the empty state by the list, and that mounts this button again in another
+// place. So the panel around it keeps the confirmation (`registered`) and gives it back.
+export default function ContextTargetRegistration({ contextId, canRegister, variant = "outlined", registered = null, onRegistered }) {
   const create = useCreateContextBinding(contextId);
   const reasonId = useId();
   const file = useRef(null);
@@ -34,7 +36,11 @@ export default function ContextTargetRegistration({ contextId, canRegister, vari
   const [manifest, setManifest] = useState(null);
   const [manifestName, setManifestName] = useState("");
   const [error, setError] = useState("");
-  const [done, setDone] = useState(null);
+  const [done, setDone] = useState(registered);
+  const confirm = (binding) => {
+    setDone(binding);
+    onRegistered?.(binding);
+  };
   const reset = () => {
     setName("");
     setLabel("production");
@@ -99,7 +105,7 @@ export default function ContextTargetRegistration({ contextId, canRegister, vari
         expectedReportIntervalSeconds: 3600,
         configuration: manifest,
       });
-      setDone(binding);
+      confirm(binding);
       setOpen(false);
     } catch (failure) {
       setError(
@@ -119,7 +125,7 @@ export default function ContextTargetRegistration({ contextId, canRegister, vari
           {...reasonProps(`${reasonId}-access`, !canRegister && actionReason)}
           onClick={() => {
             reset();
-            setDone(null);
+            confirm(null);
             setOpen(true);
             // The dialog's first required step is the config file, so connecting starts by choosing it.
             // Cancelling the chooser leaves the dialog open with its own "Choose config file".
@@ -219,4 +225,6 @@ ContextTargetRegistration.propTypes = {
   contextId: PropTypes.string.isRequired,
   canRegister: PropTypes.bool,
   variant: PropTypes.oneOf(["contained", "outlined"]),
+  registered: PropTypes.shape({ name: PropTypes.string, revision: PropTypes.number }),
+  onRegistered: PropTypes.func,
 };

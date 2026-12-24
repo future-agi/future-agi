@@ -283,6 +283,14 @@ type TestToolResult struct {
 	// (tool_denied: access.default, access.rules[N], key.allowed, header,
 	// policy:<id>, ...), so a caller can say why without reading Error.
 	Rule string `json:"rule,omitempty"`
+	// Attribution is the cause of an upstream failure from the denial's
+	// metadata.attribution ("timeout", "network", or "upstream"), so a
+	// caller can tell a timeout apart from a network or upstream error.
+	Attribution string `json:"attribution,omitempty"`
+	// Dispatched is true when the call's bytes were sent to the upstream
+	// transport (the tool may have run). False on an upstream_error means
+	// nothing was sent to the server.
+	Dispatched bool `json:"dispatched,omitempty"`
 }
 
 // TestTool runs a tool of the server's own registry, the route setup's
@@ -346,6 +354,20 @@ func (s *Server) TestTool(ctx context.Context, toolName string, arguments map[st
 	return result
 }
 
+type testRunKey struct{}
+
+// WithTestRun marks an admin's request as a person's test run (the console's
+// Try a tool), which a virtual server's limits do not count. Only the admin
+// route sets it, for a request that asks for it; its other calls stay limited.
+func WithTestRun(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), testRunKey{}, true))
+}
+
+func isTestRun(cc *CallContext) bool {
+	marked, _ := cc.Context().Value(testRunKey{}).(bool)
+	return marked && cc.Principal.Kind == PrincipalAdmin
+}
+
 // AdminTestTool is POST /-/mcp/test {org_id, vs?, name, arguments}: it runs
 // the full tools/call chain as principal admin:<org>, set before the chain
 // runs. The admin may call every org tool (the key ACL is lifted); every
@@ -360,6 +382,8 @@ func (s *Server) TestTool(ctx context.Context, toolName string, arguments map[st
 // org's virtual servers (else ErrUnknownVirtualServer), and the name is
 // resolved among its members' servers only, so a virtual server without the
 // tool's server answers tool not found before the chain runs.
+//
+// The route's optional test_run marks the request with WithTestRun first.
 func (s *Server) AdminTestTool(r *http.Request, orgID, vs, name string, args json.RawMessage) (TestToolResult, error) {
 	if vs != "" && !s.virtualServersEnabled {
 		return TestToolResult{}, ErrUnknownVirtualServer
@@ -436,7 +460,13 @@ func (s *Server) resolvePoolTool(vsNames bool, servers []PoolServer, name string
 
 // testResult is the playground's view of a finished chain.
 func (s *Server) testResult(cc *CallContext, serverID string) TestToolResult {
-	out := TestToolResult{Server: serverID, ServerID: serverID, GuardrailPre: "skipped", GuardrailPost: "skipped"}
+	out := TestToolResult{
+		Server:        serverID,
+		ServerID:      serverID,
+		GuardrailPre:  "skipped",
+		GuardrailPost: "skipped",
+		Dispatched:    cc.Dispatched,
+	}
 	if cc.Upstream.ServerID != "" {
 		out.Server, out.ServerID = cc.Upstream.ServerID, cc.Upstream.ServerID
 	}
@@ -453,6 +483,7 @@ func (s *Server) testResult(cc *CallContext, serverID string) TestToolResult {
 		out.Error, out.Code, out.IsError = d.Error(), d.Code, cc.Executed || d.Code == "upstream_error"
 		if meta, ok := d.Metadata.(map[string]any); ok {
 			out.Rule, _ = meta["rule"].(string)
+			out.Attribution, _ = meta["attribution"].(string)
 		}
 		switch d.Code {
 		case "tool_call_blocked":

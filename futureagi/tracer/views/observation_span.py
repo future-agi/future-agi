@@ -6278,6 +6278,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 raise Exception("Observation span not found")  # noqa: B904
 
             failed_labels = []
+            failed_reasons = {}
             success_labels = []
             for label_id, given_annotation_value in annotation_values.items():
                 try:
@@ -6304,6 +6305,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     )
                     if validation_error:
                         failed_labels.append(label_id)
+                        failed_reasons[str(label_id)] = str(validation_error)
                         continue
 
                     score_value = _to_score_value(
@@ -6341,6 +6343,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         # An archived default queue is restored only by a
                         # queue manager, so the label is reported as failed.
                         failed_labels.append(label_id)
+                        failed_reasons[str(label_id)] = str(exc)
                         logger.warning(
                             "score_skip_default_queue_archived",
                             source_type="observation_span",
@@ -6356,6 +6359,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         # insert could accumulate duplicates the on_commit
                         # auto-attach hook can no longer migrate safely.
                         failed_labels.append(label_id)
+                        failed_reasons[str(label_id)] = (
+                            "No active default annotation queue is available "
+                            "for this span."
+                        )
                         logger.warning(
                             "score_skip_no_default_queue_scope",
                             source_type="observation_span",
@@ -6443,6 +6450,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             observation_span.project_version.save()
                 except AnnotationsLabels.DoesNotExist:
                     failed_labels.append(label_id)
+                    failed_reasons[str(label_id)] = "Annotation label not found"
 
             # Auto-create queue items for default queues and auto-complete (bidirectional sync)
             if success_labels:
@@ -6503,6 +6511,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 {
                     "id": str(observation_span.id),
                     "failed_labels": failed_labels,
+                    "failed_reasons": failed_reasons,
                     "success_labels": success_labels,
                 }
             )
