@@ -30,7 +30,7 @@ import {
 import axios, { endpoints } from "src/utils/axios";
 import SessionHistory from "src/sections/projects/TracesDrawer/SessionHistory";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
-import { canonicalKeys, formatMs } from "src/utils/utils";
+import { formatMs } from "src/utils/utils";
 import { replayBlockPropsForUrl } from "src/utils/replay-block";
 import SpanTreeTimeline from "src/components/traceDetail/SpanTreeTimeline";
 import SpanDetailPane from "src/components/traceDetail/SpanDetailPane";
@@ -1179,10 +1179,7 @@ function DatasetRowContent({ content }) {
   const fieldTypes = content?.field_types || {};
   const datasetName = content?.dataset_name;
   const rowOrder = content?.row_order;
-  // canonicalKeys strips legacy camelCase aliases
-  // adds next to any user-authored snake_case column names so a column
-  // like `user_email` doesn't render twice in the annotation panel.
-  const keys = canonicalKeys(fields);
+  const keys = Object.keys(fields);
   const hasAnyData = keys.length > 0;
 
   return (

@@ -205,7 +205,8 @@ type KeyStore struct {
 	retiredHashes map[string]string
 	counter       int
 	delegation    delegatedEligibility
-	revocation    *keyRevocationCheck // guarded by mu; nil only in single-instance mode
+	revocation    *keyRevocationCheck                                     // guarded by mu; nil only in single-instance mode
+	sharedLookup  func(ctx context.Context, hash string) (*APIKey, error) // guarded by mu; nil in single-instance mode
 
 	// syncGrace is how long a key Create made survives key syncs whose list
 	// lacks it (see SetSyncGrace). Guarded by mu.
@@ -446,6 +447,12 @@ type Identity struct {
 	KeyID  string
 	OrgID  string // the key's metadata org_id; "" for a key with no org
 	UserID string // canonical person id from trusted issuance only; never an Owner label
+	// Internal marks a key of type "internal": the deployment's own, set by its
+	// config or control plane. No caller can set it.
+	Internal bool
+	// FromConfig marks a key of the gateway's own config, such as the backend's
+	// from AGENTCC_INTERNAL_API_KEY, not one the control plane synced.
+	FromConfig bool
 }
 
 // Identity returns key's identity, read under the store lock. It does not
@@ -456,7 +463,10 @@ type Identity struct {
 func (ks *KeyStore) Identity(key *APIKey) Identity {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
-	id := Identity{KeyID: key.ID, OrgID: key.Metadata["org_id"]}
+	id := Identity{
+		KeyID: key.ID, OrgID: key.Metadata["org_id"],
+		Internal: key.KeyType == "internal", FromConfig: key.Source == "config",
+	}
 	// Only the control-plane transport and verified in-process delegation
 	// write authority metadata. Config seeds (including standalone ones) and
 	// keys of unknown provenance never identify a person. The same canonical
@@ -549,16 +559,68 @@ func (ks *KeyStore) LookupActive(rawKey string) (*APIKey, map[string]string) {
 	return ks.activeWithRevocation(HashKey(rawKey), false)
 }
 
+// SetSharedKeyLookup installs a shared-store fallback called when a key hash is
+// not yet in this replica's local map (for example, a key just minted on
+// another replica). Nil leaves single-instance local-only lookup in place.
+func (ks *KeyStore) SetSharedKeyLookup(fn func(ctx context.Context, hash string) (*APIKey, error)) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	ks.sharedLookup = fn
+}
+
+// lookupOrFetch resolves hash locally, falling back to sharedLookup on miss so
+// a key created on another replica is immediately visible here without waiting
+// for periodic control-plane sync. Locally revoked or blocked keys are never
+// replaced.
+func (ks *KeyStore) lookupOrFetch(ctx context.Context, hash string) *APIKey {
+	ks.mu.RLock()
+	if key := ks.lookupLocked(hash); key != nil {
+		ks.mu.RUnlock()
+		return key
+	}
+	lookup := ks.sharedLookup
+	ks.mu.RUnlock()
+	if lookup == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	fetched, err := lookup(fetchCtx, hash)
+	cancel()
+	if err != nil || fetched == nil || fetched.ID == "" || fetched.KeyHash != hash {
+		return nil
+	}
+
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	if existing := ks.lookupLocked(hash); existing != nil {
+		return existing
+	}
+	if ks.blockedHashes[hash] || ks.retiredHashes[hash] != "" {
+		return nil
+	}
+	if existingByID := ks.byID[fetched.ID]; existingByID != nil {
+		return nil
+	}
+	if fetched.mintedAt.IsZero() {
+		fetched.mintedAt = ks.clock()
+	}
+	if fetched.ExpiresAt != nil && fetched.createdExpiresAt == nil {
+		exp := *fetched.ExpiresAt
+		fetched.createdExpiresAt = &exp
+	}
+	ks.markAddedLocked(fetched)
+	ks.byHash[hash] = fetched
+	ks.byID[fetched.ID] = fetched
+	return fetched
+}
+
 // Lookup finds a canonical key by its raw value without updating last-used
 // metadata. Use Snapshot or a locked accessor before reading mutable fields.
 func (ks *KeyStore) Lookup(rawKey string) *APIKey {
-	hash := HashKey(rawKey)
-
-	ks.mu.RLock()
-	key := ks.lookupLocked(hash)
-	ks.mu.RUnlock()
-
-	return key
+	return ks.lookupOrFetch(context.Background(), HashKey(rawKey))
 }
 
 // Get returns the canonical key by ID, including its live credit balance.

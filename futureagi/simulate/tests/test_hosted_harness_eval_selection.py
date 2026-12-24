@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
@@ -2607,3 +2609,129 @@ def test_an_audio_pick_on_traces_is_dropped_with_a_warning(organization, workspa
         run_test, picks, "voice", artifact_level="traces-and-recordings"
     )
     assert [name for name, _template_row, _mapping in kept] == picks
+
+
+def _evals_sha256(evals: list[dict[str, object]]) -> str:
+    """Canonical SHA-256 of ``available_evals``, matching seed_contract.record_for."""
+    canonical = json.dumps(
+        evals, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
+    return hashlib.sha256(canonical).hexdigest()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "artifact_level",
+    ["traces", "metadata-only", "traces-and-recordings", "full", None],
+)
+def test_seeded_build_catalogue_matches_reading_evals_sha256_across_artifact_levels(
+    organization, workspace, artifact_level
+):
+    from simulate.services.agent_reading_sandbox import _offered_evals
+    from simulate.services.hosted_harness_gateway import _offered_eval_catalogue
+
+    _template("conversation_coherence", ["conversation"], tags=("Conversation",))
+    _template("audio_quality", ["input_audio"], tags=("Audio",))
+    runtime = SimpleNamespace(
+        organization=organization, workspace=workspace, agent_version_id="ver-1"
+    )
+    job = SimpleNamespace(
+        id="job-1",
+        organization=organization,
+        workspace=workspace,
+        stage_outputs=[],
+        artifact_level=artifact_level,
+    )
+
+    reading_evals = _offered_evals(runtime)
+    seeded_evals = _offered_eval_catalogue(job, seeded=True)
+
+    assert seeded_evals == reading_evals
+    assert _evals_sha256(seeded_evals) == _evals_sha256(reading_evals)
+    assert {"audio_quality", "conversation_coherence"} <= {
+        entry["name"] for entry in seeded_evals
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("artifact_level", "keeps_recording"),
+    [
+        ("traces", False),
+        ("metadata-only", False),
+        ("traces-and-recordings", True),
+        ("full", True),
+        (None, True),
+    ],
+)
+def test_unseeded_build_catalogue_filters_recording_evals_by_artifact_level(
+    organization, workspace, artifact_level, keeps_recording
+):
+    from simulate.services.agent_reading_sandbox import _offered_evals
+    from simulate.services.hosted_harness_gateway import _offered_eval_catalogue
+
+    _template("conversation_coherence", ["conversation"], tags=("Conversation",))
+    _template("audio_quality", ["input_audio"], tags=("Audio",))
+    runtime = SimpleNamespace(
+        organization=organization, workspace=workspace, agent_version_id="ver-1"
+    )
+    job = SimpleNamespace(
+        id="job-1",
+        organization=organization,
+        workspace=workspace,
+        stage_outputs=[],
+        artifact_level=artifact_level,
+    )
+
+    reading_evals = _offered_evals(runtime)
+    unseeded_evals = _offered_eval_catalogue(job, seeded=False)
+    names = {entry["name"] for entry in unseeded_evals}
+
+    assert "conversation_coherence" in names
+    assert ("audio_quality" in names) is keeps_recording
+    if keeps_recording:
+        assert _evals_sha256(unseeded_evals) == _evals_sha256(reading_evals)
+    else:
+        assert _evals_sha256(unseeded_evals) != _evals_sha256(reading_evals)
+
+
+@pytest.mark.django_db
+def test_prepare_dispatch_payload_seeded_traces_matches_reading_evals_sha256(
+    organization, workspace
+):
+    from simulate.services.agent_reading_sandbox import _offered_evals
+    from simulate.services.hosted_harness_gateway import prepare_dispatch_payload
+
+    _template("conversation_coherence", ["conversation"], tags=("Conversation",))
+    _template("audio_quality", ["input_audio"], tags=("Audio",))
+    payload = _payload(
+        artifacts={
+            "level": "traces",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1024,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key="seeded-traces-evals-sha256",
+        workspace=workspace,
+    )
+    runtime = SimpleNamespace(
+        organization=organization, workspace=workspace, agent_version_id="ver-1"
+    )
+    seeded_payload = {
+        **job.payload,
+        "metadata": {**(job.payload.get("metadata") or {}), "seeded_contract": True},
+    }
+
+    reading_evals = _offered_evals(runtime)
+    seeded_dispatch = prepare_dispatch_payload(seeded_payload, {}, job=job)
+    unseeded_dispatch = prepare_dispatch_payload(job.payload, {}, job=job)
+
+    seeded_available = seeded_dispatch["metadata"]["available_evals"]
+    unseeded_available = unseeded_dispatch["metadata"]["available_evals"]
+    assert seeded_available == reading_evals
+    assert _evals_sha256(seeded_available) == _evals_sha256(reading_evals)
+    assert "audio_quality" not in {entry["name"] for entry in unseeded_available}
