@@ -72,10 +72,6 @@ describe("useRotateApiKey server rotation contract", () => {
     expect(postMock).toHaveBeenCalledTimes(1);
     expect(postMock).toHaveBeenCalledWith(endpoints.gateway.createApiKey, {
       name: "prod-key",
-      owner: "alice@example.com",
-      allowed_models: ["gpt-4o"],
-      allowed_providers: ["openai"],
-      metadata: { env: "prod" },
       rotates_key_id: SOURCE_KEY.id,
       revoke_rotated_key: true,
     });

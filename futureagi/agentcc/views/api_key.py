@@ -218,7 +218,9 @@ class AgentccAPIKeyViewSet(
                     **{name: kept[name] for name in kept if name not in given},
                 }
                 if refusal := self._refuse_key_change(
-                    request, source_key, key_replacement.changed_limits(source_key, data)
+                    request,
+                    source_key,
+                    key_replacement.changed_limits(source_key, data),
                 ):
                     return refusal
                 if data["expires_at"] is None:

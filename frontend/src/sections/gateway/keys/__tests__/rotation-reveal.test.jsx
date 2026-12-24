@@ -190,7 +190,7 @@ describe("rotation enforcement notes", () => {
     expect(fixture.patch).not.toHaveBeenCalled();
   });
 
-  it("uses the submitted grants for examples when the source refreshes and the reply omits grants", async () => {
+  it("uses the key's grants for examples when the source refreshes and the reply omits grants", async () => {
     const user = userEvent.setup();
     const { rerender } = renderPage(<KeyManagementSection />);
     const confirm = await openRotationConfirmation(user);
@@ -217,13 +217,12 @@ describe("rotation enforcement notes", () => {
     const reveal = within(
       await screen.findByRole("dialog", { name: "Copy your new key" }),
     );
-    expect(fixture.post).toHaveBeenCalledWith(
-      "/fixture/keys/",
-      expect.objectContaining({
-        allowed_models: ["fixture/excluded-fixture"],
-        allowed_providers: ["fixture"],
-      }),
-    );
+    // The server copies the grants itself: the ones on this page may be old.
+    expect(fixture.post).toHaveBeenCalledExactlyOnceWith("/fixture/keys/", {
+      name: fixture.key.name,
+      rotates_key_id: "old-row",
+      revoke_rotated_key: true,
+    });
     await user.click(reveal.getByRole("button", { name: "Copy cURL request" }));
     const code = await navigator.clipboard.readText();
     expect(code).toContain('"model": "fixture/excluded-fixture"');
