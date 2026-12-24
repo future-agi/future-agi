@@ -82,6 +82,28 @@ const STATUS_CONFIG = {
 // Invoices nobody can or needs to pay.
 const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
 
+// A payment stays "paid" when it is given back, in whole or in part, and when
+// the bank questioned it. The list does not say how a dispute stands, so the
+// words hold for an open one and for one that is over.
+function invoiceStatus(inv) {
+  const refund =
+    inv.amount_refunded > 0 &&
+    (inv.amount_refunded < inv.total ? "Partly refunded" : "Refunded");
+  if (inv.disputed) {
+    return {
+      ...STATUS_CONFIG.open,
+      label: refund ? `${refund}, dispute raised` : "Dispute raised",
+    };
+  }
+  if (refund) {
+    return { color: "default", icon: "solar:undo-left-linear", label: refund };
+  }
+  return STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
+}
+
+const OLDER_PAYMENTS_TEXT =
+  "Only the most recent payments are listed. Ask support for the receipt of an older one.";
+
 export function formatBillingPeriod(period) {
   if (typeof period !== "string") return period ?? "";
   const match = /^(\d{4})-(\d{2})$/.exec(period.trim());
@@ -346,6 +368,7 @@ function formatInvoicePlans(inv, detail = null) {
       return labels.join(" → ");
     }
   }
+  if (inv?.kind === "credits") return "Credits";
   const single = formatPlanLabel(detail?.plan ?? inv?.plan);
   return single || "—";
 }
@@ -357,10 +380,14 @@ function formatInvoicePeriod({ period_start: start, period_end: end }) {
 
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
-  const status = STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
-  // Paid invoices keep their Stripe page too (it is the receipt), so the
+  const status = invoiceStatus(inv);
+  // Paid invoices keep their Stripe page too (the receipt is on it), so the
   // status decides, not the address.
   const payUrl = NOT_PAYABLE.has(inv.status) ? null : inv.hosted_invoice_url;
+  const receiptUrl =
+    inv.status === "paid" && inv.total > 0
+      ? inv.receipt_url || inv.hosted_invoice_url
+      : null;
 
   const { data: detail, isFetching } = useQuery({
     queryKey: ["v2-invoice-detail", inv.id],
@@ -450,6 +477,24 @@ function InvoiceRow({ inv }) {
               Pay invoice
             </Button>
           )}
+          {receiptUrl && (
+            <Button
+              {...replayBlockProps()}
+              size="small"
+              href={receiptUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              aria-label={`Receipt of ${formatInvoicePeriod(inv)}`}
+            >
+              Receipt
+            </Button>
+          )}
+          {inv.kind === "credits" && !receiptUrl && (
+            <Typography variant="caption" color="text.secondary">
+              No receipt available
+            </Typography>
+          )}
           {inv.stripe_pdf_url && (
             <IconButton
               {...replayBlockProps("row-hover-action")}
@@ -480,6 +525,11 @@ function InvoiceRow({ inv }) {
                   data-testid={`invoice-proration-plans-${inv.id}`}
                 >
                   Plan transition: {planDisplay}
+                </Typography>
+              )}
+              {inv.amount_refunded > 0 && (
+                <Typography variant="caption" display="block" mb={1}>
+                  {fCurrency(inv.amount_refunded)} was given back.
                 </Typography>
               )}
               {isFetching ? (
@@ -583,6 +633,10 @@ InvoiceRow.propTypes = {
     status: PropTypes.string,
     hosted_invoice_url: PropTypes.string,
     stripe_pdf_url: PropTypes.string,
+    kind: PropTypes.string,
+    receipt_url: PropTypes.string,
+    amount_refunded: PropTypes.number,
+    disputed: PropTypes.bool,
   }).isRequired,
 };
 
@@ -604,14 +658,15 @@ function InvoiceHistory() {
   }
 
   const invoices = history?.invoices || [];
-  // The payment provider's own invoices are missing from the list.
+  // The payment provider's own invoices, or only card payments, are missing.
   const incomplete = !history || history.incomplete === true;
+  const missing = history?.missing === "payments" ? "payments" : "invoices";
 
   // A list that could not be read must not say "No invoices yet".
   if (incomplete && invoices.length === 0) {
     return (
       <LoadFailedState
-        title="Invoices couldn't be loaded"
+        title={`${missing === "payments" ? "Payments" : "Invoices"} couldn't be loaded`}
         onRetry={refetch}
         retrying={isRefetching}
       />
@@ -623,8 +678,16 @@ function InvoiceHistory() {
       <Section variant="panel" sx={{ p: 0 }}>
         <EmptyState
           icon="solar:document-text-linear"
-          title="No invoices yet"
-          description="An invoice appears here as soon as it is issued."
+          title={
+            history.older_payments_left_out
+              ? "No recent invoices or payments"
+              : "No invoices yet"
+          }
+          description={
+            history.older_payments_left_out
+              ? OLDER_PAYMENTS_TEXT
+              : "An invoice appears here as soon as it is issued."
+          }
           sx={{ pt: 6, pb: 6 }}
         />
       </Section>
@@ -651,7 +714,7 @@ function InvoiceHistory() {
             </Button>
           }
         >
-          Some invoices couldn&apos;t be loaded.
+          Some {missing} couldn&apos;t be loaded.
         </Alert>
       )}
       <Table size="small">
@@ -681,6 +744,11 @@ function InvoiceHistory() {
           ))}
         </TableBody>
       </Table>
+      {history.older_payments_left_out && (
+        <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
+          {OLDER_PAYMENTS_TEXT}
+        </Typography>
+      )}
     </TableContainer>
   );
 }

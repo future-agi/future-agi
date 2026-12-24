@@ -17,9 +17,11 @@ import Section from "src/components/section";
 import { useCanManageDeployments } from "../../code/manageRole";
 import {
   deriveDeploymentStatus,
+  inMaintenance,
   servingRevision,
 } from "../lib/deploymentStatus";
 import { relativeTime } from "../lib/format";
+import { TRACING, tracingStateOf } from "../lib/observeState";
 import { formatLatency } from "../lib/runMetrics";
 import { RUN_NOT_KNOWN, TEST } from "../lib/testRuns";
 
@@ -150,15 +152,14 @@ function TestResult({ test }) {
 
 TestResult.propTypes = { test: PropTypes.object.isRequired };
 
-const LOOK = "Logs and Traces & Runs show what it does.";
-const TWICE =
-  "Look at Logs or Traces & Runs before you start another one: a second test does the work again.";
-
-/** A test that has not ended, as far as this page knows. */
-function OpenTest({ run }) {
+/**
+ * A test that has not ended, as far as this page knows. `traced`: its run shows
+ * in Traces & Runs too, not only in the logs.
+ */
+function OpenTest({ run, traced }) {
   const [token, setToken] = useState("");
   const { test, follows, needsToken, dismiss, followWith } = run;
-  const { phase, status, runId, startedAt, note, reason } = test;
+  const { phase, status, runId, startedAt, note, reason, held } = test;
   if (phase === TEST.SENDING)
     return (
       <Alert severity="info" role="status" data-testid="test-open">
@@ -166,13 +167,16 @@ function OpenTest({ run }) {
       </Alert>
     );
   const uncertain =
-    phase === TEST.UNCERTAIN || ["unreachable", "timeout"].includes(status);
+    phase === TEST.UNCERTAIN ||
+    held ||
+    ["unreachable", "timeout"].includes(status);
   const label = uncertain
     ? "The test may still be running"
     : outcomeOf(status).label;
   const next = follows
     ? "This page asks how it stands until it has ended."
-    : `This server does not tell this page how it ends. ${LOOK}`;
+    : `This server does not tell this page how it ends. ${traced ? "Logs and Traces & Runs show" : "Logs shows"} what it does.`;
+  const twice = `Look at Logs${traced ? " or Traces & Runs" : ""} before you start another one: a second test does the work again.`;
   return (
     <Alert
       severity={uncertain ? "warning" : "info"}
@@ -185,7 +189,7 @@ function OpenTest({ run }) {
           onClick={dismiss}
           sx={{ whiteSpace: "nowrap" }}
         >
-          {follows ? "Stop watching" : "Allow another test"}
+          Allow another test
         </Button>
       }
     >
@@ -195,13 +199,11 @@ function OpenTest({ run }) {
       <Reason>{reason || note}</Reason>
       <Reason>
         {phase === TEST.UNCERTAIN
-          ? `${reason ? "" : "No answer reached this page. "}${TWICE}`
-          : !needsToken && next}
+          ? `${reason ? "" : "No answer reached this page. "}${twice}`
+          : !needsToken && !held && next}
       </Reason>
       {needsToken && (
-        <Box
-          sx={{ display: "flex", alignItems: "flex-start", gap: 1, mt: 1 }}
-        >
+        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, mt: 1 }}>
           <TextField
             size="small"
             type="password"
@@ -229,7 +231,10 @@ function OpenTest({ run }) {
   );
 }
 
-OpenTest.propTypes = { run: PropTypes.object.isRequired };
+OpenTest.propTypes = {
+  run: PropTypes.object.isRequired,
+  traced: PropTypes.bool.isRequired,
+};
 
 /**
  * One real run of the live revision, through the server. A server that holds
@@ -283,7 +288,7 @@ function TestForm({ deployment, run, healthProbe = null }) {
     >
       <Typography typography="s2" color="text.secondary">
         Runs the live revision once. It is a real run: it does what the agent
-        does and counts like any other call.
+        does. The number of calls on this page leaves it out.
       </Typography>
       {entries.length > 1 && (
         <TextField
@@ -317,7 +322,7 @@ function TestForm({ deployment, run, healthProbe = null }) {
           input.problem ||
           (asText
             ? "Goes to the agent as plain text."
-            : `What ${entry || "the agent"} is asked: a JSON object or plain text, as it expects it.`)
+            : `Input for ${entry || "the agent"}: a JSON object or plain text, as it expects it.`)
         }
         inputProps={{ spellCheck: false }}
         fullWidth
@@ -360,7 +365,12 @@ function TestForm({ deployment, run, healthProbe = null }) {
           Run test
         </LoadingButton>
       </Box>
-      {run.isOpen && <OpenTest run={run} />}
+      {run.isOpen && (
+        <OpenTest
+          run={run}
+          traced={tracingStateOf(deployment).state === TRACING.ON}
+        />
+      )}
       {test?.phase === TEST.REFUSED && (
         <Alert severity="error" data-testid="test-error">
           {test.error.message}
@@ -377,14 +387,44 @@ TestForm.propTypes = {
   healthProbe: PropTypes.object,
 };
 
+/** Why a live agent cannot be tested from its page. */
+function noTestText(deployment) {
+  // A server that can pass a test on says for each deployment whether it does.
+  const { test } = deployment;
+  const reason = test
+    ? "This agent cannot be tested from this page."
+    : "This server cannot run a test from this page.";
+  if (inMaintenance(deployment))
+    return `${reason} Maintenance mode is on, so calls from outside are refused.`;
+  return test
+    ? `${reason} To try it, call it at its address.`
+    : `${reason} To try the agent, call it at its address with its access token.`;
+}
+
+/**
+ * The test on the overview, or why there is none. A paused or stopped agent has
+ * the note above the tabs for that.
+ */
 export function TestAgentPanel({ deployment, run, healthProbe }) {
+  const offered = deployment.test?.available === true || run.isOpen;
+  if (!offered && servingRevision(deployment) === null) return null;
   return (
     <Section
       variant="panel"
       title="Test"
       data-testid="deployment-test-endpoint-panel"
     >
-      <TestForm deployment={deployment} run={run} healthProbe={healthProbe} />
+      {offered ? (
+        <TestForm deployment={deployment} run={run} healthProbe={healthProbe} />
+      ) : (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="no-test-reason"
+        >
+          {noTestText(deployment)}
+        </Typography>
+      )}
     </Section>
   );
 }

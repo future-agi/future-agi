@@ -9,7 +9,8 @@ import (
 
 // journalOf freezes the previous hops before reserving or dispatching the next.
 // Pricing uses each attempt's admitted card and response, never the next hop's
-// mutable BillingState. Missing evidence remains an unresolved full-hold debt.
+// mutable BillingState. Missing evidence remains an unresolved debt: the hold,
+// or the lower amount for a call without usage.
 func (p *Plugin) journalOf(rc *models.RequestContext) billing.Settlement {
 	rec := settlementOf(rc, orgIDOf(rc))
 	rec.ManagedJournal = map[string]billing.OwnedAttempt{}
@@ -43,7 +44,7 @@ func (p *Plugin) journalOf(rc *models.RequestContext) billing.Settlement {
 		}
 		resolved, evidence := cost.OwnedLiability(&a, a.Usage, card, p.settings.markupBps())
 		if resolved.BilledMicros > 0 || resolved.UpstreamMicros > 0 {
-			// An owned unknown outcome can owe its full hold without raw usage.
+			// An owned unknown outcome can owe its hold without raw usage.
 			// Preserve the base log's charge-bearing-slot protection before the
 			// next AddAttempt, rather than waiting for final cost-plugin pricing.
 			rc.UpdateAttempt(a.AttemptID, func(record *models.Attempt) { record.Billable = true })

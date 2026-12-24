@@ -14,7 +14,11 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import CodeButton from "../code/CodeButton";
 import { deploymentListRequests } from "../code/deploymentRequests";
-import { useCredentials, useDeploymentList } from "./api/queries";
+import {
+  useCredentials,
+  useDeploymentList,
+  useRowsAfterDelete,
+} from "./api/queries";
 import AccessTokenNotice from "./components/AccessTokenNotice";
 import DeployIcon from "./components/DeployIcon";
 import DeployInstrumentStrip from "./components/DeployInstrumentStrip";
@@ -24,10 +28,15 @@ import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
 import ManageDialog from "./detail/manage/ManageDialog";
-import { deriveDeploymentStatus, lastFailureOf } from "./lib/deploymentStatus";
-import { isBusy } from "./lib/format";
-import { holdOf } from "./lib/holdState";
+import {
+  WAITING_LABEL,
+  deriveDeploymentStatus,
+  lastFailureOf,
+} from "./lib/deploymentStatus";
+import { UNDELETED, UNDELETED_LABEL, isBusy } from "./lib/format";
+import { deleteFailureOf, holdOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
+import { useNamedChanges } from "./lib/useNamedChanges";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
 import DeploymentsTable from "./list/DeploymentsTable";
@@ -38,18 +47,23 @@ const STATUS_OPTIONS = [
   { value: "building", label: "Building" },
   { value: "deploying", label: "Deploying" },
   { value: "queued", label: "Queued" },
+  { value: "waiting", label: WAITING_LABEL },
   { value: "paused", label: "Paused" },
   { value: "stopped", label: "Stopped" },
   { value: "failed", label: "Failed" },
   { value: "cancelled", label: "Cancelled" },
+  { value: UNDELETED, label: UNDELETED_LABEL },
 ];
+
+const NONE = [];
 
 /**
  * "Failed" lists what the strip counts as "Last change failed": the last
  * change says nothing about what serves, so such a deployment is also live,
- * paused or stopped.
+ * paused or stopped. So can one be whose delete failed.
  */
 function matchesStatus(deployment, wanted) {
+  if (wanted === UNDELETED) return Boolean(deleteFailureOf(deployment));
   // The server's status is "failed" for both.
   if (wanted === "failed" || wanted === "cancelled")
     return lastFailureOf(deployment)?.outcome === wanted;
@@ -57,7 +71,9 @@ function matchesStatus(deployment, wanted) {
   const hold = holdOf(deployment)?.kind;
   if (hold === "stopped" || (hold && !isBusy(deployment.status)))
     return wanted === hold;
-  if (wanted === "live") return deriveDeploymentStatus(deployment).isLive;
+  const { isLive, isWaiting } = deriveDeploymentStatus(deployment);
+  if (wanted === "live") return isLive;
+  if (wanted === "waiting") return isWaiting;
   return deployment.status === wanted;
 }
 
@@ -119,13 +135,13 @@ function SecretsButton() {
 
 function ListBody() {
   const words = useProjectWords();
-  const list = useDeploymentList();
+  const list = useNamedChanges(useDeploymentList());
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   // The dialog of a row's action, kept here: its row leaves the list when the
   // action changes the status that is filtered on, or deletes the deployment.
   const [managing, setManaging] = useState(null);
-  const deployments = useMemo(() => list.data ?? [], [list.data]);
+  const deployments = useRowsAfterDelete(list.data ?? NONE);
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();

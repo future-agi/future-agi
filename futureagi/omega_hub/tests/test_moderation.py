@@ -1,11 +1,22 @@
 """Unrank, moves, the blocklist, reserved words, appeals and picks (SPEC §2.3, §3.3, §3.4, §5.5)."""
 
 import json
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 
 from omega_hub import reserved
-from omega_hub.models import DownloadDaily, Entry, Like
+from omega_hub.models import (
+    AuditEvent,
+    BlockedDigest,
+    DownloadDaily,
+    Entry,
+    Like,
+    Submission,
+    Version,
+)
+from omega_hub.services import moderation
 from omega_hub.tests.flows import publish
 from omega_hub.tests.helpers import entry_files, submit, token_client
 
@@ -306,6 +317,149 @@ def test_the_maintainer_who_decided_cannot_record_the_appeal(world):
         format="json",
     )
     assert other.status_code == 201 and other.json()["action"] == "appeal.upheld"
+    assert (other.json()["state"], other.json()["nextStep"]) == ("unranked", None)
+
+
+def _appeal(client, target_type, target_id, outcome="granted"):
+    data = {"targetType": target_type, "targetId": str(target_id), "outcome": outcome}
+    response = client.post(
+        "/omega-hub/v1/review/appeals", {**data, "note": "A mistake."}, format="json"
+    )
+    assert response.status_code == 201, response.content
+    return response.json()["state"], response.json()["nextStep"]
+
+
+def test_a_granted_appeal_says_what_is_still_to_do(world):
+    """Recording it changes nothing by itself, so the answer names the state and the next step."""
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    entry = Entry.objects.select_related("publisher").get()
+    page = "/omega-hub/v1/review/entries/c-test/notes-plugin"
+    note = {"note": "It sends mail."}
+
+    world.b.post(
+        f"{page}/unrank", {**note, "reason": "misleading listing"}, format="json"
+    )
+    assert _appeal(world.a, "entry", entry.pk) == (
+        "unranked",
+        "Rank the entry again on its page.",
+    )
+    world.b.post(
+        f"{page}/remove", {**note, "category": "breaks Hub rules"}, format="json"
+    )
+    removed = ("removed", "Restore the entry on its page.")
+    assert _appeal(world.a, "entry", entry.pk) == removed
+    assert _appeal(world.a, "entry", entry.pk, "upheld") == ("removed", None)
+    assert Entry.objects.get().status == "removed"
+    assert world.a.post(f"{page}/restore", note, format="json").status_code == 200
+    state, step = _appeal(world.a, "entry", entry.pk)
+    assert state != "removed" and step != removed[1]
+
+    publisher = "/omega-hub/v1/review/publishers/c-test"
+    world.b.post(f"{publisher}/suspend", note, format="json")
+    assert _appeal(world.a, "publisher", entry.publisher_id) == (
+        "suspended",
+        "Unsuspend the publisher on the Publishers page.",
+    )
+    unsuspend = {**note, "restoreEntries": True}
+    world.a.post(f"{publisher}/unsuspend", unsuspend, format="json")
+    assert _appeal(world.a, "publisher", entry.publisher_id) == ("active", None)
+
+
+def test_an_ended_suspension_names_the_entries_that_are_still_removed(world):
+    for name in ("notes-plugin", "first-agent"):
+        publish(world, name, token=world.token_c, publisher="c-test")
+    publisher = Entry.objects.first().publisher_id
+    note = {"note": "It sends mail."}
+    page = "/omega-hub/v1/review/publishers/c-test"
+    world.b.post(f"{page}/suspend", note, format="json")
+    world.a.post(f"{page}/unsuspend", note, format="json")
+    step = "Restore the entries that the suspension removed, each on its page: "
+    assert _appeal(world.a, "publisher", publisher) == (
+        "active",
+        f"{step}first-agent, notes-plugin.",
+    )
+    entries = "/omega-hub/v1/review/entries/c-test"
+    world.a.post(f"{entries}/first-agent/restore", note, format="json")
+    assert _appeal(world.a, "publisher", publisher)[1] == f"{step}notes-plugin."
+    # Files that may be gone cannot be brought back.
+    Entry.objects.filter(name="notes-plugin").update(
+        removed_at=timezone.now() - timedelta(days=moderation.REMOVED_DAYS)
+    )
+    assert _appeal(world.a, "publisher", publisher) == ("active", None)
+
+
+def test_an_entry_of_a_suspended_publisher_waits_for_the_publisher(world):
+    for name in ("notes-plugin", "first-agent"):
+        publish(world, name, token=world.token_c, publisher="c-test")
+    ids = dict(Entry.objects.values_list("name", "pk"))
+    note = {"note": "It sends mail."}
+    entries = "/omega-hub/v1/review/entries/c-test"
+    remove = {**note, "category": "breaks Hub rules"}
+    world.b.post(f"{entries}/first-agent/remove", remove, format="json")
+    page = "/omega-hub/v1/review/publishers/c-test"
+    world.b.post(f"{page}/suspend", note, format="json")
+    first = "Unsuspend the publisher on the Publishers page"
+    assert _appeal(world.a, "entry", ids["notes-plugin"]) == (
+        "removed",
+        f"{first} and bring back the entries there.",
+    )
+    assert _appeal(world.a, "entry", ids["first-agent"]) == (
+        "removed",
+        f"{first}, then restore the entry on its page.",
+    )
+    refused = world.a.post(f"{entries}/first-agent/restore", note, format="json")
+    assert refused.status_code == 409
+
+
+def test_an_unlisted_entry_keeps_its_lower_rank(world):
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    entry = Entry.objects.get()
+    page = "/omega-hub/v1/review/entries/c-test/notes-plugin"
+    reason = {"note": "It sends mail.", "reason": "misleading listing"}
+    world.b.post(f"{page}/unrank", reason, format="json")
+    moderation.unlist_entry(world.carol.user, entry)
+    assert _appeal(world.a, "entry", entry.pk) == (
+        "unlisted",
+        "Rank the entry again on its page.",
+    )
+    ranked = world.a.post(f"{page}/rerank", reason, format="json")
+    assert ranked.status_code == 200, ranked.content
+    assert _appeal(world.a, "entry", entry.pk) == ("unlisted", None)
+
+
+def test_the_steps_for_a_version_and_an_upload(world):
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    version = Version.objects.get()
+    yanked = world.b.post(
+        "/omega-hub/v1/review/versions/c-test/notes-plugin/1.0.0/yank",
+        {"reason": "It sends mail."},
+        format="json",
+    )
+    assert yanked.status_code == 200, yanked.content
+    assert _appeal(world.a, "version", version.pk) == (
+        "yanked",
+        "Undo the yank on the entry's page.",
+    )
+    block = BlockedDigest.objects.create(
+        digest=version.digest, category="security issue"
+    )
+    assert _appeal(world.a, "version", version.pk) == (
+        "yanked",
+        "Lift its block on the Blocklist page. Undo the yank on the entry's page.",
+    )
+    block.delete()
+    undone = world.b.post(
+        "/omega-hub/v1/review/versions/c-test/notes-plugin/1.0.0/unyank",
+        {"note": "The appeal was granted."},
+        format="json",
+    )
+    assert undone.status_code == 200, undone.content
+    assert _appeal(world.a, "version", version.pk) == ("approved", None)
+    Submission.objects.update(status="rejected", decided_by=world.maint_b.user)
+    assert _appeal(world.a, "submission", Submission.objects.get().pk) == (
+        "rejected",
+        "The publisher can upload the version again.",
+    )
 
 
 def test_suspension_removes_entries_and_revokes_tokens(world):
@@ -357,3 +511,81 @@ def test_picks_cap_at_six_a_week(world):
     picks = world.c.get("/omega-hub/v1/picks").json()
     assert {p["ref"] for p in picks} == {f"future-agi/{n}" for n in names}
     assert json.dumps(picks).count("Worth a look") == 3
+
+
+YANK = "/omega-hub/v1/review/versions/future-agi/first-agent/1.0.0"
+
+
+def yanked_first_agent(world):
+    publish(world, "first-agent")
+    response = world.b.post(
+        f"{YANK}/yank", {"reason": "the wrong version"}, format="json"
+    )
+    assert response.status_code == 200, response.content
+
+
+def test_a_maintainer_undoes_a_yank_and_the_same_version_is_latest_again(world):
+    yanked_first_agent(world)
+    assert refs_of(world.c) == []
+    assert world.b.post(f"{YANK}/unyank", {}, format="json").status_code == 400
+    undone = world.b.post(f"{YANK}/unyank", {"note": "Wrong one."}, format="json")
+    assert undone.status_code == 200, undone.content
+    assert undone.json() == {"version": "1.0.0", "status": "approved"}
+    assert refs_of(world.c) == ["future-agi/first-agent"]
+    entry = Entry.objects.get()
+    version = entry.latest_version
+    assert version.version == "1.0.0"
+    assert (version.yanked_reason, version.yanked_by, version.yanked_at) == (
+        "",
+        None,
+        None,
+    )
+    detail = world.c.get("/omega-hub/v1/entries/future-agi/first-agent/versions/1.0.0")
+    assert detail.json()["status"] == "approved"
+    assert detail.json()["yankedReason"] is None
+    event = AuditEvent.objects.get(action="version.unyanked")
+    assert event.data["ref"] == "future-agi/first-agent@1.0.0"
+    again = world.b.post(f"{YANK}/unyank", {"note": "Again."}, format="json")
+    assert again.status_code == 409
+    assert "Somebody may have undone it" in again.json()["error"]["message"]
+
+
+def test_an_undone_yank_stays_undone_when_the_entry_is_removed_and_restored(world):
+    yanked_first_agent(world)
+    world.b.post(f"{YANK}/unyank", {"note": "Wrong one."}, format="json")
+    base = "/omega-hub/v1/review/entries/future-agi/first-agent"
+    world.b.post(
+        f"{base}/remove", {"category": "licence issue", "note": "Asked."}, format="json"
+    )
+    restored = world.b.post(f"{base}/restore", {"note": "Cleared."}, format="json")
+    assert restored.status_code == 200, restored.content
+    assert Entry.objects.get().latest_version.version == "1.0.0"
+
+
+def test_a_publisher_yanks_their_own_version_and_cannot_undo_it(world):
+    publish(world, "first-agent", token=world.token_c, publisher="c-test")
+    yanked = world.c.post(
+        "/omega-hub/v1/entries/c-test/first-agent/versions/1.0.0/yank",
+        {"reason": "it holds a key"},
+        format="json",
+    )
+    assert yanked.status_code == 200, yanked.content
+    undo = "/omega-hub/v1/review/versions/c-test/first-agent/1.0.0/unyank"
+    for client in (world.c, token_client(world.token_c)):
+        refused = client.post(undo, {"note": "Mine."}, format="json")
+        assert refused.status_code in (401, 403), refused.content
+    assert Entry.objects.get().latest_version is None
+
+
+def test_a_blocked_version_stays_yanked(world):
+    yanked_first_agent(world)
+    version = Entry.objects.get().versions.get()
+    BlockedDigest.objects.create(
+        digest=version.digest,
+        bundle_sha256=version.bundle_sha256,
+        category="security issue",
+    )
+    refused = world.b.post(f"{YANK}/unyank", {"note": "Undo."}, format="json")
+    assert refused.status_code == 409, refused.content
+    assert "on the blocklist" in refused.json()["error"]["message"]
+    assert Entry.objects.get().latest_version is None

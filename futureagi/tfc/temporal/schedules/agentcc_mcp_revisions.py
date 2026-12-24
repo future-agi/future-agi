@@ -13,13 +13,15 @@ from tfc.temporal.schedules.config import ScheduleConfig
 
 logger = structlog.get_logger(__name__)
 
-# A run that overlaps the next tick is skipped (ScheduleOverlapPolicy.SKIP).
+# A run that overlaps the next tick is skipped (ScheduleOverlapPolicy.SKIP). The
+# limit ends the activity but not its thread, so the run stops starting orgs
+# well before it (mcp_revisions.PULL_BUDGET_SECONDS).
 PULL_TIME_LIMIT = 120
 
 
 @temporal_activity(time_limit=PULL_TIME_LIMIT, queue="default", max_retries=0)
 def pull_agentcc_mcp_revisions_activity():
-    """One tick: every org with MCP servers, one gateway pull each."""
+    """One tick: the orgs with MCP servers, one gateway pull each, bounded."""
     from agentcc.services.mcp_revisions import pull_all
 
     result = pull_all()
