@@ -381249,6 +381249,12 @@
                     "type": "string",
                     "format": "uuid"
                 },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
                 "annotation_values": {
                     "title": "Annotation values",
                     "type": "object",
