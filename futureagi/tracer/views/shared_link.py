@@ -12,6 +12,7 @@ from rest_framework.decorators import (
     permission_classes,
     renderer_classes,
 )
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -139,7 +140,25 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         workspace = getattr(self.request, "workspace", None)
         if not workspace or not dataset_share.admin(self.request, workspace):
             qs = qs.exclude(resource_type=ResourceType.DATASET.value)
-        return _scope_shared_links_for_caller(qs, self.request)
+        qs = _scope_shared_links_for_caller(qs, self.request)
+        raw_project_id = self.request.query_params.get("project_id")
+        if raw_project_id and resource_type == ResourceType.TRACE.value and resource_id:
+            try:
+                project_id = uuid.UUID(raw_project_id)
+                uuid.UUID(resource_id)
+            except ValueError:
+                raise DRFValidationError(
+                    {"project_id": "project_id and resource_id must be UUIDs."}
+                ) from None
+            qs = qs.filter(
+                models.Q(trace_project_id=project_id)
+                | models.Q(
+                    pk__in=_legacy_trace_link_ids(
+                        qs, resource_id, project_id, self.request
+                    )
+                )
+            )
+        return qs
 
     def list(self, request, *args, **kwargs):
         if request.query_params.get("resource_type") == ResourceType.DATASET.value:
@@ -181,7 +200,10 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             if organization is not None and not reads_no_workspace_rows(request):
                 try:
                     trace_project_id = _get_shared_trace_project_id(
-                        data["resource_id"], organization, workspace
+                        data["resource_id"],
+                        organization,
+                        workspace,
+                        data.get("project_id"),
                     )
                 except (TypeError, ValueError, ValidationError):
                     trace_project_id = None
@@ -219,7 +241,11 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             created_by=request.user,
             organization=organization,
             workspace=_resolve_link_workspace(
-                workspace, data["resource_type"], data["resource_id"], organization
+                workspace,
+                data["resource_type"],
+                data["resource_id"],
+                organization,
+                trace_project_id=trace_project_id,
             ),
         )
 
@@ -1245,6 +1271,34 @@ def _get_shared_trace_project_id(
     return live_projects.pop() if len(live_projects) == 1 else None
 
 
+def _legacy_trace_link_ids(qs, resource_id, project_id, request) -> list:
+    """Null-pinned links for this trace that resolve would bind to project_id."""
+    if reads_no_workspace_rows(request):
+        return []
+    legacy = list(
+        qs.filter(trace_project_id__isnull=True).select_related(
+            "organization", "workspace"
+        )
+    )
+    if not legacy:
+        return []
+    bound = {}
+    keep = []
+    for link in legacy:
+        scope = (link.organization_id, link.workspace_id)
+        if scope not in bound:
+            try:
+                bound[scope] = _get_shared_trace_project_id(
+                    resource_id, link.organization, link.workspace
+                )
+            except Exception:
+                logger.warning("shared_link_legacy_lookup_failed", exc_info=True)
+                bound[scope] = None
+        if str(bound[scope] or "") == str(project_id):
+            keep.append(link.pk)
+    return keep
+
+
 def _resolve_bound_shared_trace_project_id(
     resource_id, pinned_project_id, organization, workspace
 ):
@@ -1639,9 +1693,22 @@ def _shared_project_url_path(project):
     return f"/dashboard/prototype/{project.id}"
 
 
-def _resolve_link_workspace(workspace, resource_type, resource_id, organization):
+def _resolve_link_workspace(
+    workspace, resource_type, resource_id, organization, *, trace_project_id=None
+):
     if workspace is not None:
         return workspace
+    if trace_project_id is not None and organization is not None:
+        from tracer.models.project import Project
+
+        project = (
+            Project.no_workspace_objects.filter(
+                id=trace_project_id, organization=organization
+            )
+            .select_related("workspace")
+            .first()
+        )
+        return project.workspace if project is not None else None
     _, resolved = _shared_resource_workspace(resource_type, resource_id, organization)
     return resolved
 

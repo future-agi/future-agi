@@ -311,6 +311,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer stream.Close()
+	models.StreamStarted(ctx)
 	// The pipeline skips the response plugins of a stream; they run here,
 	// after the relay, with a context the client's leaving does not cancel.
 	defer h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
@@ -894,7 +895,7 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 	rc.IsStream = fields.Stream
 
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, fields.Stream)
 	defer cancel()
 
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
@@ -1150,7 +1151,7 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 	rc.IsStream = fields.Stream
 
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, fields.Stream)
 	defer cancel()
 
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
@@ -1207,7 +1208,7 @@ func (h *Handlers) SubmitToolOutputs(w http.ResponseWriter, r *http.Request) {
 	rc.IsStream = fields.Stream
 
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, fields.Stream)
 	defer cancel()
 
 	ap, err := h.resolveAssistantsProvider(ctx, rc)

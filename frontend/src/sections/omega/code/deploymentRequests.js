@@ -14,6 +14,7 @@ import {
   credentialRoutes,
   deploymentRoutes,
 } from "../deployments/api/deploymentsApi";
+import { deployInput } from "../deployments/lib/redeploy";
 
 import { offered } from "./refused";
 
@@ -99,13 +100,14 @@ export const deploymentRequest = {
     json: { min, max, expectedGeneration },
     idempotent: "scaling",
   }),
-  updateTracing: (id, tracing) => ({
+  updateTracing: (id, { enabled, captureContent, expectedRevision } = {}) => ({
     id: "deployments.updateTracing",
-    title: "Update Observe tracing configuration",
-    route: `PATCH ${DEPLOYMENT}/tracing`,
-    method: "PATCH",
-    path: deploymentRoutes.tracing(id),
-    json: tracing,
+    title: "Turn tracing on or off",
+    route: `PUT ${DEPLOYMENT}/observe`,
+    method: "PUT",
+    path: deploymentRoutes.observe(id),
+    json: { enabled, captureContent, expectedRevision },
+    idempotent: "observe",
   }),
   credentials: () => ({
     id: "credentials.list",
@@ -191,15 +193,7 @@ export function deploymentCreateRequest(
 ) {
   if (!canManage) return null;
   if (!bundle || !settings || !checks?.ok) return null;
-  return deploymentRequest.create({
-    name: settings.name,
-    bundle,
-    env: checks.env,
-    secretRefs: settings.secretRefs,
-    studio: settings.studio,
-    ...(settings.scaling ? { scaling: settings.scaling } : {}),
-    ...(settings.tracing ? { tracing: settings.tracing } : {}),
-  });
+  return deploymentRequest.create(deployInput({ bundle, settings, checks }));
 }
 
 /** Deployment secrets: names only. Adding, replacing and revoking stay in the form. */

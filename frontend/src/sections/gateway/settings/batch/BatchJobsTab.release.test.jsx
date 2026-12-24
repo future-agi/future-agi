@@ -4,8 +4,9 @@ import { render, screen, userEvent } from "src/utils/test-utils";
 import BatchJobsTab from "./BatchJobsTab";
 import { normalizeGateway } from "../../context/GatewayContext";
 
+const org = vi.hoisted(() => ({ level: 8 }));
 vi.mock("src/contexts/OrganizationContext", () => ({
-  useOrganization: () => ({ orgLevel: 8 }),
+  useOrganization: () => ({ orgLevel: org.level }),
 }));
 vi.mock("../hooks/useBatchJobs", () => ({
   useSubmitBatch: () => ({ mutate: vi.fn(), isPending: false }),
@@ -65,7 +66,7 @@ describe("Batch jobs: what they are, and when submission is off", () => {
     expect(screen.getByText("10 MiB")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Batch submission from the console is not available yet; you can still open a job by its ID.",
+        "Batch submission from the console is not available yet. Batches sent with the API are not listed here; open one by its ID above.",
       ),
     ).toBeInTheDocument();
     await user.type(
@@ -73,6 +74,27 @@ describe("Batch jobs: what they are, and when submission is off", () => {
       "batch-earlier",
     );
     expect(screen.getByRole("button", { name: "Open job" })).toBeEnabled();
+  });
+
+  // The API opens a batch without a recorded person for an Owner or Admin only.
+  it("sends a member to an Owner or Admin for a batch sent with the API", () => {
+    org.level = 1;
+    try {
+      render(
+        <BatchJobsTab
+          config={{ batch: {} }}
+          gatewayId="gateway-1"
+          submissionAvailable={false}
+        />,
+      );
+      expect(
+        screen.getByText(
+          "Batch submission from the console is not available yet. Batches sent with the API are not listed here; an Owner or Admin can open one by its ID.",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      org.level = 8;
+    }
   });
 
   it("reads the gateway's delegated_batch_available; only false turns it off", () => {

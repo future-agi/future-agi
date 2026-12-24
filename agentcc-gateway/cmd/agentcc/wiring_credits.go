@@ -54,6 +54,7 @@ func initCredits(d *wiringDeps) error {
 		plugin.SetPrices(func(providerID, model, endpointID string) (models.PriceCard, bool) {
 			return h.Deps().Prices(providerID, model, endpointID)
 		})
+		plugin.SetOwnKeyPrices(h.OwnKeyHoldPrice)
 		plugin.SetMaxOutput(func(providerID, model string) int {
 			db := h.ModelDB()
 			if db == nil {
