@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
 import os
 import pathlib
@@ -1332,6 +1333,69 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
             finally:
                 rt._hooks_installed = prev_installed
             self.assertEqual(fake_env.process_exit_code, 1)
+
+    def test_output_write_failure_prints_structured_error_on_healthy_run(self) -> None:
+        smoke.reset_smoke_state()
+        rt = smoke.runtime
+        self._configure_hold(rt, [_sample_org(0)])
+        rt.collector.record_request(
+            name="smoke_completed_job",
+            request_class="write",
+            elapsed_ms=10.0,
+        )
+        smoke._note_smoke_completed()
+        with tempfile.TemporaryDirectory() as tmp:
+            load_out = pathlib.Path(tmp) / "load.json"
+            handoff_out = pathlib.Path(tmp) / "load-handoff.json"
+            fake_env = type("Env", (), {"process_exit_code": 0})()
+            start_listeners = getattr(
+                common.events.test_start,
+                "_listeners",
+                getattr(common.events.test_start, "_handlers", []),
+            )
+            listeners = getattr(
+                common.events.test_stop,
+                "_listeners",
+                getattr(common.events.test_stop, "_handlers", []),
+            )
+            before_start = len(start_listeners)
+            before_count = len(listeners)
+            prev_installed = rt._hooks_installed
+            rt._hooks_installed = False
+            stderr_buf = io.StringIO()
+            try:
+                with (
+                    mock.patch.dict(
+                        os.environ,
+                        {
+                            "SCALE_LOAD_OUT": str(load_out),
+                            "SCALE_HANDOFF_OUT": str(handoff_out),
+                        },
+                    ),
+                    mock.patch.object(
+                        rt.collector,
+                        "write_outputs",
+                        side_effect=PermissionError(
+                            13, "Permission denied", str(load_out)
+                        ),
+                    ),
+                    mock.patch("sys.stderr", stderr_buf),
+                ):
+                    rt.install_locust_hooks()
+                    added = listeners[before_count:]
+                    try:
+                        with self.assertRaises(PermissionError):
+                            added[0](fake_env)
+                    finally:
+                        del start_listeners[before_start:]
+                        del listeners[before_count:]
+            finally:
+                rt._hooks_installed = prev_installed
+            self.assertIn(
+                "scale_locust output write failed (smoke): PermissionError:",
+                stderr_buf.getvalue(),
+            )
+            self.assertIn("Permission denied", stderr_buf.getvalue())
 
 
 if __name__ == "__main__":

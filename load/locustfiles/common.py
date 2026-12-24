@@ -1217,15 +1217,22 @@ class JourneyRuntime:
                     environment.process_exit_code = 1
             load_out = os.getenv("SCALE_LOAD_OUT") or None
             handoff_out = os.getenv("SCALE_HANDOFF_OUT") or None
-            if load_out:
-                self.collector.write_outputs(
-                    load_out, handoff_out, failed_stop_checks=failures
+            try:
+                if load_out:
+                    self.collector.write_outputs(
+                        load_out, handoff_out, failed_stop_checks=failures
+                    )
+                elif handoff_out and failures:
+                    _write_json_atomic(
+                        pathlib.Path(handoff_out),
+                        self.collector.to_handoff_dict(failed_stop_checks=failures),
+                    )
+            except OSError as exc:
+                print(
+                    f"scale_locust output write failed ({self.journey}): {type(exc).__name__}: {exc}",
+                    file=sys.stderr,
                 )
-            elif handoff_out and failures:
-                _write_json_atomic(
-                    pathlib.Path(handoff_out),
-                    self.collector.to_handoff_dict(failed_stop_checks=failures),
-                )
+                raise
 
         events.test_start.add_listener(_on_test_start)
         events.test_stop.add_listener(_on_test_stop)

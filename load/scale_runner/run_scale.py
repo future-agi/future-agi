@@ -45,7 +45,7 @@ from load.locustfiles.common import (
     validate_target_url,
 )
 from load.scale_runner.drain_config import build_drain_config
-from load.scale_runner.resources import ResourceSampler
+from load.scale_runner.resources import ResourceCoverageError, ResourceSampler
 
 RUN_SCHEMA = "scale-run/1"
 EXIT_OK = 0
@@ -613,6 +613,45 @@ def _read_intentional_failures(handoff_path: pathlib.Path) -> int:
 _STOP_CHECK_STDERR_RE = re.compile(
     r"scale_locust mandatory stop check failed \([^)]+\):\s*(.+)"
 )
+_OUTPUT_WRITE_ERR_RE = re.compile(r"scale_locust output write failed \([^)]+\):\s*.+")
+_PY_EXCEPTION_LINE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception):\s+.+")
+_LOCUST_LOG_ERR_RE = re.compile(r"\b(?:ERROR|CRITICAL)/[^\s]+:\s+.+")
+_LOCUST_TABLE_NOISE_RE = re.compile(
+    r"^(?:"
+    r"[-|+=\s]+|"
+    r"Type\s+Name\b.*|"
+    r"Response time percentiles\b.*|"
+    r"(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Aggregated)\s+.*|"
+    r".*\bINFO/locust\.main:\s+Shutting down\b.*"
+    r")$"
+)
+
+
+def _extract_output_write_error(redacted_stderr: str) -> str | None:
+    for line in reversed(redacted_stderr.splitlines()):
+        match = _OUTPUT_WRITE_ERR_RE.search(line)
+        if match:
+            return match.group(0).strip()
+    return None
+
+
+def _extract_locust_error_summary(redacted_stderr: str) -> str | None:
+    lines = [line.strip() for line in redacted_stderr.splitlines() if line.strip()]
+    if not lines:
+        return None
+    write_err = _extract_output_write_error(redacted_stderr)
+    if write_err:
+        return write_err
+    for line in reversed(lines):
+        if _PY_EXCEPTION_LINE_RE.match(line):
+            return line
+    for line in reversed(lines):
+        if _LOCUST_LOG_ERR_RE.search(line):
+            return line
+    for line in reversed(lines):
+        if not _LOCUST_TABLE_NOISE_RE.match(line):
+            return line
+    return lines[-1]
 
 
 def _read_failed_stop_checks(
@@ -1274,22 +1313,23 @@ class ScaleRunner:
                             f"scale_runner warning: failed to save partial resources: {exc}",
                             file=sys.stderr,
                         )
-                if failed_checks:
+                redacted_stderr = redact_diagnostics_text(locust_res.stderr)
+                write_err = _extract_output_write_error(redacted_stderr)
+                if failed_checks and write_err:
+                    diag_reason = redact_diagnostics_text(
+                        f"locust exited {locust_res.returncode} "
+                        f"(failed stop checks: {', '.join(failed_checks)}; {write_err})"
+                    )
+                elif failed_checks:
                     diag_reason = redact_diagnostics_text(
                         f"locust exited {locust_res.returncode} "
                         f"(failed stop checks: {', '.join(failed_checks)})"
                     )
                 else:
-                    err_lines = [
-                        line.strip()
-                        for line in redact_diagnostics_text(
-                            locust_res.stderr
-                        ).splitlines()
-                        if line.strip()
-                    ]
-                    if err_lines:
+                    summary = _extract_locust_error_summary(redacted_stderr)
+                    if summary:
                         diag_reason = (
-                            f"locust exited {locust_res.returncode}: {err_lines[-1]}"
+                            f"locust exited {locust_res.returncode}: {summary}"
                         )
                     else:
                         diag_reason = f"locust exited {locust_res.returncode}"
@@ -1344,11 +1384,25 @@ class ScaleRunner:
 
             active_s, sampler = sampler, None
             try:
-                resources_payload = active_s.stop(
-                    require_reads=(drain_res.returncode == 0)
-                )
-            except TypeError:
-                resources_payload = active_s.stop()
+                try:
+                    resources_payload = active_s.stop(
+                        require_reads=(drain_res.returncode == 0)
+                    )
+                except TypeError:
+                    resources_payload = active_s.stop()
+            except ResourceCoverageError as exc:
+                if exc.resources.get("containers"):
+                    try:
+                        _write_json_atomic(out_dir / "resources.json", exc.resources)
+                    except OSError as save_exc:
+                        print(
+                            f"scale_runner warning: failed to save partial resources: {save_exc}",
+                            file=sys.stderr,
+                        )
+                diag_reason = str(exc)
+                print(f"scale_runner error: {diag_reason}", file=sys.stderr)
+                exit_code = EXIT_RUNNER_ERROR
+                return exit_code
             if drain_res.returncode == EXIT_DRAIN_ERROR:
                 if resources_payload.get("containers"):
                     _write_json_atomic(out_dir / "resources.json", resources_payload)

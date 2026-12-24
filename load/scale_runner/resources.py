@@ -21,6 +21,17 @@ RESOURCES_SCHEMA = "scale-resources/1"
 DEFAULT_STACK_CORES = (0, 1, 2, 3, 4, 5)
 DEFAULT_CLICKHOUSE_LIMIT_BYTES = 3 * 1024**3
 DEFAULT_HOST_RAM_BYTES = 32 * 1024**3
+DEFAULT_FINAL_READ_RETRIES = 3
+DEFAULT_FINAL_READ_RETRY_SLEEP_SECONDS = 1.0
+
+
+class ResourceCoverageError(RuntimeError):
+    """Raised when ResourceSampler.stop(require_reads=True) fails source coverage checks."""
+
+    def __init__(self, message: str, resources: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.resources = resources
+
 
 _PG_STAT_QUERY = (
     "SELECT COUNT(*), "
@@ -416,6 +427,8 @@ class ResourceSampler:
         runner: Callable[[Sequence[str], float], tuple[int, str]] | None = None,
         proc_root: pathlib.Path = pathlib.Path("/proc"),
         clock: Callable[[], float] | None = None,
+        final_read_retries: int = DEFAULT_FINAL_READ_RETRIES,
+        final_read_retry_sleep: float = DEFAULT_FINAL_READ_RETRY_SLEEP_SECONDS,
     ) -> None:
         self.compose_project = compose_project
         self.pg_container = pg_container
@@ -427,6 +440,8 @@ class ResourceSampler:
         self._run = runner or _default_run_cmd
         self._proc_root = proc_root
         self._clock = clock or time.monotonic
+        self.final_read_retries = max(0, int(final_read_retries))
+        self.final_read_retry_sleep = max(0.0, float(final_read_retry_sleep))
 
         baseline_oom = parse_vmstat_oom_kill(
             _read_text_optional(self._proc_root / "vmstat")
@@ -520,9 +535,32 @@ class ResourceSampler:
             )
         return samples
 
-    def sample_once(self, *, include_logs: bool = False) -> None:
-        with self._reads_lock:
-            in_hold_start = self._in_hold
+    def _collect_pool_waits(self) -> int | None:
+        log_targets = [
+            c for c in (self.backend_container, self.pgbouncer_container) if c
+        ]
+        if not log_targets:
+            return None
+        total_waits = 0
+        saw_logs = False
+        for container in log_targets:
+            rc, logs_out = self._run(
+                [
+                    "docker",
+                    "logs",
+                    "--since",
+                    self._run_start_utc,
+                    "--",
+                    container,
+                ],
+                30.0,
+            )
+            if rc == 0:
+                saw_logs = True
+                total_waits += count_pool_wait_timeouts(logs_out)
+        return total_waits if saw_logs else None
+
+    def _read_sources(self) -> dict[str, Any]:
         containers = self._sample_containers()
         vmstat_text = _read_text_optional(self._proc_root / "vmstat")
         meminfo_text = _read_text_optional(self._proc_root / "meminfo")
@@ -561,9 +599,32 @@ class ResourceSampler:
                 pg_ok = True
 
         host_ok = bool(meminfo_text and vmstat_text and stat_text)
+        containers_ok = containers is not None
+        all_ok = containers_ok and (not self.pg_container or pg_ok) and host_ok
+        return {
+            "containers": containers,
+            "containers_ok": containers_ok,
+            "host_oom": host_oom,
+            "ram_total": ram_total,
+            "ram_used": ram_used,
+            "cpu_jiffies": cpu_jiffies,
+            "pg_total": pg_total,
+            "pg_active": pg_active,
+            "pg_ok": pg_ok,
+            "host_ok": host_ok,
+            "all_ok": all_ok,
+        }
+
+    def _commit_sample(
+        self,
+        raw: dict[str, Any],
+        *,
+        in_hold_start: bool,
+        pool_waits: int | None = None,
+    ) -> None:
         with self._reads_lock:
             sample_in_hold = in_hold_start or self._in_hold
-            containers_ok = containers is not None
+            containers_ok = bool(raw["containers_ok"])
             self.last_container_read_ok = containers_ok
             if containers_ok:
                 self.container_reads_ok += 1
@@ -574,6 +635,7 @@ class ResourceSampler:
                 if sample_in_hold:
                     self.hold_container_reads_failed += 1
             if self.pg_container:
+                pg_ok = bool(raw["pg_ok"])
                 self.last_pg_read_ok = pg_ok
                 if pg_ok:
                     self.pg_reads_ok += 1
@@ -583,6 +645,7 @@ class ResourceSampler:
                     self.pg_reads_failed += 1
                     if sample_in_hold:
                         self.hold_pg_reads_failed += 1
+            host_ok = bool(raw["host_ok"])
             self.last_host_read_ok = host_ok
             if host_ok:
                 self.host_reads_ok += 1
@@ -593,43 +656,39 @@ class ResourceSampler:
                 if sample_in_hold:
                     self.hold_host_reads_failed += 1
 
-        pool_waits: int | None = None
-        if include_logs:
-            log_targets = [
-                c for c in (self.backend_container, self.pgbouncer_container) if c
-            ]
-            if log_targets:
-                total_waits = 0
-                saw_logs = False
-                for container in log_targets:
-                    rc, logs_out = self._run(
-                        [
-                            "docker",
-                            "logs",
-                            "--since",
-                            self._run_start_utc,
-                            "--",
-                            container,
-                        ],
-                        30.0,
-                    )
-                    if rc == 0:
-                        saw_logs = True
-                        total_waits += count_pool_wait_timeouts(logs_out)
-                if saw_logs:
-                    pool_waits = total_waits
-
         self.tracker.record_sample(
             timestamp=self._clock(),
-            containers=containers or (),
-            host_oom_kill=host_oom,
-            host_ram_total_bytes=ram_total,
-            host_ram_used_bytes=ram_used,
-            pg_total_connections=pg_total,
-            pg_active_plus_idle_in_tx=pg_active,
+            containers=raw["containers"] or (),
+            host_oom_kill=raw["host_oom"],
+            host_ram_total_bytes=raw["ram_total"],
+            host_ram_used_bytes=raw["ram_used"],
+            pg_total_connections=raw["pg_total"],
+            pg_active_plus_idle_in_tx=raw["pg_active"],
             clickhouse_pool_wait_timeouts=pool_waits,
-            cpu_jiffies=cpu_jiffies,
+            cpu_jiffies=raw["cpu_jiffies"],
         )
+
+    def sample_once(self, *, include_logs: bool = False) -> None:
+        with self._reads_lock:
+            in_hold_start = self._in_hold
+        raw = self._read_sources()
+        pool_waits = self._collect_pool_waits() if include_logs else None
+        self._commit_sample(raw, in_hold_start=in_hold_start, pool_waits=pool_waits)
+
+    def _sample_final_with_retries(self, *, retries: int) -> None:
+        total_attempts = max(0, int(retries)) + 1
+        for attempt in range(total_attempts):
+            with self._reads_lock:
+                in_hold_start = self._in_hold
+            raw = self._read_sources()
+            if raw["all_ok"] or attempt == total_attempts - 1:
+                pool_waits = self._collect_pool_waits()
+                self._commit_sample(
+                    raw, in_hold_start=in_hold_start, pool_waits=pool_waits
+                )
+                return
+            if self.final_read_retry_sleep > 0:
+                time.sleep(self.final_read_retry_sleep)
 
     def start(self) -> None:
         if self._thread is not None:
@@ -694,7 +753,9 @@ class ResourceSampler:
             self._thread.join(timeout=15.0 if final_sample else 2.0)
             self._thread = None
         if final_sample:
-            self.sample_once(include_logs=True)
+            self._sample_final_with_retries(
+                retries=self.final_read_retries if require_reads else 0
+            )
             doc = self.tracker.to_resources_dict()
             if require_reads:
                 with self._reads_lock:
@@ -735,9 +796,10 @@ class ResourceSampler:
                     if host_err:
                         missing.append(host_err)
                 if missing:
-                    raise RuntimeError(
+                    raise ResourceCoverageError(
                         "resource sampler failed to read required sources: "
-                        + ", ".join(missing)
+                        + ", ".join(missing),
+                        doc,
                     )
             return doc
         return self.tracker.to_resources_dict()
