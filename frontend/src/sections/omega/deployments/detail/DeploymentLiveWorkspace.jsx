@@ -29,7 +29,11 @@ import ScalingControlsSection from "../components/ScalingControlsSection";
 import DeploymentSettingsSections from "./settings/DeploymentSettingsSections";
 import { deploymentPath } from "../lib/links";
 import { TRACING, tracingStateOf } from "../lib/observeState";
-import { normalizeScaling, readScaleContract } from "../lib/scalingTracing";
+import {
+  normalizeScaling,
+  planMaxReplicasFor,
+  readScaleContract,
+} from "../lib/scalingTracing";
 import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import { SCALE_CONFLICT_COPY, isConflict } from "./actions/actionCopy";
 import TracingCard from "./TracingCard";
@@ -220,6 +224,15 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     [scaleContract],
   );
 
+  // The server names one number: the lower of its own limit and the plan's.
+  // Above the plan's an older maximum may be kept or lowered, which the card
+  // knows by itself; above its own the server takes no change.
+  const allowedReplicas = effectiveDeployment.limits?.maxReplicas;
+  const replicaLimit =
+    workspacePlan && allowedReplicas === planMaxReplicasFor(workspacePlan)
+      ? undefined
+      : allowedReplicas;
+
   const [scalingDraft, setScalingDraft] = useState(savedScaling);
   const [scalingSaving, setScalingSaving] = useState(false);
   const [scalingNotice, setScalingNotice] = useState("");
@@ -358,8 +371,12 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
         <ScalingControlsSection
           value={scalingDraft}
           plan={workspacePlan}
+          limit={replicaLimit}
           grandfatheredMaxReplicas={
             scaleContract ? savedScaling.maxReplicas : undefined
+          }
+          savedMinReplicas={
+            scaleContract ? savedScaling.minReplicas : undefined
           }
           onChange={setScalingDraft}
           onSave={handleSaveScaling}
