@@ -1275,14 +1275,14 @@ func (h *Handlers) applyOrgModelMapOverrides(orgCfg *tenant.OrgConfig, rc *model
 	}
 }
 
-// orgModelTimeout returns the timeout the request's org set for rc.Model in
-// its stored config. Handlers resolve the timeout before they apply org
-// overrides, so this reads the org from the request's key instead of from
-// rc, and writes nothing. Delegation comes only from the verified in-process
-// context, never from an org header or user-controlled request metadata.
-func (h *Handlers) orgModelTimeout(rc *models.RequestContext, r *http.Request) (time.Duration, bool) {
+// requestOrgConfig is the stored config of the request's org, nil when there is
+// none. Handlers resolve the timeout before they apply org overrides, so this
+// reads the org from the request's key instead of from rc, and writes nothing.
+// Delegation comes only from the verified in-process context, never from an org
+// header or user-controlled request metadata.
+func (h *Handlers) requestOrgConfig(rc *models.RequestContext, r *http.Request) *tenant.OrgConfig {
 	if h.tenantStore == nil {
-		return 0, false
+		return nil
 	}
 	apiKey := authpkg.DelegatedPrincipal(r.Context())
 	if apiKey == nil && h.keyStore != nil {
@@ -1296,9 +1296,9 @@ func (h *Handlers) orgModelTimeout(rc *models.RequestContext, r *http.Request) (
 		apiKey = h.lookupRequestKey(rc)
 	}
 	if apiKey == nil {
-		return 0, false
+		return nil
 	}
-	return h.orgModelTimeoutFor(h.tenantStore.Get(apiKey.Metadata["org_id"]), rc.Model)
+	return h.tenantStore.Get(apiKey.Metadata["org_id"])
 }
 
 // orgModelTimeoutFor returns the timeout orgCfg sets for model: the
@@ -1325,23 +1325,33 @@ func (h *Handlers) orgModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (t
 	return 0, false
 }
 
-// modelWithoutProvider is the "<model>" of a "<provider>/<model>" id, and ""
-// for any other id. The prefix counts only when it names a provider: one of
-// the org's own that lists the model (orgPrefixProvider), or one of the
-// gateway's. The first segment of a model that is itself named with a "/"
-// (OpenRouter's "deepseek/deepseek-r1") is part of its name.
+// modelWithoutProvider is the "<model>" of a "<provider>/<model>" id, and "" for
+// any other id. The first segment counts as a provider only when it names the
+// one that serves the id, in the order that routes it (orgRouteFor, then the
+// gateway's registry). In "openai/gpt-4o" on an org's OpenRouter it is part of
+// the model's own name, also when the gateway has a provider "openai".
 func (h *Handlers) modelWithoutProvider(orgCfg *tenant.OrgConfig, model string) string {
 	provider, bare, ok := strings.Cut(model, "/")
 	if !ok || provider == "" {
 		return ""
 	}
-	if id, _ := orgPrefixProvider(orgCfg, model); id != "" {
-		return bare
-	}
-	if h.registry != nil {
-		if _, ok := h.registry.GetProvider(provider); ok {
-			return bare
+	if orgCfg != nil {
+		serving, _, mapped := orgMappedRoute(orgCfg, model)
+		if !mapped {
+			serving, _ = orgPrefixProvider(orgCfg, model)
 		}
+		if serving == "" {
+			serving, _ = nextOrgProviderListing(orgCfg, model, "", false)
+		}
+		switch {
+		case strings.EqualFold(serving, provider):
+			return bare
+		case serving != "":
+			return ""
+		}
+	}
+	if h.registry != nil && h.registry.ServedByPrefix(model) {
+		return bare
 	}
 	return ""
 }
@@ -1446,11 +1456,7 @@ func (h *Handlers) servingProvider(rc *models.RequestContext) (providers.Provide
 // resolveTimeout holds it at server.max_request_timeout; an async job runs to
 // it (AsyncMiddleware).
 func (h *Handlers) requestTimeout(rc *models.RequestContext, r *http.Request) time.Duration {
-	own, ok := h.orgModelTimeout(rc, r)
-	if !ok {
-		own = h.nodeModelTimeout(rc.Model)
-	}
-	return headerTimeoutOr(r, own)
+	return h.requestTimeoutFor(rc, r, h.requestOrgConfig(rc, r))
 }
 
 // requestTimeoutFor is requestTimeout under orgCfg, the org config the
@@ -1458,7 +1464,7 @@ func (h *Handlers) requestTimeout(rc *models.RequestContext, r *http.Request) ti
 func (h *Handlers) requestTimeoutFor(rc *models.RequestContext, r *http.Request, orgCfg *tenant.OrgConfig) time.Duration {
 	own, ok := h.orgModelTimeoutFor(orgCfg, rc.Model)
 	if !ok {
-		own = h.nodeModelTimeout(rc.Model)
+		own = h.nodeModelTimeout(orgCfg, rc.Model)
 	}
 	return headerTimeoutOr(r, own)
 }

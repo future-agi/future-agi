@@ -406,14 +406,15 @@ func (r *attemptRun) feedsHealth(outcome models.AttemptOutcome, class models.Err
 // against it, so a model timeout above the ceiling must read as the ceiling:
 // the request is cut there, and that cut is the node's own time.
 func (h *Handlers) nodeTimeout(model string) time.Duration {
-	return h.clampTimeout(h.nodeModelTimeout(model))
+	return h.clampTimeout(h.nodeModelTimeout(nil, model))
 }
 
 // nodeModelTimeout is nodeTimeout before the ceiling: the config.yaml model
 // timeout, else the server default. Only an async job, which writes no
-// synchronous response, runs to it unclamped (requestTimeout).
-func (h *Handlers) nodeModelTimeout(model string) time.Duration {
-	if d, ok := h.configModelTimeout(model); ok {
+// synchronous response, runs to it unclamped (requestTimeout). orgCfg is the
+// request's org, nil for a call that no provider of the org serves.
+func (h *Handlers) nodeModelTimeout(orgCfg *tenant.OrgConfig, model string) time.Duration {
+	if d, ok := h.configModelTimeout(orgCfg, model); ok {
 		return d
 	}
 	return h.defaultTimeout
@@ -422,7 +423,7 @@ func (h *Handlers) nodeModelTimeout(model string) time.Duration {
 // configModelTimeout is the config.yaml timeout of model: of the id as the
 // request names it, else of the model without its provider
 // (orgModelTimeoutFor holds the same rule for an org).
-func (h *Handlers) configModelTimeout(model string) (time.Duration, bool) {
+func (h *Handlers) configModelTimeout(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
 	mt := h.modelTimeouts.Load()
 	if mt == nil {
 		return 0, false
@@ -430,7 +431,7 @@ func (h *Handlers) configModelTimeout(model string) (time.Duration, bool) {
 	if d := (*mt)[model]; d > 0 {
 		return d, true
 	}
-	d := (*mt)[h.modelWithoutProvider(nil, model)]
+	d := (*mt)[h.modelWithoutProvider(orgCfg, model)]
 	return d, d > 0
 }
 
