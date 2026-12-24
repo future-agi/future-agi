@@ -232,6 +232,31 @@ def test_a_replacement_stays_with_its_person_and_its_workspace(
     assert (new_key.user_id, new_key.workspace_id) == (user.pk, None)
 
 
+@pytest.mark.parametrize("old_key_ends", [True, False], ids=["ends", "stays"])
+def test_the_new_key_is_of_the_old_ones_person_only_when_the_old_one_ends(
+    gateway, client_of, workspace, old_key, old_key_ends
+):
+    _, member = client_of("member", workspace)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=member)
+    client, admin = client_of("admin", workspace)
+
+    response = _replace(client, old_key, revoke_rotated_key=old_key_ends)
+
+    assert response.status_code == 201, response.json()
+    person = member if old_key_ends else admin
+    new_key = _new_key()
+    assert new_key.user_id == person.pk
+    assert gateway.made[0]["metadata"]["user_id"] == str(person.pk)
+    # The settings come from the old key either way.
+    assert new_key.allowed_models == ["gpt-4o-mini"]
+    assert new_key.workspace_id == old_key.workspace_id
+    old_key.refresh_from_db()
+    assert old_key.status == (
+        AgentccAPIKey.REVOKED if old_key_ends else AgentccAPIKey.ACTIVE
+    )
+    assert old_key.user_id == member.pk
+
+
 def test_a_note_of_addresses_that_never_applied_stays_a_note(
     gateway, client_of, workspace, old_key
 ):
