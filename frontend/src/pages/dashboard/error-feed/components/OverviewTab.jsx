@@ -7,9 +7,7 @@ import {
   Box,
   Button,
   Chip,
-  Collapse,
   Link,
-  Popover,
   Skeleton,
   Stack,
   Typography,
@@ -33,7 +31,6 @@ import { useIssueTraceDetail } from "../useIssueTraceDetail";
 import { useSharedIssue } from "../sharedIssueContext";
 import EvalIOPanel from "./EvalIOPanel";
 import VoiceEvalPanel from "./VoiceEvalPanel";
-import EvidenceRichBody from "./EvidenceRichBody";
 import { buildGraphDiff, comparisonGraphForMode } from "./buildGraphDiff";
 import { useErrorFeedStore } from "../store";
 import { useEndErrorFeedTabTimer } from "../errorFeedActionTimers";
@@ -1341,13 +1338,9 @@ function ReelStep({
   step,
   isFailReel,
   isLast,
-  compact = false,
-  defaultExpanded = true,
   onInspectSpan,
-  onClaimClick,
 }) {
   const [showRaw, setShowRaw] = useState(false);
-  const [evidenceOpen, setEvidenceOpen] = useState(defaultExpanded);
 
   const status = step.status;
   const isFailure = step.isFailure || status === "fail";
@@ -1359,12 +1352,7 @@ function ReelStep({
       : !isFailReel && (status === "pass" || status === "ok")
         ? PASS_COLOR
         : "text.secondary";
-  const raw = step.rawJson || step.raw;
-  const hasRichEvidence = Boolean(step.evidence_text || step.evidence_error);
-  const isCollapsible =
-    hasRichEvidence &&
-    step.evidence_kind !== "propagated" &&
-    step.evidence_kind !== "empty_abort";
+  const raw = step.raw;
   const rColor = isFailure
     ? "status.danger.fg"
     : isOrigin
@@ -1387,18 +1375,6 @@ function ReelStep({
         >
           {step.label}
         </Box>
-        {step.span_name && (
-          <Typography
-            component="span"
-            fontSize="10px"
-            color="text.secondary"
-            noWrap
-            sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace" }}
-          >
-            {step.span_name}
-            {step.relation_note ? ` (${step.relation_note})` : ""}
-          </Typography>
-        )}
       </Stack>
 
       <Stack direction="row" alignItems="center" gap={0.75} sx={{ flexShrink: 0 }}>
@@ -1415,21 +1391,11 @@ function ReelStep({
             {step.meta}
           </Box>
         )}
-        {isCollapsible && !compact && (
-          <Button
-            size="small"
-            variant="text"
-            onClick={() => setEvidenceOpen((v) => !v)}
-            sx={{ minWidth: 0, px: 0.5, py: 0, color: "text.secondary" }}
-          >
-            {evidenceOpen ? "Hide" : "Evidence"}
-          </Button>
-        )}
-        {step.span_id && onInspectSpan && (
+        {step.span && onInspectSpan && (
           <Button
             size="small"
             variant="outlined"
-            onClick={() => onInspectSpan(step.span_id)}
+            onClick={() => onInspectSpan(step.span)}
             sx={{ minWidth: 0, py: 0, color: "text.secondary" }}
           >
             Inspect →
@@ -1508,71 +1474,7 @@ function ReelStep({
         >
           <RichText text={step.text} isFailReel={isFailReel} />
         </Typography>
-
-        {step.evidence_kind === "propagated" && step.evidence_text && (
-          <Typography fontSize="11px" color="text.secondary" sx={{ mt: 0.5 }}>
-            {step.evidence_text}
-          </Typography>
-        )}
-
-        {step.evidence_kind === "empty_abort" && step.evidence_text && (
-          <Typography fontSize="11px" color="status.danger.fg" sx={{ mt: 0.5 }}>
-            {step.evidence_text}
-          </Typography>
-        )}
-
-        {isCollapsible && (
-          <Collapse in={evidenceOpen}>
-            <Box sx={{ mt: 1 }}>
-              {step.evidence_kind === "error" && step.evidence_error ? (
-                <Box
-                  sx={{
-                    p: 1.15,
-                    border: "1px solid",
-                    borderColor: "status.danger.border",
-                    borderRadius: "6px",
-                    bgcolor: "status.danger.bg",
-                  }}
-                >
-                  <Typography fontSize="10px" fontWeight={600} color="status.danger.fg" sx={{ mb: 0.25 }}>
-                    {step.evidence_error.title}
-                  </Typography>
-                  <Typography
-                    fontSize="11px"
-                    color="text.primary"
-                    sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace", whiteSpace: "pre-wrap", wordBreak: "break-word" }}
-                  >
-                    {step.evidence_error.message}
-                  </Typography>
-                </Box>
-              ) : (
-                <EvidenceRichBody
-                  text={step.evidence_text}
-                  terms={step.evidence_highlights || []}
-                  role={isOrigin ? "warning" : "danger"}
-                  maxRows={5}
-                  truncation={step.truncation}
-                  onClaimClick={
-                    step.claim_provenance && onClaimClick
-                      ? (anchor, phrase) => onClaimClick(anchor, phrase, step.claim_provenance)
-                      : null
-                  }
-                />
-              )}
-            </Box>
-          </Collapse>
-        )}
       </Box>
-
-      {/* Explicit causal bridge connecting this step -> next step */}
-      {!isLast && step.causal_link_to_next && (
-        <Stack direction="row" alignItems="center" gap={0.5} sx={{ mt: 0.5, pl: 0.5 }}>
-          <Iconify icon="solar:arrow-down-linear" width={11} sx={{ color: "text.disabled", flexShrink: 0 }} />
-          <Typography fontSize="10px" color="text.secondary">
-            {step.causal_link_to_next}
-          </Typography>
-        </Stack>
-      )}
 
       {raw && (
         <Box
@@ -1624,19 +1526,14 @@ ReelStep.propTypes = {
   step: PropTypes.object.isRequired,
   isFailReel: PropTypes.bool,
   isLast: PropTypes.bool,
-  compact: PropTypes.bool,
-  defaultExpanded: PropTypes.bool,
   onInspectSpan: PropTypes.func,
-  onClaimClick: PropTypes.func,
 };
 
 function BreadcrumbList({
   steps,
   isFailReel,
-  compact = false,
   userRequest = null,
   onInspectSpan,
-  onClaimClick,
 }) {
   const theme = useTheme();
   const [reqExpanded, setReqExpanded] = useState(false);
@@ -1715,25 +1612,15 @@ function BreadcrumbList({
             background: `linear-gradient(${alpha(accent, 0.28)}, ${alpha(accent, 0.05)})`,
           }}
         />
-        {steps.map((step, i) => {
-          const defaultExpanded =
-            steps.length <= 3 ||
-            step.role === "origin" ||
-            step.role === "symptom" ||
-            i === steps.length - 1;
-          return (
-            <ReelStep
-              key={step.span_id || `${step.step}-${i}`}
-              step={step}
-              isFailReel={isFailReel}
-              isLast={i === steps.length - 1}
-              compact={compact}
-              defaultExpanded={defaultExpanded}
-              onInspectSpan={onInspectSpan}
-              onClaimClick={onClaimClick}
-            />
-          );
-        })}
+        {steps.map((step, i) => (
+          <ReelStep
+            key={`${step.span ?? "step"}-${i}`}
+            step={step}
+            isFailReel={isFailReel}
+            isLast={i === steps.length - 1}
+            onInspectSpan={onInspectSpan}
+          />
+        ))}
       </Box>
     </Stack>
   );
@@ -1741,10 +1628,8 @@ function BreadcrumbList({
 BreadcrumbList.propTypes = {
   steps: PropTypes.array.isRequired,
   isFailReel: PropTypes.bool,
-  compact: PropTypes.bool,
   userRequest: PropTypes.string,
   onInspectSpan: PropTypes.func,
-  onClaimClick: PropTypes.func,
 };
 
 function ReelColumn({
@@ -1756,7 +1641,6 @@ function ReelColumn({
   emptyMessage,
   userRequest,
   onInspectSpan,
-  onClaimClick,
 }) {
   return (
     <Box
@@ -1822,10 +1706,8 @@ function ReelColumn({
           <BreadcrumbList
             steps={steps}
             isFailReel={isFailReel}
-            compact
             userRequest={userRequest}
             onInspectSpan={onInspectSpan}
-            onClaimClick={onClaimClick}
           />
         ) : (
           <Stack
@@ -1860,7 +1742,6 @@ ReelColumn.propTypes = {
   emptyMessage: PropTypes.string,
   userRequest: PropTypes.string,
   onInspectSpan: PropTypes.func,
-  onClaimClick: PropTypes.func,
 };
 
 function ViewModeToggle({ value, onChange }) {
@@ -1954,7 +1835,6 @@ function TraceEvidence({
   projectId,
   hideAgentGraph = false,
   onInspectSpan,
-  onClaimClick,
 }) {
   const [viewMode, setViewMode] = useState("breadcrumb");
   const [activeReel, setActiveReel] = useState("fail");
@@ -2277,7 +2157,6 @@ function TraceEvidence({
                 isFailReel={isFailActive}
                 userRequest={isFailActive ? evidence.input : null}
                 onInspectSpan={isFailActive ? onInspectSpan : undefined}
-                onClaimClick={isFailActive ? onClaimClick : undefined}
               />
             </Stack>
           ) : (
@@ -2297,7 +2176,6 @@ function TraceEvidence({
                 isFailReel
                 userRequest={evidence.input}
                 onInspectSpan={onInspectSpan}
-                onClaimClick={onClaimClick}
                 emptyMessage="No failing-trace evidence available."
               />
               <ReelColumn
@@ -2322,7 +2200,6 @@ TraceEvidence.propTypes = {
   projectId: PropTypes.string,
   hideAgentGraph: PropTypes.bool,
   onInspectSpan: PropTypes.func,
-  onClaimClick: PropTypes.func,
 };
 
 // ── Co-occurring issues ───────────────────────────────────────────────────────
@@ -2803,7 +2680,6 @@ export default function OverviewTab({
   const [traceFilter, setTraceFilter] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerInitialSpanId, setDrawerInitialSpanId] = useState(null);
-  const [claimPopover, setClaimPopover] = useState({ anchorEl: null, phrase: "", prov: null });
   const containerRef = useRef(null);
   const isDraggingRef = useRef(false);
   const clusterId = currentError?.cluster_id;
@@ -2866,7 +2742,6 @@ export default function OverviewTab({
   };
 
   const openNativeTraceDrawer = (spanId = null) => {
-    setClaimPopover({ anchorEl: null, phrase: "", prov: null });
     setDrawerInitialSpanId(spanId || trace?.origin_span_id || null);
     setDrawerOpen(true);
   };
@@ -3193,88 +3068,10 @@ export default function OverviewTab({
               projectId={currentError?.project_id}
               hideAgentGraph={hideAgentGraph}
               onInspectSpan={openNativeTraceDrawer}
-              onClaimClick={(anchorEl, phrase, prov) =>
-                setClaimPopover({ anchorEl, phrase, prov })
-              }
             />
           )}
         </Box>
       </Box>
-
-      {/* ── Interactive Claim-to-Source Popover (jumps straight into native TraceDetailDrawerV2!) ── */}
-      <Popover
-        open={Boolean(claimPopover.anchorEl && claimPopover.prov)}
-        anchorEl={claimPopover.anchorEl}
-        onClose={() => setClaimPopover({ anchorEl: null, phrase: "", prov: null })}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        transformOrigin={{ vertical: "top", horizontal: "left" }}
-        PaperProps={{
-          sx: {
-            width: 340,
-            p: 1.75,
-            mt: 0.75,
-            borderRadius: "8px",
-            border: "1px solid",
-            borderColor: "divider",
-            bgcolor: "background.paper",
-          },
-        }}
-      >
-        {claimPopover.prov && (
-          <Stack gap={1.25}>
-            <Stack gap={0.25}>
-              <Typography typography="s3" fontWeight={600} color="status.danger.fg">
-                Contradicted claim{claimPopover.prov.entity_label ? ` · ${claimPopover.prov.entity_label}` : ""}
-              </Typography>
-              <Typography typography="s1" fontWeight={500} color="text.primary">
-                “{claimPopover.phrase || claimPopover.prov.claimed_text}”
-              </Typography>
-            </Stack>
-
-            <Stack gap={0.6} sx={{ pt: 0.75, borderTop: "1px solid", borderColor: "divider" }}>
-              {claimPopover.prov.facts.map((fact) => (
-                <Stack key={fact.label} direction="row" alignItems="baseline" justifyContent="space-between" gap={1}>
-                  <Typography typography="s3" color="text.secondary">
-                    {fact.label}
-                  </Typography>
-                  <Typography typography="s3" fontWeight={600} color="text.primary">
-                    {fact.value}
-                  </Typography>
-                </Stack>
-              ))}
-            </Stack>
-
-            <Stack direction="row" justifyContent="space-between" gap={1} sx={{ pt: 0.5 }}>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => {
-                  const st = (trace?.omega_deep?.story_steps || []).find(
-                    (s) => s.span_alias === claimPopover.prov.tool_alias,
-                  );
-                  openNativeTraceDrawer(st?.span_id || trace?.origin_span_id || null);
-                }}
-                sx={{ borderColor: "divider", color: "text.primary" }}
-              >
-                Open tool span ({claimPopover.prov.tool_alias})
-              </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => {
-                  const st = (trace?.omega_deep?.story_steps || []).find(
-                    (s) => s.span_alias === claimPopover.prov.reply_alias,
-                  );
-                  openNativeTraceDrawer(st?.span_id || null);
-                }}
-                sx={{ color: "text.secondary" }}
-              >
-                Open reply ({claimPopover.prov.reply_alias})
-              </Button>
-            </Stack>
-          </Stack>
-        )}
-      </Popover>
 
       {drawerOpen && Boolean(trace?.id) && (
         <TraceDetailDrawerV2

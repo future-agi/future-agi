@@ -645,13 +645,17 @@ func (f *failoverHops) book(rc *models.RequestContext, providerID, model string)
 }
 
 // hopNames are the names a failover attempt sending model is judged on: none
-// new for the model routing judged (its provider is still judged), else
-// model, a target's model_override.
-func (f *failoverHops) hopNames(model string) []string {
+// new for the model routing judged or the requested model under its other
+// provider-prefixed/bare spelling (its provider is still judged), else model,
+// a target's model_override.
+func (f *failoverHops) hopNames(rc *models.RequestContext, providerID, model string) []string {
 	if f.judged != nil && model == f.judged.model {
 		return nil
 	}
-	return []string{model}
+	if routed := hopRouted(rc, providerID, model, ""); routed != "" {
+		return []string{routed}
+	}
+	return nil
 }
 
 // next returns the kind of the attempt about to be made on model at
@@ -699,7 +703,7 @@ func (f *failoverHops) admit(h *Handlers, rc *models.RequestContext, orgCfg *ten
 	}
 	// The full routed check on the hop's model and provider (OME-1057),
 	// before its eligibility verdict and hold.
-	if err := h.hopPolicyRefusal(rc, providerID, f.hopNames(model)...); err != nil {
+	if err := h.hopPolicyRefusal(rc, providerID, f.hopNames(rc, providerID, model)...); err != nil {
 		h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, model)
 		f.lastErr = routing.SkipHop(f.lastErr, models.ReasonPolicy)
 		return false

@@ -1302,11 +1302,18 @@ export default function PricingPage() {
     isPurchaseDone.current = true;
     stopLooking();
     stopWaiting();
+    // Loaded again, the return address would confirm this purchase once more.
+    if (new URLSearchParams(window.location.search).has("session_id")) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
   };
   const isPurchaseLate = usePurchaseClock(purchase?.since, stopWaiting);
   const changeInterval = (isNowAnnual) => {
-    // The last choice counts, not the one of a card page that was left.
-    if (!readPurchase()?.since) forgetPurchase();
+    // The last choice counts, not the one of a card page that was left. While a
+    // plan is set up, the purchase keeps its own period to know the plan by.
+    const kept = readPurchase();
+    if (kept?.since) savePurchase({ ...kept, isSwitchedTo: isNowAnnual });
+    else forgetPurchase();
     setIsAnnual(isNowAnnual);
   };
 
@@ -1389,8 +1396,9 @@ export default function PricingPage() {
     const waitForPlan = (next) => {
       bought = next;
       // Too long ago, or the page that is open now has seen the end of it.
+      const { isSwitchedTo } = readPurchase() ?? {};
       if (isPurchaseOver(bought) || (cancelled && !readPurchase())) return;
-      savePurchase(bought);
+      savePurchase({ ...bought, isSwitchedTo });
       if (cancelled) return;
       wasPlanShown.current = false;
       setPurchase(bought);
@@ -1485,9 +1493,10 @@ export default function PricingPage() {
     };
 
     // Also after going back from the card page or the bank.
-    if (kept?.interval === "annual") setIsAnnual(true);
+    if (kept?.isSwitchedTo ?? kept?.interval === "annual") setIsAnnual(true);
     if (upgrade === "success" && sessionId) {
       let isStillPending = false;
+      let isAtTheBank = false;
       let isLimitSaid = false;
       waitForPlan({
         ...kept,
@@ -1499,6 +1508,16 @@ export default function PricingPage() {
         bought.since + LATE_AFTER_MS - Date.now(),
         MAX_PENDING_POLL_ATTEMPTS,
       );
+      // The payment provider's notice does the rest. It can end with a question
+      // of the bank or a refused card, which only a second try tells; the server
+      // refuses one while it is still at work.
+      const waitOn = (message) => {
+        isStillPending = true;
+        if (message) enqueueSnackbar(message, { variant: "info" });
+        queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+        queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+        lookForPlanIn(PENDING_POLL_INTERVAL_MS);
+      };
       axios
         .put(endpoints.settings.v2.upgradeToPayg, { session_id: sessionId })
         .then((res) => {
@@ -1510,31 +1529,24 @@ export default function PricingPage() {
           // The bank asks the customer first: no plan comes by itself, so the
           // way to the bank must stay open, also when this page was left.
           if (result?.requires_action === true) {
-            stopWaiting();
+            isAtTheBank = true;
+            setPurchase(null);
+            // Only the billing period that was chosen, as before the card page.
+            if (readPurchase()) savePurchase({ ...bought, since: undefined });
           } else {
             waitForPlan({
               ...bought,
               ...(V2_PLAN_KEYS.includes(result?.plan) && { plan: result.plan }),
-              // The payment provider's notice does the rest. It can end with a
-              // question of the bank or a refused card, which only a second
-              // try tells; the server refuses one while it is still at work.
               canChooseAgain: isPending,
               isDone: !isPending,
             });
           }
           if (cancelled) return;
           if (isPending) {
-            isStillPending = true;
-            enqueueSnackbar(
+            waitOn(
               result?.message ||
                 "Plan upgrade is activating — refreshing your plan status.",
-              { variant: "info" },
             );
-            queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
-            queryClient.invalidateQueries({
-              queryKey: ["v2-billing-overview"],
-            });
-            lookForPlanIn(PENDING_POLL_INTERVAL_MS);
             return;
           }
           if (handlePaymentConfirmation(result)) return;
@@ -1549,6 +1561,12 @@ export default function PricingPage() {
         .catch((err) => {
           if (isPurchaseDone.current) return;
           stopLooking();
+          // No connection, or a fault of the server: the plan can still come.
+          if (!isRefusal(err)) {
+            waitForPlan({ ...bought, canChooseAgain: true });
+            if (!cancelled) waitOn();
+            return;
+          }
           stopWaiting();
           if (cancelled) return;
           showChangeError(err, "Failed to confirm upgrade");
@@ -1558,7 +1576,7 @@ export default function PricingPage() {
           if (cancelled) return;
           // Clean URL params
           window.history.replaceState({}, "", window.location.pathname);
-          if (isStillPending || isPurchaseDone.current) return;
+          if (isStillPending || isAtTheBank || isPurchaseDone.current) return;
           // The waiting line goes when the page shows the answer.
           await queryClient.invalidateQueries(
             { queryKey: PLANS_QUERY_KEY },

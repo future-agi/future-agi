@@ -121,8 +121,8 @@ func TestShutdownEndsAVoiceSessionAndRecordsItsUse(t *testing.T) {
 				if characters != "10" {
 					t.Errorf("recorded characters = %q once the listeners are closed, want 10", characters)
 				}
-				if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseNormalClosure) || !strings.Contains(err.Error(), "server_shutdown") {
-					t.Errorf("the session ended with %v, want a close frame with server_shutdown", err)
+				if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseServiceRestart) || !strings.Contains(err.Error(), "server_shutdown") {
+					t.Errorf("the session ended with %v, want a close frame with 1012 and server_shutdown", err)
 				}
 			})
 		}
