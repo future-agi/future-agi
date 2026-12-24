@@ -58,7 +58,9 @@ import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
+import PendingCancelNotice from "src/sections/settings/BillingV2/PendingCancelNotice";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
+import CardProblemNotice from "./CardProblemNotice";
 import SalesPlanCard from "./SalesPlanCard";
 import {
   ENTERPRISE_SALES_URL,
@@ -89,6 +91,12 @@ import {
 } from "./constants";
 import { isTeamPack, planNames } from "./packs";
 import {
+  LEGACY_ADDON_KEYS,
+  billingDay,
+  downgradeNotice,
+  errorReason,
+} from "./planChange";
+import {
   annualPlanSavings,
   annualSavingsLabel,
   catalogPlansByKey,
@@ -96,6 +104,8 @@ import {
   resolvePlanIntervalQuote,
   securityPackFeatureLabels,
 } from "./pricingV2Catalog";
+import YearlyChangeDialog from "./YearlyChangeDialog";
+import { yearlyChangeOffer } from "./yearlyChange";
 
 function formatCompact(n) {
   if (n == null) return "—";
@@ -311,6 +321,8 @@ function V2PlanCard({
   plan,
   pricingV2,
   isCurrent,
+  yearlyChange = null,
+  onPayYearly,
   isAnnual,
   currentRank,
   onUpgrade,
@@ -372,9 +384,31 @@ function V2PlanCard({
   let action;
   if (isCurrent) {
     action = (
-      <Button variant="outlined" fullWidth disabled>
-        Current plan
-      </Button>
+      <>
+        {yearlyChange?.canChange ? (
+          <Button
+            variant="outlined"
+            fullWidth
+            onClick={() => onPayYearly({ planKey: tier.key, planName: name })}
+          >
+            Change to yearly payment
+          </Button>
+        ) : (
+          <Button variant="outlined" fullWidth disabled>
+            Current plan
+          </Button>
+        )}
+        {yearlyChange && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            component="p"
+            mt={1}
+          >
+            {yearlyChange.note}
+          </Typography>
+        )}
+      </>
     );
   } else if (isDeveloper || isLower) {
     action = (
@@ -437,6 +471,11 @@ V2PlanCard.propTypes = {
   plan: PropTypes.object,
   pricingV2: PropTypes.object,
   isCurrent: PropTypes.bool,
+  yearlyChange: PropTypes.shape({
+    canChange: PropTypes.bool,
+    note: PropTypes.string,
+  }),
+  onPayYearly: PropTypes.func,
   isAnnual: PropTypes.bool,
   currentRank: PropTypes.number,
   onUpgrade: PropTypes.func.isRequired,
@@ -465,6 +504,7 @@ function AddonCard({
   isIncluded,
   currentPlan,
   pendingCancel,
+  endsWithPlan = false,
   cancelAt,
   onAdd,
   onRemove,
@@ -513,7 +553,13 @@ function AddonCard({
     >
       {isCurrent && (
         <Chip
-          label={pendingCancel ? "Cancelling" : "Active"}
+          label={
+            endsWithPlan
+              ? "Ends with your plan"
+              : pendingCancel
+                ? "Cancelling"
+                : "Active"
+          }
           size="small"
           color={pendingCancel ? "warning" : "primary"}
           sx={{
@@ -582,11 +628,11 @@ function AddonCard({
 
       <Box sx={{ mt: "auto" }}>
         {isCurrent ? (
-          pendingCancel ? (
+          pendingCancel && !endsWithPlan ? (
             <Stack spacing={1}>
               <Typography variant="caption" color="warning.main">
                 {cancelAt
-                  ? `Inactive on ${new Date(cancelAt).toLocaleDateString()}`
+                  ? `Inactive on ${billingDay(cancelAt)}`
                   : "Scheduled to cancel at period end"}
               </Typography>
               <Button
@@ -664,6 +710,7 @@ AddonCard.propTypes = {
   isIncluded: PropTypes.bool,
   currentPlan: PropTypes.string,
   pendingCancel: PropTypes.bool,
+  endsWithPlan: PropTypes.bool,
   cancelAt: PropTypes.string,
   onAdd: PropTypes.func.isRequired,
   onRemove: PropTypes.func.isRequired,
@@ -1195,6 +1242,8 @@ export default function PricingPage() {
     open: false,
     plan: null,
   });
+  // The current plan while its change to yearly payment is being confirmed.
+  const [yearlyDialog, setYearlyDialog] = useState(null);
   const [ratesDrawerOpen, setRatesDrawerOpen] = useState(false);
   const [previewState, setPreviewState] = useState({
     loading: false,
@@ -1203,6 +1252,17 @@ export default function PricingPage() {
     unavailable: false,
   });
   const [downgradeOpen, setDowngradeOpen] = useState(false);
+  const [cardProblem, setCardProblem] = useState(null);
+
+  // 402: the card was declined or there is none, so the customer needs another
+  // one. True when it was that.
+  const showChangeError = (err, fallback) => {
+    const reason = errorReason(err, fallback);
+    const needsCard = err?.statusCode === 402;
+    if (needsCard) setCardProblem(reason);
+    else enqueueSnackbar(reason, { variant: "error" });
+    return needsCard;
+  };
 
   const fetchPlanPreview = useCallback(async (targetPlan, interval) => {
     const previewEndpoint = getBillingV2Endpoint("planPreview");
@@ -1319,10 +1379,7 @@ export default function PricingPage() {
         })
         .catch((err) => {
           if (cancelled) return;
-          enqueueSnackbar(
-            err?.response?.data?.result || "Failed to confirm upgrade",
-            { variant: "error" },
-          );
+          showChangeError(err, "Failed to confirm upgrade");
         })
         .finally(() => {
           // Clean URL params
@@ -1413,6 +1470,8 @@ export default function PricingPage() {
       }
       return result;
     },
+    meta: { errorHandled: true },
+    onMutate: () => setCardProblem(null),
     onSuccess: (result) => {
       if (result?.checkout_url) return;
       if (handlePaymentConfirmation(result)) {
@@ -1435,14 +1494,14 @@ export default function PricingPage() {
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeUpgradeDialog();
     },
-    onError: (err) =>
-      enqueueSnackbar(
-        err?.response?.data?.result || err?.message || "Upgrade failed",
-        { variant: "error" },
-      ),
+    onError: (err) => {
+      if (showChangeError(err, "Upgrade failed")) closeUpgradeDialog();
+    },
   });
 
   const addonMutation = useMutation({
+    meta: { errorHandled: true },
+    onMutate: () => setCardProblem(null),
     // Without a connection it fails and does not wait for one: by then the
     // person can have changed their mind.
     networkMode: "always",
@@ -1497,8 +1556,8 @@ export default function PricingPage() {
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeDialog();
     },
-    onError: () => {
-      enqueueSnackbar("Failed to add add-on", { variant: "error" });
+    onError: (err) => {
+      showChangeError(err, "Failed to add add-on");
       closeDialog();
     },
     onSettled: () => {
@@ -1509,6 +1568,7 @@ export default function PricingPage() {
   const removeMutation = useMutation({
     mutationFn: (plan) =>
       axios.post(endpoints.settings.v2.removeAddon, { plan }),
+    meta: { errorHandled: true },
     onSuccess: (res, plan) => {
       const action = res?.data?.result?.action;
       const removedImmediately =
@@ -1531,39 +1591,57 @@ export default function PricingPage() {
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeDialog();
     },
-    onError: () => {
-      enqueueSnackbar("Failed to remove add-on", { variant: "error" });
+    onError: (err) => {
+      enqueueSnackbar(errorReason(err, "Failed to remove add-on"), {
+        variant: "error",
+      });
       closeDialog();
     },
   });
 
+  // Also after an error: the server can have done it although its answer got
+  // lost, or somebody else did it in another tab.
+  const readPlanAgain = () => {
+    queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+  };
+
   const reinstateMutation = useMutation({
     mutationFn: () => axios.put(endpoints.settings.v2.reinstateAddon),
+    meta: { errorHandled: true },
     onSuccess: () => {
-      enqueueSnackbar("Add-on reinstated. Your plan stays active.", {
-        variant: "success",
-      });
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
-    },
-    onError: (err) =>
       enqueueSnackbar(
-        err?.response?.data?.result || "Failed to reinstate add-on",
-        { variant: "error" },
-      ),
-  });
-
-  const downgradeMutation = useMutation({
-    mutationFn: () => axios.post(endpoints.settings.v2.downgradeToFree, {}),
-    onSuccess: () => {
-      enqueueSnackbar("Downgraded to Developer plan", { variant: "success" });
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+        isOnV2Plan
+          ? "Your plan stays active and renews as before."
+          : "Add-on reinstated. Your plan stays active.",
+        { variant: "success" },
+      );
     },
     onError: (err) =>
-      enqueueSnackbar(err?.response?.data?.result || "Downgrade failed", {
+      enqueueSnackbar(errorReason(err, "Failed to undo the cancellation"), {
         variant: "error",
       }),
+    onSettled: readPlanAgain,
+  });
+
+  // Team and Business end through the plan change, the same call that starts
+  // them. The older Pay-as-you-go plan has its own call and ends at once.
+  const downgradeMutation = useMutation({
+    mutationFn: () =>
+      isOnV2Plan
+        ? axios.post(endpoints.settings.v2.upgradeToPayg, { plan: "developer" })
+        : axios.post(endpoints.settings.v2.downgradeToFree, {}),
+    meta: { errorHandled: true },
+    onSuccess: (res) => {
+      const { message, variant } = downgradeNotice(res?.data?.result);
+      enqueueSnackbar(message, { variant });
+    },
+    onError: (err) =>
+      enqueueSnackbar(errorReason(err, "Downgrade failed"), {
+        variant: "error",
+      }),
+    onSettled: readPlanAgain,
   });
 
   const handleUpgrade = (plan) => {
@@ -1610,9 +1688,11 @@ export default function PricingPage() {
 
   const handleDowngradeConfirm = () => {
     if (!canConfirmPreview) return;
-    if (currentPlan !== "free" && currentPlan !== "payg") {
-      removeMutation.mutate(currentPlan);
-    } else if (currentPlan === "payg") {
+    // The plan decides what ends. An active V2 add-on is not the plan, and
+    // leaving the plan must never turn into removing the add-on.
+    if (legacyAddonKey) {
+      removeMutation.mutate(legacyAddonKey);
+    } else if (planKey !== "free" && planKey !== "developer") {
       downgradeMutation.mutate();
     }
     setDowngradeOpen(false);
@@ -1757,6 +1837,11 @@ export default function PricingPage() {
   const currentAddon = hasExplicitCurrentFlags
     ? explicitCurrentAddon
     : addons.find((a) => a.key === currentPlan);
+  // The plan itself, never an add-on on top of it.
+  const planKey = explicitCurrentTier?.key || v2PlanKey || currentPlan;
+  const legacyAddonKey = LEGACY_ADDON_KEYS.includes(currentAddon?.key)
+    ? currentAddon.key
+    : null;
   // The plan named in the "Current:" banner. A V2 org's plan is its current
   // tier (Team, Business); an active Security Pack or Warm Pool is an add-on
   // on top of it, never the plan itself.
@@ -1811,6 +1896,10 @@ export default function PricingPage() {
   } else if (statusPlan?.platform_fee_monthly > 0) {
     statusFeeLabel = `${fCurrency(statusPlan.platform_fee_monthly)}/mo`;
   }
+  // The old Enterprise add-on shares its key with the new plan, but a removed
+  // add-on ends on Pay-as-you-go, not on Developer.
+  const isOnV2Plan = hasV2Tiers && statusPlanIsV2 && !legacyAddonKey;
+  const planIsEnding = isOnV2Plan && data?.pending_cancel === true;
   const pageDescription = hasV2Tiers
     ? "Start on Developer for $0, or move to Team, Business or Enterprise. Add the Security Pack or a Dedicated Warm Pool when you need them."
     : "Start free or pay as you go. Add Boost, Scale, or Enterprise for advanced features and higher limits.";
@@ -1822,6 +1911,8 @@ export default function PricingPage() {
         description={pageDescription}
         sx={{ mb: 3 }}
       />
+
+      {cardProblem && <CardProblemNotice reason={cardProblem} />}
 
       {(customContract || hasScopedCredits) && (
         <CustomContractAndCreditsCard
@@ -1835,6 +1926,31 @@ export default function PricingPage() {
         <Alert severity="info" sx={{ mb: 3 }}>
           {planChangeLockedReason}
         </Alert>
+      )}
+
+      {/* Also with a contract, which hides the line of the current plan. */}
+      {planIsEnding && !planChangeLocked && (
+        <PendingCancelNotice
+          overview={{
+            pending_cancel: true,
+            cancel_at: data?.cancel_at,
+            plan_display_name: statusPlan.display_name,
+            is_v2_subscription: true,
+          }}
+          hasAddons={Boolean(explicitCurrentAddon)}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              disabled={reinstateMutation.isPending}
+              onClick={handleReinstateAddon}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              Keep my plan
+            </Button>
+          }
+          sx={{ mb: 3 }}
+        />
       )}
 
       {/* Custom pricing banner + details */}
@@ -2046,7 +2162,7 @@ export default function PricingPage() {
                     <Chip label={statusFeeLabel} size="small" sx={{ ml: 1 }} />
                   )}
                 </Typography>
-                {data?.billing_interval && (
+                {data?.billing_interval && !planIsEnding && (
                   <Typography variant="caption" color="text.secondary">
                     Billed {data.billing_interval}
                     {data?.billing_period_end &&
@@ -2139,6 +2255,16 @@ export default function PricingPage() {
                     plan={catalogPlan}
                     pricingV2={data?.pricing_v2}
                     isCurrent={isActiveTier}
+                    yearlyChange={
+                      isActiveTier
+                        ? yearlyChangeOffer({
+                            data,
+                            hasYearlyPrice: Number(catalogPlan?.annual_usd) > 0,
+                            isAnnual,
+                          })
+                        : null
+                    }
+                    onPayYearly={setYearlyDialog}
                     isAnnual={isAnnual}
                     currentRank={currentPlanRank}
                     onUpgrade={handleUpgrade}
@@ -2212,6 +2338,7 @@ export default function PricingPage() {
                   isIncluded={isIncluded}
                   currentPlan={planInForce}
                   pendingCancel={isAddonCurrent && !!data?.pending_cancel}
+                  endsWithPlan={isAddonCurrent && planIsEnding}
                   cancelAt={data?.cancel_at}
                   onAdd={handleAddAddon}
                   onRemove={handleRemoveAddon}
@@ -2584,6 +2711,14 @@ export default function PricingPage() {
           )}
         </DialogContent>
       </CustomDialog>
+
+      {yearlyDialog && (
+        <YearlyChangeDialog
+          planKey={yearlyDialog.planKey}
+          planName={yearlyDialog.planName}
+          onClose={() => setYearlyDialog(null)}
+        />
+      )}
 
       {/* All usage rates drawer (OME-1838) */}
       <SideDrawer

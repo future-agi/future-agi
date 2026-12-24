@@ -13,6 +13,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/batch"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 )
@@ -85,7 +86,7 @@ func (s *Server) verifyDelegatedRequest(w http.ResponseWriter, r *http.Request) 
 			return nil, false
 		}
 	}
-	out := r.Clone(auth.WithDelegatedPrincipal(r.Context(), grant, r.Header.Get(auth.GrantHeader)))
+	out := r.Clone(middleware.WithBodyAlreadyRead(auth.WithDelegatedPrincipal(r.Context(), grant, r.Header.Get(auth.GrantHeader))))
 	out.Body = io.NopCloser(bytes.NewReader(body))
 	out.ContentLength = int64(len(body))
 	// Credentials live solely in the unexported context, not in metadata or

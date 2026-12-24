@@ -1361,6 +1361,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             for int_key in (
                                 "default_max_concurrency",
                                 "max_body_bytes",
+                                "result_retention_s",
                             ):
                                 val = raw_batch.get(int_key)
                                 if isinstance(val, int) and not isinstance(val, bool):
