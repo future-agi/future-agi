@@ -2422,7 +2422,7 @@ Proof: `lost_answer_test.go` under `agentcc-gateway/internal/plugins/credits/`,
 and `TestCreditStore_Redis_HoldOfAQuietKeyComesBack` and
 `TestCreditStore_Redis_HoldSentTwiceBelowZeroIsNoRefusal` in
 `agentcc-gateway/internal/redisstate/credits_test.go`, with the
-`TestCreditStore_Redis_DeadHold` and `TestCreditStore_Redis_SeedForgets` tests
+`TestCreditStore_Redis_DeadHold` and `TestCreditStore_Redis_SeedDuringACall` tests
 there.
 
 ### W4: your own MCP accounts
