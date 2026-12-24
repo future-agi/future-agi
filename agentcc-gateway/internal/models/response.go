@@ -347,6 +347,8 @@ type PromptTokensDetails struct {
 // gateway reads.
 type CompletionTokensDetails struct {
 	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	AudioTokens     int `json:"audio_tokens,omitempty"`
+	ImageTokens     int `json:"image_tokens,omitempty"`
 }
 
 // ServerToolUsage mirrors Anthropic's usage.server_tool_use block, and

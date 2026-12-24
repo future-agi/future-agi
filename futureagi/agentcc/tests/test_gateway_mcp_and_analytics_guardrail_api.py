@@ -322,7 +322,7 @@ class TestGatewayMCPUpdates:
             format="json",
         )
         assert test.status_code == 400
-        assert "does not connect" in test.json()["message"]
+        assert test.json()["code"] == "mcp_off_for_organization"
         # Neither a matching server name nor knowledge of a tool name permits
         # reading or dispatching into the operator's startup catalog.
         # mcp-status probes GET /-/config once for runtime capability flags;

@@ -429,7 +429,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		var contRefusal *models.APIError
 		continuation, contRefusal = h.prepareResponseContinuation(dispatchCtx, targetRP, nativeBody, ownerOrgID)
 		if contRefusal != nil {
-			return contRefusal
+			return refuseContinuation(contRefusal)
 		}
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		if background {
@@ -437,7 +437,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			if !ok || h.responsesStore == nil {
 				return models.ErrBadRequest("background_not_supported", "Background responses require provider retrieval and response storage; use background:false")
 			}
-			continuation.retriever = retriever
+			continuation.retriever, continuation.providerID = retriever, targetProviderID
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
 		stampProvider(err, targetProviderID)
@@ -684,7 +684,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		}()
 		continuation, refusal = h.prepareResponseContinuation(dispatchCtx, targetRP, body, ownerOrgID)
 		if refusal != nil {
-			return refusal
+			return refuseContinuation(refusal)
 		}
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
@@ -1094,10 +1094,15 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if stored.Refresh != nil {
+	refresh, refusal := h.storedRefresh(r.Context(), stored)
+	if refusal != nil {
+		models.WriteError(w, refusal)
+		return
+	}
+	if refresh != nil {
 		// Ownership is checked before contacting the origin. Its HTTP client
 		// and the incoming request context bound this single poll.
-		body, err := stored.Refresh(r.Context())
+		body, err := refresh(r.Context())
 		if err != nil {
 			models.WriteErrorFromError(w, err)
 			return
@@ -1128,7 +1133,11 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		stored = h.responsesStore.Update(stored, body, pending)
+		stored, err = h.responsesStore.UpdateErr(stored, body, pending)
+		if err != nil {
+			writeStoreUnavailable(w, "responses", err)
+			return
+		}
 		if stored == nil || len(stored.Body) == 0 {
 			models.WriteError(w, models.ErrNotFound("response_not_found", "Response not found"))
 			return
