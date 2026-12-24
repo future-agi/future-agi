@@ -414,6 +414,20 @@ func checkCases() []checkCase {
 			}
 			return in
 		}()},
+		{name: "gemini-3 with parallel tool calls where only a later sibling is signed", in: func() Input {
+			in := byokIn(nil)
+			in.Model = "gemini-3.8-flash"
+			in.Request = &models.ChatCompletionRequest{
+				Messages: []models.Message{{
+					Role: "assistant",
+					ToolCalls: []models.ToolCall{
+						{ID: "call_0", Type: "function"},
+						{ID: "call_6dcd2ab940a8fd16-sig-c2ln", Type: "function"},
+					},
+				}},
+			}
+			return in
+		}()},
 		{name: "gemini-3 with parallel tool calls where no sibling is signed", in: func() Input {
 			in := byokIn(nil)
 			in.Model = "gemini-3.8-flash"
