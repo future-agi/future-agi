@@ -241,6 +241,7 @@ export function ConfirmDangerDialog({
   testId,
 }) {
   const [typed, setTyped] = useState("");
+  const lossId = React.useId();
   const canSubmit = !pending && (!requireText || typed === requireText);
 
   const handleClose = () => {
@@ -255,11 +256,13 @@ export function ConfirmDangerDialog({
       onClose={handleClose}
       maxWidth="xs"
       fullWidth
+      // Read out with the title: it says what is lost.
+      aria-describedby={lossId}
       data-testid={testId}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>{title}</DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-        <Typography typography="s2" color="text.secondary">
+        <Typography id={lossId} typography="s2" color="text.secondary">
           {description}
         </Typography>
         {requireText ? (
@@ -315,6 +318,62 @@ ConfirmDangerDialog.propTypes = {
   pending: PropTypes.bool,
   error: PropTypes.string,
   onClose: PropTypes.func.isRequired,
+  onConfirm: PropTypes.func.isRequired,
+  testId: PropTypes.string,
+};
+
+/** A button that takes something away: it asks once and says what is lost. */
+export function DangerButton({
+  children,
+  title,
+  description,
+  disabled = false,
+  onConfirm,
+  testId,
+}) {
+  const [asking, setAsking] = useState(false);
+  // The question can still be pressed while it fades out. It is answered once:
+  // a double click sends one request, and after Cancel none.
+  const open = useRef(false);
+  const ask = (next) => {
+    open.current = next;
+    setAsking(next);
+  };
+  return (
+    <>
+      <Button
+        size="small"
+        variant="outlined"
+        color="error"
+        disabled={disabled}
+        onClick={() => ask(true)}
+        data-testid={testId}
+      >
+        {children}
+      </Button>
+      <ConfirmDangerDialog
+        open={asking}
+        title={title}
+        description={description}
+        confirmLabel={children}
+        onClose={() => ask(false)}
+        onConfirm={() => {
+          if (!open.current) return;
+          ask(false);
+          onConfirm();
+        }}
+        testId={testId ? `${testId}-dialog` : undefined}
+      />
+    </>
+  );
+}
+
+DangerButton.propTypes = {
+  /** The label, the same on the button and in the question. */
+  children: PropTypes.string.isRequired,
+  title: PropTypes.string.isRequired,
+  description: PropTypes.string.isRequired,
+  disabled: PropTypes.bool,
   onConfirm: PropTypes.func.isRequired,
   testId: PropTypes.string,
 };

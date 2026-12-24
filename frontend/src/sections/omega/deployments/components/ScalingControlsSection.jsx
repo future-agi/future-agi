@@ -57,12 +57,16 @@ const numberFrom = (raw) => (raw.trim() === "" ? NaN : Number(raw));
 const shown = (value) => (Number.isFinite(value) ? value : "");
 
 /** What the person may set as the maximum, and who says so. */
-function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas) {
+function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas, isRunning) {
   if (cap === null) return "The server checks this number when you send it.";
   if (isUnlimitedReplicaCap(cap))
     return "Unlimited replicas for this workspace";
-  if (from === "server") return `This server allows up to ${cap}`;
-  if (isGrandfatheredReplicaCap(cap, grandfatheredMaxReplicas))
+  const isAbove = isGrandfatheredReplicaCap(cap, grandfatheredMaxReplicas);
+  if (from === "server")
+    return isAbove && isRunning
+      ? `This server allows up to ${cap} and starts no more than that. The saved maximum is still ${grandfatheredMaxReplicas}.`
+      : `This server allows up to ${cap}`;
+  if (isAbove)
     return `Grandfathered at ${grandfatheredMaxReplicas} replicas (plan cap: ${cap}). You can keep or lower this limit.`;
   return `Up to ${cap} replicas for this workspace`;
 }
@@ -74,6 +78,10 @@ function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas) {
  * `limit` is what the server allows (lib/useDeploymentLimits.js): a number,
  * null when scaling is not set up there, undefined when it does not say.
  * `plan` is the workspace's plan, or null when it has none to read.
+ * `savedMinReplicas` is the minimum a running deployment has: with
+ * `grandfatheredMaxReplicas` it tells limits that stay as they are from changed
+ * ones, which must fit what the server allows.
+ * `refusal` is why the server did not take the maximum that was sent.
  */
 export default function ScalingControlsSection({
   value,
@@ -81,11 +89,13 @@ export default function ScalingControlsSection({
   plan = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
   limit = undefined,
   grandfatheredMaxReplicas = undefined,
+  savedMinReplicas = undefined,
   problems: externalProblems,
   onSave,
   saving = false,
   dirty = false,
   savedNotice = "",
+  refusal = "",
   saveError = "",
   saveConflict = false,
   saveDisabled = false,
@@ -120,6 +130,7 @@ export default function ScalingControlsSection({
       planCap: cap,
       capFrom: replicaCap.from,
       existingMaxReplicas: grandfatheredMaxReplicas,
+      existingMinReplicas: savedMinReplicas,
     });
   const isScaleToZero = (current.minReplicas ?? scaling.minReplicas) === 0;
   const maximum = current.maxReplicas ?? scaling.maxReplicas;
@@ -236,10 +247,15 @@ export default function ScalingControlsSection({
           disabled={disabled}
           value={shown(current.maxReplicas ?? scaling.maxReplicas)}
           onChange={(e) => update({ maxReplicas: numberFrom(e.target.value) })}
-          error={Boolean(problems.maxReplicas)}
+          error={Boolean(problems.maxReplicas || refusal)}
           helperText={
             problems.maxReplicas ||
-            maxReplicasHint(replicaCap, grandfatheredMaxReplicas)
+            refusal ||
+            maxReplicasHint(
+              replicaCap,
+              grandfatheredMaxReplicas,
+              savedMinReplicas !== undefined,
+            )
           }
           inputProps={{
             min: 1,
@@ -337,11 +353,13 @@ ScalingControlsSection.propTypes = {
   plan: PropTypes.string,
   limit: PropTypes.number,
   grandfatheredMaxReplicas: PropTypes.number,
+  savedMinReplicas: PropTypes.number,
   problems: PropTypes.object,
   onSave: PropTypes.func,
   saving: PropTypes.bool,
   dirty: PropTypes.bool,
   savedNotice: PropTypes.string,
+  refusal: PropTypes.string,
   saveError: PropTypes.string,
   saveConflict: PropTypes.bool,
   saveDisabled: PropTypes.bool,

@@ -203,6 +203,9 @@ DeploymentTracesPane.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
+const isRefusedNumber = (error) =>
+  error?.status === 400 && error.code === "validation";
+
 export function DeploymentEnvSecretsPane({ deployment, plan }) {
   const api = useDeploymentsApi();
   const queryClient = useQueryClient();
@@ -229,6 +232,15 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     [scaleContract],
   );
 
+  // Only a server that calls the number its own limit is taken at its word:
+  // nothing above it can be saved. Without that word the number may be the
+  // plan's, so the server decides when the change is sent.
+  const { limits } = effectiveDeployment;
+  const isServerLimit =
+    limits?.limitedBy === "server" || limits?.maxReplicas === null;
+  // The answer to a change does not repeat the limits.
+  const withLimits = (updated) => ({ ...(limits && { limits }), ...updated });
+
   const [scalingDraft, setScalingDraft] = useState(savedScaling);
   const [scalingSaving, setScalingSaving] = useState(false);
   const [scalingNotice, setScalingNotice] = useState("");
@@ -242,6 +254,11 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
   useEffect(() => {
     setScalingDraft(savedScaling);
   }, [savedScaling]);
+
+  // The server's words about a number go with that number.
+  useEffect(() => {
+    setScalingError((error) => (isRefusedNumber(error) ? null : error));
+  }, [scalingDraft]);
 
   const scalingDirty =
     Boolean(scaleContract) &&
@@ -276,9 +293,9 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       if (updated?.id) {
         queryClient.setQueryData(
           deploymentKeys.one(scope, effectiveDeployment.id),
-          updated,
+          withLimits(updated),
         );
-        setRefreshedDeployment(updated);
+        setRefreshedDeployment(withLimits(updated));
       }
       await Promise.all([
         queryClient.invalidateQueries({
@@ -374,9 +391,9 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     if (updated?.id) {
       queryClient.setQueryData(
         deploymentKeys.one(scope, effectiveDeployment.id),
-        updated,
+        withLimits(updated),
       );
-      setRefreshedDeployment(updated);
+      setRefreshedDeployment(withLimits(updated));
     }
     await Promise.all([
       queryClient.invalidateQueries({
@@ -407,9 +424,13 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       >
         <ScalingControlsSection
           value={scalingDraft}
-          plan={workspacePlan}
+          plan={isServerLimit ? null : workspacePlan}
+          limit={isServerLimit ? limits.maxReplicas : undefined}
           grandfatheredMaxReplicas={
             scaleContract ? savedScaling.maxReplicas : undefined
+          }
+          savedMinReplicas={
+            scaleContract ? savedScaling.minReplicas : undefined
           }
           onChange={setScalingDraft}
           onSave={handleSaveScaling}
@@ -419,8 +440,9 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
           scaleMissing={!scaleContract}
           savedNotice={scalingNotice}
           saveConflict={isConflict(scalingError, "scaling")}
+          refusal={isRefusedNumber(scalingError) ? scalingError.message : ""}
           saveError={
-            scalingError
+            scalingError && !isRefusedNumber(scalingError)
               ? isConflict(scalingError, "scaling")
                 ? SCALE_CONFLICT_COPY
                 : scalingError?.message || "Failed to save scaling settings."
