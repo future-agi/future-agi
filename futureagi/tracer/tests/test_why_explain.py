@@ -767,8 +767,28 @@ def test_a_few_sessions_side_by_side_do_not_rule_a_change_out():
     assert text.startswith("No clear comparison yet for")
     # Enough sessions to see half of the change, and they do not show it.
     assert read(1.0, 0.8)[0] == explain.NOT_IT
-    # A gap the other way is no lead however few it is read from.
+    # A gap so far the other way that its range holds no half of the drop.
     assert read(12.6, 7.3, effect=12.0)[0] == explain.NOT_IT
+
+
+@pytest.mark.parametrize("effect", [0.0, 2.0])
+def test_a_handful_with_no_gap_or_a_small_one_the_other_way_rule_nothing_out(effect):
+    """Ten sessions of each model on the one day both ran read no gap, or a
+    small one the other way, by chance alone, when the true one is the whole
+    drop: a range that still holds half of it leaves the change open. Enough
+    sessions with the same gap rule it out, and so do a few when nothing
+    moved."""
+
+    def read(half, delta=-27.0):
+        cmp = compared(effect, p=0.9, n_with=10, n_without=10, share=0.5)
+        cmp["with"]["ci"] = cmp["without"]["ci"] = half
+        moved = change(delta) if delta else NOISE
+        found = explain.explain(moved, sources(), [PROMPT], {PROMPT["id"]: cmp})
+        return states(found)["prompt"]
+
+    assert read(28.0) == explain.NOT_TESTED
+    assert read(2.0) == explain.NOT_IT
+    assert read(28.0, delta=0) == explain.NOT_IT
 
 
 def test_a_comparison_with_a_non_finite_p_or_gap_is_not_checked():

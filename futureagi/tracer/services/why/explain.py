@@ -96,8 +96,9 @@ HELD_BY = {"prompt": "Earlier versions", "model": "Other models"}
 HELD_WHILE = {"latency": "the tool was slower", "errors": "the tool failed more"}
 # A same-days comparison separates the groups below this p-value when its
 # gap points the way the metric moved. Such a gap up to RULE_OUT_ALPHA is not
-# settled, nor is one read from too few sessions to tell (``_leaves_room``), so
-# the change stays an open lead; anything else rules it out.
+# settled, nor is one, either way, read from too few sessions to tell
+# (``_leaves_room``), so the change stays an open lead; anything else rules it
+# out.
 SAME_DAYS_ALPHA = 0.01
 RULE_OUT_ALPHA = 0.05
 # The largest part is the cause from half of the change. A cause under 60%
@@ -355,14 +356,17 @@ def _weight(cmp: dict) -> float:
 
 
 def _leaves_room(cmp: dict, gap: float, delta: float) -> bool:
-    """Whether a gap that does not stand out may still be as large as a
-    cause's: with the two sides' own ranges (``ci``) it reaches CAUSE_SHARE of
-    the change. A few sessions side by side, as on the day one model took over
-    from another, say too little to rule it out."""
+    """Whether the gap read may still hide one as large as a cause's: taken
+    the way the metric moved, with the two sides' own ranges (``ci``) on top,
+    it reaches CAUSE_SHARE of the change. A few sessions side by side, as on
+    the day one model took over from another, can read no gap, or a small one
+    the other way, by chance alone, so they say too little to rule it out.
+    Nothing is left open when the metric did not move."""
     halves = [float(s["ci"]) for s in _sides(cmp) if _finite(s.get("ci"))]
-    if len(halves) < len(SIDES):
+    if not delta or len(halves) < len(SIDES):
         return False
-    return abs(gap) + math.hypot(*halves) >= CAUSE_SHARE * abs(delta)
+    toward = math.copysign(1.0, delta) * gap
+    return toward + math.hypot(*halves) >= CAUSE_SHARE * abs(delta)
 
 
 def _read(cmp: dict | None, delta: float) -> str:
@@ -374,7 +378,7 @@ def _read(cmp: dict | None, delta: float) -> str:
     same_way, p = gap * delta > 0, float(cmp["p"])
     if same_way and p < SAME_DAYS_ALPHA:
         return PARTLY
-    if same_way and (p < RULE_OUT_ALPHA or _leaves_room(cmp, gap, delta)):
+    if (same_way and p < RULE_OUT_ALPHA) or _leaves_room(cmp, gap, delta):
         return NOT_TESTED
     return NOT_IT
 
