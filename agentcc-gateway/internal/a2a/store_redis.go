@@ -19,6 +19,14 @@ const (
 	minLeaseTTL           = 50 * time.Millisecond
 )
 
+// DefaultMaxPayloadBytes is the per-object serialized payload size limit for
+// the shared Redis A2A task store (4 MiB, well below the 50 MB request body limit).
+const DefaultMaxPayloadBytes = 4 << 20
+
+// ErrPayloadTooLarge is returned when a serialized A2A task exceeds the shared
+// A2A task store's per-object size limit.
+var ErrPayloadTooLarge = errors.New("a2a task payload exceeds shared store limit")
+
 // ErrLeaseLost is returned when a leased A2A worker tries to publish a task
 // result after its lease has expired or been revoked.
 var ErrLeaseLost = errors.New("a2a task store: worker lease lost or expired")
@@ -57,10 +65,11 @@ func (l taskLease) token() string {
 //	{id}:lease  string  "owner:fence" with PX TTL
 //	cancel      pubsub  channel carrying canceled task IDs
 type redisTaskStore struct {
-	client *redisstate.Client
-	prefix string
-	ttl    time.Duration
-	exec   func(fn func(rdb redis.UniversalClient) error) error
+	client          *redisstate.Client
+	prefix          string
+	ttl             time.Duration
+	maxPayloadBytes int
+	exec            func(fn func(rdb redis.UniversalClient) error) error
 }
 
 func newRedisTaskStore(client *redisstate.Client, prefix string) *redisTaskStore {
@@ -68,9 +77,10 @@ func newRedisTaskStore(client *redisstate.Client, prefix string) *redisTaskStore
 		prefix = "agentcc:a2a:v1:"
 	}
 	r := &redisTaskStore{
-		client: client,
-		prefix: prefix,
-		ttl:    defaultTaskTTL,
+		client:          client,
+		prefix:          prefix,
+		ttl:             defaultTaskTTL,
+		maxPayloadBytes: DefaultMaxPayloadBytes,
 	}
 	if client != nil {
 		r.exec = client.Do
@@ -184,10 +194,20 @@ return {2, payload}
 `)
 )
 
+func (r *redisTaskStore) payloadLimit() int {
+	if r.maxPayloadBytes > 0 {
+		return r.maxPayloadBytes
+	}
+	return DefaultMaxPayloadBytes
+}
+
 func (r *redisTaskStore) store(task *Task) error {
 	payload, err := json.Marshal(task)
 	if err != nil {
 		return &StoreError{Op: "store"}
+	}
+	if len(payload) > r.payloadLimit() {
+		return ErrPayloadTooLarge
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
@@ -211,6 +231,9 @@ func (r *redisTaskStore) claimLease(task *Task, owner string, leaseTTL time.Dura
 	payload, err := json.Marshal(task)
 	if err != nil {
 		return taskLease{}, &StoreError{Op: "claim"}
+	}
+	if len(payload) > r.payloadLimit() {
+		return taskLease{}, ErrPayloadTooLarge
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
@@ -268,6 +291,9 @@ func (r *redisTaskStore) storeUnlessCanceled(task *Task, lease taskLease) error 
 	payload, err := json.Marshal(task)
 	if err != nil {
 		return &StoreError{Op: "store_unless_canceled"}
+	}
+	if len(payload) > r.payloadLimit() {
+		return ErrPayloadTooLarge
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()

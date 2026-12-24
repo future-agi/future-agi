@@ -318,9 +318,11 @@ func RedactSecrets(message string, secrets ...string) string {
 }
 
 // RedactForCaller is RedactCredentials for text a response sends to the
-// caller: an error body or a stream's error event.
+// caller: an error body or a stream's error event. Registered credentials
+// and recognized key-shaped values in URL paths or free text are removed.
 func RedactForCaller(message string) string {
-	return removeNamed(RedactCredentials(message), registeredSecrets())
+	message = removeNamed(RedactCredentials(message), registeredSecrets())
+	return keyShapes.ReplaceAllString(message, "${1}"+redacted)
 }
 
 // textSpan is a half-open byte range [start, end) in a message.

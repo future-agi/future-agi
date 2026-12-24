@@ -44,6 +44,7 @@ from agentcc.guardrail_settings import (
 from agentcc.mcp_features import client_oauth_enabled
 from agentcc.mcp_release_gates import route_unavailable
 from agentcc.mcp_settings import (
+    MCP_CREDENTIAL_PLACEHOLDER,
     MCPCredentialNotKept,
     MCPTextRefused,
     masked_mcp_settings,
@@ -112,6 +113,8 @@ from agentcc.serializers.org_config import (
     InvalidKeyPolicy,
     MissingEvalId,
     MissingGuardrailCredentials,
+    allow_server_removal,
+    connector_server_removal,
     futureagi_checks,
     ip_acl_error,
     mcp_server_id_error,
@@ -157,6 +160,7 @@ from agentcc.services.budget_validation import (
     budget_keys_validation_error,
     budget_limits_error,
 )
+from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     GATEWAY_SYNC_WARNING,
@@ -188,6 +192,7 @@ from agentcc.services.gateway_admin import mcp as gateway_mcp_admin
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
     GatewayClientError,
+    GatewaySilentError,
     get_gateway_client,
 )
 from agentcc.services.gateway_runtime import (
@@ -196,6 +201,7 @@ from agentcc.services.gateway_runtime import (
     probe_gateway_runtime_capabilities,
 )
 from agentcc.services.guardrail_sync import (
+    ActiveVersionConflictError,
     lock_active_org_config,
     lock_ui_guardrails_policy,
     mirror_quick_editor_checks,
@@ -208,6 +214,13 @@ from agentcc.services.managed_connector_catalog import (
     mcp_managed_server_entry_error,
     mcp_managed_servers_write_error,
 )
+from agentcc.services.managed_tool_usage import tool_policy_switch_error
+from agentcc.services.mcp_credentials import (
+    MCPCredentialError,
+    console_server_entry,
+    revoke_server_credentials,
+    vault_write,
+)
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     contains_plaintext_guardrail_secret,
@@ -219,6 +232,11 @@ from agentcc.services.org_config_secrets import (
     restore_org_config_secrets,
 )
 from agentcc.services.org_config_service import get_or_create_org_config
+from agentcc.services.org_config_writer import (
+    is_gateway_synced,
+    lock_org,
+    write_config_version_with,
+)
 from agentcc.services.outbound_settings import (
     Lookups,
     alert_rule_windows_error,
@@ -237,12 +255,14 @@ from agentcc.services.provider_key_hint import (
 )
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
+    GATEWAY_SILENT,
     READ_FAILED,
     SAVE_FAILED,
     SettingsRefused,
     failure_response,
     log_failure,
 )
+from agentcc.services.siem_settings import export_enabled
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
 from model_hub.services.gateway_provider_keys import (
     DISCOVERY_EXTRA_CONFIG_KEYS,
@@ -280,6 +300,10 @@ BATCH_NOT_CONFIRMED = (
 
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+_CONFIG_CHANGED_MESSAGE = (
+    "These settings changed after you opened them, so your change was not saved. "
+    "Check the latest values, then make your change again."
+)
 SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
 
 # What update-provider answers when the request keeps part of the saved
@@ -297,6 +321,20 @@ GUARDRAIL_SETTINGS_REFUSED = (
     "guardrails: fail_open must be true or false and pipeline_mode parallel "
     "or sequential, each sent under one spelling."
 )
+
+
+def _without_kept_secret(entry, sent):
+    """``entry`` without each ``auth`` value that ``sent`` has as the placeholder
+    a read shows: the vault keeps the stored one when none is sent."""
+    auth, sent_auth = entry.get("auth"), sent.get("auth")
+    if not isinstance(auth, dict) or not isinstance(sent_auth, dict):
+        return entry
+    kept = {
+        key: value
+        for key, value in auth.items()
+        if sent_auth.get(key) != MCP_CREDENTIAL_PLACEHOLDER
+    }
+    return {**entry, "auth": kept}
 
 
 class _ServerNotFound(SettingsRefused):
@@ -715,6 +753,11 @@ HEALTH_CHECK_UNEXPECTED = (
 )
 
 
+def _test_failure(error):
+    """What the person reads when a test request got no answer."""
+    return GATEWAY_SILENT if isinstance(error, GatewaySilentError) else GATEWAY_FAILED
+
+
 def _health_check_failure_message(error):
     cause = error.__cause__
     if isinstance(cause, httpx.TimeoutException):
@@ -883,6 +926,29 @@ def _summarize_provider_stats(
         "avg_latency_ms": avg_latency_ms,
         "error_rate": error_rate,
     }
+
+
+def _refuse_changed_sections(versions, active, expected_version, sections):
+    """Refuse a patch made from a version whose patched sections have changed.
+
+    The versions are compared for equality, since a rollback activates a lower
+    number. A change to a section the patch leaves out is no conflict.
+    """
+    if active is not None and active.version == expected_version:
+        return
+    read = versions.filter(version=expected_version).first()
+
+    def _section(config, name):
+        value = getattr(config, name, None) or {}
+        # Each save normalizes this section, which is not a user's change.
+        return (
+            normalize_cost_tracking_config(value) if name == "cost_tracking" else value
+        )
+
+    if read is None or any(
+        _section(read, name) != _section(active, name) for name in sections
+    ):
+        raise ActiveVersionConflictError
 
 
 def _without_nulls(section):
@@ -1418,6 +1484,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayMutationResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -1434,6 +1501,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             change_description = (
                 raw_change_desc.strip() if isinstance(raw_change_desc, str) else ""
             )
+            expected_version = config_patch.pop("expected_version", None)
             if not config_patch:
                 return self._gm.bad_request(
                     "Config patch must include at least one section"
@@ -1633,6 +1701,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = privacy_patterns_error(value)
                     elif field == "ip_acl":
                         reason = ip_acl_error(value)
+                    elif field == "tool_policy":
+                        reason = tool_policy_switch_error(value, existing)
                     elif field == "mcp":
                         reason = (
                             mcp_server_id_error(value, stored_mcp=existing)
@@ -1672,6 +1742,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 desc=change_description or "Config update",
                 lock_ui_guardrails=mirror_guardrails,
                 create_ui_guardrails=bool(edited_guardrail_names),
+                expected_version=expected_version,
+                expected_sections=tuple(config_patch),
             )
             data = {"version": new_config.version, "gateway_synced": synced}
             if not synced:
@@ -1682,6 +1754,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         except (MCPCredentialNotKept, MCPTextRefused) as e:
             # Worded from field paths only, never a value.
             return self._gm.bad_request(str(e))
+        except ActiveVersionConflictError:
+            return self._gm.custom_error_response(409, _CONFIG_CHANGED_MESSAGE)
         except DatabaseError as e:
             # Its text quotes the saved JSON around the value it refused.
             logger.error("update_config_error", **error_log_fields(e))
@@ -2754,7 +2828,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 }
             )
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
-            return self._failed("test_playground_error", e, GATEWAY_FAILED)
+            return self._failed("test_playground_error", e, _test_failure(e))
         finally:
             if client is not None:
                 self._revoke_playground_key(client, playground_key_id)
@@ -2810,7 +2884,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     yield from relay_chat_stream(upstream_response, model)
             except Exception as e:  # noqa: BLE001 - SSE boundary: fixed message, logged by class
                 log_failure(logger, "test_playground_stream_error", e)
-                yield sse("error", {"message": GATEWAY_FAILED})
+                yield sse("error", {"message": _test_failure(e)})
             finally:
                 _revoke_once()
 
@@ -3418,6 +3492,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
                 ),
                 "client_oauth": client_oauth_enabled(),
+                "siem_export": export_enabled(),
             },
         }
         caps = probe_gateway_runtime_capabilities()
@@ -3603,7 +3678,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 ):
                     raise SettingsRefused(reason)
                 servers = dict(mcp_cfg.get("servers") or {})
-                # The edit dialog sends back the placeholder a read shows.
+                # A client can send back the placeholder a read shows.
                 # URL credentials and header values are put back first: the
                 # token and key rule compares the URL as saved.
                 saved = servers.get(server_id)
@@ -3614,14 +3689,21 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     allow_unchanged_saved=False,
                 ):
                     raise SettingsRefused(reason)
-                servers[server_id] = mcp_server_with_saved_credentials(
+                entry = mcp_server_with_saved_credentials(
                     server_id,
                     restore_mcp_server_secrets(server_id, server_config, saved),
                     saved,
                 )
+                servers[server_id] = console_server_entry(
+                    org,
+                    server_id,
+                    _without_kept_secret(entry, server_config),
+                    saved,
+                    actor=request.user,
+                )
                 cfg.mcp = {**mcp_cfg, "servers": servers}
 
-            new_config, synced = self._update_org_config(
+            new_config, synced = self._update_mcp_servers(
                 org,
                 updater,
                 user=request.user,
@@ -3638,7 +3720,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except (MCPCredentialNotKept, MCPTextRefused) as e:
+        except (MCPCredentialError, MCPCredentialNotKept, MCPTextRefused) as e:
             # Worded from field paths only, never a value.
             return self._gm.bad_request(str(e))
         except DatabaseError as e:
@@ -3665,15 +3747,16 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
-                servers = mcp_cfg.get("servers", {})
+                servers = dict(mcp_cfg.get("servers") or {})
                 if server_id not in servers:
                     raise _ServerNotFound(f"MCP server '{server_id}' not found")
                 del servers[server_id]
-                mcp_cfg["servers"] = servers
-                cfg.mcp = mcp_cfg
+                allow_server_removal(server_id)
+                revoke_server_credentials(org, server_id)
+                cfg.mcp = {**mcp_cfg, "servers": servers}
 
             try:
-                new_config, synced = self._update_org_config(
+                new_config, synced = self._update_mcp_servers(
                     org,
                     updater,
                     user=request.user,
@@ -3861,6 +3944,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         *,
         lock_ui_guardrails=False,
         create_ui_guardrails=False,
+        expected_version=None,
+        expected_sections=(),
     ):
         with transaction.atomic():
             lock_org_payload(org.id)
@@ -3873,6 +3958,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
             versions = org_config_versions(org)
             active_config = lock_active_org_config(org)
+            if expected_version is not None:
+                _refuse_changed_sections(
+                    versions, active_config, expected_version, expected_sections
+                )
             max_version = versions.aggregate(Max("version"))["version__max"] or 0
             next_version = max_version + 1
             if not active_config:
@@ -3890,7 +3979,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 new_config = AgentccOrgConfig(
                     organization=org,
                     version=next_version,
-                    guardrails=active_config.guardrails,
+                    # A copy: updaters edit guardrails in place, and the
+                    # licence check compares with the active version.
+                    guardrails=copy.deepcopy(active_config.guardrails),
                     routing=active_config.routing,
                     cache=active_config.cache,
                     rate_limiting=active_config.rate_limiting,
@@ -3925,10 +4016,32 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # Fail closed: a version the gateway contract rejects must not
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
+            require_licence_to_turn_on(active_config, new_config)
             new_config.save()
 
         synced = self._push_current_config(org, new_config)
         return new_config, synced
+
+    def _update_mcp_servers(self, org, updater_fn, *, user, desc):
+        """Save MCP servers as the credential vault's own config write: a new
+        token goes into the vault in the same transaction, and the version holds
+        only its reference. Returns the version and whether the gateway has it."""
+        with vault_write(), connector_server_removal():
+            with transaction.atomic():
+                lock_org(org.pk)
+                # The other console saves take this lock, not the one above.
+                lock_org_payload(org.pk)
+                config, warnings = write_config_version_with(
+                    org,
+                    updater_fn,
+                    description=desc,
+                    user=user,
+                    push=lambda saved: self._push_current_config(org, saved),
+                    # A server save turns no daily cap on, so nothing is probed.
+                    ledger_status="unknown",
+                )
+        # After the commit: the removal of a replaced token runs then.
+        return config, is_gateway_synced(warnings)
 
     def _push_current_config(self, org, config=None):
         """Returns True if gateway was updated, False if push failed."""
