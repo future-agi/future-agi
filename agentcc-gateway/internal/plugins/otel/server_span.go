@@ -117,8 +117,7 @@ func cacheType(cacheStatus string) string {
 }
 
 // attemptSpans builds one CLIENT child span per upstream attempt that was
-// sent. Attempts the gateway never sent (skipped, refused by an open circuit)
-// made no outbound call, so they get no span. The children carry no tokens
+// sent. Attempts the gateway never sent (Attempt.NeverSent) made no outbound call, so they get no span. The children carry no tokens
 // or cost: those stay on the parent, so a backend that sums them does not
 // count a request twice. They carry no error text either, only its class: a
 // provider's error message can quote the request back.
@@ -128,7 +127,7 @@ func attemptSpans(parent *otelpkg.Span, operation string, attempts []models.Atte
 	}
 	out := make([]*otelpkg.Span, 0, len(attempts))
 	for _, a := range attempts {
-		if a.Outcome == models.OutcomeSkipped || a.Outcome == models.OutcomeCircuitOpen {
+		if a.NeverSent() {
 			continue
 		}
 		child := otelpkg.NewChildSpan(spanName(operation, a.Model), parent.TraceID, parent.SpanID)

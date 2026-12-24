@@ -99,7 +99,7 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 	}
 	attempts := rc.AttemptsSnapshot()
 	latest := len(attempts) - 1
-	for latest >= 0 && (attempts[latest].Outcome == models.OutcomeSkipped || attempts[latest].Outcome == models.OutcomeCircuitOpen) {
+	for latest >= 0 && attempts[latest].NeverSent() {
 		latest--
 	}
 	marked := rc.Metadata[metaUsageUnreadable] == UsageDispatchedWithoutUsage

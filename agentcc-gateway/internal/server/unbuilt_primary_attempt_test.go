@@ -49,7 +49,9 @@ func TestFallbackNamesTheProviderThatCouldNotBeSetUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// send returns the answer's status and the attempts the log is given.
+	// send returns the answer's status and the attempts the log is given. begun
+	// is the first attempt as the checks before it saw it.
+	var begun string
 	send := func(t *testing.T, body string) (int, []models.Attempt) {
 		t.Helper()
 		capture := &attemptsCapture{}
@@ -57,6 +59,12 @@ func TestFallbackNamesTheProviderThatCouldNotBeSetUp(t *testing.T) {
 			nil, nil, nil,
 			routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)),
 			nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, store, cache, keys)
+		begun = ""
+		h.hookObserver = func(hook, detail string, _ *models.RequestContext) {
+			if hook == hookBeginAttempt && begun == "" {
+				begun = detail
+			}
+		}
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+raw)
 		w := httptest.NewRecorder()
@@ -100,6 +108,9 @@ func TestFallbackNamesTheProviderThatCouldNotBeSetUp(t *testing.T) {
 				}
 				if hop.Kind != tc.kind || hop.Reason != models.ReasonNetwork || hop.Provider != "spare" || hop.Outcome != models.OutcomeSuccess || hop.Index != 2 {
 					t.Errorf("second attempt = %+v; want a %s that served", hop, tc.kind)
+				}
+				if want := "primary spare spare-mini"; tc.provider == "gone" && begun != want {
+					t.Errorf("the checks before the first call saw %q, want %q", begun, want)
 				}
 				for i := range attempts { // no middleware here gives the request an id
 					attempts[i].AttemptID = models.AttemptID("request", i+1)
