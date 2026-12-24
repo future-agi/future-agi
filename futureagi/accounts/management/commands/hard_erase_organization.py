@@ -97,9 +97,10 @@ class Command(BaseCommand):
             self._explain(exc, target_id, gateway)
             raise
 
-        if gateway != "skipped" and gateway.get("damaged_left"):
+        damaged = gateway.get("damaged_left") if isinstance(gateway, dict) else 0
+        if damaged:
             self.stderr.write(
-                f"{gateway['damaged_left']} damaged records in the gateway's state "
+                f"{damaged} damaged records in the gateway's state "
                 "folder do not say whose they are, and stay. The gateway's README "
                 "(State without Redis) says where they are."
             )
