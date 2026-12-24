@@ -7,6 +7,18 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The Webhooks page says when nothing is sent
+
+- While request logging is off, the gateway makes no webhook events for
+  requests, errors, guardrails and budgets. The Webhooks page now says so, with
+  a link to the settings. Before, each webhook just stayed silent and read
+  Active. Batch completed is sent all the same.
+
+Proof: `LogStorageOffNotice.test.jsx`.
+
+**Who notices:** admins of an organization that stores no request logs. **What
+to do:** turn request logging on if you need these webhooks.
+
 ### A webhook says when the cost of a request is not known
 
 - `cost` in the payload of a gateway webhook is now `null` when no price is
@@ -71,6 +83,76 @@ match the new ones.
 Proof: `test_the_database_gets_the_current_name_of_an_old_zone`.
 
 **Who notices:** everyone who opens Logs. **What to do:** nothing.
+
+### Finished batches say until when they are kept, and there is a setting
+
+- A finished batch has `expires_at`: at least until then it and its results can
+  be read.
+  It is in the answer of `GET /v1/batches/{id}` and `GET /-/batches/{id}` and in
+  both listings. Before, a finished batch was gone after an hour, and nothing
+  said so.
+- With Redis, finished batches are now kept for 24 hours. In the memory of a
+  gateway without Redis it is still 1 hour.
+- `batches.result_retention`, or `AGENTCC_BATCH_RESULT_RETENTION`, sets another
+  time, from `1m` to `720h`. `GET /-/config` shows it as
+  `batch.result_retention_s`.
+- With Redis, the `Idempotency-Key` of a batch is taken for as long as the batch
+  is kept, and for at least 24 hours after the submit. The same request under it
+  gets the stored batch and runs nothing.
+- A batch whose gateway was killed while it ran reads as failed with
+  `owner_lost` and without `expires_at`. It is kept as long as the others.
+
+Proof: `TestAFinishedBatchSaysUntilWhenItIsKept`, `TestARunningBatchHasNoExpiry`,
+`TestASharedBatchLeavesTheOwnersMemoryBeforeTheStore`,
+`TestAReplicatedBatchExpiresWithItsKeys`, `TestCallerReadsUntilWhenABatchIsKept`,
+`TestBatchStoreAShorterRetentionKeepsOlderBatchesListed`, `TestBatchRetention`,
+`TestBatchRetentionIsLoaded`, `TestBatchRetentionLimits`.
+
+**Who notices:** the operator of a gateway with Redis: batch results stay there
+24 times as long. A job that sends the same batch again under the same key. **What
+to do:** where Redis has little room, set the time back to `1h`. Use a new key for
+each batch that has to run.
+
+### Uploaded files and stored responses survive a restart without Redis
+
+- A gateway without Redis can keep files (`/v1/files`) and stored responses
+  (`/v1/responses`) in a folder: `state_dir.path`, or `AGENTCC_STATE_DIR`.
+  Before, they were in memory, and a restart or an update lost them.
+- The Standalone install does this from this release on, in `/data/gateway` on
+  its `app-data` volume. It needs no change to your compose file.
+- The folder takes at most 4,096 MB (`AGENTCC_STATE_DIR_MAX_MB`). Files may use
+  half of it, and one organization a quarter and 50,000 files. An upload past
+  that answers `file_storage_full`, with 413 for the organization and 507 for
+  the gateway or a full disk. Such files do not expire: delete the ones you no
+  longer need.
+- Responses may use a fifth, and one organization a tenth. One that does not fit
+  is kept in memory, as before.
+- With Redis the folder is not used. A move to Redis does not take its files
+  and responses along.
+- Erasing an organization in the app does not remove its files and responses
+  from the folder. The gateway's README, State without Redis, says how to.
+- A download is sent from the disk as it is read. Before, the gateway held the
+  whole file in memory for it.
+- Expired responses are now removed from memory too. They were hidden, but
+  stayed until a restart.
+- A background response that was not finished when the gateway stopped answers
+  404 after the restart, as before.
+
+Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
+`TestDirStore_LimitsOneOrganizationAndTheWholeStore`,
+`TestDirStore_LimitsTheNumberOfFilesOfOneOrganization`,
+`TestDirStore_ARestartKeepsResponses`,
+`TestDirStore_OneOrganizationTakesHalfAtMost`,
+`TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
+`TestStateDirDownloadIsNotReadIntoMemory`,
+`TestStateDirKeepsFilesAndResponsesOverARestart`,
+`TestARunningGatewayKeepsItsStateFolderToItself`.
+
+**Who notices:** the operator of a Standalone install: the `app-data` volume
+grows by at most 4 GB. The folder holds uploads and answers as they are.
+**What to do:** lower `AGENTCC_STATE_DIR_MAX_MB` on a small disk, and protect
+the volume's backups. On Distributed without Redis, mount a volume into the
+gateway container and set `AGENTCC_STATE_DIR` to a folder on it.
 
 ### Data masking, Protect and audit export: the plan is checked when a save turns one on
 
@@ -751,6 +833,27 @@ self-hosted install: emails can start within a minute of the deploy.
 **What to do:** check the limits and recipients of your email alerts before
 you upgrade. If a webhook URL redirects, save its final URL. See U18 for the
 schedules.
+
+### Try it and the guardrail test wait for a slow model
+
+- Try it (Models, a model, Try it) no longer stops an answer 90 seconds after
+  its start. It goes on for as long as text arrives, and stops after 5 minutes
+  without any.
+- When an answer is cut, the text that has arrived stays on the page below the
+  reason. Until now the reason replaced it.
+- A model's thinking is shown above its answer, folded. While a model thinks or
+  is silent, the page says so and counts the seconds. The time to the first
+  token now ends at the first piece of thinking.
+- The guardrail Test page waits as long as the gateway works on the request (5
+  minutes at the latest) and shows its answer. Until now the server gave up
+  after 30 seconds and the page did not say why.
+
+Proof: `agentcc/tests/test_playground_tool_calls.py`,
+`gateway-test-request.test.js`, `ModelTryIt.stream.test.jsx`.
+
+**Who notices:** people who try a slow or a thinking model. **What to do:**
+nothing. A proxy in front of the platform API that closes a silent request
+sooner than after 5 minutes still ends a test early.
 
 ### Webhooks are sent side by side
 
