@@ -982,9 +982,9 @@ rolling back to such a release, set it and run
   OpenAI-compatible provider. It could share an entry with the one prompt that
   the joined list spells.
 - A cost cap can lower the output limit of a call
-  (`x-agentcc-max-tokens-clamped`). A cost cap, a budget or the organization's
-  own limit for the model can also set one on a call that has none. The answer is
-  then stored only when every choice ended with `stop`. Before, the same request
+  (`x-agentcc-max-tokens-clamped`). A cost cap, a run budget or the
+  organization's own limit for the model can also set one on a call that has
+  none. The answer is then stored only when every choice ended with `stop`. Before, the same request
   without that limit could get an answer that the limit cut.
 - `/v1/completions` and `/v1/chat/completions` still share an entry when the
   prompt is the only message and the settings are equal. Each gets the answer in
@@ -998,6 +998,9 @@ rolling back to such a release, set it and run
 - Known limit: under an output limit that the gateway set or lowered, an answer
   with a tool call is not stored. Two provider adapters report a tool call that
   the limit cut as complete.
+- Known limit: when a call without `max_tokens` falls back to an Anthropic or a
+  Bedrock model, the gateway sends a limit of 4,096 tokens there. An answer that
+  this limit cut is stored.
 - A caller's own key (`x-agentcc-cache-key`) works as before: the request is not
   mixed into it, so requests that send the same key share an entry. One
   exception is new: on an OpenAI-compatible provider, a `/v1/completions` request
@@ -1022,6 +1025,7 @@ Proof: `TestResponseCacheKeyCoversEverySetting`,
 `TestResponseCacheHitsAcrossBalancedProviders`,
 `TestResponseCacheKeepsOpenRouterFieldsApart`,
 `TestResponseCacheLeavesOutCallsWithALoweredLimit`,
+`TestResponseCacheLeavesOutMessagesWithALoweredLimit`,
 `TestResponseCacheKeepsCompleteAnswersUnderTheOrgModelLimit`,
 `TestResponseCacheHitKeepsTheShapeOfTheEndpoint`,
 `TestChatCacheHitFromNativeCompletion`.

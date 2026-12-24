@@ -562,11 +562,12 @@ func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
 func limitUpstream(finish string) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var sent struct {
-			MaxTokens int `json:"max_tokens"`
+			MaxTokens           int `json:"max_tokens"`
+			MaxCompletionTokens int `json:"max_completion_tokens"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&sent)
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"max_tokens=%d"},"finish_reason":%q}]}`, sent.MaxTokens, finish)
+		fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"max_tokens=%d"},"finish_reason":%q}]}`, max(sent.MaxTokens, sent.MaxCompletionTokens), finish)
 	}))
 }
 
@@ -575,9 +576,11 @@ func limitUpstream(finish string) *httptest.Server {
 // changes nothing.
 func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
 	noLimit := strings.Replace(r7BudgetBody, `"max_tokens":2000,`, "", 1)
+	newName := strings.Replace(r7BudgetBody, "max_tokens", "max_completion_tokens", 1)
 	for _, tc := range []struct{ name, body, finish, maxCost, clamped, second, answer string }{
 		{"lowered, cut", r7BudgetBody, "length", "300", "300", "miss", "max_tokens=2000"},
 		{"lowered, complete", r7BudgetBody, "stop", "300", "300", "hit_exact", "max_tokens=300"},
+		{"max_completion_tokens lowered, cut", newName, "length", "300", "300", "miss", "max_tokens=2000"},
 		{"not lowered, cut", r7BudgetBody, "length", "4000", "", "hit_exact", "max_tokens=2000"},
 		{"set on a call without one, cut", noLimit, "length", "8000", "", "miss", "max_tokens=0"},
 		{"set on a call without one, complete", noLimit, "stop", "8000", "", "hit_exact", "max_tokens=4096"},
@@ -597,6 +600,35 @@ func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
 				t.Fatalf("with the cap: %d, limit lowered to %q, cache %q: %s", w.Code, got, w.Header().Get("x-agentcc-cache"), w.Body)
 			}
 			w = r7BudgetChat(t, ht, r7BudgetKey, tc.body)
+			if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != tc.second || !strings.Contains(w.Body.String(), tc.answer) {
+				t.Errorf("without the cap: %d %q %s, want %s and %s", w.Code, got, w.Body, tc.second, tc.answer)
+			}
+		})
+	}
+}
+
+// On /v1/messages a cost cap lowers max_tokens before the pipeline. The
+// gateway's own key then holds the lowered limit, but a caller's own key does not.
+func TestResponseCacheLeavesOutMessagesWithALoweredLimit(t *testing.T) {
+	for _, tc := range []struct{ name, finish, maxCost, second, answer string }{
+		{"lowered, cut", "length", "300", "miss", "max_tokens=2000"},
+		{"lowered, complete", "stop", "300", "hit_exact", "max_tokens=300"},
+		{"not lowered, cut", "length", "8000", "hit_exact", "max_tokens=2000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := limitUpstream(tc.finish)
+			defer up.Close()
+			ht := r7BudgetGateway(t, up.URL, nil)
+			h := ht.srv.handlers
+			h.tenantStore.Set(r7BudgetOrg, &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
+			h.engine = pipeline.NewEngine(h.engine.Plugin("auth"),
+				cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute))
+			limit, _ := strconv.Atoi(tc.maxCost)
+			w := mccMessages(t, ht.srv, r7BudgetKey, r7BudgetBody, "x-agentcc-cache-key", "k", "x-agentcc-max-cost-usd", r7USD(r7Worst(t, ht, limit)))
+			if w.Code != http.StatusOK || w.Header().Get("x-agentcc-cache") != "miss" {
+				t.Fatalf("with the cap: %d, cache %q: %s", w.Code, w.Header().Get("x-agentcc-cache"), w.Body)
+			}
+			w = mccMessages(t, ht.srv, r7BudgetKey, r7BudgetBody, "x-agentcc-cache-key", "k")
 			if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != tc.second || !strings.Contains(w.Body.String(), tc.answer) {
 				t.Errorf("without the cap: %d %q %s, want %s and %s", w.Code, got, w.Body, tc.second, tc.answer)
 			}

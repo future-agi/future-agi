@@ -174,18 +174,19 @@ func TestTextWithoutWordsIsNotTextMatched(t *testing.T) {
 // neither match, nor under the caller's own key.
 func TestCutAnswerWithALoweredLimitIsNotStored(t *testing.T) {
 	for _, tc := range []struct {
-		lowered             bool
+		lowered             string // the field
 		ownKey              string
 		finish              []string // of each choice
 		wantExact, wantText int
 	}{
-		{true, "", []string{"length"}, 0, 0}, {false, "", []string{"length"}, 1, 1},
-		{true, "mine", []string{"length"}, 0, 0}, {false, "mine", []string{"length"}, 1, 0},
-		{true, "", []string{"stop"}, 1, 1}, {true, "mine", []string{"stop"}, 1, 0},
-		{true, "", []string{"stop", "length"}, 0, 0}, {true, "", []string{"stop", "stop"}, 1, 1},
+		{"max_tokens", "", []string{"length"}, 0, 0}, {"", "", []string{"length"}, 1, 1},
+		{"max_tokens", "mine", []string{"length"}, 0, 0}, {"", "mine", []string{"length"}, 1, 0},
+		{"max_tokens", "", []string{"stop"}, 1, 1}, {"max_tokens", "mine", []string{"stop"}, 1, 0},
+		{"max_completion_tokens", "", []string{"length"}, 0, 0},
+		{"max_tokens", "", []string{"stop", "length"}, 0, 0}, {"max_tokens", "", []string{"stop", "stop"}, 1, 1},
 		// Some adapters report tool_calls for a cut answer too.
-		{true, "", []string{"tool_calls"}, 0, 0}, {false, "", []string{"tool_calls"}, 1, 1},
-		{true, "", []string{""}, 0, 0}, {true, "", nil, 0, 0},
+		{"max_tokens", "", []string{"tool_calls"}, 0, 0}, {"", "", []string{"tool_calls"}, 1, 1},
+		{"max_tokens", "", []string{""}, 0, 0}, {"max_tokens", "", nil, 0, 0},
 	} {
 		p, store, sem := newTestSemanticPlugin()
 		rc := models.AcquireRequestContext()
@@ -196,8 +197,11 @@ func TestCutAnswerWithALoweredLimitIsNotStored(t *testing.T) {
 			rc.RequestHeaders = http.Header{"X-Agentcc-Cache-Key": {tc.ownKey}}
 		}
 		p.ProcessRequest(t.Context(), rc)
-		if tc.lowered {
+		switch tc.lowered {
+		case "max_tokens":
 			rc.Request.MaxTokens = ptr(300)
+		case "max_completion_tokens":
+			rc.Request.MaxCompletionTokens = ptr(300)
 		}
 		rc.Response = makeResp("r")
 		choice := rc.Response.Choices[0]

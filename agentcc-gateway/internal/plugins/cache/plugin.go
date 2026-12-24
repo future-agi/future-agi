@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	"github.com/futureagi/agentcc-gateway/internal/servertools"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -320,10 +321,13 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
-	// A cost cap, a budget or the org's limit for the model can set or lower the
-	// call's output limit after the key was made. The key is that of the request
-	// as sent, so a call without that limit would get an answer that it cut.
-	if outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata] && !endedOnItsOwn(rc.Response) {
+	// A cost cap, a run budget or the org's limit for the model can set or lower
+	// the call's output limit after the key was made. The key is that of the
+	// request as sent, so a call without that limit would get an answer that it
+	// cut. On Messages a cost cap lowers the limit before the key is made, but a
+	// caller's own key does not hold it: only the header tells.
+	limited := costCapLowered(rc) || outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata]
+	if limited && !endedOnItsOwn(rc.Response) {
 		return pipeline.ResultContinue()
 	}
 
@@ -356,6 +360,13 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// costCapLowered reports whether a cost cap lowered the call's output limit.
+func costCapLowered(rc *models.RequestContext) bool {
+	return slices.ContainsFunc(rc.ResponseHeaders(), func(h models.ResponseHeader) bool {
+		return strings.EqualFold(h.Name, agentbudget.HeaderMaxTokensClamped)
+	})
 }
 
 // outputLimits spells the output limits of req, "" when it has none.
