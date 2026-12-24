@@ -506,23 +506,20 @@ func (p *Plugin) flushUnrecordedLocked(keyID string, state *keyHoldState) {
 		return
 	}
 	if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok && state != nil {
-		if len(state.pendingTTLReleases) > 0 {
-			remaining := state.pendingTTLReleases[:0]
-			for _, hid := range state.pendingTTLReleases {
-				if _, ok := ttlHolder.ReleaseKeyHold(keyID, hid); !ok {
-					remaining = append(remaining, hid)
-				}
+		// Stop at the first refusal: a check waits for this, and a store that
+		// refuses one write refuses the next.
+		for len(state.pendingTTLReleases) > 0 {
+			if _, ok := ttlHolder.ReleaseKeyHold(keyID, state.pendingTTLReleases[0]); !ok {
+				return
 			}
-			state.pendingTTLReleases = remaining
+			state.pendingTTLReleases = state.pendingTTLReleases[1:]
 		}
-		if len(state.pendingTTLSettles) > 0 {
-			remaining := state.pendingTTLSettles[:0]
-			for _, item := range state.pendingTTLSettles {
-				if _, ok := ttlHolder.SettleKeyHold(keyID, item.holdID, item.actualMicros); !ok {
-					remaining = append(remaining, item)
-				}
+		for len(state.pendingTTLSettles) > 0 {
+			item := state.pendingTTLSettles[0]
+			if _, ok := ttlHolder.SettleKeyHold(keyID, item.holdID, item.actualMicros); !ok {
+				return
 			}
-			state.pendingTTLSettles = remaining
+			state.pendingTTLSettles = state.pendingTTLSettles[1:]
 		}
 	}
 	v, ok := p.unrecorded.Load(keyID)

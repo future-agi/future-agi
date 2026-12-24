@@ -405,3 +405,23 @@ func TestDrainEndsTheReplay(t *testing.T) {
 		t.Fatalf("drain = %+v, want one charge sent", sum)
 	}
 }
+
+// Redis is asked once while it refuses, not once for each queued charge: the
+// check of a call waits for the flush.
+func TestFlushStopsAtTheFirstRefusal(t *testing.T) {
+	k := newLossyKey(t, 1_000_000)
+	if k == nil {
+		return
+	}
+	k.proxy.set(isWrite, refuseWrite, 1_000)
+	for i := range 5 {
+		rc, _ := k.call(fmt.Sprint("req-", i))
+		k.end(rc, 10_000)
+	}
+	k.proxy.set(isWrite, refuseWrite, 1_000)
+	k.plugin.flushUnrecorded(k.id)
+	k.wantPicked(1)
+	k.proxy.set(isWrite, refuseWrite, 0)
+	k.plugin.flushUnrecorded(k.id)
+	k.want(50_000)
+}
