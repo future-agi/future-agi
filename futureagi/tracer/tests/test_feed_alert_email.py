@@ -755,8 +755,6 @@ class TestErrorFeedEmailAlerts:
             after=events.issue_snapshot(issue),
         )
         slack_delivery = ErrorFeedAlertDelivery.no_workspace_objects.create(
-            organization=organization,
-            workspace=workspace,
             rule=rule,
             event=event,
             cluster=issue,
@@ -765,8 +763,6 @@ class TestErrorFeedEmailAlerts:
             error_code="channel_not_found",
         )
         email_delivery = ErrorFeedAlertDelivery.no_workspace_objects.create(
-            organization=organization,
-            workspace=workspace,
             rule=rule,
             event=event,
             cluster=issue,
@@ -826,8 +822,6 @@ class TestErrorFeedEmailAlerts:
             after=events.issue_snapshot(issue),
         )
         older_slack = ErrorFeedAlertDelivery.no_workspace_objects.create(
-            organization=organization,
-            workspace=workspace,
             rule=rule,
             event=older_event,
             cluster=issue,
@@ -836,8 +830,6 @@ class TestErrorFeedEmailAlerts:
             error_code="channel_not_found",
         )
         older_email = ErrorFeedAlertDelivery.no_workspace_objects.create(
-            organization=organization,
-            workspace=workspace,
             rule=rule,
             event=older_event,
             cluster=issue,
@@ -856,8 +848,6 @@ class TestErrorFeedEmailAlerts:
             after=events.issue_snapshot(issue),
         )
         newer_slack = ErrorFeedAlertDelivery.no_workspace_objects.create(
-            organization=organization,
-            workspace=workspace,
             rule=rule,
             event=newer_event,
             cluster=issue,
@@ -866,8 +856,6 @@ class TestErrorFeedEmailAlerts:
             error_code="",
         )
         newer_email = ErrorFeedAlertDelivery.no_workspace_objects.create(
-            organization=organization,
-            workspace=workspace,
             rule=rule,
             event=newer_event,
             cluster=issue,
