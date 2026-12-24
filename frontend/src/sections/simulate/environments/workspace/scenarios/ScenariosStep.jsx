@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import { Alert, Box, Button, ClickAwayListener } from "@mui/material";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Box, Button } from "@mui/material";
 import PropTypes from "prop-types";
 
-import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
 import {
   useAmendScenarios,
   useHarnessScenarios,
@@ -24,9 +23,6 @@ import { ENV_SHAPE, ENV_STATE_SHAPE } from "./scenarios.shapes";
 import { isBeingValidated } from "./lifecycleView";
 import { groupScenariosByBatch } from "./scenarioBatchUtils";
 import useScenarioPage, { PAGE_SIZE } from "./useScenarioPage";
-import resolveScenarioSelection from "./resolveScenarioSelection";
-import usePlanSelectionSync from "./usePlanSelectionSync";
-import useSelection from "./useSelection";
 import AddScenariosButton from "./step/AddScenariosButton";
 import ScenarioConfirmDialogs from "./step/ScenarioConfirmDialogs";
 import ScenarioDetailDrawers from "./step/ScenarioDetailDrawers";
@@ -34,25 +30,20 @@ import ScenarioImportDrawers from "./step/ScenarioImportDrawers";
 import ScenarioNeedsReview from "./step/ScenarioNeedsReview";
 import ScenarioProofBar from "./step/ScenarioProofBar";
 import ScenarioQualityReview from "./step/ScenarioQualityReview";
-import ScenarioSelectionActions from "./step/ScenarioSelectionActions";
-import ScenarioSelectionMenus from "./step/ScenarioSelectionMenus";
-import ScenarioSuitesBar from "./step/ScenarioSuitesBar";
+import ScenarioSelectableList from "./step/ScenarioSelectableList";
 import ScenarioSuitesManager from "./step/ScenarioSuitesManager";
 import ScenarioToolbarActions from "./step/ScenarioToolbarActions";
 import ScenariosEmptyState from "./step/ScenariosEmptyState";
 import ValidatingLine from "./step/ValidatingLine";
 import { scenarioAccess } from "./step/scenarioAccess";
 import { filterFieldsOf } from "./step/scenarioFilters";
-import useBulkScenarioActions from "./step/useBulkScenarioActions";
 import useHiddenGroups from "./step/useHiddenGroups";
 import useOpenScenarioFromUrl from "./step/useOpenScenarioFromUrl";
-import usePublishSelection from "./step/usePublishSelection";
 import useQualityReview from "./step/useQualityReview";
 import useScenarioFilters from "./step/useScenarioFilters";
 import useScenarioImports from "./step/useScenarioImports";
 import useScenarioRowActions from "./step/useScenarioRowActions";
 import useScenarioSuites from "./step/useScenarioSuites";
-import useSelectionDismissal from "./step/useSelectionDismissal";
 
 // Scenarios tab body. The scenarios are already here — derived when the
 // environment is built — so the page leads with them: one toolbar (search,
@@ -98,14 +89,8 @@ export default function ScenariosStep({
   const [tagsAndSuitesOpen, setTagsAndSuitesOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [qualityReviewOpen, setQualityReviewOpen] = useState(false);
-  const [suiteAnchor, setSuiteAnchor] = useState(null);
-  const [tagAnchor, setTagAnchor] = useState(null);
   const [view, setView] = useState("table");
   const [rowHeight, setRowHeight] = useState("Short");
-  // Repeats (k) for a selection run — how many times each selected scenario is
-  // re-run. Lives here (the selection bar is presentational) and rides the run
-  // URL as ?trials=k. Default single-shot.
-  const [trials, setTrials] = useState(1);
   const [editing, setEditing] = useState(null);
   // The row opened in full from the table (the scenario drawer).
   const [openRow, setOpenRow] = useState(null);
@@ -136,14 +121,15 @@ export default function ScenariosStep({
   // ── Server-side pagination + predicate selection ─────────────────────────
   // The list is read one page at a time from the harness scenarios endpoint
   // through useScenarioPage — search, filters, grouping and page are all query
-  // params the server answers — and selection is a predicate (useSelection) so
-  // "select all N matching" never needs every id loaded.
+  // params the server answers, and selection is a predicate (useSelection, in
+  // ScenarioSelectableList) so "select all N matching" never needs every id loaded.
   const [page, setPage] = useState(0);
+  const resetSelectionRef = useRef(null);
   // A change to the search or the filters moves the matching set, so each change handler in useScenarioFilters goes
   // back to the first page and drops an all-matching pick; ticked rows stay. Not in an effect, which reset a tick late.
   const resetView = () => {
     setPage(0);
-    sel.resetRef.current({ keepPicked: true });
+    resetSelectionRef.current?.({ keepPicked: true });
   };
   const filter = useScenarioFilters(namedSuites, resetView);
   const { query, listFilters, hasSearchOrFilters } = filter;
@@ -160,7 +146,6 @@ export default function ScenariosStep({
   });
   // The grouping the server actually applied (its default until the user picks).
   const activeGroupBy = groupBy ?? pageData.groupBy;
-  const sel = useSelection(pageData.total);
   // The unfiltered suite size. The heading, the empty-state gate and the
   // toolbar's "N of M" want the whole suite — the filtered list `total` shrinks
   // under a search/filter, and the bootstrap `envState.scenarios` goes stale
@@ -241,48 +226,17 @@ export default function ScenariosStep({
     hidden.showAllGroups();
   };
 
-  // Resolve the selection against the current filter, server-side. The
-  // selection holds row ids; `pick` projects each taken row.
-  const resolveSelection = (pick) =>
-    resolveScenarioSelection(env?.id, {
-      search: query,
-      filters: listFilters,
-      mode: sel.mode,
-      marked: sel.idList,
-      pick,
-    });
-  const selSig = `${sel.mode}:${sel.count}:${sel.idList.join(",")}`;
-  usePlanSelectionSync({
-    envId: env?.id,
-    selection: sel,
-    selectionSig: selSig,
-    filtered: hasSearchOrFilters,
-    resolveFiltered: () => resolveSelection(runnableScenarioKey),
-    planOpen: Boolean(runPlan),
-    planKeys: runPlan?.keys,
-    planExclude: runPlan?.exclude,
-    onPlanKeysChange: onRunPlanKeysChange,
-  });
-  usePublishSelection(sel, selSig, selected);
-
   const overlayOpen =
     runDialogOpen ||
     !!openRow ||
     !!editing ||
     !!pendingDelete ||
     !!pendingBulkAction ||
-    !!tagAnchor ||
-    !!suiteAnchor ||
     tagsAndSuitesOpen ||
     historyOpen ||
     qualityReviewOpen ||
     imports.addOpen ||
     !!imports.importId;
-  const handleClickAway = useSelectionDismissal({
-    hasSelection: sel.count > 0,
-    overlayOpen,
-    clearSelection: sel.clear,
-  });
 
   const canEditMustPass = Boolean(
     pageData.scenarioEditing?.editable_fields?.includes("must_pass"),
@@ -302,18 +256,6 @@ export default function ScenariosStep({
   const onFilterNotProved = showProofStates
     ? filter.handleFilterNotProved
     : undefined;
-  const bulk = useBulkScenarioActions({
-    envId: env?.id,
-    versioningEnabled,
-    sel,
-    resolveSelection,
-    suites,
-    amend,
-    runningValidation,
-    setPendingDelete,
-    setPendingBulkAction,
-  });
-  const startRun = canRun && onStartRun ? onStartRun : undefined;
 
   const suiteQualityReviewCounts = suiteQuery.data?.qualityReviewCounts ?? null;
   const { qualityReviewItems, qualityReviewSummary } = useQualityReview({
@@ -324,6 +266,39 @@ export default function ScenariosStep({
   });
   const showSuites =
     Boolean(env?.id) && (versioningEnabled || namedSuites.length > 0);
+
+  let placeholder = null;
+  if ((loadFailed || retryingFirstLoad) && !pageData.rows.length) {
+    placeholder = (
+      <EmptyState
+        icon="solar:danger-triangle-linear"
+        title="Couldn't load scenarios"
+        body="Something went wrong loading this environment's scenarios. Try again."
+        action={
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={retryingFirstLoad}
+            onClick={retryFirstLoad}
+          >
+            {retryingFirstLoad ? "Retrying…" : "Retry"}
+          </Button>
+        }
+      />
+    );
+  } else if (!hasScenarios) {
+    placeholder = (
+      <ScenariosEmptyState
+        onAdd={imports.openAdding}
+        lockReason={addLockReason}
+      />
+    );
+  }
+  const draftImports =
+    !editLocked && evidenceEnvId ? (
+      <DraftImports envId={evidenceEnvId} onResume={imports.resumeImport} />
+    ) : null;
 
   return (
     // The tab's height: the toolbar keeps its size and the table's box fills the
@@ -348,40 +323,30 @@ export default function ScenariosStep({
           onDismiss={imports.dismissBlockedHandoff}
         />
       ) : null}
-      {(loadFailed || retryingFirstLoad) && !pageData.rows.length ? (
-        <EmptyState
-          icon="solar:danger-triangle-linear"
-          title="Couldn't load scenarios"
-          body="Something went wrong loading this environment's scenarios. Try again."
-          action={
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              disabled={retryingFirstLoad}
-              onClick={retryFirstLoad}
-            >
-              {retryingFirstLoad ? "Retrying…" : "Retry"}
-            </Button>
-          }
-        />
-      ) : !hasScenarios ? (
-        <ScenariosEmptyState
-          onAdd={imports.openAdding}
-          lockReason={addLockReason}
-        />
-      ) : (
-        <ClickAwayListener onClickAway={handleClickAway}>
-          <Box
-            role="presentation"
-            sx={{
-              flex: 1,
-              minHeight: 320,
-              minWidth: 0,
-              display: "flex",
-              flexDirection: "column",
-            }}
-          >
+      <ScenarioSelectableList
+        env={env}
+        access={access}
+        filter={filter}
+        pageData={pageData}
+        suites={suites}
+        amend={amend}
+        runningValidation={runningValidation}
+        suiteRows={selected}
+        scenarioCount={scenarioCount}
+        showSuites={showSuites}
+        canEditMustPass={canEditMustPass}
+        setPendingDelete={setPendingDelete}
+        setPendingBulkAction={setPendingBulkAction}
+        overlayOpen={overlayOpen}
+        runPlan={runPlan}
+        trialsInPlan={trialsInPlan}
+        onRunPlanKeysChange={onRunPlanKeysChange}
+        onStartRun={canRun && onStartRun ? onStartRun : undefined}
+        runBlockedReason={onStartRun && !canRun ? runBlockedReason : undefined}
+        resetSelectionRef={resetSelectionRef}
+        placeholder={placeholder}
+        notices={
+          <>
             {loadFailed && (
               <Alert
                 severity="error"
@@ -409,198 +374,124 @@ export default function ScenariosStep({
                 {editHint}
               </Alert>
             )}
-            {/* The bulk-action bar covers the toolbar's row while a selection is
-                active. Both sit in one grid cell, the toolbar staying mounted
-                underneath, so the row keeps the toolbar's height (no shift when
-                selecting) and only grows when the bar needs more, never
-                clipping its buttons. Clearing the selection reveals the toolbar. */}
-            <Box
-              sx={{
-                display: "grid",
-                flexShrink: 0,
-                "& > *": { gridArea: "1 / 1", minWidth: 0 },
-              }}
-            >
-              <Box
-                aria-hidden={!rowsLocked && sel.count > 0 ? true : undefined}
-              >
-                <ScenarioToolbar
-                  query={query}
-                  onQueryChange={filter.handleQueryChange}
-                  view={view}
-                  onViewChange={setView}
-                  rowHeight={rowHeight}
-                  onRowHeightChange={setRowHeight}
-                  groupBy={activeGroupBy}
-                  onGroupByChange={setGroupBy}
-                  groupings={pageData.groupings}
-                  filterFields={filterFields}
-                  filters={filter.filters}
-                  onApplyFilters={(result) =>
-                    filter.applyFilters(result, filterFields)
-                  }
-                  filterCount={filter.filterCount}
-                  actions={
-                    <>
-                      <ScenarioToolbarActions
-                        envId={env?.id}
-                        versioningEnabled={versioningEnabled}
-                        showSuites={showSuites}
-                        filter={filter}
-                        historyOpen={historyOpen}
-                        onOpenSuites={() => setTagsAndSuitesOpen(true)}
-                        onToggleHistory={() => setHistoryOpen((was) => !was)}
-                      />
-                      <ScenarioNeedsReview
-                        envId={env?.id}
-                        access={access}
-                        proofCounts={pageData.proofCounts}
-                        runningValidation={runningValidation}
-                        draftImports={imports.draftImports}
-                        qualityReviewSummary={qualityReviewSummary}
-                        envVersionLabel={envVersionLabel}
-                        onReviewNotProved={filter.handleFilterNotProved}
-                        onResumeImport={imports.resumeImport}
-                        onOpenQualityReview={() => setQualityReviewOpen(true)}
-                      />
-                    </>
-                  }
-                  rightAction={
-                    <AddScenariosButton
-                      onClick={imports.openAdding}
-                      lockReason={addLockReason}
-                    />
-                  }
-                />
-              </Box>
-              {!rowsLocked && sel.count > 0 && (
-                <ScenarioSelectionActions
-                  env={env}
-                  access={access}
+          </>
+        }
+        toolbar={
+          <ScenarioToolbar
+            query={query}
+            onQueryChange={filter.handleQueryChange}
+            view={view}
+            onViewChange={setView}
+            rowHeight={rowHeight}
+            onRowHeightChange={setRowHeight}
+            groupBy={activeGroupBy}
+            onGroupByChange={setGroupBy}
+            groupings={pageData.groupings}
+            filterFields={filterFields}
+            filters={filter.filters}
+            onApplyFilters={(result) =>
+              filter.applyFilters(result, filterFields)
+            }
+            filterCount={filter.filterCount}
+            actions={
+              <>
+                <ScenarioToolbarActions
+                  envId={env?.id}
+                  versioningEnabled={versioningEnabled}
+                  showSuites={showSuites}
                   filter={filter}
-                  pageData={pageData}
-                  sel={sel}
-                  resolveSelection={resolveSelection}
-                  bulk={bulk}
-                  canEditMustPass={canEditMustPass}
-                  trials={trials}
-                  onTrialsChange={trialsInPlan ? undefined : setTrials}
-                  onStartRun={startRun}
-                  runBlockedReason={
-                    onStartRun && !canRun ? runBlockedReason : undefined
-                  }
-                  onTag={setTagAnchor}
-                  onSuite={setSuiteAnchor}
-                >
-                  <ScenarioSelectionMenus
-                    envId={env?.id}
-                    sel={sel}
-                    resolveSelection={resolveSelection}
-                    suites={suites}
-                    tagAnchor={tagAnchor}
-                    suiteAnchor={suiteAnchor}
-                    onCloseTag={() => setTagAnchor(null)}
-                    onCloseSuite={() => setSuiteAnchor(null)}
-                    onSelectSuite={filter.handleSelectSuite}
-                  />
-                </ScenarioSelectionActions>
-              )}
-            </Box>
-
-            <ValidatingLine runningValidation={runningValidation} />
-            {showSuites && (
-              <ScenarioSuitesBar
-                envId={env?.id}
-                suites={suites}
-                filter={filter}
-                sel={sel}
-                resolveSelection={resolveSelection}
-                totalCount={scenarioCount}
-                matchCount={pageData.total}
-                readOnly={editLocked}
-                trials={trials}
-                onStartRun={startRun}
-              />
-            )}
-            <ScenarioProofBar
-              envId={env?.id}
-              access={access}
-              filter={filter}
-              pageData={pageData}
-              suiteTotal={scenarioCount}
-              archivedCount={archivedCount}
-              onFilterNotProved={onFilterNotProved}
-            />
-
-            {/* The table's own bordered box, its edges on the toolbar's. */}
-            <Box
-              sx={{
-                flex: 1,
-                minHeight: 0,
-                display: "flex",
-                flexDirection: "column",
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: "8px",
-                overflow: "hidden",
-              }}
-            >
-              {!editLocked && evidenceEnvId ? (
-                <DraftImports
-                  envId={evidenceEnvId}
-                  onResume={imports.resumeImport}
+                  historyOpen={historyOpen}
+                  onOpenSuites={() => setTagsAndSuitesOpen(true)}
+                  onToggleHistory={() => setHistoryOpen((was) => !was)}
                 />
-              ) : null}
-              <PagedScenarioViews
-                pageData={pageData}
-                selection={sel}
-                env={env}
-                view={view}
-                hiddenGroupIds={hidden.hiddenGroupIds}
-                onHideGroup={hidden.toggleGroupHidden}
-                onEdit={setEditing}
-                onRemove={rowActions.removeScenario}
-                onOpen={setOpenRow}
-                onToggleMustPass={onToggleMustPass}
-                onValidateRow={
-                  !isBenchmark && pageData.proofCounts
-                    ? rowActions.validateSingleRow
-                    : undefined
-                }
-                onArchiveRow={
-                  pageData.proofCounts ? rowActions.archiveRowAction : undefined
-                }
-                onFilterNotProved={onFilterNotProved}
-                mustPassDisabled={amend.isPending}
-                page={pageData.displayedPage}
-                onPageChange={setPage}
-                query={query}
-                filters={listFilters}
-                suiteHasBatches={Boolean(
-                  suiteQuery.data?.rows?.some((row) => Boolean(row.batch)),
-                )}
-                isValidating={(row) => isBeingValidated(row, runningValidation)}
-                groupBy={activeGroupBy}
-                locked={rowsLocked}
-                editLocked={editLocked}
-                lockTooltip={access.rowsLockTooltip}
-                rowHeight={rowHeight}
-                readout={
-                  hasSearchOrFilters || hidden.hiddenCount > 0
-                    ? {
-                        shown: hidden.shownAfterHiding,
-                        total: suiteTotal,
-                        hiddenCount: hidden.hiddenCount,
-                        onShowAll: hidden.showAllGroups,
-                        onClear: hasSearchOrFilters ? clearFilters : undefined,
-                      }
-                    : undefined
-                }
+                <ScenarioNeedsReview
+                  envId={env?.id}
+                  access={access}
+                  proofCounts={pageData.proofCounts}
+                  runningValidation={runningValidation}
+                  draftImports={imports.draftImports}
+                  qualityReviewSummary={qualityReviewSummary}
+                  envVersionLabel={envVersionLabel}
+                  onReviewNotProved={filter.handleFilterNotProved}
+                  onResumeImport={imports.resumeImport}
+                  onOpenQualityReview={() => setQualityReviewOpen(true)}
+                />
+              </>
+            }
+            rightAction={
+              <AddScenariosButton
+                onClick={imports.openAdding}
+                lockReason={addLockReason}
               />
-            </Box>
-          </Box>
-        </ClickAwayListener>
-      )}
+            }
+          />
+        }
+        validatingLine={
+          <ValidatingLine runningValidation={runningValidation} />
+        }
+        proofBar={
+          <ScenarioProofBar
+            envId={env?.id}
+            access={access}
+            filter={filter}
+            pageData={pageData}
+            suiteTotal={scenarioCount}
+            archivedCount={archivedCount}
+            onFilterNotProved={onFilterNotProved}
+          />
+        }
+        renderTable={(selection) => (
+          <>
+            {draftImports}
+            <PagedScenarioViews
+              pageData={pageData}
+              selection={selection}
+              env={env}
+              view={view}
+              hiddenGroupIds={hidden.hiddenGroupIds}
+              onHideGroup={hidden.toggleGroupHidden}
+              onEdit={setEditing}
+              onRemove={rowActions.removeScenario}
+              onOpen={setOpenRow}
+              onToggleMustPass={onToggleMustPass}
+              onValidateRow={
+                !isBenchmark && pageData.proofCounts
+                  ? rowActions.validateSingleRow
+                  : undefined
+              }
+              onArchiveRow={
+                pageData.proofCounts ? rowActions.archiveRowAction : undefined
+              }
+              onFilterNotProved={onFilterNotProved}
+              mustPassDisabled={amend.isPending}
+              page={pageData.displayedPage}
+              onPageChange={setPage}
+              query={query}
+              filters={listFilters}
+              suiteHasBatches={Boolean(
+                suiteQuery.data?.rows?.some((row) => Boolean(row.batch)),
+              )}
+              isValidating={(row) => isBeingValidated(row, runningValidation)}
+              groupBy={activeGroupBy}
+              locked={rowsLocked}
+              editLocked={editLocked}
+              lockTooltip={access.rowsLockTooltip}
+              rowHeight={rowHeight}
+              readout={
+                hasSearchOrFilters || hidden.hiddenCount > 0
+                  ? {
+                      shown: hidden.shownAfterHiding,
+                      total: suiteTotal,
+                      hiddenCount: hidden.hiddenCount,
+                      onShowAll: hidden.showAllGroups,
+                      onClear: hasSearchOrFilters ? clearFilters : undefined,
+                    }
+                  : undefined
+              }
+            />
+          </>
+        )}
+      />
 
       <ScenarioImportDrawers
         env={env}
@@ -625,7 +516,7 @@ export default function ScenariosStep({
         pendingBulkAction={pendingBulkAction}
         setPendingBulkAction={setPendingBulkAction}
         amend={amend}
-        onDeleted={sel.reset}
+        onDeleted={() => resetSelectionRef.current?.()}
       />
       {env?.id && (
         <>
