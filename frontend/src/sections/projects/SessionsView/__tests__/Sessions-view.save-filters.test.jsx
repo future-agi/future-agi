@@ -225,7 +225,7 @@ describe("Sessions saved-view compare persistence", () => {
     act(() => lastCompareGraph().onCompareDateFilterChange(COMPARE_DATE));
     act(() => lastCompareGraph().onCompareFilterToggle());
     await waitFor(() => expect(lastToolbar().isCompareActive).toBe(true));
-    act(() => lastToolbar().onApplyExtraFilters([COST]));
+    act(() => lastToolbar().onApplyCompareExtraFilters([COST]));
 
     await waitFor(() =>
       expect(lastCompareGraph().compareExtraFilters).toEqual([COST]),
