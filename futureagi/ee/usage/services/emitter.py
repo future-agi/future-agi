@@ -13,9 +13,10 @@ An event that was given its event_id is kept and sent again (unsent_usage.py).
 
 from __future__ import annotations
 
+import functools
 import json
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Optional
 
 import redis
@@ -30,7 +31,6 @@ logger = structlog.get_logger(__name__)
 STREAM_KEY = "usage:events"
 
 _redis_client: Optional[redis.Redis] = None
-_resend_client: Optional[redis.Redis] = None
 _consumer_started: bool = False
 _unsent = UnsentUsage.of_this_process()
 RESEND_TIMEOUT_SECONDS = 5
@@ -45,18 +45,16 @@ def get_redis() -> redis.Redis:
     return _redis_client
 
 
+@functools.cache
 def _get_resend_redis() -> redis.Redis:
     """The client of the queue. It gives up on a connection that stays silent: the
     queue has one thread, and an entry sent twice keeps its event_id."""
-    global _resend_client
-    if _resend_client is None:
-        _resend_client = redis.Redis.from_url(
-            settings.REDIS_URL,
-            decode_responses=True,
-            socket_connect_timeout=RESEND_TIMEOUT_SECONDS,
-            socket_timeout=RESEND_TIMEOUT_SECONDS,
-        )
-    return _resend_client
+    return redis.Redis.from_url(
+        settings.REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=RESEND_TIMEOUT_SECONDS,
+        socket_timeout=RESEND_TIMEOUT_SECONDS,
+    )
 
 
 def _send_again(event: UsageEvent) -> None:
@@ -126,11 +124,11 @@ def emit(event: UsageEvent) -> None:
         get_redis().xadd(
             STREAM_KEY, _stream_fields(event), maxlen=settings.USAGE_EVENTS_MAX_LEN
         )
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - metering must not fail the action
         # Every error of Redis can pass (away, loading, read-only, full), so the
         # event waits for it. Any other error would come again.
         kept = (
-            isinstance(error, (redis.RedisError, OSError))
+            isinstance(error, redis.RedisError | OSError)
             and "event_id" in event.model_fields_set
             and _unsent.keep(
                 Unsent(
@@ -144,29 +142,6 @@ def emit(event: UsageEvent) -> None:
         _report_unsent(
             logger.exception, event.org_id, event.event_type, event.amount, kept
         )
-
-
-def emit_later(
-    events: Callable[[], Iterable[UsageEvent]],
-    *,
-    org_id: str,
-    event_type: str,
-    amount: float,
-) -> None:
-    """Report usage that cannot be told before Redis answers again.
-
-    ``events`` is asked for the events then, and again after each error, so it has
-    to give the same ones each time. ``amount`` is what is lost if that never comes.
-    """
-    if not settings.USAGE_EVENTS_ENABLED:
-        return
-
-    def send() -> None:
-        for event in events():
-            _send_again(event)
-
-    kept = _unsent.keep(Unsent(org_id, event_type, amount, send))
-    _report_unsent(logger.error, org_id, event_type, amount, kept)
 
 
 def close_unsent_usage() -> None:

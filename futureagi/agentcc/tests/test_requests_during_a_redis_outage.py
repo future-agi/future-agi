@@ -1,18 +1,24 @@
 """Gateway requests reported while Redis is away are counted, and counted once.
 
 The gateway sends a batch again when the answer comes late, and an outage makes
-the answer late. With log storage off only the cache in Redis tells that a request
-comes again.
+the answer late. The database tells that a request comes again, also when its log
+is not stored: Redis can come back without its data.
 """
 
+import threading
 import time
+from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 import redis
+from django.core.cache import cache
+from django.db import OperationalError, connections
+from django.utils import timezone
 
 from accounts.models import Organization
-from agentcc.models import AgentccAPIKey
+from agentcc.models import AgentccAPIKey, AgentccCountedRequest
 from agentcc.services import request_metrics
 from agentcc.services.log_ingestion import ingest_request_logs
 from agentcc.tests.test_gateway_log_storage_mode import _entry, _set_mode
@@ -23,35 +29,24 @@ pytestmark = pytest.mark.django_db
 
 
 class FakeRedis:
-    """The usage stream and the cache, each away while its error is set."""
+    """The usage stream, away while its error is set."""
 
     def __init__(self):
-        self.stream, self.values = [], {}
-        self.stream_error = self.cache_error = None
-        self.asked = 0
+        self.stream = []
+        self.error = None
 
     def xadd(self, key, fields, maxlen=None):
-        if self.stream_error is not None:
-            raise self.stream_error
+        if self.error is not None:
+            raise self.error
         self.stream.append(fields)
 
-    def add(self, key, value, timeout=None):
-        self.asked += 1
-        if self.cache_error is not None:
-            raise self.cache_error
-        if key in self.values:
-            return False
-        self.values[key] = value
-        return True
-
-    def get(self, key):
-        return self.values.get(key)
-
     def go_away(self):
-        self.stream_error = self.cache_error = redis.ConnectionError("refused")
+        self.error = redis.ConnectionError("refused")
 
     def come_back(self):
-        self.stream_error = self.cache_error = None
+        """Without its data. What it holds here was counted before."""
+        cache.clear()
+        self.error = None
 
     def counted(self, org, event_type="gateway_request"):
         """What the counting job makes of the stream: one event for each event_id."""
@@ -67,7 +62,6 @@ class FakeRedis:
 def server(monkeypatch, settings):
     settings.USAGE_EVENTS_ENABLED = True
     fake = FakeRedis()
-    monkeypatch.setattr(request_metrics, "cache", fake)
     monkeypatch.setattr(emitter, "get_redis", lambda: fake)
     monkeypatch.setattr(emitter, "_get_resend_redis", lambda: fake)
     monkeypatch.setattr(emitter, "_consumer_started", True)
@@ -127,55 +121,70 @@ def test_requests_counted_before_the_outage_are_not_counted_again(server, org):
     assert server.counted(org) == 8
 
 
-def test_an_outage_between_the_check_and_the_report(server, org):
-    server.stream_error = redis.ConnectionError("refused")
+@pytest.mark.parametrize("away_first", [False, True])
+def test_a_redis_that_comes_back_empty_does_not_count_twice(server, org, away_first):
+    """Reported or waiting when Redis lost its data, the batch comes once more."""
+    if away_first:
+        server.go_away()
     ingest_request_logs(_batch(org, 5))
     server.come_back()
-    ingest_request_logs(_batch(org, 5))
+    ingest_request_logs([*_batch(org, 5), *_batch(org, 2, "new")])
 
     assert _all_sent()
-    assert server.counted(org) == 5
+    assert server.counted(org) == 7
 
 
-def test_a_check_whose_answer_was_lost(server, org):
-    add = server.add
+@pytest.mark.django_db(transaction=True)
+def test_a_batch_that_comes_twice_at_the_same_moment(server, org):
+    batch, start = _batch(org, 40), threading.Barrier(4)
 
-    def add_and_lose_the_answer(key, value, timeout=None):
-        add(key, value, timeout)
-        raise redis.TimeoutError("no answer")
+    def deliver(logs):
+        try:
+            start.wait(timeout=30)
+            ingest_request_logs(logs)
+        finally:
+            connections.close_all()
 
-    with patch.object(server, "add", add_and_lose_the_answer):
+    threads = [
+        threading.Thread(target=deliver, args=(logs,))
+        for logs in (batch, batch[::-1], batch[10:], batch[:30])
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert _all_sent()
+    assert server.counted(org) == 40
+
+
+def test_nothing_is_counted_while_the_database_does_not_answer(server, org):
+    """The gateway gets an error and sends the batch again."""
+    with (
+        patch.object(request_metrics, "_take", side_effect=OperationalError("gone")),
+        pytest.raises(OperationalError),
+    ):
         ingest_request_logs(_batch(org, 5))
+    assert server.stream == []
 
-    assert _all_sent()
-    assert server.counted(org) == 5
-
-
-def test_a_silent_cache_is_asked_once_for_a_batch(server, org):
-    """Each question waits for its time limit, and the gateway gives up."""
-    server.stream_error = server.cache_error = redis.TimeoutError("no answer")
-    with patch.object(emitter._unsent, "keep", return_value=True):
-        ingest_request_logs(_batch(org, 50))
-
-    assert server.asked == 1
-
-
-def test_usage_that_cannot_be_told_yet_does_not_hold_up_the_rest(server, org):
-    server.go_away()
     ingest_request_logs(_batch(org, 5))
-    other = Organization.objects.create(name="Second company")
-    _set_mode(other, "raw_050")
-    ingest_request_logs(_batch(other, 2))
-    server.stream_error = None
-
-    end = time.monotonic() + 5
-    while server.counted(other) != 2 and time.monotonic() < end:
-        time.sleep(0.01)
-    assert (server.counted(org), server.counted(other)) == (0, 2)
-
-    server.come_back()
-    assert _all_sent()
     assert server.counted(org) == 5
+
+
+def test_a_request_id_that_is_no_text_is_counted_too(server, org):
+    for _ in range(2):
+        ingest_request_logs([_entry(org, "\ud800"), *_batch(org, 2)])
+    assert server.counted(org) == 3
+
+
+def test_requests_are_forgotten_after_a_day(server, org):
+    old = timezone.now() - timedelta(days=1, minutes=1)
+    AgentccCountedRequest.objects.bulk_create(
+        AgentccCountedRequest(id=uuid4(), counted_at=old) for _ in range(5)
+    )
+    ingest_request_logs(_batch(org, 2))
+    left = AgentccCountedRequest.objects.filter(counted_at=old).count()
+    assert (left, AgentccCountedRequest.objects.count()) == (1, 3)
 
 
 def test_what_the_requests_count_as_is_not_forgotten(server, org):

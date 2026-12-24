@@ -128,29 +128,6 @@ def test_an_event_without_an_id_of_its_own_is_not_kept(server):
     assert not emitter._unsent._waiting
 
 
-def test_events_that_are_told_later_are_asked_for_until_they_arrive(server):
-    event, asked = _event(2), []
-
-    def events():
-        asked.append(server.error)
-        if server.error is not None:
-            raise server.error
-        return [event]
-
-    server.error = redis.ConnectionError("Connection refused")
-    emitter.emit_later(events, org_id="org-1", event_type="gateway_request", amount=2)
-    assert _wait_for(lambda: len(asked) >= 3)
-    server.error = None
-    assert _wait_for(lambda: server.entries)
-    assert [entry["event_id"] for entry in server.entries] == [event.event_id]
-
-
-def test_nothing_waits_where_usage_is_not_counted(server, settings):
-    settings.USAGE_EVENTS_ENABLED = False
-    emitter.emit_later(list, org_id="org-1", event_type="gateway_request", amount=2)
-    assert not emitter._unsent._waiting
-
-
 def test_the_queue_gives_up_on_a_silent_connection():
     options = emitter._get_resend_redis().connection_pool.connection_kwargs
     assert options["socket_timeout"] == options["socket_connect_timeout"] == 5
@@ -250,6 +227,13 @@ def test_the_end_of_the_process_reports_what_is_lost():
             {"org_id": "org-2", "event_type": "gateway_request", "amount": 4.0},
         ],
     }
+
+
+def test_nothing_is_kept_after_the_end():
+    """Nobody would send it, so the report must not say that it waits."""
+    unsent = UnsentUsage(first_wait=60)
+    unsent.close()
+    assert unsent.keep(_usage(lambda: None)) is False
 
 
 def test_a_forked_child_leaves_the_events_to_its_parent():

@@ -1,8 +1,8 @@
 """Usage that Redis did not take, kept in this process and sent again.
 
 Only usage that is counted once, however often it is reported, belongs here: see
-``emit`` and ``emit_later``. It carries the time of its use, so it is counted in
-the right month when it arrives late. What is still here when the process ends is
+``emit``. It carries the time of its use, so it is counted in the right month when
+it arrives late. What is still here when the process ends is
 lost, and is reported.
 """
 
@@ -73,9 +73,10 @@ class UnsentUsage:
         self._thread: threading.Thread | None = None
 
     def keep(self, usage: Unsent) -> bool:
-        """Keep it until Redis takes it. False when the queue is full."""
+        """Keep it until Redis takes it. False when the queue is full, or closed
+        because the process ends."""
         with self._lock:
-            if len(self._waiting) >= self._max_kept:
+            if self._closing.is_set() or len(self._waiting) >= self._max_kept:
                 return False
             self._waiting.append(usage)
             if self._thread is None:

@@ -10,24 +10,24 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from datetime import UTC
+from datetime import UTC, timedelta
 from decimal import Decimal
 from typing import Any
 
 import structlog
-from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils import timezone
 
+from agentcc.models.counted_request import AgentccCountedRequest
 from agentcc.models.request_metric_bucket import AgentccRequestMetricBucket
 from agentcc.services.cost_pricing import COST_SOURCE_UNPRICED
 
 logger = structlog.get_logger(__name__)
 
-# How long a counted request id is remembered. The gateway resends a batch
-# whose response it did not get in time; a request seen again inside this
-# window is not counted twice.
-SEEN_REQUEST_TTL_SECONDS = 24 * 60 * 60
+# How long a counted request is remembered. The gateway resends a batch whose
+# response it did not get in time; a request seen again inside this window is not
+# counted twice.
+SEEN_REQUEST_TTL = timedelta(days=1)
 
 _COUNTERS = (
     "request_count",
@@ -42,58 +42,70 @@ _COUNTERS = (
 )
 
 
-def _claim(org_id, request_id: str, claim: str) -> bool:
-    """Whether the request is this claim's to count. Raises when the cache does not
-    answer; asking again gives the same answer, also after a lost one."""
-    key = f"agentcc:unstored-request:{org_id}:{request_id}"
-    return (
-        cache.add(key, claim, timeout=SEEN_REQUEST_TTL_SECONDS)
-        or cache.get(key) == claim
-    )
-
-
-def claimed(org_id, request_ids, claim: str) -> list[str]:
-    """Those of ``request_ids`` that are this claim's to count."""
-    return [
-        request_id for request_id in request_ids if _claim(org_id, request_id, claim)
-    ]
-
-
 def request_id_of(entry) -> str:
     return str(entry.get("request_id") or "").strip()
 
 
-def first_sighting(org, entries, claim: str):
-    """The entries not counted before, by request id, and those of which that is
-    not known, because the cache could not be reached.
+def _counted_request_id(org_id, request_id: str) -> uuid.UUID:
+    # ascii(): a request id may hold characters that no text encoding takes.
+    return uuid.uuid5(uuid.UUID(str(org_id)), ascii(request_id))
 
-    A request id is claimed with an atomic cache add, so the same request in a
-    resent batch is dropped. An entry without a request id is always new.
+
+def first_sighting(org, entries):
+    """The entries not counted before, by request id.
+
+    The first insert of a request takes it, so the same request in a resent batch
+    is dropped, also when both come at the same moment. This is remembered in the
+    database: Redis can come back from an outage without its data, and its outage
+    is what makes the gateway resend. When the database does not answer, nothing
+    is counted and the gateway resends the batch. An entry without a request id
+    is always new.
     """
-    new, unknown, seen = [], [], set()
+    by_id: dict[uuid.UUID, dict[str, Any]] = {}
+    without_id = []
     for entry in entries:
         request_id = request_id_of(entry)
-        if not request_id:
-            new.append(entry)
-            continue
-        if request_id in seen:
-            continue
-        seen.add(request_id)
-        # Once the cache is silent, the rest is not asked for: waiting for each
-        # would make the answer so late that the gateway sends the batch again.
-        if not unknown:
-            try:
-                if _claim(org.id, request_id, claim):
-                    new.append(entry)
-                continue
-            except Exception:  # noqa: BLE001 - whatever it is, the request was made
-                logger.warning(
-                    "unstored_request_dedupe_unavailable",
-                    org_id=str(org.id),
-                    exc_info=True,
-                )
-        unknown.append(entry)
-    return new, unknown
+        if request_id:
+            by_id.setdefault(_counted_request_id(org.id, request_id), entry)
+        else:
+            without_id.append(entry)
+    taken = _take(list(by_id))
+    return without_id + [entry for key, entry in by_id.items() if key in taken]
+
+
+def _take(ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Those of ``ids`` that nobody took before."""
+    if not ids:
+        return set()
+    table = AgentccCountedRequest._meta.db_table
+    now = timezone.now()
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(
+            f"INSERT INTO {table} (id, counted_at) SELECT unnest(%s::uuid[]), %s "  # noqa: S608 - the table name is an internal constant
+            "ON CONFLICT (id) DO NOTHING RETURNING id",
+            # In one order, so that two batches never wait for each other.
+            [sorted(ids), now],
+        )
+        taken = {row[0] for row in cursor.fetchall()}
+    _forget_old(now, limit=2 * len(ids))
+    return taken
+
+
+def _forget_old(now, *, limit: int) -> None:
+    """Remove some requests that are remembered long enough, more than were just
+    added, so the table stays small without a job of its own; never raises."""
+    table = AgentccCountedRequest._meta.db_table
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                # ARRAY() is asked once; IN can be asked again, past the limit.
+                f"DELETE FROM {table} WHERE id = ANY(ARRAY(SELECT id FROM {table} "  # noqa: S608 - the table name is an internal constant
+                "WHERE counted_at < %s ORDER BY counted_at LIMIT %s "
+                "FOR UPDATE SKIP LOCKED))",
+                [now - SEEN_REQUEST_TTL, limit],
+            )
+    except Exception:  # noqa: BLE001 - tidying up must not break log ingestion
+        logger.warning("counted_requests_not_tidied", exc_info=True)
 
 
 def _int(value):
