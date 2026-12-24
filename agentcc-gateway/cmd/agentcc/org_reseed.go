@@ -27,11 +27,13 @@ const orgReseedMaxBackoff = 5 * time.Minute
 // It runs in the background, one run per org. Unlike the start-up seed it
 // holds no call: until the spend is read, a budget is checked against what the
 // gateway itself has counted, and a failed read leaves those counters as they
-// are. While the start-up seed still holds the org, a read that succeeds ends
-// that hold (Plugin.ReseedOrg). It tries again, with growing waits, until every
-// budget period of the org is read, the org has no budget left or the gateway
-// shuts down. Only a control plane that cannot be asked for one org is not asked
-// again (tenant.ErrOrgSpendUnsupported).
+// are. So the first answer of the control plane counts at once, and the waiting
+// request logs as soon as their spend can be added. While the start-up seed
+// still holds the org, a read that succeeds ends that hold (Plugin.ReseedOrg).
+// It tries again, with growing waits, until every budget period of the org is
+// read, the org has no budget left or the gateway shuts down. Only a control
+// plane that cannot be asked for one org is not asked again
+// (tenant.ErrOrgSpendUnsupported).
 type orgReseeder struct {
 	ctx    context.Context
 	url    string
@@ -140,7 +142,14 @@ func (r *orgReseeder) read(reader *tenant.SpendReader, orgID, period string) (*t
 	ctx, cancel := context.WithTimeout(r.ctx, seedAttemptTimeout)
 	defer cancel()
 	summary, err := r.waiting.addTo(ctx, spendQuery{org: orgID, period: period, holds: r.plugin.SpendSeeding, slots: r.reads,
-		read: func(ctx context.Context) (*tenant.SpendSummary, error) { return reader.Read(ctx, r.waiting.recorded) }})
+		read: func(ctx context.Context) (*tenant.SpendSummary, error) {
+			summary, err := reader.Read(ctx, r.waiting.recorded)
+			if err == nil {
+				// Without the waiting logs it is a floor, whenever they are delivered.
+				r.plugin.SeedOrgFromSummary(orgID, summary)
+			}
+			return summary, err
+		}})
 	if err == nil && summary != nil && !summary.CurrentAt(time.Now()) {
 		return nil, errSpendOfAnotherPeriod
 	}

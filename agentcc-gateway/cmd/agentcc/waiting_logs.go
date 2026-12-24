@@ -56,8 +56,8 @@ func newWaitingLogs(spool *logspool.Store, key []byte, longestCall time.Duration
 type spendQuery struct {
 	org    string // "" is all of them
 	period string
-	// holds reports whether calls can be held until this is read. The waiting
-	// logs are then not delivered meanwhile (pause).
+	// holds reports whether calls can be held until this is read. Its first try
+	// then waits until the deliveries pause, as every further try does.
 	holds func() bool
 	// slots bounds the queries that run at once; nil does not.
 	slots chan struct{}
@@ -71,11 +71,13 @@ type spendQuery struct {
 // meanwhile do not matter: they are not in the answer. When the waiting logs
 // cannot be read, the answer is used without them.
 func (w *waitingLogs) addTo(ctx context.Context, q spendQuery) (*tenant.SpendSummary, error) {
+	patient := q.holds()
 	for wait := firstRereadWait; ; wait = min(2*wait, seedMaxBackoff) {
-		summary, delivered, err := w.tryAddTo(ctx, q)
+		summary, delivered, err := w.tryAddTo(ctx, q, patient)
 		if !delivered {
 			return summary, err
 		}
+		patient = true
 		slog.Info("spend seed: waiting request logs were delivered during the read; reading again", "period", q.period, "wait", wait.String())
 		select {
 		case <-ctx.Done():
@@ -109,8 +111,9 @@ func (w *waitingLogs) recorded(ctx context.Context) time.Time {
 }
 
 // tryAddTo is addTo with one read. It reports whether logs were delivered
-// meanwhile.
-func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery) (_ *tenant.SpendSummary, delivered bool, _ error) {
+// meanwhile. It pauses the deliveries if it can do so at once. With patient it
+// waits for that, but not when there is nothing to deliver.
+func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery, patient bool) (_ *tenant.SpendSummary, delivered bool, _ error) {
 	if q.slots != nil {
 		select {
 		case q.slots <- struct{}{}:
@@ -123,9 +126,11 @@ func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery) (_ *tenant.Spe
 		summary, err := q.read(ctx)
 		return summary, false, err
 	}
-	if q.holds() {
-		defer w.pause(ctx)()
+	if patient {
+		waiting, _ := w.ids(ctx)
+		patient = len(waiting) > 0
 	}
+	defer w.pause(ctx, patient)()
 	before, spoolErr := w.ids(ctx)
 	summary, err := q.read(ctx)
 	if err != nil || summary == nil {
@@ -182,14 +187,14 @@ type pauses struct {
 // resume is called: they deliver under a lease, and the read then has it. Without
 // that, a delivery of many batches would make each read start again, and the calls
 // that wait for one would be refused until all are delivered. A read that does not
-// get the lease goes on without it.
-func (w *waitingLogs) pause(ctx context.Context) (resume func()) {
+// get the lease, at once or, with patient, in pauseWait, goes on without it.
+func (w *waitingLogs) pause(ctx context.Context, patient bool) (resume func()) {
 	for end := time.Now().Add(pauseWait); ; {
 		resume, err := w.tryPause(ctx, end)
 		if resume != nil {
 			return resume
 		}
-		if err != nil || ctx.Err() != nil {
+		if err != nil || ctx.Err() != nil || !patient {
 			return func() {}
 		}
 		select {

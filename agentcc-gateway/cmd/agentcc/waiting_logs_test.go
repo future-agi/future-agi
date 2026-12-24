@@ -213,6 +213,23 @@ func manyWaitingLogs(t *testing.T, store *logspool.Store, org string, n int) {
 	}
 }
 
+// deliverWaitingLogs starts a gateway's deliveries: 50 ms for a batch, each of one
+// call of waitingOrg that costs 1.
+func deliverWaitingLogs(t *testing.T, logs *logspool.Store, plane *periodPlane) {
+	t.Helper()
+	intake := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		plane.set(func() { plane.spent[waitingOrg]++ })
+		time.Sleep(50 * time.Millisecond)
+	}))
+	t.Cleanup(intake.Close)
+	flusher := loggingplugin.NewLogFlusher(intake.URL, "secret", time.Hour, 100)
+	flusher.SetSpool(logs, seedSpoolKey)
+	ctx, stop := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	running.Go(func() { flusher.Run(ctx) })
+	t.Cleanup(func() { stop(); running.Wait() })
+}
+
 // An organization with room in its budget must not wait until all logs of an
 // outage are delivered, be it by the gateway that starts or by another one.
 func TestCallsAreServedWhileManyWaitingLogsAreDelivered(t *testing.T) {
@@ -226,17 +243,8 @@ func TestCallsAreServedWhileManyWaitingLogsAreDelivered(t *testing.T) {
 				manyWaitingLogs(t, logs, waitingOrg, many)
 				plane := newPeriodPlane(t)
 				plane.spent[waitingOrg] = 0
-				intake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					plane.set(func() { plane.spent[waitingOrg]++ })
-					time.Sleep(50 * time.Millisecond)
-				}))
-				t.Cleanup(intake.Close)
-				flusher := loggingplugin.NewLogFlusher(intake.URL, "secret", time.Hour, 100)
-				flusher.SetSpool(logs, seedSpoolKey)
-				ctx, stop := context.WithCancel(context.Background())
-				var running sync.WaitGroup
-				running.Go(func() { flusher.Run(ctx) })
-				t.Cleanup(func() { stop(); running.Wait() })
+				ctx := context.Background()
+				deliverWaitingLogs(t, logs, plane)
 				if deliveredBy == "another gateway" {
 					waitFor(t, "the first delivery", 10*time.Second, func() bool {
 						left, err := logs.Waiting(ctx)
@@ -266,11 +274,148 @@ func TestCallsAreServedWhileManyWaitingLogsAreDelivered(t *testing.T) {
 	}
 }
 
+// No call is held for a budget that is set after the start, so what was spent has
+// to count soon, also while many logs are delivered. Of these, 20 are recorded.
+func TestABudgetSetDuringTheDeliveriesCountsWhatWasSpent(t *testing.T) {
+	const many = 300
+	for name, tc := range map[string]struct {
+		limit  float64
+		within time.Duration
+	}{
+		"used up by what is recorded":     {10, 2 * time.Second},
+		"used up with the logs that wait": {200, 8 * time.Second},
+	} {
+		for _, change := range []string{"a new budget", "a monthly budget made daily"} {
+			t.Run(name+", "+change, func(t *testing.T) {
+				t.Parallel()
+				ctx := context.Background()
+				c, prefix := seedRedis(t)
+				logs := logspool.NewStore(c, prefix, "monthly", 0)
+				plane := newPeriodPlane(t)
+				plane.spent[waitingOrg] = 20
+				plane.takes = 100 * time.Millisecond
+				orgs := map[string]*tenant.BudgetsConfig{waitingOrg: {}}
+				if change != "a new budget" {
+					orgs[waitingOrg] = blocking(1000, "monthly")
+				}
+				g := bootGateway(t, plane, gatewayRedis{counters: redisstate.NewBudgetStore(c, prefix+"budget:"), logs: logs},
+					config.BudgetsConfig{DefaultPeriod: "monthly"}, orgs)
+				g.seeder.run()
+				g.waitForTheEnd()
+				manyWaitingLogs(t, logs, waitingOrg, many)
+				deliverWaitingLogs(t, logs, plane)
+				waitFor(t, "the first delivery", 10*time.Second, func() bool {
+					left, err := logs.Waiting(ctx)
+					return err == nil && len(left) < many
+				})
+				g.push(waitingOrg, blocking(tc.limit, "daily"))
+				start := time.Now()
+				g.orgs.orgChanged(waitingOrg)
+				waitFor(t, "the budget to be used up", 30*time.Second, func() bool { return g.call(waitingOrg, "") == spentCall })
+				took := time.Since(start)
+				left, err := logs.Waiting(ctx)
+				if took > tc.within || err != nil || len(left) < many/3 {
+					t.Errorf("the budget was used up after %s, when %d of %d batches waited (%v)", took, len(left), many, err)
+				}
+				waitFor(t, "the waiting logs to count", 20*time.Second, func() bool {
+					got, _, _ := g.seeder.redisBudgetStore.GetSpend(waitingOrg, "org", "", "daily")
+					return got == many+20
+				})
+				if n := plane.count("daily " + waitingOrg); n > 3 {
+					t.Errorf("the spend of the org was read %d times", n)
+				}
+			})
+		}
+	}
+}
+
+// A gateway of an earlier version does not give the lease up for a read. The
+// recorded spend counts at once all the same, and the logs once they are in it.
+func TestABudgetSetDuringDeliveriesThatDoNotPauseCountsWhatIsRecorded(t *testing.T) {
+	ctx := context.Background()
+	redis, _, _ := fourWaitingCalls(t)
+	plane := newPeriodPlane(t)
+	plane.spent[waitingOrg] = 5
+	g := bootGateway(t, plane, redis, config.BudgetsConfig{DefaultPeriod: "monthly"}, map[string]*tenant.BudgetsConfig{waitingOrg: {}})
+	g.seeder.run()
+	g.waitForTheEnd()
+	lease, err := redis.logs.Acquire(ctx)
+	if err != nil || lease == nil {
+		t.Fatalf("no lease: %v", err)
+	}
+	release := lease.Keep()
+	defer release()
+	second := make(chan struct{})
+	answerSecond := sync.OnceFunc(func() { close(second) })
+	defer answerSecond()
+	plane.during = func(read string, n int) func() {
+		switch {
+		case read == "daily "+waitingOrg && n == 1:
+			ids, err := redis.logs.Waiting(ctx)
+			if err != nil || len(ids) != 1 || lease.Delivered(ctx, ids[0]) != nil {
+				t.Errorf("the logs %v were not delivered (%v)", ids, err)
+			}
+			return func() { plane.spent[waitingOrg] = 9 }
+		case read == "daily "+waitingOrg && n == 2:
+			<-second
+		}
+		return nil
+	}
+	g.push(waitingOrg, blocking(4, "daily"))
+	g.orgs.orgChanged(waitingOrg)
+	g.waitForCall(waitingOrg, spentCall)
+	answerSecond()
+	waitFor(t, "the delivered logs to count", 10*time.Second, func() bool {
+		got, _, _ := redis.counters.GetSpend(waitingOrg, "org", "", "daily")
+		return got == 9
+	})
+}
+
+func TestNoLogsAreDeliveredDuringAReadAfterTheStart(t *testing.T) {
+	redis, _, _ := fourWaitingCalls(t)
+	plane := newPeriodPlane(t)
+	plane.spent[waitingOrg] = 0
+	g := bootGateway(t, plane, redis, config.BudgetsConfig{DefaultPeriod: "monthly"}, map[string]*tenant.BudgetsConfig{waitingOrg: {}})
+	g.seeder.run()
+	g.waitForTheEnd()
+	plane.during = func(string, int) func() {
+		if lease, err := redis.logs.Acquire(context.Background()); err != nil || lease != nil {
+			t.Errorf("logs can be delivered during the read (%v)", err)
+		}
+		return nil
+	}
+	g.push(waitingOrg, blocking(4, "daily"))
+	g.orgs.orgChanged(waitingOrg)
+	g.waitForCall(waitingOrg, spentCall)
+}
+
+// Several gateways that start at once must not wait for each other when no logs
+// wait: one of them would have the lease for as long as its reads take.
+func TestAReadWaitsForNoLeaseWhenNoLogsWait(t *testing.T) {
+	c, prefix := seedRedis(t)
+	logs := logspool.NewStore(c, prefix, "monthly", 0)
+	lease, err := logs.Acquire(context.Background())
+	if err != nil || lease == nil {
+		t.Fatalf("no lease: %v", err)
+	}
+	defer lease.Release(context.Background())
+	plane := newPeriodPlane(t)
+	plane.spent[waitingOrg] = 1
+	g := bootGateway(t, plane, gatewayRedis{logs: logs}, config.BudgetsConfig{DefaultPeriod: "monthly"},
+		map[string]*tenant.BudgetsConfig{waitingOrg: blocking(6, "daily")})
+	start := time.Now()
+	g.seeder.run()
+	g.waitForCall(waitingOrg, "served")
+	if took := time.Since(start); took > pauseWait/2 {
+		t.Errorf("a call was held for %s", took)
+	}
+}
+
 func TestThePauseLastsUntilTheLastReadEnds(t *testing.T) {
 	redis, _, _ := fourWaitingCalls(t)
 	waiting, ctx := newWaitingLogs(redis.logs, seedSpoolKey, 0), context.Background()
-	first := waiting.pause(ctx)
-	second := waiting.pause(ctx)
+	first := waiting.pause(ctx, true)
+	second := waiting.pause(ctx, true)
 	first()
 	if lease, err := redis.logs.Acquire(ctx); err != nil || lease != nil {
 		t.Errorf("logs can be delivered during the second read (%v)", err)
@@ -296,7 +441,7 @@ func TestReadsLeaveTheDeliveriesTheirTurn(t *testing.T) {
 		reads.Go(func() {
 			time.Sleep(time.Duration(i) * 20 * time.Millisecond)
 			for ctx.Err() == nil {
-				resume := waiting.pause(ctx)
+				resume := waiting.pause(ctx, true)
 				time.Sleep(60 * time.Millisecond)
 				resume()
 			}

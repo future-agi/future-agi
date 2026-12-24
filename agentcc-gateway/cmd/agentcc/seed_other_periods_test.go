@@ -34,6 +34,7 @@ type periodPlane struct {
 	down   map[string]bool // answers 503
 	hangs  map[string]bool // does not answer
 	stale  map[string]bool // answers with the period before the current one
+	takes  time.Duration   // how long each read takes
 	asked  map[string]int
 	listed map[string]*tenant.OrgConfig // the org configs; nil answers 503
 	// past is spend of requests that started a while ago; that in spent started
@@ -80,6 +81,11 @@ func (p *periodPlane) answer(w http.ResponseWriter, r *http.Request) {
 	period, only := q.Get("period"), q.Get("org_id")
 	read := strings.TrimSpace(period + " " + only)
 	p.asked[read]++
+	if p.takes > 0 {
+		p.mu.Unlock()
+		time.Sleep(p.takes)
+		p.mu.Lock()
+	}
 	down := p.down[read]
 	since, _ := time.Parse(time.RFC3339, q.Get("since"))
 	until, _ := time.Parse(time.RFC3339, q.Get("until"))
