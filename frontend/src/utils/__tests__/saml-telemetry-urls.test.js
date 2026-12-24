@@ -587,6 +587,7 @@ describe("known Sentry protocol URL fields", () => {
     ["/auth/jwt/verify/id/example", true],
     ["/%61uth/jwt/verify/%2f/example", false],
     ["/shared/example", false],
+    ["/review/example", false],
   ])("blocks every segment after visiting %s (at init: %s) until reload", async (path, atInit) => {
     const { href } = window.location;
     const { state } = window.history;
@@ -1143,6 +1144,11 @@ describe("one-time values and personal text in error-report URLs", () => {
     [
       `https://api.invalid/tracer/shared/${code}/traces/t1/`,
       "https://api.invalid/tracer/shared/[redacted]/traces/t1/",
+    ],
+    [`/review/${code}`, "/review/[redacted]"],
+    [
+      `https://api.invalid/model-hub/review-links/${code}/items/i1/`,
+      "https://api.invalid/model-hub/review-links/[redacted]/items/i1/",
     ],
     // Under a path prefix.
     [

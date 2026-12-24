@@ -340,6 +340,37 @@ describe("HttpRequestNodeForm Save", () => {
   });
 });
 
+describe("HttpRequestNodeForm session replay", () => {
+  const BLOCKED = "[data-sentry-block].ph-no-capture";
+
+  const openWithAuth = (auth) => {
+    const node = seedAgent({ isDraft: true });
+    const config = { ...SAVED_CONFIG, auth };
+    render(<Drawer node={{ ...node, data: { ...node.data, config } }} />);
+  };
+
+  it("leaves out header values and the bearer token, not the other fields", () => {
+    openWithAuth({ type: "bearer" });
+    for (const field of [
+      screen.getByPlaceholderText("Value or {{variable}}"),
+      screen.getByLabelText(/^Bearer Token/),
+    ]) {
+      expect(field.closest(BLOCKED)).not.toBeNull();
+    }
+    for (const field of [
+      screen.getByPlaceholderText("Key"),
+      screen.getByLabelText(/^URL/),
+    ]) {
+      expect(field.closest("[data-sentry-block], .ph-no-capture")).toBeNull();
+    }
+  });
+
+  it("leaves out the basic auth password", () => {
+    openWithAuth({ type: "basic" });
+    expect(screen.getByLabelText(/^Password/).closest(BLOCKED)).not.toBeNull();
+  });
+});
+
 describe("HttpRequestNodeForm JSON body", () => {
   beforeEach(() => {
     vi.clearAllMocks();

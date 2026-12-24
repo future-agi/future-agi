@@ -140,6 +140,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("result drawer row menu", () => {
+  // The results read sends both ids (results_grid.build_rows).
+  it.each([
+    ["the dataset's own row", "d1", "d1"],
+    ["the example when it never was a dataset row", null, "e1"],
+  ])("'Open in dataset' opens %s", (_name, legacyRowId, opened) => {
+    rowRead.row = { ...FIRST_ROW, legacy_row_id: legacyRowId };
+    render(<Host initialRow="e1" />);
+    act(() => screen.getByRole("button", { name: "More row actions" }).click());
+    act(() => screen.getByText("Open in dataset").click());
+    expect(new URLSearchParams(window.location.search).get("row")).toBe(opened);
+    window.history.replaceState(null, "", "/");
+  });
+});
+
 describe("result drawer toast clearance on desktop", () => {
   it("moves toast placement left of the result drawer immediately when it opens", () => {
     const nativeRect = HTMLElement.prototype.getBoundingClientRect;

@@ -108,7 +108,10 @@ export default function DevKeysView() {
               {getValue()}
             </Typography>
             <KeyStatusChip row={row.original} />
-            <KeyAccessChip scope={row.original.scope} />
+            <KeyAccessChip
+              scope={row.original.scope}
+              type={row.original.type}
+            />
           </Box>
         ),
       },

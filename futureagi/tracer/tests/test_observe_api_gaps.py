@@ -352,6 +352,55 @@ def test_public_v1_api_key_read_vs_write_scope_and_workspace_isolation(monkeypat
     assert ar_list.json()["data"] == []
 
 
+@pytest.mark.parametrize("role", [OrganizationRoles.ADMIN, OrganizationRoles.MEMBER])
+def test_public_price_write_keeps_organization_models_read_only(role):
+    """In a workspace, the public route follows the app: an organization-level
+    custom model can be read, and only the workspace's own models get prices."""
+    org, ws, user, _project = _make_tenant("prices", role=role)
+
+    def custom_model(name):
+        return CustomAIModel.no_workspace_objects.create(
+            organization=org,
+            workspace=ws,
+            user_model_id=name,
+            provider="openai",
+            input_token_cost=1.0,
+            output_token_cost=2.0,
+        )
+
+    own, shared = custom_model("own-model"), custom_model("shared-model")
+    CustomAIModel.no_workspace_objects.filter(pk=shared.pk).update(workspace=None)
+    client = _api_key_client(*_mint_api_key(org, user, scope="full", workspace=ws))
+
+    def add_price(name):
+        return client.post(
+            "/tracer/public/v1/model-prices/",
+            {
+                "model_name": name,
+                "input_price_per_million": 5,
+                "output_price_per_million": 6,
+            },
+            format="json",
+        )
+
+    read = client.get(f"/tracer/public/v1/model-prices/{shared.id}/")
+    assert read.status_code == status.HTTP_200_OK, read.content
+
+    refused = add_price("shared-model")
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert refused.json()["code"] == "permission_denied"
+    assert refused.json()["message"] == (
+        "Organization-level custom models are read-only within a workspace."
+    )
+    shared.refresh_from_db()
+    assert shared.price_history.count() == 1
+    assert (shared.input_token_cost, shared.output_token_cost) == (1.0, 2.0)
+
+    added = add_price("own-model")
+    assert added.status_code == status.HTTP_201_CREATED, added.content
+    assert own.price_history.count() == 2
+
+
 def test_trace_bookmark_patch_and_cross_org_isolation():
     org_a, ws_a, user_a, project_a = _make_tenant("bm-a")
     _org_b, _ws_b, _user_b, project_b = _make_tenant("bm-b")

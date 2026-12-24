@@ -35,6 +35,11 @@ from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
 from model_hub.models.evaluation import StatusChoices as EvaluationStatus
 from model_hub.utils.eval_template_visibility import visible_eval_template_q
+from model_hub.utils.remote_address import (
+    config_for_reader,
+    reads_full_addresses,
+    shortened_config,
+)
 from sdk.serializers.contracts import (
     ConfigureEvaluationsRequestSerializer,
     SDKConfigureEvaluationsResponseSerializer,
@@ -270,7 +275,7 @@ class GetEvalStructureEvalIdView(APIView):
                     "organization": template.organization_id,
                     "owner": template.owner,
                     "eval_tags": template.eval_tags,
-                    "config": template.config,
+                    "config": config_for_reader(template.config, request),
                     "eval_id": template.eval_id,
                     "criteria": template.criteria,
                     "choices": template.choices,
@@ -1145,6 +1150,7 @@ class GetEvalsView(APIView):
                 "owner",
             )
 
+            full = reads_full_addresses(request)
             eval_list = [
                 {
                     "id": str(eval["id"]),
@@ -1152,7 +1158,9 @@ class GetEvalsView(APIView):
                     "description": eval["description"],
                     "eval_id": eval["eval_id"],
                     "eval_tags": eval["eval_tags"],
-                    "config": eval["config"],
+                    "config": (
+                        eval["config"] if full else shortened_config(eval["config"])
+                    ),
                     "criteria": eval["criteria"],
                     "choices": eval["choices"],
                     "multi_choice": eval["multi_choice"],

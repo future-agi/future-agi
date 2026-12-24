@@ -563,6 +563,23 @@ describe("Hub tokens", () => {
     expect(screen.getByRole("button", { name: "Create token" })).toBeEnabled();
   });
 
+  it("keeps a new token out of session replay", async () => {
+    const token = "hub-example-token";
+    respond([
+      ["get", TOKENS, []],
+      ["post", TOKENS, { name: "laptop", token }],
+    ]);
+    renderAt(<TokenSettings publishers={[{ handle: "future-agi" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    const created = await screen.findByTestId("hub-token-once");
+    expect(within(created).getByText(token)).toBeInTheDocument();
+    expect(
+      within(created)
+        .getByText(token)
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
+  });
+
   it("says the token was not created when the registry gives no reason", async () => {
     respond([
       ["get", TOKENS, []],

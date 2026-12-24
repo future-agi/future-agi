@@ -2410,6 +2410,7 @@ const RunResultsView = ({
                 />
               ) : (
                 <ResultsGrid
+                  datasetId={datasetId}
                   experimentId={
                     mode === "experiment" ? experimentId : undefined
                   }

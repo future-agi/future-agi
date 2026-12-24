@@ -501,6 +501,147 @@ class TestAutomationDestinationsActionsAndPairwiseE2E:
         assert rule.name == "Renamed rule"
 
 
+@pytest.mark.django_db
+class TestWebhookRuleAddress:
+    """Who may save a webhook rule reads its address in full. Every other
+    reader gets the host and the last four characters."""
+
+    URL = "https://hooks.example.com/services/team/room-1234"
+    SHORTENED = "https://hooks.example.com/****1234"
+
+    def _webhook_rule(self):
+        org, ws, admin, project = _setup_tenant()
+        queue = AnnotationQueue.no_workspace_objects.create(
+            name=f"Hooks-{uuid.uuid4().hex[:8]}",
+            status="active",
+            organization=org,
+            workspace=ws,
+            created_by=admin,
+        )
+        rule = AutomationRule.no_workspace_objects.create(
+            organization=org,
+            queue=queue,
+            project=project,
+            name="Notify webhook",
+            destination="webhook",
+            source_type="trace",
+            webhook_url=self.URL,
+            webhook_secret=automation_actions.encrypt_secret("a-strong-signing-secret"),
+            action_config={"include_io": False, "rate_limit_per_hour": 50},
+            conditions={"scope": {"project_id": str(project.pk)}, "filter": []},
+            created_by=admin,
+        )
+        return org, ws, admin, rule
+
+    def _member(self, org, ws, queue, workspace_role, queue_role):
+        user = User.objects.create(
+            email=f"member-{uuid.uuid4().hex[:8]}@example.com",
+            name="Member",
+            organization=org,
+            is_active=True,
+        )
+        OrganizationMembership.objects.create(
+            organization=org, user=user, role=OrganizationRoles.MEMBER
+        )
+        WorkspaceMembership.objects.create(workspace=ws, user=user, role=workspace_role)
+        if queue_role:
+            AnnotationQueueAnnotator.no_workspace_objects.create(
+                queue=queue, user=user, role=queue_role, roles=[queue_role]
+            )
+        return user
+
+    def _patch(self, path, url, **caller):
+        with patch(
+            "tracer.serializers.eval_task_webhook.validate_webhook_url",
+            side_effect=lambda value, **_: value,
+        ):
+            return _api_call("patch", path, data={"webhook_url": url}, **caller)
+
+    @pytest.mark.parametrize(
+        ("workspace_role", "queue_role"),
+        [
+            (OrganizationRoles.WORKSPACE_VIEWER, None),
+            (OrganizationRoles.WORKSPACE_VIEWER, AnnotatorRole.MANAGER.value),
+            (OrganizationRoles.WORKSPACE_MEMBER, None),
+            (OrganizationRoles.WORKSPACE_MEMBER, AnnotatorRole.ANNOTATOR.value),
+        ],
+    )
+    def test_a_reader_who_cannot_save_the_rule_gets_a_shortened_address(
+        self, workspace_role, queue_role
+    ):
+        org, ws, _, rule = self._webhook_rule()
+        reader = self._member(org, ws, rule.queue, workspace_role, queue_role)
+        caller = {"user": reader, "org": org, "ws": ws}
+        rules = f"/model-hub/annotation-queues/{rule.queue_id}/automation-rules/"
+
+        listed = _api_call("get", rules, **caller)
+        detail = _api_call("get", f"{rules}{rule.pk}/", **caller)
+
+        assert listed.status_code == 200, listed.data
+        assert [r["webhook_url"] for r in listed.data["results"]] == [self.SHORTENED]
+        assert detail.status_code == 200, detail.data
+        assert detail.data["webhook_url"] == self.SHORTENED
+        # The shortened address never replaces the saved one.
+        refused = self._patch(f"{rules}{rule.pk}/", self.SHORTENED, **caller)
+        assert refused.status_code in (400, 403), refused.data
+        rule.refresh_from_db()
+        assert rule.webhook_url == self.URL
+
+    def test_a_queue_manager_reads_the_address_and_can_send_it_back(self):
+        org, ws, admin, rule = self._webhook_rule()
+        manager = self._member(
+            org,
+            ws,
+            rule.queue,
+            OrganizationRoles.WORKSPACE_MEMBER,
+            AnnotatorRole.MANAGER.value,
+        )
+        rules = f"/model-hub/annotation-queues/{rule.queue_id}/automation-rules/"
+        for user in (manager, admin):
+            caller = {"user": user, "org": org, "ws": ws}
+            listed = _api_call("get", rules, **caller)
+            assert [r["webhook_url"] for r in listed.data["results"]] == [self.URL]
+            detail = _api_call("get", f"{rules}{rule.pk}/", **caller)
+            assert detail.data["webhook_url"] == self.URL
+
+            saved = self._patch(
+                f"{rules}{rule.pk}/", detail.data["webhook_url"], **caller
+            )
+            assert saved.status_code == 200, saved.data
+            assert saved.data["webhook_url"] == self.URL
+            rule.refresh_from_db()
+            assert rule.webhook_url == self.URL
+
+    def test_a_shortened_address_sent_back_keeps_the_saved_one(self):
+        org, ws, admin, rule = self._webhook_rule()
+        path = (
+            f"/model-hub/annotation-queues/{rule.queue_id}/automation-rules/{rule.pk}/"
+        )
+
+        saved = self._patch(path, self.SHORTENED, user=admin, org=org, ws=ws)
+
+        assert saved.status_code == 200, saved.data
+        assert saved.data["webhook_url"] == self.URL
+        rule.refresh_from_db()
+        assert rule.webhook_url == self.URL
+
+    def test_the_project_list_follows_the_same_rule(self):
+        org, ws, admin, rule = self._webhook_rule()
+        writer = self._member(
+            org, ws, rule.queue, OrganizationRoles.WORKSPACE_MEMBER, None
+        )
+        rules = f"/model-hub/projects/{rule.project_id}/automation-rules/"
+        for user, shown in ((writer, self.SHORTENED), (admin, self.URL)):
+            listed = _api_call("get", rules, user=user, org=org, ws=ws)
+            assert listed.status_code == 200, listed.data
+            assert [r["webhook_url"] for r in listed.data["results"]] == [shown]
+
+        # A rule without a queue belongs to everyone who may write to the project.
+        AutomationRule.no_workspace_objects.filter(pk=rule.pk).update(queue=None)
+        listed = _api_call("get", rules, user=writer, org=org, ws=ws)
+        assert [r["webhook_url"] for r in listed.data["results"]] == [self.URL]
+
+
 class _BatchReader:
     """``get_reader()`` stand-in recording how many ids each statement binds."""
 

@@ -57,6 +57,11 @@ import VoiceDetailDrawerV2 from "src/components/VoiceDetailDrawerV2";
 import ChatDetailDrawerV2 from "src/components/ChatDetailDrawerV2";
 import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
+import {
+  Answers,
+  Fields,
+  Section as ReviewSection,
+} from "src/sections/review-link/ReviewLinkItemCard";
 
 const CustomJsonViewer = lazy(
   () => import("src/components/custom-json-viewer/CustomJsonViewer"),
@@ -92,6 +97,11 @@ export default function ContentPanel({ item }) {
   const sourceType = item.source_type;
 
   if (sourceType === "pairwise") return <PairContent content={content} />;
+
+  // An item that reviews an experiment's answer keeps its own copy of it, so
+  // it shows even after its dataset row is deleted.
+  if (item.review_content)
+    return <ReviewContent review={item.review_content} source={content} />;
 
   if (content?.deleted) {
     return (
@@ -1178,6 +1188,44 @@ ContentSection.propTypes = {
 // ---------------------------------------------------------------------------
 // Dataset Row Content
 // ---------------------------------------------------------------------------
+/**
+ * What an experiment review asks about: the row's input, the run's answer (or
+ * the two answers to compare) and the expected answer. The answers carry the
+ * letters of the preference label (A, Tie, B), in the order the server sent.
+ */
+function ReviewContent({ review, source }) {
+  const pairwise = review.mode === "pairwise";
+  return (
+    <Stack spacing={2} sx={{ p: 3, overflow: "auto", height: "100%" }}>
+      {source?.dataset_name ? (
+        <Typography variant="body2" color="text.secondary">
+          {`Dataset: ${source.dataset_name} · Row #${source.row_order}`}
+        </Typography>
+      ) : null}
+      <ReviewSection title="Input">
+        <Fields values={review.input} />
+      </ReviewSection>
+      <ReviewSection title={pairwise ? "Which answer is better?" : "Answer"}>
+        <Answers
+          candidates={review.candidates ?? []}
+          pairwise={pairwise}
+          bySide
+        />
+      </ReviewSection>
+      {review.expected == null ? null : (
+        <ReviewSection title="Expected">
+          <Fields values={review.expected} />
+        </ReviewSection>
+      )}
+    </Stack>
+  );
+}
+
+ReviewContent.propTypes = {
+  review: PropTypes.object.isRequired,
+  source: PropTypes.object,
+};
+
 function DatasetRowContent({ content }) {
   const fields = content?.fields || {};
   const fieldTypes = content?.field_types || {};

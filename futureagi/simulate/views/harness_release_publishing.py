@@ -3,6 +3,8 @@ exact version. All routes are scoped to the caller's organization and workspace.
 
 from __future__ import annotations
 
+from functools import partial
+
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -18,6 +20,7 @@ from simulate.services.harness_release_publishing import (
     list_versions,
     publish_release,
 )
+from tfc.permissions.rbac import bound_key_names_other_workspace
 from tfc.permissions.utils import is_workspace_admin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -77,6 +80,13 @@ class HarnessReleaseInstallsResponseSerializer(serializers.Serializer):
     results = HarnessReleaseInstallSerializer(many=True)
 
 
+def _administers(request, workspace) -> bool:
+    """Whether the caller is an admin of `workspace`. A key of one workspace acts there only."""
+    return is_workspace_admin(
+        request.user, workspace
+    ) and not bound_key_names_other_workspace(request, workspace.id)
+
+
 def _error(message: str, status_code: int) -> Response:
     return Response(
         build_error_envelope(message, status_code=status_code), status=status_code
@@ -132,7 +142,10 @@ class HarnessReleasePublishingViewSet(viewsets.ViewSet):
             return _invalid(body)
         try:
             result = publish_release(
-                organization, body.validated_data["release_id"], request.user
+                organization,
+                body.validated_data["release_id"],
+                request.user,
+                administers=partial(_administers, request),
             )
         except PublishingError as error:
             return _error(error.message, error.status_code)
@@ -158,6 +171,7 @@ class HarnessReleasePublishingViewSet(viewsets.ViewSet):
                     organization,
                     params["name"],
                     include_private=is_workspace_admin(request.user, workspace),
+                    administers=partial(_administers, request),
                 )
             }
         )

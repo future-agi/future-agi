@@ -169,6 +169,12 @@ class DatasetResultsQuerySerializer(StrictQuerySerializer):
     example_id = serializers.UUIDField(required=False)
     full = serializers.BooleanField(default=False)
     ids_only = serializers.BooleanField(default=False)
+    reasons = serializers.BooleanField(
+        default=False,
+        help_text="Add each score's evaluator text (explanation, at most 2000 "
+        "characters) to the rows of this grid page. Off, a page leaves them out; "
+        "full=true always has them whole.",
+    )
     export = serializers.ChoiceField(
         choices=["csv"],
         required=False,

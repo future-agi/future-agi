@@ -5486,6 +5486,20 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             scores = trace_evals[config_id]
             metric_entry = {"name": metric_name, "output_type": output_type}
+            # The reason behind this result, when its spans gave only one; several
+            # are told apart in the per-span breakdown.
+            projections: Any = eval_rollup["evals"]
+            reasons = {
+                span["explanation"]
+                for projection in projections
+                if projection["eval_config_id"] == config_id
+                for span in projection["spans"]
+                if span["explanation"]
+                and span["error"] == bool(scores.get("error"))
+                and span["status"] not in ("skipped", "running", "pending")
+            }
+            if len(reasons) == 1:
+                metric_entry["reason"] = reasons.pop()
             # All rows errored — surface the error state to the frontend.
             if isinstance(scores, dict) and scores.get("error"):
                 metric_entry["error"] = True

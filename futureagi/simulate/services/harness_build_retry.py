@@ -21,6 +21,7 @@ from simulate.services.harness_build_checkpoint import (
     build_checkpoint_of,
     build_parked,
     normalize_resume_point,
+    own_checkpoint_key,
     parked_build_attempt_stopping,
 )
 from simulate.services.harness_design_review import (
@@ -266,9 +267,9 @@ def _prepare_resume_metadata(
     orphan_key: str | None = None
     now = timezone.now()
     if start_over:
-        existing_cp = metadata.pop(BUILD_CHECKPOINT_KEY, None)
-        if isinstance(existing_cp, dict) and existing_cp.get("object_key"):
-            orphan_key = str(existing_cp["object_key"])
+        # Only the archive stored for this build is left without an owner here.
+        orphan_key = own_checkpoint_key(locked) or None
+        metadata.pop(BUILD_CHECKPOINT_KEY, None)
         metadata.pop(BUILD_RESUME_KEY, None)
     else:
         metadata[BUILD_RESUME_KEY] = {

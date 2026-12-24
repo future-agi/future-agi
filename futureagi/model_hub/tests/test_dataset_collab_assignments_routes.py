@@ -7,9 +7,11 @@ import uuid
 import pytest
 from django.urls import reverse
 from rest_framework import status
+from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.choices import (
     DatasetSourceChoices,
@@ -182,3 +184,163 @@ def test_dataset_assignments_routes_list_create_patch_and_tenancy():
         ).status_code
         == status.HTTP_404_NOT_FOUND
     )
+
+
+def _join(org, name, level, workspace=None, seat=None):
+    user = User.objects.create_user(
+        email=f"{name.lower().replace(' ', '-')}-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name=name,
+        organization=org,
+    )
+    OrganizationMembership.no_workspace_objects.update_or_create(
+        user=user, organization=org, defaults={"level": level, "is_active": True}
+    )
+    if workspace is not None:
+        WorkspaceMembership.no_workspace_objects.update_or_create(
+            user=user, workspace=workspace, defaults={"level": seat, "is_active": True}
+        )
+    return user
+
+
+@pytest.fixture
+def team(db):
+    """One workspace with every kind of seat, and a colleague who works elsewhere."""
+    org, workspace, owner, assignee, bystander = _make_tenant("People")
+    dataset, row = _make_dataset_with_row(org, workspace, owner)
+    people = {
+        "owner": owner,
+        "assignee": assignee,
+        "bystander": bystander,
+        # Organization admins open every workspace without a seat in it.
+        "admin": _join(org, "Unseated Admin", Level.ADMIN),
+        "member": _join(
+            org, "Seated Member", Level.VIEWER, workspace, Level.WORKSPACE_MEMBER
+        ),
+        "viewer": _join(
+            org, "Seated Viewer", Level.VIEWER, workspace, Level.WORKSPACE_VIEWER
+        ),
+    }
+    elsewhere = _join(org, "Works Elsewhere", Level.MEMBER)
+    assert all(user.can_access_workspace(workspace) for user in people.values())
+    assert not elsewhere.can_access_workspace(workspace)
+    assert not people["viewer"].can_write_to_workspace(workspace)
+    return {
+        "org": org,
+        "workspace": workspace,
+        "dataset": dataset,
+        "row": row,
+        "people": people,
+        "elsewhere": elsewhere,
+        "assignments": reverse(
+            "dataset-assignments", kwargs={"dataset_id": dataset.id}
+        ),
+        "comments": reverse(
+            "dataset-row-comments",
+            kwargs={"dataset_id": dataset.id, "row_id": row.id},
+        ),
+    }
+
+
+@pytest.mark.parametrize("role", ["owner", "admin", "member", "viewer"])
+def test_assign_list_offers_the_people_of_this_workspace(team, role):
+    client = _auth_client(team["people"][role], team["workspace"])
+
+    response = client.get(team["assignments"])
+
+    assert response.status_code == status.HTTP_200_OK
+    members = response.json()["result"]["members"]
+    assert {m["id"]: (m["name"], m["email"], m["can_view"]) for m in members} == {
+        str(u.id): (u.name, u.email, True) for u in team["people"].values()
+    }
+    assert team["elsewhere"].email not in response.content.decode()
+
+
+def test_assign_list_read_with_a_workspace_key_offers_the_same_people(team):
+    key = OrgApiKey.no_workspace_objects.create(
+        name="SDK",
+        organization=team["org"],
+        workspace=team["workspace"],
+        user=team["people"]["owner"],
+        type="user",
+        enabled=True,
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+
+    response = client.get(team["assignments"])
+
+    assert response.status_code == status.HTTP_200_OK
+    assert {m["id"] for m in response.json()["result"]["members"]} == {
+        str(u.id) for u in team["people"].values()
+    }
+
+
+@pytest.mark.parametrize("role", ["admin", "member"])
+def test_admins_and_members_assign_rows_to_the_people_offered(team, role):
+    client = _auth_client(team["people"][role], team["workspace"])
+    offered = client.get(team["assignments"]).json()["result"]["members"]
+
+    for person in offered:
+        saved = client.post(
+            team["assignments"],
+            {"row_ids": [str(team["row"].id)], "assignee_id": person["id"]},
+            format="json",
+        )
+        assert saved.status_code == status.HTTP_201_CREATED, saved.content
+
+    refused = client.post(
+        team["assignments"],
+        {
+            "row_ids": [str(team["row"].id)],
+            "assignee_id": str(team["elsewhere"].id),
+        },
+        format="json",
+    )
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST
+    assert "can't view this dataset." in refused.content.decode()
+
+
+def test_an_assigned_person_is_named_after_leaving_the_workspace(team):
+    assignee = team["people"]["assignee"]
+    client = _auth_client(team["people"]["owner"], team["workspace"])
+    saved = client.post(
+        team["assignments"],
+        {"row_ids": [str(team["row"].id)], "assignee_id": str(assignee.id)},
+        format="json",
+    )
+    assert saved.status_code == status.HTTP_201_CREATED
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=assignee, workspace=team["workspace"]
+    ).update(is_active=False)
+
+    result = client.get(team["assignments"]).json()["result"]
+
+    assert str(assignee.id) not in {m["id"] for m in result["members"]}
+    named = {"id": str(assignee.id), "name": assignee.name}
+    assert [a["assignee"] for a in result["assignments"]] == [named]
+    assert result["people"] == [{**named, "open": 1, "rows": 1}]
+
+
+def test_row_comments_answer_access_for_workspace_people_and_those_mentioned(team):
+    client = _auth_client(team["people"]["owner"], team["workspace"])
+    here = {str(u.id): True for u in team["people"].values()}
+    another = _join(team["org"], "Also Elsewhere", Level.MEMBER)
+
+    assert client.get(team["comments"]).json()["result"]["access"] == here
+
+    # The composer says so when somebody already mentioned can't open the dataset.
+    elsewhere = team["elsewhere"]
+    posted = client.post(
+        team["comments"],
+        {"body": f"@[{elsewhere.name}](user:{elsewhere.id}) please look"},
+        format="json",
+    )
+    assert posted.status_code == status.HTTP_201_CREATED
+    assert posted.json()["result"]["mentions"] == [
+        {"id": str(elsewhere.id), "name": elsewhere.name, "can_view": False}
+    ]
+    viewer = _auth_client(team["people"]["viewer"], team["workspace"])
+    access = viewer.get(team["comments"]).json()["result"]["access"]
+    assert access == {**here, str(elsewhere.id): False}
+    assert str(another.id) not in access

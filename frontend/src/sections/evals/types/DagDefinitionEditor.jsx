@@ -16,6 +16,7 @@ import {
 import Iconify from "src/components/iconify";
 import { useEvalsList } from "src/sections/evals/hooks/useEvalsList";
 import { numbersOf, validateDag } from "src/sections/common/EvalTypes/dagModel";
+import { isTypedEvalType } from "src/sections/common/EvalTypes/typedEvalTypes";
 import DagGraph from "./DagGraph";
 import DagNodeCard from "./DagNodeCard";
 import DagTestPanel from "./DagTestPanel";
@@ -50,7 +51,10 @@ export default function DagDefinitionEditor({
     () =>
       [own, builtIn, moreBuiltIn]
         .flatMap((list) => list?.items ?? [])
-        .filter((e) => e.eval_type !== "dag" && e.template_type !== "composite")
+        .filter(
+          (e) =>
+            !isTypedEvalType(e.eval_type) && e.template_type !== "composite",
+        )
         .map((e) => ({ id: e.id, name: e.name })),
     [own, builtIn, moreBuiltIn],
   );

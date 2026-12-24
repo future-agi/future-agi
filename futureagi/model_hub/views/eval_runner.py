@@ -1332,6 +1332,26 @@ class EvaluationRunner:
                 log_failure=self.log_version_lookup_failure,
                 metric_id=str(self.user_eval_metric_id),
             )
+            if (
+                self._resolved_version
+                and self.source_configs.get("http_context") is not None
+                and self.dataset.workspace_id is not None
+            ):
+                from model_hub.services.recorded_evaluators import (
+                    is_definition,
+                    recorded_version,
+                )
+
+                # An endpoint run is recorded under what it was admitted with:
+                # never another workspace's version, but the own definition.
+                if is_definition(
+                    recorded_version(
+                        self.user_eval_metric,
+                        self.dataset.organization_id,
+                        self.dataset.workspace_id,
+                    )
+                ):
+                    self._resolved_version = None
             if self._resolved_version:
                 self.version_number = self._resolved_version.version_number
 
@@ -5457,7 +5477,10 @@ class NativeEvaluationRunner(EvaluationRunner):
         Unlike the classic best-effort cell writer, persistence failures escape:
         a canonical outcome must not seal while its reason remains RUNNING.
         """
-        from model_hub.services.experiment_run_writes import RunWriteError
+        from model_hub.services.experiment_run_writes import (
+            RunWriteError,
+            evaluator_reason,
+        )
         from model_hub.services.experiment_utils import (
             is_experiment_cancelled,
             is_user_eval_stopped,
@@ -5485,14 +5508,7 @@ class NativeEvaluationRunner(EvaluationRunner):
         if not unavailable_reason:
             # An error score keeps the reason text this
             # result cell stores (value_infos below), so the grid can show it.
-            stored = (
-                response.get("reason", response.get("explanation"))
-                if isinstance(response, dict)
-                else None
-            )
-            outcome["explanation"] = (
-                stored if isinstance(stored, str) and stored.strip() else message
-            )
+            outcome["explanation"] = evaluator_reason(response) or message
         if self._native_preview:
             return self._preview_response(
                 response, CellStatus.ERROR.value if value is None else value, outcome
@@ -5546,7 +5562,11 @@ class NativeEvaluationRunner(EvaluationRunner):
         import math
         from copy import deepcopy
 
-        from model_hub.services.experiment_run_writes import RunWriteError
+        from model_hub.services.experiment_run_writes import (
+            RunWriteError,
+            evaluator_reason,
+            picked_labels,
+        )
         from model_hub.services.experiment_utils import (
             is_experiment_cancelled,
             is_user_eval_stopped,
@@ -5649,10 +5669,10 @@ class NativeEvaluationRunner(EvaluationRunner):
         def finish(outcome):
             if self._native_preview:
                 return self._preview_response(response, value, outcome)
-            if self._native_http_eval and isinstance(response, dict):
-                explanation = response.get("reason", response.get("explanation"))
-                if isinstance(explanation, str) and explanation.strip():
-                    outcome["explanation"] = explanation
+            # The score keeps why the evaluator gave it, for every kind of run.
+            explanation = evaluator_reason(response)
+            if explanation:
+                outcome["explanation"] = explanation
             if self._native_graph:
                 with self._native_graph_scope():
                     self._create_cell(
@@ -5696,7 +5716,14 @@ class NativeEvaluationRunner(EvaluationRunner):
             and isinstance(numeric, (int, float))
             and math.isfinite(numeric)
         ):
-            return finish({**pair, "status": "assessed", "value": numeric})
+            return finish(
+                {
+                    **pair,
+                    "status": "assessed",
+                    "value": numeric,
+                    **picked_labels(value),
+                }
+            )
         return finish(
             {**pair, "status": "not_assessed", "reason": "non_numeric_evaluator_output"}
         )
@@ -5931,6 +5958,10 @@ class EvalUserTemplateCreateView(CreateAPIView):
             )
             if not template:
                 return self._gm.not_found("Eval template not found")
+            if template.eval_type == "remote":
+                return self._gm.bad_request(
+                    "Remote scorers cannot be added to a dataset."
+                )
 
             if UserEvalMetric.objects.filter(
                 _request_workspace_filter(request),
@@ -6096,7 +6127,7 @@ class DatasetEvalStatsView(APIView):
                 id__in=template_ids, deleted=False
             )
 
-            final_data = []
+            final_data: list[Any] = []
 
             with ThreadPoolExecutor(max_workers=10) as executor:
                 results = list(
@@ -6111,7 +6142,9 @@ class DatasetEvalStatsView(APIView):
                         templates,
                     )
                 )
-                final_data.extend(results)
+                # None: an eval kind without summary figures, such as a numeric
+                # one. The page refuses an answer that holds it.
+                final_data.extend(stats for stats in results if stats is not None)
 
             if request.headers.get("X-Api-Key") is not None:
                 properties = get_mixpanel_properties(

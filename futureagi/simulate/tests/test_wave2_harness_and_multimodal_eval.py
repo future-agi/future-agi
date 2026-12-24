@@ -1189,7 +1189,9 @@ def test_build_visual_evidence_includes_document_layers_and_final_render_url() -
     with patch.object(
         browser_surface,
         "_resolve_media_url",
-        side_effect=lambda url, key=None: url or f"https://signed.example.com/{key}",
+        side_effect=lambda url, key=None, **_owner: (
+            url or f"https://signed.example.com/{key}"
+        ),
     ):
         evidence = browser_surface.build_visual_evidence(call_exec)
 

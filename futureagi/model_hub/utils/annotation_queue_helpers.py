@@ -4487,6 +4487,8 @@ def _annotator_pair_agreement(item_label_map):
     from collections import defaultdict
     from itertools import combinations
 
+    from accounts.models.user import User
+
     pair_data = defaultdict(lambda: {"agree": 0, "total": 0})
 
     for (_qi_id, _lid), entries in item_label_map.items():
@@ -4498,6 +4500,15 @@ def _annotator_pair_agreement(item_label_map):
             if _normalize_value(v1) == _normalize_value(v2):
                 pair_data[key]["agree"] += 1
 
+    # "None" stands for a score that has no person.
+    people = {person for pair in pair_data for person in pair} - {"None"}
+    names = {
+        str(pk): name or email
+        for pk, name, email in User.objects.filter(id__in=people).values_list(
+            "id", "name", "email"
+        )
+    }
+
     result = []
     for (a1, a2), data in pair_data.items():
         pct = data["agree"] / data["total"] if data["total"] > 0 else 0
@@ -4505,6 +4516,8 @@ def _annotator_pair_agreement(item_label_map):
             {
                 "annotator_1_id": a1,
                 "annotator_2_id": a2,
+                "annotator_1_name": names.get(a1),
+                "annotator_2_name": names.get(a2),
                 "agreement_pct": round(pct, 3),
                 "total_comparisons": data["total"],
             }

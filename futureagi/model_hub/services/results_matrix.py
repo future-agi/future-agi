@@ -1,5 +1,7 @@
 """Matrix keeps trial identities and errors distinct; it never fabricates a fail."""
 
+from uuid import UUID
+
 from model_hub.services.results_grid import bound_response, response_parts
 from model_hub.services.results_group_values import group_values
 from model_hub.services.results_root_causes import pass_rule_keys
@@ -72,6 +74,14 @@ def failing_examples(run, example_ids):
     return recorded, failing, errored
 
 
+def _row_uuid(value):
+    """A dataset row's id, or None: an upload may keep any text as `row_id`."""
+    try:
+        return str(UUID(str(value)))
+    except ValueError:
+        return None
+
+
 def matrix_results(selection, query):
     payload = response_parts(selection, query)
     measure = query.get("measure", "pass_at_1")
@@ -132,6 +142,9 @@ def matrix_results(selection, query):
         rows.append(
             {
                 "row_id": row["example_id"],
+                # The dataset's own row, which the links to the dataset open;
+                # None for an uploaded example that never was a dataset row.
+                "legacy_row_id": _row_uuid(row.get("legacy_row_id")),
                 "label": row["row_label"],
                 "expected": row.get("expected"),
                 "metadata": row.get("metadata"),

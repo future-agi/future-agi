@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import React, { useMemo } from "react";
 import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import ColumnBarChart from "./ChartsContainer/ColumnBarChart";
-import { generateComparePromptData } from "./chartData";
+import { generateComparePromptData, readComparePromptStats } from "./chartData";
 import SvgColor from "src/components/svg-color";
 import { getUniqueColorPalette } from "src/utils/utils";
 import CompareDatasetSummaryIcon from "./CompareDatasetSummaryIcon";
@@ -57,7 +57,12 @@ const DatasetComparePromptSummary = (props) => {
   } = props;
 
   const { data, isPending } = useQuery({
-    queryKey: ["prompt-compare-Summary", "run_prompt", selectedDatasets?.[0]],
+    queryKey: [
+      "prompt-compare-Summary",
+      "run_prompt",
+      selectedDatasets,
+      baseColumn,
+    ],
     queryFn: () => {
       return axios.post(
         endpoints.dataset.getSummaryTable(selectedDatasets?.[0] || ""),
@@ -69,7 +74,7 @@ const DatasetComparePromptSummary = (props) => {
         },
       );
     },
-    select: (data) => data?.data?.result || {},
+    select: (data) => readComparePromptStats(data?.data?.result),
     enabled: Boolean(selectedDatasets?.[0]),
     refetchOnMount: true,
     staleTime: 1000,
@@ -205,7 +210,10 @@ const DatasetComparePromptSummary = (props) => {
                             raw === undefined ||
                             raw === "" ||
                             (typeof raw === "number" && !Number.isFinite(raw));
-                          return isMissing ? "unknown" : `${raw}${item.unit || ""}`;
+                          if (isMissing) return "unknown";
+                          return item.unit === "$"
+                            ? `$${raw}`
+                            : `${raw}${item.unit || ""}`;
                         })()}
                       </Typography>
                     </Box>

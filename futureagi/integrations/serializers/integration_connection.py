@@ -71,6 +71,14 @@ class PublicConnectionMixin:
         data = super().to_representation(instance)  # type: ignore[misc]
         data["host_url"] = public_host(instance.host_url)
         data["status_message"] = public_status_message(instance)
+        # Who still gets the error email is internal to its retry
+        # (temporal/activities.py PENDING_ERROR_ALERT_RECIPIENTS_KEY).
+        if isinstance(data.get("sync_cursor"), dict):
+            data["sync_cursor"] = {
+                key: value
+                for key, value in data["sync_cursor"].items()
+                if key != "pending_error_alert_recipients"
+            }
         # Saved credentials that cannot be read: the connection says so, and
         # how to use it again, in place of any earlier diagnostic. Reading it
         # changes nothing stored.

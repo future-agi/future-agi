@@ -118,6 +118,20 @@ describe("runColors", () => {
     expect(c.fg).toBeTruthy();
     expect(c.light).toBeTruthy();
   });
+
+  it("gives 12 runs a colour each, the first 8 all different", () => {
+    // The sixth named a palette colour that doesn't exist: a page with six
+    // runs or more threw instead of rendering.
+    const ids = Array.from({ length: 12 }, (_, i) => `run-${i + 1}`);
+    ["light", "dark"].forEach((mode) => {
+      const solids = Object.values(runColorMap(ids, "run-3", { mode })).map(
+        (c) => c.solid,
+      );
+      expect(solids).toHaveLength(12);
+      solids.forEach((c) => expect(c).toMatch(/^#[0-9A-F]{6}$/i));
+      expect(new Set(solids.slice(0, 8)).size).toBe(8);
+    });
+  });
 });
 
 describe("runLabel", () => {

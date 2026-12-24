@@ -14,6 +14,7 @@ import Section from "src/components/section";
 import { LoadingButton } from "@mui/lab";
 import Iconify from "src/components/iconify";
 import { useValidateCredentials } from "src/api/integrations";
+import { replayBlockProps } from "src/utils/replay-block";
 import { backButtonSx } from "../../styles";
 import { getErrorMessage, unwrapResponse } from "../../utils";
 import { isDestinationListed } from "../../constants";
@@ -268,6 +269,7 @@ export default function MessageQueueCredentials({
             placeholder="my-gcp-project"
           />
           <TextField
+            {...replayBlockProps()}
             label="Service Account JSON"
             value={pubsubServiceAccount}
             onChange={(e) => setPubsubServiceAccount(e.target.value)}

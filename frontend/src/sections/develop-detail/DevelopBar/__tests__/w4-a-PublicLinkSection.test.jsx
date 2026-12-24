@@ -274,6 +274,21 @@ describe("PublicLinkSection", () => {
     expect(screen.getByRole("button", { name: "Turn off" })).toBeTruthy();
   });
 
+  it("keeps the public link out of session replay", () => {
+    state.policy = policy();
+    state.links = [active];
+    render(<PublicLinkSection datasetId="ds" />);
+    const link = screen.getByRole("textbox", { name: "Public link" });
+    expect(link.value).toMatch(/\/shared\//);
+    expect(link.closest("[data-sentry-block].ph-no-capture")).not.toBeNull();
+    // Only the link's own field: the line below it is recorded as before.
+    expect(
+      screen
+        .getByTestId("public-link-line")
+        .closest("[data-sentry-block], .ph-no-capture"),
+    ).toBeNull();
+  });
+
   it("lists legacy pre-versioning public links with a 1-click Reissue button and never crashes", () => {
     state.policy = policy();
     state.links = [

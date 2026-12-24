@@ -2451,6 +2451,209 @@ def test_compare_stats_without_matching_rows_cover_every_row(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stat_type", "stats_reader", "row_ids_position"),
+    [("evaluation", "get_eval_stats", 3), ("run_prompt", "get_prompt_stats", 2)],
+)
+def test_compare_stats_read_each_dataset_with_its_own_matched_rows(
+    auth_client,
+    compare_datasets,
+    compare_eval_metrics,
+    monkeypatch,
+    stat_type,
+    stats_reader,
+    row_ids_position,
+):
+    base = compare_datasets["base_dataset"]
+    other = compare_datasets["other_dataset"]
+    stats = Mock(return_value={})
+    monkeypatch.setattr(f"model_hub.views.develop_dataset.{stats_reader}", stats)
+
+    response = _compare_stats(auth_client, base, [other], stat_type)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    row_ids = {
+        call.args[1]: call.args[row_ids_position] for call in stats.call_args_list
+    }
+    assert row_ids == {
+        str(dataset.id): [str(Row.objects.get(dataset=dataset).id)]
+        for dataset in (base, other)
+    }
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compare_stats_of_a_choices_eval_are_the_shares_of_every_choice(
+    auth_client, organization, workspace, user
+):
+    """The shape the comparison's choices card reads: numbers, 0 for a choice
+    nobody gave."""
+    template = EvalTemplate.objects.create(
+        name="compare-tone",
+        organization=organization,
+        workspace=workspace,
+        config={"output": "choices"},
+        choices=["good", "bad"],
+    )
+    datasets = []
+    for name, answers in (
+        ("Tone base", ('["good"]', '["good"]', '["bad"]')),
+        ("Tone other", ('["bad"]', '["bad"]', '["bad"]')),
+    ):
+        dataset = _compare_dataset(
+            organization, workspace, name, [("alpha", "-"), ("beta", "-"), ("c", "-")]
+        )
+        metric = UserEvalMetric.objects.create(
+            name="Tone",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            dataset=dataset,
+            template=template,
+            config={"mapping": {}},
+        )
+        column = Column.objects.create(
+            name="Tone",
+            dataset=dataset,
+            data_type=DataTypeChoices.ARRAY.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+        )
+        for row, value in zip(
+            Row.objects.filter(dataset=dataset).order_by("order"), answers, strict=True
+        ):
+            Cell.objects.create(dataset=dataset, column=column, row=row, value=value)
+        datasets.append(dataset)
+    base, other = datasets
+
+    response = _compare_stats(auth_client, base, [other], "evaluation")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    for dataset, shares in (
+        (base, {"good": 66.67, "bad": 33.33}),
+        (other, {"good": 0.0, "bad": 100.0}),
+    ):
+        assert result[str(dataset.id)] == [
+            {
+                "name": "compare-tone",
+                "total_choices_avg": shares,
+                "result": [{"name": "Tone", "total_cells": 3, "output": shares}],
+                "output_type": "choices",
+                "id": str(template.id),
+            }
+        ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compare_stats_average_every_matched_row(
+    auth_client, organization, workspace, user
+):
+    """The figures cover each base value that every dataset holds, not only the
+    last one read, and no row that one dataset lacks."""
+    from model_hub.models.run_prompt import RunPrompter
+
+    templates = {
+        output: EvalTemplate.objects.create(
+            name=f"compare-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            config={"output": output},
+        )
+        for output in ("Pass/Fail", "numeric")
+    }
+    datasets = []
+    for name, own_value, verdicts, latencies in (
+        (
+            "Matched base",
+            "base only",
+            ("Passed", "Failed", "Passed"),
+            (1.0, 3000.0, 9000.0),
+        ),
+        (
+            "Matched other",
+            "other only",
+            ("Passed", "Passed", "Failed"),
+            (500.0, 700.0, 9000.0),
+        ),
+    ):
+        dataset = _compare_dataset(
+            organization,
+            workspace,
+            name,
+            [("alpha", "-"), ("beta", "-"), (own_value, "-")],
+        )
+        rows = list(Row.objects.filter(dataset=dataset).order_by("order"))
+        for output, values in (
+            ("Pass/Fail", verdicts),
+            ("numeric", ("1", "2", "3")),
+        ):
+            metric = UserEvalMetric.objects.create(
+                name=output,
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                dataset=dataset,
+                template=templates[output],
+                config={"mapping": {}},
+            )
+            column = Column.objects.create(
+                name=output,
+                dataset=dataset,
+                data_type=DataTypeChoices.TEXT.value,
+                source=SourceChoices.EVALUATION.value,
+                source_id=str(metric.id),
+            )
+            for row, value in zip(rows, values, strict=True):
+                Cell.objects.create(
+                    dataset=dataset, column=column, row=row, value=value
+                )
+        prompter = RunPrompter.objects.create(
+            name="Answer",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            model="gpt-4o-mini",
+        )
+        column = Column.objects.create(
+            name="Answer",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.RUN_PROMPT.value,
+            source_id=str(prompter.id),
+        )
+        for row, latency in zip(rows, latencies, strict=True):
+            Cell.objects.create(
+                dataset=dataset,
+                column=column,
+                row=row,
+                value="ok",
+                response_time=latency,
+                prompt_tokens=10,
+                completion_tokens=20,
+            )
+        datasets.append(dataset)
+    base, other = datasets
+
+    evals = _compare_stats(auth_client, base, [other], "evaluation")
+    assert evals.status_code == status.HTTP_200_OK, evals.content
+    result = evals.json()["result"]
+    # The numeric eval has no figures and is left out, not sent as null.
+    assert [
+        [(entry["output_type"], entry["total_pass_rate"]) for entry in result[key]]
+        for key in (str(base.id), str(other.id))
+    ] == [[("Pass/Fail", 50.0)], [("Pass/Fail", 100.0)]]
+
+    prompts = _compare_stats(auth_client, base, [other], "run_prompt")
+    assert prompts.status_code == status.HTTP_200_OK, prompts.content
+    result = prompts.json()["result"]
+    assert result[str(base.id)]["avg_time"] == 2000.0
+    assert result[str(other.id)]["avg_time"] == 600.0
+    assert result[str(base.id)]["avg_tokens"] == 30
+    # 10 + 20 tokens of a small model cost less than $0.0001, but not nothing.
+    assert 0 < result[str(base.id)]["avg_cost"] < 0.0001
+
+
+@pytest.mark.django_db
 def test_get_compare_evals_list_keeps_eval_when_dataset_has_duplicate_named_metric(
     auth_client, compare_datasets, compare_eval_metrics
 ):

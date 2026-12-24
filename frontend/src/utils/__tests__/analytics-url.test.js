@@ -26,6 +26,11 @@ describe("analyticsUrl", () => {
       "/auth/jwt/invitation/set-password/:uuid/:token",
     ],
     [`/shared/${CODE}`, "/shared/:token"],
+    [`/review/${CODE}?item=i1`, "/review/:token?item=i1"],
+    [
+      "/dashboard/develop/dataset-id/review/queue-id",
+      "/dashboard/develop/dataset-id/review/queue-id",
+    ],
   ])("reports the link %s by its route pattern", (href, expected) => {
     expect(analyticsUrl(href)).toBe(expected);
   });

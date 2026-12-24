@@ -18,6 +18,7 @@ from simulate.services.harness_evals import (
     AGENT_KIND_CHAT,
     AGENT_KIND_VOICE,
     EVAL_RUN_CREDITS,
+    JUDGED_EVAL_RUN_CREDITS,
     MOST_SELECTED_EVALS,
     EvalSelectionRefused,
     UnknownEvalSelection,
@@ -717,7 +718,7 @@ def test_entry_shape(organization, workspace):
         "required_keys": ["agent_prompt", "conversation"],
         "agent_type": "voice",
         "modality": "voice",
-        "credits_per_run": EVAL_RUN_CREDITS,
+        "credits_per_run": JUDGED_EVAL_RUN_CREDITS,
         "charges_judge_tokens": True,
         "inputs": [
             {
@@ -765,9 +766,9 @@ def test_a_custom_entry_reports_its_source_and_kind(organization, workspace):
 
 @pytest.mark.django_db
 def test_cost_fields_follow_the_eval_type(organization, workspace):
-    """Nothing is free. Every eval costs `EVAL_RUN_CREDITS`; only a judged
-    eval — `eval_type` `llm` or `agent` — additionally charges judge tokens,
-    derived from `eval_type`, no new field for it."""
+    """Nothing is free. A code eval costs `EVAL_RUN_CREDITS`; a judged eval —
+    `eval_type` `llm` or `agent` — costs `JUDGED_EVAL_RUN_CREDITS` and charges
+    judge tokens, derived from `eval_type`, no new field for it."""
     _template(
         "my_code_eval",
         ["conversation"],
@@ -784,10 +785,19 @@ def test_cost_fields_follow_the_eval_type(organization, workspace):
     }
     assert cost == {
         "my_code_eval": (EVAL_RUN_CREDITS, False),
-        "conversation_coherence": (EVAL_RUN_CREDITS, True),
+        "conversation_coherence": (JUDGED_EVAL_RUN_CREDITS, True),
     }
     for entry in offered_evals(organization, workspace, "voice"):
         assert "metered" not in entry
+
+
+def test_the_price_of_an_eval_run_is_the_billing_catalogs():
+    """In $1 credits, as the page's other credits: 1,000 code evals are $0.50."""
+    pricing_v2 = pytest.importorskip("ee.cloud.billing.pricing_v2")
+    rates = pricing_v2.load_catalog().usage_rates
+    judged = next(usd for _up_to, usd in rates["eval_judge_runs"].tiers if usd)
+    assert float(rates["eval_code_checks"].usd) == EVAL_RUN_CREDITS == 0.0005
+    assert float(judged) == JUDGED_EVAL_RUN_CREDITS == 0.001
 
 
 @pytest.mark.django_db

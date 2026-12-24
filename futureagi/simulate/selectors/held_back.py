@@ -607,7 +607,9 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     metadata = (run.payload or {}).get("metadata") or {}
     locked_version_id = metadata.get(VERIFY_LOCKED_VERSION_KEY)
     lock = (
-        HarnessLockedVersion.no_workspace_objects.filter(id=locked_version_id)
+        HarnessLockedVersion.no_workspace_objects.filter(
+            id=locked_version_id, environment__organization_id=run.organization_id
+        )
         .values_list("label", "unlocked_at")
         .first()
         if locked_version_id

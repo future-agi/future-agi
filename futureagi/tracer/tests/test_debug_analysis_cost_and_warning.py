@@ -449,7 +449,8 @@ def test_scoring_warning_emitted_when_tool_eval_off_and_env_has_tools(
     assert "may not have done the work" in warning["message"]
     assert "Omega" not in warning["message"]
     assert warning["regrade_call_count"] == 1
-    assert warning["estimated_regrade_credits"] == 2.0
+    # In the $1 credits the run's own cost is shown in.
+    assert warning["estimated_regrade_credits"] == 0.02
     # The warning is the run-level action; the finding itself is listed once,
     # apart from the one-offs, as an issue Omega saw on a passing goal.
     assert result["one_offs"] == []

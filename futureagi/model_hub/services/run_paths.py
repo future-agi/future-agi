@@ -6,9 +6,11 @@ from math import floor, isfinite
 from time import monotonic
 from typing import NoReturn
 
+from model_hub.models.dataset_versions import DatasetVersionItem
+from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentRunItem
 from model_hub.services.experiment_run_traces import _attributes, store_trace_id
-from model_hub.services.experiment_run_writes import RunWriteError
+from model_hub.services.experiment_run_writes import RunWriteError, _planned
 from model_hub.services.persisted_run_comparison import _bindings
 from model_hub.services.results_catalog import ResultsReadError, bounded_list
 from model_hub.services.results_grid import assessed_scores
@@ -478,6 +480,57 @@ def _aggregate(run, attempts, graph_nodes, scored):
     }
 
 
+def _named(checks, names):
+    """Counts per evaluator name; the page prints the key it gets."""
+    out = Counter()  # type: ignore[var-annotated]
+    for key, count in checks.items():
+        out[names.get(key) or "A check"] += count
+    return dict(sorted(out.items()))
+
+
+def _row_labels(run):
+    """Each planned example as the results grid names it (build_rows): its
+    external id, else its place among the planned examples by example id. Empty
+    when the grid could not show the run either."""
+    try:
+        planned = {example_id for example_id, _ in _planned(run)}
+    except RunWriteError:
+        return {}
+    rows = list(
+        DatasetVersionItem.no_workspace_objects.filter(
+            dataset_version_id=run.dataset_version_id,
+            example_id__in=planned,
+            deleted=False,
+        )
+        .order_by("example_id")
+        .values_list("example_id", "external_id")
+    )
+    if len(rows) != len(planned):
+        return {}
+    return {
+        str(example_id): external_id or str(place)
+        for place, (example_id, external_id) in enumerate(rows, 1)
+    }
+
+
+def _name_checks_and_rows(run, result, bindings):
+    """Replace metric ids by evaluator names and fill the example rows' labels."""
+    names = {
+        str(pk): name
+        for pk, name in UserEvalMetric._base_manager.filter(
+            id__in=list(bindings)
+        ).values_list("id", "name")
+    }
+    labels = _row_labels(run) if result["paths"] else {}
+    for path in result["paths"]:
+        path["example_labels"] = [labels.get(row) for row in path["example_rows"]]
+        for step in path["steps"]:
+            if "failing_checks" in step:
+                step["failing_checks"] = _named(step["failing_checks"], names)
+    for node in result["graph"]["nodes"]:
+        node["failing_checks"] = _named(node["failing_checks"], names)
+
+
 def run_paths(run, *, project_ids, deadline=None):
     deadline = deadline if deadline is not None else monotonic() + READ_SECONDS
     items = bounded_list(
@@ -560,6 +613,7 @@ def run_paths(run, *, project_ids, deadline=None):
     traced = [a for a in attempts if a[4] or any(s["graph_id"] for s in a[3])]
     graph_nodes = bool(traced) and all(any(s["graph_id"] for s in a[3]) for a in traced)
     result = _aggregate(run, attempts, graph_nodes, scored)
+    _name_checks_and_rows(run, result, bindings)
     if monotonic() >= deadline:
         _unavailable()
     return result

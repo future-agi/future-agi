@@ -19,6 +19,7 @@ import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import IntegrationAdminOnly from "src/sections/settings/integrations/IntegrationAdminOnly";
 import { useCanManageIntegrations } from "src/sections/settings/integrations/access";
+import { replayBlockProps } from "src/utils/replay-block";
 import {
   SCHEDULE_ADMIN_NOTICE,
   requestErrorMessage,
@@ -212,6 +213,7 @@ function WarehouseEditForm({ schedule, onSaved, onCancel }) {
           {WAREHOUSE_SECRETS[kind].map(([key, label]) => (
             <TextField
               key={key}
+              {...replayBlockProps()}
               size="small"
               label={label}
               multiline={key !== "private_key_passphrase"}

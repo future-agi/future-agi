@@ -262,7 +262,8 @@ def test_run_paths_otel_disabled_returns_200_from_recorded_trace(
         {
             "name": DEFAULT_RECORDED_SPAN_NAME,
             "repeat": 1,
-            "failing_checks": {binding["metric_id"]: 1},
+            # No evaluator row carries this pin's id: a plain word, never the id.
+            "failing_checks": {"A check": 1},
         }
     ]
 
@@ -276,7 +277,7 @@ def test_run_paths_otel_disabled_returns_200_from_recorded_trace(
     assert step_node["avg_latency_ms"] == 150
     assert step_node["total_tokens"] == 130
     assert step_node["total_cost"] == pytest.approx(0.003)
-    assert step_node["failing_checks"] == {binding["metric_id"]: 1}
+    assert step_node["failing_checks"] == {"A check": 1}
 
     edge_pairs = {
         (edge["source"], edge["target"]): edge for edge in result["graph"]["edges"]

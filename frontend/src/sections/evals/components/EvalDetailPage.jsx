@@ -87,6 +87,7 @@ import {
   isTypedEvalType,
   typedEvalLabel,
 } from "src/sections/common/EvalTypes/typedEvalTypes";
+import NotInReleaseChip from "src/components/NotInRelease/NotInReleaseChip";
 import TypedEvalDetail from "../types/TypedEvalDetail";
 import { hasTypedDetail } from "../types/typedViews";
 import AgreementTab from "../alignment/AgreementTab";
@@ -765,6 +766,7 @@ const EvalDetailPage = () => {
     ? resolveVersionEvalType(viewingVersion, evalData)
     : evalData?.eval_type || "llm";
   const showTypedDetail = isTypedEvalType(evalType) && hasTypedDetail(evalType);
+  const typedNotOffered = isTypedEvalType(evalType) && !showTypedDetail;
   const agreementTabs = AgreementTab.ready ? ["agreement"] : [];
   const isSystemEval = evalData?.owner === "system";
   const allowNaShown = allowNaApplies({
@@ -1612,8 +1614,16 @@ const EvalDetailPage = () => {
         </Box>
       )}
 
+      {/* A typed eval this release does not offer: never the judge editor, whose
+          Save would write a judge over its definition. */}
+      {activeTab === "details" && typedNotOffered && (
+        <Box>
+          <NotInReleaseChip />
+        </Box>
+      )}
+
       {/* ═══ Eval Details Tab — playground layout ═══ */}
-      {activeTab === "details" && !showTypedDetail && (
+      {activeTab === "details" && !showTypedDetail && !typedNotOffered && (
         <Box
           sx={{ flex: 1, minHeight: 0, ...(isPhone && { overflowY: "auto" }) }}
         >

@@ -10,10 +10,13 @@ from model_hub.models.remote_eval import RemoteEvalJob
 from model_hub.services.remote_eval import (
     TASK_HARD_LIMIT,
     call_scorer,
-    mapped_inputs,
     validate_task_budget,
 )
-from model_hub.services.remote_eval_runs import persist_child, selected_run
+from model_hub.services.remote_eval_runs import (
+    persist_child,
+    run_inputs,
+    selected_run,
+)
 from tfc.routers import primary_required
 from tfc.temporal import temporal_activity
 
@@ -40,7 +43,7 @@ def score_remote_run(job_id):
         template = job.template
         if template.deleted:
             raise ValueError("Template was deleted")
-        _, items = selected_run(
+        run, items = selected_run(
             template.organization_id, template.workspace_id, job.run_id, job.row_ids
         )
         remote = job.definition["remote"]
@@ -52,7 +55,7 @@ def score_remote_run(job_id):
                 result = call_scorer(
                     remote,
                     credentials,
-                    mapped_inputs(remote, item.input),
+                    run_inputs(remote, run, item),
                     item.output,
                     job.definition["pass_threshold"],
                     trace=(item.metadata or {}).get("trace", []),

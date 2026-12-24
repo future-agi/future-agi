@@ -353,7 +353,12 @@ const SheetTableView = forwardRef((props, ref) => {
         defaultColDef={defaultColDef}
         theme={agTheme}
         columnDefs={columnDefs}
-        rowSelection={{ mode: "multiRow" }}
+        rowSelection={{
+          mode: "multiRow",
+          // Selecting a longer list needs every file's id, which the server
+          // doesn't send: no box there, instead of one that only clears.
+          headerCheckbox: totalRows <= NUMBER_OF_ROWS_THAT_CAN_BE_SELECTED,
+        }}
         rowModelType="serverSide"
         serverSideStoreType="partial"
         suppressServerSideFullWidthLoadingRow={true}

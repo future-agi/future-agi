@@ -11,7 +11,10 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
-import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
+import {
+  creditsFromCents,
+  formatRunCreditsWithUnit,
+} from "src/api/simulate-environments/runCost";
 import PreviewExamples from "src/sections/projects/Insights/PreviewExamples";
 import { insightsErrorMessage } from "src/sections/projects/Insights/insightsApi";
 import { errorStatus } from "src/sections/projects/requestErrors";
@@ -374,7 +377,11 @@ export default function NewRunReport({
             {reason ||
               [
                 `${formatCount(count)} trials`,
-                credits ? creditWords(credits.estimate) : null,
+                // The price comes in cents. A refused report's price is in the
+                // server's own words below.
+                credits && !credits.limited
+                  ? `about ${formatRunCreditsWithUnit(creditsFromCents(credits.estimate))}`
+                  : null,
               ]
                 .filter(Boolean)
                 .join(" · ")}

@@ -310,7 +310,12 @@ def is_owned_recording_object_key(
     ):
         if len(object_key.split("/")) >= 4:
             return True
-    return object_key in _recorded_alk_artifact_keys(resolved_meta)
+    # A recording stored without the org's id names the call it was uploaded for.
+    return (
+        resolved_call is not None
+        and object_key.startswith(f"{_ALK_RECORDING_PREFIX}/{resolved_call}/")
+        and object_key in _recorded_alk_artifact_keys(resolved_meta)
+    )
 
 
 def storage_target_from_recording_url(

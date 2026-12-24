@@ -223,16 +223,24 @@ def run_report(
             "comparable": not differing,
             "differing": differing,
         }
+    from simulate.services.agent_definition import mask_websocket_url
+    from simulate.services.connected_agent_config import is_http_url
     from simulate.services.public_benchmarks import (
         compute_run_official_benchmark_score,
     )
 
+    # Only a tool-routed run's manifest has a binding proof.
+    shown = {field: manifest[field] for field in MANIFEST_FIELDS if field in manifest}
+    agent = shown.get("agent")
+    if isinstance(agent, dict) and is_http_url(agent.get("provider_target_id")):
+        # An HTTP chat agent's target is its endpoint URL, shown as its agent page does.
+        shown["agent"] = {
+            **agent,
+            "provider_target_id": mask_websocket_url(agent["provider_target_id"]),
+        }
     return {
         "run_mode": composition["binding"]["mode"],
-        # Only a tool-routed run's manifest has a binding proof.
-        "manifest": {
-            field: manifest[field] for field in MANIFEST_FIELDS if field in manifest
-        },
+        "manifest": shown,
         "comparability": comparability,
         "coverage": _coverage(environment.organization, composition, suite),
         "use_cases": [

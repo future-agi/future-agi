@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import timedelta
+from uuid import uuid4
 
 from django.db import IntegrityError, transaction
 from django.db.models import Max, Q
@@ -28,7 +29,10 @@ from model_hub.services.http_experiment_source import (
     A2A_TEXT_VARIABLE,
     execute_http_row,
 )
-from model_hub.services.results_root_causes import pinned_score_passes
+from model_hub.services.results_root_causes import (
+    pinned_pass_rule,
+    pinned_score_passes,
+)
 from model_hub.services.version_evaluation_digest import (
     evaluator_digest,
     sha256_of,
@@ -118,7 +122,11 @@ def _pin_evaluators(evaluators, organization_id, workspace_id):
         ).first()
         if version is None:
             raise _error(INVALID_REQUEST, 400)
-        pinned.append(_pin(template, version))
+        pin = _pin(template, version)
+        # Every case gets a verdict, so an evaluator needs a pass/fail rule.
+        if not pinned_pass_rule(pin["binding"]):
+            raise _error(INVALID_REQUEST, 400)
+        pinned.append(pin)
     return pinned
 
 
@@ -551,11 +559,79 @@ def cancel(*, organization, workspace, evaluation_id):
 # ----------------------------------------------------------------- executing
 
 
-def run_evaluator_version(template, version, inputs, organization_id, workspace_id):
-    """Score one answer with one pinned version; ``(status, number)``."""
-    from evaluations.engine.runner import EvalRequest, run_eval
+def _count_run(result, template, model, organization_id):
+    """Count a finished run like any other evaluation run. Never fails the case."""
+    try:
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.config import BillingConfig
+        from ee.usage.services.emitter import emit
+        from ee.usage.utils.event_properties import token_usage_properties
+    except ImportError:
+        return
+    from agentic_eval.core_evals.fi_utils.token_count_helper import usage_cost
+    from sdk.utils.helpers import (
+        _emit_jev_usage,
+        _get_api_call_type,
+        _get_billing_event_type,
+    )
 
     try:
+        if _emit_jev_usage(
+            result.evaluator, org_id=str(organization_id), run_id=str(uuid4())
+        ):
+            return
+        event_type = _get_billing_event_type(
+            _get_api_call_type(model),
+            model,
+            result.model_used,
+            evaluator=result.evaluator,
+            eval_template=template,
+        )
+        cost, unpriced = usage_cost(result.cost, source="version_evaluation")
+        emit(
+            UsageEvent(
+                org_id=str(organization_id),
+                event_type=event_type,
+                amount=1,
+                properties={
+                    "source": "version_evaluation",
+                    "source_id": str(template.id),
+                    "unit": "check" if event_type == "code_evaluator" else "run",
+                    "count_is_runs": True,
+                    "raw_cost_usd": str(
+                        cost + BillingConfig.get().get_eval_per_run_fee()
+                    ),
+                    **unpriced,
+                    **token_usage_properties(result.token_usage),
+                },
+            )
+        )
+    except Exception:
+        logger.warning("version_evaluation_usage_emit_failed", exc_info=True)
+
+
+def run_evaluator_version(template, version, inputs, organization_id, workspace_id):
+    """Score one answer with one pinned version; ``(status, number)``.
+
+    The plan and its limits are checked before the run and the run is counted
+    after it, like any other evaluation run. A run they refuse is an error.
+    """
+    from evaluations.engine.runner import EvalRequest, run_eval
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_run_admission import run_refusal
+    from model_hub.services.eval_template_as_of import template_as_of_version
+
+    try:
+        # The definition the engine builds the evaluator from.
+        scored = (
+            template_as_of_version(template, version)
+            if build_from_version_enabled()
+            else template
+        )
+        model = (scored.config or {}).get("model") or scored.model
+        if run_refusal(organization_id, model, scored, scored.config) is not None:
+            logger.warning("version_evaluation_run_refused")
+            return "error", None
         result = run_eval(
             EvalRequest(
                 eval_template=template,
@@ -568,7 +644,10 @@ def run_evaluator_version(template, version, inputs, organization_id, workspace_
     except Exception:
         logger.exception("version_evaluation_evaluator_failed")
         return "error", None
-    if result.failure:
+    _count_run(result, scored, model, organization_id)
+    # A true or false failure is the judge's verdict; the value carries it.
+    failure: object = result.failure
+    if failure and not isinstance(failure, bool):
         return "error", None
     value = result.value
     if isinstance(value, str):

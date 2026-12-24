@@ -193,6 +193,11 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
 )
 from model_hub.utils.judge_instructions import with_instructions
+from model_hub.utils.remote_address import (
+    config_for_reader,
+    reads_full_addresses,
+    shortened_config,
+)
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
@@ -4273,7 +4278,7 @@ class EvalTemplateDetailView(APIView):
                 aggregation_enabled=template.aggregation_enabled,
                 aggregation_function=template.aggregation_function,
                 composite_child_axis=template.composite_child_axis or "",
-                config=config,
+                config=config_for_reader(config, request),
                 created_at=(
                     template.created_at.isoformat() if template.created_at else ""
                 ),
@@ -4298,6 +4303,7 @@ _COMPOSITE_SINGLE_UPDATE_REFUSAL = (
     "Composite evaluators cannot be updated on this route. "
     "Update them through the composite evaluator endpoint instead."
 )
+_REMOTE_CHILD_REFUSAL = "Remote scorers cannot be used as composite children."
 _NULLABLE_GRADED_UPDATE_KEYS = frozenset({"choice_scores", "jev_mapping"})
 _EVAL_TYPE_ID_MAP = {
     "agent": "AgentEvaluator",
@@ -5000,6 +5006,8 @@ class EvalTemplateVersionListView(APIView):
                 _get_accessible_eval_template_for_request(template_id, request)
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found.")
+            # A version keeps its own definition, whatever type the evaluator has now.
+            shorten = not reads_full_addresses(request)
 
             versions = (
                 EvalTemplateVersion.objects.filter(eval_template_id=template_id)
@@ -5015,6 +5023,8 @@ class EvalTemplateVersionListView(APIView):
                         getattr(v.created_by, "name", "") or v.created_by.email
                     )
                 cs = v.config_snapshot or {}
+                if shorten:
+                    cs = shortened_config(cs)
                 resolved = resolved_snapshot_values(v)
                 items.append(
                     EvalVersionItem(
@@ -5699,6 +5709,8 @@ class CompositeEvalCreateView(APIView):
                         "DAG evaluations cannot be used as composite children. "
                         "Run them separately."
                     )
+                if child.eval_type == "remote":
+                    return self._gm.bad_request(_REMOTE_CHILD_REFUSAL)
 
             # Enforce homogeneity — every child must match the axis.
             # _validate_child_matches_axis is a no-op if axis is empty.
@@ -6136,6 +6148,8 @@ class CompositeEvalDetailView(APIView):
                                 "DAG evaluations cannot be used as composite children. "
                                 "Run them separately."
                             )
+                        if c.eval_type == "remote":
+                            return self._gm.bad_request(_REMOTE_CHILD_REFUSAL)
 
                     # Enforce homogeneity against the effective axis
                     if effective_axis:
@@ -8124,9 +8138,23 @@ class EvalUsageStatsView(APIView):
                     # A stored null reason (older Jev runs) reads as no reason.
                     reason = output_data.get("reason") or ""
                     if isinstance(raw_output, dict):
-                        # Choice object
-                        result_label = raw_output.get("label", "")
+                        # Choice object: {score, choice} or {score, choices}
+                        # (format_eval_value); "label" in an older shape.
+                        picked = (
+                            raw_output.get("label")
+                            or raw_output.get("choice")
+                            or raw_output.get("choices")
+                            or ""
+                        )
+                        result_label = (
+                            ", ".join(map(str, picked))
+                            if isinstance(picked, list)
+                            else str(picked)
+                        )
                         score = raw_output.get("score")
+                    elif isinstance(raw_output, list):
+                        # Several choices without scores
+                        result_label = ", ".join(map(str, raw_output))
                     elif isinstance(raw_output, int | float):
                         score = raw_output
                     elif isinstance(raw_output, str):
@@ -8494,14 +8522,14 @@ class VersionCompareView(APIView):
                 )
 
             # Compare config snapshots
-            config_a = str(va.config_snapshot or {})
-            config_b = str(vb.config_snapshot or {})
+            config_a = va.config_snapshot or {}
+            config_b = vb.config_snapshot or {}
             diffs.append(
                 VersionDiff(
                     field="config_snapshot",
-                    version_a_value=config_a[:500],
-                    version_b_value=config_b[:500],
-                    changed=config_a != config_b,
+                    version_a_value=str(config_for_reader(config_a, request))[:500],
+                    version_b_value=str(config_for_reader(config_b, request))[:500],
+                    changed=str(config_a) != str(config_b),
                 )
             )
 
@@ -10570,6 +10598,13 @@ class DuplicateEvalTemplateView(APIView):
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
+
+            if eval_template.eval_type == "remote":
+                # A copy has no credentials, so it could not be tested, edited
+                # or used to score a run.
+                return self._gm.bad_request(
+                    "Remote scorers cannot be duplicated. Create a new one."
+                )
 
             if EvalTemplate.objects.filter(
                 name=name,

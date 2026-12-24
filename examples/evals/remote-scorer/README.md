@@ -1,5 +1,7 @@
 # Remote scorer · Future AGI eval example
 
+> **Do not use this example yet.** It was written for an earlier request format. Future AGI signs a call as `X-FutureAGI-Signature: sha256=<hex>`, an HMAC-SHA256 of the raw request body with your signing secret, and sends only `inputs` and `output` (plus `trace` when you choose it). `server.py` expects another signature format, so with `--secret` it refuses every signed call.
+
 `server.py` is a stdlib scorer for a **Remote scorer** eval. Future AGI sends it each row and the output, signed, and stores its answer as the eval's score. It checks the signature, rejects a timestamp older than 5 minutes, accepts either signature while a secret rotates, and scores by one documented rule: an order id like `A-1234` in the output gives `0.7`, anything else `0.2`.
 
 ## Run it

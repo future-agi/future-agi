@@ -120,6 +120,23 @@ describe("RlTrainingView", () => {
     expect(live).toHaveTextContent("Running");
   });
 
+  it("shows a run's small charge, never as 0, and what the figure counts", async () => {
+    const [untagged, first] = runsFixture.full.results;
+    reads.body = {
+      ...runsFixture.full,
+      // The server's decimal text of 3,456 tokens at $2 a million.
+      results: [untagged, { ...first, credits: "0.0069120000" }],
+    };
+    renderView();
+    expect(
+      screen.getByText("rebook-ppo-1").closest("tr").cells[8],
+    ).toHaveTextContent("partial0.0069");
+    await userEvent.hover(screen.getByText("Credits"));
+    expect(
+      await screen.findByText(/Sandbox time isn't included/),
+    ).toBeInTheDocument();
+  });
+
   it("lists runs as the read orders them, ten a page", async () => {
     renderView();
     const rows = screen.getAllByRole("row").slice(1);

@@ -15,6 +15,7 @@ import { useFormContext, useWatch } from "react-hook-form";
 import { enqueueSnackbar } from "notistack";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
 import {
   useAgentPlaygroundStore,
   useAgentPlaygroundStoreShallow,
@@ -259,7 +260,9 @@ export default function HttpRequestNodeForm({ nodeId }) {
                 }
                 sx={{ flex: 1 }}
               />
+              {/* Header values, the token and the password: not in replay. */}
               <TextField
+                {...replayBlockProps()}
                 size="small"
                 placeholder="Value or {{variable}}"
                 value={row.value}
@@ -311,6 +314,7 @@ export default function HttpRequestNodeForm({ nodeId }) {
 
           {authType === "bearer" && (
             <FormTextFieldV2
+              {...replayBlockProps()}
               fullWidth
               size="small"
               control={control}
@@ -331,6 +335,7 @@ export default function HttpRequestNodeForm({ nodeId }) {
                 label="Username"
               />
               <FormTextFieldV2
+                {...replayBlockProps()}
                 fullWidth
                 size="small"
                 control={control}

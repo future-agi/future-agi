@@ -900,7 +900,7 @@ def test_two_row_prompt_experiment_runner_with_judge_serves_run_paths_without_ha
     end_node = next(n for n in result["graph"]["nodes"] if n["type"] == "end")
     assert end_node["trace_count"] == 2
     assert end_node["error_count"] == 1
-    assert end_node["failing_checks"] == {str(metric.id): 1}
+    assert end_node["failing_checks"] == {metric.name: 1}
 
 
 @pytest.mark.django_db

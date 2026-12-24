@@ -1,26 +1,42 @@
-"""Timetable validation and slot calculation for experiment schedule configuration."""
+"""Experiment schedules: slots, the tick that starts their runs, and the alerts."""
 
 from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
-from model_hub.models.choices import StatusType
-from model_hub.models.dataset_versions import DatasetVersion
+from model_hub.models.develop_dataset import Dataset
 from model_hub.models.experiment_schedules import ExperimentSchedule
 from model_hub.models.experiments import ExperimentRun, ExperimentsTable
 
 logger = structlog.get_logger(__name__)
-SAVED_VERSION_FORMAT = "dataset-rows-v1"
-FINISHED = ("completed", "failed", "cancelled")
+# partial: the run has ended, but some of its rows failed or were skipped.
+FINISHED = ("completed", "partial", "failed", "cancelled")
 ALERT_KEYS = ("regressed", "improved", "unchanged", "not_comparable")
+
+# Why an experiment can't run on a schedule: the form shows these as they are.
+ONLY_NEWEST_RESULTS = (
+    "This experiment keeps only its newest results, so a scheduled run would "
+    "replace them. Duplicate the experiment and schedule the copy."
+)
+CREATOR_WITHOUT_ACCESS = (
+    "Scheduled runs start in the name of the person who created the experiment, "
+    "and that person can no longer edit here. Duplicate the experiment and "
+    "schedule your copy."
+)
+NO_SCORES_TO_COMPARE = (
+    "Alerts compare recorded scores, and this experiment has an evaluator whose "
+    "results are not recorded per run (a composite one, or one that gives labels "
+    "without scores). Remove the alert emails and the webhook URL to save."
+)
 
 FREQUENCIES = ("daily", "weekly")
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -98,69 +114,108 @@ def slot_key(experiment_id, slot):
     return f"sched-{experiment_id}-{slot.astimezone(UTC):%Y%m%dT%H%M%SZ}"
 
 
-def newest_saved_version(dataset_id):
-    return (
-        DatasetVersion.no_workspace_objects.filter(
-            dataset_id=dataset_id,
-            deleted=False,
-            metadata__snapshot_format=SAVED_VERSION_FORMAT,
-        )
-        .order_by("-created_at", "-id")
-        .first()
-    )
+def run_workspace(experiment):
+    """The live workspace a scheduled run starts in; raises when there is none.
 
-
-def start_scheduled_run(experiment, version, execution_key):
-    """Start one re-run of the experiment the way Re-run does; return the run id.
-
-    The execution key makes a repeated start of the same slot a no-op.
+    Nobody presses Re-run for a scheduled run, so the experiment's creator
+    answers for it: they must still be able to write in the workspace.
     """
-    from model_hub.models.native_experiment_runs import NativeExperimentSnapshot
     from model_hub.services import experiment_target_admission as target_admission
-    from model_hub.services.experiment_submit import admit_submission, stage_rerun_batch
 
-    if not NativeExperimentSnapshot.objects.filter(
-        experiment_id=experiment.id
-    ).exists():
-        from tfc.temporal.experiments import start_experiment_v2_workflow
+    context = target_admission._execution_context(experiment.dataset, experiment.user)
+    if not experiment.user.can_write_to_workspace(context.workspace):
+        raise target_admission.AgentTargetNotQualified()
+    return context.workspace
 
-        target_admission.experiments_admitted([str(experiment.id)], request=None)
-        ExperimentsTable.no_workspace_objects.filter(pk=experiment.pk).update(
-            status=StatusType.QUEUED.value
-        )
-        start_experiment_v2_workflow(
-            experiment_id=str(experiment.id), max_concurrent_rows=10
-        )
-        return None
-    known = set(
-        ExperimentRun.no_workspace_objects.filter(
-            experiment_id=experiment.id
-        ).values_list("id", flat=True)
+
+def schedule_refusal(experiment, *, alerts=False):
+    """Why the experiment can't run on a schedule, worded for its form, or None.
+
+    With ``alerts``, also why its runs could not raise a regression alert.
+    """
+    from model_hub.services.experiment_submit import (
+        evaluators_without_version,
+        records_runs,
     )
-    data = {"experiment_ids": [str(experiment.id)], "max_concurrent_rows": 10}
+    from model_hub.services.experiment_target_admission import AgentTargetNotQualified
+
+    if not records_runs(experiment):
+        return ONLY_NEWEST_RESULTS
+    try:
+        run_workspace(experiment)
+    except AgentTargetNotQualified:
+        return CREATOR_WITHOUT_ACCESS
+    if alerts and evaluators_without_version(experiment):
+        return NO_SCORES_TO_COMPARE
+    return None
+
+
+def start_scheduled_run(experiment, execution_key):
+    """Start one re-run of the experiment the way Re-run does; return a run id.
+
+    It runs the rows the experiment was created with, as Re-run does. The
+    execution key makes a repeated start of the same slot a no-op.
+    """
+    from model_hub.models.native_experiment_runs import NativeRunBinding
+    from model_hub.services import experiment_target_admission as target_admission
+    from model_hub.services.experiment_submit import (
+        admit_submission,
+        stage_rerun_batch,
+        state_of,
+    )
+    from model_hub.services.http_experiment_source import (
+        bind_http_submission,
+        http_source_ids,
+    )
+
+    experiment_id = str(experiment.id)
+    workspace = run_workspace(experiment)
     with transaction.atomic():
-        locked = list(
-            ExperimentsTable.no_workspace_objects.select_for_update(
-                of=("self",)
-            ).filter(pk=experiment.pk, deleted=False)
+        # The dataset before the experiment, as Re-run and the workers lock them.
+        Dataset.no_workspace_objects.select_for_update(of=("self",)).get(
+            pk=experiment.dataset_id
         )
-        if not locked:
-            return None
-        target_admission.experiments_admitted([str(experiment.id)], request=None)
-        admissions = stage_rerun_batch(
-            locked,
-            data,
-            experiment.dataset.workspace,
-            execution_key=execution_key,
+        locked = ExperimentsTable.no_workspace_objects.select_for_update(
+            of=("self",)
+        ).get(pk=experiment.pk)
+        target_admission.experiments_admitted([experiment_id], request=None)
+        state = state_of(locked)
+        unconfirmed = str(state.get("execution_key") or "")
+        if state.get("state") == "pending" and unconfirmed.startswith(
+            f"sched-{experiment_id}-"
+        ):
+            # An earlier slot's start was never confirmed, and nothing else can
+            # start before it: finish that one.
+            execution_key = unconfirmed
+        data: dict[str, Any] = {"experiment_ids": [experiment_id]}
+        if "max_concurrency" not in (locked.run_policy or {}):
+            data["max_concurrent_rows"] = 10
+        admission_id = stage_rerun_batch(
+            [locked], data, workspace, execution_key=execution_key
+        )[experiment_id]
+        if (
+            http_source_ids(locked)
+            and state_of(locked).get("admission_id") == admission_id
+        ):
+            bind_http_submission(locked, admission_id, retry=True)
+    admit_submission(experiment_id, admission_id)
+    run_id = (
+        NativeRunBinding.objects.filter(
+            snapshot__experiment_id=experiment.id, execution_id=admission_id
         )
-    admit_submission(str(experiment.id), admissions[str(experiment.id)])
-    fresh = (
-        ExperimentRun.no_workspace_objects.filter(experiment_id=experiment.id)
-        .exclude(id__in=known)
-        .order_by("-created_at")
+        .values_list("run_id", flat=True)
         .first()
     )
-    return str(fresh.id) if fresh else None
+    return str(run_id) if run_id else None
+
+
+def _live_schedules():
+    """Schedules that are on, of an experiment, dataset and workspace still there."""
+    return ExperimentSchedule.no_workspace_objects.filter(
+        frequency__in=FREQUENCIES,
+        experiment__deleted=False,
+        experiment__dataset__deleted=False,
+    ).exclude(experiment__dataset__workspace__is_active=False)
 
 
 def dispatch_due_schedules(*, now=None):
@@ -172,50 +227,65 @@ def dispatch_due_schedules(*, now=None):
     """
     now = now or timezone.now()
     started = []
-    ids = ExperimentSchedule.no_workspace_objects.filter(
-        frequency__in=FREQUENCIES, experiment__deleted=False
-    ).values_list("pk", flat=True)
-    for schedule_id in list(ids):
-        with transaction.atomic():
-            schedule = (
-                ExperimentSchedule.no_workspace_objects.select_for_update(of=("self",))
-                .select_related("experiment", "experiment__dataset")
-                .filter(pk=schedule_id, frequency__in=FREQUENCIES)
-                .first()
-            )
-            if schedule is None:
-                continue
-            slot = schedule_slot(schedule, now)
-            if slot is None or (
-                schedule.last_slot_at and schedule.last_slot_at >= slot
-            ):
-                continue
-            experiment = schedule.experiment
-            version = newest_saved_version(experiment.dataset_id)
-            if version is None:
-                continue
-            previous = schedule.last_slot_at
-            schedule.last_slot_at = slot
-            schedule.save(update_fields=["last_slot_at", "updated_at"])
+    for schedule_id in list(_live_schedules().values_list("pk", flat=True)):
         try:
-            run_id = start_scheduled_run(
-                experiment, version, slot_key(experiment.id, slot)
-            )
-        except Exception as error:  # noqa: BLE001 - per-schedule tick boundary; rolls back slot
-            ExperimentSchedule.no_workspace_objects.filter(
-                pk=schedule_id, last_slot_at=slot
-            ).update(last_slot_at=previous)
+            experiment_id = _start_due_slot(schedule_id, now)
+        except Exception as error:  # noqa: BLE001 - one schedule never stops the others
             logger.warning(
                 "experiment_schedule_start_failed",
-                experiment_id=str(experiment.id),
+                schedule_id=str(schedule_id),
                 error_type=type(error).__name__,
             )
             continue
-        ExperimentSchedule.no_workspace_objects.filter(pk=schedule_id).update(
-            last_run_at=now, last_run_id=run_id
-        )
-        started.append(str(experiment.id))
+        if experiment_id:
+            started.append(experiment_id)
     return started
+
+
+def _start_due_slot(schedule_id, now):
+    """Claim and start the schedule's latest slot; the experiment id if it started."""
+    from model_hub.services.experiment_submit import SubmissionCancelled
+
+    with transaction.atomic():
+        schedule = (
+            _live_schedules()
+            .select_for_update(of=("self",))
+            .select_related("experiment", "experiment__dataset")
+            .filter(pk=schedule_id)
+            .first()
+        )
+        if schedule is None:
+            return None
+        slot = schedule_slot(schedule, now)
+        if slot is None or (schedule.last_slot_at and schedule.last_slot_at >= slot):
+            return None
+        experiment = schedule.experiment
+        refusal = schedule_refusal(experiment)
+        previous = schedule.last_slot_at
+        schedule.last_slot_at = slot
+        schedule.save(update_fields=["last_slot_at", "updated_at"])
+    if refusal is not None:
+        # The slot is spent, so this is said once per slot, not on every tick.
+        logger.info(
+            "experiment_schedule_slot_skipped",
+            experiment_id=str(experiment.id),
+            reason=refusal,
+        )
+        return None
+    try:
+        run_id = start_scheduled_run(experiment, slot_key(experiment.id, slot))
+    except SubmissionCancelled:
+        # Someone stopped this slot's run before it had started: leave it stopped.
+        return None
+    except Exception:
+        ExperimentSchedule.no_workspace_objects.filter(
+            pk=schedule_id, last_slot_at=slot
+        ).update(last_slot_at=previous)
+        raise
+    ExperimentSchedule.no_workspace_objects.filter(pk=schedule_id).update(
+        last_run_at=now, last_run_id=run_id
+    )
+    return str(experiment.id)
 
 
 def send_alert_email(emails, payload):
@@ -282,12 +352,52 @@ def regression_counts(experiment, run_id):
     return {"baseline_run_id": baseline, **totals}
 
 
+def slot_runs(run_id):
+    """Every recorded run of the slot that ``run_id`` belongs to.
+
+    An experiment with several variants records one run for each of them, all
+    under one execution.
+    """
+    from model_hub.models.native_experiment_runs import NativeRunBinding
+
+    execution = NativeRunBinding.objects.filter(run_id=run_id).values("execution_id")
+    return list(
+        ExperimentRun.no_workspace_objects.filter(
+            Q(pk=run_id) | Q(native_binding__execution_id__in=execution)
+        ).order_by("created_at", "id")
+    )
+
+
+def _worst_regression(schedule, runs):
+    """The ended run with the most regressions past the threshold, or None."""
+    worst = None
+    for run in runs:
+        if run.status not in ("completed", "partial"):
+            continue
+        try:
+            counts = regression_counts(schedule.experiment, run.id)
+        except Exception as error:  # noqa: BLE001 - one run's check never stops the tick
+            logger.warning(
+                "experiment_schedule_check_failed",
+                experiment_id=str(schedule.experiment_id),
+                error_type=type(error).__name__,
+            )
+            continue
+        if counts is None or counts["regressed"] <= schedule.threshold:
+            continue
+        if worst is None or counts["regressed"] > worst[1]["regressed"]:
+            worst = (run, counts)
+    return worst
+
+
 def check_finished_runs():
     """Compare each finished scheduled run to baseline once; alert past threshold."""
     alerted = []
-    pending = ExperimentSchedule.no_workspace_objects.filter(
-        last_run_id__isnull=False, experiment__deleted=False
-    ).exclude(alerted_run_id=F("last_run_id"))
+    pending = (
+        _live_schedules()
+        .filter(last_run_id__isnull=False)
+        .exclude(alerted_run_id=F("last_run_id"))
+    )
     for schedule_id in list(pending.values_list("pk", flat=True)):
         with transaction.atomic():
             schedule = (
@@ -298,27 +408,16 @@ def check_finished_runs():
             )
             if schedule is None or schedule.alerted_run_id == schedule.last_run_id:
                 continue
-            run = ExperimentRun.no_workspace_objects.filter(  # type: ignore[misc]
-                pk=schedule.last_run_id
-            ).first()
-            if run is None or run.status not in FINISHED:
+            runs = slot_runs(schedule.last_run_id)
+            if not runs or any(run.status not in FINISHED for run in runs):
                 continue
-            # Claim the run before delivering: one alert per run, never a retry storm.
+            # Claim the slot before delivering: one alert per slot, never a retry storm.
             schedule.alerted_run_id = schedule.last_run_id
             schedule.save(update_fields=["alerted_run_id", "updated_at"])
-        if run.status != "completed":
+        worst = _worst_regression(schedule, runs)
+        if worst is None:
             continue
-        try:
-            counts = regression_counts(schedule.experiment, run.id)
-        except Exception as error:  # noqa: BLE001 - per-schedule alert check boundary; continues tick
-            logger.warning(
-                "experiment_schedule_check_failed",
-                experiment_id=str(schedule.experiment_id),
-                error_type=type(error).__name__,
-            )
-            continue
-        if counts is None or counts["regressed"] <= schedule.threshold:
-            continue
+        run, counts = worst
         payload = {
             "experiment_id": str(schedule.experiment_id),
             "experiment_name": schedule.experiment.name,
@@ -350,7 +449,7 @@ def _deliver(schedule, payload):
 
 
 def run_schedule_tick(*, now=None):
-    return {
-        "started": dispatch_due_schedules(now=now),
-        "alerted": check_finished_runs(),
-    }
+    # Alerts first: starting a slot that waited for the last run to finish
+    # replaces the run that the alert is about.
+    alerted = check_finished_runs()
+    return {"started": dispatch_due_schedules(now=now), "alerted": alerted}

@@ -49,8 +49,8 @@ export const COMPARE_POLL_MS = 5000;
 
 /**
  * POST …/agreement/: score the source's labelled rows with another judge
- * model. This is the only call here that runs a judge and is charged; the
- * scores are stored as an evaluation on the same dataset.
+ * model. Its judge calls are charged like any evaluation run (Improve judge's
+ * are too); the scores are stored as an evaluation on the same dataset.
  */
 export function useScoreJudge(templateId) {
   const queryClient = useQueryClient();

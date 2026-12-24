@@ -47,6 +47,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { useAlertStore } from "../store/useAlertStore";
 import { useAlertSheetView } from "../store/useAlertSheetView";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
@@ -1300,6 +1301,7 @@ export default function AlertSettingsForm({
                   }}
                 >
                   <FormTextFieldV2
+                    {...replayBlockProps()}
                     control={control}
                     required
                     placeholder="Enter webhook URL"
@@ -1330,6 +1332,7 @@ export default function AlertSettingsForm({
                   }}
                 >
                   <FormTextFieldV2
+                    {...replayBlockProps()}
                     control={control}
                     required
                     placeholder="Enter webhook URL (e.g. https://example.com/webhook)"
@@ -1357,7 +1360,8 @@ export default function AlertSettingsForm({
                     helperText="From an Events API v2 integration of a PagerDuty service"
                     size="small"
                     fullWidth
-                    inputProps={{ autoComplete: "off" }}
+                    fieldType="password"
+                    inputProps={{ autoComplete: "new-password" }}
                   />
                 </Stack>
               </ShowComponent>

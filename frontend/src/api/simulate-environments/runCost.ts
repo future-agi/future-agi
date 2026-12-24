@@ -28,6 +28,15 @@ export const SIMULATION_CREDIT_RATE_LABEL = `$${SIMULATION_CREDIT_USD.toLocaleSt
   { maximumFractionDigits: 2 },
 )}/credit`;
 
+/**
+ * Credits for an amount the API counts in US cents: what AI model use is
+ * metered in on every plan (a build's `consumption.ai_credits`, and the
+ * estimates of an analysis, a question or a report). Shown as sent, $0.24
+ * would read as 24 credits beside a run's $1 credits.
+ */
+export const creditsFromCents = (cents: number): number =>
+  cents / (100 * SIMULATION_CREDIT_USD);
+
 /** A credit amount as the API sends it: a number, or a decimal string ("130.00"). */
 export type CreditAmount = number | string | null | undefined;
 
@@ -104,13 +113,25 @@ export const runCostDetailKey = (executionId: string | null | undefined) =>
   ["simulate-run-cost-detail", executionId] as const;
 
 /**
+ * A credit total to the cent ("18.5", "1,200.25"). Below a cent it keeps two
+ * significant digits ("0.0069"), so a small charge never reads as 0.
+ */
+export function formatCreditTotal(value: number): string {
+  return value !== 0 && Math.abs(value) < 0.01
+    ? value.toLocaleString("en-US", { maximumSignificantDigits: 2 })
+    : value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
+/**
  * Format a credit value for display: integers and numbers >= 10 show whole
  * credits with grouping ("1,200"); smaller fractional figures keep up to 2
- * decimals without trailing zeros ("4.5", "0.25").
+ * decimals without trailing zeros ("4.5", "0.25"), and an amount under a cent
+ * two significant digits ("0.0025").
  */
 export function formatRunCredits(amount: CreditAmount): string {
   const value = parseCredits(amount);
   if (value == null) return "0";
+  if (Math.abs(value) < 0.01) return formatCreditTotal(value);
   const rounded =
     Math.abs(value) >= 10 || Number.isInteger(value)
       ? Math.round(value)

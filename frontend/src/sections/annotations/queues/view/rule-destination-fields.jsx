@@ -13,6 +13,7 @@ import {
   useDevelopDatasetList,
   useGetDatasetColumns,
 } from "src/api/develop/develop-detail";
+import { replayBlockProps } from "src/utils/replay-block";
 import { isPairwiseQueue } from "../constants";
 import { getDatasetOptionId } from "../utils/automation-rule-utils";
 
@@ -114,6 +115,7 @@ function WebhookFields({ value, onChange }) {
   return (
     <Stack spacing={1.5}>
       <TextField
+        {...replayBlockProps()}
         size="small"
         label="Webhook URL"
         required

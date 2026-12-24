@@ -36,7 +36,11 @@ from tracer.services.feedback_score_alerts import (
     alert_label,
     label_options,
 )
-from tracer.utils.monitor import monitor_eval_output, uses_choice_threshold
+from tracer.utils.monitor import (
+    TOPIC_METRIC_TYPES,
+    monitor_eval_output,
+    uses_choice_threshold,
+)
 from tracer.utils.monitor_anomaly import (
     MAX_HISTORY_PERIODS,
     MAX_STD_MULTIPLIER,
@@ -48,6 +52,24 @@ from tracer.validators import validate_slack_webhook_url
 OBSERVATION_SPAN_TYPES = [t[0] for t in ObservationSpan.OBSERVATION_SPAN_TYPES]
 
 CHOOSE_FEEDBACK_LABEL = "Choose a feedback label of this project."
+
+# What a topic alert watches is its topic (``metric``), its condition
+# (``filters``) and a threshold in that condition's unit. Only the topic alert
+# API writes the three together; one saved without them would never fire.
+TOPIC_RULE_FIELDS = frozenset(
+    {
+        "project",
+        "metric_type",
+        "metric",
+        "threshold_metric_value",
+        "threshold_type",
+        "threshold_operator",
+        "critical_threshold_value",
+        "warning_threshold_value",
+        "filters",
+    }
+)
+SET_ON_TOPIC_PAGE = "A topic alert is added and changed on its topic page."
 
 # The fields that say what an anomaly alert watches and how. A change of any of
 # them makes what the last check found meaningless, so the alert learns again.
@@ -710,7 +732,11 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
             {"project", "metric_type", "metric", "threshold_metric_value", "filters"}
             & set(data)
         )
-        if about_the_rule or not is_feedback:
+        if full_data.get("metric_type") in TOPIC_METRIC_TYPES:
+            # Muting, renaming or sending one elsewhere still goes through.
+            if self.instance is None or TOPIC_RULE_FIELDS & set(data):
+                raise serializers.ValidationError({"metric_type": SET_ON_TOPIC_PAGE})
+        elif about_the_rule or not is_feedback:
             if self._validate_metric_type(full_data, choice_from_row=choice_from_row):
                 validated_data["threshold_metric_value"] = None
         if is_feedback and about_the_rule:

@@ -24,7 +24,13 @@ from simulate.models import (
     RlEvaluation,
     RlSession,
 )
-from simulate.services import rl_built, rl_credits, rl_runs, rl_sessions
+from simulate.services import (
+    harness_usage,
+    rl_built,
+    rl_credits,
+    rl_runs,
+    rl_sessions,
+)
 from simulate.services.hosted_harness import project_terminal_job_onto_run
 from simulate.tests.test_rl_front_door import BASE, ENV, _call, _content, _create, _open
 from simulate.tests.test_rl_front_door import provider as _provider_fixture
@@ -398,6 +404,114 @@ def test_terminal_hosted_run_records_daily_cap_message(
     )
 
 
+# US dollars per unit of the dimensions the usage consumer writes an attempt's events on
+# (billing.yaml); separate voice minutes have no price under Pricing V2.
+_UNIT_USD = {
+    "text_sim_tokens": Decimal("0.000002"),
+    "simulate_text_tokens": Decimal("0.000002"),
+    "rl_environment_model_usd": Decimal("1.2"),
+    "voice_sim_minutes": Decimal("0"),
+}
+
+
+def _priced(monkeypatch):
+    monkeypatch.setattr(rl_credits, "is_oss", lambda: False)
+    monkeypatch.setattr(
+        harness_usage,
+        "dimension_unit_usd",
+        lambda dimension, **_kwargs: _UNIT_USD[dimension],
+    )
+
+
+@pytest.mark.parametrize(
+    ("new_pricing", "event_type", "dimension", "unit_usd"),
+    [
+        (True, "text_call", "simulate_text_tokens", "0.000002"),
+        (True, "rl_environment_model_micros", "rl_environment_model_usd", "1.2"),
+        (False, "text_call", "text_sim_tokens", "0.000002"),
+    ],
+)
+def test_an_attempts_events_are_counted_on_a_dimension_with_a_price(
+    monkeypatch, new_pricing, event_type, dimension, unit_usd
+):
+    """The dimensions of the rows below are the ones billing really writes, on plans
+    from before Pricing V2 and on the new ones."""
+    consumer = pytest.importorskip("ee.cloud.billing.consumer")
+    from ee.usage.services.config import BillingConfig
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(
+        harness_usage, "_org_uses_v2_pricing", lambda _org_id: new_pricing
+    )
+    written, _divisor, _per_call = consumer._resolve_event_mapping(
+        BillingConfig.get(),
+        event_type,
+        consumer._load_v2_catalog_safe(),
+        v2_first=new_pricing,
+    )
+    assert written == dimension
+    price = harness_usage.dimension_unit_usd(written, org_id=str(uuid.uuid4()))
+    assert price == Decimal(unit_usd)
+
+
+def test_hosted_credits_count_the_model_cost_event_and_leave_unpriced_minutes_out(
+    organization, lock, monkeypatch
+):
+    from ee.usage.models.usage import UsageEventLog
+
+    now = timezone.now()
+    job = lock.environment
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=98,
+        expires_at=now,
+        usage_report={
+            "records": [
+                {
+                    "id": "rec-model",
+                    "scenario_key": "priced",
+                    "amount": 900,
+                    "provider_cost_usd": 0.5,
+                },
+                {"id": "rec-voice", "scenario_key": "voice", "amount": 3},
+            ]
+        },
+    )
+    for record, event_type, dimension, raw, display in (
+        # emit_rl_environment_model_usage sends micros; the consumer writes dollars.
+        (
+            "rl-model:rec-model",
+            "rl_environment_model_micros",
+            "rl_environment_model_usd",
+            "500000",
+            "0.500000",
+        ),
+        ("rec-voice", "voice_call", "voice_sim_minutes", "3", "3.000000"),
+    ):
+        UsageEventLog.objects.create(
+            event_id=uuid.uuid5(attempt.id, record),
+            organization=organization,
+            event_type=event_type,
+            dimension=dimension,
+            amount_raw=Decimal(raw),
+            amount_display=Decimal(display),
+            period="2026-12",
+            timestamp=now,
+        )
+    priced, voice = (
+        SimpleNamespace(
+            id=uuid.uuid4(), job_id=job.id, source_scenario=None, execution_key=key
+        )
+        for key in ("priced", "voice")
+    )
+
+    _priced(monkeypatch)
+    by_exec = rl_credits.hosted_execution_credits([priced, voice])
+    assert by_exec[priced.id] == Decimal("0.60")
+    # Its minutes have no price of their own: not priced, never free.
+    assert by_exec[voice.id] is None
+
+
 def test_credits_lookup_helper_for_sessions_executions_and_oss(
     organization, lock, monkeypatch
 ):
@@ -422,20 +536,21 @@ def test_credits_lookup_helper_for_sessions_executions_and_oss(
         event_id=rl_sessions._usage_event_id(session),
         organization=organization,
         event_type="text_call",
-        dimension="ai_credits",
-        amount_raw=Decimal("12.500000"),
-        amount_display=Decimal("12.500000"),
+        dimension="simulate_text_tokens",
+        amount_raw=Decimal("3456"),
+        amount_display=Decimal("3456.000000"),
         period="2026-12",
         timestamp=now,
     )
 
-    monkeypatch.setattr(rl_credits, "is_oss", lambda: False)
+    _priced(monkeypatch)
     by_session = rl_credits.session_credits([session, no_row_session])
-    assert by_session[session.id] == Decimal("12.500000")
+    # 3,456 tokens at $2 a million, in $1 credits.
+    assert by_session[session.id] == Decimal("0.006912")
     assert by_session[no_row_session.id] is None
-    assert rl_credits.format_credits(by_session[session.id]) == "12.500000"
+    assert rl_credits.format_credits(by_session[session.id]).startswith("0.006912")
     total, partial = rl_credits.sum_credits(by_session.values())
-    assert total == Decimal("12.500000")
+    assert total == Decimal("0.006912")
     assert partial is True
 
     # Hosted execution credits lookup.
@@ -461,14 +576,14 @@ def test_credits_lookup_helper_for_sessions_executions_and_oss(
         event_id=uuid.uuid5(attempt.id, "rec-1"),
         organization=organization,
         event_type="text_call",
-        dimension="ai_credits",
-        amount_raw=Decimal("3.250000"),
-        amount_display=Decimal("3.250000"),
+        dimension="text_sim_tokens",
+        amount_raw=Decimal("1500000"),
+        amount_display=Decimal("1500000.000000"),
         period="2026-12",
         timestamp=now,
     )
     by_exec = rl_credits.hosted_execution_credits([execution])
-    assert by_exec[execution.id] == Decimal("3.250000")
+    assert by_exec[execution.id] == Decimal("3")
 
     # OSS mode always returns None.
     monkeypatch.setattr(rl_credits, "is_oss", lambda: True)
@@ -532,9 +647,9 @@ def test_hosted_execution_event_ids_avoids_multi_trial_double_count(
         event_id=uuid.uuid5(attempt.id, "rec-t1"),
         organization=organization,
         event_type="text_call",
-        dimension="ai_credits",
-        amount_raw=Decimal("2.000000"),
-        amount_display=Decimal("2.000000"),
+        dimension="simulate_text_tokens",
+        amount_raw=Decimal("1000000"),
+        amount_display=Decimal("1000000.000000"),
         period="2026-12",
         timestamp=now,
     )
@@ -542,9 +657,9 @@ def test_hosted_execution_event_ids_avoids_multi_trial_double_count(
         event_id=uuid.uuid5(attempt.id, "rec-t2"),
         organization=organization,
         event_type="text_call",
-        dimension="ai_credits",
-        amount_raw=Decimal("5.000000"),
-        amount_display=Decimal("5.000000"),
+        dimension="simulate_text_tokens",
+        amount_raw=Decimal("2500000"),
+        amount_display=Decimal("2500000.000000"),
         period="2026-12",
         timestamp=now,
     )
@@ -567,7 +682,7 @@ def test_hosted_execution_event_ids_avoids_multi_trial_double_count(
         execution_key="",
     )
 
-    monkeypatch.setattr(rl_credits, "is_oss", lambda: False)
+    _priced(monkeypatch)
     by_exec = rl_credits.hosted_execution_credits([trial_1, trial_2, legacy])
     assert by_exec[trial_1.id] == Decimal("2.000000")
     assert by_exec[trial_2.id] == Decimal("5.000000")

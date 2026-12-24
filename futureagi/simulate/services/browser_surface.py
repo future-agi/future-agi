@@ -1548,17 +1548,41 @@ def surface_summary_from_metadata(
     }
 
 
-def _resolve_media_url(raw_url: str, object_key: str | None = None) -> str:
+def _call_organization_id(call_execution: Any) -> str:
+    """The organization the call's run belongs to, or "" when it is not known."""
+    test_execution = getattr(call_execution, "test_execution", None)
+    run_test = getattr(test_execution, "run_test", None)
+    return str(getattr(run_test, "organization_id", None) or "")
+
+
+def _is_own_trial_media(object_key: str, organization_id: str) -> bool:
+    """Whether ``object_key`` names trial media stored for ``organization_id``
+    (``harness-trial-media/<organization>/<job>/<digest>``)."""
+    from simulate.services.harness_storage import TRIAL_MEDIA_PREFIX
+
+    return (
+        bool(organization_id)
+        and object_key.startswith(f"{TRIAL_MEDIA_PREFIX}{organization_id}/")
+        and all(part not in ("", ".", "..") for part in object_key.split("/"))
+    )
+
+
+def _resolve_media_url(
+    raw_url: str, object_key: str | None = None, *, organization_id: str = ""
+) -> str:
     """Resolve a safe browser-reachable URL for trial visual media.
 
     When ``object_key`` sits under a private storage prefix (e.g. ``harness-trial-media/``),
-    mint a short-lived presigned URL on read via ``artifact_read_url``. Otherwise validate
-    ``raw_url`` against safe HTTP(S) schemes.
+    mint a short-lived presigned URL on read via ``artifact_read_url`` for the trial media of
+    ``organization_id``, the call's own organization; any other private key has no URL.
+    Otherwise validate ``raw_url`` against safe HTTP(S) schemes.
     """
     if isinstance(object_key, str) and object_key.strip():
         from tfc.utils.storage_client import PRIVATE_PREFIXES
 
         if object_key.startswith(PRIVATE_PREFIXES):
+            if not _is_own_trial_media(object_key, organization_id):
+                return ""
             from simulate.services.hosted_harness_ingestion import artifact_read_url
 
             signed = artifact_read_url(object_key)
@@ -1914,10 +1938,9 @@ def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
             # Minimap image itself was rendered with truth markers; withhold while non-terminal.
             minimap = None
         else:
-            mm_key = raw_minimap.get("object_key")
+            # A panel's picture is shown by its URL.
             mm_url = _resolve_media_url(
-                str(raw_minimap.get("url") or raw_minimap.get("render_url") or ""),
-                mm_key if isinstance(mm_key, str) else None,
+                str(raw_minimap.get("url") or raw_minimap.get("render_url") or "")
             )
             minimap = {}
             if mm_url:
@@ -1940,14 +1963,8 @@ def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
                 and raw_minimap["png_base64"].strip()
             ):
                 minimap["png_base64"] = raw_minimap["png_base64"].strip()
-    elif isinstance(raw.get("minimap_url"), str) or isinstance(
-        raw.get("minimap_object_key"), str
-    ):
-        mm_key = raw.get("minimap_object_key")
-        mm_url = _resolve_media_url(
-            str(raw.get("minimap_url") or ""),
-            mm_key if isinstance(mm_key, str) else None,
-        )
+    elif isinstance(raw.get("minimap_url"), str):
+        mm_url = _resolve_media_url(raw["minimap_url"])
         if mm_url:
             minimap = {"url": mm_url}
 
@@ -2135,21 +2152,14 @@ def _sanitize_aesthetic_verdict(raw: Any) -> dict[str, Any] | None:
     render_url: str | None = None
     raw_ref = raw.get("render_ref") or raw.get("render")
     if isinstance(raw_ref, Mapping):
-        ref_key = raw_ref.get("object_key")
+        # A panel's picture is shown by its URL.
         render_url = _resolve_media_url(
-            str(raw_ref.get("url") or raw_ref.get("render_url") or ""),
-            ref_key if isinstance(ref_key, str) else None,
+            str(raw_ref.get("url") or raw_ref.get("render_url") or "")
         )
     elif isinstance(raw_ref, str) and raw_ref.strip():
-        render_url = _resolve_media_url(raw_ref.strip(), None)
-    elif isinstance(raw.get("render_url"), str) or isinstance(
-        raw.get("render_object_key"), str
-    ):
-        ref_key = raw.get("render_object_key")
-        render_url = _resolve_media_url(
-            str(raw.get("render_url") or ""),
-            ref_key if isinstance(ref_key, str) else None,
-        )
+        render_url = _resolve_media_url(raw_ref.strip())
+    elif isinstance(raw.get("render_url"), str):
+        render_url = _resolve_media_url(raw["render_url"])
 
     raw_admissible = raw.get("admissible")
     if not isinstance(raw_admissible, bool) and isinstance(raw.get("passed"), bool):
@@ -2189,12 +2199,13 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
 
     Returns ``None`` for standard voice/chat calls with no visual artifacts so existing
     call drawers remain completely unaffected. Validates all emitted media URLs and
-    mints short-lived presigned URLs on read for objects under private storage prefixes.
+    mints short-lived presigned URLs on read for the organization's own stored trial media.
     """
     meta = getattr(call_execution, "call_metadata", None)
     if not isinstance(meta, Mapping):
         return None
 
+    organization_id = _call_organization_id(call_execution)
     visual = meta.get("alk_visual_artifacts")
     rec_artifacts = meta.get("alk_recording_artifacts")
     visual_map = dict(visual) if isinstance(visual, Mapping) else {}
@@ -2212,7 +2223,9 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
             video_object_key = raw_key.strip()
     elif isinstance(visual_map.get("video_url"), str):
         raw_video_url = visual_map["video_url"]
-    video_url = _resolve_media_url(raw_video_url, video_object_key)
+    video_url = _resolve_media_url(
+        raw_video_url, video_object_key, organization_id=organization_id
+    )
 
     timeline = visual_map.get("timeline")
     raw_screenshots = visual_map.get("screenshots")
@@ -2257,7 +2270,9 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
             shot_key = shot.get("object_key")
             raw_shot_url = str(shot.get("url") or "")
             resolved_shot_url = _resolve_media_url(
-                raw_shot_url, shot_key if isinstance(shot_key, str) else None
+                raw_shot_url,
+                shot_key if isinstance(shot_key, str) else None,
+                organization_id=organization_id,
             )
             if (raw_shot_url or shot_key) and not resolved_shot_url:
                 continue
@@ -2273,6 +2288,7 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         final_render_url = _resolve_media_url(
             str(raw_final_render.get("url") or ""),
             fr_key if isinstance(fr_key, str) else None,
+            organization_id=organization_id,
         )
     elif isinstance(visual_map.get("final_render_url"), str) or isinstance(
         visual_map.get("final_render_object_key"), str
@@ -2281,6 +2297,7 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         final_render_url = _resolve_media_url(
             str(visual_map.get("final_render_url") or ""),
             fr_key if isinstance(fr_key, str) else None,
+            organization_id=organization_id,
         )
     if not final_render_url:
         for shot in reversed(screenshots):
@@ -2408,6 +2425,7 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         rlds_url = _resolve_media_url(
             str(raw_rlds.get("url") or ""),
             rlds_key if isinstance(rlds_key, str) else None,
+            organization_id=organization_id,
         )
         rlds_entry: dict[str, Any] = {
             "schema_version": str(raw_rlds.get("schema_version") or "alk.rlds-verl.v1"),

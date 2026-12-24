@@ -13,11 +13,13 @@ import pandas as pd
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
 
 from agent_playground.models.graph import Graph
 from model_hub.models.choices import DataTypeChoices, SourceChoices, StatusType
 from model_hub.models.dataset_folders import DatasetFolder
+from model_hub.models.dataset_share import DatasetAccessRecord
 from model_hub.models.dataset_stars import DatasetStar
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.dataset_query import DatasetQueryResponseSerializer
@@ -597,11 +599,20 @@ def _member(env, prefix):
     )
 
 
-def _set_access(env, dataset, **access):
-    response = env.client.put(
-        f"/model-hub/datasets/{dataset.id}/access/", access, format="json"
-    )
-    assert response.status_code == status.HTTP_200_OK, response.json()
+def _set_access(env, dataset, *, workspace_level=None, grants=()):
+    """Save levels beside those the dataset has, as an earlier build did."""
+    saved, _ = DatasetAccessRecord.objects.get_or_create(dataset=dataset)
+    saved.workspace_level = workspace_level or saved.workspace_level
+    people = {grant["user_id"] for grant in grants}
+    saved.grants = [g for g in saved.grants if g["user_id"] not in people] + [
+        {
+            **grant,
+            "granted_by": {"id": str(env.admin.pk), "name": env.admin.name},
+            "granted_at": timezone.now().isoformat(),
+        }
+        for grant in grants
+    ]
+    saved.save()
 
 
 def test_a_closed_dataset_is_in_no_list_search_filter_or_count(env):

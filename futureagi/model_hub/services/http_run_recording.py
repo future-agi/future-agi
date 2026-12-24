@@ -27,7 +27,9 @@ from model_hub.services.experiment_run_writes import (
     _digest,
     _planned,
     claim_run_item,
+    evaluator_reason,
     finalize_run,
+    picked_labels,
     record_run_item_result,
     transition_run,
 )
@@ -767,17 +769,16 @@ def record_http_evaluation(runner, row, response, value, status):
         ),
     }
     if outcome["status"] == "assessed":
-        outcome["value"] = numeric
+        outcome.update(value=numeric, **picked_labels(value))
     else:
         outcome["reason"] = (
             "evaluator_execution_failed"
             if outcome["status"] == "error"
             else "non_numeric_evaluator_output"
         )
-    if isinstance(response, dict):
-        explanation = response.get("reason", response.get("explanation"))
-        if isinstance(explanation, str):
-            outcome["explanation"] = explanation
+    explanation = evaluator_reason(response)
+    if explanation:
+        outcome["explanation"] = explanation
     metadata = deepcopy(item.metadata)
     evidence = metadata[_RUN_KEY]["http"]
     previous = evidence["evaluations"].get(pin["metric_id"])

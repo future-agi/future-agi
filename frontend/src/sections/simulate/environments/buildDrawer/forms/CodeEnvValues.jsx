@@ -29,6 +29,7 @@ import {
   mergeChoices,
   normaliseChoices,
 } from "src/sections/agent-playground/connect/envChoices";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const KEY_W = 210;
 const MAX_FILE = 5 * 1024 * 1024;
@@ -256,6 +257,7 @@ export default function CodeEnvValues({
       {pasting && (
         <Box sx={{ mb: 1.25 }}>
           <TextField
+            {...replayBlockProps()}
             fullWidth
             multiline
             minRows={3}
@@ -427,6 +429,7 @@ export default function CodeEnvValues({
                   </Stack>
                   <Box flex={1} minWidth={0}>
                     <TextField
+                      {...replayBlockProps()}
                       fullWidth
                       size="small"
                       type={secret ? "password" : "text"}

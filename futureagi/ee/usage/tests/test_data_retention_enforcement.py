@@ -273,6 +273,21 @@ def test_delete_managed_recording_object_refuses_foreign_and_unowned_bucket_keys
             )
             is False
         )
+        # A recording kept for another call, whatever this call's record names
+        other_call_key = "alk-sim/recordings/other-call/combined/abc.wav"
+        assert (
+            dre.delete_managed_recording_object(
+                f"https://storage.googleapis.com/{bucket}/{other_call_key}",
+                org_id="org-a",
+                call_id="call-1",
+                call_metadata={
+                    "alk_recording_artifacts": {
+                        "combined": {"object_key": other_call_key}
+                    }
+                },
+            )
+            is False
+        )
         # Different call in the same org without artifact metadata match
         assert (
             dre.delete_managed_recording_object(

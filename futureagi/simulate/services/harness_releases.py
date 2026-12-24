@@ -3649,9 +3649,7 @@ def customization_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
         job.organization, template["environment"], template["suite"]
     )
     parked = parked_checkpoint(job)
-    resume_key = ((job.payload or {}).get("metadata") or {}).get(
-        "customization_resume_object_key"
-    )
+    resume_key = _resume_workspace_key(job)
     if resume_key and parked is None:
         from simulate.services.harness_designs import restorable_design_checkpoint
 
@@ -3710,11 +3708,38 @@ def customization_settled(job: HostedHarnessJob) -> bool:
 # A design that paused on an unanswered question (agent-learning-kit `_park_design`).
 DESIGN_WAITING = "design_waiting"
 DESIGN_CHECKPOINT_PATH = "/work/design-checkpoint.tar.gz"
+# Where a paused copy's workspace is stored: `<root>/<organization>/<job>/<digest>.tar.gz`.
+PARKED_KEY_ROOT = "harness-customizations"
 
 
 def parked_checkpoint(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """The workspace a paused copy left, when the platform stored it for this job
+    (`_parked_checkpoint_key`)."""
+    from simulate.services.harness_versioning.archives import own_key
+
     value = ((job.payload or {}).get("metadata") or {}).get("customization_parked")
-    return value if isinstance(value, dict) and value.get("object_key") else None
+    if not isinstance(value, dict):
+        return None
+    own = own_key(job, value.get("object_key"), (PARKED_KEY_ROOT,))
+    return value if own else None
+
+
+def _resume_workspace_key(job: HostedHarnessJob) -> str:
+    """The workspace a timed-out copy starts again from, when the platform stored it for
+    this copy's own chat, else ""."""
+    from simulate.models import HostedHarnessConversation
+    from simulate.services.harness_versioning.archives import own_key
+
+    key = ((job.payload or {}).get("metadata") or {}).get(
+        "customization_resume_object_key"
+    )
+    if not key:
+        return ""
+    conversation = HostedHarnessConversation.no_workspace_objects.filter(
+        job_id=job.id
+    ).first()
+    # Chat workspaces are stored as `<root>/<organization>/<conversation>/<digest>.tar.gz`.
+    return str(own_key(conversation, key, ("harness-conversations",)))
 
 
 def design_waiting(output: Path | None) -> bool:
@@ -3732,7 +3757,7 @@ def design_waiting(output: Path | None) -> bool:
 
 def _parked_checkpoint_key(job: Any, digest: str) -> str:
     owner = job.organization_id
-    return f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
+    return f"{PARKED_KEY_ROOT}/{owner}/{job.id}/{digest}.tar.gz"
 
 
 def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnessJob:

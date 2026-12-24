@@ -19,6 +19,7 @@ from django.db import connection, connections
 from django.test import override_settings
 
 from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -1607,6 +1608,34 @@ def test_an_endpoint_run_completes_after_one_evaluation_is_stopped(
     assert endpoint.cell("Stopped").status == CellStatus.ERROR.value
     assert run.status == "completed"
     assert _outcomes(run) == [("completed", {str(metric.id): ("error", None)})]
+
+
+def test_an_endpoint_run_does_not_use_another_workspaces_version(
+    auth_client, dataset, organization, user, saved_evaluator, worker
+):
+    """The run is recorded under the evaluator's own definition: that one runs."""
+    other = Workspace.no_workspace_objects.create(
+        name="Another workspace", organization=organization, created_by=user
+    )
+    EvalTemplate.no_workspace_objects.filter(pk=saved_evaluator.pk).update(
+        workspace=None
+    )
+    EvalTemplateVersion.all_objects.filter(eval_template=saved_evaluator).update(
+        workspace=other,
+        config_snapshot={**saved_evaluator.config, "eval_type_id": "IsEmail"},
+    )
+    endpoint = _Endpoint(auth_client, dataset, ("Shared", saved_evaluator, {}))
+    endpoint.answer('{"a": 1}')
+    endpoint.score()
+    run = endpoint.finish()
+
+    assert endpoint.cell("Shared").value == "Passed"
+    assert "http_recording_error" not in run.metadata["_futureagi_run_write"]
+    assert run.status == "completed"
+    assert run.evaluator_versions[0]["definition_source"] == "template"
+    metric = endpoint.metrics["Shared"]
+    assert _outcomes(run) == [("completed", {str(metric.id): ("assessed", 1)})]
+    assert _detail(auth_client, endpoint.experiment)["opens_in_full_results"] is True
 
 
 def test_an_endpoint_run_that_could_not_be_recorded_opens_the_original_view(

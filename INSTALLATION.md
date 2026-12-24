@@ -1988,6 +1988,12 @@ if you changed them: with this release's Compose files, the next
 delete the `FI_COLLECTOR_ADMIN_TOKEN` line that `./bin/install` added to
 `.env`: with it, v1.68's app container never becomes healthy once it is
 recreated. A later run of the script starts by checking every object again.
+If you do not plan to run it again, free the space of the unfinished copy while
+the earlier release runs. The command does nothing once a move has finished:
+
+```bash
+docker compose exec -u 0 app sh -c 'test -e /data/objects.minio-legacy || rm -rf /data/objects-v2 /data/objects-v2-meta /data/objects-migration'
+```
 
 When it refuses (exit code 3), `/data/objects` is as MinIO left it and nothing
 is swapped in. Depending on how far the run got, the message says what did

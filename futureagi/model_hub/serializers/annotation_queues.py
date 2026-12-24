@@ -21,6 +21,7 @@ from model_hub.models.annotation_queues import (
     QueueItem,
     QueueItemReviewComment,
     QueueItemReviewThread,
+    ReviewResultItem,
     annotation_queue_effective_roles,
     annotation_queue_scope_users,
     normalize_annotator_roles,
@@ -71,6 +72,9 @@ _RECORDING_GATED_SOURCE_TYPES = _TRACER_RECORDING_GATED_SOURCE_TYPES | frozenset
 )
 _ROLE_LIST_SCHEMA = serializers.ListField(child=serializers.CharField())
 _COUNT_SCHEMA = serializers.IntegerField()
+_REVIEW_SCHEMA = serializers.DictField(
+    child=JsonValueField(allow_null=True), allow_null=True
+)
 
 
 class QueueItemAssignedUserSerializer(serializers.Serializer):
@@ -148,6 +152,11 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     )
     viewer_roles = serializers.SerializerMethodField()
     viewer_role = serializers.SerializerMethodField()
+    # Read-only and not named ``metadata``: from a ``metadata`` field the web app
+    # would conclude that a generic queue create stores the reviewed runs.
+    review = serializers.SerializerMethodField(
+        help_text="The experiment runs this queue reviews; null for other queues."
+    )
     deleted = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -182,6 +191,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             "created_by_name",
             "viewer_role",
             "viewer_roles",
+            "review",
             "deleted",
             "created_at",
         ]
@@ -415,6 +425,11 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     def get_viewer_role(self, obj):
         roles = self.get_viewer_roles(obj)
         return primary_annotator_role(roles) if roles else None
+
+    @swagger_serializer_method(serializer_or_field=_REVIEW_SCHEMA)
+    def get_review(self, obj):
+        stored = obj.metadata or {}
+        return stored if stored.get("kind") == "experiment_review" else None
 
     def _sync_labels(self, queue, label_ids):
         existing = set(
@@ -1650,6 +1665,8 @@ class QueueAgreementLabelSerializer(serializers.Serializer):
 class QueueAgreementAnnotatorPairSerializer(serializers.Serializer):
     annotator_1_id = serializers.CharField()
     annotator_2_id = serializers.CharField()
+    annotator_1_name = serializers.CharField(allow_null=True, required=False)
+    annotator_2_name = serializers.CharField(allow_null=True, required=False)
     agreement_pct = serializers.FloatField()
     total_comparisons = serializers.IntegerField()
 
@@ -2422,6 +2439,19 @@ class QueueLabelDetailSerializer(serializers.ModelSerializer):
         ]
 
 
+def _review_content(item, queue):
+    """The stored answer or answers an experiment-review item asks about.
+
+    The item's dataset row has the question only. None in every other queue.
+    """
+    if (queue.metadata or {}).get("kind") != "experiment_review":
+        return None
+    from model_hub.views.dataset_result_reviews import public_content
+
+    result = ReviewResultItem.objects.filter(item_id=item.id).first()
+    return public_content(result) if result else None
+
+
 class AnnotateDetailSerializer(serializers.Serializer):
     """Composite serializer for the annotation workspace detail endpoint."""
 
@@ -2536,6 +2566,7 @@ class AnnotateDetailSerializer(serializers.Serializer):
                 ],
                 "source_content": source_content,
                 "source_preview": source_preview,
+                "review_content": _review_content(item, queue),
                 "review_notes": recording_gate.served_text(item, item.review_notes),
                 "reviewed_by_name": (
                     item.reviewed_by.name if item.reviewed_by else None
@@ -2623,6 +2654,24 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             "project",
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.webhook_url:
+            from model_hub.services.automation_destinations import (
+                project_actor,
+                rule_actor,
+            )
+            from tracer.models.monitor import mask_delivery_credential
+
+            # Only who may save this rule reads its webhook address in full, by
+            # the checks saving makes, so a form never sends a masked one back.
+            user = getattr(self.context.get("request"), "user", None)
+            if not (
+                rule_actor(instance, user) and project_actor(instance.project, user)
+            ):
+                data["webhook_url"] = mask_delivery_credential(instance.webhook_url)
+        return data
+
     def update(self, instance, validated_data):
         destination = validated_data.get("destination", instance.destination)
         if destination != instance.destination:
@@ -2654,6 +2703,15 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
 
     def get_has_webhook_secret(self, obj) -> bool:
         return bool(getattr(obj, "webhook_secret", ""))
+
+    def validate_webhook_url(self, value):
+        from tracer.models.monitor import mask_delivery_credential
+
+        # The shortened address stands for the saved one and never replaces it.
+        stored = getattr(self.instance, "webhook_url", "")
+        if value and stored and value == mask_delivery_credential(stored):
+            return stored
+        return value
 
     def validate_sampling_rate(self, value):
         import math

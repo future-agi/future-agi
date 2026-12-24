@@ -8,7 +8,13 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 
 import ApiKeysLandingPage from "../ApiKeysLandingPage";
 
@@ -141,6 +147,25 @@ const TWO_KEYS = [
   }),
 ];
 
+// The rows of get_secret_keys (futureagi/accounts/views/keys.py), one for each
+// OrgApiKey.type it lists, and one kind this page does not know.
+const KEYS_OF_EVERY_KIND = [
+  ["user", "Fixture key one"],
+  ["system", "system_org_key"],
+  ["mcp", "Fixture MCP key"],
+  ["coding_agent", "Fixture coding agent key"],
+  ["rl_trainer", "Fixture trainer key"],
+  ["new_kind", "Fixture later key"],
+].map(([type, name]) =>
+  keyRow(`key-${type}`, name, "abcd**********wxyz", "****wxyz", {
+    type,
+    can_switch: true,
+    is_expired: false,
+    scope: "full",
+    retired_at: null,
+  }),
+);
+
 beforeEach(() => {
   state.table = TWO_KEYS;
   state.grid = null;
@@ -220,6 +245,23 @@ describe("Settings > API keys below 640 px", () => {
     expect(within(menu).getByText("Re-enable key")).toBeTruthy();
     expect(within(menu).getByText("Delete Key")).toBeTruthy();
   });
+
+  it("names the kind of a key that is not a personal one on its card", async () => {
+    state.table = KEYS_OF_EVERY_KIND;
+    setViewport(390);
+    await renderKeys();
+    const cards = screen.getAllByTestId("api-key-card");
+    expect(within(cards[0]).queryByText(/Full access|user/)).toBeNull();
+    [
+      "System key",
+      "MCP key",
+      "Coding agent key",
+      "RL trainer key",
+      "new_kind",
+    ].forEach((kind, index) => {
+      expect(within(cards[index + 1]).getByText(kind)).toBeTruthy();
+    });
+  });
 });
 
 describe("Settings > API keys at desktop width", () => {
@@ -240,9 +282,53 @@ describe("Settings > API keys at desktop width", () => {
     ]);
   });
 
-  it("asks the server for personal keys only and hands the grid their count", async () => {
-    // The server pages after it left the other kinds of key out, so a full
-    // list never ends at a page that happened to hold a machine key.
+  it("lists every kind of key the server sends, names its kind and offers to turn it off", async () => {
+    state.table = KEYS_OF_EVERY_KIND;
+    setViewport(1440);
+    await renderKeys();
+
+    const access = [...document.querySelectorAll('[data-field="scope"]')].map(
+      (cell) => cell.textContent,
+    );
+    expect(access).toEqual([
+      "Full access",
+      "System key",
+      "MCP key",
+      "Coding agent key",
+      "RL trainer key",
+      "new_kind",
+    ]);
+    for (const row of KEYS_OF_EVERY_KIND) {
+      const name = `Actions for ${row.key_name}`;
+      fireEvent.click(screen.getByRole("button", { name }));
+      const menu = await screen.findByRole("menu", { name });
+      expect(
+        within(menu).getByRole("menuitem", { name: "Disable Key" }),
+      ).not.toHaveAttribute("aria-disabled");
+      expect(
+        within(menu).getByRole("menuitem", { name: "Delete Key" }),
+      ).toBeTruthy();
+      fireEvent.keyDown(menu, { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByRole("menu", { name })).toBeNull(),
+      );
+    }
+  });
+
+  it("does not say there are no keys when only machine keys exist, and never shows an unmasked value", async () => {
+    state.table = [
+      keyRow("key-rl", "Trainer key", "unmasked-api", "unmasked-secret", {
+        type: "rl_trainer",
+      }),
+    ];
+    setViewport(1440);
+    renderPage();
+    expect(await screen.findByText("Trainer key")).toBeTruthy();
+    expect(screen.queryByText(/You have no API keys/)).toBeNull();
+    expect(document.body.textContent).not.toMatch(/unmasked/);
+  });
+
+  it("asks the server for every kind of key and hands the grid their count", async () => {
     state.get.mockImplementation(async () => ({
       data: {
         status: true,
@@ -254,8 +340,9 @@ describe("Settings > API keys at desktop width", () => {
 
     expect(state.get).toHaveBeenLastCalledWith(
       "/accounts/key/get_secret_keys/",
-      { params: expect.objectContaining({ type: "user", page_size: 10 }) },
+      { params: expect.objectContaining({ page_size: 10 }) },
     );
+    expect(state.get.mock.lastCall[1].params).not.toHaveProperty("type");
     const success = vi.fn();
     await state.grid.serverSideDatasource.getRows({
       request: { startRow: 10, endRow: 20, sortModel: [] },

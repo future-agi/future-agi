@@ -646,11 +646,9 @@ class StartupComposeContractTests(unittest.TestCase):
             shlex.split(line, comments=True)
             for line in block.replace("\\\n", " ").splitlines()
         ]
-        runs = [
-            command[3:]
-            for command in commands
-            if command[:3] == ["$COMPOSE", "run", "--rm"]
-        ]
+        # Without --no-deps each command first repeats the PostgreSQL schema job.
+        run = ["$COMPOSE", "run", "--rm", "--no-deps"]
+        runs = [command[4:] for command in commands if command[:4] == run]
         applied = []
         for phase in ("native", "cdc"):
             with self.subTest(phase=phase):

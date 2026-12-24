@@ -5,7 +5,6 @@
 // catalogue), computed at read time, so a new matching run appears without
 // editing the board. Pure: the mock world and the page share these rules.
 import { getRunStatus } from "src/sections/common/Runs/runStatus";
-import { aggValueOf } from "src/sections/develop-detail/ExperimentTab/leaderboardModel";
 import { assignCompetitionRanks } from "./boardStats";
 import {
   bestDir,
@@ -87,9 +86,6 @@ export function normalizeSort(sort, columns, defsByKey = {}) {
 }
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
-
-/** The value a run shows in a column: the leaderboard's own aggregate rule. */
-export const runColumnValue = (run, def) => (def ? aggValueOf(run, def) : null);
 
 /**
  * Rank rows by the sort column using standard competition ranking (1, 1, 3):

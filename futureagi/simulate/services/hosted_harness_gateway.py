@@ -86,6 +86,7 @@ from simulate.services.agent_contracts import (
     approved_design_ignored,
     store_build_contract,
 )
+from simulate.services.agent_definition import websocket_url_secrets
 from simulate.services.agent_fix_tree_counts import (
     TreeSize,
     checkout_size_key,
@@ -5870,6 +5871,22 @@ def _ingest_key_values(organization_id: Any) -> tuple[str, ...]:
     return tuple(value for row in rows for value in row if value)
 
 
+def _endpoint_url_secrets(payload: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """What an HTTP chat agent's endpoint URL holds beyond its address, kept out of logs."""
+    agent = (payload or {}).get("agent") or {}
+    if str(agent.get("connector") or "").lower() not in {"http", "chat_endpoint"}:
+        return ()
+    return websocket_url_secrets(
+        _config_value(
+            agent.get("config") or {},
+            "url",
+            "endpoint",
+            "endpoint_url",
+            "source_target_id",
+        )
+    )
+
+
 _MAX_EGRESS_DOMAINS = 20
 # RFC 1918 / loopback / link-local prefixes that must never appear in egress.
 _PRIVATE_HOST_PATTERNS = re.compile(
@@ -9258,7 +9275,10 @@ class HostedHarnessGateway:
                 customer_secrets,
                 secrets_map,
                 simulator_env,
-                extra=export_plan.redaction_values,
+                extra=(
+                    *export_plan.redaction_values,
+                    *_endpoint_url_secrets(job.payload),
+                ),
             ),
         )
         if commit_sha:
@@ -9287,7 +9307,10 @@ class HostedHarnessGateway:
                     customer_secrets,
                     secrets_map,
                     simulator_env,
-                    extra=export_plan.redaction_values,
+                    extra=(
+                        *export_plan.redaction_values,
+                        *_endpoint_url_secrets(job.payload),
+                    ),
                 ),
             )
             conversation = ensure_conversation(job)
@@ -11484,7 +11507,10 @@ class HostedHarnessGateway:
                         simulator_secrets,
                         telephony_secrets,
                         browser_provider_secrets,
-                        extra=_ingest_key_values(attempt.job.organization_id),
+                        extra=(
+                            *_ingest_key_values(attempt.job.organization_id),
+                            *_endpoint_url_secrets(attempt.job.payload),
+                        ),
                     ),
                 )
             except Exception as exc:  # noqa: BLE001 - unsafe logs must not be persisted

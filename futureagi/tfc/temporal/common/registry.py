@@ -39,6 +39,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     # model_hub tasks
     "model_hub.tasks.run_prompt",
     "model_hub.tasks.experiment_runner",
+    "model_hub.tasks.experiment_schedules",
     "model_hub.tasks.user_evaluation",
     "model_hub.tasks.insights",
     "model_hub.tasks.agent",

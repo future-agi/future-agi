@@ -6,6 +6,8 @@ import Button from "@mui/material/Button";
 import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 
+import { replayBlockProps } from "src/utils/replay-block";
+
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import Section from "../components/Section";
 
@@ -136,7 +138,9 @@ export default function LivePreviewPanel({ sandbox }) {
                       gap: 1,
                     }}
                   >
+                    {/* The signed preview link: replay keeps only an empty box. */}
                     <Link
+                      {...replayBlockProps()}
                       href={mintedInfo.url}
                       target="_blank"
                       rel="noopener noreferrer"

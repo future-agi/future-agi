@@ -3169,10 +3169,12 @@ class AgentEvaluator:
                                 organization=org,
                                 workspace=ws,
                                 user=getattr(tool_context, "user", None),
+                                shared_run=True,
                             ),
                         ]
                     )
                     requested_ids = {str(cid) for cid in connector_ids}
+                    offered_ids: set[str] = set()
                     for mcp_tool in mcp_tools:
                         connector = mcp_tool._connector
                         candidate_ids = {str(connector.id)}
@@ -3185,6 +3187,12 @@ class AgentEvaluator:
                             and mcp_tool not in eval_tools
                         ):
                             eval_tools.append(mcp_tool)
+                            offered_ids |= candidate_ids
+                    if requested_ids - offered_ids:
+                        logger.warning(
+                            "agent_eval_connectors_not_available",
+                            connector_ids=sorted(requested_ids - offered_ids),
+                        )
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
 

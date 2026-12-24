@@ -39,7 +39,8 @@ export const FILTER_FIELDS = [
     name: "kind",
     label: "Kind",
     type: "text",
-    values: ["prompt", "agent", "code", "harness", "voice", "external", "http"],
+    // The kinds a run is stored with (leaderboard_fields.filter_fields).
+    values: ["prompt", "agent", "external", "http"],
   },
   { name: "model", label: "Model", type: "text" },
   { name: "status", label: "Status", type: "text" },

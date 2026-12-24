@@ -336,7 +336,7 @@ def test_activity_lines_are_bounded_public_execution_records(
     assert result["lines"] == [
         {
             "row_id": str(connected.example.example_id),
-            "row_label": str(connected.example.example_id),
+            "row_label": "Row 1",
             "trial": 1,
             "at": "2026-01-02T00:00:00Z",
             "code_sha": "abc1234",
@@ -352,6 +352,43 @@ def test_activity_lines_are_bounded_public_execution_records(
         ]
         == []
     )
+
+
+def test_activity_names_rows_as_the_results_page_does(
+    auth_client, connected, organization, workspace
+):
+    from model_hub.models.experiments import ExperimentRunItem
+
+    version = connected.run.dataset_version
+    examples = [
+        DatasetVersionItem.objects.create(
+            dataset_version=version,
+            example_id=uuid.UUID(int=place),
+            external_id=name,
+            input={"x": place},
+        )
+        for place, name in ((1, None), (2, "T7"), (3, None))
+    ]
+    run = ExperimentRun.objects.create(dataset_version=version, task_kind="external")
+    pin_run_plan(
+        run_id=run.id,
+        expected_items=[(item.example_id, 1) for item in examples],
+        **connected.scope,
+    )
+    type(connected.binding).objects.create(
+        run=run, machine=connected.machine, slots=2, sha="abc1234"
+    )
+    for item, status in zip(examples, ("completed", "failed", "running"), strict=True):
+        ExperimentRunItem.objects.create(
+            run=run, example_id=item.example_id, status=status
+        )
+
+    response = auth_client.get(reverse("runners-activity", kwargs={"run_id": run.id}))
+
+    assert response.status_code == 200, response.data
+    result = response.json()["result"]
+    assert {line["row_label"] for line in result["lines"]} == {"Row 1", "T7"}
+    assert [line["row_label"] for line in result["slot_rows"]] == ["Row 3"]
 
 
 @pytest.mark.parametrize("status", ["draft", "queued"])

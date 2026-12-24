@@ -251,7 +251,8 @@ class DatasetAssignmentsView(AssignmentScopeView):
                 "open_rows": len({identity_of(a) for a in opened}),
                 "people": sorted(people, key=lambda p: (-p["open"], p["name"])),
                 "limits": {"max_rows": MAX_ROWS},
-                "members": self.members(),
+                # Rows are assigned to people who can open this workspace.
+                "members": [m for m in self.members() if m["can_view"]],
                 "me": {
                     **person(request.user),
                     "perms": {

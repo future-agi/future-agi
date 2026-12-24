@@ -249,11 +249,17 @@ class DatasetRowCommentsView(CommentView):
         labels = self.labels()
         writable = self.writable and (example is not None or not row.deleted)
         items = threads(comments, writable, labels)
+        mentioned = {id_ for thread in items for id_ in thread["mention_ids"]}
         result = {
             "threads": items,
             "open": open_count(items),
             "limits": LIMITS,
-            "access": {id_: m["can_view"] for id_, m in self.members().items()},
+            # People who can read this workspace, and anyone mentioned here.
+            "access": {
+                id_: m["can_view"]
+                for id_, m in self.members().items()
+                if m["can_view"] or id_ in mentioned
+            },
             "me": {
                 **self.person,
                 "is_admin": self.admin,

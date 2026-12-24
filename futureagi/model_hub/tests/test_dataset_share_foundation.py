@@ -175,23 +175,32 @@ def test_update_access_refuses_a_grant_to_another_organizations_user(
     assert not AuditLog.no_workspace_objects.filter(target_id=dataset.pk).exists()
 
 
-def test_update_access_grants_a_member_and_audits_in_the_datasets_organization(
+def test_update_access_opens_a_dataset_and_audits_in_the_datasets_organization(
     user, member, dataset, organization
 ):
+    DatasetAccessRecord.objects.create(
+        dataset=dataset,
+        workspace_level="view",
+        grants=[
+            {
+                "user_id": str(member.pk),
+                "level": "none",
+                "granted_by": dataset_share.person(user),
+                "granted_at": "2026-12-01T00:00:00+00:00",
+            }
+        ],
+    )
     after = dataset_share.update_access(
         _request(user),
         dataset,
         {
-            "workspace_level": "view",
-            "grants": [{"user_id": member.pk, "level": "edit"}],
+            "workspace_level": "edit_run",
+            "grants": [{"user_id": member.pk, "level": None}],
         },
     )
-    assert after["workspace_level"] == "view"
-    assert [g["user"]["id"] for g in after["grants"]] == [str(member.pk)]
+    assert (after["workspace_level"], after["grants"]) == ("edit_run", [])
     record = DatasetAccessRecord.objects.get(dataset=dataset)
-    assert [(g["user_id"], g["level"]) for g in record.grants] == [
-        (str(member.pk), "edit")
-    ]
+    assert (record.workspace_level, record.grants) == ("edit_run", [])
     log = AuditLog.no_workspace_objects.get(target_id=dataset.pk)
     assert log.action == AuditAction.DATASET_ACCESS_CHANGED
     assert log.scope == AuditScope.WORKSPACE
@@ -209,9 +218,9 @@ def test_a_member_without_manage_cannot_change_access(member, dataset):
 
 
 def test_request_access_records_one_open_request_and_audits_it(
-    user, member, dataset, organization
+    member, dataset, organization
 ):
-    dataset_share.update_access(_request(user), dataset, {"workspace_level": "view"})
+    DatasetAccessRecord.objects.create(dataset=dataset, workspace_level="view")
     body, status = dataset_share.request_access(_request(member), dataset, "edit")
     assert status == 201 and body["requested"] is True
     again, again_status = dataset_share.request_access(

@@ -54,7 +54,11 @@ def _mcp_error(
 
 
 def allowed_groups_for_context(context) -> tuple[Any, set[str]]:
-    """Return ``(connection, allowed_groups)`` for the authenticated MCP request."""
+    """Return ``(connection, allowed_groups)`` for the authenticated MCP request.
+
+    The organization's second-factor policy applies as it does to tool calls.
+    """
+    from accounts.middleware.require_2fa import evaluate_org_2fa_policy
     from mcp_server.models.tool_config import MCPToolGroupConfig
     from mcp_server.usage_helpers import get_or_create_connection
 
@@ -62,6 +66,11 @@ def allowed_groups_for_context(context) -> tuple[Any, set[str]]:
         context.user, context.organization, context.workspace
     )
     if not connection.is_active:
+        return connection, set()
+    decision, _ = evaluate_org_2fa_policy(
+        context.user, context.organization, api_key=context.api_key
+    )
+    if decision == "deny":
         return connection, set()
 
     try:

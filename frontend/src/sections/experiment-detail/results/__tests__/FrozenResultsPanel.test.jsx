@@ -388,6 +388,113 @@ describe("E753-6 FrozenResultsPanel", () => {
     expect(within(table).getByTestId("diff-row-ex-3")).toBeVisible();
   });
 
+  it("names evaluators and rows, never by their ids, and calls an undirected move a change", async () => {
+    // The keys a run's snapshot really has: evaluator ids, with the name as
+    // `label` and no direction for one that declares none.
+    const TOXICITY = "a9caf794-4bea-483d-a1b5-848b21bd3a47";
+    const TONE = "b1caf794-4bea-483d-a1b5-848b21bd3a48";
+    const OFF_PAGE = "9c1d923f-c94f-4a34-b43a-986b272e4426";
+    const scores = (toxicity, tone) => ({
+      [TOXICITY]: { value: toxicity, passed: null, status: "assessed" },
+      [TONE]: { value: tone, passed: null, status: "assessed" },
+    });
+    const row = (example_id, regression_status, after) => ({
+      example_id,
+      baseline_status: "completed",
+      candidate_status: "completed",
+      baseline_scores: scores(0.2, 0.3),
+      candidate_scores: after,
+      score_deltas: {},
+      metric_statuses: {},
+      delta: null,
+      regression_status,
+    });
+    const frozenMetric = (key, label, direction, score) => ({
+      [key]: { key, label, score, pass_rate: null, direction, count: 2 },
+    });
+    const snapshot = {
+      ...SAMPLE_SNAPSHOT,
+      metrics: {
+        ...frozenMetric(TOXICITY, "Toxicity", "lower", 0.2),
+        ...frozenMetric(TONE, "Tone", null, 0.3),
+      },
+    };
+    storedSnapshots = [snapshot];
+    const list = api.get.getMockImplementation();
+    api.get.mockImplementation((url, config) =>
+      config?.params?.compare_run_id
+        ? Promise.resolve({
+            data: {
+              status: true,
+              result: {
+                snapshot,
+                compare_run_id: RUN_CAND,
+                diff: {
+                  ...SAMPLE_DIFF,
+                  summary: { ...SAMPLE_DIFF.summary, changed_count: 1 },
+                  metric_deltas: [
+                    {
+                      metric_key: TOXICITY,
+                      label: "Toxicity",
+                      direction: "lower",
+                      baseline: 0.2,
+                      candidate: null,
+                      delta: null,
+                      status: "within_noise",
+                    },
+                    {
+                      metric_key: TONE,
+                      label: "Tone",
+                      direction: null,
+                      baseline: 0.3,
+                      candidate: 0.6,
+                      delta: 0.3,
+                      status: "changed",
+                    },
+                  ],
+                  row_diffs: [
+                    row("ex-1", "regressed", scores(0.8, 0.3)),
+                    row(OFF_PAGE, "changed", scores(0.2, 0.9)),
+                  ],
+                },
+              },
+            },
+          })
+        : list(url, config),
+    );
+    renderPanel({ liveRows: [{ example_id: "ex-1", row_order: 4 }] });
+
+    expect(await screen.findByText("Toxicity: 0.20")).toBeVisible();
+    fireEvent.change(screen.getByLabelText(/Compare against run/i), {
+      target: { value: RUN_CAND },
+    });
+    const table = await screen.findByTestId("regression-diff-table");
+    const cells = (id) =>
+      within(within(table).getByTestId(`diff-row-${id}`))
+        .getAllByRole("cell")
+        .map((c) => c.textContent);
+    expect(cells("ex-1")).toEqual([
+      "5",
+      "Toxicity: 0.20 · Tone: 0.30",
+      "Toxicity: 0.80 · Tone: 0.30",
+      "—",
+      "Regressed",
+    ]);
+    expect(cells(OFF_PAGE)[4]).toBe("Changed");
+    expect(screen.getByTestId(`metric-delta-${TONE}`)).toHaveTextContent(
+      "Tone: +0.30 (Changed)",
+    );
+    expect(screen.getByTestId(`metric-delta-${TOXICITY}`)).toHaveTextContent(
+      "Toxicity: not compared",
+    );
+    expect(screen.getByTestId("summary-changed")).toHaveTextContent(
+      "Changed: 1",
+    );
+    const text = document.body.textContent;
+    expect(text).not.toContain(TOXICITY);
+    expect(text).not.toContain(TONE);
+  });
+
   it("disables freezing in read-only mode while still allowing snapshot inspection", async () => {
     storedSnapshots = [SAMPLE_SNAPSHOT];
     renderPanel({ readOnly: true });

@@ -12,8 +12,10 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import pytest
+import structlog
 from django.urls import Resolver404, resolve
 from rest_framework.test import APIClient
+from structlog.testing import capture_logs
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization import Organization
@@ -26,6 +28,7 @@ from accounts.tests.waitlist_fixtures import (  # noqa: F401
     reset_waitlist_settings_cache,
     waitlist_on,
 )
+from accounts.waitlist import gate
 from accounts.waitlist.gate import WAITLIST_OPEN_ROUTES
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -78,6 +81,15 @@ class TestJwtAndKeys:
     def test_jwt_product_call_is_waitlisted(self, gated_org):
         client = jwt_client(gated_org.user, gated_org.organization)
         _assert_waitlisted(client.get(PRODUCT_URL))
+
+    def test_refusal_log_keeps_the_token_of_a_link_out(self, gated_org, monkeypatch):
+        # A fresh logger, so capture_logs sees its events.
+        monkeypatch.setattr(gate, "logger", structlog.get_logger(gate.__name__))
+        client = jwt_client(gated_org.user, gated_org.organization)
+        with capture_logs() as events:
+            _assert_waitlisted(client.get(f"/tracer/shared/{'s7' * 20}/"))
+        refused = [e["path"] for e in events if e.get("reason") == "waitlisted"]
+        assert refused == ["/tracer/shared/[token]/"]
 
     def test_disabled_system_key_is_waitlisted_not_401(self, gated_org):
         _assert_waitlisted(_key_client(gated_org.system_key).get(PRODUCT_URL))

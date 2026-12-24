@@ -1,11 +1,15 @@
 """Recurring runs of a named suite: API, idempotent tick, skips and regression alerts."""
 
+import uuid
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 import pytest
 from rest_framework.test import APIClient
 
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from simulate.models import (
     HarnessNamedSuite,
     HarnessNamedSuiteMember,
@@ -16,8 +20,11 @@ from simulate.models import (
 )
 from simulate.services import suite_schedules as services
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.suite_schedule_alerts import alert_regression
 from simulate.tests.test_harness_named_suites import _other_workspace, _outsider
 from simulate.tests.test_harness_scenario_amend import SUITE, _job
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.evaluation_denials import EvaluationDenied
 
 pytestmark = pytest.mark.django_db
@@ -412,6 +419,87 @@ class TestResults:
         entry.refresh_from_db()
         assert entry.regression is False
         email.assert_not_called()
+
+    def _emailed(self, entry):
+        entry = SuiteScheduleRun.no_workspace_objects.get(id=entry.id)
+        with mock.patch(
+            "simulate.services.suite_schedule_alerts.email_helper"
+        ) as email:
+            alert_regression(entry)
+        return email.call_args.kwargs["to_email_list"] if email.called else []
+
+    def _regressed(self, environment, suite, creator):
+        return SuiteScheduleRun.no_workspace_objects.create(
+            schedule=_schedule(environment, suite, creator),
+            slot_at=datetime(2026, 3, 4, 6, tzinfo=UTC),
+            status="completed",
+            pass_rate=75,
+            previous_pass_rate=90,
+            regression=True,
+        )
+
+    @pytest.mark.parametrize("change", ["removed", "deactivated"])
+    def test_a_creator_is_alerted_while_a_member_of_the_workspace(
+        self, change, user, environment, suite
+    ):
+        organization = environment.organization
+        creator = User.objects.create_user(
+            email=f"creator-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Suite Creator",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        membership = OrganizationMembership.no_workspace_objects.create(
+            user=creator,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        other = Workspace.objects.create(
+            name="Second Workspace", organization=organization, created_by=user
+        )
+        seat, _ = (
+            WorkspaceMembership.no_workspace_objects.create(
+                user=creator,
+                workspace=workspace,
+                role=OrganizationRoles.WORKSPACE_MEMBER,
+                level=Level.WORKSPACE_MEMBER,
+                organization_membership=membership,
+                is_active=True,
+            )
+            for workspace in (environment.workspace, other)
+        )
+        entry = self._regressed(environment, suite, creator)
+        assert self._emailed(entry) == [creator.email]
+
+        if change == "removed":
+            seat.delete()
+        else:
+            seat.is_active = False
+            seat.save(update_fields=["is_active"])
+
+        assert self._emailed(entry) == []
+
+    def test_an_owner_is_alerted_without_a_seat_and_without_a_workspace(
+        self, user, environment, suite
+    ):
+        entry = self._regressed(environment, suite, user)
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=user, workspace=environment.workspace
+        ).delete()
+        assert self._emailed(entry) == [user.email]
+
+        SuiteSchedule.no_workspace_objects.filter(id=entry.schedule_id).update(
+            workspace=None
+        )
+        assert self._emailed(entry) == [user.email]
+
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=environment.organization
+        ).update(is_active=False)
+        assert self._emailed(entry) == []
 
     def test_running_runs_stay_running_and_failed_ones_record_failed(
         self, user, environment, suite

@@ -15,6 +15,7 @@ import CustomTooltip from "src/components/tooltip";
 import ColumnStatsPopover from "./ColumnStatsPopover";
 import {
   ROLE_TAG,
+  averagesLine,
   statsLine,
 } from "src/sections/develop-detail/DataTab/DataGrid/dataGridView";
 import {
@@ -83,9 +84,10 @@ const HeaderLine2 = ({ col, api, datasetId }) => {
   const waiting =
     col.originType === "run_prompt" &&
     ["NotStarted", "Queued"].includes(col.status);
-  const line = statsLine(col?.stats, {
-    status: waiting ? undefined : col?.status,
-  });
+  const line =
+    statsLine(col?.stats, {
+      status: waiting ? undefined : col?.status,
+    }) ?? averagesLine(col);
   const role = col?.role ?? null;
 
   const runAction = (action) => {

@@ -794,6 +794,99 @@ describe("Annotation queue ContentPanel", () => {
     });
   });
 
+  // The item as annotate-detail serves it: `review_content` is what
+  // futureagi/model_hub/tests/test_experiment_review_items.py reads back.
+  describe("items that review an experiment's answer", () => {
+    const review = (review_content, source_content) => ({
+      id: "item-1",
+      source_type: "dataset_row",
+      status: "pending",
+      source_content: source_content ?? {
+        type: "dataset_row",
+        dataset_name: "Golden set",
+        row_order: 0,
+        fields: {},
+      },
+      review_content,
+    });
+    const rubric = {
+      input: { question: "2 + 2" },
+      expected: { answer: "the number 4" },
+      output: "four",
+      mode: "rubric",
+      candidates: [{ slot: 1, status: "completed", output: "four" }],
+    };
+
+    it("shows the answer to judge with its input and the expected answer", () => {
+      renderWithQuery(<ContentPanel item={review(rubric)} />);
+      expect(screen.getByText("Answer")).toBeVisible();
+      expect(screen.getByText("four")).toBeVisible();
+      expect(screen.getByText("question")).toBeVisible();
+      expect(screen.getByText("2 + 2")).toBeVisible();
+      expect(screen.getByText("the number 4")).toBeVisible();
+      expect(screen.getByText("Dataset: Golden set · Row #0")).toBeVisible();
+    });
+
+    it("names two answers by the letters of the label, in the order sent", () => {
+      renderWithQuery(
+        <ContentPanel
+          item={review({
+            input: { question: "2 + 2" },
+            expected: null,
+            mode: "pairwise",
+            candidates: [
+              { slot: 1, side: "B", status: "completed", output: "five" },
+              { slot: 2, side: "A", status: "completed", output: "four" },
+            ],
+          })}
+        />,
+      );
+      const heads = screen.getAllByText(/^Response [AB]$/);
+      expect(heads.map((head) => head.textContent)).toEqual([
+        "Response B",
+        "Response A",
+      ]);
+      expect(heads[0].parentElement).toHaveTextContent("five");
+      expect(heads[1].parentElement).toHaveTextContent("four");
+      // Nothing is expected here, so no empty block says so.
+      expect(screen.queryByText("Expected")).not.toBeInTheDocument();
+    });
+
+    it("shows one plain value whole", () => {
+      renderWithQuery(
+        <ContentPanel
+          item={review({ ...rubric, input: "plain question", expected: "4" })}
+        />,
+      );
+      expect(screen.getByText("plain question")).toBeVisible();
+    });
+
+    it("still shows the answer when the dataset row was deleted", () => {
+      renderWithQuery(
+        <ContentPanel
+          item={review(rubric, { type: "dataset_row", deleted: true })}
+        />,
+      );
+      expect(screen.getByText("four")).toBeVisible();
+    });
+
+    it("leaves other dataset rows as they were", () => {
+      renderWithQuery(
+        <ContentPanel
+          item={review(null, {
+            type: "dataset_row",
+            dataset_name: "Golden set",
+            row_order: 0,
+            fields: { question: "2 + 2" },
+          })}
+        />,
+      );
+      expect(screen.getByText("Dataset Row")).toBeVisible();
+      expect(screen.getByText("2 + 2")).toBeVisible();
+      expect(screen.queryByText("Answer")).not.toBeInTheDocument();
+    });
+  });
+
   describe("pairwise items", () => {
     const row = (id, answer) => ({
       type: "dataset_row",

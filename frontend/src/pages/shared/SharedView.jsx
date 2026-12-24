@@ -18,11 +18,6 @@ import { useResolveSharedLink } from "src/api/shared-links";
 import TraceTreeV2 from "src/components/traceDetail/TraceTreeV2";
 import SpanDetailPane from "src/components/traceDetail/SpanDetailPane";
 import { useAuthContext } from "src/auth/hooks";
-import {
-  formatLatency,
-  formatTokenCount,
-  formatCost,
-} from "src/sections/projects/LLMTracing/formatters";
 import Iconify from "src/components/iconify";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import { Head, Ic, Tile } from "src/sections/auth/signal/parts";
@@ -518,20 +513,6 @@ export default function SharedView() {
                     >
                       <Typography variant="caption">
                         {summary.total_spans || summary.totalSpans} spans
-                      </Typography>
-                      <Typography variant="caption">
-                        {formatLatency(
-                          summary.total_duration_ms || summary.totalDurationMs,
-                        )}
-                      </Typography>
-                      <Typography variant="caption">
-                        {formatTokenCount(
-                          summary.total_tokens || summary.totalTokens,
-                        )}{" "}
-                        tokens
-                      </Typography>
-                      <Typography variant="caption">
-                        {formatCost(summary.total_cost || summary.totalCost)}
                       </Typography>
                     </Box>
                   )}

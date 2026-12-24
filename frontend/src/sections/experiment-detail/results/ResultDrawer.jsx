@@ -716,9 +716,10 @@ const ResultDrawer = ({
       },
   );
   const rowVersion = runsById[baselineId]?.dataset_version?.number;
+  // The dataset opens by its own row id, which is never the example's id.
   const openInDataset = () =>
     navigate(
-      `/dashboard/develop/${datasetId}?tab=data&row=${row.example_id}${rowVersion ? `&version=${rowVersion}` : ""}`,
+      `/dashboard/develop/${datasetId}?tab=data&row=${row.legacy_row_id ?? row.example_id}${rowVersion ? `&version=${rowVersion}` : ""}`,
     );
 
   // IT-R5 G3 (P5): the row id lives in ⋯ (`Copy ID`), not in the header.

@@ -3271,6 +3271,12 @@ class _NativeGraphRecorder:
                     "Successful graph receipt requires its actual matching allocation"
                 )
             self.state["sealed"] = True
+            # The sealed score references keep the evaluators' texts; the graph
+            # state, read with every results page, does not keep a second copy.
+            self.state["evaluator_results"] = {
+                key: {k: v for k, v in outcome.items() if k != "explanation"}
+                for key, outcome in self.state["evaluator_results"].items()
+            }
             self.save()
             # Same transaction as every output cell: persistence cannot leave an
             # admissible receipt after an output write failed. Evaluator writes

@@ -157,17 +157,18 @@ describe("SharedView trace too large for the full read", () => {
             eval_rollup: { scope: "trace", evals: [] },
           },
         ],
-        summary: {
-          total_spans: 1,
-          total_duration_ms: 1000,
-          total_tokens: 12,
-          total_cost: 0.002,
-        },
+        // The whole summary the server sends (views/shared_link.py).
+        summary: { total_spans: 1 },
         graph: { nodes: [], edges: [] },
       }),
     );
 
     render(<SharedView />);
+
+    // Only the count: no dash for a duration, tokens or a cost it never sends.
+    expect(screen.getByText("1 spans").parentElement).toHaveTextContent(
+      /^1 spans$/,
+    );
 
     expect(screen.getByTestId("trace-tree")).toHaveAttribute(
       "data-span-count",

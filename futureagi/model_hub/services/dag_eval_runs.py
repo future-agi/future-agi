@@ -15,7 +15,7 @@ from django.db.models import Q
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import OWN_ROUTE_EVAL_TYPES, EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.services.dag_eval_definition import DagInvalid, variables_of
 from model_hub.services.dag_eval_executor import ask_judge, execute
@@ -44,7 +44,7 @@ def askable_eval(template_id, org, workspace):
             # The same evals the Evals list shows this workspace.
             | (Q(organization=org) & workspace_filter(workspace))
         )
-        .exclude(eval_type="dag")
+        .exclude(eval_type__in=OWN_ROUTE_EVAL_TYPES)
         .exclude(template_type="composite")
         .first()
     )

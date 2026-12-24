@@ -215,7 +215,7 @@ def test_eval_connector_tools_offer_only_read_only_tools():
         output_type="Pass/Fail",
         agent_mode="auto",
         organization_id="00000000-0000-4000-8000-000000000010",
-        tools={"connectors": [connector_id]},
+        tools={"connectors": [connector_id, "not-open-here"]},
     )
     context = ToolContext(user=None, organization=None, workspace=None)
     fake_org = SimpleNamespace(id="00000000-0000-4000-8000-000000000010")
@@ -236,6 +236,10 @@ def test_eval_connector_tools_offer_only_read_only_tools():
             "ee.falcon_ai.mcp_tools.load_mcp_tools",
             return_value=[read_only, write_tool, unannotated, destructive_ro],
         ),
+        patch(
+            "ee.falcon_ai.mcp_tools.load_gateway_mcp_tools", return_value=[]
+        ) as load_gateway_tools,
+        patch("ee.evals.llm.agent_evaluator.evaluator.logger") as log,
     ):
         result = evaluator.run()
 
@@ -243,6 +247,12 @@ def test_eval_connector_tools_offer_only_read_only_tools():
     (_, tools) = turns[0]
     offered = {tool["function"]["name"] for tool in tools or []}
     assert offered == {"mcp_jira_get_issue"}
+    # An evaluation belongs to its workspace, not to the person who added it.
+    assert load_gateway_tools.call_args.kwargs["shared_run"] is True
+    # The log names the chosen connectors the run went without.
+    log.warning.assert_called_once_with(
+        "agent_eval_connectors_not_available", connector_ids=["not-open-here"]
+    )
 
 
 @pytest.mark.asyncio

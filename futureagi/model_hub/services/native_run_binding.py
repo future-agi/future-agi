@@ -893,6 +893,7 @@ def native_evaluator_pins(
         finalize_comparison_identities,
         with_comparison_identity,
     )
+    from model_hub.utils.eval_list import derive_output_type
 
     scope = native_workspace(dataset, workspace.pk if workspace else None)
     workspace_id = scope.pk if scope else None
@@ -960,7 +961,10 @@ def native_evaluator_pins(
                 **({DEFINITION_SOURCE: DEFINITION} if is_definition(pin) else {}),
                 "binding_config": {"sha256": _digest(metric.config)},
                 "binding_model": {"sha256": _digest(metric.model)},
-                "output_type_normalized": pin.output_type_normalized,
+                # A version saved before its type was recorded runs with the
+                # evaluator's, so that says how its results compare.
+                "output_type_normalized": pin.output_type_normalized
+                or derive_output_type(template),
                 "pass_threshold": pin.pass_threshold,
                 "choice_scores": pin.choice_scores,
                 **({"higher_is_better": direction} if type(direction) is bool else {}),

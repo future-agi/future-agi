@@ -6,6 +6,7 @@ import math
 import random
 import secrets
 from datetime import timedelta
+from types import SimpleNamespace
 
 from django.db import transaction
 from django.db.models import Q
@@ -44,7 +45,11 @@ from model_hub.serializers.dataset_result_reviews import (
     ReviewInvitesPageResponseSerializer,
     ReviewSubmitSerializer,
 )
+from model_hub.services.dataset_public_link import _policy as sharing_policy
+from model_hub.services.dataset_public_link import closes_at
+from model_hub.services.experiment_run_writes import RunWriteError
 from model_hub.services.results_catalog import live_runs
+from model_hub.services.results_grid import native_example_view
 from model_hub.utils.annotation_queue_helpers import assign_items_to_all_annotators
 from model_hub.utils.json_parser import BoundedJSONParser
 from model_hub.views.dataset_collab_assignments import AssignmentScopeView, success
@@ -58,6 +63,9 @@ from tfc.utils.api_contracts import validated_request
 
 MAX_ITEMS = 500
 PAIR_OPTIONS = {"A", "Tie", "B"}
+# No page shows a team what outside reviewers answered, and the web app has no
+# route for their link: no link is made or offered until both exist.
+OUTSIDE_REVIEW_LINKS = False
 
 
 def is_pair_label(label):
@@ -165,10 +173,32 @@ class DatasetResultReviewsView(AssignmentScopeView):
             {
                 "modes": ["rubric", "pairwise"],
                 "max_items": MAX_ITEMS,
-                "outside_reviews": True,
+                "outside_reviews": OUTSIDE_REVIEW_LINKS,
                 "corrections": False,
             }
         )
+
+    def shown_examples(self, run, examples):
+        """Each example's input and expected answer, named as the results page does.
+
+        An experiment run here stores its values by column id, with the expected
+        answer among them; other examples are stored as they are shown.
+        """
+        try:
+            view = native_example_view(
+                SimpleNamespace(runs=[run], dataset=self.dataset)
+            )
+        except RunWriteError as exc:
+            raise ValidationError(
+                "This run can't be reviewed: its experiment is no longer complete."
+            ) from exc
+        shown = {}
+        for pk, example in examples.items():
+            inputs, expected = (
+                view(example) if view else (example.input, {"value": example.expected})
+            )
+            shown[pk] = {"input": inputs, "expected": expected["value"]}
+        return shown
 
     @validated_request(
         query_serializer=EmptyReviewSerializer,
@@ -248,25 +278,18 @@ class DatasetResultReviewsView(AssignmentScopeView):
             (label.settings or {}).get("kind") == "pairwise" for label in labels
         ):
             raise ValidationError("The preference label belongs to a pairwise review.")
+        shown = self.shown_examples(run, examples)
         if pair:
             content = {
                 pk: {
-                    "input": examples[pk].input,
-                    "expected": examples[pk].expected,
+                    **shown[pk],
                     "output_a": results[pk].output,
                     "output_b": results_b[pk].output,
                 }
                 for pk in ids
             }
         else:
-            content = {
-                pk: {
-                    "input": examples[pk].input,
-                    "expected": examples[pk].expected,
-                    "output": results[pk].output,
-                }
-                for pk in ids
-            }
+            content = {pk: {**shown[pk], "output": results[pk].output} for pk in ids}
         if len(json.dumps(content).encode()) > 2_000_000:
             raise ValidationError(
                 "Selected result content exceeds 2 MB. Select fewer items."
@@ -381,13 +404,14 @@ def progress(invite):
     )
 
 
-def invite_projection(invite, token=None):
+def invite_projection(invite, policy, token=None):
     _, counts, _ = progress(invite)
+    closes = closes_at(invite, policy)
     state = (
         "revoked"
         if invite.revoked_at
         else "expired"
-        if invite.expires_at <= timezone.now()
+        if closes <= timezone.now()
         else "done"
         if counts["done"] == counts["total"]
         else "active"
@@ -397,17 +421,18 @@ def invite_projection(invite, token=None):
         "email": invite.email,
         "status": state,
         "progress": counts,
-        "expires_at": invite.expires_at,
+        "expires_at": closes,
         "last_seen_at": invite.last_seen_at,
         "url_path": f"/review/{token}" if token else None,
     }
 
 
-def invite_policy():
+def invite_policy(policy):
+    longest = policy.max_days if policy else 30
     return {
         "org_name": "your workspace",
-        "expiry_days": [1, 7, 14, 30],
-        "defaults": {"expires_in_days": 7, "seed": 0, "percent": 100},
+        "expiry_days": [day for day in (1, 7, 14) if day < longest] + [longest],
+        "defaults": {"expires_in_days": min(7, longest), "seed": 0, "percent": 100},
         "requires_approval": False,
     }
 
@@ -431,16 +456,18 @@ class QueueReviewInvitesView(APIView):
         invitations = queue.review_invites.order_by("-created_at", "id")
         total = invitations.count()
         offset, limit = query["offset"], query["limit"]
+        policy = sharing_policy(queue.workspace_id)
         return success(
             {
                 "invites": [
-                    invite_projection(i) for i in invitations[offset : offset + limit]
+                    invite_projection(i, policy)
+                    for i in invitations[offset : offset + limit]
                 ],
                 "total": total,
                 "offset": offset,
                 "limit": limit,
                 "pending_approval": False,
-                "policy": invite_policy(),
+                "policy": invite_policy(policy),
                 "sampling": {
                     "filters": [
                         {
@@ -450,7 +477,9 @@ class QueueReviewInvitesView(APIView):
                         }
                     ]
                 },
-                "can_invite": request.user.can_write_to_workspace(queue.workspace),
+                "can_invite": OUTSIDE_REVIEW_LINKS
+                and bool(policy and policy.public_links)
+                and request.user.can_write_to_workspace(queue.workspace),
                 "can_approve": False,
             }
         )
@@ -468,6 +497,16 @@ class QueueReviewInvitesView(APIView):
     @transaction.atomic
     def post(self, request, queue_id):
         queue = queue_scope(request, queue_id, write=True)
+        if not OUTSIDE_REVIEW_LINKS:
+            raise PermissionDenied("Links for outside reviewers are not available yet.")
+        # The workspace's public links switch covers outside reviews too.
+        policy = sharing_policy(queue.workspace_id)
+        if policy is None or not policy.public_links:
+            raise PermissionDenied(f"Public links are off for {queue.workspace.name}.")
+        if request.validated_data["expires_in_days"] > policy.max_days:
+            raise ValidationError(
+                f"Public links last at most {policy.max_days} days here."
+            )
         AnnotationQueue.no_workspace_objects.select_for_update().get(pk=queue.id)
         if queue.status != "active" or queue.metadata.get("mode") not in {
             "rubric",
@@ -506,7 +545,7 @@ class QueueReviewInvitesView(APIView):
                 else ids,
                 expires_at=timezone.now() + timedelta(days=data["expires_in_days"]),
             )
-            created.append(invite_projection(invitation, token))
+            created.append(invite_projection(invitation, policy, token))
         response = success({"invites": created, "pending_approval": False}, 201)
         response["Cache-Control"] = "no-store"
         return response
@@ -541,9 +580,10 @@ class QueueReviewInviteDetailView(APIView):
     def patch(self, request, queue_id, invite_id):
         # Managers issue active links; this endpoint cannot revive a revoked link.
         invitation = self.invitation(request, queue_id, invite_id)
-        if invitation.revoked_at or invitation.expires_at <= timezone.now():
+        policy = sharing_policy(invitation.queue.workspace_id)
+        if invitation.revoked_at or closes_at(invitation, policy) <= timezone.now():
             raise ValidationError("Create a new link instead.")
-        return success({"invite": invite_projection(invitation)})
+        return success({"invite": invite_projection(invitation, policy)})
 
     @validated_request(
         query_serializer=EmptyReviewSerializer,
@@ -588,15 +628,25 @@ class PublicReviewView(APIView):
                 queue__deleted=False,
                 queue__dataset__deleted=False,
                 queue__workspace__deleted=False,
+                queue__workspace__is_active=True,
             )
             .first()
         )
         if invite is None:
             raise NotFound("Link not found")
-        if invite.revoked_at or invite.expires_at <= timezone.now():
+        # Read on every open, so switching public links off, or lowering how
+        # long they may last, closes the links made before too. The role of the
+        # person who made the link does not count here, only the workspace's rule.
+        policy = sharing_policy(invite.queue.workspace_id)
+        if invite.revoked_at or closes_at(invite, policy) <= timezone.now():
             error = NotFound("Link expired")
             error.status_code = 410
             raise error
+        if policy is None or not policy.public_links:
+            raise PermissionDenied(
+                "Public links are turned off where this review was made. "
+                "Ask the person who sent you the link."
+            )
         return invite
 
     @validated_request(
@@ -614,11 +664,12 @@ class PublicReviewView(APIView):
         ids, counts, next_id = progress(invite)
         invite.last_seen_at = timezone.now()
         invite.save(update_fields=["last_seen_at"])
+        policy = sharing_policy(invite.queue.workspace_id)
         return success(
             {
                 "org_name": "shared review",
                 "dataset_name": invite.queue.name,
-                "expires_at": invite.expires_at,
+                "expires_at": closes_at(invite, policy),
                 "progress": counts,
                 "item_ids": ids,
                 "next_item_id": next_id,

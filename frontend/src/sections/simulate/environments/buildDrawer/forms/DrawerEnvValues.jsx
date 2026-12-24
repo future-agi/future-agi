@@ -11,6 +11,7 @@ import {
 import Iconify from "src/components/iconify";
 import { useUploadSecretFile } from "src/api/simulate-environments/environments";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { replayBlockProps } from "src/utils/replay-block";
 import { INPUT_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
 import { Field, HintLine, MONO } from "./formBits";
 import { ENV_ACTION_LABELS } from "../../panels/preflightCopy";
@@ -138,6 +139,7 @@ export default function DrawerEnvValues({
             />
           </Typography>
           <TextField
+            {...replayBlockProps()}
             fullWidth
             multiline
             minRows={3}

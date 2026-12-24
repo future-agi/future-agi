@@ -34,6 +34,7 @@ import {
   useReissueSharedLink,
 } from "src/api/shared-links";
 import CopyButton from "src/sections/common/ux/CopyButton";
+import { replayBlockProps } from "src/utils/replay-block";
 import {
   anyoneLine,
   defaultExpiry,
@@ -236,7 +237,9 @@ export default function PublicLinkSection({ datasetId }) {
       {active ? (
         <>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            {/* The link opens without sign-in: replay keeps only an empty box. */}
             <TextField
+              {...replayBlockProps()}
               size="small"
               value={url}
               fullWidth

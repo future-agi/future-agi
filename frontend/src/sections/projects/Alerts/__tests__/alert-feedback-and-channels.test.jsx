@@ -221,6 +221,20 @@ describe("Alert form: feedback score, PagerDuty and Dynatrace", () => {
     });
   });
 
+  it("takes the PagerDuty key and the Dynatrace token as passwords", () => {
+    newAlert("count_of_errors");
+    fireEvent.click(screen.getByRole("radio", { name: "PagerDuty" }));
+    const key = screen.getByLabelText(/Integration key/);
+    expect(key).toHaveAttribute("type", "password");
+    expect(key).toHaveAttribute("autocomplete", "new-password");
+
+    fireEvent.click(screen.getByRole("radio", { name: "Dynatrace" }));
+    expect(screen.getByLabelText(/API token/)).toHaveAttribute(
+      "type",
+      "password",
+    );
+  });
+
   it("creates a Dynatrace alert with its address and token", async () => {
     newAlert("count_of_errors");
     fireEvent.click(screen.getByRole("radio", { name: "Dynatrace" }));

@@ -15,7 +15,7 @@ import {
   fmtCompareUsd,
   fmtPct,
 } from "src/sections/common/format/fmt";
-import { matrixEvaluatorName, matrixUnscoredResult } from "./MatrixCell";
+import { matrixUnscoredResult } from "./MatrixCell";
 import { rowTitleOf } from "./MatrixRowHeader";
 import { fmtLatency } from "src/sections/common/Analysis/voiceSummaryModel";
 
@@ -102,6 +102,7 @@ import {
   cellNumbers,
   erroredText,
   firstFailedEval,
+  matrixEvaluatorName,
 } from "./matrixModel";
 
 /** The short value a step returned (`"8830"` from `{order_ref: "8830"}`). */
@@ -247,11 +248,6 @@ const MatrixHoverCard = ({
               <Box component="span" sx={{ color: "error.main" }}>
                 {`${failed} ✕`}
               </Box>
-              {cell.failed_evals?.some((f) => (f?.length ?? 0) > 0) ? (
-                <Box component="span" sx={{ color: "text.secondary" }}>
-                  {" · later evals not reached"}
-                </Box>
-              ) : null}
             </Typography>
           )}
           {causeMarker(cause, runLabel) ? (

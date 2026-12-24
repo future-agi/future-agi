@@ -27,6 +27,9 @@ export const ProcessingStatusCell = ({
   retrying = false,
 }) => {
   const status = value === "PartialCompleted" ? "Failed" : value;
+  // A knowledge base made from a dataset has rows and no files (only the
+  // list sends the count). Retry reads failed files only: none to offer.
+  const noFiles = data?.files_uploaded === 0;
 
   return (
     <Box
@@ -42,7 +45,11 @@ export const ProcessingStatusCell = ({
       <StatusBadge
         status={STATUS_KEY[status] || "queued"}
         role={STATUS_ROLE[status]}
-        label={kbStatusLabel(value)}
+        label={
+          noFiles && value === "PartialCompleted"
+            ? "Some rows failed"
+            : kbStatusLabel(value)
+        }
       />
       {status === "Failed" && data?.error && (
         <CustomTooltip show={true} title={data.error} arrow>
@@ -61,7 +68,7 @@ export const ProcessingStatusCell = ({
           </IconButton>
         </CustomTooltip>
       )}
-      {status === "Failed" && typeof onRetry === "function" && (
+      {status === "Failed" && !noFiles && typeof onRetry === "function" && (
         <CustomTooltip show={true} title="Retry indexing" arrow>
           <IconButton
             size="small"

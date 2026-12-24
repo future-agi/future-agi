@@ -124,7 +124,7 @@
           { id: "connector-callback", path: /\/integrations\/slack\/callback\/?$|(?:^|(?!.)[\s\S])(?=.*\/mcp-connectors\/).*\/oauth\/callback\/?$/i, params: ["code", "state", "c"] },
           { id: "github-install-return", path: /\/settings\/(?:workspace\/[^/]+\/)?integrations\/?$/i, params: ["code", "state"] }
         ];
-        var paths = /^\/(?:auth\/jwt\/(?:verify|invitation\/accept|invitation\/set-password)\/|shared\/|sos(?:\/|$))/i;
+        var paths = /^\/(?:auth\/jwt\/(?:verify|invitation\/accept|invitation\/set-password)\/|shared\/|review\/|sos(?:\/|$))/i;
         var consentPath = /^\/mcp\/(?:oauth\/)?authorize(?:\/|$)/i;
         function looksLikeNestedUrl(raw) {
           if (!raw) return false;

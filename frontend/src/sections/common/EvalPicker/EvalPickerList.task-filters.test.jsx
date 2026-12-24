@@ -47,6 +47,14 @@ const catalog = vi.hoisted(() => ({
       output_type: "percentage",
       created_by_name: "Maya Chen",
     },
+    {
+      id: "tpl-remote",
+      name: "Own service score",
+      template_type: "single",
+      eval_type: "remote",
+      output_type: "percentage",
+      created_by_name: "Maya Chen",
+    },
   ],
 }));
 
@@ -194,7 +202,10 @@ describe("U02 · eval picker filters from Tasks", () => {
     ).toBeInTheDocument();
     expect(useEvalsList).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        filters: { template_type: ["composite"], eval_type_not: ["dag"] },
+        filters: {
+          template_type: ["composite"],
+          eval_type_not: ["dag", "remote"],
+        },
       }),
     );
   });
@@ -204,6 +215,8 @@ describe("U02 · eval picker filters from Tasks", () => {
     expect(screen.getByText("Toxicity check")).toBeInTheDocument();
     expect(screen.queryByText("Refund tree")).toBeNull();
     expect(screen.queryByText(/Decision trees can't be added here/)).toBeNull();
+    // Nor a remote scorer: the server has no evaluator for it either.
+    expect(screen.queryByText("Own service score")).toBeNull();
 
     fireEvent.change(screen.getByPlaceholderText("Search evaluations..."), {
       target: { value: "refund" },

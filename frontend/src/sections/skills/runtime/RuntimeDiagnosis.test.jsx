@@ -111,4 +111,11 @@ describe('RuntimeNotes', () => {
     expect(screen.getByText('No evals ran on these traces.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Choose projects' })).toBeInTheDocument();
   });
+
+  it('says that projects are missing when the server does not send how many there are', () => {
+    // The coverage of the usage read (runtime_api.usage) as api/skills maps it: it has no total.
+    renderRuntime(<RuntimeNotes coverage={{ projectsScanned: 50, projectsWithLoads: 3, unreadableProjects: 0, instrumented: true }} truncated />);
+    expect(screen.getByText('Showing the first 50 projects. Choose projects above to see the others.')).toBeInTheDocument();
+    expect(screen.queryByText(/50 of 50/)).not.toBeInTheDocument();
+  });
 });

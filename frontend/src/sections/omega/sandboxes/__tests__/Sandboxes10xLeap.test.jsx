@@ -334,6 +334,12 @@ describe("Sandboxes 10x Leap UI integration", () => {
     const mintBtn = await screen.findByTestId("mint-preview-web");
     fireEvent.click(mintBtn);
     expect(await screen.findByText("Open preview")).toBeInTheDocument();
+    // Session replay keeps only an empty box for the preview link.
+    expect(
+      screen
+        .getByText("Open preview")
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
 
     fireEvent.click(screen.getByTestId("sandbox-fork"));
     await waitFor(() =>

@@ -9,7 +9,8 @@ export const SCHEDULE_COPY = {
   weekday: "Day of week",
   timezone: "Timezone",
   threshold: "Alert above this many regressions",
-  thresholdHelp: "0 alerts on any regression against the baseline.",
+  thresholdHelp:
+    "0 alerts on any regression against the dataset's pinned baseline run: a pass/fail result that got worse, or a score or choice whose evaluator says which way is better. Without a baseline run that can be compared, no alert is sent.",
   emails: "Alert emails",
   emailsHelp: "Separate addresses with commas. Up to 10.",
   webhook: "Webhook URL",
@@ -22,7 +23,10 @@ export const SCHEDULE_COPY = {
   forbidden: "Only workspace owners and admins can change the schedule.",
   readOnlyReason: "Only workspace owners and admins can change the schedule.",
   nextRun: "Next run",
+  noNextRun: "No next run: this schedule can't start now.",
+  noNextRunWhy: "Save it again to see why.",
   lastRun: "Last run",
+  yourTime: "(your time)",
   weekdays: [
     "Monday",
     "Tuesday",

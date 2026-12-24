@@ -1147,6 +1147,30 @@ def get_choices_stats(
 _LEGACY_SECONDS_THRESHOLD_MS = 10.0
 
 
+def response_time_aggregates():
+    """Aggregates over run-prompt cells: their summed latency in milliseconds,
+    legacy second values converted, and how many cells have a latency."""
+    return {
+        "total_response_time": Sum(
+            Case(
+                When(
+                    response_time__gt=0,
+                    response_time__lt=_LEGACY_SECONDS_THRESHOLD_MS,
+                    then=F("response_time") * 1000.0,
+                ),
+                When(
+                    response_time__gte=_LEGACY_SECONDS_THRESHOLD_MS,
+                    then=F("response_time"),
+                ),
+                default=Value(0.0),
+                output_field=FloatField(),
+            ),
+            default=0.0,
+        ),
+        "timed_cells_count": Count("id", filter=Q(response_time__gt=0)),
+    }
+
+
 def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
     result = []
     total_tokens = 0
@@ -1171,24 +1195,8 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
         cells_stats = cells.aggregate(
             total_prompt_tokens=Sum(F("prompt_tokens"), default=0),
             total_completion_tokens=Sum(F("completion_tokens"), default=0),
-            total_response_time=Sum(
-                Case(
-                    When(
-                        response_time__gt=0,
-                        response_time__lt=_LEGACY_SECONDS_THRESHOLD_MS,
-                        then=F("response_time") * 1000.0,
-                    ),
-                    When(
-                        response_time__gte=_LEGACY_SECONDS_THRESHOLD_MS,
-                        then=F("response_time"),
-                    ),
-                    default=Value(0.0),
-                    output_field=FloatField(),
-                ),
-                default=0.0,
-            ),
-            timed_cells_count=Count("id", filter=Q(response_time__gt=0)),
             cells_count=Count("id"),
+            **response_time_aggregates(),
         )
 
         cells_count = cells_stats.get("cells_count", 0)
@@ -1271,7 +1279,8 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
     )
     response = {
         "avg_tokens": round(total_tokens / total_cells, 2) if total_cells > 0 else 0,
-        "avg_cost": round(total_cost / total_cells, 4) if total_cells > 0 else 0,
+        # Six decimals: a short prompt on a small model costs about $0.00005.
+        "avg_cost": round(total_cost / total_cells, 6) if total_cells > 0 else 0,
         "avg_time": avg_time,
         "prompts": result,
     }

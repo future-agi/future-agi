@@ -1,5 +1,5 @@
 """Completion notifications for Epochs: opt-in/toggle per user, atomic single-send
-claim across retries, and active organization membership re-check at send time."""
+claim across retries, and a workspace access re-check at send time."""
 
 from __future__ import annotations
 
@@ -14,8 +14,6 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
-from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import WorkspaceMembership
 from simulate.models import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
 from simulate.selectors.agent_fix import resume_segment
 from simulate.services.harness_environment import environment_name
@@ -125,13 +123,13 @@ def toggle_notify_fix_run(
 
 
 def _active_org_recipient_emails(
-    organization_id: Any,
+    organization: Any,
     user_ids: Sequence[str],
     *,
-    workspace_id: Any = None,
+    workspace: Any = None,
 ) -> list[str]:
-    """Resolve active emails for users who STILL hold active membership in
-    ``organization_id`` (and ``workspace_id`` when workspace memberships are scoped)."""
+    """Emails of the active users who can still open ``workspace``, or ``organization``
+    when there is no workspace. Organization owners and admins need no workspace seat."""
     valid_ids: list[UUID] = []
     for raw in user_ids:
         try:
@@ -141,66 +139,19 @@ def _active_org_recipient_emails(
     if not valid_ids:
         return []
 
-    user_model = get_user_model()
-    users = list(
-        user_model.objects.filter(id__in=valid_ids, is_active=True).only(
-            "id", "email", "organization_id"
-        )
-    )
-    if not users:
-        return []
-
-    found_ids = [u.id for u in users]
-    active_memberships = list(
-        OrganizationMembership.no_workspace_objects.filter(
-            organization_id=organization_id,
-            user_id__in=found_ids,
-            is_active=True,
-            deleted=False,
-        ).values_list("user_id", "role")
-    )
-    active_members = {uid for uid, _ in active_memberships}
-    org_admins = {
-        uid
-        for uid, role in active_memberships
-        if str(role or "").lower() in ("owner", "admin")
-    }
-    # Only fall back to legacy user.organization_id when the user has ZERO membership rows
-    # (deactivated or deleted membership rows must NOT receive the fallback).
-    any_membership_users = set(
-        OrganizationMembership._base_manager.filter(
-            organization_id=organization_id,
-            user_id__in=found_ids,
-        ).values_list("user_id", flat=True)
-    )
-    ws_restricted = False
-    ws_members: set[Any] = set()
-    if workspace_id is not None:
-        ws_restricted = WorkspaceMembership._base_manager.filter(
-            workspace_id=workspace_id, deleted=False
-        ).exists()
-        if ws_restricted:
-            ws_members = set(
-                WorkspaceMembership._base_manager.filter(
-                    workspace_id=workspace_id,
-                    user_id__in=found_ids,
-                    deleted=False,
-                ).values_list("user_id", flat=True)
-            )
-
     emails: list[str] = []
-    for user in users:
-        if not (user.email or "").strip():
+    for user in get_user_model().objects.filter(id__in=valid_ids, is_active=True):
+        email = (user.email or "").strip()
+        if not email:
             continue
-        has_org_access = user.id in active_members or (
-            user.organization_id == organization_id
-            and user.id not in any_membership_users
-        )
-        if not has_org_access:
-            continue
-        if ws_restricted and user.id not in ws_members and user.id not in org_admins:
-            continue
-        emails.append(user.email.strip())
+        # Both organization checks also read the role on the account of someone who
+        # never had a membership row; an ended membership gives no access.
+        if user.has_global_workspace_access(organization) or (
+            user.can_access_workspace(workspace)
+            if workspace is not None
+            else user.get_membership_level(organization) is not None
+        ):
+            emails.append(email)
     return emails
 
 
@@ -462,9 +413,9 @@ def notify_fix_run_completed(fix_run_id: Any) -> int:
             return 0
 
         recipients = _active_org_recipient_emails(
-            fix_run.organization_id,
+            fix_run.organization,
             subscribers,
-            workspace_id=fix_run.workspace_id,
+            workspace=fix_run.workspace,
         )
         if not recipients:
             return 0
@@ -524,9 +475,9 @@ def notify_issue_job_ended(job_id: Any) -> int:
             job.save(update_fields=["ending", "updated_at"])
 
         recipients = _active_org_recipient_emails(
-            job.organization_id,
+            job.organization,
             subscribers,
-            workspace_id=job.workspace_id,
+            workspace=job.workspace,
         )
         if not recipients:
             return 0

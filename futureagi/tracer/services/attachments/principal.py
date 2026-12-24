@@ -25,9 +25,12 @@ from rest_framework.exceptions import PermissionDenied
 
 from accounts.api_key_policy import is_retired_key
 from accounts.key_scopes import refuse_scoped_key_request
+from accounts.middleware.require_2fa import evaluate_org_2fa_policy
 from accounts.models import OrgApiKey
+from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from accounts.services.org_api_key_secret import get_org_api_key_for_secret
+from accounts.waitlist.gate import org_is_gated
 from tracer.models.attachment import AttachmentScope
 from tracer.models.project import Project
 from tracer.services.attachments.bootstrap import Writer, is_capability
@@ -150,6 +153,22 @@ def _user_org(request, principal):
     return organization.pk
 
 
+def _require_organization_policy(principal, organization_id):
+    """The organization's Require-2FA and launch-waitlist rules, as
+    ``APIKeyAuthentication`` applies them: machine keys need no second factor and
+    the grace period counts as allowed. Call it only once the caller is known to
+    belong to the organization, so anyone else still reads "not found"."""
+    key = principal.api_key
+    if key is None:
+        person = principal.user
+    else:
+        person = key.user if key.type == "user" else None
+    organization = Organization.objects.filter(pk=organization_id).first()
+    decision, _ = evaluate_org_2fa_policy(person, organization, api_key=key)
+    if decision == "deny" or org_is_gated(organization):
+        raise AttachmentError("permission_denied", 403)
+
+
 def bootstrap_writer(request, principal, body):
     """Writer for ``POST /attachment-sessions``: explicit workspace or default.
 
@@ -189,6 +208,7 @@ def bootstrap_writer(request, principal, body):
         raise AttachmentError("scope_unresolved", 404)
     if principal.kind == "user" and not principal.user.can_access_workspace(workspace):
         raise AttachmentError("scope_unresolved", 404)
+    _require_organization_policy(principal, organization_id)
     return Writer(principal.kind, principal.id, organization_id, workspace.pk)
 
 
@@ -207,6 +227,23 @@ def project_scope(project_id):
     return project
 
 
+def _require_project_access(principal, project):
+    """The signed-in user may open the project's workspace.
+
+    Without any access the project is indistinguishable from a missing one; a
+    member without write access gets an eligibility denial later.
+    """
+    if principal.saml_organization_id is not None and str(
+        principal.saml_organization_id
+    ) != str(project.organization_id):
+        raise AttachmentError("not_found", 404)
+    workspace = Workspace.objects.filter(
+        pk=project.workspace_id, organization_id=project.organization_id
+    ).first()
+    if workspace is None or not principal.user.can_access_workspace(workspace):
+        raise AttachmentError("not_found", 404)
+
+
 def project_writer(principal, project):
     """Writer for a project-scoped write; scope eligibility is ``check_writer``."""
     if principal.kind == "api_key":
@@ -216,17 +253,8 @@ def project_writer(principal, project):
         ):
             raise AttachmentError("not_found", 404)
     else:
-        if principal.saml_organization_id is not None and str(
-            principal.saml_organization_id
-        ) != str(project.organization_id):
-            raise AttachmentError("not_found", 404)
-        workspace = Workspace.objects.filter(
-            pk=project.workspace_id, organization_id=project.organization_id
-        ).first()
-        # Without any access the project is indistinguishable from a missing
-        # one; a member without write access gets an eligibility denial.
-        if workspace is None or not principal.user.can_access_workspace(workspace):
-            raise AttachmentError("not_found", 404)
+        _require_project_access(principal, project)
+    _require_organization_policy(principal, project.organization_id)
     scope = AttachmentScope.objects.filter(project_id=project.pk).first()
     if scope is None:
         raise AttachmentError("not_found", 404)
@@ -243,10 +271,8 @@ def require_application_session(principal):
 def project_viewer(principal, project):
     """Viewer for scoped application routes: a live application session only."""
     require_application_session(principal)
-    if principal.saml_organization_id is not None and str(
-        principal.saml_organization_id
-    ) != str(project.organization_id):
-        raise AttachmentError("not_found", 404)
+    _require_project_access(principal, project)
+    _require_organization_policy(principal, project.organization_id)
     return Viewer(
         principal.id,
         principal.application_session_id,
@@ -260,6 +286,7 @@ def media_viewer(request, principal):
     """Viewer for the media-session exchange, which carries no project."""
     require_application_session(principal)
     organization_id = _user_org(request, principal)
+    _require_organization_policy(principal, organization_id)
     return Viewer(
         principal.id, principal.application_session_id, organization_id, None, None
     )

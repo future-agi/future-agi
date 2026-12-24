@@ -116,7 +116,8 @@ export function notScoredReason({ run, row, def, score }) {
     exp &&
     typeof exp === "object" &&
     Object.values(exp).some((v) => v != null && String(v).trim() !== "");
-  if (def?.needs_expected !== false && !hasExpected) return "no expected value";
+  // Only for an evaluator known to need one: the read does not say which do.
+  if (def?.needs_expected === true && !hasExpected) return "no expected value";
   return "the eval returned no score";
 }
 

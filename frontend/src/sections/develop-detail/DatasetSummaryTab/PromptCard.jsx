@@ -34,8 +34,8 @@ const headerData = [
     value: 0,
     valueKey: "avg_time",
     legacyValueKey: "avgTime",
-    legacyUnit: "ms",
-    unit: "s",
+    // get_prompt_stats answers milliseconds, old second values included.
+    unit: "ms",
     backgroundColor: "status.info.bg",
     color: "status.info.fg",
   },
@@ -171,12 +171,14 @@ const PromptCard = ({
                           legacyRaw !== null &&
                           legacyRaw !== undefined &&
                           legacyRaw !== "" &&
-                          !(typeof legacyRaw === "number" && !Number.isFinite(legacyRaw))
+                          !(
+                            typeof legacyRaw === "number" &&
+                            !Number.isFinite(legacyRaw)
+                          )
                         ) {
-                          const legacyUnit = item.legacyUnit ?? item.unit;
-                          return legacyUnit === "$"
+                          return item.unit === "$"
                             ? `$${legacyRaw}`
-                            : `${legacyRaw}${legacyUnit || ""}`;
+                            : `${legacyRaw}${item.unit || ""}`;
                         }
                       }
                       if (!isMissing && item.unit === "$") return `$${raw}`;

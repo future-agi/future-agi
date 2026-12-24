@@ -778,12 +778,28 @@ def _resolve_catalog_server_vs(
     return None
 
 
-def _virtual_server_open_to(vs_cfg: Mapping[str, object], principals: set[str]) -> bool:
+def _serves_organization(access: object) -> bool:
+    """Whether ``access`` makes a virtual server the organization's default.
+
+    Settings are stored as they were sent, so this and the checks below read a
+    name in both spellings the gateway accepts.
+    """
+    return (
+        isinstance(access, Mapping)
+        and access.get("default_for_org", access.get("defaultForOrg")) is True
+    )
+
+
+def _virtual_server_open_to(
+    vs_cfg: Mapping[str, object], principals: set[str], *, shared_run: bool = False
+) -> bool:
     """Whether the gateway would serve this virtual server to the person's key.
 
     ``principals`` is the user id and ``group:<workspace id>`` of each of their
     workspaces, as ``access`` names people. A rule that names the person keeps
     the whole server from them: the gateway cannot apply it to Falcon's call.
+    A run the workspace shares is nobody's own, so there a rule that names
+    anybody does the same.
     """
     access = vs_cfg.get("access")
     if not isinstance(access, Mapping):
@@ -797,9 +813,14 @@ def _virtual_server_open_to(vs_cfg: Mapping[str, object], principals: set[str]) 
     rules = access.get("rules")
     for rule in rules if isinstance(rules, list) else []:
         match = rule.get("match") if isinstance(rule, Mapping) else None
-        if isinstance(match, Mapping) and names_person(match.get("user_ids")):
+        named = (
+            match.get("user_ids", match.get("userIds"))
+            if isinstance(match, Mapping)
+            else None
+        )
+        if names_person(named) or (shared_run and named):
             return False
-    if access.get("default_for_org") is True:
+    if _serves_organization(access):
         return True
     if not any(access.get(kind) for kind in ("keys", "agents", "users")):
         return True
@@ -811,6 +832,8 @@ def _gateway_tools_of_person(
     organization: Any,
     user: object,
     workspace: Any = None,
+    *,
+    shared_run: bool = False,
 ) -> list[GatewayMCPToolWrapper]:
     """The tools ``user``'s own role allows now, read from live rows.
 
@@ -820,6 +843,9 @@ def _gateway_tools_of_person(
     organization opened to its keys and to them, and only tools marked
     read-only unless they are a Member of the organization who can write to
     the workspace.
+
+    A ``shared_run`` (an evaluation) belongs to its workspace, whoever added
+    it: it uses the servers open to every key or to that workspace.
     """
     from accounts.models import Workspace
     from accounts.models.user import User
@@ -831,7 +857,7 @@ def _gateway_tools_of_person(
     person = User.objects.filter(pk=getattr(user, "pk", None), is_active=True).first()  # type: ignore[misc]
     if person is None:
         return []
-    if may_change_gateway(person, organization):
+    if not shared_run and may_change_gateway(person, organization):
         return list(tools)
 
     org_id = _organization_id_value(organization)
@@ -849,12 +875,15 @@ def _gateway_tools_of_person(
         and live_workspace is not None
         and person.can_write_to_workspace(live_workspace)
     )
-    principals = {
-        str(person.pk),
-        *(f"group:{group}" for group in active_user_group_ids(org_id, person.pk)),
-    }
+    if shared_run:
+        principals = {f"group:{live_workspace.id}"} if live_workspace else set()
+    else:
+        principals = {
+            str(person.pk),
+            *(f"group:{group}" for group in active_user_group_ids(org_id, person.pk)),
+        }
     mcp_cfg = _active_gateway_mcp_config(org_id) or {}
-    raw_vservers = mcp_cfg.get("virtual_servers")
+    raw_vservers = mcp_cfg.get("virtual_servers", mcp_cfg.get("virtualServers"))
     virtual_servers = raw_vservers if isinstance(raw_vservers, Mapping) else {}
     org_access = mcp_cfg.get("access")
     open_to_keys = (
@@ -871,15 +900,16 @@ def _gateway_tools_of_person(
                 if _virtual_server_identifier(slug, cfg) == tool._virtual_server:
                     return cfg
                 continue
-            access = cfg.get("access")
-            if isinstance(access, Mapping) and access.get("default_for_org") is True:
+            if _serves_organization(cfg.get("access")):
                 return cfg
         return None
 
     allowed: list[GatewayMCPToolWrapper] = []
     for tool in tools:
         vs_cfg = served_by(tool)
-        if vs_cfg is not None and not _virtual_server_open_to(vs_cfg, principals):
+        if vs_cfg is not None and not _virtual_server_open_to(
+            vs_cfg, principals, shared_run=shared_run
+        ):
             continue
         if vs_cfg is None and not open_to_keys:
             # No key of the organization may use this server, not even to read.
@@ -1217,7 +1247,11 @@ def _fetch_gateway_tools_for_scope(
 
 
 def load_gateway_mcp_tools(
-    organization: object, workspace: object = None, *, user: object = None
+    organization: object,
+    workspace: object = None,
+    *,
+    user: object = None,
+    shared_run: bool = False,
 ) -> list[GatewayMCPToolWrapper]:
     """Load enabled Gateway MCP connector tools for the given organization.
 
@@ -1226,6 +1260,9 @@ def load_gateway_mcp_tools(
     their active virtual server and skipping unattached catalog connectors
     fail-closed), skips quarantined or disabled servers, and returns
     MCPToolWrapper-compatible wrappers that execute via the Gateway.
+
+    Pass ``shared_run`` for a run that belongs to its workspace, not to
+    ``user``: see ``_gateway_tools_of_person``.
     """
     from tfc.middleware.workspace_context import (
         get_current_organization,
@@ -1276,10 +1313,14 @@ def load_gateway_mcp_tools(
         tools.extend(
             _fetch_gateway_tools_for_scope(org_id, vs_servers, virtual_server=vs_id)
         )
-    if effective_user is not None and tools:
+    if (effective_user is not None or shared_run) and tools:
         try:
             tools = _gateway_tools_of_person(
-                tools, organization, effective_user, workspace
+                tools,
+                organization,
+                effective_user,
+                workspace,
+                shared_run=shared_run,
             )
         except (ValueError, TypeError, DatabaseError, RuntimeError) as exc:
             # Falcon's own connectors load beside these and must stay usable.

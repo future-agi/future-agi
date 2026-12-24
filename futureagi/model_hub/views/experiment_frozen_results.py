@@ -21,6 +21,7 @@ from model_hub.services.experiment_frozen_results import (
     freeze_experiment_results,
     get_frozen_snapshot,
     list_frozen_snapshots,
+    with_evaluator_names,
 )
 from model_hub.utils.json_parser import BoundedJSONParser
 from model_hub.utils.workspace_scope import scoped_dataset_queryset
@@ -96,7 +97,9 @@ class ExperimentFrozenResultsListView(APIView):
                 "status": True,
                 "result": {
                     "experiment_id": str(experiment.id),
-                    "snapshots": list_frozen_snapshots(experiment),
+                    "snapshots": with_evaluator_names(
+                        experiment, list_frozen_snapshots(experiment)
+                    ),
                 },
             }
         )
@@ -182,6 +185,7 @@ class ExperimentFrozenResultsDetailView(APIView):
                 {"status": False, "result": "Frozen snapshot not found."},
                 status=404,
             )
+        [snapshot] = with_evaluator_names(experiment, [snapshot])
 
         compare_run_id = request.query_params.get("compare_run_id")
         if not compare_run_id:

@@ -81,6 +81,11 @@ describe("ExperimentSchedule", () => {
     ).toBeTruthy();
     expect(screen.getByLabelText("Alert emails")).toBeTruthy();
     expect(screen.getByLabelText("Webhook URL")).toBeTruthy();
+    expect(
+      screen
+        .getByLabelText("Webhook URL")
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
     expect(screen.queryByLabelText("Day of week")).toBeNull();
   });
 
@@ -101,7 +106,7 @@ describe("ExperimentSchedule", () => {
         threshold: 3,
         notification_emails: ["a@x.com", "b@x.com"],
         webhook_url: "https://hooks.example.com/h",
-        next_run_at: "2030-01-02T07:30:00Z",
+        next_run_at: "2030-01-02T07:30:00+00:00",
       }),
     );
     mountIt();
@@ -136,8 +141,41 @@ describe("ExperimentSchedule", () => {
       webhook_url: "https://hooks.example.com/h",
     });
     const next = await screen.findByTestId("schedule-next-run");
-    expect(next.textContent).toMatch(/Next run/);
-    expect(next.textContent).toMatch(/2030/);
+    // The time above is in the schedule's zone, this one in the reader's.
+    expect(next.textContent).toMatch(/^Next run .*2030.*\(your time\)$/);
+  });
+
+  it("names no next run when the server sends none", async () => {
+    get.mockResolvedValue(reply({ ...OFF, frequency: "daily" }));
+    mountIt();
+    const next = await screen.findByTestId("schedule-next-run");
+    expect(next.textContent).toBe(
+      "No next run: this schedule can't start now. Save it again to see why.",
+    );
+  });
+
+  it("says why the server refuses to schedule the experiment", async () => {
+    // CREATOR_WITHOUT_ACCESS in the error body of GeneralMethods.bad_request.
+    const why =
+      "Scheduled runs start in the name of the person who created the experiment, and that person can no longer edit here. Duplicate the experiment and schedule your copy.";
+    put.mockRejectedValue({
+      response: {
+        status: 400,
+        data: {
+          status: false,
+          type: "validation_error",
+          code: "invalid",
+          detail: why,
+          message: why,
+          error: why,
+          result: why,
+        },
+      },
+    });
+    mountIt();
+    await choose("daily");
+    fireEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(why);
   });
 
   it("switching to Off saves frequency off and the next run line disappears", async () => {
@@ -145,7 +183,7 @@ describe("ExperimentSchedule", () => {
       reply({
         ...OFF,
         frequency: "daily",
-        next_run_at: "2030-01-02T09:00:00Z",
+        next_run_at: "2030-01-02T09:00:00+00:00",
       }),
     );
     put.mockResolvedValue(reply(OFF));

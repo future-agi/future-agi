@@ -284,6 +284,8 @@ export const RL_RUNS_COPY = {
     unscored: "Unscored",
     unscoredTip: "Attempts with no grade",
     credits: "Credits",
+    creditsTip:
+      "Model and token use at standard rates, before plan allowances. 1 credit = $1. Sandbox time isn't included.",
     status: "Status",
   },
   kinds: { agent: "Your agent", model: "Your model" },
@@ -389,7 +391,11 @@ export const RL_HEADERS = [
   },
   // Fixed, so the skeleton's columns sit where the loaded ones do: Credits fits
   // "partial 00.0", Status a Running badge.
-  { label: RL_RUNS_COPY.columns.credits, sx: { ...NUM_SX, minWidth: 80 } },
+  {
+    label: RL_RUNS_COPY.columns.credits,
+    tip: RL_RUNS_COPY.columns.creditsTip,
+    sx: { ...NUM_SX, minWidth: 80 },
+  },
   { label: RL_RUNS_COPY.columns.status, sx: { width: 90, minWidth: 90 } },
 ];
 

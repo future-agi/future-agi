@@ -2734,10 +2734,10 @@ class TestAtomicResumeTransactionsConflictsAndReverts:
     def test_503_revert_preserves_old_checkpoint_on_start_over_and_cleans_up_on_success(
         self, user, workspace
     ):
-        cp_key = "harness-build-checkpoints/org/job/keep-me.tar.gz"
-        job = _create_parked_db_job(
-            user, workspace, checkpoint_key=cp_key, resume_stage="scenarios"
-        )
+        job = _create_parked_db_job(user, workspace, resume_stage="scenarios")
+        cp_key = f"harness-build-checkpoints/{job.organization_id}/{job.id}/kept.tar.gz"
+        job.payload["metadata"][BUILD_CHECKPOINT_KEY]["object_key"] = cp_key
+        job.save(update_fields=["payload"])
 
         # 503 on start_over MUST NOT delete the old checkpoint object before launch succeeds!
         with (

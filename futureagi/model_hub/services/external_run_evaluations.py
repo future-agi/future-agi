@@ -39,6 +39,7 @@ from model_hub.services.experiment_run_writes import (
     _scope,
     claim_run_item,
     finalize_run,
+    picked_labels,
     record_run_item_result,
     transition_run,
 )
@@ -617,7 +618,12 @@ class StoredEvaluationRunner(EvaluationRunner):
                 else None
             )
         if type(numeric) in (int, float) and math.isfinite(numeric):
-            return {**ref, "status": "assessed", "value": numeric}
+            return {
+                **ref,
+                "status": "assessed",
+                "value": numeric,
+                **picked_labels(value),
+            }
         return {**ref, "status": "not_assessed"}
 
     def _run_evaluation(self, row, mappings, config):

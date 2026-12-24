@@ -9,8 +9,9 @@ import { useRlAccess } from "./rlAccess";
 // The Training runs table's first rows per page; readers that pick no size share its cache entry.
 export const RUNS_PAGE_SIZE = 10;
 
-// A decimal string, or null on a stack with no prices: null stays null ("Not priced"), never 0.
-export const creditsFromApi = (value) => (value == null ? null : Number(value));
+// A decimal string, or null without a price. "0" also comes for attempts whose charge isn't
+// counted yet, and without billing: both read "Not priced", never 0.
+export const creditsFromApi = (value) => Number(value) || null;
 
 const heldOutSummaryFromApi = (heldOut) =>
   heldOut

@@ -935,7 +935,11 @@ def _select_population(
             example_id__in=example_ids,
             deleted=False,
         )
-        .only("example_id", "input", "expected", "metadata", "external_id")
+        # results_grid.build_rows reads every field here; one left out costs a
+        # query per example.
+        .only(
+            "example_id", "input", "expected", "metadata", "external_id", "legacy_row"
+        )
         .order_by("example_id"),
         ("input", "expected", "metadata"),
         limit=min(10000, max_items),

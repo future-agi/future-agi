@@ -75,7 +75,8 @@ export const DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS = Object.freeze([
     label: "Off",
     usdPerGb: 0,
     rateLabel: "$0",
-    description: "Zero-data-retention passthrough. Aggregate counters only.",
+    description:
+      "Requests and responses are not stored, only usage counters. Webhooks and email alerts you set up still send request details, without prompts or answers.",
   }),
   Object.freeze({
     key: "raw_050",

@@ -343,7 +343,8 @@ const LeftSection = ({
       if (content) {
         const payload = {
           prompt: content,
-          explanation: data?.valueInfos?.reason,
+          // The row panel passes valueInfos, a grid cell carries value_infos.
+          explanation: data?.valueInfos?.reason ?? data?.value_infos?.reason,
         };
         analyzePrompt(payload);
       }
@@ -373,7 +374,7 @@ const LeftSection = ({
         }
       },
       onSuccess: (analyzePromptData) => {
-        const value = analyzePromptData?.data?.result?.improvementSuggestions;
+        const value = analyzePromptData?.data?.result?.improvement_suggestions;
         setValue("improvement_requirements", replaceIdWithColumnName(value));
       },
     });
@@ -413,11 +414,11 @@ const LeftSection = ({
     const options = allColumns
       .filter((item) => item.originType === "run_prompt")
       ?.map((item) => ({ value: item.field, label: item.headerName }));
-    if (data?.originType === "run_prompt" || data?.metadata?.runPrompt) {
-      const id = data?.metadata?.runPrompt
-        ? data?.metadata?.runPromptId?.length > 0
-          ? data.metadata.runPromptId[0]
-          : null
+    // An evaluation column names the prompt columns it judged in its metadata.
+    const judgesPrompt = data?.metadata?.run_prompt;
+    if (data?.originType === "run_prompt" || judgesPrompt) {
+      const id = judgesPrompt
+        ? data.metadata.run_prompt_id?.[0] ?? null
         : data.id;
       if (id) {
         mutate(id);

@@ -38,6 +38,7 @@ import {
 } from "./workspaceModel";
 import { whySentence } from "./whyModel";
 import { trialHasTrace } from "src/sections/common/Trace/traceChipModel";
+import { comparableRunIds } from "src/sections/experiment-detail/matrix/comparableRuns";
 import { laneNames } from "./storyGrid";
 import { fromParams } from "./useTaskCompareState";
 
@@ -82,6 +83,38 @@ export function canonicalRunIds(
   const tail = [...all].filter((id) => !seen.has(id)).sort();
   return [...head, ...mid, ...tail];
 }
+
+/** The server refuses a matrix, task or review read of more runs. */
+export const MAX_READ_RUNS = 8;
+
+/**
+ * The runs the matrix is asked for (pure). The server refuses the whole read
+ * when it names more than MAX_READ_RUNS runs, or a run that doesn't line up
+ * with the others row by row (comparableRuns.js), and without the matrix the
+ * page has no task list. So the runs that line up with the baseline, in the
+ * canonical order; when they are too many, a lane never makes room for a run
+ * that is not on screen.
+ * @param {{lanes: string[], others?: string[], baselineId?: string|null,
+ *   linkIds?: string[], runs?: object[]}} a  `runs` = the run records
+ */
+export function matrixRunIds({ lanes, others, baselineId, linkIds, runs }) {
+  const ids = comparableRunIds(
+    canonicalRunIds(lanes, others, baselineId, linkIds),
+    { baselineId, runs },
+  ).runIds;
+  const read = ids.slice(0, MAX_READ_RUNS);
+  const cut = ids.slice(MAX_READ_RUNS);
+  if (!lanes.some((id) => cut.includes(id))) return read;
+  return canonicalRunIds(
+    lanes.filter((id) => ids.includes(id)),
+    ids,
+    baselineId,
+  ).slice(0, MAX_READ_RUNS);
+}
+
+/** Names no run, so it is safe in Blind review. */
+export const LEFT_OUT_NOTE =
+  "Not every compared run is in the task list, only those with the baseline's dataset version, trial plan and evaluators";
 
 // Empty classic lanes mean the endpoint couldn't map a saved answer to this
 // example, not that the experiment itself did not run.
@@ -181,21 +214,26 @@ export default function useWorkspaceData({ datasetId, st, maxLanes, user }) {
   // TC-02 (options-truth L3 G10): one request for the screen — the run set
   // in one canonical order (baseline first, then by id), so the URL's order
   // and the lanes' order share a cache entry instead of fetching twice.
-  const matrixIds = useMemo(
-    () =>
-      canonicalRunIds(
-        laneIds.filter((id) => !isOffMatrixId(id)),
-        selection,
-        baselineId,
-        urlIds.filter((id) => !isOffMatrixId(id)),
-      ),
-    [laneIds, selection, baselineId, urlIds],
-  );
+  // A link that names 2 runs or more reads those alone: the server refuses a
+  // read over 20,000 planned tries or 16 MiB, and the other runs of a large
+  // experiment take it over that.
+  const matrixIds = useMemo(() => {
+    const linkIds = urlIds.filter((id) => !isOffMatrixId(id));
+    return matrixRunIds({
+      lanes: laneIds.filter((id) => !isOffMatrixId(id)),
+      others: linkIds.length > 1 ? [] : selection,
+      baselineId,
+      linkIds,
+      runs: datasetRuns,
+    });
+  }, [laneIds, selection, baselineId, urlIds, datasetRuns]);
   const matrixQ = useMatrix(
     { datasetId, runIds: matrixIds, baselineId },
     { enabled: selection.length > 0 },
   );
   const matrix = matrixQ.data;
+  // A run the matrix didn't read has no result to show: not "didn't run".
+  const isUnread = (id) => !matrix?.columns?.[id];
   // The rail counts over the runs on screen, not the experiment's siblings.
   const railIds = useMemo(
     () => railRunIds({ cards, urlIds, laneIds, selection }),
@@ -203,7 +241,10 @@ export default function useWorkspaceData({ datasetId, st, maxLanes, user }) {
   );
 
   // Row: the URL's, else the first task of the rail filter.
-  const reviewRunIds = cards ? urlIds : laneIds;
+  const reviewRunIds = useMemo(
+    () => (cards ? urlIds.slice(0, MAX_READ_RUNS) : laneIds),
+    [cards, urlIds, laneIds],
+  );
   const focusId = st.sp?.get("focus") ?? null;
   const sets0 = useMemo(
     () =>
@@ -298,10 +339,12 @@ export default function useWorkspaceData({ datasetId, st, maxLanes, user }) {
       });
       st.set({ rail: "all" });
     } else if (rail === "differ" && !inRail.length && sets0.all.length) {
-      setRailNote({
-        rowId: null,
-        text: "These runs give the same result on every task",
-      });
+      // Runs that don't line up are not read together: nothing to say then.
+      if (railIds.filter((id) => !isUnread(id)).length > 1)
+        setRailNote({
+          rowId: null,
+          text: "These runs give the same result on every task",
+        });
       st.set({ rail: "all" });
     }
   }, [sets0, urlKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -559,22 +602,33 @@ export default function useWorkspaceData({ datasetId, st, maxLanes, user }) {
       ? urlIds
           .map((id) => runById.get(id))
           .filter(Boolean)
-          .map((r) => ({ ...r, color: blind ? grey : colors[r.run_id] }))
+          .map((r) => ({
+            ...r,
+            color: blind ? grey : colors[r.run_id],
+            unread: isUnread(r.run_id),
+          }))
       : [],
     // The pair waits on the matrix row (a skeleton, never a card flash).
     pairPending:
       cards && !matrixQ.isError && (matrixQ.isLoading || Boolean(mrow)),
-    // The widen note stays while its row is open (any row for `same`).
+    // A lane the matrix didn't read is missing from every count of the rail,
+    // so that is said first. The widen note stays while its row is open, the
+    // `same` note while no task differs.
     railNote:
-      st.rail === "all" &&
-      railNote &&
-      (!railNote.rowId || railNote.rowId === p.rowId)
-        ? railNote.text
-        : null,
+      matrix && laneIds.some((id) => !isOffMatrixId(id) && isUnread(id))
+        ? LEFT_OUT_NOTE
+        : st.rail === "all" &&
+            railNote &&
+            (railNote.rowId
+              ? railNote.rowId === p.rowId
+              : sets0?.differ?.length === 0)
+          ? railNote.text
+          : null,
     selection,
     selectionRuns: selection.map((id) => ({
       ...runById.get(id),
       color: blind ? grey : colors[id],
+      unread: isUnread(id),
     })),
     matrix,
     sets,

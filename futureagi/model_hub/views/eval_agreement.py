@@ -99,6 +99,12 @@ class EvalAgreementPair(serializers.Serializer):
     judge = serializers.JSONField()
 
 
+class EvalAgreementDisagreement(EvalAgreementPair):
+    # Both only with include=pairs, and "" where nothing is stored.
+    judge_reason = serializers.CharField(required=False, allow_blank=True)
+    human_note = serializers.CharField(required=False, allow_blank=True)
+
+
 class EvalAgreementReport(EvalAgreementSource):
     n = serializers.IntegerField()
     binding_id = serializers.UUIDField()
@@ -116,7 +122,7 @@ class EvalAgreementReport(EvalAgreementSource):
     )
     per_label = EvalAgreementLabelStatistics(many=True)
     excluded = serializers.IntegerField()
-    disagreements = EvalAgreementPair(many=True)
+    disagreements = EvalAgreementDisagreement(many=True)
     # None when the evaluator reads no judge model.
     judge_model = serializers.CharField(allow_null=True, required=False)
     # Its versions belong to this workspace; a built-in's never do.

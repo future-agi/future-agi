@@ -85,6 +85,8 @@ const HumanReviewTab = ({
   if (isLoading) return <AnnotationCardLoading />;
   if (!summary)
     return <SummaryReadError label="Human review" onRetry={onRetry} />;
+  // annotation-summary answers labels, annotators and a header. The reviewed
+  // rows, the queue and judge vs human show only when it sends them too.
   const review = summary.review ?? {};
   const header = summary.header ?? {};
   const queue = review.queue;
@@ -113,12 +115,21 @@ const HumanReviewTab = ({
           flexWrap="wrap"
           divider={<Divider orientation="vertical" flexItem />}
         >
-          <Stat
-            label="Reviewed rows"
-            value={`${num(reviewed, 0)} / ${num(total, 0)}`}
-            sub={share == null ? null : `(${share}%)`}
-            tip="Distinct rows in view with at least one human annotation. Counts are shown only when supplied by the summary. Label coverage is a different measure."
-          />
+          {reviewed != null && (
+            <Stat
+              label="Reviewed rows"
+              value={`${num(reviewed, 0)} / ${num(total, 0)}`}
+              sub={share == null ? null : `(${share}%)`}
+              tip="Distinct rows in view with at least one human annotation. Counts are shown only when supplied by the summary. Label coverage is a different measure."
+            />
+          )}
+          {reviewed == null && header.dataset_coverage != null && (
+            <Stat
+              label="Dataset coverage"
+              value={`${num(header.dataset_coverage, 1)}%`}
+              tip="Share of the rows in view that have a value for every label used on this dataset."
+            />
+          )}
           <Stat
             label="Overall agreement"
             value={num(header.overall_agreement)}
@@ -126,14 +137,14 @@ const HumanReviewTab = ({
           />
           <Stat
             label="Reviewers"
-            value={num(review.annotators, 0)}
+            value={num(review.annotators ?? summary.annotators?.length, 0)}
             tip="Distinct people who annotated at least one row in view."
           />
-          <Stack gap={0.25}>
-            <Typography typography="s3" color="text.secondary">
-              Queue
-            </Typography>
-            {queue ? (
+          {queue && (
+            <Stack gap={0.25}>
+              <Typography typography="s3" color="text.secondary">
+                Queue
+              </Typography>
               <Stack direction="row" gap={1} alignItems="baseline">
                 <Typography typography="s1" fontWeight={600}>
                   {queue.name}
@@ -157,12 +168,8 @@ const HumanReviewTab = ({
                   Open queue
                 </Link>
               </Stack>
-            ) : (
-              <Typography typography="s2" color="text.secondary">
-                Queue information unavailable
-              </Typography>
-            )}
-          </Stack>
+            </Stack>
+          )}
           <Box sx={{ flex: 1 }} />
           {queue && (
             <Stack gap={0.5} alignItems="flex-end">
@@ -220,18 +227,18 @@ const HumanReviewTab = ({
         </Stack>
       </Box>
 
-      {pairs?.length > 0 ? (
+      {pairs?.length > 0 && (
         <JudgeHumanMatrix
           pairs={pairs}
           datasetId={datasetId}
           version={version}
           evalOrder={evalOrder}
         />
-      ) : (
+      )}
+      {pairs?.length === 0 && (
         <Typography typography="s2" color="text.secondary">
-          {pairs == null
-            ? "Judge vs human agreement is unavailable for this summary."
-            : "No rows have both an eval score and a positive/negative human label yet."}
+          No rows have both an eval score and a positive/negative human label
+          yet.
         </Typography>
       )}
 

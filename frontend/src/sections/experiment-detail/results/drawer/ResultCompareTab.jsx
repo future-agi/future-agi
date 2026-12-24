@@ -552,7 +552,7 @@ const ResultCompareTab = ({
               }
               onClick={() =>
                 navigate(
-                  `/dashboard/develop/${datasetId}?tab=data&row=${row.example_id}&edit=expected`,
+                  `/dashboard/develop/${datasetId}?tab=data&row=${row.legacy_row_id ?? row.example_id}&edit=expected`,
                 )
               }
               sx={{ typography: "s2", color: "text.secondary" }}

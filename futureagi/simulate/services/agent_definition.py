@@ -130,7 +130,11 @@ def mask_websocket_headers(headers: dict[str, str] | None) -> dict[str, str] | N
 def mask_websocket_url(url: str | None) -> str | None:
     if not url:
         return url
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        # Not a URL that can be taken apart: nothing of it is shown.
+        return MASKED_VALUE
     netloc = parts.netloc
     if "@" in netloc:
         netloc = f"{MASKED_VALUE}@{netloc.rsplit('@', 1)[1]}"
@@ -141,7 +145,28 @@ def mask_websocket_url(url: str | None) -> str | None:
         ],
         safe="*",
     )
+    if any(
+        part and not part.partition("=")[2].strip("=")
+        for part in parts.query.split("&")
+    ):
+        # A part without a value may be a value without a name (a padded one ends
+        # with "="), so the whole query is shown as one masked value.
+        query = MASKED_VALUE
     return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+
+
+def websocket_url_secrets(url: str | None) -> tuple[str, ...]:
+    """What ``mask_websocket_url`` hides of ``url``, as a log line or an error text
+    spells it: the user part with its ``@``, and each part of the query."""
+    try:
+        parts = urlsplit(url or "")
+    except ValueError:
+        return (str(url),)
+    user, at, _ = parts.netloc.rpartition("@")
+    return (
+        *((f"{user}@",) if at else ()),
+        *(part for part in parts.query.split("&") if part),
+    )
 
 
 class WebsocketFields(TypedDict, total=False):
@@ -180,7 +205,8 @@ def _restore_url(url: str | None, stored: str | None, moved: bool) -> str | None
         if value == MASKED_VALUE and index < len(old_values[name]):
             value = old_values[name][index]
         restored.append((name, value))
-    query = urlencode(restored, safe="*")
+    # A query shown as one masked value comes back exactly as it is stored.
+    query = urlencode(restored, safe="*").replace(f"{MASKED_VALUE}=", old.query)
     netloc = old.netloc if new.netloc.startswith(f"{MASKED_VALUE}@") else new.netloc
     return urlunsplit((new.scheme, netloc, new.path, query, new.fragment))
 

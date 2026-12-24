@@ -2109,7 +2109,11 @@ function Workspace({ datasetId }) {
             baselineId={d.baselineId ?? undefined}
             currentRowId={d.rowId}
             onSelectRow={a.goRow}
-            runs={d.selectionRuns}
+            runs={
+              d.matrix
+                ? d.selectionRuns.filter((r) => !r.unread)
+                : d.selectionRuns
+            }
             laneIds={d.cards ? p.runIds : d.laneIds}
             rowsState={d.rowsState}
             width={RAIL_WIDTH}

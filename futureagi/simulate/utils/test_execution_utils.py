@@ -20,6 +20,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 
 from model_hub.models.develop_dataset import Cell, Column, Row
+from model_hub.utils.remote_address import shortened_config
 from simulate.models.agent_definition import AgentDefinition
 from simulate.models.agent_fix import AgentFixEvalTopUp
 from simulate.models.agent_version import AgentVersion
@@ -1691,7 +1692,7 @@ def build_eval_column(eval_config, *, organization_id=None, visible_template_ids
     if eval_template is not None and _eval_template_config_visible(
         eval_template, organization_id, visible_template_ids
     ):
-        column["eval_config"] = eval_template.config
+        column["eval_config"] = shortened_config(eval_template.config)
     elif visible_template_ids is not None and eval_template_visible_to_organization(
         eval_template, organization_id
     ):
@@ -1754,7 +1755,7 @@ def reconcile_eval_column_order(
             col["column_name"] = ec.name
             changed = True
         expected_config = (
-            ec.eval_template.config
+            shortened_config(ec.eval_template.config)
             if _eval_template_config_visible(
                 getattr(ec, "eval_template", None),
                 organization_id,

@@ -82,6 +82,7 @@ from tfc.utils.client_ip import (  # noqa: F401 (re-exported for existing caller
     get_client_ip,
 )
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.path_redaction import redact_token_path
 
 logger = structlog.get_logger(__name__)
 security_logger = structlog.get_logger("saml2_auth.security")
@@ -787,7 +788,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 reason="read_only" if workspace else "no_workspace",
                 user_id=str(user.id),
                 organization_id=str(organization.id),
-                path=request.path,
+                path=redact_token_path(request.path),
                 method=request.method,
             )
             if workspace is None and org_level >= Level.MEMBER:
@@ -827,7 +828,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 reason="not_an_organization_member",
                 user_id=str(user.id),
                 organization_id=str(organization.id),
-                path=request.path,
+                path=redact_token_path(request.path),
                 method=request.method,
             )
             raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
@@ -884,7 +885,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 "access_denied",
                 reason="no_organization",
                 user_id=str(user.id),
-                path=request.path,
+                path=redact_token_path(request.path),
                 method=request.method,
             )
             raise PermissionDenied(

@@ -522,6 +522,7 @@ const API_TOKEN_PATTERNS = [
   "/accounts/password-reset-confirm/:uid/:token",
   "/accounts/activate/:uid/:token",
   "/tracer/shared/:token",
+  "/model-hub/review-links/:token",
 ];
 
 // A route pattern (its words, then one or two parameters) as an expression
@@ -659,9 +660,10 @@ export function scrubProtocolUrl(value) {
 }
 
 // Invitation and reset URLs can include a deployment prefix. The public
-// shared-resource viewer also uses a path segment as a bearer credential.
+// shared-resource viewer and the outside review page also use a path segment as
+// a bearer credential.
 const TOKEN_PATH =
-  /(?:\/(?:auth\/jwt\/(?:invitation\/(?:accept|set-password)|verify)|accounts\/(?:accept-invitation|password-reset-confirm))\/[^/]+\/[^/]+|^\/shared\/[^/]+)(?:\/|$)/i;
+  /(?:\/(?:auth\/jwt\/(?:invitation\/(?:accept|set-password)|verify)|accounts\/(?:accept-invitation|password-reset-confirm))\/[^/]+\/[^/]+|^\/(?:shared|review)\/[^/]+)(?:\/|$)/i;
 
 function isTokenReplayPath(pathname) {
   if (typeof pathname !== "string") return false;

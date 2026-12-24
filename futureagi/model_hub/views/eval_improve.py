@@ -21,6 +21,7 @@ class EvalImproveView(PlatformFeatureLimited, APIView):
         responses={
             200: EvalImproveResponse,
             **MODEL_HUB_ERROR_RESPONSES,
+            402: MODEL_HUB_ERROR_RESPONSES[400],
             413: MODEL_HUB_ERROR_RESPONSES[400],
             429: MODEL_HUB_ERROR_RESPONSES[500],
             502: MODEL_HUB_ERROR_RESPONSES[500],
@@ -38,4 +39,7 @@ class EvalImproveView(PlatformFeatureLimited, APIView):
             request.validated_data,
             datasets=scoped_dataset_queryset(request, enforce_access=True),
         )
+        if isinstance(result, Response):
+            # The plan, its limits or a paused budget refuse the request.
+            return result
         return Response({"status": True, "result": result})

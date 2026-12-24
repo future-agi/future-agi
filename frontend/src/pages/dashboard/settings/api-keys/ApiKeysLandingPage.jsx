@@ -20,8 +20,8 @@ import { fDateLocal } from "src/utils/format-time";
 import { LocalDateTime } from "src/components/date-time/LocalDateTime";
 import Iconify from "src/components/iconify";
 import KeysEmptyState from "src/sections/keys/view/KeysEmptyState";
-import { keyAccessLabel } from "src/sections/keys/view/keyScopes";
-import { personalKeyRows } from "src/sections/keys/view/personalKeys";
+import { keyAccessLabel, keyKindLabel } from "src/sections/keys/view/keyScopes";
+import { maskedKeyRows } from "src/sections/keys/view/personalKeys";
 import {
   keyNameColumnWidth,
   MAX_KEY_NAME_WIDTH,
@@ -89,11 +89,10 @@ const ApiKeysLandingPage = () => {
         const [sort] = request.sortModel ?? [];
 
         try {
-          // The server leaves out the other kinds of key before it pages:
-          // dropped here, one of them in a page would end the list there.
+          // Every kind of key, as on the Keys page (dev-keys-view.jsx), which
+          // is the page the settings address opens.
           const apiParams = {
             search: debouncedSearchQuery?.length ? debouncedSearchQuery : null,
-            type: "user",
             current_page_index: pageNumber,
             page_size: pageSize,
             ...(sort && { sort_field: sort.colId, sort_order: sort.sort }),
@@ -105,7 +104,7 @@ const ApiKeysLandingPage = () => {
 
           // Each row keeps the masked hints the list answer sent, so an Owner
           // can tell keys apart.
-          const rows = personalKeyRows(
+          const rows = maskedKeyRows(
             (data?.status ? data?.result?.table : []) ?? [],
           );
           if (pageNumber === 0 && rows.length === 0 && !debouncedSearchQuery) {
@@ -153,12 +152,14 @@ const ApiKeysLandingPage = () => {
         cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
       },
       {
-        // What the key may do, as chosen when it was created.
+        // What the key may do: as chosen when a personal key was created, or
+        // the kind of any other key.
         headerName: "Access",
         field: "scope",
         width: 150,
         sortable: false,
-        cellRenderer: (params) => keyAccessLabel(params.value),
+        cellRenderer: (params) =>
+          keyKindLabel(params.data?.type) ?? keyAccessLabel(params.value),
       },
       {
         headerName: "Created by",

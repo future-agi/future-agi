@@ -8,10 +8,11 @@ const { Null } = vi.hoisted(() => ({ Null: () => null }));
 
 vi.mock("src/components/iconify", () => ({ default: Null }));
 vi.mock("src/sections/common/ValueViewer/FieldCard", () => ({
-  default: ({ actions, children }) => (
+  default: ({ actions, children, footer }) => (
     <div>
       {actions}
       {children}
+      {footer}
     </div>
   ),
 }));
@@ -132,5 +133,30 @@ describe("OutputCard single-cell prompt re-run", () => {
     expect(
       screen.queryByRole("button", { name: "Re-run Retrieval Output" }),
     ).toBeNull();
+  });
+});
+
+describe("OutputCard response time", () => {
+  const cell = {
+    status: "pass",
+    cell_value: "Hello world",
+    value_infos: { metadata: { response_time: 1.5 } },
+  };
+
+  it("reads an old prompt cell's seconds, other columns as stored", () => {
+    renderCard({ cell });
+    expect(screen.getByText("1.5 s")).toBeInTheDocument();
+    cleanup();
+
+    renderCard({
+      cell,
+      column: {
+        id: "col-api",
+        name: "API Output",
+        origin_type: "api_call",
+        data_type: "text",
+      },
+    });
+    expect(screen.getByText("2 ms")).toBeInTheDocument();
   });
 });

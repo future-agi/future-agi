@@ -24,6 +24,7 @@ import {
   fmtScore,
   ptsBetween,
 } from "src/sections/common/format/fmt";
+import { evaluatorLabel } from "src/sections/common/format/evaluatorLabel";
 import { choiceLabel } from "src/sections/common/Metrics/metricFormat";
 import { runSpokenName } from "src/sections/common/Runs/runLabel";
 import { VOCAB } from "src/sections/common/vocab";
@@ -167,6 +168,40 @@ export function metricDefsOf(matrix) {
     (matrix?.summary?.metrics ?? [])
       .filter((d) => d?.key)
       .map((d) => [d.key, d]),
+  );
+}
+
+const bareEvalId = (key) => String(key).replace(/^eval:/, "");
+// An evaluator nothing names: its id is never shown.
+const BARE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+
+// Trial payloads can name a shared key, the evaluator name, or a run-local
+// metric ID. Resolve them to the definition before falling back to words.
+export function evaluatorDefinition(key, defs) {
+  const id = bareEvalId(key);
+  return (
+    defs?.[key] ??
+    defs?.[id] ??
+    defs?.[`eval:${id}`] ??
+    Object.values(defs ?? {}).find((d) =>
+      [
+        d?.id,
+        d?.eval_id,
+        d?.name,
+        ...Object.values(d?.local_metric_ids ?? {}),
+      ].some((alias) => alias != null && bareEvalId(alias) === id),
+    )
+  );
+}
+
+export function matrixEvaluatorName(key, names, defs) {
+  const id = bareEvalId(key);
+  return (
+    evaluatorLabel(evaluatorDefinition(key, defs)) ||
+    names?.[key] ||
+    names?.[id] ||
+    names?.[`eval:${id}`] ||
+    evaluatorLabel(id)
   );
 }
 
@@ -537,8 +572,11 @@ const NONE_LABEL = {
   failed_eval: "No failed eval",
 };
 
-/** Group value of a matrix row (`failed_eval` = its most frequent failed eval). */
-export function rowGroupValue(row, group, runIds) {
+/**
+ * Group value of a matrix row (`failed_eval` = its most frequent failed eval).
+ * `evalName` names a failed eval, so the runs' own ids of one eval count as one.
+ */
+export function rowGroupValue(row, group, runIds, evalName = (key) => key) {
   if (!group || group === "none") return null;
   if (group === "failed_eval") {
     const counts = new Map();
@@ -546,6 +584,7 @@ export function rowGroupValue(row, group, runIds) {
       (row.cells?.[id]?.failed_evals ?? []).forEach((evals) =>
         (Array.isArray(evals) ? evals.slice(0, 1) : [evals])
           .filter(Boolean)
+          .map(evalName)
           .forEach((e) => counts.set(e, (counts.get(e) ?? 0) + 1)),
       ),
     );
@@ -737,17 +776,20 @@ export function buildMatrixModel(matrix, opts = {}) {
   let groups = null;
   if (group !== "none") {
     const map = new Map();
+    const evalName = (key) => {
+      const name = matrixEvaluatorName(key, metricNames, metricDefs);
+      return BARE_ID.test(name) ? "A check" : name;
+    };
+    const groupOf = (r) => rowGroupValue(r, group, runIds, evalName);
     // Group order: first appearance in row-number order (stable across sorts).
     [...rows]
       .sort((a, b) => a.n - b.n)
       .forEach((r) => {
-        const key = rowGroupValue(r, group, runIds);
+        const key = groupOf(r);
         if (!map.has(key)) map.set(key, { key, all: [], rows: [] });
         map.get(key).all.push(r);
       });
-    visible.forEach((r) =>
-      map.get(rowGroupValue(r, group, runIds))?.rows.push(r),
-    );
+    visible.forEach((r) => map.get(groupOf(r))?.rows.push(r));
     const worseIn = (g) => g.rows.filter(candWorse).length;
     groups = [...map.values()]
       .filter((g) => g.rows.length)

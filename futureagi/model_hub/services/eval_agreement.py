@@ -12,6 +12,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
+from evaluations.decision_models import is_decision_model
 from model_hub.models.choices import CellStatus, OwnerChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset
@@ -23,6 +24,7 @@ from model_hub.models.evals_metric import (
 from model_hub.models.score import Score
 from model_hub.services.eval_agreement_stats import (
     consensus,
+    finite,
     statistics,
     stored_verdict,
 )
@@ -209,6 +211,15 @@ def agreement_report(
     if include_mode == "pairs" and raw_pairs is not None:
         out["pairs"] = raw_pairs
         report["labelled_rows"] = [p["row_id"] for p in raw_pairs]
+        reasons = _reasons_of(column, [d["row_id"] for d in report["disagreements"]])
+        report["disagreements"] = [
+            {
+                **d,
+                "judge_reason": reasons.get(d["row_id"]) or "",
+                "human_note": "; ".join((notes or {}).get(d["row_id"]) or []),
+            }
+            for d in report["disagreements"]
+        ]
     training = None
     if raw_pairs is not None and (include_mode == "training" or params.get("split")):
         training = _training(
@@ -666,26 +677,27 @@ def build_compare_report(
     }
 
 
-def _extract_confidence(raw):
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        val = float(raw)
-        return val if math.isfinite(val) and 0.0 <= val <= 1.0 else None
+def _json_object(raw):
     if isinstance(raw, str):
-        stripped = raw.strip()
-        if not stripped.startswith("{"):
-            return None
         try:
-            parsed = json.loads(stripped)
+            raw = json.loads(raw)
         except ValueError:
-            return None
-        if isinstance(parsed, dict):
-            for key in ("confidence", "top_probability", "probability"):
-                raw_val = parsed.get(key)
-                if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
-                    fval = float(raw_val)
-                    if math.isfinite(fval) and 0.0 <= fval <= 1.0:
-                        return fval
-    return None
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _top_answer_probability(infos):
+    """The probability of a decision judge's most likely answer, from the result its
+    cell stores, or None when the cell holds no such answer."""
+    metadata = _json_object(_json_object(infos).get("metadata"))
+    answer = _json_object(metadata.get("jev") or metadata.get("decision"))
+    shares = list(_json_object(answer.get("distribution")).values())
+    yes = finite(answer.get("probability"))
+    if not shares and yes is not None:
+        # A yes/no question stores the probability of yes only.
+        shares = [yes, 1 - yes]
+    top = max((s for s in map(finite, shares) if s is not None), default=None)
+    return top if top is not None and 0.0 <= top <= 1.0 else None
 
 
 def build_confidence_histogram(
@@ -778,7 +790,8 @@ def confidence_report(
     for b in bindings:
         bid = str(b.id)
         matched_col = col_by_binding.get(bid)
-        if matched_col is None:
+        # Only a decision judge stores probabilities; no other cell is read.
+        if matched_col is None or not is_decision_model(judge_model_of(b, template)):
             continue
         col = matched_col
         cells = list(
@@ -788,7 +801,7 @@ def confidence_report(
                 deleted=False,
             )
             .order_by("-updated_at", "-id")
-            .only("row_id", "value")[:5000]
+            .only("row_id", "value_infos")[:5000]
         )
         entries = []
         seen = set()
@@ -797,7 +810,7 @@ def confidence_report(
             if rid in seen:
                 continue
             seen.add(rid)
-            conf = _extract_confidence(cell.value)
+            conf = _top_answer_probability(cell.value_infos)
             if conf is not None:
                 entries.append({"row_id": rid, "confidence": conf})
         if entries:

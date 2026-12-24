@@ -15,6 +15,7 @@ from model_hub.models.develop_dataset import Dataset
 from model_hub.models.experiment_schedules import ExperimentSchedule
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.services import experiment_schedules as svc
+from model_hub.tests.test_native_run_binding import make_native_world
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -62,8 +63,11 @@ def _exp(name, org, ws, user):
 
 
 @pytest.fixture
-def experiment(organization, workspace, user):
-    return _exp("Nightly", organization, workspace, user)
+def experiment(organization, workspace, user, prompt_version):
+    """An experiment that records its runs, as New experiment creates it."""
+    return make_native_world(organization, workspace, user, prompt_version)[
+        "experiment"
+    ]
 
 
 def _ws_headers(user, org, ws, org_role, org_lvl, ws_role, ws_lvl, tag):

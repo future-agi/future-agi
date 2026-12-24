@@ -31,6 +31,10 @@ logger = structlog.get_logger(__name__)
 # score_refs. The server never executes it.
 EXTERNAL_EVAL_TYPE = "external"
 
+# Evaluator types that run only through their own routes: the evaluator registry
+# has no class for them, so they fail on every row of a dataset or a task.
+OWN_ROUTE_EVAL_TYPES = ("dag", "remote")
+
 
 def validate_eval_name(value):
     cleaned_name = value.strip()

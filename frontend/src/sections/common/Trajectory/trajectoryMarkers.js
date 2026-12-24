@@ -75,7 +75,7 @@ export function trajectoryMarkers(spanTree, marks = {}, retries = []) {
     const at = Number.isInteger(c.cause_step_n) ? byStep[c.cause_step_n] : end;
     add(at ?? end, {
       tone: "error",
-      label: c.key ?? c.name,
+      label: c.name ?? c.key,
       icon: "solar:close-linear",
     });
   });

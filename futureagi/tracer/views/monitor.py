@@ -63,7 +63,11 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
 )
 from tracer.services.feedback_score_alerts import alert_labels, label_options
 from tracer.utils.helper import get_sort_query
-from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
+from tracer.utils.monitor import (
+    TOPIC_METRIC_TYPES,
+    MonitorConfigError,
+    uses_choice_threshold,
+)
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS,
     MonitorGraphUnavailable,
@@ -952,6 +956,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
                     MonitorMetricTypeChoices.DERIVED_METRIC.value,
                     MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                    # Added on a topic page, never from this list.
+                    *TOPIC_METRIC_TYPES,
                 }
             ]
             # A feedback score alert watches one label, so each label is an

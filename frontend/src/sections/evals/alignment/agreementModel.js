@@ -109,8 +109,14 @@ export function agreementReportForView(report) {
     disagreements: (report.disagreements ?? []).map((item) => ({
       row_id: item.row_id,
       row_label: item.row_id,
-      human: verdict(item.human),
-      judge: verdict(item.judge),
+      human: {
+        ...verdict(item.human),
+        ...(item.human_note ? { note: item.human_note } : {}),
+      },
+      judge: {
+        ...verdict(item.judge),
+        ...(item.judge_reason ? { reason: item.judge_reason } : {}),
+      },
     })),
   };
 }

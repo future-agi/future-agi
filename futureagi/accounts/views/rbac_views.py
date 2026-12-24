@@ -1154,6 +1154,7 @@ class InviteResendAPIView(APIView):
             action="invite.resent",
             scope="organization",
             target_id=invite.id,
+            changes={"email": invite.target_email},
         )
 
         return gm.success_response({"message": "Invite resent successfully."})

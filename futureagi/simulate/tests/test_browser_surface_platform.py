@@ -625,7 +625,10 @@ def test_private_visual_artifacts_omit_stored_urls_and_presign_on_read() -> None
     assert stored["screenshots"][0]["private"] is True
     assert "url" not in stored["screenshots"][0]
 
-    call = SimpleNamespace(call_metadata=metadata)
+    call = SimpleNamespace(
+        call_metadata=metadata,
+        test_execution=SimpleNamespace(run_test=SimpleNamespace(organization_id="org")),
+    )
     with patch(
         "simulate.services.hosted_harness_ingestion.artifact_read_url",
         side_effect=lambda key: f"https://signed.example.com/{key}?X-Amz-Signature=ok",

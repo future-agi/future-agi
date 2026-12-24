@@ -18,6 +18,7 @@ const catalog = {
   user: [
     row("own-eval"),
     row("own-tree", { eval_type: "dag" }),
+    row("own-remote-scorer", { eval_type: "remote" }),
     row("own-composite", { template_type: "composite" }),
   ],
   system: Array.from({ length: PAGE + 56 }, (_, i) => row(`built-in-${i}`)),

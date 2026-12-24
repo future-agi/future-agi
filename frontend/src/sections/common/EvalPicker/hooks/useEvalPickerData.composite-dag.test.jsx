@@ -55,7 +55,7 @@ describe("ordinary composite child filters", () => {
     (axis) => {
       expect(axisToLockedFilters(axis)).toMatchObject({
         template_type: ["single"],
-        eval_type_not: ["dag"],
+        eval_type_not: ["dag", "remote"],
       });
     },
   );
@@ -90,7 +90,7 @@ describe("ordinary composite child filters", () => {
           expect.objectContaining({
             enabled: !sourceId,
             filters: {
-              eval_type_not: ["dag"],
+              eval_type_not: ["dag", "remote"],
               output_type: [axis],
               template_type: ["single"],
             },

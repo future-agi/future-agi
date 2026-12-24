@@ -48,6 +48,7 @@ import { enqueueSnackbar } from "notistack";
 import SvgColor from "src/components/svg-color";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { replayBlockProps } from "src/utils/replay-block";
 import { spin } from "../../../animations/animations";
 import { formatDistanceToNow } from "date-fns";
 import CustomModelDropdownControl from "src/components/custom-model-dropdown/CustomModelDropdownControl";
@@ -782,6 +783,7 @@ const EditAgentDetails = ({
                 required
               />
               <FormTextFieldV2
+                {...replayBlockProps()}
                 control={control}
                 fieldName="password"
                 label="Password"
@@ -799,6 +801,7 @@ const EditAgentDetails = ({
             }
           >
             <FormTextFieldV2
+              {...replayBlockProps()}
               control={control}
               fieldName="token"
               label="Token"

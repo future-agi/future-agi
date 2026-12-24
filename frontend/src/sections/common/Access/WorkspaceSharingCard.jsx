@@ -1,6 +1,7 @@
 // Settings › Workspace › General › Sharing (W4-6; owner decision 6): the
-// switch that allows public, read-only dataset links (off by default) and
-// how long a link may last (1 … the server's limit). Admins edit; others
+// switch that allows public, read-only dataset links and outside review links
+// (off by default) and how long a link may last (1 … the server's limit).
+// Admins edit; others
 // read it. Every change is audited by the server. The policy governs links
 // made before too: while it is off none opens, and a lower maximum closes
 // them sooner (the server says how many links it governs, `active_links`).
@@ -48,7 +49,7 @@ const publicLinksLabel = (
       Public links
     </Typography>
     <Typography variant="s1" color="text.secondary" component="span">
-      {" · Allow public, read-only links to datasets"}
+      {" · Allow read-only dataset links"}
     </Typography>
   </Box>
 );

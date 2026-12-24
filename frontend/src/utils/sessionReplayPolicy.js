@@ -1,8 +1,10 @@
 // Do not record authentication pages, even when the dashboard policy is replaced.
-// Sign-in pages and shared links (whose path carries an access token).
+// Sign-in pages, and shared and outside review links (whose path carries an
+// access token).
 const MANDATORY_BLOCKED_PATH_PREFIXES = [
   "/auth",
   "/shared",
+  "/review",
   "/mcp/authorize",
   "/mcp/oauth",
   "/saml2_auth",

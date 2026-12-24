@@ -1194,6 +1194,7 @@ def test_task_checks_and_match_use_pinned_evaluator_evidence(
     assert trials[0]["checks"] == [
         {
             "key": key,
+            "name": "fixture-pass_fail-True",
             "passed": False,
             "score": 0,
             "reason": None,

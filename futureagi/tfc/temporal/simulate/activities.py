@@ -3174,6 +3174,14 @@ def _setup_graph_scenario_sync(
             version = AgentVersion.objects.filter(id=version_id).first()
             if version:
                 configuration_snapshot = version.configuration_snapshot
+                if isinstance(configuration_snapshot, dict):
+                    # Workflow history keeps this copy. It goes without the
+                    # endpoint URL, which no later step reads from here.
+                    configuration_snapshot = {
+                        key: value
+                        for key, value in configuration_snapshot.items()
+                        if key != "websocket_url"
+                    }
 
         # Usage emit (graph generation LLM cost)
         try:

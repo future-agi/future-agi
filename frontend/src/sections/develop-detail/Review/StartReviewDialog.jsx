@@ -207,7 +207,8 @@ const StartReviewDialog = ({
   }, [open, initialMode, initialA, initialB, user?.id]);
 
   const runsQ = useDatasetRuns(datasetId, {
-    enabled: open && isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list),
+    enabled:
+      open && isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list),
   });
   const runs = useMemo(
     () =>
@@ -269,6 +270,10 @@ const StartReviewDialog = ({
           ? "filter"
           : "all");
   const queueValue = queueMode ?? (target ? "existing" : "new");
+  // A queue is blind or not for all its rows: added rows follow it, and the
+  // server refuses the other choice.
+  const keepsBlind = resultReview && queueValue === "existing" && isPair;
+  const queueBlind = keepsBlind ? target?.metadata?.blind !== false : blind;
   const effectiveRows =
     rowsValue === "pending" && queueValue !== "existing" ? "all" : rowsValue;
 
@@ -408,7 +413,7 @@ const StartReviewDialog = ({
                 mode: "pairwise",
                 run_id: sides.a,
                 run_b_id: sides.b,
-                blind,
+                blind: queueBlind,
               }
             : { mode: "rubric", run_id: rubricRun }),
           example_ids: ids,
@@ -606,12 +611,8 @@ const StartReviewDialog = ({
               }}
               aria-label="Review type"
             >
-              <ToggleButton value="pairwise">
-                Pairwise
-              </ToggleButton>
-              <ToggleButton value="rubric">
-                Rubric
-              </ToggleButton>
+              <ToggleButton value="pairwise">Pairwise</ToggleButton>
+              <ToggleButton value="rubric">Rubric</ToggleButton>
             </ToggleButtonGroup>
           </Field>
 
@@ -745,7 +746,8 @@ const StartReviewDialog = ({
                 control={
                   <Checkbox
                     size="small"
-                    checked={blind}
+                    checked={queueBlind}
+                    disabled={keepsBlind}
                     onChange={(e) => setBlind(e.target.checked)}
                   />
                 }
@@ -779,7 +781,7 @@ const StartReviewDialog = ({
                     Add to existing
                     {matching.length
                       ? ""
-                      : " — no queue reviews these runs yet"}
+                      : " — you have no review of these runs yet"}
                   </Typography>
                 }
               />
@@ -894,8 +896,7 @@ const StartReviewDialog = ({
                 {resultReview && (
                   <Typography typography="s2" color="text.secondary">
                     Reviews use the completed first trial, up to 500 items. You
-                    are the queue manager. Create outside review links from the
-                    review summary.
+                    are the queue manager.
                   </Typography>
                 )}
                 <TextField

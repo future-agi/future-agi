@@ -5,7 +5,6 @@ from __future__ import annotations
 import structlog
 from django.conf import settings
 
-from accounts.models.organization_membership import OrganizationMembership
 from simulate.models.suite_schedule import SuiteScheduleRun
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import SUITE_SCHEDULE_ALERTS
@@ -14,15 +13,17 @@ logger = structlog.get_logger(__name__)
 
 
 def alert_recipients(entry: SuiteScheduleRun) -> list[str]:
-    """The schedule's creator, while still an active member of its organization."""
+    """The schedule's creator, while they can still open its workspace."""
     schedule = entry.schedule
     user = schedule.created_by
     if user is None or not user.is_active or not user.email:
         return []
-    member = OrganizationMembership.no_workspace_objects.filter(
-        user=user, organization_id=schedule.organization_id, is_active=True
-    ).exists()
-    return [user.email] if member else []
+    allowed = (
+        user.can_access_workspace(schedule.workspace)
+        if schedule.workspace_id
+        else user.can_access_organization(schedule.organization)
+    )
+    return [user.email] if allowed else []
 
 
 def regression_message(entry: SuiteScheduleRun) -> str:

@@ -8,8 +8,11 @@ const statusMessage = {
     label: "Processing New Files",
     tone: "info",
     icon: "solar:clock-circle-linear",
+    // No files to count: a knowledge base made from a dataset's rows.
     message: (count) =>
-      `You've added ${count} ${count > 1 ? "files" : "file"}. We're updating the knowledge base to reflect the new data.`,
+      count
+        ? `You've added ${count} ${count > 1 ? "files" : "file"}. We're updating the knowledge base to reflect the new data.`
+        : "We're indexing this knowledge base.",
   },
   Deleting: {
     label: "Updating Knowledge Base",
@@ -22,10 +25,13 @@ const statusMessage = {
     label: "Indexing Failed",
     tone: "error",
     icon: "solar:danger-triangle-linear",
-    message: (count) =>
-      count > 1
+    message: (count) => {
+      if (!count)
+        return "Indexing failed. The reason is next to its status in the list of knowledge bases. To try again, delete this knowledge base and create a new one.";
+      return count > 1
         ? `${count} files failed to index. Fix or remove failed files before using this knowledge base.`
-        : "Indexing failed for this file. Fix or remove the failed file before using this knowledge base.",
+        : "Indexing failed for this file. Fix or remove the failed file before using this knowledge base.";
+    },
   },
 };
 export default function Status({ sx, status }) {

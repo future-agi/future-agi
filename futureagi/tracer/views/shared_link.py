@@ -471,6 +471,13 @@ def _check_shared_link_access(request, token):
             code="gone",
         )
 
+    # A deleted workspace is kept as an inactive row; its links end with it. A
+    # link with no workspace of its own follows its resource's workspace
+    # (_workspace_scope_q).
+    workspace = link.workspace
+    if workspace is not None and (workspace.deleted or not workspace.is_active):
+        return None, _gm.not_found("The shared resource no longer exists")
+
     # Check access for restricted links
     if link.access_type == AccessType.RESTRICTED:
         if not request.user or not request.user.is_authenticated:
@@ -1290,7 +1297,11 @@ def _shared_resource_exists(resource_type, resource_id, organization, workspace)
 
 def _workspace_scope_q(workspace, lookup):
     if not workspace:
-        return models.Q()
+        # A link without a workspace of its own opens what its organization
+        # keeps in an existing workspace, or in none.
+        return models.Q(**{f"{lookup}__isnull": True}) | models.Q(
+            **{f"{lookup}__is_active": True, f"{lookup}__deleted": False}
+        )
     if getattr(workspace, "is_default", False):
         return (
             models.Q(**{lookup: workspace})

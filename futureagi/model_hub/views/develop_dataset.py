@@ -122,6 +122,7 @@ from model_hub.models.develop_optimisation import (
     OptimizationDataset,
 )
 from model_hub.models.evals_metric import (
+    OWN_ROUTE_EVAL_TYPES,
     EvalTemplate,
     EvalTemplateVersion,
     Feedback,
@@ -370,6 +371,7 @@ from model_hub.utils.kb_helpers import (
     schedule_dataset_kb_ingestion_on_commit,
     schedule_kb_ingestion_on_commit,
 )
+from model_hub.utils.remote_address import config_for_reader
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.utils.utils import contains_sql, get_diff
@@ -416,6 +418,7 @@ from tfc.utils.functions import (
     calculate_column_average,
     get_eval_stats,
     get_prompt_stats,
+    response_time_aggregates,
 )
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
@@ -2188,6 +2191,10 @@ class ColumnConfigView(APIView):
             )
         else:
             return self._gm.bad_request("Invalid source")
+        if "template_config" in config:
+            config["template_config"] = config_for_reader(
+                config["template_config"], request
+            )
         return self._gm.success_response(config)
 
     @staticmethod
@@ -3494,7 +3501,7 @@ class GetDatasetTableView(APIView):
                                     cell_count=Count("id"),
                                     total_prompt_tokens=Sum("prompt_tokens"),
                                     total_completion_tokens=Sum("completion_tokens"),
-                                    total_response_time=Sum("response_time"),
+                                    **response_time_aggregates(),
                                 )
                                 cell_count = agg["cell_count"] or 0
                                 if cell_count:
@@ -3502,7 +3509,7 @@ class GetDatasetTableView(APIView):
                                     total_completion = (
                                         agg["total_completion_tokens"] or 0
                                     )
-                                    total_response = agg["total_response_time"] or 0
+                                    timed_cells = agg["timed_cells_count"]
                                     total_tokens = total_prompt + total_completion
 
                                     # Each cell at the rates in force when it
@@ -3516,8 +3523,12 @@ class GetDatasetTableView(APIView):
                                         },
                                     )
 
+                                    # Milliseconds, over the cells that have a
+                                    # latency, as in the Summary.
                                     metadata["average_latency"] = (
-                                        total_response / cell_count
+                                        agg["total_response_time"] / timed_cells
+                                        if timed_cells
+                                        else None
                                     )
                                     metadata["average_cost"] = total_cost / cell_count
                                     metadata["average_tokens"] = (
@@ -4432,9 +4443,22 @@ class GetRowDataView(APIView):
                     except (TypeError, ValueError, json.JSONDecodeError):
                         value_infos = cell.value_infos
 
+                    # Older persona cells hold a Python dict as text: sent as
+                    # JSON, like the table read does.
+                    cell_value = cell.value
+                    if (
+                        cell.column.data_type == DataTypeChoices.PERSONA.value
+                        and isinstance(cell_value, str)
+                        and cell_value.strip().startswith("{")
+                    ):
+                        try:
+                            cell_value = json.dumps(ast.literal_eval(cell_value))
+                        except (TypeError, ValueError, SyntaxError):
+                            pass
+
                     row_data[str(cell.column_id)] = {
                         "cell_id": str(cell.id),
-                        "cell_value": cell.value,
+                        "cell_value": cell_value,
                         "metadata": {
                             "response_time_ms": response_time_ms,
                             "token_count": token_count,
@@ -8947,8 +8971,8 @@ class GetEvalsListView(APIView):
                 deleted=False,
                 visible_ui=True,
             )
-            # Decision trees run through their own routes, not dataset columns.
-            .exclude(eval_type="dag")
+            # These run through their own routes, not dataset columns.
+            .exclude(eval_type__in=OWN_ROUTE_EVAL_TYPES)
             # Prefetch the relations get_created_by_name() walks so it reads
             # from memory instead of issuing a query per template (N+1 on
             # model_hub_evaluator, model_hub_eval_template_version and
@@ -9035,7 +9059,7 @@ class GetEvalsListView(APIView):
     ):
         eval_templates = EvalTemplate.objects.filter(
             organization=organization, deleted=False, visible_ui=True
-        ).exclude(eval_type="dag")
+        ).exclude(eval_type__in=OWN_ROUTE_EVAL_TYPES)
         if search_text:
             from model_hub.utils.eval_list import normalize_search_for_name
 
@@ -10527,6 +10551,10 @@ class AddUserEvalView(CreateAPIView):
             )
             if not template:
                 return self._gm.not_found("Eval template not found")
+            if getattr(template, "eval_type", None) == "remote":
+                return self._gm.bad_request(
+                    "Remote scorers cannot be added to a dataset."
+                )
 
             is_composite_eval = (
                 getattr(template, "template_type", "single") == "composite"
@@ -17279,26 +17307,20 @@ class CompareDatasetsStatsView(APIView):
                 status=CellStatus.PASS.value,
                 deleted=False,
                 row__deleted=False,
-            ).select_related("dataset", "column")
+            ).values_list("value", "dataset_id", "row_id")
 
-            # Group cells by dataset_id
-            cells_by_value: dict[Any, Any] = {}
-            row_ids_by_value: dict[Any, Any] = {}
-            row_ids = []
-            for cell in cells_qs:
-                if str(cell.value) not in cells_by_value:
-                    cells_by_value[str(cell.value)] = []
-                    row_ids_by_value[str(cell.value)] = set()
-                cells_by_value[str(cell.value)].append(cell)
-                row_ids_by_value[str(cell.value)].add(str(cell.row_id))
-
-            for _value, cells in cells_by_value.items():
-                length_of_datasets = len(dataset_ids)
-                length_of_cells = len(cells)
-
-            if length_of_cells % length_of_datasets == 0:
-                row_ids_set = row_ids_by_value[str(cell.value)]
-                row_ids.extend(list(row_ids_set))
+            # Matched rows: those whose base value is in every dataset, as in
+            # the comparison grid.
+            rows_by_value: dict[Any, dict[Any, set[str]]] = defaultdict(
+                lambda: defaultdict(set)
+            )
+            for value, cell_dataset_id, row_id in cells_qs:
+                rows_by_value[value][cell_dataset_id].add(str(row_id))
+            row_ids: dict[str, list[str]] = defaultdict(list)
+            for rows_by_dataset in rows_by_value.values():
+                if len(rows_by_dataset) == len(dataset_ids):
+                    for cell_dataset_id, dataset_rows in rows_by_dataset.items():
+                        row_ids[str(cell_dataset_id)].extend(dataset_rows)
 
             # With no matched rows the stats cover every row (None, not []).
             match stat_type:
@@ -17314,7 +17336,7 @@ class CompareDatasetsStatsView(APIView):
 
                     response = {}
                     for dataset_id in dataset_ids:
-                        final_data = []
+                        final_data: list[Any] = []
 
                         with ThreadPoolExecutor(max_workers=10) as executor:
                             results = list(
@@ -17324,13 +17346,14 @@ class CompareDatasetsStatsView(APIView):
                                             template,
                                             dataset_id,
                                             None,
-                                            row_ids or None,  # noqa: B023
+                                            row_ids.get(dataset_id),
                                         )
                                     ),
                                     templates,
                                 )
                             )
-                            final_data.extend(results)
+                            # None: an eval kind without summary figures.
+                            final_data.extend(s for s in results if s is not None)
 
                         response[dataset_id] = final_data
 
@@ -17344,7 +17367,7 @@ class CompareDatasetsStatsView(APIView):
                     response = {}
                     for id in dataset_ids:
                         final_data = get_prompt_stats(
-                            run_prompters, id, row_ids or None
+                            run_prompters, id, row_ids.get(id)
                         )
                         response[id] = final_data
 

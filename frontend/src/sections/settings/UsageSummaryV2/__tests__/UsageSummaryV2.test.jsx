@@ -80,6 +80,54 @@ describe("UsageSummaryV2", () => {
     expect(screen.queryByText(/days left/i)).not.toBeInTheDocument();
   });
 
+  // usage_overview_v2_overlay names a free organization "developer". Without a
+  // stored billing period usage_overview dates the first month of the range.
+  it.each([
+    ["Developer", { plan: "developer", plan_display_name: "Developer" }],
+    [
+      "Team in its first month",
+      { plan: "team", plan_display_name: "Team", is_v2_subscription: true },
+    ],
+  ])(
+    "shows no days left and no period for %s when the dated month is over",
+    async (_name, plan) => {
+      const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+      mockUsageOverview({
+        ...BASE_OVERVIEW,
+        ...plan,
+        billing_period_start: "2025-10-01",
+        billing_period_end: "2025-10-31",
+      });
+      renderWithQuery(<UsageSummaryV2 />);
+
+      expect(await screen.findByText("Days remaining")).toBeInTheDocument();
+      expect(screen.queryByText(/days left/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/2025-10-31/)).not.toBeInTheDocument();
+    },
+  );
+
+  it("shows no days left on Developer, which has no billing period, and keeps them on Team", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "developer",
+      plan_display_name: "Developer",
+    });
+    const { unmount } = renderWithQuery(<UsageSummaryV2 />);
+    expect(await screen.findByText(/2099-05-31/)).toBeInTheDocument();
+    expect(screen.queryByText(/days left/i)).not.toBeInTheDocument();
+    unmount();
+
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "team",
+      plan_display_name: "Team",
+      is_v2_subscription: true,
+    });
+    renderWithQuery(<UsageSummaryV2 />);
+    expect(await screen.findByText(/^\d+ days left$/)).toBeInTheDocument();
+  });
+
   it("says a Team or Business plan is being cancelled, and an add-on only on the older plans", async () => {
     const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
     mockUsageOverview({

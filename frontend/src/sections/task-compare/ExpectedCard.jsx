@@ -106,7 +106,7 @@ export default function ExpectedCard({ row, noExample, phone = false }) {
             <Typography typography="s3" color="text.secondary" sx={{ mb: 0.5 }}>
               <Term k="check">Checks</Term>
             </Typography>
-            <CheckChips checks={checks} wrap />
+            <CheckChips checks={checks} wrap byName />
           </Box>
         ) : null}
         {row ? (

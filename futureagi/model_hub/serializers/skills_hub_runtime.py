@@ -16,6 +16,11 @@ class _RuntimeFields(serializers.Serializer):
         }
 
 
+# The page sends its own clock's now as the end of the window, and a computer's
+# clock can run a little ahead of the server's.
+CLOCK_MARGIN = timedelta(minutes=5)
+
+
 class RuntimeWindowQuery(_RuntimeFields):
     to = serializers.DateTimeField()
     cursor = serializers.CharField(required=False, max_length=2048)
@@ -28,7 +33,11 @@ class RuntimeWindowQuery(_RuntimeFields):
 
     def validate(self, attrs):
         start, end = attrs["from"], attrs["to"]
-        if start >= end or end - start > timedelta(days=30) or end > timezone.now():
+        if (
+            start >= end
+            or end - start > timedelta(days=30)
+            or end > timezone.now() + CLOCK_MARGIN
+        ):
             raise serializers.ValidationError(
                 "Choose a nonempty window of at most 30 days ending now or earlier."
             )

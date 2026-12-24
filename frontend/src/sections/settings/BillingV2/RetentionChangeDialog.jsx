@@ -124,6 +124,13 @@ export default function RetentionChangeDialog({
   const allowCustomDays = Boolean(row?.allow_custom_days);
   const pendingChange =
     row?.pending_change?.days != null ? row.pending_change : null;
+  // Cancelling keeps the window in force. The server refuses that once the plan
+  // no longer offers it (365 days after a move from Business to Team).
+  const canCancelShortening = (
+    row?.options ??
+    row?.allowed_windows ??
+    []
+  ).includes(currentDays);
 
   const [selectedDays, setSelectedDays] = useState(currentDays);
   const [selectedLogMode, setSelectedLogMode] = useState(currentLogMode);
@@ -376,7 +383,7 @@ export default function RetentionChangeDialog({
     retentionPreview?.hard_cap_usd ?? preview?.hard_cap_usd ?? null;
   const previewCountsTowardMinimum =
     retentionPreview?.counts_toward_minimum ?? preview?.counts_toward_minimum;
-  const estimatedGb30d = finiteNumber(row?.stored_gb ?? row?.estimated_gb_30d);
+  const estimatedGb30d = finiteNumber(row?.estimated_gb_30d);
   const deletionDate = formatGraceDeletionDate(
     retentionPreview?.deletes_on ??
       retentionPreview?.deletion_date ??
@@ -409,15 +416,17 @@ export default function RetentionChangeDialog({
               severity="warning"
               data-testid="retention-pending-shortening-notice"
               action={
-                <Button
-                  size="small"
-                  color="inherit"
-                  disabled={busy}
-                  onClick={() => cancelShorteningMutation.mutate()}
-                  data-testid="retention-cancel-shortening-btn"
-                >
-                  Cancel scheduled shortening
-                </Button>
+                canCancelShortening && (
+                  <Button
+                    size="small"
+                    color="inherit"
+                    disabled={busy}
+                    onClick={() => cancelShorteningMutation.mutate()}
+                    data-testid="retention-cancel-shortening-btn"
+                  >
+                    Cancel scheduled shortening
+                  </Button>
+                )
               }
             >
               <Typography typography="s2" fontWeight={600}>
@@ -425,7 +434,9 @@ export default function RetentionChangeDialog({
                 {pendingDeletionDate}
               </Typography>
               <Typography typography="s3" color="text.secondary">
-                Cancel during the grace window to keep {currentDays} days.
+                {canCancelShortening
+                  ? `Cancel during the grace window to keep ${currentDays} days.`
+                  : `Your plan does not offer ${currentDays} days, so this cannot be cancelled here.`}
               </Typography>
             </Alert>
           )}
@@ -536,7 +547,8 @@ export default function RetentionChangeDialog({
             </Typography>
             {isDeveloper ? (
               <Typography typography="s2" color="text.secondary">
-                14 days (fixed on Developer). Upgrade to Team for 30–90 days.
+                {includedDays} days (fixed on Developer). Upgrade to Team for
+                30–90 days.
               </Typography>
             ) : (
               <>

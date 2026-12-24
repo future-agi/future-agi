@@ -84,6 +84,7 @@ import { activityBadge, rowViewGate } from "./rowAccessGate";
 import { resolveDevelopDatasetAccess } from "../dataAccessGate";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import { useRowComments } from "src/api/develop/row-collab";
+import { useScoresForSource } from "src/api/scores/scores";
 import useRowNavigation from "./useRowNavigation";
 import useRowViewShortcuts from "./useRowViewShortcuts";
 import useRowViewUrl from "./useRowViewUrl";
@@ -267,6 +268,13 @@ const RowView = ({ grid, suppressed = false }) => {
     runId: "all",
     ...(isSurfaceShown("dataset.collab.comments") ? {} : { enabled: false }),
   });
+  // The Annotations tab's own read (same cache): its number. The tab says it
+  // when the read failed; a missing number needs no toast on every row.
+  const { data: rowScores } = useScoresForSource(
+    "dataset_row",
+    isNew ? null : rowId,
+    { meta: { errorHandled: true } },
+  );
   const { data: versions } = useDatasetVersions(datasetId, {
     enabled:
       Boolean(datasetId) &&
@@ -705,7 +713,8 @@ const RowView = ({ grid, suppressed = false }) => {
     {
       value: "annotations",
       label: "Annotations",
-      badge: counts.annotations ?? 0,
+      // The row read carries no counts; the row's annotations do.
+      badge: counts.annotations ?? rowScores?.length ?? 0,
     },
     {
       value: "activity",

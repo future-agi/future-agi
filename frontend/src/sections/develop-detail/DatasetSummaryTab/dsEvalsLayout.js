@@ -17,26 +17,12 @@ export const DS_EVALS_TIPS = {
 };
 
 /**
- * The catalog, in table order; widths drive the table's minWidth. Mean and
- * Distribution are left out: eval-stats sends neither, so both stay blank.
+ * The catalog, in table order; widths drive the table's minWidth. Mean,
+ * Distribution, Version, Dir. and Judge vs human are left out: neither
+ * eval-stats nor annotation-summary sends them, so they stay blank.
  */
 export const DS_EVALS_COLUMNS = Object.freeze([
   { id: "name", label: "Eval", locked: true, sortable: true, width: 200 },
-  {
-    id: "version",
-    label: "Version",
-    defaultVisible: false,
-    sortable: false,
-    width: 110,
-  },
-  {
-    id: "direction",
-    label: "Dir.",
-    defaultVisible: false,
-    sortable: false,
-    description: DS_EVALS_TIPS.direction,
-    width: 56,
-  },
   {
     id: "passRate",
     label: "Pass rate",
@@ -59,14 +45,6 @@ export const DS_EVALS_COLUMNS = Object.freeze([
     align: "right",
     description: DS_EVALS_TIPS.errors,
     width: 72,
-  },
-  {
-    id: "agreement",
-    label: "Judge vs human",
-    defaultVisible: false,
-    sortable: true,
-    description: DS_EVALS_TIPS.agreement,
-    width: 136,
   },
   { id: "failing", label: "Failing rows", sortable: true, width: 176 },
 ]);

@@ -384,7 +384,7 @@ describe("WorkspaceAuditLog — workspace & organization audit views", () => {
 
     const details = await screen.findByTestId("org-audit-entry-details");
     expect(details).toHaveTextContent("Workspace role");
-    expect(details).toHaveTextContent("8 → 3");
+    expect(details).toHaveTextContent("Admin → Member");
     expect(details).toHaveTextContent("Status");
     expect(details).toHaveTextContent("Inactive");
     expect(details).toHaveTextContent("Member email");

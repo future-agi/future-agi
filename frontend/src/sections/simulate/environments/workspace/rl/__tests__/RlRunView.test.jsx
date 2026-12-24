@@ -115,6 +115,29 @@ describe("RlRunView", () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
+  // The server's decimal text of 3,456 tokens at $2 a million.
+  it("shows a small charge in the header and on its attempt, never as 0", async () => {
+    reads.run = detail({
+      ...runsFixture.full.results[3],
+      credits: "0.0069120000",
+    });
+    reads.parts.attempts = ok(
+      attemptsFromApi({
+        count: 1,
+        results: [{ ...attemptsFixture.full[0], credits: "0.0069120000" }],
+      }),
+    );
+    renderView();
+    expect(screen.getByText("0.0069")).toBeInTheDocument();
+    await userEvent.hover(screen.getByText("Credits"));
+    expect(
+      await screen.findByText(/Sandbox time isn't included/),
+    ).toBeInTheDocument();
+    await openTab("Attempts");
+    const row = screen.getByRole("row", { name: /^Open attempt on/ });
+    expect(row.cells[6]).toHaveTextContent(/^0\.0069$/);
+  });
+
   it("draws no curve for untagged attempts", () => {
     reads.run = detail(runsFixture.full.results[0]);
     renderView();

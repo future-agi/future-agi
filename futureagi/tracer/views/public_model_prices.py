@@ -1,8 +1,9 @@
 """Public, API-key custom model prices (``/tracer/public/v1/model-prices/``).
 
 Reads need an ``observe:read`` (or full) key. Writes need a full key whose user
-may write to the workspace, the same rule that gates every API-key write; they
-go through ``model_hub.services.custom_model_prices.add_price``, the service the
+may write to the workspace, the same rule that gates every API-key write; within
+a workspace an organization-level model is read-only, as in the app. They go
+through ``model_hub.services.custom_model_prices.add_price``, the service the
 app's ``custom_models/<id>/prices/`` route uses. History is append-only, so
 there is no price delete (the app has none either). A new price applies to spans
 that start at or after its ``effective_from``; stored span costs are never
@@ -20,6 +21,7 @@ from model_hub.services.custom_model_prices import (
     PriceRefused,
     add_price,
 )
+from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
 
 try:
     from model_hub.services.custom_model_prices import (  # type: ignore[attr-defined]
@@ -28,10 +30,6 @@ try:
 except ImportError:
     from accounts.utils import get_request_organization
     from model_hub.models.custom_models import CustomAIModel
-    from model_hub.utils.workspace_scope import (
-        request_workspace,
-        request_workspace_filter,
-    )
     from tfc.utils.base_viewset import reads_every_workspace_of
 
     def custom_models_for_request(request):
@@ -62,6 +60,9 @@ from tracer.serializers.public_model_prices import (
 from tracer.views.public_query import PublicApiWriteScope, _PublicQueryView
 
 NOT_FOUND = "Custom model"
+ORG_MODEL_READ_ONLY = (
+    "Organization-level custom models are read-only within a workspace."
+)
 
 _ERRORS = {
     401: ApiErrorResponseSerializer,
@@ -163,6 +164,9 @@ class PublicModelPriceListView(_PublicQueryView):
         model = _models(request).filter(user_model_id=data["model_name"]).first()
         if model is None:
             return self._not_found(NOT_FOUND)
+        # The rule of the app's own price route.
+        if model.workspace_id is None and request_workspace(request) is not None:
+            return self._gm.forbidden_response(ORG_MODEL_READ_ONLY)
         values = {
             stored: data.get(public) for public, stored in RATE_FIELDS if public in data
         }

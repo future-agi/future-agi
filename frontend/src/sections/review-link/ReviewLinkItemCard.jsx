@@ -6,7 +6,7 @@ import TextDiff from "src/sections/common/ValueViewer/TextDiff";
 import LabelInput from "src/sections/annotations/queues/annotate/label-input";
 import { asText, isPairLabel } from "./reviewLinkModel";
 
-function Section({ title, children, action }) {
+export function Section({ title, children, action }) {
   return (
     <Box>
       <Stack direction="row" alignItems="center" sx={{ mb: 0.5 }}>
@@ -25,8 +25,12 @@ Section.propTypes = {
   action: PropTypes.node,
 };
 
-function Fields({ values }) {
-  const entries = Object.entries(values ?? {});
+/** Named values; a dataset may also store one plain value or a list. */
+export function Fields({ values }) {
+  const named = values && typeof values === "object" && !Array.isArray(values);
+  if (values != null && values !== "" && !named)
+    return <ValueViewer value={values} />;
+  const entries = Object.entries(named ? values : {});
   if (!entries.length)
     return (
       <Typography variant="body2" color="text.disabled">
@@ -46,7 +50,7 @@ function Fields({ values }) {
     </Stack>
   );
 }
-Fields.propTypes = { values: PropTypes.object };
+Fields.propTypes = { values: PropTypes.any };
 
 /** Pairwise choice for outsiders: always blind, keys 1 / 2 / 3. */
 function PairChoice({ candidates, value, onChange }) {
@@ -88,7 +92,11 @@ PairChoice.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
-function Answers({ candidates, pairwise }) {
+/**
+ * The answer, or the two to compare. `bySide` names them A and B, for a page
+ * whose preference label offers A, Tie and B; the order stays as sent.
+ */
+export function Answers({ candidates, pairwise, bySide }) {
   return (
     <Box
       sx={{
@@ -110,7 +118,7 @@ function Answers({ candidates, pairwise }) {
         >
           {pairwise ? (
             <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-              Response {c.slot}
+              {`Response ${bySide ? c.side : c.slot}`}
             </Typography>
           ) : null}
           {c.status === "error" ? (
@@ -128,6 +136,7 @@ function Answers({ candidates, pairwise }) {
 Answers.propTypes = {
   candidates: PropTypes.array.isRequired,
   pairwise: PropTypes.bool,
+  bySide: PropTypes.bool,
 };
 
 /** Expected (the reference) with `Correct` when the review allows it. */

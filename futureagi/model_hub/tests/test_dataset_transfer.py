@@ -6,6 +6,7 @@ Move is removed from the transfer contract and rejected with 400.
 import json
 import threading
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from django.db import connection, connections, transaction
@@ -14,7 +15,7 @@ from rest_framework.views import APIView
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from conftest import WorkspaceAwareAPIClient
 from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
@@ -32,6 +33,7 @@ from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
+from tfc.permissions.rbac import BOUND_KEY_OTHER_WORKSPACE
 
 LIST = "/model-hub/develops/get-datasets/"
 PASSWORD = "synthetic-transfer-password"
@@ -674,6 +676,50 @@ def test_default_preview_keeps_authentication_and_workspace_guards(callers):
         )
         assert refused.status_code == 404, refused.content
         assert stored(a) == before
+
+
+@pytest.mark.django_db
+def test_a_workspace_key_copies_only_within_its_own_workspace(default_transfer):
+    a = _tenant("transfer-key")
+    target = sibling(a, "key-target")
+
+    def key_client(name):
+        secret = uuid.uuid4().hex
+        key = OrgApiKey.no_workspace_objects.create(
+            name=name,
+            organization=a["org"],
+            workspace=a["workspace"],
+            user=a["user"],
+            type="user",
+            api_key=uuid.uuid4().hex,
+            secret_key=secret,
+        )
+        return key, APIClient(
+            HTTP_HOST="localhost",
+            HTTP_X_API_KEY=key.api_key,
+            HTTP_X_SECRET_KEY=secret,
+        )
+
+    _, bound = key_client("workspace key")
+    unbound_key, unbound = key_client("organization key")
+    OrgApiKey.no_workspace_objects.filter(pk=unbound_key.pk).update(workspace=None)
+    before = counts()
+
+    # An existing workspace and an unknown one get the same answer.
+    for destination in (target, SimpleNamespace(id=uuid.uuid4())):
+        for dry_run in (True, False):
+            refused = post(bound, a["dataset"], destination, "copy", dry_run=dry_run)
+            assert refused.status_code == 403, refused.content
+            assert refused.json()["message"] == BOUND_KEY_OTHER_WORKSPACE
+            assert counts() == before
+
+    # The key reaches the route for its own workspace, where the dataset already is.
+    own = post(bound, a["dataset"], a["workspace"], "copy", dry_run=True)
+    assert own.status_code == 400, own.content
+    # A key of the whole organization copies wherever its user may write.
+    allowed = post(unbound, a["dataset"], target, "copy", dry_run=True)
+    assert allowed.status_code == 200, allowed.content
+    assert counts() == before
 
 
 @pytest.mark.django_db

@@ -8,11 +8,63 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.models.audit_log import AuditLog
+from accounts.models.organization_invite import OrganizationInvite
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
 from tfc.capabilities import service as capability_service
 from tfc.constants.levels import Level
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.licensing.types import DeploymentLocation
 from tfc.utils.general_methods import GeneralMethods
+
+# The target of these events is a member or an invite.
+_PERSON_EVENTS = ("member.", "workspace_member.", "invite.")
+
+
+def _workspace_ids(changes) -> set[str]:
+    """The workspaces an entry's changes name by id, in every stored shape."""
+    if not isinstance(changes, dict):
+        return set()
+    values = [changes.get("workspace_id")]
+    if isinstance(changes.get("workspace_ids"), list):
+        values += changes["workspace_ids"]
+    if isinstance(changes.get("workspace_access"), list):
+        values += [
+            entry.get("workspace_id")
+            for entry in changes["workspace_access"]
+            if isinstance(entry, dict)
+        ]
+    ids = set()
+    for value in values:
+        try:
+            ids.add(str(uuid.UUID(str(value))))
+        except ValueError:
+            continue
+    return ids
+
+
+def _workspace_names(organization, rows) -> dict[str, str]:
+    ids = set().union(*(_workspace_ids(row.changes) for row in rows))
+    if not ids:
+        return {}
+    return {
+        str(pk): display_name or name
+        for pk, display_name, name in Workspace._base_manager.filter(
+            organization=organization, id__in=ids
+        ).values_list("id", "display_name", "name")
+    }
+
+
+def _target_emails(organization, rows) -> dict[str, str]:
+    """The addresses of the members and invites the rows name by id only."""
+    ids = {row.target_id for row in rows if row.action.startswith(_PERSON_EVENTS)}
+    if not ids:
+        return {}
+    invites = OrganizationInvite._base_manager.filter(
+        organization=organization, id__in=ids
+    ).values_list("id", "target_email")
+    users = User._base_manager.filter(id__in=ids).values_list("id", "email")
+    return {str(pk): email for pk, email in (*invites, *users)}
 
 
 class OrganizationAuditLogListAPIView(APIView):
@@ -88,6 +140,9 @@ class OrganizationAuditLogListAPIView(APIView):
 
         total = qs.count()
         rows = list(qs[offset : offset + limit])
+        # Read now, so entries stored by an older release are named too.
+        workspace_names = _workspace_names(org, rows)
+        target_emails = _target_emails(org, rows)
         results = [
             {
                 "id": str(row.id),
@@ -99,6 +154,12 @@ class OrganizationAuditLogListAPIView(APIView):
                 "action": row.action,
                 "scope": row.scope,
                 "target_id": str(row.target_id),
+                "target_email": target_emails.get(str(row.target_id)),
+                "workspace_names": {
+                    pk: workspace_names[pk]
+                    for pk in _workspace_ids(row.changes)
+                    if pk in workspace_names
+                },
                 "changes": row.changes or {},
                 "metadata": row.metadata or {},
                 "created_at": row.created_at.isoformat() if row.created_at else None,

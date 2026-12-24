@@ -392,6 +392,54 @@ def test_diff_marks_within_noise_rows_unchanged_and_supports_lower_is_better_met
     assert by_metric["hallucination_rate"]["status"] == "improved"
 
 
+def test_a_move_of_an_evaluator_without_a_direction_is_only_a_change():
+    def rows(tone):
+        return [
+            {"example_id": "ex-1", "scores": {"tone": {"value": tone}}},
+            {"example_id": "ex-2", "scores": {"tone": {"value": 0.5}}},
+        ]
+
+    metrics = {"tone": {"label": "Tone", "score": 0.4, "direction": None}}
+    exp = _StubExperiment()
+    snap = _freeze_run(exp, _StubRun(experiment=exp), rows=rows(0.3), metrics=metrics)
+    assert snap["metrics"]["tone"]["direction"] is None
+    assert verify_snapshot_integrity(snap)
+
+    diff = diff_against_frozen_snapshot(snap, rows(0.9))
+    assert [r["regression_status"] for r in diff["row_diffs"]] == [
+        "changed",
+        "unchanged",
+    ]
+    [tone] = diff["metric_deltas"]
+    assert (tone["label"], tone["direction"], tone["status"]) == (
+        "Tone",
+        None,
+        "changed",
+    )
+    summary = diff["summary"]
+    assert summary["changed_count"] == summary["unchanged_count"] == 1
+    assert summary["improved_count"] == summary["regressed_count"] == 0
+
+
+def test_a_row_without_a_score_on_both_sides_has_no_delta():
+    def rows(scores):
+        return [{"example_id": "ex-1", "scores": scores}]
+
+    scored = rows({"tone": {"value": 0.9, "passed": True, "status": "assessed"}})
+    failed = rows({"tone": {"value": None, "passed": None, "status": "error"}})
+    metrics = {"tone": {"label": "Tone", "score": 0.9, "direction": "higher"}}
+    exp = _StubExperiment()
+    snap = _freeze_run(exp, _StubRun(experiment=exp), rows=scored, metrics=metrics)
+
+    for after in (failed, rows({})):
+        [row] = diff_against_frozen_snapshot(snap, after)["row_diffs"]
+        assert row["score_deltas"] == {"tone": None}
+        assert row["delta"] is None
+    # Scored on both sides and not moved.
+    [row] = diff_against_frozen_snapshot(snap, scored)["row_diffs"]
+    assert row["delta"] == 0.0
+
+
 def test_digest_is_deterministic_across_key_order():
     payload_a = {"b": 2, "a": [{"y": 1, "x": 2}]}
     payload_b = {"a": [{"x": 2, "y": 1}], "b": 2}

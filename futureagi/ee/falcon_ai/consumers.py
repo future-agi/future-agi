@@ -1234,7 +1234,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if not await self._ensure_workspace():
             return
         message_id = content.get("message_id")
-        feedback = content.get("feedback", "")
+        # A vote taken back arrives as null; the column stores "".
+        feedback = content.get("feedback") or ""
 
         if not message_id:
             await self.send_json(

@@ -2,7 +2,9 @@ import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Alert, Button, Stack, TextField, Typography } from "@mui/material";
 import { useAuthContext } from "src/auth/hooks";
+import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 import { fDateTime } from "src/utils/format-time";
+import { replayBlockProps } from "src/utils/replay-block";
 import { SCHEDULE_COPY as C } from "./scheduleCopy";
 import { canEditSchedule, toBody, toForm } from "./scheduleModel";
 import {
@@ -36,7 +38,12 @@ export default function ExperimentSchedule({ experimentId }) {
     try {
       await save.mutateAsync(toBody(form));
     } catch (e) {
-      setError(e?.response?.status === 403 ? C.forbidden : C.saveError);
+      // A 400 says why this experiment can't be scheduled, and what to do.
+      setError(
+        e?.response?.status === 403
+          ? C.forbidden
+          : getInlineActionErrorMessage(e, C.saveError),
+      );
     }
   };
 
@@ -119,6 +126,7 @@ export default function ExperimentSchedule({ experimentId }) {
             disabled={disabled}
           />
           <TextField
+            {...replayBlockProps()}
             size="small"
             label={C.webhook}
             helperText={C.webhookHelp}
@@ -128,14 +136,20 @@ export default function ExperimentSchedule({ experimentId }) {
           />
         </>
       ) : null}
-      {data?.frequency !== "off" && data?.next_run_at ? (
+      {/* Both are shown in the reader's own zone; the time above is in the
+          schedule's. No next run: the server would refuse this schedule now. */}
+      {data?.frequency !== "off" ? (
         <Typography typography="s2" data-testid="schedule-next-run">
-          {`${C.nextRun} ${fDateTime(data.next_run_at)}`}
+          {data?.next_run_at
+            ? `${C.nextRun} ${fDateTime(data.next_run_at)} ${C.yourTime}`
+            : [C.noNextRun, canEdit && C.noNextRunWhy]
+                .filter(Boolean)
+                .join(" ")}
         </Typography>
       ) : null}
       {data?.last_run_at ? (
         <Typography typography="s3" color="text.secondary">
-          {`${C.lastRun} ${fDateTime(data.last_run_at)}`}
+          {`${C.lastRun} ${fDateTime(data.last_run_at)} ${C.yourTime}`}
         </Typography>
       ) : null}
       {error ? <Alert severity="error">{error}</Alert> : null}

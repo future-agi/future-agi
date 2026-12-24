@@ -101,6 +101,23 @@ def record(dataset):
     return DatasetAccessRecord.objects.get(dataset=dataset)
 
 
+def saved_access(dataset, granted_by, workspace_level="edit_run", **levels_by_person):
+    """An access record as an earlier build stored it."""
+    return DatasetAccessRecord.objects.create(
+        dataset=dataset,
+        workspace_level=workspace_level,
+        grants=[
+            {
+                "user_id": person,
+                "level": level,
+                "granted_by": {"id": str(granted_by.pk), "name": granted_by.name},
+                "granted_at": timezone.now().isoformat(),
+            }
+            for person, level in levels_by_person.items()
+        ],
+    )
+
+
 def demote(user, organization, workspace):
     OrganizationMembership.no_workspace_objects.filter(
         user=user, organization=organization
@@ -176,20 +193,77 @@ def test_workspace_member_has_default_access_without_a_record(
     assert not DatasetAccessRecord.objects.filter(dataset=dataset).exists()
 
 
-def test_access_update_persists_and_removing_grant_restores_workspace(
+@pytest.mark.parametrize(
+    "data",
+    [
+        *(
+            {"workspace_level": level}
+            for level in ("none", "view", "view_download", "edit")
+        ),
+        *(
+            {"grants": [{"level": level}]}
+            for level in ("none", "view", "view_download", "edit", "edit_run", "manage")
+        ),
+        {"workspace_level": "edit_run", "grants": [{"level": "none"}]},
+    ],
+)
+def test_a_dataset_is_open_to_everyone_in_its_workspace(
+    auth_client, dataset, member, workspace, data
+):
+    grants = [{**grant, "user_id": str(member.pk)} for grant in data.get("grants", [])]
+    response = put_access(auth_client, dataset, **{**data, "grants": grants})
+    assert response.status_code == 409
+    message = (
+        "Access levels for a single dataset can't be set in this version. "
+        f"Everyone in {workspace.name} has access to this dataset, "
+        "as their workspace role allows."
+    )
+    assert response.json() == {"status": False, "error": message, "result": message}
+    assert not DatasetAccessRecord.objects.filter(dataset=dataset).exists()
+
+    auth_client.force_authenticate(user=member)
+    mine = auth_client.get(access_url(dataset)).json()["me"]
+    assert (mine["level"], mine["requestable"]) == ("edit_run", [])
+
+
+def test_the_level_everyone_has_can_be_saved_and_leaves_nothing_to_ask_for(
+    auth_client, dataset, member
+):
+    saved = put_access(auth_client, dataset, workspace_level="edit_run")
+    assert saved.status_code == 200
+    auth_client.force_authenticate(user=member)
+    assert auth_client.get(access_url(dataset)).json()["me"]["level"] == "edit_run"
+    for permission in ("view", "download", "edit", "run"):
+        asked = auth_client.post(
+            access_url(dataset), {"request": permission}, format="json"
+        )
+        assert asked.status_code == 409
+    assert record(dataset).requests == []
+
+
+def test_opening_a_dataset_again_grants_its_open_requests(
+    auth_client, dataset, member, user
+):
+    saved_access(dataset, user, "none")
+    auth_client.force_authenticate(user=member)
+    asked = auth_client.post(access_url(dataset), {"request": "run"}, format="json")
+    assert asked.status_code == 201
+    auth_client.force_authenticate(user=user)
+    opened = put_access(auth_client, dataset, workspace_level="edit_run")
+    assert (opened.status_code, opened.json()["requests"]) == (200, [])
+    assert record(dataset).requests[0]["status"] == "granted"
+    auth_client.force_authenticate(user=member)
+    assert auth_client.get(access_url(dataset)).json()["me"]["level"] == "edit_run"
+
+
+def test_saved_access_is_read_and_removing_a_grant_restores_workspace(
     auth_client,
     dataset,
     member,
     user,
 ):
-    response = put_access(
-        auth_client,
-        dataset,
-        workspace_level="view",
-        grants=[{"user_id": str(member.pk), "level": "edit"}],
-    )
-    assert response.status_code == 200
-    body = response.json()
+    saved_access(dataset, user, "view", **{str(member.pk): "edit"})
+    body = auth_client.get(access_url(dataset)).json()
     assert body["grants"] == [
         {
             "user": {"id": str(member.pk), "name": member.name, "email": member.email},
@@ -198,8 +272,7 @@ def test_access_update_persists_and_removing_grant_restores_workspace(
             "granted_at": record(dataset).grants[0]["granted_at"],
         }
     ]
-    assert record(dataset).workspace_level == "view"
-    assert auth_client.get(access_url(dataset)).json() == body
+    assert body["workspace_level"] == "view"
     auth_client.force_authenticate(user=member)
     mine = auth_client.get(access_url(dataset)).json()["me"]
     assert (mine["level"], mine["via"], mine["requestable"]) == (
@@ -219,13 +292,13 @@ def test_access_update_persists_and_removing_grant_restores_workspace(
     assert auth_client.get(access_url(dataset)).json()["me"]["level"] == "view"
 
 
-def test_request_is_idempotent_private_and_resolved_by_grant(
+def test_request_is_idempotent_private_and_resolved_by_opening_the_dataset(
     auth_client,
     dataset,
     member,
     user,
 ):
-    assert put_access(auth_client, dataset, workspace_level="view").status_code == 200
+    saved_access(dataset, user, "view")
     auth_client.force_authenticate(user=member)
     first = auth_client.post(access_url(dataset), {"request": "edit"}, format="json")
     assert first.status_code == 201
@@ -239,11 +312,7 @@ def test_request_is_idempotent_private_and_resolved_by_grant(
         {key: pending[key] for key in ("id", "user", "perm", "at")}
     ]
     auth_client.force_authenticate(user=user)
-    granted = put_access(
-        auth_client,
-        dataset,
-        grants=[{"user_id": str(member.pk), "level": "edit"}],
-    )
+    granted = put_access(auth_client, dataset, workspace_level="edit_run")
     assert granted.json()["requests"] == []
     assert record(dataset).requests[0]["status"] == "granted"
     auth_client.force_authenticate(user=member)
@@ -258,7 +327,7 @@ def test_dismissing_request_does_not_grant_permission(
     member,
     user,
 ):
-    assert put_access(auth_client, dataset, workspace_level="view").status_code == 200
+    saved_access(dataset, user, "view")
     auth_client.force_authenticate(user=member)
     request_id = auth_client.post(
         access_url(dataset), {"request": "run"}, format="json"
@@ -553,17 +622,12 @@ def test_manage_grant_never_bypasses_viewer_ceiling(
     member,
     organization,
     workspace,
+    user,
 ):
-    assert (
-        put_access(
-            auth_client,
-            dataset,
-            grants=[{"user_id": str(member.pk), "level": "manage"}],
-        ).status_code
-        == 200
-    )
+    saved_access(dataset, user, "view", **{str(member.pk): "manage"})
     auth_client.force_authenticate(user=member)
-    assert put_access(auth_client, dataset, workspace_level="view").status_code == 200
+    opened = put_access(auth_client, dataset, workspace_level="edit_run")
+    assert opened.status_code == 200
     assert auth_client.get(access_url(dataset)).json()["can_manage"] is True
     demote(member, organization, workspace)
     view = auth_client.get(access_url(dataset)).json()
@@ -571,7 +635,7 @@ def test_manage_grant_never_bypasses_viewer_ceiling(
     assert view["me"]["via"] == "ceiling"
     assert view["can_manage"] is False
     assert put_access(auth_client, dataset, workspace_level="none").status_code == 403
-    assert record(dataset).workspace_level == "view"
+    assert record(dataset).workspace_level == "edit_run"
 
 
 def test_viewer_keeps_download_unless_an_admin_narrows_it(
@@ -596,14 +660,7 @@ def test_viewer_keeps_download_unless_an_admin_narrows_it(
         "run": False,
         "manage": False,
     }
-    auth_client.force_authenticate(user=user)
-    narrowed = put_access(
-        auth_client,
-        dataset,
-        grants=[{"user_id": str(member.pk), "level": "view"}],
-    )
-    assert narrowed.status_code == 200
-    auth_client.force_authenticate(user=member)
+    saved_access(dataset, user, **{str(member.pk): "view"})
     assert (me()["level"], me()["via"]) == ("view", "grant")
     assert me()["perms"]["download"] is False
     asked = auth_client.post(
@@ -630,7 +687,7 @@ def test_non_manager_cannot_see_other_members_requests(
     workspace,
     organization,
 ):
-    assert put_access(auth_client, dataset, workspace_level="view").status_code == 200
+    saved_access(dataset, user, "view")
     auth_client.force_authenticate(user=member)
     asked = auth_client.post(access_url(dataset), {"request": "edit"}, format="json")
     assert asked.status_code == 201
@@ -643,8 +700,9 @@ def test_no_access_read_refuses_but_self_service_request_remains_available(
     auth_client,
     dataset,
     member,
+    user,
 ):
-    assert put_access(auth_client, dataset, workspace_level="none").status_code == 200
+    saved_access(dataset, user, "none")
     auth_client.force_authenticate(user=member)
     refused = auth_client.get(access_url(dataset))
     assert refused.status_code == 403
@@ -705,7 +763,7 @@ def test_legacy_dataset_uses_only_default_workspace(
     method,
 ):
     Dataset.no_workspace_objects.filter(pk=dataset.pk).update(workspace=None)
-    assert put_access(auth_client, dataset, workspace_level="view").status_code == 200
+    saved_access(dataset, user, "view")
     data = {"request": "edit"} if method == "post" else {}
     if method == "post":
         auth_client.force_authenticate(user=member)
@@ -790,7 +848,7 @@ def test_mutations_audit_and_notify_once_after_commit(
 ):
     deliver = Mock()
     monkeypatch.setattr("tfc.utils.email.email_helper", deliver)
-    assert put_access(auth_client, dataset, workspace_level="view").status_code == 200
+    saved_access(dataset, user, "view")
     auth_client.force_authenticate(user=member)
     with django_capture_on_commit_callbacks(execute=True):
         first = auth_client.post(
@@ -810,6 +868,9 @@ def test_mutations_audit_and_notify_once_after_commit(
     assert event.target_id == dataset.pk
     assert event.metadata["workspace_id"] == str(workspace.pk)
     assert event.changes["request_id"] == first.json()["request_id"]
+    auth_client.force_authenticate(user=user)
+    opened = put_access(auth_client, dataset, workspace_level="edit_run")
+    assert opened.status_code == 200
     assert (
         AuditLog.no_workspace_objects.filter(
             action="dataset.access_changed",
@@ -818,7 +879,6 @@ def test_mutations_audit_and_notify_once_after_commit(
         ).count()
         == 1
     )
-    auth_client.force_authenticate(user=user)
     changed = auth_client.put(
         policy_url(workspace), {"public_links": True}, format="json"
     )

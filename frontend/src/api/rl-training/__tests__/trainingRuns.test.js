@@ -95,6 +95,13 @@ describe("training runs adapters", () => {
     });
   });
 
+  it("reads a run's 0 as not priced, as its attempts' rows do", () => {
+    // sum_credits adds up attempts whose charge isn't counted yet as "0".
+    const sent = { credits: "0", credits_partial: false };
+    expect(runsFromApi({ results: [sent] }).results[0].credits).toBeNull();
+    expect(runDetailFromApi({ tiles: sent }).credits).toBeNull();
+  });
+
   it("reads compare/: the baseline, a held-out headline and rates in the runs' order", () => {
     const compare = compareFromApi({
       runs: [

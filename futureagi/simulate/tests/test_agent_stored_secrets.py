@@ -4,7 +4,7 @@ import jwt
 import pytest
 
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
-from simulate.models import AgentDefinition, AgentVersion
+from simulate.models import AgentDefinition, AgentVersion, RunTest
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_definition import (
     MASKED_VALUE,
@@ -121,6 +121,51 @@ def test_agent_reads_name_the_headers_without_their_values(
     assert not _leaks(listed.json())
     assert not _leaks(detail.json())
     assert "Authorization" in str(detail.json())
+
+
+@pytest.mark.parametrize("client_for", [_viewer_client, _member_client])
+def test_version_reads_mask_the_secrets_in_the_url(
+    organization, workspace, socket_agent, client_for
+):
+    first = AgentVersion.objects.get(agent_definition=socket_agent)
+    socket_agent.websocket_url = "https://user:url-secret@agent.example.com/socket"
+    socket_agent.save(update_fields=["websocket_url"])
+    second = socket_agent.create_version(
+        description="v2",
+        commit_message="v2",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    run_test = RunTest.objects.create(
+        name="Socket test",
+        agent_definition=socket_agent,
+        agent_version=first,
+        organization=organization,
+        workspace=workspace,
+    )
+    client = client_for(organization, workspace)
+    versions = f"{AGENTS}{socket_agent.id}/versions/"
+    detail = f"{versions}{first.id}/"
+    diff = f"{versions}diff/?base_version_id={first.id}&target_version_id={second.id}"
+
+    shown = {}
+    for path in (
+        versions,
+        detail,
+        f"{versions}{second.id}/",
+        diff,
+        f"{versions}changelog/",
+        f"/simulate/run-tests/{run_test.id}/",
+    ):
+        response = client.get(path)
+        assert response.status_code == 200, (path, response.content)
+        assert not _leaks(response.json()), path
+        shown[path] = str(response.json())
+
+    masked = mask_websocket_url(SOCKET_URL)
+    assert masked in shown[detail]
+    assert masked in shown[diff]
+    first.refresh_from_db()
+    assert first.configuration_snapshot["websocket_url"] == SOCKET_URL
 
 
 def test_saving_the_masked_values_back_keeps_the_stored_ones(
@@ -282,6 +327,29 @@ def test_repeated_masked_url_values_each_keep_their_own_stored_value(
     assert socket_agent.websocket_url == (
         "https://agent.example.com/socket?k=first&k=second"
     )
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["url-secret", "dXJsLXNlY3JldA==", "region=us&url-secret", "region=us&note="],
+)
+def test_a_query_with_a_nameless_value_is_masked_whole_and_kept_on_save(
+    organization, workspace, socket_agent, query
+):
+    stored = f"https://agent.example.com/socket?{query}"
+    AgentDefinition.objects.filter(id=socket_agent.id).update(websocket_url=stored)
+    client = _member_client(organization, workspace)
+    masked = mask_websocket_url(stored)
+
+    assert masked == f"https://agent.example.com/socket?{MASKED_VALUE}"
+    for sent, kept in (
+        (masked, stored),
+        (f"{masked}&team=support", f"{stored}&team=support"),
+    ):
+        response = _edit(client, socket_agent, websocket_url=sent)
+        assert response.status_code == 200, response.content
+        socket_agent.refresh_from_db()
+        assert socket_agent.websocket_url == kept
 
 
 def test_a_new_host_needs_the_saved_headers_sent_again_or_cleared(

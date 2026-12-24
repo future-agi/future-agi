@@ -5627,7 +5627,11 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                 # A parked copy or build with no live sandbox ends immediately here.
                 parked = metadata.get("customization_parked")
                 if isinstance(parked, dict) and parked.get("object_key"):
-                    removed_parked_key = str(parked["object_key"])
+                    from simulate.services.harness_releases import parked_checkpoint
+
+                    # Only the workspace stored for this copy is removed with it.
+                    kept = parked_checkpoint(locked)
+                    removed_parked_key = str(kept["object_key"]) if kept else None
                     metadata.pop("customization_parked", None)
                     locked.payload = {**(locked.payload or {}), "metadata": metadata}
                     cleared_parked = True

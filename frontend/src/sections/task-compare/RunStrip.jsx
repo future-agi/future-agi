@@ -68,7 +68,7 @@ export default function RunStrip({ runs, laneIds, cells, blind, onCompare }) {
               describeChild
               show
               size="small"
-              title={`${blind ? label : runTitle(r)} · ${dot.label}${full ? ` · ${MAX_LANES} lanes at most` : ""}`}
+              title={`${blind ? label : runTitle(r)}${r.unread ? "" : ` · ${dot.label}`}${full ? ` · ${MAX_LANES} lanes at most` : ""}`}
             >
               <Box
                 component="label"
@@ -104,7 +104,9 @@ export default function RunStrip({ runs, laneIds, cells, blind, onCompare }) {
                   inputProps={{ "aria-label": `Compare ${label}` }}
                   sx={{ p: 0, "& svg": { width: 16, height: 16 } }}
                 />
-                <RailDot cell={cells?.[id]} run={{ ...r, label }} />
+                {r.unread ? null : (
+                  <RailDot cell={cells?.[id]} run={{ ...r, label }} />
+                )}
                 <Typography
                   component="span"
                   typography="s3"

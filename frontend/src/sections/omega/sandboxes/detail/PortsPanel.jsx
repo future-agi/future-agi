@@ -6,6 +6,7 @@ import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import { useSnackbar } from "notistack";
+import { replayBlockProps } from "src/utils/replay-block";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { useSandboxServices } from "../api/queries";
@@ -152,7 +153,9 @@ export default function PortsPanel({ sandbox, caps }) {
                 </Box>
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                   {previewUrl ? (
+                    // The preview link: session replay keeps only an empty box.
                     <Link
+                      {...replayBlockProps()}
                       href={previewUrl}
                       target="_blank"
                       rel="noopener noreferrer"

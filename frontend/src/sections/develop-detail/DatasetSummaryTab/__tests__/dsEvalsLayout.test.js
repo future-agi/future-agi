@@ -39,18 +39,18 @@ describe("dataset Summary evals default layout (one view, A1-37)", () => {
     expect(errors.description).toMatch(/not part of the pass rate/);
   });
 
-  it("keeps Version · Dir. · Judge vs human one click away (3 hidden)", () => {
-    expect(resolved.filter((c) => c.hidden).map((c) => c.label)).toEqual([
-      "Version",
-      "Dir.",
-      "Judge vs human",
-    ]);
+  it("offers no Version, Dir. or Judge vs human, which no answer holds", () => {
+    // functions.py get_pass_fail_stats and get_score_stats: name, id,
+    // total_cells and output. AnnotationSummaryResultSerializer: labels,
+    // annotators and header.
+    expect(resolved.filter((c) => c.hidden)).toEqual([]);
     expect(resolved.find((c) => c.id === "name").locked).toBe(true);
   });
 
   it("sizes the table to its visible columns (fits 1280 by default)", () => {
     expect(dsEvalsMinWidth(visible)).toBeLessThanOrEqual(900);
-    const all = DS_EVALS_COLUMNS.map((c) => c.id);
-    expect(dsEvalsMinWidth(all)).toBeGreaterThan(dsEvalsMinWidth(visible));
+    expect(dsEvalsMinWidth(["name", "scored"])).toBeLessThan(
+      dsEvalsMinWidth(visible),
+    );
   });
 });

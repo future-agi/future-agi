@@ -7,11 +7,13 @@ from collections import defaultdict
 from copy import deepcopy
 from typing import Any
 
+import structlog
 from django.db.models import F
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from model_hub.models.choices import OwnerChoices
-from model_hub.models.develop_dataset import Cell, Column
+from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.models.evals_metric import (
     EvalTemplate,
     EvalTemplateVersion,
@@ -23,8 +25,11 @@ from model_hub.services.eval_agreement import (
     bounded,
 )
 from model_hub.services.eval_agreement_stats import finite
+from model_hub.services.eval_run_admission import run_refusal
 from model_hub.utils.judge_instructions import with_instructions
 from model_hub.utils.workspace_scope import workspace_filter
+
+logger = structlog.get_logger(__name__)
 
 MAX_ROWS = 100
 MAX_INPUT_BYTES = 200000
@@ -388,6 +393,16 @@ def _inputs(binding, pairs, template):
     return examples
 
 
+def _row_labels(rows):
+    """Each dataset row's number by its id, as people name a row."""
+    return {
+        str(pk): f"Row {order + 1}"
+        for pk, order in Row.no_workspace_objects.filter(
+            id__in=[row["row_id"] for row in rows]
+        ).values_list("id", "order")
+    }
+
+
 def _apply_edits(instructions, edits):
     for edit in edits:
         clause = edit["clause"]
@@ -491,12 +506,14 @@ def _generate(
         raise ImproveModelFailure() from exc
     # Provenance and all agreement scores are server-computed, never model assertions.
     row_ids = [row["row_id"] for row in drafting]
+    labels = _row_labels(drafting)
+    row_labels = [labels.get(row_id, row_id) for row_id in row_ids]
     return [
         {
             "kind": c["kind"],
             "clause": c["clause"],
             "source": "labels",
-            "from": {"row_ids": row_ids, "row_labels": row_ids},
+            "from": {"row_ids": row_ids, "row_labels": row_labels},
         }
         for c in candidates
     ]
@@ -550,6 +567,16 @@ def _build_judge(template, instructions, model, organization, workspace, deadlin
     return _bound_model(evaluator, deadline)
 
 
+def _used_so_far(evaluator):
+    """The model cost and tokens of every call an evaluator has made."""
+    cost = getattr(evaluator, "cost", None) or {}
+    return {
+        "cost": cost.get("total_cost"),
+        "unpriced": cost_is_unknown(cost),
+        "tokens": dict(getattr(evaluator, "token_usage", None) or {}),
+    }
+
+
 def _score(
     template,
     instructions,
@@ -560,6 +587,8 @@ def _score(
     numeric,
     deadline,
     evaluator=None,
+    *,
+    runs,
 ):
     evaluator = evaluator or _build_judge(
         template,
@@ -579,12 +608,14 @@ def _score(
         } <= {"Passed", "Failed"}
         for row in examples:
             _check_deadline(deadline)
+            used = _used_so_far(evaluator)
             batch = evaluator.run(
                 **{
                     **row["inputs"],
                     "required_keys": template.config.get("required_keys", []),
                 }
             )
+            runs.append((evaluator, used, _used_so_far(evaluator)))
             _check_deadline(deadline)
             if len(batch.eval_results) != 1 or batch.eval_results[0] is None:
                 raise ValueError("Missing judge result")
@@ -625,12 +656,78 @@ def _disagreements(examples, scores):
     ]
 
 
+def _count_judge_runs(runs, template, model, organization):
+    """Count each judge call of an answered request like any other evaluation run.
+
+    ``runs`` holds an evaluator with what it had used before and after the call.
+    A request that ends without an answer is not counted, the writer's call that
+    drafts candidates isn't an evaluation run, and the gateway meters a managed
+    judge's calls itself. A lost count never fails the answer.
+    """
+    try:
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.config import BillingConfig
+        from ee.usage.services.emitter import emit
+        from ee.usage.utils.event_properties import token_usage_properties
+    except ImportError:
+        return
+    from sdk.utils.helpers import (
+        _get_api_call_type,
+        _get_billing_event_type,
+        _without_unconfigured_jev_label,
+    )
+
+    try:
+        billing = BillingConfig.get()
+        api_call_type = _without_unconfigured_jev_label(
+            _get_api_call_type(model), model, template, template.config
+        )
+        for evaluator, before, after in runs:
+            if evaluator._managed_route_active():
+                continue
+            # An evaluator adds its calls up; an unknown price counts as none.
+            model_cost = (
+                0 if after["unpriced"] else (after["cost"] or 0) - (before["cost"] or 0)
+            )
+            cost = model_cost + billing.get_eval_per_run_fee()
+            emit(
+                UsageEvent(
+                    org_id=str(organization.id),
+                    event_type=_get_billing_event_type(
+                        api_call_type, model, evaluator=evaluator
+                    ),
+                    amount=billing.calculate_ai_credits(cost),
+                    properties={
+                        "source": "eval_improve",
+                        "source_id": str(template.id),
+                        "raw_cost_usd": str(cost),
+                        **({"pricing_source": "unknown"} if after["unpriced"] else {}),
+                        **token_usage_properties(
+                            {
+                                name: count - before["tokens"].get(name, 0)
+                                for name, count in after["tokens"].items()
+                            }
+                        ),
+                    },
+                )
+            )
+    except Exception:
+        logger.warning("judge_improvement_usage_emit_failed", exc_info=True)
+
+
 def improve_judge(organization, workspace, template_id, data, *, datasets=None):
+    """The improvement, or the answer that refuses it for its plan or limits."""
     deadline = time.monotonic() + REQUEST_SECONDS
     template, instructions, current = _current_template(
         organization, workspace, template_id
     )
     credential = own_credential(current["judge_model"], organization, workspace)
+    refusal = run_refusal(
+        organization.id, current["judge_model"], template, template.config
+    )
+    if refusal is not None:
+        return refusal
+    runs: list[tuple[Any, dict[str, Any], dict[str, Any]]] = []
     # The source template may be a built-in whose caller-owned copy is the target.
     report = agreement_report(
         organization,
@@ -725,6 +822,7 @@ def improve_judge(organization, workspace, template_id, data, *, datasets=None):
         report["numeric"],
         deadline,
         evaluator=baseline,
+        runs=runs,
     )
     before = _agreement(examples, before_scores, draft_ids)
     before["stored"] = sum(row["judge"] == row["human"] for row in examples) / len(
@@ -738,7 +836,7 @@ def improve_judge(organization, workspace, template_id, data, *, datasets=None):
             len(report["notes"].get(row["row_id"], [])) for row in drafting
         ),
     }
-    if not scoring and candidates:
+    if candidates is not None:
         for candidate in candidates:
             text = _apply_edits(instructions, [candidate])
             scores = _score(
@@ -750,12 +848,14 @@ def improve_judge(organization, workspace, template_id, data, *, datasets=None):
                 workspace,
                 report["numeric"],
                 deadline,
+                runs=runs,
             )
             candidate.update(
                 instructions=text,
                 agreement=_agreement(examples, scores, draft_ids),
                 disagreements=_disagreements(examples, scores),
             )
+        _count_judge_runs(runs, template, current["judge_model"], organization)
         return {**result, "candidates": candidates}
     after_scores = _score(
         template,
@@ -766,11 +866,14 @@ def improve_judge(organization, workspace, template_id, data, *, datasets=None):
         workspace,
         report["numeric"],
         deadline,
+        runs=runs,
     )
+    _count_judge_runs(runs, template, current["judge_model"], organization)
+    labels = _row_labels(examples)
     verdicts = [
         {
             "row_id": row["row_id"],
-            "row_label": row["row_id"],
+            "row_label": labels.get(row["row_id"], row["row_id"]),
             "part": "draft" if row["row_id"] in draft_ids else "check",
             "human": row["human"],
             "stored": row["judge"],

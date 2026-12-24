@@ -51,14 +51,22 @@ describe("notScoredReason", () => {
         score: failed,
       }),
     ).toBe("run not finished");
-    expect(
+  });
+
+  // An evaluator stopped before it scored: the read never says whether it
+  // needs an expected answer, so the cell must not blame a missing one.
+  it("blames a missing expected value only when the evaluator needs one", () => {
+    const reason = (def) =>
       notScoredReason({
         run: { status: "Completed" },
         row: { expected: { value: null } },
-        def: {},
+        def,
         score: unscored,
-      }),
-    ).toBe("no expected value");
+      });
+    expect(reason({ key: METRIC, name: "Toxicity" })).toBe(
+      "the eval returned no score",
+    );
+    expect(reason({ needs_expected: true })).toBe("no expected value");
   });
 });
 

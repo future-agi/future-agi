@@ -194,6 +194,15 @@ describe("ResultCompareTab add to annotation queue itemMetadata", () => {
     });
   });
 
+  it("'Edit in dataset' opens the dataset's own row, not the example id", () => {
+    renderCompareTab();
+    fireEvent.click(screen.getByRole("button", { name: "Edit in dataset" }));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("row")).toBe(ROW_ID);
+    expect(params.get("edit")).toBe("expected");
+    window.history.replaceState(null, "", "/");
+  });
+
   it("falls back to the first run when focusedRunId is null", () => {
     renderCompareTab({ focusedRunId: null });
 

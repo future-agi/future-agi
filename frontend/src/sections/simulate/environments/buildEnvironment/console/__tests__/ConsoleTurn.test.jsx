@@ -6,6 +6,28 @@ import { Turn } from "../ConsoleTurn";
 const builder = (steps) => ({ id: "t1", role: "builder", steps });
 
 describe("ConsoleTurn new step kinds", () => {
+  it("blocks a marked user line for session replay and leaves other lines readable", () => {
+    render(
+      <>
+        <Turn
+          turn={{
+            id: "u1",
+            role: "user",
+            text: "eu-west",
+            replayBlocked: true,
+          }}
+        />
+        <Turn turn={{ id: "u2", role: "user", text: "hello" }} />
+      </>,
+    );
+    expect(
+      screen.getByText("eu-west").closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
+    const plain = screen.getByText("hello");
+    expect(plain.closest("[data-sentry-block]")).toBeNull();
+    expect(plain.closest(".ph-no-capture")).toBeNull();
+  });
+
   it("shows a running step group with spinner and reveals running and completed tool rows when expanded", () => {
     render(
       <Turn

@@ -191,15 +191,56 @@ export const getPassFailChartData = (values) => {
   return { graphLabels, graphData };
 };
 
+/**
+ * compare-stats answers {dataset id: [get_eval_stats entry]} in snake_case.
+ * This gives the comparison the names it reads.
+ */
+export const readCompareEvalStats = (result) =>
+  Object.fromEntries(
+    Object.entries(result ?? {}).map(([datasetId, items]) => [
+      datasetId,
+      (items ?? []).filter(Boolean).map((item) => ({
+        ...item,
+        outputType: item.output_type,
+        totalAvg: item.total_avg,
+        totalPassRate: item.total_pass_rate,
+        totalChoicesAvg: item.total_choices_avg,
+        isNumericEval: item.is_numeric_eval,
+        isNumericEvalPercentage: item.is_numeric_eval_percentage,
+      })),
+    ]),
+  );
+
+/** compare-stats of prompts: {dataset id: get_prompt_stats answer}. */
+export const readComparePromptStats = (result) =>
+  Object.fromEntries(
+    Object.entries(result ?? {}).map(([datasetId, stats]) => [
+      datasetId,
+      {
+        ...stats,
+        avgTokens: stats?.avg_tokens,
+        avgCost: stats?.avg_cost,
+        avgTime: stats?.avg_time,
+      },
+    ]),
+  );
+
 export const generateCompareEvalData = (data) => {
   const mergedMap = {};
   const avgMap = {};
+  // {eval id: {choice: its shares in all datasets added up}}. The card names
+  // the largest one.
+  const sharesMap = {};
 
   Object.entries(data)?.forEach(([datasetId, items], datasetIndex) => {
     items?.forEach((item) => {
       const { id, result, totalChoicesAvg, totalPassRate, totalAvg } = item;
 
       const average = totalPassRate ?? totalAvg ?? null;
+      Object.entries(totalChoicesAvg ?? {}).forEach(([choice, share]) => {
+        sharesMap[id] = sharesMap[id] ?? {};
+        sharesMap[id][choice] = (sharesMap[id][choice] ?? 0) + Number(share);
+      });
 
       if (!mergedMap[id]) {
         avgMap[id] = totalChoicesAvg ? null : average !== null ? [average] : [];
@@ -229,11 +270,11 @@ export const generateCompareEvalData = (data) => {
   });
 
   return Object.values(mergedMap).map((item) => {
-    let averageValue = item.totalChoicesAvg;
+    let averageValue = sharesMap[item.id] ?? item.totalChoicesAvg;
     if (!item.totalChoicesAvg) {
       const arr = avgMap[item.id];
       averageValue = arr.length
-        ? arr.reduce((sum, v) => sum + v, 0) / arr.length
+        ? Number((arr.reduce((sum, v) => sum + v, 0) / arr.length).toFixed(2))
         : null;
     }
 

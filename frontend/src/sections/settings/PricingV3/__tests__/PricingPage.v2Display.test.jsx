@@ -341,7 +341,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
   });
 
   it("states the catalog's ~10% annual saving on the plans and never discounts add-ons", async () => {
-    await renderPage(v2Reply({ plan: "team" }));
+    await renderPage(v2Reply({ plan: "developer" }));
 
     const toggleBox = screen.getByTestId("annual-billing-toggle");
     expect(within(screen.getByTestId("pricing-tiers")).getByTestId(
@@ -932,5 +932,270 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(drawer).toHaveTextContent("$0.0000015 / command ($1.50 per 1M)");
     expect(drawer).not.toHaveTextContent("$0.00 / request");
     expect(drawer).not.toHaveTextContent("$0.000002 /");
+  });
+
+  // Entries of the reply's `pricing` for a Team organization, with the names of
+  // _V2_DIMENSION_DISPLAY_NAMES and the units, prices and free parts of
+  // billing.yaml.
+  const dimension = (display_name, display_unit, price, free, extra = {}) => ({
+    display_name,
+    display_unit,
+    free_allowance: free,
+    free_by_plan: {},
+    free_pool: null,
+    plan_usd: {},
+    tiers: [{ up_to: null, price_per_unit: price }],
+    ...extra,
+  });
+  const TEAM_PRICING = {
+    sandbox_vcpu_hours: dimension("Sandbox Compute", "vcpu_hour", 0.048, 10, {
+      free_pool: "sandbox_and_deployment_vcpu_hours",
+    }),
+    sandbox_volume_gb_month: dimension(
+      "Sandbox Persistent Volumes",
+      "gb_month",
+      0.13,
+      5,
+    ),
+    sandbox_gpu_t4_hours: dimension("Sandbox GPU (T4)", "gpu_hour", 0.5, 0),
+    observe_ingest_gb: dimension("Observe Ingest", "gb", 0, 1, {
+      free_pool: "observe_and_gateway_logs_gb",
+      tiers: [
+        { up_to: 1024, price_per_unit: 1 },
+        { up_to: 10240, price_per_unit: 0.75 },
+        { up_to: null, price_per_unit: 0.5 },
+      ],
+    }),
+    setup_helper_runs: dimension("Setup Helper Runs", "run", 0, 50),
+    ai_feature_usd: dimension("AI Features", "usd", 1, 0),
+  };
+  const withPricing = (reply, pricing) => {
+    reply.data.result.pricing = pricing;
+    return reply;
+  };
+  // The rows of one dimension: [tier range, price] of each tier.
+  const priceRows = (name, tiers = 1) => {
+    const first = screen
+      .getAllByRole("cell", { name })
+      .map((cell) => cell.closest("tr"))
+      .find((row) => /per /.test(row.lastChild.textContent));
+    const rows = [...first.parentElement.children];
+    const start = rows.indexOf(first);
+    return rows
+      .slice(start, start + tiers)
+      .map((row) => [...row.children].slice(-2).map((c) => c.textContent));
+  };
+
+  it("names units in words and states the free part of every price", async () => {
+    await renderPage(withPricing(v2Reply({ plan: "team" }), TEAM_PRICING));
+
+    // fCurrency is mocked above with four decimals.
+    expect(priceRows("Sandbox Compute")).toEqual([
+      [
+        "First 10 vCPU hours free (shared pool), then a flat rate",
+        "$0.0480per vCPU hour",
+      ],
+    ]);
+    expect(priceRows("Sandbox Persistent Volumes")).toEqual([
+      ["First 5 GB-months free, then a flat rate", "$0.1300per GB-month"],
+    ]);
+    expect(priceRows("Sandbox GPU (T4)")).toEqual([
+      ["Flat rate (non-tiered)", "$0.5000per GPU hour"],
+    ]);
+    // The invoice takes the free gigabyte off, then prices the rest by tier.
+    expect(priceRows("Observe Ingest", 3)).toEqual([
+      [
+        "First 1 GB free (shared pool), then the next 1,024 GB",
+        "$1.0000per GB",
+      ],
+      ["1,024 – 10,240 GB", "$0.7500per GB"],
+      ["10,240+ GB", "$0.5000per GB"],
+    ]);
+    // Nothing is charged for these runs, not even past the allowance.
+    expect(priceRows("Setup Helper Runs")).toEqual([
+      ["Flat rate (non-tiered)", "Freeper run"],
+    ]);
+    expect(priceRows("AI Features")).toEqual([
+      ["Flat rate (non-tiered)", "$1.0000per $1 of usage"],
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    const drawer = await screen.findByTestId("usage-rates-drawer-body");
+    expect(drawer).toHaveTextContent("$0.048 / vCPU hour");
+    expect(drawer).toHaveTextContent("First 10 vCPU hours free (shared pool)");
+    expect(drawer).toHaveTextContent("$1.00 / $1 of usage");
+    expect(document.body.textContent).not.toMatch(
+      /vcpu_hour|gpu_hour|gb_month|\d gb\b|per usd/,
+    );
+  });
+
+  // The list carries the raw mode's price; the catalog has every mode.
+  const gatewayLogsReply = (plan) => {
+    const reply = withPricing(v2Reply({ plan }), {
+      ...TEAM_PRICING,
+      gateway_logs_gb: dimension("Gateway Log Storage", "gb", 0.5, 1, {
+        free_pool: "observe_and_gateway_logs_gb",
+      }),
+    });
+    reply.data.result.pricing_v2 = {
+      ...CATALOG_WITH_LIMITS,
+      gateway_log_storage_modes: [
+        {
+          key: "off",
+          display_name: "Off (zero data retention)",
+          usd_per_gb: 0,
+        },
+        { key: "raw_050", display_name: "Raw gateway logs", usd_per_gb: 0.5 },
+        {
+          key: "observe_100",
+          display_name: "Full trace and eval index",
+          usd_per_gb: 1,
+        },
+      ],
+    };
+    return reply;
+  };
+
+  it("prices no gateway log storage on Developer, which cannot turn it on", async () => {
+    await renderPage(gatewayLogsReply("developer"));
+    expect(priceRows("Sandbox GPU (T4)")).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent("Gateway Log Storage");
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    const drawer = await screen.findByTestId("usage-rates-drawer-body");
+    expect(drawer).toHaveTextContent("Sandbox GPU (T4)");
+    expect(drawer).not.toHaveTextContent("Gateway Log Storage");
+  });
+
+  it("prices stored gateway logs per storage mode, as the invoice does", async () => {
+    await renderPage(gatewayLogsReply("team"));
+
+    const free = "First 1 GB free (shared pool), then a flat rate";
+    expect(priceRows("Gateway Log Storage: Raw gateway logs")).toEqual([
+      [free, "$0.5000per GB"],
+    ]);
+    expect(priceRows("Gateway Log Storage: Full trace and eval index")).toEqual(
+      [[free, "$1.0000per GB"]],
+    );
+    expect(
+      screen.queryByRole("cell", { name: "Gateway Log Storage" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not call extended retention free on Developer, which cannot buy it", async () => {
+    await renderPage(
+      withPricing(v2Reply({ plan: "developer" }), {
+        ...TEAM_PRICING,
+        // retention.extension_usd_per_gb_month of Developer is 0.
+        retention_extended_gb_month: dimension(
+          "Extended Retention",
+          "gb_month",
+          0,
+          0,
+        ),
+      }),
+    );
+    expect(
+      screen.queryByRole("cell", { name: "Extended Retention" }),
+    ).not.toBeInTheDocument();
+  });
+
+  const turnAnnualOn = () =>
+    fireEvent.click(
+      within(screen.getByTestId("annual-billing-toggle")).getByRole("checkbox"),
+    );
+
+  it("tells a customer who pays monthly whom to contact for yearly billing", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+    const team = screen.getByTestId("v2-plan-card-team");
+    expect(screen.queryByTestId("yearly-contact")).not.toBeInTheDocument();
+
+    turnAnnualOn();
+    const note = screen.getByTestId("yearly-contact");
+    expect(note).toHaveTextContent(
+      "To move your current plan to yearly billing, contact us: Talk to sales",
+    );
+    expect(
+      within(note).getByRole("link", { name: "Talk to sales" }),
+    ).toHaveAttribute(
+      "href",
+      "https://futureagi.com/talk-to-human/?topic=Enterprise+pricing",
+    );
+    // The card keeps the price that is paid, and nothing on it charges a card.
+    expect(team).toHaveTextContent("$29.00/mo minimum");
+    expect(within(team).getAllByRole("button")).toHaveLength(1);
+    expect(
+      within(team).getByRole("button", { name: "Current plan" }),
+    ).toBeDisabled();
+  });
+
+  it("offers no yearly billing to an organization that pays for no plan", async () => {
+    // A Startup organization whose contract has ended: Team is current, $0 paid.
+    const reply = v2Reply({ plan: "team" });
+    Object.assign(reply.data.result, {
+      plan_minimum_usd: 0,
+      custom_contract: {
+        active: false,
+        expired: true,
+        plan_key: "startup",
+        plan_display_name: "Startup Plan",
+        status: "expired",
+        custom_limits: {},
+      },
+    });
+    await renderPage(reply);
+    turnAnnualOn();
+    expect(
+      within(screen.getByTestId("v2-plan-card-team")).getByRole("button", {
+        name: "Current plan",
+      }),
+    ).toBeDisabled();
+    expect(screen.queryByTestId("yearly-contact")).not.toBeInTheDocument();
+  });
+
+  it("shows a yearly customer's own price beside Current plan, wherever the switch is", async () => {
+    await renderPage(v2Reply({ plan: "team", interval: "annual" }));
+    const team = screen.getByTestId("v2-plan-card-team");
+    for (const step of [() => {}, turnAnnualOn]) {
+      step();
+      expect(team).toHaveTextContent("Billed yearly: $312.00/yr");
+      expect(
+        within(team).getByRole("button", { name: "Current plan" }),
+      ).toBeDisabled();
+      expect(screen.queryByTestId("yearly-contact")).not.toBeInTheDocument();
+    }
+  });
+
+  it("offers no yearly switch that would take back a cancellation", async () => {
+    const reply = v2Reply({ plan: "team" });
+    Object.assign(reply.data.result, {
+      pending_cancel: true,
+      cancel_at: "2027-01-01T00:00:00+00:00",
+    });
+    await renderPage(reply);
+    turnAnnualOn();
+    const team = screen.getByTestId("v2-plan-card-team");
+    expect(team).toHaveTextContent("$29.00/mo minimum");
+    expect(
+      within(team).getByRole("button", { name: "Current plan" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Keep my plan" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("yearly-contact")).not.toBeInTheDocument();
+  });
+
+  it("does not warn of a pause when the Security Pack costs more than the spend limit", async () => {
+    // The limit counts usage only (budget_enforcement); fees never use it up.
+    const reply = v2Reply({ plan: "business" });
+    reply.data.result.hard_cap_usd = 300;
+    await renderPage(reply);
+    fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
+
+    expect(
+      await screen.findByTestId("addon-preview-fallback"),
+    ).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(
+      /automatic pause|exceed your spend limit|Raise limit/i,
+    );
   });
 });

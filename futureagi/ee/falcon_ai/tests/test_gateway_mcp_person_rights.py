@@ -131,14 +131,14 @@ def _configure(workspace, *, access=None, **mcp):
     )
 
 
-def _load(person, workspace):
+def _load(person, workspace, **options):
     with restored_workspace_context(
         workspace=workspace, organization=person.organization, user=person
     ):
         return {
             f"{tool._server_id}/{tool._remote_tool_name}": tool
             for tool in load_gateway_mcp_tools(
-                person.organization, workspace, user=person
+                person.organization, workspace, user=person, **options
             )
         }
 
@@ -220,16 +220,104 @@ def test_a_connector_kept_for_some_people_stays_with_them(workspace, gateway):
     assert set(_load(person, workspace)) == set()
 
     # The gateway cannot apply a rule for this person to a call of its admin.
-    _configure(
-        workspace,
-        access={"rules": [{"match": {"user_ids": [here]}, "deny": ["github/*"]}]},
-    )
-    assert set(_load(person, workspace)) == set()
+    for field in ("user_ids", "userIds"):
+        _configure(
+            workspace,
+            access={"rules": [{"match": {field: [here]}, "deny": ["github/*"]}]},
+        )
+        assert set(_load(person, workspace)) == set(), field
     _configure(
         workspace,
         access={"rules": [{"match": {"user_ids": [elsewhere]}, "deny": ["github/*"]}]},
     )
     assert GITHUB.issubset(_load(person, workspace))
+
+
+@pytest.mark.parametrize("org_level", [Level.ADMIN, Level.MEMBER])
+def test_a_shared_run_uses_what_is_open_to_its_workspace(workspace, gateway, org_level):
+    """A run the workspace shares gives the same connectors whoever added it."""
+    person = _person(workspace, org_level)
+    here = f"group:{workspace.id}"
+    elsewhere = f"group:{uuid.uuid4()}"
+
+    def rule_for(whom):
+        return {"rules": [{"match": {"user_ids": [whom]}, "deny": ["github/*"]}]}
+
+    for access, open_to_the_run in (
+        (None, True),
+        ({"users": [here]}, True),
+        ({"rules": [{"match": {}, "deny": ["github/delete_repo"]}]}, True),
+        ({"users": [str(person.pk)]}, False),
+        ({"users": [elsewhere]}, False),
+        ({"keys": ["key-of-an-agent"]}, False),
+        # A rule for some people keeps the connector to interactive use.
+        (rule_for(here), False),
+        (rule_for(str(uuid.uuid4())), False),
+        ({"rules": [{"match": {"userIds": [here]}, "deny": ["github/*"]}]}, False),
+    ):
+        _configure(workspace, access=access)
+        assert set(_load(person, workspace, shared_run=True)) == (
+            GITHUB if open_to_the_run else set()
+        ), access
+
+    # The organization can open the servers it added by hand to every key.
+    _configure(workspace)
+    config = AgentccOrgConfig.no_workspace_objects.get(
+        organization=workspace.organization
+    )
+    config.mcp["access"] = {"default": "allow"}
+    config.save()
+    assert set(_load(person, workspace, shared_run=True)) == ALL
+
+
+@pytest.mark.parametrize("shared_run", [False, True], ids=["chat", "evaluation"])
+@pytest.mark.parametrize(
+    "section, default, users",
+    [
+        ("virtual_servers", "default_for_org", "user_ids"),
+        ("virtual_servers", "defaultForOrg", "user_ids"),
+        ("virtualServers", "default_for_org", "user_ids"),
+        ("virtualServers", "defaultForOrg", "userIds"),
+    ],
+)
+def test_servers_added_by_hand_follow_the_default_virtual_server(
+    workspace, gateway, section, default, users, shared_run
+):
+    """In every spelling of the settings the gateway accepts."""
+    person = _person(workspace)
+    here = f"group:{workspace.id}"
+    rule = {"match": {users: [here]}, "deny": ["wiki/*"]}
+    for access, expected in (
+        ({"rules": [rule]}, set()),
+        # The default serves every key, whoever else it names.
+        ({"users": [f"group:{uuid.uuid4()}"]}, ALL - GITHUB),
+    ):
+        _configure(workspace, access=None)
+        config = AgentccOrgConfig.no_workspace_objects.get(
+            organization=workspace.organization
+        )
+        del config.mcp["virtual_servers"]
+        config.mcp["access"] = {"default": "allow"}
+        config.mcp[section] = {
+            "all": {
+                "id": "vs_all",
+                "members": ["wiki"],
+                "access": {default: True, **access},
+            }
+        }
+        config.save()
+        assert set(_load(person, workspace, shared_run=shared_run)) == expected
+
+
+def test_a_shared_run_without_a_person_uses_no_gateway_tools(workspace, gateway):
+    _configure(workspace)
+    with restored_workspace_context(
+        workspace=workspace, organization=workspace.organization, user=None
+    ):
+        assert (
+            load_gateway_mcp_tools(workspace.organization, workspace, shared_run=True)
+            == []
+        )
 
 
 def test_a_failed_role_check_leaves_out_only_the_gateway_tools(

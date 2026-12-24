@@ -88,10 +88,13 @@ const EnhancedDatasetSummaryTab = ({
   // IT-R5 G2 P4 (budget ≤ 18 controls): Human review is offered only when
   // there is review to show (the URL still opens it). Evals and Prompt are
   // always offered, as in production; Prompt with no Run Prompt column opens
-  // its "No prompts added" view.
+  // its "No prompts added" view. annotation-summary answers labels, annotators
+  // and a header; `review` and `judge_agreement` are optional extras.
   const review = annotation.data?.review;
   const hasReview =
     !annotation.data ||
+    (annotation.data.labels?.length ?? 0) > 0 ||
+    (annotation.data.annotators?.length ?? 0) > 0 ||
     (review?.reviewed_rows ?? 0) > 0 ||
     Boolean(review?.queue) ||
     (annotation.data?.judge_agreement?.length ?? 0) > 0;

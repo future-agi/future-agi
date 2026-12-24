@@ -16,6 +16,7 @@ from django.db import transaction
 from django.db.models import Count
 from django.utils import timezone
 
+from model_hub.utils.remote_address import shortened_config
 from simulate.models import (
     CallExecution,
     HostedHarnessJob,
@@ -495,7 +496,7 @@ def regrade_run_evals(
             {
                 "column_name": eval_config.name,
                 "id": str(eval_config.id),
-                "eval_config": eval_config.eval_template.config,
+                "eval_config": shortened_config(eval_config.eval_template.config),
                 "visible": True,
                 "type": "evaluation",
             }

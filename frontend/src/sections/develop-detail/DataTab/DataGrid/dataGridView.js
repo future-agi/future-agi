@@ -329,6 +329,29 @@ export function statsLine(stats, { status } = {}) {
   return parts.length ? { parts } : null;
 }
 
+/**
+ * The second line of a Run Prompt column from the averages the server puts in
+ * its metadata (`column_config_only`): no answer holds `stats` yet. Only once
+ * the prompt completed: during a new run they are the run before's.
+ */
+export function averagesLine(col) {
+  if (col?.originType !== "run_prompt" || col.status !== "Completed")
+    return null;
+  const {
+    average_latency: ms,
+    average_tokens: tokens,
+    average_cost: cost,
+  } = col.metadata ?? {};
+  const texts = [];
+  if (ms > 0) texts.push(secs(ms));
+  if (tokens > 0) texts.push(`${Math.round(tokens)} tok`);
+  // 0 also stands for a model without a known price.
+  if (cost > 0) texts.push(money(Number(cost.toPrecision(3))));
+  if (!texts.length) return null;
+  texts[0] = `avg ${texts[0]}`;
+  return { parts: texts.map((text) => ({ text })) };
+}
+
 // ------------------------------------------------------ G6 / §6 system filters
 export const NO_SPLIT = "__none__";
 

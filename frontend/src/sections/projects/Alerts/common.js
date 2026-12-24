@@ -774,8 +774,42 @@ export const shareThresholdHelp = ({ metricType, thresholdType, earlier }) =>
       ? SHARE_THRESHOLD_HELP[metricType]
       : undefined;
 
+// Alerts set on a topic page (Insights > Topics) and only listed here: their
+// numbers come from the Topics store, so this page draws no chart for them,
+// and their rule is changed on the topic page.
+const TOPIC_METRIC_TYPES = ["topic_measure", "topic_volume", "topic_new"];
+
+export const isTopicAlert = (alert) =>
+  TOPIC_METRIC_TYPES.includes(alert?.metricType ?? alert?.metric_type);
+
+// A topic alert's condition is its kind: the same operator stands for a level,
+// a drop in points and a growth, and a measure's level is a share (0.85).
+const TOPIC_CONDITION_TEXT = {
+  measure_below: (measure, value) => `If ${measure} drops below ${value}%`,
+  measure_above: (measure, value) => `If ${measure} goes back above ${value}%`,
+  measure_drop_points: (measure, value) =>
+    `If ${measure} drops ${value} points or more`,
+  volume_jump: (measure, value) =>
+    `If volume grows more than ${value}% in a day`,
+  new_topic: () => "If a new topic appears",
+};
+
+const topicConditionText = ({ kind, measure, value }) => {
+  const words = _.capitalize(
+    (measure || "resolution_rate").replace(/^[^:]*:/, "").replace(/_/g, " "),
+  );
+  const shown =
+    kind === "volume_jump" ? value : Number((value * 100).toFixed(1));
+  return TOPIC_CONDITION_TEXT[kind]?.(words, shown);
+};
+
 export const formatConditionText = (condition) => {
   if (!condition) return "";
+
+  const topicText =
+    condition.topicRule &&
+    topicConditionText({ ...condition.topicRule, value: condition.value });
+  if (topicText) return topicText;
 
   const metric = _.capitalize(condition.metric);
   const operator = condition.operator ?? "";
@@ -980,6 +1014,9 @@ export function transformAlertToConditions(alertObj) {
     thresholdRule: alertObj?.thresholdRule,
     autoThresholdTimeWindow: alertObj?.autoThresholdTimeWindow,
     metricType: alertObj?.metricType,
+    ...(isTopicAlert(alertObj) && {
+      topicRule: _.pick(alertObj.filters, ["kind", "measure"]),
+    }),
   };
   const destinations = alertDestinations(alertObj).map(({ label }) => label);
   const action = `Then send a notification to ${

@@ -261,20 +261,30 @@ def test_credits_decimal_strings_partial_and_oss_null(
         event_id=rl_sessions._usage_event_id(s1),
         organization=env.organization,
         workspace=env.workspace,
-        event_type="rl_episode",
-        dimension="ai_credits",
-        amount_raw=Decimal("12.500000"),
-        amount_display=Decimal("12.500000"),
+        # What the usage consumer writes for a finished episode: its tokens.
+        event_type="text_call",
+        dimension="simulate_text_tokens",
+        amount_raw=Decimal("3456"),
+        amount_display=Decimal("3456.000000"),
         period="2026-12",
         timestamp=timezone.now(),
     )
 
     monkeypatch.setattr("simulate.services.rl_credits.is_oss", lambda: False)
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.dimension_unit_usd",
+        lambda dimension, **_kwargs: {"simulate_text_tokens": Decimal("0.000002")}[
+            dimension
+        ],
+    )
     resp = signed_in_client.get(_ui_url(env.id, "runs/"))
     assert resp.status_code == 200
     row = resp.json()["results"][0]
-    assert row["credits"] == "12.500000"
+    # A decimal string in $1 credits.
+    assert row["credits"] == "0.0069120000"
     assert row["credits_partial"] is True
+    detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{tr.id}/")).json()
+    assert detail["tiles"]["credits"] == "0.0069120000"
 
     monkeypatch.setattr("simulate.services.rl_credits.is_oss", lambda: True)
     oss_resp = signed_in_client.get(_ui_url(env.id, "runs/"))
@@ -1408,20 +1418,28 @@ def test_hosted_execution_zero_amount_row_returns_zero_credits_not_partial(
 
     by_exec = rl_credits.hosted_execution_event_ids([execution])
     expected_eid = uuid.uuid5(uuid.UUID(str(attempt.id)), "rec-zero")
-    assert by_exec[execution.id] == [expected_eid]
+    # Its own id, and the one a call with a model cost is billed on.
+    assert by_exec[execution.id] == [
+        expected_eid,
+        uuid.uuid5(uuid.UUID(str(attempt.id)), "rl-model:rec-zero"),
+    ]
 
     UsageEventLog.objects.create(
         event_id=expected_eid,
         organization=lock.environment.organization,
         workspace=lock.environment.workspace,
-        event_type="rl_episode",
-        dimension="ai_credits",
+        event_type="text_call",
+        dimension="simulate_text_tokens",
         amount_raw=Decimal("0"),
         amount_display=Decimal("0"),
         period="2026-12",
         timestamp=timezone.now(),
     )
     monkeypatch.setattr(rl_credits, "is_oss", lambda: False)
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.dimension_unit_usd",
+        lambda *_args, **_kwargs: Decimal("0.000002"),
+    )
     credits_map = rl_credits.hosted_execution_credits([execution])
     total, partial = rl_credits.sum_credits([credits_map[execution.id]])
     assert total == Decimal("0")

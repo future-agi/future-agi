@@ -5,6 +5,7 @@ import { Box, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import {
   callTranscript,
+  mapCallDetail,
   useCallExecutionV3Detail,
   useCallTraces,
   useHasWorkers,
@@ -20,6 +21,7 @@ import AttemptSelect from "./AttemptSelect";
 import CallWorkersPanel from "./CallWorkersPanel";
 import TrialPicker from "./TrialPicker";
 import CallHeadline from "./CallHeadline";
+import GraderVerdictReview from "./calibration/GraderVerdictReview";
 import { OutcomeReason } from "./chatDrawerCells";
 import {
   LIVE_CALL_STATUSES,
@@ -97,6 +99,7 @@ export default function VoiceCallDrawer({
   wide = false,
   runLive = false,
   runCompletedAt,
+  reviewable = false,
 }) {
   const { data, isPending, isError } = useCallExecutionV3Detail(
     task.id,
@@ -189,6 +192,20 @@ export default function VoiceCallDrawer({
     (hasWorkers === undefined && chosenTab === "workers") ||
     Boolean(attempt);
   const trialState = chosen ? chosen.trial_state : data?.trial_state ?? null;
+  // The graders of a finished run's call a person can give a verdict on, as in the chat drawer.
+  const gradersToReview = useMemo(
+    () =>
+      reviewable && data
+        ? (mapCallDetail(data)?.evalResults ?? [])
+            .filter((result) => result.id)
+            .map((result) => ({
+              id: String(result.id),
+              name: result.name,
+              passed: result.passed ?? null,
+            }))
+        : [],
+    [reviewable, data],
+  );
   const leftPanelTabs = useMemo(() => {
     // Participants and World state are kept per attempt: each says which attempt it shows.
     const attemptSelect = data?.earlier_attempts?.length ? (
@@ -284,6 +301,25 @@ export default function VoiceCallDrawer({
             },
           ]
         : []),
+      ...(gradersToReview.length && !attempt
+        ? [
+            {
+              label: "Verdicts",
+              value: "verdicts",
+              icon: "solar:check-circle-linear",
+              content: (
+                <Box {...ownsArrowKeys} sx={{ outline: "none" }}>
+                  <GraderVerdictReview
+                    executionId={executionId}
+                    callId={task.id}
+                    reviewable
+                    evals={gradersToReview}
+                  />
+                </Box>
+              ),
+            },
+          ]
+        : []),
       // The World state view shows when the call detail says actors are on; with them off, only a call's shared
       // records show there.
       ...(data?.actors_enabled === true || hasSharedRecords(trialState)
@@ -316,6 +352,7 @@ export default function VoiceCallDrawer({
     showWorkers,
     data,
     attempt,
+    gradersToReview,
     trialState,
     callTraces.projectId,
     callTraces.isError,
@@ -457,4 +494,6 @@ VoiceCallDrawer.propTypes = {
   onTracePanelMountedChange: PropTypes.func,
   runLive: PropTypes.bool,
   runCompletedAt: PropTypes.string,
+  // A finished run: the Verdicts tab lets you set your own verdict per grader.
+  reviewable: PropTypes.bool,
 };

@@ -91,6 +91,11 @@ describe("warehouse export destinations", () => {
       "autocomplete",
       "off",
     );
+    expect(
+      screen
+        .getByLabelText("Service account JSON")
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
     fireEvent.click(create);
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     const [url, body] = post.mock.calls[0];

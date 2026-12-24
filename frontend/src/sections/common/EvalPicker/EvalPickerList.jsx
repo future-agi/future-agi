@@ -43,7 +43,10 @@ import { useEvalPickerData } from "./hooks/useEvalPickerData";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
 import { usesWeights } from "src/sections/common/EvalTypes/compositeModel";
-import { typedEvalLabel } from "src/sections/common/EvalTypes/typedEvalTypes";
+import {
+  OWN_PAGE_EVAL_TYPES,
+  typedEvalLabel,
+} from "src/sections/common/EvalTypes/typedEvalTypes";
 import TypedEvalPickerSummary from "src/sections/common/EvalTypes/TypedEvalPickerSummary";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 
@@ -695,14 +698,17 @@ const EvalPickerList = ({ onSelectEval }) => {
     formatEvalName,
   } = useEvalPickerContext();
   const useScopedEvals = source === "dataset" || source === "experiment";
-  // No host of this picker can run a decision tree: the runs of datasets,
-  // experiments, tasks and simulations have no evaluator for it, so an added
-  // tree would fail on every row. It runs from its own page.
+  // No host of this picker can run a decision tree or a remote scorer: the runs
+  // of datasets, experiments, tasks and simulations have no evaluator for it,
+  // so an added one would fail on every row. It runs from its own page.
   const listFilters = useMemo(
     () => ({
       ...lockedFilters,
       eval_type_not: [
-        ...new Set([...(lockedFilters?.eval_type_not ?? []), "dag"]),
+        ...new Set([
+          ...(lockedFilters?.eval_type_not ?? []),
+          ...OWN_PAGE_EVAL_TYPES,
+        ]),
       ],
     }),
     [lockedFilters],

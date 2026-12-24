@@ -15,6 +15,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
+import { replayBlockProps } from "src/utils/replay-block";
 import SvgColor from "src/components/svg-color";
 import ContentSkeleton from "src/components/content-skeleton";
 
@@ -413,7 +414,9 @@ const OrgTwoFactorPolicySection = ({ onStatusChange }) => {
           </Stack>
 
           {rotatedKey && (
+            // The new key pair: session replay keeps only an empty box.
             <Box
+              {...replayBlockProps()}
               sx={{
                 mt: 2,
                 p: 1.5,

@@ -36,6 +36,16 @@ const KIND_LABEL = {
   api_call: "API Call",
   conditional: "Conditional Node",
   python_code: "Python",
+  optimisation: "Optimization",
+  experiment: "Experiment",
+};
+
+// Values that no re-run of one cell can write.
+const RERUN_OFF = {
+  optimisation:
+    "An optimization wrote this value, so it cannot be re-run from the row.",
+  experiment:
+    "An experiment wrote this value, so it cannot be re-run from the row.",
 };
 
 const evalTooltip = (ev) => {
@@ -149,10 +159,12 @@ const OutputCard = ({
     cell?.value_infos?.model ?? column.metadata?.model ?? column.model ?? null;
   // A conditional column with a code branch is refused by the server, which
   // says why: row projections may omit the branches.
-  const rerunOff = isCodeColumn(column) ? CODE_COLUMNS_DISABLED_REASON : null;
-  const isRunPromptOrigin =
-    (column.origin_type ?? column.originType) === "run_prompt";
-  const footer = outputFooter(cell);
+  const origin = column.origin_type ?? column.originType;
+  const rerunOff = isCodeColumn(column)
+    ? CODE_COLUMNS_DISABLED_REASON
+    : RERUN_OFF[origin] ?? null;
+  const isRunPromptOrigin = origin === "run_prompt";
+  const footer = outputFooter(cell, { isPrompt: isRunPromptOrigin });
   const expected =
     expectedOptions.find((e) => e.column.id === compareWithId) ??
     expectedOptions[0] ??
@@ -334,9 +346,7 @@ const OutputCard = ({
                   size="small"
                   variant="text"
                   onClick={() => setTraceOpen(true)}
-                  startIcon={
-                    <Iconify icon="solar:notes-linear" width={14} />
-                  }
+                  startIcon={<Iconify icon="solar:notes-linear" width={14} />}
                   aria-label={`View trace of ${column.name}`}
                   sx={{ typography: "s2", py: 0 }}
                 >
@@ -354,6 +364,7 @@ const OutputCard = ({
           )}
           {openEval && (
             <EvalDetail
+              key={openEval.column.id}
               ev={openEval}
               row={row}
               output={output}

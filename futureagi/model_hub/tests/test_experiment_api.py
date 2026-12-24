@@ -4352,7 +4352,7 @@ class TestExperimentReferencedObjectsOrganizationScope:
             patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
             pytest.raises(target_admission.AgentTargetNotQualified),
         ):
-            start_scheduled_run(experiment, None, "sched-test")
+            start_scheduled_run(experiment, "sched-test")
 
         start.assert_not_called()
         experiment.refresh_from_db()

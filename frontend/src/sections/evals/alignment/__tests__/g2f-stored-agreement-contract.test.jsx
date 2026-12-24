@@ -211,7 +211,11 @@ describe("show-all Agreement with the stored-report contract", () => {
     mount();
     const row = within(screen.getByTestId(`w7-dis-${ROW}`));
     expect(row.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-      ROW, "–", "Pass", "Fail",
+      ROW, "Pass", "Fail",
+    ]);
+    expect(within(screen.getByTestId("w7-disagreements"))
+      .getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+      "Row", "Judge", "Reviewer",
     ]);
     expect(state.report.source_key).toBe(KEY);
     expect(state.report.source).toMatchObject({
@@ -230,6 +234,25 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(state.data).toEqual(storedResult());
   });
 
+  it("shows the judge's reason and the reviewers' note where the server sends them", () => {
+    // EvalAgreementDisagreement, asked for with include=pairs; both are ""
+    // where nothing is stored (test_eval_agreement_judges.py).
+    state.data.report.disagreements = [
+      {
+        row_id: ROW, human: "Fail", judge: "Pass",
+        judge_reason: "The link is there.", human_note: "The link is dead.",
+      },
+      { row_id: OTHER_ROW, human: "Fail", judge: "Pass", judge_reason: "", human_note: "" },
+    ];
+    mount();
+    const cells = (id) => within(screen.getByTestId(`w7-dis-${id}`))
+      .getAllByRole("cell").map((cell) => cell.textContent);
+    expect(cells(ROW)).toEqual([
+      ROW, "PassThe link is there.", "Fail“The link is dead.”",
+    ]);
+    expect(cells(OTHER_ROW)).toEqual([OTHER_ROW, "Pass", "Fail"]);
+  });
+
   it("shows false and zero instead of blank cells and scopes Open rows to both UUIDs", () => {
     state.data.report.disagreements = [
       { row_id: ROW, human: false, judge: 0 },
@@ -238,11 +261,11 @@ describe("show-all Agreement with the stored-report contract", () => {
     mount();
     expect(within(screen.getByTestId(`w7-dis-${ROW}`))
       .getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-      ROW, "–", "0", "false",
+      ROW, "0", "false",
     ]);
     expect(within(screen.getByTestId(`w7-dis-${OTHER_ROW}`))
       .getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-      OTHER_ROW, "–", "false", "0",
+      OTHER_ROW, "false", "0",
     ]);
     fireEvent.click(screen.getByTestId("w7-open-disagreements"));
     const url = currentUrl();

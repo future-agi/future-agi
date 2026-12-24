@@ -38,6 +38,7 @@ import { fCurrency, fUsage } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
 import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
+import { formatBalance } from "src/sections/settings/BillingV2/gateway-credits/format";
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
@@ -859,7 +860,14 @@ function getPeriodMonthCount(rangeValue) {
 
 // ── Main Component ────────────────────────────────────────────────────────
 
-export default function UsageSummaryV2() {
+UsageSummaryV2.propTypes = {
+  // The gateway credit summary, when the organization has credits.
+  credits: PropTypes.shape({
+    available_usd: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  }),
+};
+
+export default function UsageSummaryV2({ credits = null }) {
   const theme = useTheme();
   const queryClient = useQueryClient();
   const [timeRange, setTimeRange] = useState("current");
@@ -926,13 +934,22 @@ export default function UsageSummaryV2() {
     return overview.plan || "—";
   }, [overview]);
 
-  const daysRemaining = useMemo(() => {
-    if (overview?.plan === "free") return null;
+  const daysToPeriodEnd = useMemo(() => {
     if (!overview?.billing_period_end) return null;
     const end = new Date(overview.billing_period_end);
     const now = new Date();
-    return Math.max(0, Math.ceil((end - now) / (1000 * 60 * 60 * 24)));
+    return Math.ceil((end - now) / (1000 * 60 * 60 * 24));
   }, [overview]);
+  // An organization without a stored billing period gets the first month of the
+  // chosen range instead. For 3M to 12M that month is over: it is neither the
+  // billing period nor the range on the page.
+  const isPeriodOver = daysToPeriodEnd !== null && daysToPeriodEnd < 0;
+  const daysRemaining =
+    daysToPeriodEnd === null ||
+    isPeriodOver ||
+    ["free", "developer"].includes(overview?.plan)
+      ? null
+      : Math.max(0, daysToPeriodEnd);
 
   const displayDimensions = useMemo(
     () => foldSimulationDimensions(overview?.dimensions),
@@ -1066,7 +1083,7 @@ export default function UsageSummaryV2() {
                 border: "none",
               }}
             />
-            {overview?.billing_period_start && (
+            {overview?.billing_period_start && !isPeriodOver && (
               <Typography variant="body2" color="text.secondary">
                 {overview.billing_period_start} — {overview.billing_period_end}
               </Typography>
@@ -1153,6 +1170,17 @@ export default function UsageSummaryV2() {
               data-testid="usage-addon-fee"
             >
               Includes {fCurrency(addonFeesUsd)} add-on fees
+            </Typography>
+          )}
+          {credits?.available_usd != null && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              display="block"
+              mt={0.25}
+              data-testid="usage-gateway-credits"
+            >
+              AI Gateway credit balance: {formatBalance(credits.available_usd)}
             </Typography>
           )}
         </Box>

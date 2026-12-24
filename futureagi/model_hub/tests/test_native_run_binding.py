@@ -31,6 +31,7 @@ from model_hub.services.experiment_run_writes import RunWriteError
 from model_hub.services.experiment_submit import stage_rerun_batch
 from model_hub.services.native_run_binding import bind_native_run
 from model_hub.services.native_run_projection import project_run, unbound_experiment
+from model_hub.tests.eval_version_rewrite import allow_content_rewrites
 from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
@@ -611,6 +612,21 @@ def test_native_snapshot_evaluator_is_pinned_without_source_dataset_alias(native
     pin.delete()
     with pytest.raises(RunWriteError):
         bind(native_world)
+
+
+def test_a_version_that_records_its_type_keeps_it_in_the_run_pin(native_world):
+    metric, pin = add_native_eval(native_world)
+    # The evaluator was changed after the pinned version was saved.
+    type(metric.template).no_workspace_objects.filter(pk=metric.template_id).update(
+        output_type_normalized="deterministic"
+    )
+    with allow_content_rewrites():
+        pin.output_type_normalized = "pass_fail"
+        pin.save(update_fields=["output_type_normalized"])
+
+    [saved] = bind(native_world).evaluator_versions
+
+    assert saved["output_type_normalized"] == "pass_fail"
 
 
 def test_requested_version_reuse_requires_exact_captured_inputs(native_world):

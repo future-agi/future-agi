@@ -663,13 +663,13 @@ const MatrixView = ({
   const noteDraftHref = (row, runId) => {
     const cell = row.cells?.[runId];
     const failIdx = (cell?.trials ?? []).findIndex(
-      (t) => t === 0 || t === "error",
+      (t) => t === 0 || t === false || t === "error",
     );
     const trial = failIdx >= 0 ? failIdx + 1 : 1;
     const label =
       runsById[runId]?.label ?? model?.columnsById[runId]?.label ?? "";
     const draft = `${label} · trial ${trial}: `;
-    return `${DEVELOP}/${datasetId}?tab=data&row=${row.row_id}&rowTab=annotations&noteDraft=${encodeURIComponent(draft)}`;
+    return `${DEVELOP}/${datasetId}?tab=data&row=${row.legacy_row_id}&rowTab=annotations&noteDraft=${encodeURIComponent(draft)}`;
   };
   const setRowsPill = (ids, label) =>
     patch({
@@ -1476,7 +1476,11 @@ const MatrixView = ({
   );
   const groupOptions = [
     ...(voice ? [{ value: "persona", label: "Persona" }] : []),
-    ...GROUP_OPTIONS.filter((o) => o.value !== "none"),
+    // Category, Difficulty, Split and Source are example metadata too: each is
+    // offered only when an example has it, else every row reads "No split".
+    ...GROUP_OPTIONS.filter(
+      (o) => o.value === "failed_eval" || candidateKeys.includes(o.value),
+    ),
     ...metaKeys.map((k) => ({ value: `meta:${k}`, label: k })),
     { value: "none", label: "None" },
   ];
@@ -1598,6 +1602,14 @@ const MatrixView = ({
       onPick={addRuns}
     />
   );
+  // A matrix row's id is its example's; the dataset opens by its own row id.
+  // An example that was uploaded has none, and then no link is offered.
+  const datasetRowIds = (items) => {
+    const own = new Map(model.allRows.map((r) => [r.row_id, r.legacy_row_id]));
+    return items.map((item) => own.get(item.id)).filter(Boolean);
+  };
+  const nobodyRowIds = datasetRowIds(model.nobody);
+  const everyoneRowIds = datasetRowIds(model.everyone);
   // IT-R4 G6 P3: `Row checks` opens from the View menu; the popover
   // anchors to this spot in the toolbar.
   const rowChecks = (
@@ -1633,25 +1645,26 @@ const MatrixView = ({
             <BottomLine
               label={`${model.nobody.length} ${model.nobody.length === 1 ? "row" : "rows"} no run passes every time`}
               action={
-                <CalloutAction
-                  tooltip={`No run passes ${model.nobody[0].label} in all trials. Check the row and its evals before blaming the agents.`}
-                  onClick={() =>
-                    navigate(
-                      `${datasetGridHref(
-                        datasetId,
-                        [
-                          rowIdsFilter(
-                            model.nobody.map((r) => r.id),
-                            { label: "No run passes every time" },
-                          ),
-                        ],
-                        { row: model.nobody[0].id },
-                      )}&rowTab=row`,
-                    )
-                  }
-                >
-                  Review these rows →
-                </CalloutAction>
+                nobodyRowIds.length > 0 && (
+                  <CalloutAction
+                    tooltip={`No run passes ${model.nobody[0].label} in all trials. Check the row and its evals before blaming the agents.`}
+                    onClick={() =>
+                      navigate(
+                        `${datasetGridHref(
+                          datasetId,
+                          [
+                            rowIdsFilter(nobodyRowIds, {
+                              label: "No run passes every time",
+                            }),
+                          ],
+                          { row: nobodyRowIds[0] },
+                        )}&rowTab=row`,
+                      )
+                    }
+                  >
+                    Review these rows →
+                  </CalloutAction>
+                )
               }
             >
               {labelList(model.nobody)}
@@ -1661,20 +1674,21 @@ const MatrixView = ({
             <BottomLine
               label={`${model.everyone.length} ${model.everyone.length === 1 ? "row" : "rows"} every run passes every time`}
               action={
-                <CalloutAction
-                  onClick={() =>
-                    navigate(
-                      datasetGridHref(datasetId, [
-                        rowIdsFilter(
-                          model.everyone.map((r) => r.id),
-                          { label: "Every run passes" },
-                        ),
-                      ]),
-                    )
-                  }
-                >
-                  Consider harder variants →
-                </CalloutAction>
+                everyoneRowIds.length > 0 && (
+                  <CalloutAction
+                    onClick={() =>
+                      navigate(
+                        datasetGridHref(datasetId, [
+                          rowIdsFilter(everyoneRowIds, {
+                            label: "Every run passes",
+                          }),
+                        ]),
+                      )
+                    }
+                  >
+                    Consider harder variants →
+                  </CalloutAction>
+                )
               }
             >
               {labelList(model.everyone)}
@@ -2505,7 +2519,13 @@ const MatrixView = ({
         onAddNote={() =>
           hover && navigate(noteDraftHref(hover.row, hover.runId))
         }
-        addNoteDisabledReason={readOnly ? "Editors can add notes" : null}
+        addNoteDisabledReason={
+          readOnly
+            ? "Editors can add notes"
+            : hover && !hover.row.legacy_row_id
+              ? "This example was uploaded, so it has no dataset row to note"
+              : null
+        }
         onEnter={() => clearTimeout(leaveTimer.current)}
         onLeave={onLeaveCell}
         call={

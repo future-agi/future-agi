@@ -18,6 +18,12 @@ class _RunTraceBaseSerializer(serializers.Serializer):
     example_id = serializers.UUIDField()
     trial_number = serializers.IntegerField()
     item_status = serializers.CharField()
+    latency_ms = serializers.FloatField(
+        allow_null=True,
+        help_text="What the run's item recorded; null when it recorded none. So are tokens and cost_usd.",
+    )
+    tokens = serializers.FloatField(allow_null=True)
+    cost_usd = serializers.FloatField(allow_null=True)
     trace_run_id = serializers.CharField(
         allow_null=True,
         help_text="The run id the trace's root span carries (fi.experiment.run_id).",

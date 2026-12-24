@@ -382,6 +382,21 @@ class TestFalconAIConsumer:
         assert call_args["message_id"] == msg_id
 
     @patch.object(FalconAIConsumer, "_update_message_feedback", new_callable=AsyncMock)
+    async def test_feedback_taken_back_is_stored_as_empty(self, mock_update):
+        """The page sends null for a vote taken back; the column allows no null."""
+        mock_update.return_value = True
+        consumer = _make_consumer()
+        consumer.user = _make_user()
+        consumer.organization = _make_org()
+
+        msg_id = str(uuid.uuid4())
+        await consumer.receive_json(
+            {"type": "feedback", "message_id": msg_id, "feedback": None}
+        )
+        mock_update.assert_awaited_once_with(msg_id, "")
+        assert consumer.send_json.call_args[0][0]["type"] == "feedback_updated"
+
+    @patch.object(FalconAIConsumer, "_update_message_feedback", new_callable=AsyncMock)
     async def test_feedback_message_not_found(self, mock_update):
         """Should error when message not found for feedback."""
         mock_update.return_value = False

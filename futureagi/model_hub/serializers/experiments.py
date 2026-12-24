@@ -61,6 +61,7 @@ from model_hub.services.experiment_scope_gate import (
 )
 from model_hub.services.run_metadata_public import reject_reserved_metadata_keys
 from model_hub.services.trial_reducers import reducer_refusal
+from model_hub.utils.remote_address import config_for_reader
 from model_hub.utils.workspace_scope import (
     scoped_column_queryset,
     scoped_dataset_queryset,
@@ -2396,7 +2397,9 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
                             "id": str(m.template.id),
                             "name": m.template.name,
                             "description": m.template.description,
-                            "config": m.template.config,
+                            "config": config_for_reader(
+                                m.template.config, self.context.get("request")
+                            ),
                             "criteria": m.template.criteria,
                             "type": (
                                 "user_built"

@@ -22,6 +22,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.ai_model import AIModel
 from simulate.models import (
     AgentFixCandidate,
@@ -114,6 +115,8 @@ from simulate.tests.test_agent_fix_verify import _add_candidate_version
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.email_unsubscribe import CATEGORY_LABELS, EPOCH_COMPLETION
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
@@ -303,6 +306,84 @@ class TestTimeEstimateAndNotifications:
         ):
             closed = close_fix_run(fix2.id, AgentFixRun.State.NO_IMPROVEMENT)
         assert closed.state == AgentFixRun.State.NO_IMPROVEMENT
+
+    def _notified(self, source_run, creator, *subscribers):
+        fix = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=creator)
+        fix.notify_user_ids = [str(one.id) for one in subscribers]
+        fix.save(update_fields=["notify_user_ids"])
+        with patch(
+            "simulate.services.agent_fix_notify.email_helper", return_value=1
+        ) as send_mail:
+            close_fix_run(fix.id, AgentFixRun.State.READY)
+        if not send_mail.called:
+            return []
+        return sorted(send_mail.call_args.kwargs["to_email_list"])
+
+    def _account(self, organization, role, level):
+        account = get_user_model().objects.create_user(
+            email=f"epoch-{uuid.uuid4().hex[:8]}@example.com",
+            password="pw",
+            organization=organization,
+            organization_role=role,
+        )
+        membership = OrganizationMembership.no_workspace_objects.create(
+            organization=organization,
+            user=account,
+            role=role,
+            level=level,
+            is_active=True,
+        )
+        return account, membership
+
+    @pytest.mark.parametrize("change", ["removed", "deactivated"])
+    def test_a_member_is_notified_while_they_hold_a_workspace_seat(
+        self, change, source_run, user, organization
+    ):
+        workspace = source_run.workspace
+        member, membership = self._account(
+            organization, OrganizationRoles.MEMBER, Level.MEMBER
+        )
+        WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).delete()
+        seat = WorkspaceMembership.no_workspace_objects.create(
+            user=member,
+            workspace=workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=membership,
+            is_active=True,
+        )
+        assert self._notified(source_run, user, member) == [member.email]
+
+        if change == "removed":
+            seat.delete()
+        else:
+            seat.is_active = False
+            seat.save(update_fields=["is_active"])
+
+        # An owner opens every workspace, so needs no seat in this one.
+        assert self._notified(source_run, user, member, user) == [user.email]
+
+    def test_an_admin_is_notified_without_a_workspace_seat(
+        self, source_run, user, organization
+    ):
+        admin, membership = self._account(
+            organization, OrganizationRoles.ADMIN, Level.ADMIN
+        )
+        # An owner whose account predates membership rows keeps their role's access.
+        early_owner = get_user_model().objects.create_user(
+            email=f"early-{uuid.uuid4().hex[:8]}@example.com",
+            password="pw",
+            organization=organization,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        OrganizationMembership.all_objects.filter(user=early_owner).delete()
+        assert self._notified(source_run, user, admin, early_owner) == sorted(
+            [admin.email, early_owner.email]
+        )
+
+        membership.is_active = False
+        membership.save(update_fields=["is_active"])
+        assert self._notified(source_run, user, admin) == []
 
     def test_issue_job_pre_epoch_ending_notifies_once(
         self, environment, user, organization

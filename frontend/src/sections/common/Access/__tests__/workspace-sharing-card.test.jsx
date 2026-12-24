@@ -124,10 +124,10 @@ describe("Sharing while this build does not serve the policy", () => {
     expect(publicLinks).not.toBeChecked();
     expect(publicLinks).toHaveAccessibleDescription(NOT_IN_RELEASE);
     expect(
-      sharing.getByText("· Allow public, read-only links to datasets", {
-        exact: false,
-      }),
+      sharing.getByText("· Allow read-only dataset links", { exact: false }),
     ).toBeVisible();
+    // No page of this build makes or opens a link for an outside reviewer.
+    expect(card).not.toHaveTextContent(/review/i);
 
     expect(sharing.getByText("Links expire after at most")).toBeVisible();
     const maxDays = sharing.getByLabelText(
@@ -169,10 +169,9 @@ describe("Sharing while this build does not serve the policy", () => {
 
     const rows = {
       switchLabel,
-      description: sharing.getByText(
-        "· Allow public, read-only links to datasets",
-        { exact: false },
-      ),
+      description: sharing.getByText("· Allow read-only dataset links", {
+        exact: false,
+      }),
       expiry: sharing.getByText("Links expire after at most"),
       days: sharing.getByText("days"),
       expiryNote: sharing.getByText(

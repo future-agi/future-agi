@@ -265,6 +265,8 @@ def require_saved_edit(request, dataset):
 
 
 def update_access(request, dataset, data):
+    """Save the level everyone in the workspace has, take back a person's own
+    level, or close requests. No other level can be set in this version."""
     view = access_view(request, dataset)
     require_permission(view, "manage")
     workspace = effective_workspace(request, dataset)
@@ -278,6 +280,15 @@ def update_access(request, dataset, data):
                 "Only members of this workspace can be given access.",
                 user_id=str(grant["user_id"]),
             )
+    if data.get("workspace_level", "edit_run") != "edit_run" or any(
+        grant["level"] is not None for grant in data.get("grants", [])
+    ):
+        fail(
+            409,
+            "Access levels for a single dataset can't be set in this version. "
+            f"Everyone in {workspace.name} has access to this dataset, "
+            "as their workspace role allows.",
+        )
     rec, _ = DatasetAccessRecord.objects.get_or_create(dataset=dataset)
     now, by = timezone.now().isoformat(), person(request.user)
     rec.workspace_level = data.get("workspace_level", rec.workspace_level)

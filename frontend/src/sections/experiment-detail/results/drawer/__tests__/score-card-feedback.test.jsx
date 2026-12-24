@@ -192,6 +192,51 @@ describe("Score card feedback", () => {
   });
 });
 
+describe("Score card pass mark and direction", () => {
+  // The definition as the results read sends it: always with its threshold,
+  // and with a null direction when the evaluator declares none
+  // (results_catalog.metric_shape, test_experiment_results_page_values.py).
+  const card = (more) =>
+    renderCard(
+      <ScoreCard
+        def={{ ...def, pass_threshold: 0.5, ...more }}
+        run={run}
+        result={initial}
+        uemId={metricId}
+        trial={1}
+      />,
+    );
+
+  it("states the rule an evaluator declares, in its own direction", () => {
+    const higher = card({ higher_is_better: true });
+    expect(screen.getByText("≥ 0.5")).toBeInTheDocument();
+    expect(screen.getByText("Higher is better")).toBeInTheDocument();
+    higher.unmount();
+    card({ higher_is_better: false });
+    expect(screen.getByText("≤ 0.5")).toBeInTheDocument();
+    expect(screen.getByText("Lower is better")).toBeInTheDocument();
+  });
+
+  it("states no rule for an evaluator without a declared direction", () => {
+    card({ higher_is_better: null });
+    expect(screen.getByTestId("score-card-value")).toHaveTextContent("0.20");
+    expect(screen.queryByText("Pass mark")).toBeNull();
+    expect(screen.queryByText("Direction")).toBeNull();
+  });
+
+  it("keeps Pass as the mark of a pass/fail evaluator", () => {
+    card({
+      output_type: "pass_fail",
+      higher_is_better: true,
+      pass_threshold: null,
+    });
+    expect(screen.getByText("Pass mark").parentElement).toHaveTextContent(
+      "Pass markPass",
+    );
+    expect(screen.getByText("Higher is better")).toBeInTheDocument();
+  });
+});
+
 describe("Score card feedback on a choice eval", () => {
   // A deterministic eval with a label map projects as output_type "choice",
   // and its cells read the chosen label (results_catalog.metric_shape).

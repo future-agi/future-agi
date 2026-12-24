@@ -2,8 +2,9 @@
 
 from collections import defaultdict
 from math import ceil, isfinite
+from typing import Any
 
-from django.db.models import F, Q, Sum, TextField
+from django.db.models import F, Func, JSONField, Q, Sum, TextField
 from django.db.models.functions import Cast, Length
 from rest_framework.exceptions import APIException
 
@@ -106,20 +107,76 @@ def live_runs(dataset):
     )
 
 
-def bounded_list(queryset, fields, limit=MAX_ITEMS):
-    """Check DB-side size before materializing JSON (UTF-8 <= four bytes/char)."""
+class _ScoresWithoutReasons(Func):
+    """``score_refs`` without the evaluators' texts; a failed score keeps its own.
+
+    A judge's text is many times the size of its score: read with every row it
+    would fill the byte limit of a run that fits without it.
+    """
+
+    output_field = JSONField()
+    template = (
+        "(SELECT COALESCE(jsonb_agg("
+        "CASE WHEN jsonb_typeof(ref) = 'object' AND ref ? 'explanation' "
+        "AND ref ->> 'status' IS DISTINCT FROM 'error' "
+        "THEN ref - 'explanation' ELSE ref END ORDER BY place), '[]'::jsonb) "
+        "FROM jsonb_array_elements(CASE jsonb_typeof(%(expressions)s) "
+        "WHEN 'array' THEN %(expressions)s ELSE '[]'::jsonb END) "
+        "WITH ORDINALITY AS refs(ref, place))"
+    )
+
+
+class _MetadataWithoutReasons(Func):
+    """An endpoint row's ``metadata`` without its evaluators' receipts.
+
+    ``score_refs`` holds the same receipts; no results read uses this copy.
+    """
+
+    output_field = JSONField()
+    template = (
+        "(CASE jsonb_typeof(%(expressions)s) WHEN 'object' THEN %(expressions)s "
+        "#- '{_futureagi_run_write,http,evaluations}' ELSE %(expressions)s END)"
+    )
+
+
+def bounded_list(queryset, fields, limit=MAX_ITEMS, *, reasons=False):
+    """Check DB-side size before materializing JSON (UTF-8 <= four bytes/char).
+
+    Evidence that fits only without the evaluators' texts is read without them,
+    unless ``reasons``; results_grid.attach_reasons reads those of the rows on
+    show. Taking them out costs time on every row, so a read that fits as it is
+    stays as it is.
+    """
     if queryset.count() > limit:
         raise ResultsReadError(
             "Selected evidence exceeds the read work limit; narrow the run set.", 503
         )
-    size = 0
-    for field in fields:
-        size += queryset.aggregate(n=Sum(Length(Cast(field, TextField()))))["n"] or 0
-    if size * 4 > MAX_BYTES:
+
+    def characters(value):
+        return queryset.aggregate(n=Sum(Length(Cast(value, TextField()))))["n"] or 0
+
+    sizes = {field: characters(field) for field in fields}
+    slim: dict[str, Any] = {}
+    if sum(sizes.values()) * 4 > MAX_BYTES and "score_refs" in sizes and not reasons:
+        slim["score_refs"] = _ScoresWithoutReasons("score_refs")
+        if "metadata" in sizes:
+            slim["metadata"] = _MetadataWithoutReasons("metadata")
+        sizes.update({field: characters(value) for field, value in slim.items()})
+    if sum(sizes.values()) * 4 > MAX_BYTES:
         raise ResultsReadError(
             "Selected evidence exceeds the read byte limit; narrow the run set.", 503
         )
-    return list(queryset)
+    if not slim:
+        return list(queryset)
+    rows = list(
+        queryset.defer(*slim).annotate(
+            **{f"slim_{field}": value for field, value in slim.items()}
+        )
+    )
+    for row in rows:
+        for field in slim:
+            setattr(row, field, getattr(row, f"slim_{field}"))
+    return rows
 
 
 def checked_runs(dataset, ids):
@@ -696,6 +753,64 @@ def planned_tries(plan):
     return max(counts.values())
 
 
+def recorded_target(run, native):
+    """The prompt or agent version a run made here ran, by name, with the ids
+    that open it; None for any other run.
+
+    `native` is the run's native_projection: it already proved the version live
+    and in the run's own workspace.
+    """
+    if native.get("source") != "native":
+        return None
+    identity = (run.metadata or {}).get("native_identity") or {}
+    if identity.get("selected_producer_config_hash") not in (
+        None,
+        identity.get("native_config_hash"),
+    ):
+        # It scored answers an earlier configuration gave: its own version and
+        # settings did not make them.
+        return None
+    if run.task_kind == "prompt":
+        from model_hub.models.run_prompt import PromptVersion
+
+        version = (
+            PromptVersion.no_workspace_objects.filter(pk=run.prompt_version_id)
+            .select_related("original_template")
+            .only("template_version", "original_template", "original_template__name")
+            .get()
+        )
+        model = (native.get("config") or {}).get("model") or {}
+        template = version.original_template
+        return {
+            "target_type": "prompt",
+            "target": {
+                "prompt_id": str(version.original_template_id),
+                "prompt_name": template.name if template else None,
+                "prompt_version_id": str(version.id),
+                "prompt_version_name": version.template_version,
+                "model": model.get("name"),
+                "model_params": model.get("params") or {},
+            },
+        }
+    from agent_playground.models.graph_version import GraphVersion
+
+    graph_version = (
+        GraphVersion.no_workspace_objects.filter(pk=run.agent_version_id)
+        .select_related("graph")
+        .only("version_number", "graph", "graph__name")
+        .get()
+    )
+    return {
+        "target_type": "agent",
+        "target": {
+            "graph_id": str(graph_version.graph_id),
+            "graph_name": graph_version.graph.name,
+            "version_id": str(graph_version.id),
+            "version_name": f"v{graph_version.version_number}",
+        },
+    }
+
+
 def project_run(
     run,
     *,
@@ -865,6 +980,10 @@ def project_run(
         result["availability"].update(native["availability"])
     if "config" in include:
         result["config"] = native.get("config") if native else safe_config(run)
+    if "target" in include:
+        # Under its own name: `target` and `target_type` also feed the keys and
+        # version pairs that every read of runs must give alike.
+        result["recorded_target"] = recorded_target(run, native)
     if "lineage" in include:
         result.update(
             parent_run_id=native.get("parent_run_id"),

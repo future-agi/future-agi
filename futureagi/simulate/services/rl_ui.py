@@ -35,6 +35,7 @@ from simulate.services import (
     sandbox_logs,
 )
 from simulate.services.harness_environment import environment_sub_goals
+from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_diagnostics import redact_log_text
 
@@ -78,7 +79,8 @@ def _resolve_target(
     *,
     environment_id=None,
     suite_release_id=None,
-    require_lock: bool = True,
+    # A run, its attempts and their logs stay readable after Unlock, like the run list.
+    require_lock: bool = False,
 ) -> rl_ui_runs.UiTarget:
     return rl_ui_runs.resolve_ui_target(
         request,
@@ -167,7 +169,9 @@ def _base_sessions_qs(
     *,
     defer_fields: tuple[str, ...] = ("moves", "first_message"),
 ):
-    return rl_ui_runs.target_sessions_qs(target, defer_fields=defer_fields)
+    return rl_ui_runs.target_sessions_qs(
+        target, defer_fields=defer_fields
+    ).select_related("locked_version")
 
 
 def _filtered_sessions_and_runs(
@@ -223,7 +227,11 @@ def _is_allowed_train_key(
         return key in active_train_keys
     if lock_obj is None:
         return False
-    roster = rl_sessions.Playable.of(lock_obj).roster
+    # Read once per lock and request: after Unlock every attempt is checked here.
+    roster = target.past_rosters.get(lock_obj.id)
+    if roster is None:
+        roster = locked_version_splits(lock_obj.id).splits
+        target.past_rosters[lock_obj.id] = roster
     return roster.get(key) == TaskSplit.TRAIN
 
 
@@ -1526,9 +1534,12 @@ def run_logs(
                 }
             )
 
+    # The name the Scenarios and Attempts tabs show: this list has no title of its own.
+    meta = _scenario_metadata(target, {row["scenario"] for row in rows})
     rows.sort(key=lambda row: row["_sort"], reverse=True)
     for row in rows:
         row.pop("_sort", None)
+        row["scenario"] = meta[row["scenario"]][0]
     if page is None or page_size is None:
         parsed_page, parsed_size = _parse_pagination(request)
         page = page if page is not None else parsed_page

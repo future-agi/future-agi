@@ -8,6 +8,7 @@ from uuid import UUID
 
 from django.db.models import Q
 
+from accounts.authentication import ViewerReadOnly
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.evals_metric import (
     EvalTemplate,
@@ -491,6 +492,12 @@ def version_impact(
         or workspace.organization_id != organization.id
     ):
         raise ResultsReadError("Eval template not found", 404)
+    # A sample runs the evaluator and is charged like any evaluation, so it needs
+    # the same role. The preview of stored scores stays open to every reader.
+    if (
+        run_sample or sample_size is not None
+    ) and not request.user.can_write_to_workspace(workspace):
+        raise ViewerReadOnly("run an evaluation sample")
     template = EvalTemplate.no_workspace_objects.filter(
         (
             Q(organization=organization, owner="user")

@@ -63,6 +63,14 @@ describe("AddGroupDrawer SideDrawer compliance", () => {
     });
   });
 
+  it("leaves out the evals the server refuses in a group", async () => {
+    render(<AddGroupDrawer open onClose={() => {}} />);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    expect(mocks.post.mock.calls[0][1].filters).toEqual({
+      eval_type_not: ["dag", "remote"],
+    });
+  });
+
   it("lists evals when a v1.68.0 server refuses to leave decision trees out", async () => {
     mocks.post.mockImplementation((_, { filters }) =>
       filters.eval_type_not

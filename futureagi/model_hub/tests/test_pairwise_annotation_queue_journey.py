@@ -1141,6 +1141,9 @@ def test_agreement_compares_the_votes(space, voted):
         str(voted.first.pk),
         str(voted.second.pk),
     }
+    names = {str(user.pk): user.name for user in (voted.first, voted.second)}
+    assert pair["annotator_1_name"] == names[pair["annotator_1_id"]]
+    assert pair["annotator_2_name"] == names[pair["annotator_2_id"]]
     assert (pair["agreement_pct"], pair["total_comparisons"]) == (0.5, 2)
 
 

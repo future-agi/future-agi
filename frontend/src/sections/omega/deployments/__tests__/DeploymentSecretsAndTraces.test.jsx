@@ -147,6 +147,9 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
       "Mounted",
     );
     expect(screen.getByTestId("deployment-env-pane")).toHaveTextContent("LOG_LEVEL");
+    expect(
+      screen.getByText("info").closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
   });
 
   it("Traces & Runs populates 5 real Observe runs linked via buildObserveLink filtered by deployment id", async () => {

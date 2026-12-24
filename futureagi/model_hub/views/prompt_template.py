@@ -173,6 +173,7 @@ from model_hub.utils.prompt_config import (
     canonical_template_format,
     resolve_prompt_template_format,
 )
+from model_hub.utils.remote_address import config_for_reader
 from model_hub.utils.run_prompt_errors import RunPromptValidationError
 from model_hub.utils.utils import (
     get_model_mode,
@@ -1803,7 +1804,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "id": configuration.id,
                     "name": configuration.name,
                     "mapping": configuration.mapping,
-                    "config": configuration.eval_template.config,
+                    "config": config_for_reader(
+                        configuration.eval_template.config, request
+                    ),
                     "params": params_with_defaults_for_response(
                         configuration.eval_template.config, configuration.config
                     )[1],
@@ -2883,7 +2886,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         "eval_type": config.eval_template.eval_type,
                         "name": config.name,
                         "mapping": config.mapping,
-                        "config": config.eval_template.config,
+                        "config": config_for_reader(
+                            config.eval_template.config, request
+                        ),
                         "run_config": run_config,
                         "params": params,
                         "function_params_schema": function_params_schema,

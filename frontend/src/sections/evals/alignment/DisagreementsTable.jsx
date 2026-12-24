@@ -22,6 +22,8 @@ const DisagreementsTable = ({ source, items }) => {
   const list = Array.isArray(items) ? items : [];
   const ids = list.map((d) => d.row_id);
   const href = openRowsHref(source, ids);
+  // The stored report sends no outputs; the row's link opens them.
+  const hasOutput = list.some((d) => (d.output ?? d.input) != null);
   return (
     <Section
       variant="plain"
@@ -56,14 +58,16 @@ const DisagreementsTable = ({ source, items }) => {
           >
             <TableHead>
               <TableRow sx={{ bgcolor: "background.subtle" }}>
-                {["Row", "Output", "Judge", "Reviewer"].map((h) => (
-                  <TableCell
-                    key={h}
-                    sx={{ fontWeight: 500, color: "text.secondary" }}
-                  >
-                    {h}
-                  </TableCell>
-                ))}
+                {["Row", hasOutput && "Output", "Judge", "Reviewer"]
+                  .filter(Boolean)
+                  .map((h) => (
+                    <TableCell
+                      key={h}
+                      sx={{ fontWeight: 500, color: "text.secondary" }}
+                    >
+                      {h}
+                    </TableCell>
+                  ))}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -104,14 +108,16 @@ const DisagreementsTable = ({ source, items }) => {
                         {rowLabel}
                       </Button>
                     </TableCell>
-                    <TableCell sx={{ ...cellSx, maxWidth: 360 }}>
-                      <Typography
-                        typography="s2"
-                        sx={{ wordBreak: "break-word" }}
-                      >
-                        {outputText}
-                      </Typography>
-                    </TableCell>
+                    {hasOutput ? (
+                      <TableCell sx={{ ...cellSx, maxWidth: 360 }}>
+                        <Typography
+                          typography="s2"
+                          sx={{ wordBreak: "break-word" }}
+                        >
+                          {outputText}
+                        </Typography>
+                      </TableCell>
+                    ) : null}
                     <TableCell sx={{ ...cellSx, maxWidth: 280 }}>
                       <Typography typography="s2" fontWeight={500}>
                         {judgeVerdict ?? "—"}

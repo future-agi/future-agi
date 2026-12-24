@@ -6,6 +6,7 @@ import {
   keptLine,
   landedOf,
   phaseRows,
+  spentLine,
   stepOfStage,
   stopCase,
   stopSentence,
@@ -467,6 +468,21 @@ describe("the stopped build's words", () => {
     ).toBe("Your design is kept.");
     expect(keptLine(step, counts, { retryFrom: "start" })).toBe("");
     expect(keptLine(stepOfStage("generating_environment"))).toBe("");
+  });
+});
+
+// consumption.ai_credits is in cents (harness_usage.rated_run_cost takes 100 a dollar).
+describe("spentLine", () => {
+  it("says what a stopped build cost in $1 credits, as the run dialog counts them", () => {
+    expect(spentLine(130)).toBe("Spent 1.3 credits before it stopped.");
+    expect(spentLine(100)).toBe("Spent 1 credit before it stopped.");
+    expect(spentLine(0.4)).toBe("Spent 0.004 credits before it stopped.");
+  });
+
+  it("says nothing without a cost", () => {
+    expect(spentLine(0)).toBe("");
+    expect(spentLine(null)).toBe("");
+    expect(spentLine(undefined)).toBe("");
   });
 });
 

@@ -25,6 +25,7 @@ import {
   withHideEmpty,
 } from "src/sections/common/filters/hideEmpty";
 import { fetchReadPages, readEnvelope } from "src/api/develop/runs";
+import { withReasons } from "src/api/develop/result-reasons";
 import {
   resultsAggOffered,
   resultsShowOffered,
@@ -336,7 +337,7 @@ export function useResultRow(datasetId, view, exampleId, options = {}) {
       ) {
         throw new Error("The requested result row is unavailable.");
       }
-      return result.rows[0];
+      return withReasons(result.rows[0]);
     },
     enabled:
       Boolean(datasetId && exampleId) && view.runIds?.length > 0 && enabled,

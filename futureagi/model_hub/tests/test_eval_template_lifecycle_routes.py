@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
+from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import (
     CompositeEvalChild,
@@ -25,6 +26,7 @@ from model_hub.services.eval_version_impact_sample import (
     evaluate_impact_sample,
     resolve_sample_size,
 )
+from model_hub.tests.test_results_launch_reads import pinned_run, score_record, seed
 
 pytestmark = pytest.mark.django_db
 
@@ -258,6 +260,50 @@ class TestEvalVersionImpactPreview:
             f"/model-hub/eval-templates/{tpl.id}/versions/1/preview/?run_id={uuid.uuid4()}"
         )
         assert resp_not_found.status_code == 404
+
+    @pytest.mark.usefixtures("urlconf_loaded_without_workspace_context")
+    def test_version_impact_sample_needs_write_access(
+        self, organization, workspace, user
+    ):
+        """A Viewer opens the stored-score preview; a sample is an evaluation run."""
+        _, version, examples = seed(organization, workspace, user, 2)
+        run, binding = pinned_run(version, examples, user)
+        for example in examples:
+            score_record(run, example, binding, 0)
+        url = (
+            f"/model-hub/eval-templates/{binding.metric.template_id}"
+            f"/versions/{binding.version.version_number}/preview/?run_id={run.id}"
+        )
+        viewer = _viewer_client(organization, workspace)
+        member = _member_client(organization, workspace)
+        evaluator = Mock(
+            return_value={"status": "assessed", "value": 1.0, "explanation": "ok"}
+        )
+
+        with patch(
+            "model_hub.services.eval_version_impact._default_stored_evaluator",
+            return_value=evaluator,
+        ):
+            for client in (viewer, member):
+                preview = client.get(url)
+                assert preview.status_code == 200, preview.data
+                assert preview.data["result"]["cells"] == 2
+                assert "sampled_cells" not in preview.data["result"]
+
+            for sample in ("run_sample=true", "sample_size=1"):
+                refused = viewer.get(f"{url}&{sample}")
+                assert refused.status_code == 403, refused.data
+                assert refused.data["code"] == "viewer_read_only"
+                assert refused.data["message"] == (
+                    "Viewers can't run an evaluation sample. "
+                    "Ask a workspace admin for the Member role."
+                )
+            evaluator.assert_not_called()
+
+            sampled = member.get(f"{url}&sample_size=1")
+            assert sampled.status_code == 200, sampled.data
+            assert sampled.data["result"]["sampled_cells"] == 1
+            evaluator.assert_called_once()
 
 
 class TestEvalAgreementAndImproveRoutes:

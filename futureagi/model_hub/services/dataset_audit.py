@@ -12,6 +12,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.experiments import ExperimentRun
 from model_hub.models.row_activity import RowActivity
+from tfc.constants.levels import Level
 
 CURSOR_ERROR = "This audit cursor is invalid or expired."
 _CURSOR_SALT = "model-hub.dataset-audit.v1"
@@ -269,27 +270,35 @@ def _scope(kind, obj):
     return {"kind": kind, "id": str(obj.pk), "name": obj.name}
 
 
-def _display(value):
+def _display(value, key=None):
     if value is None:
         return "—"
     if isinstance(value, bool):
         return "true" if value else "false"
+    if key == "level":
+        # Only membership entries have a level; it is stored as a number.
+        return Level.LEVEL_TO_ORG_STRING.get(value, str(value))
     return str(value)
 
 
-def _membership_changes(raw):
+def _membership_changes(raw, flat_side="before"):
     raw = raw if isinstance(raw, dict) else {}
+    changed = {
+        name: raw[key]
+        for key, name in (("role", "role"), ("level", "level"), ("ws_level", "level"))
+        if isinstance(raw.get(key), dict)
+    }
     if "before" in raw or "after" in raw:
         sides = raw
-    elif isinstance(raw.get("ws_level"), dict):
+    elif changed:
+        # A changed role or level is stored as {"old": ..., "new": ...}.
         sides = {
-            side: {"level": raw["ws_level"][key]}
+            side: {name: pair.get(key) for name, pair in changed.items()}
             for side, key in (("before", "old"), ("after", "new"))
-            if key in raw["ws_level"]
         }
     else:
-        # Historical removal records contain a flat before snapshot.
-        sides = {"before": raw}
+        # A removal stores the access that was taken, an addition the one given.
+        sides = {flat_side: raw}
     types = {"role": str, "level": int, "is_active": bool}
     return {
         side: {
@@ -318,7 +327,8 @@ def _entry(action, obj, requested_scope):
         scope, source = requested_scope, "log"
         label = summary = ACCOUNT_LABELS[action]
         target = {"kind": "user", "id": str(obj.target_id), "label": None}
-        changes = _membership_changes(obj.changes)
+        added = action == AuditAction.WS_MEMBER_ADDED
+        changes = _membership_changes(obj.changes, "after" if added else "before")
     elif isinstance(obj, AuditLog):
         meta = obj.metadata
         scope = {
@@ -399,8 +409,8 @@ def _entry(action, obj, requested_scope):
         "diff": [
             {
                 "field": key.replace("_", " "),
-                "before": _display(before.get(key)),
-                "after": _display(after.get(key)),
+                "before": _display(before.get(key), key),
+                "after": _display(after.get(key), key),
             }
             for key in sorted(before.keys() | after.keys())
         ],

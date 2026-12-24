@@ -48,6 +48,21 @@ export function keyAccessLabel(scope) {
   return match ? match.label : String(scope);
 }
 
+// The kinds of key that are not a person's own (OrgApiKey.type). What such a
+// key may do follows from its kind, not from a chosen scope.
+const KEY_KINDS = Object.freeze({
+  system: "System key",
+  mcp: "MCP key",
+  coding_agent: "Coding agent key",
+  rl_trainer: "RL trainer key",
+});
+
+/** The kind of a listed key that is not a personal one, else null. */
+export function keyKindLabel(type) {
+  if (!type || type === "user") return null;
+  return KEY_KINDS[type] ?? String(type);
+}
+
 /** The scope a key's "change access" action moves it to. */
 export function otherKeyAccess(scope) {
   return scope === "observe:read" ? "full" : "observe:read";

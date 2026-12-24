@@ -13,6 +13,7 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { ClosableDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
+import { replayBlockProps } from "src/utils/replay-block";
 import { useCanManageIntegrations } from "src/sections/settings/integrations/access";
 import BulkExportOptions from "./BulkExportOptions";
 import { fetchExportColumns } from "./bulkExportCatalog";
@@ -336,6 +337,7 @@ export default function BulkExportScheduleDialog({
               ))}
               {SECRET_FIELDS[destinationType].map(([key, label, secret]) => (
                 <TextField
+                  {...replayBlockProps()}
                   key={`${destinationType}-${key}`}
                   size="small"
                   label={label}

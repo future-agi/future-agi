@@ -37,6 +37,10 @@ from model_hub.views.develop_dataset import (
     _request_organization,
 )
 from tfc.middleware.workspace_context import get_current_workspace
+from tfc.permissions.rbac import (
+    BOUND_KEY_OTHER_WORKSPACE,
+    bound_key_names_other_workspace,
+)
 from tfc.utils.error_codes import get_error_message
 
 BATCH_SIZE = 1000
@@ -83,6 +87,9 @@ def _source_dataset(request, dataset_id):
 
 
 def _target_workspace(request, organization, to_workspace_id):
+    # An API key of one workspace acts only there, whatever its user may open.
+    if bound_key_names_other_workspace(request, to_workspace_id):
+        raise PermissionDenied(BOUND_KEY_OTHER_WORKSPACE)
     target = Workspace.no_workspace_objects.filter(
         pk=to_workspace_id, organization=organization, is_active=True
     ).first()

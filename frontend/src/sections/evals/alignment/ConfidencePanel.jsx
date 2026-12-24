@@ -12,6 +12,10 @@ import {
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import Section from "src/components/section";
+import {
+  MAX_NAMED_ROW_IDS,
+  tooManyNamedRows,
+} from "src/sections/develop-detail/DataTab/DataGrid/dataGridView";
 import { useConfidence } from "./alignmentApi";
 import { binRows, confidenceLabel, openRowsHref } from "./agreementModel";
 
@@ -34,18 +38,14 @@ const ConfidencePanel = ({ templateId }) => {
   const lo = range ? Math.min(...range) : null;
   const hi = range ? Math.max(...range) : null;
   const label = range ? confidenceLabel(bins[lo].x0, bins[hi].x1) : null;
+  // A "run" here is a dataset's evaluation, so its rows open in the dataset.
   const run = data.runs.find((r) => r.id === data.run_id);
-  const href = run
-    ? openRowsHref(
-        {
-          run_id: run.id,
-          dataset_id: run.dataset_id,
-          experiment_id: run.experiment_id,
-        },
-        ids,
-        label,
-      )
-    : null;
+  // The dataset opens unnarrowed past its limit, so no link is offered then.
+  const tooMany = tooManyNamedRows(ids);
+  const href =
+    run && !tooMany
+      ? openRowsHref({ dataset_id: run.dataset_id }, ids, label)
+      : null;
   return (
     <Section
       variant="panel"
@@ -135,6 +135,9 @@ const ConfidencePanel = ({ templateId }) => {
           <Stack direction="row" gap={1.5} alignItems="center">
             <Typography typography="s2" data-testid="w7-bin-pick">
               {ids.length} rows · {label}
+              {tooMany
+                ? ` · the dataset can open up to ${MAX_NAMED_ROW_IDS} picked rows`
+                : ""}
             </Typography>
             {href ? (
               <Button

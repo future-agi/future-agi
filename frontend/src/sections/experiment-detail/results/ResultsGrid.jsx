@@ -12,6 +12,10 @@ import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { usePairwise } from "src/api/develop/pairwise";
+import {
+  REASON_BLOCK,
+  useVisibleReasons,
+} from "src/api/develop/result-reasons";
 import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
@@ -176,6 +180,38 @@ export function movedIndex(layoutIds, displayedKeys, key) {
   return at < 0 ? ids.length : at;
 }
 
+const NO_BLOCKS = "[]";
+
+/**
+ * The rows on screen in blocks of REASON_BLOCK, in the grid's order:
+ * `[{ids, scored}]` with the scores each block has (pure; exported for tests).
+ */
+export function visibleReasonBlocks(api) {
+  const first = api.getFirstDisplayedRowIndex?.() ?? -1;
+  const last = api.getLastDisplayedRowIndex?.() ?? -1;
+  const blocks = [];
+  if (first < 0) return blocks;
+  const start = first - (first % REASON_BLOCK);
+  for (let at = start; at <= last; at += REASON_BLOCK) {
+    const rows = [];
+    for (let i = at; i < at + REASON_BLOCK; i += 1) {
+      const row = api.getDisplayedRowAtIndex(i)?.data;
+      if (row) rows.push(row);
+    }
+    const scores = rows.flatMap((row) =>
+      Object.values(row.results ?? {}).flatMap((r) =>
+        Object.values(r?.scores ?? {}),
+      ),
+    );
+    if (rows.length)
+      blocks.push({
+        ids: rows.map((row) => row.example_id),
+        scored: scores.reduce((n, score) => n + (score?.n ?? 0), 0),
+      });
+  }
+  return blocks;
+}
+
 /**
  * The results AG Grid (client-side row model: R3 returns every row in
  * view). Server-side filters and sort; the grid only renders. Row click
@@ -190,10 +226,11 @@ export function movedIndex(layoutIds, displayedKeys, key) {
 const ResultsGridContent = forwardRef(function ResultsGridContent(
   {
     rows,
+    datasetId,
     experimentId,
     runIds,
     columnDefs,
-    context,
+    context: viewContext,
     rowHeight,
     activeRowId,
     onOpenRow,
@@ -205,6 +242,19 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
   ref,
 ) {
   const { summary, save, enabled } = usePairwise(experimentId, runIds);
+  // `Eval reasons in cells`: the reasons of the rows on screen, read only
+  // while the option is on (the rows themselves come without them).
+  const showReasons = Boolean(datasetId && viewContext?.showReasons);
+  const [reasonBlocks, setReasonBlocks] = useState(NO_BLOCKS);
+  const reasons = useVisibleReasons(
+    datasetId,
+    runIds,
+    showReasons ? JSON.parse(reasonBlocks) : [],
+  );
+  const context = useMemo(
+    () => (showReasons ? { ...viewContext, reasons } : viewContext),
+    [showReasons, viewContext, reasons],
+  );
   const s = summary.data;
   const label = (id) => context?.runsById?.[id]?.label ?? id;
   const pairwiseColumn = {
@@ -219,6 +269,13 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.dataGrid);
   const localRef = useRef(null);
   const gridRef = ref ?? localRef;
+  const measureReasons = useCallback(() => {
+    const api = gridRef.current?.api;
+    if (showReasons && api && !api.isDestroyed?.())
+      setReasonBlocks(JSON.stringify(visibleReasonBlocks(api)));
+  }, [showReasons, gridRef]);
+  // Turned on, or the rows changed (another view, a running run's scores).
+  useEffect(measureReasons, [measureReasons, rows]);
   const hoverSelect = useHoverSelection(gridRef);
   // 8f: the first row has a cursor on load so J / K / Enter /
   // X work without a click; it comes back after `?`, a dialog or a toast.
@@ -533,9 +590,16 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
           measureOff(e);
         }}
         onBodyScroll={measureOff}
+        onBodyScrollEnd={measureReasons}
         onDisplayedColumnsChanged={measureOff}
-        onGridSizeChanged={measureOff}
-        onFirstDataRendered={measureOff}
+        onGridSizeChanged={(e) => {
+          measureOff(e);
+          measureReasons();
+        }}
+        onFirstDataRendered={(e) => {
+          measureOff(e);
+          measureReasons();
+        }}
         suppressDragLeaveHidesColumns
         suppressMenuHide={false}
         onCellClicked={onCellClicked}
@@ -627,6 +691,7 @@ const ResultsGrid = forwardRef(function ResultsGrid(props, ref) {
 });
 
 ResultsGrid.propTypes = {
+  datasetId: PropTypes.string,
   experimentId: PropTypes.string,
   runIds: PropTypes.array,
   rows: PropTypes.array,

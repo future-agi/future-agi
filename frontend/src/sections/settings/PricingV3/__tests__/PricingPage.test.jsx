@@ -671,7 +671,7 @@ describe("PricingPage", () => {
     });
   });
 
-  it("renders pre-purchase AddonSpendLimitWarning from exact ee#320 plans_and_addons payload (OME-1822)", async () => {
+  it("does not hold add-on fees against the spend limit, which counts usage only", async () => {
     mockGet.mockResolvedValue({
       data: {
         result: {
@@ -700,58 +700,14 @@ describe("PricingPage", () => {
     fireEvent.click(addBtn);
 
     expect(
-      await screen.findByTestId("addon-spend-limit-warning"),
+      await screen.findByTestId("addon-preview-fallback"),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Raise limit to $600" }),
-    ).toBeInTheDocument();
-  });
-
-  it("falls back to GET /usage/v2/spend-limit/ when plans_and_addons omits hard_cap_usd (OME-1822)", async () => {
-    mockGet.mockImplementation((url) => {
-      if (url === "/usage/v2/spend-limit/") {
-        return Promise.resolve({
-          data: {
-            result: {
-              hard_cap_usd: 450,
-              alert_thresholds: [50, 80, 100],
-            },
-          },
-        });
-      }
-      return Promise.resolve({
-        data: {
-          result: {
-            ...MOCK_PLANS_RESPONSE.data.result,
-            current_plan: "payg",
-            plan_minimum_usd: 150,
-            addon_fees_usd: 200,
-            addons: [
-              {
-                key: "security_pack",
-                display_name: "Security Pack",
-                platform_fee_monthly: 250,
-                features: { has_audit_logs: true },
-              },
-            ],
-          },
-        },
-      });
-    });
-
-    const { default: PricingPage } = await import("../PricingPage");
-    renderWithQuery(<PricingPage />);
-
-    const addBtn = await screen.findByText("Add Security Pack");
-    fireEvent.click(addBtn);
-
+      screen.queryByTestId("addon-spend-limit-warning"),
+    ).not.toBeInTheDocument();
     expect(
-      await screen.findByTestId("addon-spend-limit-warning"),
-    ).toBeInTheDocument();
-    expect(mockGet).toHaveBeenCalledWith("/usage/v2/spend-limit/");
-    expect(
-      screen.getByRole("button", { name: "Raise limit to $600" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /Raise limit/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders V2 plan columns in Compare plans and catalog-driven usage rates without $0-only rows", async () => {

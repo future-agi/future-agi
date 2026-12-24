@@ -879,7 +879,9 @@ export const getAverageColumnConfig = (columns, tableRows) => {
                 marginRight: "2px",
               }}
             />
-            {Math.round(eachCol?.metadata?.average_latency)}ms
+            {eachCol?.metadata?.average_latency == null
+              ? "-"
+              : `${Math.round(eachCol.metadata.average_latency)}ms`}
             <SvgColor
               src="/assets/icons/components/ic_coin.svg"
               sx={{

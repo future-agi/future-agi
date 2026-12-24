@@ -861,15 +861,20 @@ CREDIT_MESSAGES = {
 }
 
 
-def _credit_amount(credits: float) -> str:
-    """Credits as the Ask page prints them: whole from 10 up, else to a tenth."""
+def _credit_amount(credits: float, unit: str | None = None) -> str:
+    """Credits (cents) as the Ask page prints them: whole from 10 up, else to a
+    tenth. On a simulation run's ``calls``, in the $1 credits its page counts."""
+    if unit == "calls":
+        dollars = credits / 100
+        text = f"{dollars:,.2f}" if dollars >= 0.01 else f"{dollars:.4f}"
+        return text.rstrip("0").rstrip(".")
     if credits >= 10:
         return f"{credits:,.0f}"
     return f"{credits:.1f}".rstrip("0").rstrip(".")
 
 
-def _credit_count(credits: float) -> str:
-    amount = _credit_amount(credits)
+def _credit_count(credits: float, unit: str | None = None) -> str:
+    amount = _credit_amount(credits, unit)
     return f"{amount} credit{'' if amount == '1' else 's'}"
 
 
@@ -906,16 +911,17 @@ def _credit_verdict(
             )
         some = left >= 0.05
         if budget:
-            amount = _credit_amount(left) if some else "no"
+            amount = _credit_amount(left, unit) if some else "no"
             have = f"your budget limit allows {amount} more"
         else:
-            have = f"you have {_credit_amount(left) if some else 'none'} left"
-        message = f"{what} needs about {_credit_count(needed)}; {have} this month."
+            have = f"you have {_credit_amount(left, unit) if some else 'none'} left"
+        needs = f"{what} needs about {_credit_count(needed, unit)}"
+        message = f"{needs}; {have} this month."
         if refused.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
             # Sign-up and added credits: none of them come back next month.
             message = (
-                f"{what} needs about {_credit_count(needed)}; your credits are used "
-                "up. Add credits or upgrade your plan in billing to run it."
+                f"{needs}; your credits are used up. Add credits or upgrade your "
+                "plan in billing to run it."
             )
         elif fits:
             message += f" A sample of up to {fits:,} {unit} fits."
@@ -2017,7 +2023,14 @@ def answer_report_question(gm, org, run, data):
     if not _spend("ask", org.id, ASKS_PER_HOUR):
         return _rate_limited(gm)
     # Asked on the engine that wrote the report.
-    refused = _credits_refused(gm, org, "ask", engine=pinned(run.settings))
+    refused = _credits_refused(
+        gm,
+        org,
+        "ask",
+        # A simulation run's page counts credits in dollars (_credit_amount).
+        unit="calls" if run.unit == "calls" else None,
+        engine=pinned(run.settings),
+    )
     if refused:
         return refused
     rows = list(InsightUnit.objects.filter(run=run, status="done", included=True))

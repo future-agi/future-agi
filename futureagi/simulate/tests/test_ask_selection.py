@@ -1004,6 +1004,41 @@ def test_credits_the_organisation_lacks_are_refused(organization, workspace):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("error_code", "reason"),
+    [
+        ("", ""),
+        # What metering.check_usage says on the Free plan, in cents.
+        (
+            "FREE_TIER_LIMIT",
+            "Free tier AI Credits limit reached (1,998.00 / 2,000.00 credits)",
+        ),
+    ],
+)
+def test_a_refusal_names_the_price_in_the_credits_the_run_page_counts_in(
+    organization, workspace, error_code, reason
+):
+    from types import SimpleNamespace
+
+    with (
+        patch("evaluations.engine.instance._get_typesafe_api_key", return_value="k"),
+        patch("tracer.services.instant_eval_run.credits_per_answer", return_value=0.5),
+        patch(
+            "tracer.services.instant_eval_run.check_credits",
+            return_value=SimpleNamespace(
+                error_code=error_code, reason=reason, allowed=False
+            ),
+        ),
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        _gate(organization, workspace, answers=10)
+
+    # 10 answers of half a cent: $0.05, at $1 a credit.
+    assert "needs about 0.05 credits" in refused.value.message
+    assert "2,000" not in refused.value.message
+
+
+@pytest.mark.django_db
 def test_credits_that_cannot_be_checked_refuse_the_launch(organization, workspace):
     from tracer.services.instant_eval_run import CreditCheckUnavailable
 

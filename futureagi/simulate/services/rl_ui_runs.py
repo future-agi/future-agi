@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -106,6 +106,10 @@ class UiTarget:
     roster: Mapping[str, str] | rl_sessions._CorpusRosterProtocol
     playable: Any = None
     ready_sessions: Any = None
+    # {lock id: its roster} of locks other than the active one, read once per request.
+    past_rosters: dict[uuid.UUID, Mapping[str, str]] = field(
+        default_factory=dict, compare=False
+    )
 
 
 def _environment_target(

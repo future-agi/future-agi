@@ -797,7 +797,8 @@ const quotedTokens = (evidence) => {
 
 /** The step a failed check points at, by the frozen fallback order:
  * cause_step_n → a quoted token of `evidence` first produced in a step's
- * output → the first errored step → the end state. */
+ * output → the first errored step → the end state. None of these: null (the
+ * server names no cause, and the last step is not one). */
 function causeStepOf(steps, check) {
   if (isNum(check?.cause_step_n)) {
     const s = steps.find((x) => x.n === check.cause_step_n);
@@ -812,7 +813,7 @@ function causeStepOf(steps, check) {
   }
   const errored = steps.find((x) => x.error);
   if (errored) return errored;
-  return steps.find((x) => x.kind === "end") ?? steps[steps.length - 1] ?? null;
+  return steps.find((x) => x.kind === "end") ?? null;
 }
 
 function rowOfStep(rows, laneIdx, n) {

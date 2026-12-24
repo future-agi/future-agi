@@ -5,11 +5,14 @@ and the broker are replaced.
 """
 
 import json
+import sys
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -578,6 +581,130 @@ class TestTraining:
         )
 
 
+class TestDisagreements:
+    def test_say_why_the_judge_and_the_reviewers_differ(self, auth_client, judged):
+        row = judged.rows[1]
+        verdicts = {"row_id": str(row.id), "human": "Failed", "judge": "Passed"}
+        params = {"source": judged.source, "include": "pairs"}
+        found = auth_client.get(judged.url, params).data["result"]
+        assert found["report"]["disagreements"] == [
+            {
+                **verdicts,
+                "judge_reason": "reason 1",
+                "human_note": "The link is dead.",
+            }
+        ]
+        assert verdicts in found["pairs"]
+        # The older page asks for no pairs and shows verdicts only.
+        plain = auth_client.get(judged.url, {"source": judged.source}).data["result"]
+        assert plain["report"]["disagreements"] == [verdicts]
+
+    @pytest.mark.parametrize(
+        "infos,reason",
+        [({"reason": "as an object"}, "as an object"), ([], ""), ("text", "")],
+    )
+    def test_read_older_cells_and_labels_without_a_note(
+        self, auth_client, judged, infos, reason
+    ):
+        Cell.objects.filter(
+            row=judged.rows[1], column__source_id=str(judged.metric.id)
+        ).update(value_infos=infos)
+        Score.objects.filter(dataset_row=judged.rows[1]).update(notes=None)
+        [shown] = auth_client.get(judged.url, {"include": "pairs"}).data["result"][
+            "report"
+        ]["disagreements"]
+        assert (shown["judge_reason"], shown["human_note"]) == (reason, "")
+
+
+@pytest.mark.requires_ee
+class TestDecisionConfidence:
+    """How sure a decision judge was, read from the results its cells store."""
+
+    def stored(self, model, answer, **settings):
+        """The cell text the runner writes for this answer of the model."""
+        from ee.decisions.evaluator import DecisionEvaluator
+        from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
+        from evaluations.decision_models import get_decision_model
+        from evaluations.engine.formatting import extract_raw_result
+
+        client = Mock(gateway_request_id="request")
+        client.evaluate.return_value = {
+            "model": get_decision_model(model).accepted_models[0],
+            "answers": {"q1": answer},
+            "usage": {"input_tokens": 10, "output_tokens": 0, "cost": 0.00001},
+        }
+        kind = JevEvaluator if model.startswith("jev-") else DecisionEvaluator
+        judge = kind(
+            rule_prompt="Is {{output}} right?",
+            model=model,
+            required_keys=["output"],
+            client=client,
+            **settings,
+        )
+        result = judge._evaluate(output="an answer")
+        response = extract_raw_result(
+            SimpleNamespace(eval_results=[result]), SimpleNamespace(config={})
+        )
+        return json.dumps(response)
+
+    def read(self, client, judged, **params):
+        response = client.get(judged.url, {"view": "confidence", **params})
+        assert response.status_code == 200, response.data
+        return response.data["result"]
+
+    @pytest.mark.parametrize("model", ["jev-1.14.0", "decision/openrouter/liquid/d1"])
+    def test_rows_are_binned_by_the_probability_of_the_answer(
+        self, auth_client, judged, model
+    ):
+        UserEvalMetric.objects.filter(pk=judged.metric.pk).update(model=model)
+        yes = self.stored(model, {"type": "noul", "noul": 0.95})
+        no = self.stored(model, {"type": "noul", "noul": 0.25})
+        choice = self.stored(
+            model,
+            {
+                "type": "choice",
+                "choice": "Good",
+                "probabilities": {"Good": 0.55, "Fair": 0.25, "Bad": 0.2},
+                "confidence": 0.3,
+            },
+            output_type="choices",
+            choice_scores={"Good": 1, "Fair": 0.5, "Bad": 0},
+        )
+        # The last row failed: its cell stores a reason and no answer.
+        infos = [yes, json.loads(no), choice, json.dumps({"reason": "No answer."})]
+        for row, value in zip(judged.rows, infos, strict=True):
+            Cell.objects.filter(
+                row=row, column__source_id=str(judged.metric.id)
+            ).update(value_infos=value)
+
+        found = self.read(auth_client, judged)
+
+        assert found["runs"] == [
+            {
+                "id": str(judged.metric.id),
+                "label": "Support · Grounded",
+                "dataset_id": str(judged.dataset.id),
+                "experiment_id": None,
+            }
+        ]
+        assert found["run_id"] == str(judged.metric.id)
+        assert found["n"] == 3
+        assert {b["x0"]: b["row_ids"] for b in found["bins"] if b["count"]} == {
+            0.9: [str(judged.rows[0].id)],
+            0.7: [str(judged.rows[1].id)],
+            0.5: [str(judged.rows[2].id)],
+        }
+        assert self.read(auth_client, judged, run_id=str(judged.metric.id)) == found
+
+    def test_other_judges_have_none_and_their_cells_are_not_read(
+        self, auth_client, judged
+    ):
+        with CaptureQueriesContext(connection) as queries:
+            found = self.read(auth_client, judged)
+        assert (found["runs"], found["n"]) == ([], 0)
+        assert not [q for q in queries if '"value_infos"' in q["sql"]]
+
+
 class TestAppMadeJudge:
     """The app stores a judge's instructions as its system prompt and message too."""
 
@@ -676,8 +803,14 @@ class TestRecordsWithoutAWorkspace:
         assert len(result["training"]["rows"]) == 4
         assert all(row["user"] for row in result["training"]["rows"])
 
+        # A decision judge's answer, as its evaluator writes it (see
+        # TestDecisionConfidence); the verdict in the cell's value has none.
+        UserEvalMetric.no_workspace_objects.filter(pk=judged.metric.pk).update(
+            model="jev-1.14.0"
+        )
+        answer = {"question_type": "noul", "probability": 0.9, "distribution": None}
         Cell.objects.filter(column__source_id=str(judged.metric.id)).update(
-            value='{"confidence": 0.9}'
+            value_infos=json.dumps({"metadata": json.dumps({"jev": answer})})
         )
         found = auth_client.get(judged.url, {"view": "confidence"}).data["result"]
         assert found["n"] == 4
@@ -711,6 +844,10 @@ class TestRecordsWithoutAWorkspace:
     @pytest.mark.parametrize("kinds", [("metric",), ALL])
     def test_a_judge_is_improved_on_them(self, auth_client, judged, kinds):
         self.store(judged, kinds)
+        # A judge on the organization's own key.
+        EvalTemplate.no_workspace_objects.filter(pk=judged.template.pk).update(
+            model=OTHER
+        )
         read = []
 
         def scored(template, instructions, model, examples, *args, **kwargs):
@@ -787,3 +924,235 @@ class TestRecordsWithoutAWorkspace:
             assert outsider.get(judged.url, params).status_code == 404
         confidence = outsider.get(judged.url, {"view": "confidence"})
         assert confidence.data["result"]["runs"] == []
+
+
+class FakeJudge:
+    """A judge that adds up its calls on one object, as the real one does."""
+
+    def __init__(self, *, managed=False, priced=True, fails_at=None):
+        self.managed, self.priced, self.fails_at = managed, priced, fails_at
+        self.runs = 0
+        self.cost = {"total_cost": 0, "prompt_cost": 0, "completion_cost": 0}
+        self.token_usage = {
+            "total_tokens": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+        }
+
+    def _managed_route_active(self):
+        return self.managed
+
+    def run(self, **inputs):
+        self.runs += 1
+        if self.runs == self.fails_at:
+            raise RuntimeError("the provider is down")
+        if self.priced:
+            self.cost["total_cost"] += 0.002
+        else:
+            self.cost.update(total_cost=None, pricing_source="unknown")
+        for name, tokens in (("prompt", 100), ("completion", 10), ("total", 110)):
+            self.token_usage[f"{name}_tokens"] += tokens
+        return SimpleNamespace(eval_results=[{"data": {"result": "Pass"}}])
+
+
+class TestImprovingAJudgeIsCheckedAndCounted:
+    """Improve scores the labelled rows with the evaluator's own judge model: the
+    plan's limits are checked first, and each judge call of an answered request is
+    counted like any other evaluation run."""
+
+    SERVICE = "model_hub.services.eval_improve"
+
+    @pytest.fixture(autouse=True)
+    def emitted(self, judged):
+        # The organization's own model and key; no other judge is called here.
+        EvalTemplate.no_workspace_objects.filter(pk=judged.template.pk).update(
+            model=OTHER, config={**judged.template.config, "model": OTHER}
+        )
+        with patch("ee.usage.services.emitter.emit") as emit:
+            yield emit
+
+    def improve(
+        self, client, judged, *, key="key", drafting=False, suggested=1, **judge
+    ):
+        """POST the improve request; returns the answer and the judges it built."""
+        built = []
+
+        def build(*args, **kwargs):
+            built.append(FakeJudge(**judge))
+            return built[-1]
+
+        candidate = {
+            "kind": "add",
+            "clause": "Be strict.",
+            "source": "labels",
+            "from": {"row_ids": [], "row_labels": []},
+        }
+        body = {} if drafting else {"instructions": "Is {{output}} right? Be strict."}
+        with (
+            patch(f"{self.SERVICE}.own_credential", return_value=key),
+            patch(f"{self.SERVICE}._build_judge", side_effect=build),
+            patch(f"{self.SERVICE}._generate", return_value=[candidate][:suggested]),
+        ):
+            response = client.post(
+                f"/model-hub/eval-templates/{judged.template.id}/improve/",
+                {
+                    "source_key": judged.source,
+                    "draft_share": 50,
+                    "seed": "3",
+                    **body,
+                },
+                format="json",
+            )
+        return response, built
+
+    def test_a_reached_limit_is_answered_before_a_judge_is_built(
+        self, auth_client, judged, emitted
+    ):
+        judged.credits.return_value = SimpleNamespace(
+            allowed=False,
+            reason="Free tier AI credits limit reached.",
+            error_code="FREE_TIER_LIMIT",
+            dimension="ai_credits",
+            current_usage=2000,
+            limit=2000,
+            upgrade_cta=SimpleNamespace(
+                model_dump=lambda: {"text": "Upgrade to Team", "plan": "team"}
+            ),
+        )
+        response, built = self.improve(auth_client, judged)
+        assert response.status_code == 402, response.data
+        assert response.data["result"] == "Free tier AI credits limit reached."
+        assert response.data["error_code"] == "FREE_TIER_LIMIT"
+        assert response.data["upgrade_cta"]["plan"] == "team"
+        assert judged.credits.call_args.args[0] == str(judged.dataset.organization_id)
+        assert built == []
+        emitted.assert_not_called()
+
+    def test_a_judge_the_deployment_lacks_is_answered_as_elsewhere(
+        self, auth_client, judged
+    ):
+        EvalTemplate.no_workspace_objects.filter(pk=judged.template.pk).update(
+            model="turing_small"
+        )
+        with patch("tfc.ee_gates._turing_denied_off_cloud", return_value=True):
+            response, built = self.improve(auth_client, judged, key=None)
+        assert response.status_code == 402, response.data
+        assert response.data["code"] == "ENTITLEMENT_DENIED"
+        assert built == []
+
+    @pytest.mark.parametrize("drafting", [False, True])
+    def test_every_judge_call_is_counted_once_at_its_own_cost(
+        self, auth_client, judged, emitted, drafting
+    ):
+        from ee.usage.services.config import BillingConfig
+
+        response, built = self.improve(auth_client, judged, drafting=drafting)
+        assert response.status_code == 200, response.data
+        # The four rows with the current instructions, then with the draft or the
+        # one candidate.
+        assert [judge.runs for judge in built] == [4, 4]
+        events = [call.args[0] for call in emitted.call_args_list]
+        assert len(events) == 8
+        assert len({event.event_id for event in events}) == 8
+        billing = BillingConfig.get()
+        cost = 0.002 + billing.get_eval_per_run_fee()
+        for event in events:
+            assert event.org_id == str(judged.dataset.organization_id)
+            assert event.event_type == "turing_large_evaluator"
+            assert event.amount == pytest.approx(billing.calculate_ai_credits(cost))
+            assert float(event.properties["raw_cost_usd"]) == pytest.approx(cost)
+            assert "pricing_source" not in event.properties
+            assert event.properties["source_id"] == str(judged.template.id)
+            assert event.properties["prompt_tokens"] == 100
+            assert event.properties["completion_tokens"] == 10
+
+    def test_rows_are_named_by_their_number(self, auth_client, judged):
+        numbers = {
+            str(pk): f"Row {order + 1}"
+            for pk, order in Row.no_workspace_objects.filter(
+                dataset=judged.dataset
+            ).values_list("id", "order")
+        }
+        response, _ = self.improve(auth_client, judged)
+        assert response.status_code == 200, response.data
+        verdicts = response.data["result"]["verdicts"]
+        assert {v["row_id"]: v["row_label"] for v in verdicts} == numbers
+
+        writer = SimpleNamespace(
+            provider="openai",
+            call_llm=lambda **_: json.dumps(
+                {"candidates": [{"kind": "add", "clause": "Be strict."}]}
+            ),
+        )
+        with (
+            patch(f"{self.SERVICE}.own_credential", return_value="key"),
+            patch(f"{self.SERVICE}._own_writer", return_value=writer),
+            patch(
+                f"{self.SERVICE}._build_judge", side_effect=lambda *a, **k: FakeJudge()
+            ),
+        ):
+            response = auth_client.post(
+                f"/model-hub/eval-templates/{judged.template.id}/improve/",
+                {"source_key": judged.source, "draft_share": 50, "seed": "3"},
+                format="json",
+            )
+        assert response.status_code == 200, response.data
+        (candidate,) = response.data["result"]["candidates"]
+        drafted = candidate["from"]
+        assert len(drafted["row_ids"]) == 2
+        assert drafted["row_labels"] == [numbers[pk] for pk in drafted["row_ids"]]
+
+    def test_no_suggested_edit_is_an_answer_too(self, auth_client, judged, emitted):
+        response, built = self.improve(auth_client, judged, drafting=True, suggested=0)
+        assert response.status_code == 200, response.data
+        result = response.data["result"]
+        assert result["candidates"] == []
+        assert set(result["before"]) == {"draft", "check", "all", "stored"}
+        # Only the current instructions were scored, once on each row.
+        assert [judge.runs for judge in built] == [4]
+        assert emitted.call_count == 4
+
+    def test_a_model_without_a_price_is_named_so(self, auth_client, judged, emitted):
+        from ee.usage.services.config import BillingConfig
+
+        response, _ = self.improve(auth_client, judged, priced=False)
+        assert response.status_code == 200, response.data
+        events = [call.args[0] for call in emitted.call_args_list]
+        assert len(events) == 8
+        fee = BillingConfig.get().get_eval_per_run_fee()
+        for event in events:
+            assert event.properties["pricing_source"] == "unknown"
+            assert float(event.properties["raw_cost_usd"]) == pytest.approx(fee)
+
+    def test_a_judge_the_gateway_meters_is_not_counted_here_too(
+        self, auth_client, judged, emitted
+    ):
+        response, built = self.improve(auth_client, judged, key=None, managed=True)
+        assert response.status_code == 200, response.data
+        assert [judge.runs for judge in built] == [4, 4]
+        emitted.assert_not_called()
+
+    def test_a_request_without_an_answer_counts_nothing(
+        self, auth_client, judged, emitted
+    ):
+        response, built = self.improve(auth_client, judged, fails_at=3)
+        assert response.status_code == 502, response.data
+        assert built[0].runs == 3
+        emitted.assert_not_called()
+
+    def test_a_lost_count_never_fails_the_answer(self, auth_client, judged, emitted):
+        emitted.side_effect = RuntimeError("no stream")
+        response, _ = self.improve(auth_client, judged)
+        assert response.status_code == 200, response.data
+
+    def test_a_deployment_without_billing_improves_as_well(self, auth_client, judged):
+        absent = (
+            "ee.usage.services.metering",
+            "ee.usage.services.emitter",
+            "ee.usage.services.config",
+            "ee.usage.schemas.events",
+        )
+        with patch.dict(sys.modules, dict.fromkeys(absent)):
+            response, built = self.improve(auth_client, judged)
+        assert response.status_code == 200, response.data
+        assert [judge.runs for judge in built] == [4, 4]

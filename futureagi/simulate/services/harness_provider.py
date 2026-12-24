@@ -58,10 +58,12 @@ from simulate.selectors.run_cost import run_cost_detail
 from simulate.selectors.runs import user_runs
 from simulate.serializers.agent_reading import clean_entry_options
 from simulate.serializers.harness_job import source_entry
+from simulate.services.agent_definition import mask_websocket_url
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
     configured_runtime,
+    is_http_url,
 )
 from simulate.services.hosted_harness_conversation import serialize_conversation
 from simulate.services.prebuild_gate import (
@@ -1152,7 +1154,10 @@ _DESIGN_REVIEW_READ_KEYS = ("status", "created_at", "approved_at")
 def _public_metadata(value):
     if isinstance(value, dict):
         public = {
-            key: _public_metadata(item)
+            # An HTTP chat agent's target is its endpoint URL, shown as its agent page does.
+            key: mask_websocket_url(item)
+            if key == "provider_target_id" and is_http_url(item)
+            else _public_metadata(item)
             for key, item in value.items()
             if key
             not in {
@@ -1171,10 +1176,9 @@ def _public_metadata(value):
             and not key.endswith("_object_key")
         }
         basis = value.get("source_review_basis")
-        if value.get("design_source_selection") and isinstance(
-            public.get("design"), dict
-        ):
-            public["design"].pop("documents", None)
+        design = public.get("design")
+        if value.get("design_source_selection") and isinstance(design, dict):
+            design.pop("documents", None)
         if isinstance(basis, dict) and isinstance(basis.get("revision"), int):
             public["source_review_basis"] = {
                 "revision": basis["revision"],
@@ -1318,10 +1322,15 @@ def _source_reviews_for_jobs(
 
 
 def _source_for_read(source: Any) -> Any:
-    """Return a job source payload with inline environment values omitted."""
+    """Return a job source payload with inline environment values omitted and a remote
+    agent's address shown as an agent page shows one."""
     if not isinstance(source, dict):
         return source
-    return {key: value for key, value in source.items() if key != "environment_values"}
+    return {
+        key: mask_websocket_url(value) if key == "endpoint" else value
+        for key, value in source.items()
+        if key != "environment_values"
+    }
 
 
 def _metadata_for_read(

@@ -32,6 +32,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
+from model_hub.services.results_ops import _tokens
 
 if TYPE_CHECKING:
     from tracer.services.clickhouse.v2.trace_root_reads import TraceRoot
@@ -542,6 +543,9 @@ def list_run_traces(
             "example_id": str(item.example_id),
             "trial_number": item.trial_number,
             "item_status": item.status,
+            "latency_ms": item.latency_ms,
+            "tokens": _tokens(item.token_usage),
+            "cost_usd": item.cost,
         }
         found = stored.get(trace_id)
         root = found.root if found is not None else None

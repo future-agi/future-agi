@@ -50,7 +50,11 @@ from simulate.models.chat_message import ChatMessageModel
 from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
 from simulate.selectors.call_transcripts import with_speakers
-from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.agent_definition import (
+    mask_websocket_headers,
+    mask_websocket_url,
+    resolve_api_key_for_version,
+)
 from simulate.services.eval_rate_limit_retry import run_with_rate_limit_retry
 from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.services.execution_metadata import (
@@ -953,6 +957,48 @@ _BLOCKED_ATTRS = frozenset(
 )
 
 
+def _as_shown(name, value):
+    """`value` as an evaluation reads it: the agent's header values and endpoint URL are
+    masked as on its page, the URL also inside a version snapshot."""
+    if name == "websocket_headers":
+        return mask_websocket_headers(value)
+    if name == "websocket_url" and isinstance(value, str):
+        return mask_websocket_url(value)
+    if isinstance(value, dict) and isinstance(value.get("websocket_url"), str):
+        return {**value, "websocket_url": mask_websocket_url(value["websocket_url"])}
+    return value
+
+
+# Stored records of a hosted run and of an agent version that name the agent's
+# endpoint URL, and the keys they name it under.
+_AGENT_RECORDS = frozenset({"payload", "document", "agent_payload"})
+_ENDPOINT_URL_KEYS = frozenset(
+    {
+        "url",
+        "endpoint",
+        "endpoint_url",
+        "websocket_url",
+        "source_target_id",
+        "provider_target_id",
+    }
+)
+
+
+def _record_as_shown(value):
+    """A copy of a stored record as an evaluation reads it: its endpoint URLs are
+    masked as on the agent's page."""
+    if isinstance(value, dict):
+        return {
+            key: mask_websocket_url(item)
+            if key in _ENDPOINT_URL_KEYS and isinstance(item, str) and "://" in item
+            else _record_as_shown(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_record_as_shown(item) for item in value]
+    return value
+
+
 def _step_segment(current, part):
     """One hop through `current`: dict key / list index / attribute, with snake<->camel coercion."""
     if current is None:
@@ -963,7 +1009,7 @@ def _step_segment(current, part):
     if isinstance(current, dict):
         for candidate in candidates:
             if candidate in current:
-                return current[candidate]
+                return _as_shown(candidate, current[candidate])
         return _STEP_MISS
     if isinstance(current, list):
         try:
@@ -978,7 +1024,9 @@ def _step_segment(current, part):
             value = getattr(current, candidate)
             if callable(value):
                 return _STEP_MISS
-            return value
+            if candidate in _AGENT_RECORDS:
+                value = _record_as_shown(value)
+            return _as_shown(candidate, value)
     return _STEP_MISS
 
 

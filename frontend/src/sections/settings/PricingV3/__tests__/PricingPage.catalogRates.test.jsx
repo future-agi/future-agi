@@ -90,16 +90,16 @@ describe("Billing & Pricing customer-facing safety", () => {
     });
 
     const cpuRow = rows.find((r) => r.key === "catalog-sandbox_vcpu_hours");
-    expect(cpuRow.rate).toBe("$0.048 / vcpu_hour");
-    expect(cpuRow.allowance).toContain("First 10 vcpu_hour free");
+    expect(cpuRow.rate).toBe("$0.048 / vCPU hour");
+    expect(cpuRow.allowance).toBe("First 10 vCPU hours free (shared pool)");
 
     const ramRow = rows.find((r) => r.key === "catalog-sandbox_ram_gib_hours");
-    expect(ramRow.rate).toBe("$0.015 / gib_hour");
-    expect(ramRow.allowance).toContain("First 20 gib_hour free");
+    expect(ramRow.rate).toBe("$0.015 / GiB hour");
+    expect(ramRow.allowance).toBe("First 20 GiB hours free");
 
     const mcpRow = rows.find((r) => r.key === "catalog-mcp_byo_calls");
     expect(mcpRow.rate).toBe("$0.00024 / call");
-    expect(mcpRow.allowance).toContain("First 20K call free");
+    expect(mcpRow.allowance).toBe("First 20K calls free");
 
     // Static "Sandboxes & Deployments (CPU / RAM)" row must not be duplicated
     expect(rows.some((r) => r.key === "sandboxes_deployments")).toBe(false);

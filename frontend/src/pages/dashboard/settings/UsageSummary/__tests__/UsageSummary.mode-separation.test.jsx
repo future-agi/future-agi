@@ -190,4 +190,47 @@ describe("UsageSummary OSS usage-only vs hosted plan and credit-terms links", ()
       within(links).getByRole("link", { name: "Contract & credit terms" }),
     ).toHaveAttribute("href", "/dashboard/settings/billing");
   });
+
+  // available_usd as the credit summary sends it: a JSON number with six
+  // decimal places, negative when the organization owes (UsdField,
+  // futureagi/agentcc/serializers/managed_credits.py).
+  it.each([
+    [34.99942, "AI Gateway credit balance: $34.99942"],
+    [0, "AI Gateway credit balance: $0.00"],
+    [-3.2, "AI Gateway credit balance: -$3.20"],
+  ])("shows the AI Gateway credit balance %s", async (available, text) => {
+    mockUseCentralBilling.mockReturnValue({
+      isCloud: true,
+      credits: { enabled: true, available_usd: available },
+      creditsAvailable: true,
+      creditsError: false,
+      retryCredits: vi.fn(),
+      creditsRetrying: false,
+      isLoading: false,
+    });
+    mockGet.mockResolvedValue({ data: { result: { dimensions: [] } } });
+
+    renderPage();
+
+    const balance = await screen.findByTestId("usage-gateway-credits");
+    expect(balance).toHaveTextContent(text);
+  });
+
+  it("shows no credit balance when the organization has no credits", async () => {
+    mockUseCentralBilling.mockReturnValue({
+      isCloud: true,
+      credits: null,
+      creditsAvailable: false,
+      creditsError: false,
+      retryCredits: vi.fn(),
+      creditsRetrying: false,
+      isLoading: false,
+    });
+    mockGet.mockResolvedValue({ data: { result: { dimensions: [] } } });
+
+    renderPage();
+
+    await screen.findByTestId("usage-plan-and-credit-links");
+    expect(screen.queryByTestId("usage-gateway-credits")).toBeNull();
+  });
 });

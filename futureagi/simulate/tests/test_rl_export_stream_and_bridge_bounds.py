@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
+
 from simulate.services import alk_source_bridge, run_export
 
 
@@ -45,7 +47,7 @@ def test_read_call_rlds_steps_streams_chunks_without_calling_read():
         call_metadata={
             "alk_visual_artifacts": {
                 "rlds_trajectory": {
-                    "object_key": "rlds/org-1/call-1.jsonl",
+                    "object_key": "harness-trial-media/org-1/job-1/call-1",
                     "format": "jsonl",
                     "schema_version": "alk.rlds-verl.v1",
                 }
@@ -54,7 +56,7 @@ def test_read_call_rlds_steps_streams_chunks_without_calling_read():
     )
 
     with patch.object(run_export, "get_storage_client", return_value=fake_client):
-        steps, version = run_export._read_call_rlds_steps(call)
+        steps, version = run_export._read_call_rlds_steps(call, organization_id="org-1")
 
     assert version == "alk.rlds-verl.v1"
     assert [s["step"] for s in steps] == [1, 2]
@@ -89,7 +91,7 @@ def test_read_call_rlds_steps_supports_iter_lines_without_read():
         call_metadata={
             "alk_visual_artifacts": {
                 "rlds_trajectory": {
-                    "object_key": "rlds/org-1/call-2.jsonl",
+                    "object_key": "alk-harness/org-1/job-1/call-2",
                     "format": "jsonl",
                 }
             }
@@ -97,11 +99,50 @@ def test_read_call_rlds_steps_supports_iter_lines_without_read():
     )
 
     with patch.object(run_export, "get_storage_client", return_value=fake_client):
-        steps, _ = run_export._read_call_rlds_steps(call)
+        steps, _ = run_export._read_call_rlds_steps(call, organization_id="org-1")
 
     assert len(steps) == 2
     assert resp.closed is True
     assert resp.released is True
+
+
+@pytest.mark.parametrize(
+    "object_key",
+    [
+        "harness-trial-media/org-2/job-1/call-3",
+        "alk-harness/org-2/job-1/call-3",
+        "harness-trial-media/org-1/../org-2/job-1/call-3",
+        "harness-authoring/org-1/job-1/call-3",
+        "recordings/call-3.jsonl",
+    ],
+)
+def test_an_export_reads_only_the_trajectories_kept_for_its_organization(object_key):
+    reads: list[str] = []
+
+    def get_object(_bucket, key):
+        reads.append(key)
+        raise AssertionError("not a trajectory of this organization")
+
+    call = SimpleNamespace(
+        id=uuid4(),
+        call_metadata={
+            "alk_visual_artifacts": {
+                "timeline": {"steps": [{"step": 1, "action": {"type": "click"}}]},
+                "rlds_trajectory": {"object_key": object_key, "format": "jsonl"},
+            }
+        },
+    )
+
+    with patch.object(
+        run_export,
+        "get_storage_client",
+        return_value=SimpleNamespace(get_object=get_object),
+    ):
+        steps, _ = run_export._read_call_rlds_steps(call, organization_id="org-1")
+
+    assert reads == []
+    # The steps come from the call's own timeline instead.
+    assert len(steps) == 1
 
 
 def test_source_bridge_response_cap_is_bounded():

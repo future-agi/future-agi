@@ -85,7 +85,7 @@ const ApiKeyCard = (props) => {
             {data.key_name}
           </Typography>
           <KeyStatusChip row={data} />
-          <KeyAccessChip scope={data.scope} />
+          <KeyAccessChip scope={data.scope} type={data.type} />
         </Box>
         <Box sx={{ flexShrink: 0 }}>
           <CellRenderer

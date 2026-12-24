@@ -740,6 +740,74 @@ class TestParkBuildForInputLifecycle:
         assert result.state == HostedHarnessJob.State.CLEANING_UP
         assert uploaded and removed == uploaded
 
+    @pytest.mark.parametrize(
+        ("key", "removed_with_it"),
+        [
+            ("{root}/{org}/{job}/old.tar.gz", True),
+            ("{root}/{org}/{other}/old.tar.gz", False),
+            ("{root}/{other}/{job}/old.tar.gz", False),
+            ("harness-authoring/{org}/{job}/old.tar.gz", False),
+            ("{root}/{org}/{job}/../{other}/old.tar.gz", False),
+        ],
+    )
+    @pytest.mark.parametrize("step", ["park", "partial_save", "start_over"])
+    def test_a_replaced_checkpoint_is_removed_only_when_stored_for_this_job(
+        self, step, key, removed_with_it
+    ):
+        from simulate.services.harness_build_retry import _prepare_resume_metadata
+
+        job = _stub_job(state=HostedHarnessJob.State.RUNNING)
+        old_key = key.format(
+            root=cp.CHECKPOINT_KEY_ROOT,
+            org=job.organization_id,
+            job=job.id,
+            other=uuid.uuid4(),
+        )
+        job.payload["metadata"][cp.BUILD_CHECKPOINT_KEY] = {
+            "object_key": old_key,
+            "rounds": 1,
+            "attempt_number": 1,
+        }
+        archive = _make_tar_gz({"./contract.json": '{"a": 1}'})
+        removed: list[str] = []
+
+        with (
+            patch.object(
+                HostedHarnessJob, "no_workspace_objects", _mock_job_manager(job)
+            ),
+            patch.object(HostedHarnessConversation, "no_workspace_objects"),
+            patch(
+                "simulate.services.harness_build_checkpoint.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "simulate.services.harness_build_checkpoint.transaction.on_commit",
+                side_effect=lambda fn: fn(),
+            ),
+            patch("simulate.services.harness_versioning.archives.put_archive"),
+            patch(
+                "simulate.services.harness_releases._remove",
+                side_effect=removed.append,
+            ),
+        ):
+            if step == "park":
+                parked = cp.park_build_for_input(
+                    job, archive, self._input_request("world"), attempt_number=2
+                )
+                assert parked.state == HostedHarnessJob.State.PARKED
+            elif step == "partial_save":
+                assert cp.save_partial_failure_checkpoint(
+                    job, archive, failed_stage="queued", attempt_number=2
+                )
+            else:
+                payload, orphan = _prepare_resume_metadata(
+                    job, point="start", start_over=True
+                )
+                assert cp.BUILD_CHECKPOINT_KEY not in payload["metadata"]
+                removed.extend([orphan] if orphan else [])
+
+        assert removed == ([old_key] if removed_with_it else [])
+
     def test_park_upload_error_falls_back_to_start_without_raising(self):
         job = _stub_job(state=HostedHarnessJob.State.RUNNING)
         archive = _make_tar_gz(

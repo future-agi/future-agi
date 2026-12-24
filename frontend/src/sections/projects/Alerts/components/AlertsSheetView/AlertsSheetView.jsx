@@ -20,7 +20,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import BackButton from "src/sections/develop-detail/Common/BackButton";
 import SvgColor from "src/components/svg-color";
 import TracingControls from "src/sections/projects/LLMTracing/TracingControls";
@@ -45,7 +45,8 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
 import { useAlertSheetView } from "../../store/useAlertSheetView";
 import { AlertTableSkeleton } from "../AlertSkeletons";
-import { isAlertMuted } from "../../common";
+import { isAlertMuted, isTopicAlert } from "../../common";
+import { topicAlertIsEditable, topicAlertLink } from "../../alertTraceLink";
 import {
   keepPreviousMonitorGraphData,
   MONITOR_GRAPH_ERROR_MESSAGE,
@@ -96,6 +97,11 @@ export default function AlertsSheetView() {
   // window), so the button waits for it rather than silently doing nothing.
   const canViewTrace =
     hasLoadedAlertDetails && Boolean(alertRuleDetails?.project);
+  const navigate = useNavigate();
+  // Its chart and its rule are on the topic page; the server refuses both
+  // here. The details may still be another alert's, from a late answer.
+  const isShownAlert = alertRuleDetails?.id === openSheetView;
+  const isTopic = isShownAlert && isTopicAlert(alertRuleDetails);
 
   // The edit/duplicate drawer names its preview chart (legend and y-axis unit)
   // from the store's alertType, so start it on this alert's own metric.
@@ -126,21 +132,33 @@ export default function AlertsSheetView() {
       ),
     refetchInterval: (query) =>
       query.state.status === "error" ? false : 10 * 1000,
-    enabled: !!openSheetView,
+    // The chart is drawn from the details too (metric, thresholds), and they
+    // say whether the alert has one.
+    enabled: !!openSheetView && isShownAlert && !isTopic,
     select: (data) => data?.data,
-    placeholderData: keepPreviousMonitorGraphData,
+    // Kept while the range changes; never another alert's chart.
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === openSheetView
+        ? keepPreviousMonitorGraphData(previousData)
+        : undefined,
     retry: false,
   });
 
   useEffect(() => {
     if (latestGraphData !== undefined) {
-      retainedGraphDataRef.current = latestGraphData;
+      retainedGraphDataRef.current = {
+        id: openSheetView,
+        data: latestGraphData,
+      };
     }
-  }, [latestGraphData]);
+  }, [latestGraphData, openSheetView]);
 
   const graphState = monitorGraphDisplayState({
     latestData: latestGraphData,
-    retainedData: retainedGraphDataRef.current,
+    retainedData:
+      retainedGraphDataRef.current?.id === openSheetView
+        ? retainedGraphDataRef.current.data
+        : undefined,
     isError: isGraphError,
   });
   const data = graphState.data;
@@ -300,6 +318,15 @@ export default function AlertsSheetView() {
     if (!alertRuleDetails?.id) {
       return;
     }
+    if (isTopic) {
+      // Opens the topic page with its alert editor; leaving this page closes
+      // the sheet.
+      trackEvent(Events.alertEditClicked, {
+        [PropertyName.id]: alertRuleDetails.id,
+      });
+      navigate(topicAlertLink(alertRuleDetails, { action: "watch" }));
+      return;
+    }
     if (mainPage && alertRuleDetails?.project) {
       handleProjectChange(alertRuleDetails.project);
     }
@@ -445,12 +472,15 @@ export default function AlertsSheetView() {
                   },
                 }}
               >
-                <AlertDateRangeStrip wrapOnPhone>
-                  <TracingControls
-                    dateFilter={dateFilter}
-                    setDateFilter={setDateFilter}
-                  />
-                </AlertDateRangeStrip>
+                {/* The range is the chart's, which a topic alert has not here. */}
+                {!isTopic && (
+                  <AlertDateRangeStrip wrapOnPhone>
+                    <TracingControls
+                      dateFilter={dateFilter}
+                      setDateFilter={setDateFilter}
+                    />
+                  </AlertDateRangeStrip>
+                )}
               </Box>
               <Stack
                 direction={"row"}
@@ -489,20 +519,23 @@ export default function AlertsSheetView() {
                           {alertIsMuted ? "Unmute" : "Mute"}
                         </Button>,
                       )}
-                      {wrapViewerAction(
-                        <Button
-                          variant="outlined"
-                          size="small"
-                          data-alert-sheet-action="duplicate"
-                          startIcon={
-                            <SvgColor src="/assets/icons/ic_duplicate.svg" />
-                          }
-                          disabled={!canManageAlerts}
-                          onClick={() => setDuplicateModal(true)}
-                        >
-                          Duplicate
-                        </Button>,
-                      )}
+                      {/* A topic has one alert for a condition: a copy would
+                          only send every message twice. */}
+                      {!isTopic &&
+                        wrapViewerAction(
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            data-alert-sheet-action="duplicate"
+                            startIcon={
+                              <SvgColor src="/assets/icons/ic_duplicate.svg" />
+                            }
+                            disabled={!canManageAlerts}
+                            onClick={() => setDuplicateModal(true)}
+                          >
+                            Duplicate
+                          </Button>,
+                        )}
                       <Button
                         variant="outlined"
                         size="small"
@@ -515,27 +548,49 @@ export default function AlertsSheetView() {
                       >
                         View Trace
                       </Button>
-                      {wrapViewerAction(
-                        <Button
-                          variant="outlined"
-                          size="small"
-                          data-alert-sheet-action="edit"
-                          startIcon={
-                            <SvgColor src="/assets/icons/ic_edit.svg" />
-                          }
-                          disabled={!hasLoadedAlertDetails || !canManageAlerts}
-                          onClick={handleEditClick}
-                        >
-                          Edit Rule
-                        </Button>,
-                      )}
+                      {(!isTopic || topicAlertIsEditable(alertRuleDetails)) &&
+                        wrapViewerAction(
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            data-alert-sheet-action="edit"
+                            startIcon={
+                              <SvgColor src="/assets/icons/ic_edit.svg" />
+                            }
+                            disabled={
+                              !hasLoadedAlertDetails || !canManageAlerts
+                            }
+                            onClick={handleEditClick}
+                          >
+                            Edit Rule
+                          </Button>,
+                        )}
                     </>
                   );
                 })()}
               </Stack>
             </Stack>
           </Stack>
-          {graphState.showError && (
+          {isTopic && (
+            <Alert
+              severity="info"
+              sx={{ mb: 2 }}
+              action={
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => navigate(topicAlertLink(alertRuleDetails))}
+                >
+                  {alertRuleDetails.metric ? "Open topic" : "Open Topics"}
+                </Button>
+              }
+            >
+              {alertRuleDetails.metric
+                ? "This alert watches a topic. Its chart is on the topic's page."
+                : "This alert watches the project's topics. Its numbers are in Topics."}
+            </Alert>
+          )}
+          {!isTopic && graphState.showError && (
             <Alert
               severity="error"
               sx={{ mb: 2 }}
@@ -553,7 +608,7 @@ export default function AlertsSheetView() {
               {MONITOR_GRAPH_ERROR_MESSAGE}
             </Alert>
           )}
-          {graphState.showGraph && renderChart()}
+          {!isTopic && graphState.showGraph && renderChart()}
           <Grid
             container
             sx={{

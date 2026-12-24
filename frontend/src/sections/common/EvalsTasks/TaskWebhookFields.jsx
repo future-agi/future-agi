@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import { Controller, useController, useWatch } from "react-hook-form";
 import { copyToClipboard } from "src/utils/copyToClipboard";
+import { replayBlockProps } from "src/utils/replay-block";
 
 export { webhookPayload } from "./task_webhook";
 
@@ -84,6 +85,7 @@ const TaskWebhookFields = ({ control, disabled = false }) => {
 
   const urlField = (
     <TextField
+      {...replayBlockProps()}
       name={urlInput.name}
       inputRef={urlInput.ref}
       value={urlInput.value ?? ""}

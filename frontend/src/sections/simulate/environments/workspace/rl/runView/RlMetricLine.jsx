@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Typography } from "@mui/material";
+import { Box, Tooltip, Typography } from "@mui/material";
 import { dsRadius } from "src/theme/ds-tokens";
 
 // The run's figures with each label, figure and change on one line, so the strip sits
@@ -43,7 +43,13 @@ export default function RlMetricLine({ items }) {
             noWrap
             sx={{ typography: "s1", color: "text.tertiary", flexShrink: 0 }}
           >
-            {item.label}
+            {item.tip ? (
+              <Tooltip arrow title={item.tip}>
+                <Box component="span">{item.label}</Box>
+              </Tooltip>
+            ) : (
+              item.label
+            )}
           </Typography>
           <Typography
             component="dd"
@@ -79,6 +85,8 @@ RlMetricLine.propTypes = {
   items: PropTypes.arrayOf(
     PropTypes.shape({
       label: PropTypes.string.isRequired,
+      // What the figure counts, on the label's hover.
+      tip: PropTypes.string,
       value: PropTypes.node,
       change: PropTypes.node,
     }),

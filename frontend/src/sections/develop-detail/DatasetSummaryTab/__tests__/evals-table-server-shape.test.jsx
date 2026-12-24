@@ -160,18 +160,20 @@ describe("evals table on what the server sends", () => {
     expect(card.queryByText("Answer correctness")).not.toBeInTheDocument();
   });
 
-  it("shows a dash in the Dir. column when no direction is sent", () => {
-    // Dir. is hidden by default: open the table with it switched on.
+  it("drops columns nobody sends from a layout saved with them on", () => {
     setLayout(layoutKey(null, DS_EVALS_SURFACE, "dataset-dir"), {
       v: LAYOUT_VERSION,
-      columns: { visible: { direction: true } },
+      columns: {
+        visible: { version: true, direction: true, agreement: true },
+        order: ["direction", "agreement", "passRate", "version"],
+      },
     });
     mount([passFail(2)], "dataset-dir");
-    expect(
-      within(screen.getByRole("table")).getByText("Dir."),
-    ).toBeInTheDocument();
-    // Eval, Dir., Pass rate, Scored, Errors, Failing rows.
-    expect(cellsOf("Answer correctness")[1]).toHaveTextContent(/^—$/);
+    const table = within(screen.getByRole("table"));
+    ["Version", "Dir.", "Judge vs human"].forEach((label) =>
+      expect(table.queryByText(label)).not.toBeInTheDocument(),
+    );
+    expect(cellsOf("Answer correctness")).toHaveLength(5);
   });
 
   it("draws a score eval's percentiles instead of an empty histogram", () => {

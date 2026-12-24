@@ -305,6 +305,22 @@ describe("PostHog shared-link token", () => {
     expect(sent.event).toBe("$pageview");
   });
 
+  it("replaces the token of an outside review link", async () => {
+    const send = await beforeSend();
+
+    const sent = send({
+      event: "$pageview",
+      properties: {
+        $current_url: `https://app.example.test/review/${TOKEN}?item=i1`,
+        $pathname: `/review/${TOKEN}`,
+      },
+    });
+
+    expect(JSON.stringify(sent)).not.toContain(TOKEN);
+    expect(sent.properties.$pathname).toMatch(/^\/review\/./);
+    expect(sent.properties.$current_url).toMatch(/\?item=i1$/);
+  });
+
   it("leaves events without a shared-link path as they were", async () => {
     const send = await beforeSend();
     const event = {

@@ -436,7 +436,9 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                     # merged into stdout). These were previously dropped, hiding
                     # why a run produced no turns / failed. Truncate for sanity.
                     activity.logger.info(
-                        "alk_child[%s] %s", input.job_id[:8], line[:2000]
+                        "alk_child[%s] %s",
+                        input.job_id[:8],
+                        _without_url_secrets(job, line)[:2000],
                     )
             return_code = await proc.wait()
         except asyncio.CancelledError:
@@ -493,7 +495,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         return_code=return_code,
         report_hash=last.get("report_hash"),
         submission_status=last.get("submission_status"),
-        detail=last.get("detail"),
+        detail=_without_url_secrets(job, last.get("detail")),
     )
 
 
@@ -2005,6 +2007,19 @@ def _parse_status_line(line: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return parsed if isinstance(parsed, dict) and "phase" in parsed else None
+
+
+def _without_url_secrets(job: dict[str, Any], text: Any) -> Any:
+    """``text`` the child reported, without what the target's endpoint URL holds beyond
+    its address. Unchanged when the URL holds nothing else."""
+    from simulate.services.agent_definition import websocket_url_secrets
+    from simulate.services.hosted_harness_diagnostics import redact_log_text
+
+    target = (job.get("spec") or {}).get("target") or {}
+    secrets = websocket_url_secrets((target.get("config") or {}).get("url"))
+    if not secrets or not isinstance(text, str):
+        return text
+    return redact_log_text(text, secrets)
 
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:

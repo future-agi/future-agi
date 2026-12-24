@@ -49,6 +49,51 @@ class RunWriteError(ValueError):
         self.run_ids = tuple(str(run_id) for run_id in run_ids if run_id)
 
 
+# The longest evaluator text a score keeps (the external run API's own limit).
+MAX_SCORE_EXPLANATION = 16384
+
+
+def evaluator_reason(response: Any) -> str | None:
+    """The text an evaluator gave for its verdict, as a score keeps it, or None.
+
+    A receipt refuses NUL and lone surrogates; a paid score must not be lost for
+    the wording of its reason.
+    """
+    if not isinstance(response, Mapping):
+        return None
+    text = response.get("reason") or response.get("explanation")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    clean = text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+    return clean[:MAX_SCORE_EXPLANATION]
+
+
+# The longest text of picked labels a score keeps.
+MAX_SCORE_DISPLAY = 1000
+
+
+def picked_labels(value: Any) -> dict[str, str]:
+    """The labels an evaluator picked, as the ``display`` a score keeps, or {}.
+
+    Several picks score as their mean, and two labels can share a score, so the
+    number alone cannot name them.
+    """
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    if not isinstance(value, Mapping):
+        return {}
+    picked = value.get("choices") or [value.get("choice")]
+    if not isinstance(picked, list):
+        return {}
+    text = ", ".join(str(label) for label in picked if label not in (None, ""))
+    # A receipt refuses NUL and lone surrogates, as for the reason above.
+    clean = text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+    return {"display": clean[:MAX_SCORE_DISPLAY]} if clean.strip() else {}
+
+
 def _canonical(value: Any) -> str:
     def check(value: Any, active: set[int], depth: int = 0) -> Any:
         if depth > 100:

@@ -700,6 +700,184 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     });
   });
 
+  // One row as pricing_v2.retention_status sends it.
+  const retentionRow = (data_type, row) => ({
+    data_type,
+    read_only: false,
+    enforced: true,
+    contract: false,
+    extension_usd_per_gb_month: 0.2,
+    measured: true,
+    stored_gb: null,
+    extra_gb_month: 0,
+    monthly_cost_usd: 0,
+    pending_change: null,
+    ...row,
+  });
+  const showRetention = (result) =>
+    mockGet.mockResolvedValue({
+      data: {
+        result: { ...BUSINESS_RETENTION_REPLY.data.result, ...result },
+      },
+    });
+
+  it("offers no cancellation that the server refuses after a paid plan ended", async () => {
+    const row = {
+      days: 90,
+      included_days: 14,
+      options: [14],
+      read_only: true,
+      extension_usd_per_gb_month: 0,
+      pending_change: {
+        days: 14,
+        effective_on: "2027-01-08",
+        grace_days: 7,
+        days_left: 7,
+      },
+    };
+    showRetention({
+      plan: "developer",
+      included_days: 14,
+      options: [14],
+      read_only: true,
+      data_types: [
+        retentionRow("traces", row),
+        retentionRow("gateway_logs", row),
+      ],
+    });
+
+    renderWithQuery(<DataRetentionSection plan="developer" />);
+    expect(
+      await screen.findAllByText("Shortening to 14d on 2027-01-08"),
+    ).toHaveLength(2);
+    expect(
+      screen.queryByRole("button", { name: "Cancel scheduled change" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
+      "Included on Developer: 14 days",
+    );
+  });
+
+  it("says a window the smaller plan does not offer cannot be kept", async () => {
+    showRetention({
+      plan: "team",
+      included_days: 30,
+      options: [30, 90],
+      data_types: [
+        retentionRow("traces", {
+          days: 365,
+          included_days: 30,
+          options: [30, 90],
+          pending_change: {
+            days: 90,
+            effective_on: "2027-01-08",
+            grace_days: 7,
+            days_left: 7,
+          },
+        }),
+      ],
+    });
+
+    renderWithQuery(<DataRetentionSection plan="team" />);
+    fireEvent.click(await screen.findByTestId("retention-change-traces"));
+    expect(
+      screen.queryByTestId("retention-cancel-pending-traces"),
+    ).not.toBeInTheDocument();
+    const notice = await screen.findByTestId(
+      "retention-pending-shortening-notice",
+    );
+    expect(notice).toHaveTextContent(
+      "Scheduled shortening to 90 days on Jan 8, 2027",
+    );
+    expect(notice).toHaveTextContent(
+      "Your plan does not offer 365 days, so this cannot be cancelled here.",
+    );
+    expect(within(notice).queryByRole("button")).toBeNull();
+  });
+
+  it("states what is logged in a month, not in the whole window, beside the paid log modes", async () => {
+    // One GB a day on Business: 90 GB kept, 30 GB logged a month.
+    showRetention({
+      gateway_log_storage: {
+        mode: "off",
+        usd_per_gb: 0,
+        measured: true,
+        gb_month: 30,
+        monthly_cost_usd: 0,
+      },
+      data_types: [
+        retentionRow("gateway_logs", {
+          days: 90,
+          included_days: 90,
+          options: [90, 180, 365],
+          stored_gb: 90,
+        }),
+      ],
+    });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    fireEvent.click(await screen.findByTestId("retention-change-gateway_logs"));
+    const raw = await screen.findByTestId("gateway-log-option-raw_050");
+    expect(raw).toHaveTextContent("~30 GB/mo (last 30d)");
+    expect(raw).not.toHaveTextContent("90 GB");
+  });
+
+  it("heads the table with the 30 days a free organization from before the new plans keeps", async () => {
+    // Migration 0044 gave it 30 days; the plan's own number stays 14.
+    const developer = {
+      plan: "developer",
+      included_days: 14,
+      options: [14],
+      read_only: true,
+    };
+    const kept = {
+      days: 30,
+      included_days: 30,
+      options: [14, 30],
+      read_only: true,
+    };
+    showRetention({
+      ...developer,
+      data_types: [
+        retentionRow("traces", { ...kept, enforced: false }),
+        retentionRow("gateway_logs", kept),
+      ],
+    });
+    const { unmount } = renderWithQuery(
+      <DataRetentionSection plan="developer" />,
+    );
+    await screen.findByTestId("retention-row-gateway_logs");
+    expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
+      "Included on Developer: 30 days",
+    );
+    unmount();
+
+    // A type that is not enforced counts the 90 days it still keeps as
+    // included. That is not what Developer includes.
+    showRetention({
+      ...developer,
+      data_types: [
+        retentionRow("traces", {
+          ...kept,
+          days: 90,
+          included_days: 90,
+          enforced: false,
+        }),
+        retentionRow("gateway_logs", {
+          ...kept,
+          days: 14,
+          included_days: 14,
+          options: [14],
+        }),
+      ],
+    });
+    renderWithQuery(<DataRetentionSection plan="developer" />);
+    await screen.findByTestId("retention-row-gateway_logs");
+    expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
+      "Included on Developer: 14 days",
+    );
+  });
+
   it("displays separate exact lines and combined $18.01/mo (never $18.009999999999998) when changing window + gateway mode", async () => {
     mockPost.mockImplementation((url) => {
       if (url.includes("/retention/preview/")) {

@@ -5,15 +5,18 @@ import uuid
 
 import pytest
 from django.core.exceptions import ValidationError
+from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from conftest import WorkspaceAwareAPIClient
 from simulate.models import HarnessEnvironmentInstall, HarnessEnvironmentRelease
 from simulate.tests.test_harness_catalogue import _system_release_context
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import clear_workspace_context
 
 pytestmark = pytest.mark.django_db
 
@@ -145,6 +148,101 @@ def test_list_versions(auth_client, member_client, user):
         str(first.id),
         str(second.id),
     ]
+
+
+@pytest.fixture
+def releases_of_two_workspaces(user, workspace):
+    """Private versions of one environment: built in `workspace`, built in a second
+    workspace, and registered outside any workspace."""
+    second = Workspace.no_workspace_objects.create(
+        name="Builder",
+        organization=user.organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    own, elsewhere, shared = (_release(user.organization) for _ in range(3))
+    for release, builder in ((own, workspace), (elsewhere, second)):
+        HarnessEnvironmentRelease.no_workspace_objects.filter(id=release.id).update(
+            workspace=builder
+        )
+    return own, elsewhere, shared
+
+
+def test_a_workspace_admin_publishes_the_versions_of_that_workspace(
+    auth_client, user, workspace, releases_of_two_workspaces
+):
+    own, elsewhere, shared = releases_of_two_workspaces
+    admin = _member(user.organization, workspace, Level.MEMBER)
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=admin, workspace=workspace
+    ).update(level=Level.WORKSPACE_ADMIN, role=Level.to_ws_role(Level.WORKSPACE_ADMIN))
+    owner_view = auth_client.get(BASE + "versions/", {"name": "support-desk"}).json()
+    assert [one["version"] for one in owner_view["results"]] == [1, 2, 3]
+
+    client = _client(admin, workspace)
+    try:
+
+        def listed():
+            answer = client.get(BASE + "versions/", {"name": "support-desk"})
+            return [
+                (one["version"], one["release_id"]) for one in answer.json()["results"]
+            ]
+
+        def publish(release):
+            return client.post(
+                BASE + "publish/", {"release_id": str(release.id)}, format="json"
+            ).status_code
+
+        # A version keeps its number, whoever lists it.
+        assert listed() == [(1, str(own.id)), (3, str(shared.id))]
+        assert publish(elsewhere) == 404
+        elsewhere.refresh_from_db()
+        assert (elsewhere.visibility, elsewhere.published_at) == ("private", None)
+        assert [publish(own), publish(shared)] == [200, 200]
+
+        # Published by its own workspace's admin, a version is for everybody.
+        published = auth_client.post(
+            BASE + "publish/", {"release_id": str(elsewhere.id)}, format="json"
+        )
+        assert published.status_code == 200
+        assert [number for number, _ in listed()] == [1, 2, 3]
+        assert publish(elsewhere) == 409
+    finally:
+        client.stop_workspace_injection()
+
+
+@pytest.mark.parametrize("key_type", ["user", "system"])
+def test_a_workspace_key_publishes_the_versions_of_its_workspace(
+    user, workspace, releases_of_two_workspaces, key_type
+):
+    """A key of one workspace acts there, whoever owns it. The organization's
+    system key acts for every workspace."""
+    own, elsewhere, _shared = releases_of_two_workspaces
+    clear_workspace_context()
+    key = OrgApiKey.no_workspace_objects.create(
+        name="Synthetic key",
+        organization=user.organization,
+        workspace=workspace,
+        user=user,
+        type=key_type,
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    everywhere = key_type == "system"
+    try:
+        answer = client.get(BASE + "versions/", {"name": "support-desk"})
+        assert answer.status_code == 200, answer.content
+        assert [one["version"] for one in answer.json()["results"]] == (
+            [1, 2, 3] if everywhere else [1, 3]
+        )
+        for release, expected in ((own, 200), (elsewhere, 200 if everywhere else 404)):
+            response = client.post(
+                BASE + "publish/", {"release_id": str(release.id)}, format="json"
+            )
+            assert response.status_code == expected, response.content
+    finally:
+        clear_workspace_context()
 
 
 def test_install_versions_side_by_side(auth_client, member_client, user, workspace):

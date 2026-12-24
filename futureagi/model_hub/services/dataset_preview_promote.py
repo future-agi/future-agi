@@ -48,6 +48,7 @@ from model_hub.services.experiment_run_writes import (
     _RUN_KEY,
     RunWriteError,
     _envelope,
+    picked_labels,
     transition_run,
 )
 from model_hub.utils.json_path_resolver import resolve_json_path
@@ -202,7 +203,12 @@ def _normalize_score_ref(
         and not isinstance(numeric, bool)
         and math.isfinite(numeric)
     ):
-        return {**ref, "status": "assessed", "value": float(numeric)}
+        return {
+            **ref,
+            "status": "assessed",
+            "value": float(numeric),
+            **picked_labels(value),
+        }
     return {**ref, "status": "not_assessed"}
 
 

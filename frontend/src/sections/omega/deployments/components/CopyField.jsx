@@ -5,6 +5,8 @@ import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
+import { replayBlockProps } from "src/utils/replay-block";
+
 import DeployIcon from "./DeployIcon";
 
 const visuallyHidden = {
@@ -21,7 +23,8 @@ const visuallyHidden = {
 
 /**
  * A monospace value with a copy button: a URL, a digest or a command. With
- * `secret`, the value is masked until revealed and never logged.
+ * `secret`, the value is masked until revealed, never logged and left out of
+ * session replay.
  * C-FA09.failure opts only the access-token instance into recovery via
  * `failureMessage`; URL, digest and command failures stay silent.
  */
@@ -81,6 +84,7 @@ export default function CopyField({
       <Box
         component="code"
         aria-label={label}
+        {...(secret ? replayBlockProps() : {})}
         sx={{
           flex: 1,
           minWidth: 0,

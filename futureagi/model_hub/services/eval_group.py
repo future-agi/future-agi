@@ -98,6 +98,8 @@ def get_accessible_eval_templates_by_ids(eval_template_ids, organization, worksp
         raise ValueError(
             "Decision trees cannot join an eval group. Run them from their own page."
         )
+    if any(template.eval_type == "remote" for template in templates):
+        raise ValueError("Remote scorers cannot join an eval group.")
     return templates
 
 

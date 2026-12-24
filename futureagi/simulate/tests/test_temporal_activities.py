@@ -505,6 +505,36 @@ class TestSetupTestExecutionActivity:
         assert result.scenarios[0]["id"] == str(scenario.id)
         assert result.scenarios[0]["name"] == scenario.name
 
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_setup_test_execution_returns_the_snapshot_without_the_endpoint_url(
+        self, test_execution, scenario, agent_version
+    ):
+        """The version snapshot is returned as stored, except the endpoint URL."""
+        from simulate.temporal.activities.test_execution import setup_test_execution
+        from simulate.temporal.types.activities import SetupTestInput
+
+        url = "https://agent.example.com/v1/chat?key=example-value"
+        stored = {**agent_version.configuration_snapshot, "websocket_url": url}
+        await AgentVersion.objects.filter(id=agent_version.id).aupdate(
+            configuration_snapshot=stored
+        )
+        with patch("temporalio.activity.info"):
+            result = await setup_test_execution(
+                SetupTestInput(
+                    test_execution_id=str(test_execution.id),
+                    run_test_id=str(test_execution.run_test_id),
+                    scenario_ids=[str(scenario.id)],
+                )
+            )
+
+        assert result.success is True, result.error
+        assert result.agent_version["configuration_snapshot"] == {
+            key: value for key, value in stored.items() if key != "websocket_url"
+        }
+        await sync_to_async(agent_version.refresh_from_db)()
+        assert agent_version.configuration_snapshot == stored
+
     @pytest.mark.asyncio
     async def test_setup_test_execution_returns_error_for_invalid_id(self, db):
         """Test that setup_test_execution returns error for non-existent TestExecution."""
