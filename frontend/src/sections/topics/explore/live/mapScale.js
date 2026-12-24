@@ -12,6 +12,11 @@ export const REGION_LABELS = {
   hand_over: "Hand-over",
   worked: "Worked",
 };
+// A group is painted with what a good part of it did, not all of it.
+const REGION_TIPS = {
+  failed_quietly: (unit) =>
+    `Groups where many ${unit} failed and no error was logged, not all of them`,
+};
 export const FEELING_LABELS = {
   satisfied: "Satisfied",
   neutral: "Neutral",
@@ -490,7 +495,12 @@ export function legendMarks({
     const regions = new Set(groups.map((g) => g.topic.region).filter(Boolean));
     Object.entries(REGION_LABELS).forEach(([key, label]) => {
       if (regions.has(key))
-        marks.push({ id: `region:${key}`, label, color: colors.region[key] });
+        marks.push({
+          id: `region:${key}`,
+          label,
+          color: colors.region[key],
+          tip: REGION_TIPS[key]?.(unit),
+        });
     });
   }
   if (scale.kind === "group") {

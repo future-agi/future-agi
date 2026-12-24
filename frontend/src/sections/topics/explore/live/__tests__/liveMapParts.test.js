@@ -290,6 +290,7 @@ describe("colour by", () => {
     }));
     const regions = legendMarks({ groups: did, lens: "did", scale, theme });
     expect(regions[0]).toMatchObject({ label: "Failed quietly" });
+    expect(regions[0].tip).toContain("many sessions failed");
   });
 });
 

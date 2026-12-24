@@ -296,10 +296,19 @@ def test_the_did_answer_leads_with_failed_quietly():
         _c("retry", 30, kind="behaviour", region="failed_quietly"),
         _c("lookup", 900, kind="behaviour", region="worked"),
     ]
-    result = answer("did", clusters, {"one": "call", "many": "calls"})
-    assert result["text"] == "Failed quietly · 150 calls · 71% Refund status"
-    assert result["bad"] == "150"
-    without = answer("did", clusters[2:], {"one": "call", "many": "calls"})
+    calls = {"one": "call", "many": "calls"}
+    # The calls that failed so, not every call of the two groups.
+    quiet = {"n": 90, "name": "Refund status", "share": 0.62}
+    result = answer("did", clusters, calls, quiet=quiet)
+    assert result["text"] == "Failed quietly · 90 calls · 62% Refund status"
+    assert result["bad"] == "90"
+    assert result["cluster_id"] == "said-done"
+    untold = answer("did", clusters, calls, quiet={"n": 9, "name": None, "share": 0.5})
+    assert untold["text"] == "Failed quietly · 9 calls"
+    # Groups named so from their words alone, with no call that did.
+    none = answer("did", clusters, calls, quiet={"n": 0, "name": None, "share": 0.0})
+    assert none["text"] == "Lookup · 900 calls"
+    without = answer("did", clusters[2:], calls)
     assert without["text"] == "Lookup · 900 calls"
 
 
@@ -838,6 +847,54 @@ def test_did_clusters_are_behaviours_with_regions_lobes_and_highlights(
     assert len(result["meta"]["highlights"]) == 3
     assert result["meta"]["caption"] == map_read.DID_CAPTION
     assert result["meta"]["answer"]["text"].startswith("Failed quietly · 8 sessions")
+
+
+@pytest.mark.django_db
+def test_failed_quietly_counts_the_sessions_that_did(live_project):
+    """A group is painted Failed quietly from a part of its sessions. The line
+    counts those of every such group, and says which request most of them
+    came with, whatever the largest group mostly holds."""
+    from tracer.tests._topics import topic
+
+    wrote = topic(live_project, "Wrote code", lens="did")
+    listed = topic(live_project, "Made lists", lens="did")
+    lookup = topic(live_project, "Looked up and answered", lens="did")
+    code = topic(live_project, "Fix my code")
+    plans = topic(live_project, "Plan my week")
+    layout(live_project, "did")
+
+    def sessions(did, prefix, n, asked, *, silent, centre=(0.0, 0.0)):
+        for f in group(
+            live_project,
+            "did",
+            did,
+            n,
+            prefix=prefix,
+            centre=centre,
+            silent_failure=silent,
+        ):
+            assign(live_project, "want", f, asked)
+
+    # 20 sessions, 8 of them quiet, all but one of the 20 about code.
+    sessions(wrote, "w-quiet", 7, code, silent=True)
+    sessions(wrote, "w-plan", 1, plans, silent=True)
+    sessions(wrote, "w-fine", 12, code, silent=False)
+    # 14 sessions, 12 of them quiet, about plans.
+    sessions(listed, "p-quiet", 12, plans, silent=True, centre=(5.0, 5.0))
+    sessions(listed, "p-fine", 2, plans, silent=False, centre=(5.0, 5.0))
+    # One quiet failure in a group that mostly works is not counted with them.
+    sessions(lookup, "l-quiet", 1, code, silent=True, centre=(9.0, 0.0))
+    sessions(lookup, "l-fine", 20, code, silent=False, centre=(9.0, 0.0))
+
+    result = model_for(live_project, "did")
+
+    regions = {c["name"]: c["region"] for c in result["clusters"]}
+    assert regions["Wrote code"] == regions["Made lists"] == "failed_quietly"
+    assert regions["Looked up and answered"] == "worked"
+    told = result["meta"]["answer"]
+    assert told["text"] == "Failed quietly · 20 sessions · 65% Plan my week"
+    assert told["bad"] == "20"
+    assert told["cluster_id"] == str(wrote.id)
 
 
 @pytest.mark.django_db

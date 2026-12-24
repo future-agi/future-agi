@@ -111,6 +111,9 @@ LINK_LENS = {"want": "short", "short": "want", "feel": "want", "did": "want"}
 # lists What the AI did.
 EXTRA_LINK_LENS = {"want": ("did",)}
 DID_CAPTION = "Showing what the AI did · Group by still applies to the other views"
+# The region of a What the AI did group whose units often fail with no error
+# logged (map_lobes.regions_for).
+QUIET = "failed_quietly"
 # One build per project, grouping, layout and hour serves every read of it:
 # the hub map, a topic page, the Explore tile, a group panel and filtered
 # reads. An edit to the grouping's topics or a decided suggestion changes the
@@ -722,6 +725,63 @@ def _week_counts(
             entry["mix"][bucket] += row[f"o_{bucket}"]
             entry["mix_last"][bucket] += row[f"l_{bucket}"]
     return counts, total_all, subs
+
+
+def _quiet_failures(project, clusters, window, resolve) -> dict | None:
+    """``{"n", "name", "share"}``: the units of ``window`` that failed with no
+    error logged (a fact's ``silent_failure``) in the groups whose region says
+    so, and the request most of them came with (``LINK_LENS``) with its share
+    of them; no name where most came with none of the topics. None without
+    such a group. A group gets that region from a part of its units, so its
+    size counts the ones that went well too."""
+    from django.db.models import FilteredRelation
+
+    from tracer.models.topics import Topic
+    from tracer.services.topics import store
+
+    groups = {
+        c["id"] for c in clusters if c.get("region") == QUIET and c["kind"] != "other"
+    }
+    if not groups:
+        return None
+
+    def sorted_in(lens: str) -> FilteredRelation:
+        return FilteredRelation(
+            "assignments",
+            condition=Q(
+                assignments__project_id=project.pk,
+                assignments__lens=lens,
+                assignments__deleted=False,
+                assignments__started_at__gte=window[0],
+                assignments__started_at__lt=window[1],
+            ),
+        )
+
+    rows = (
+        store.facts(project, window=window)
+        .filter(silent_failure=True)
+        .annotate(did=sorted_in("did"), asked=sorted_in(LINK_LENS["did"]))
+        .filter(did__topic_id__isnull=False)
+        .order_by()
+        .values_list("did__topic_id", "asked__topic_id")
+        .annotate(n=Count("id"))
+    )
+    asked: Counter = Counter()
+    for did_topic, asked_topic, n in rows:
+        if resolve(str(did_topic)) in groups:
+            asked[str(asked_topic) if asked_topic else OTHER] += n
+    found: dict[str, Any] = {"n": sum(asked.values()), "name": None, "share": 0.0}
+    if not found["n"]:
+        return found
+    top, most = min(asked.items(), key=lambda pair: (-pair[1], pair[0]))
+    name = (
+        None
+        if top == OTHER
+        else Topic.no_workspace_objects.filter(pk=top)
+        .values_list("name", flat=True)
+        .first()
+    )
+    return {**found, "name": name, "share": round(most / found["n"], 4)}
 
 
 def _no_counts() -> dict:
@@ -1426,10 +1486,12 @@ def answer(
     clusters: list[dict],
     unit_label: dict,
     standouts: Mapping[str, dict] | None = None,
+    quiet: Mapping[str, Any] | None = None,
 ) -> dict | None:
     """The one line above the map, and the part of it that is bad.
     ``standouts`` (cluster_id → its stand-out value) lead the short lens's
-    share, as mapdata.js answerOf's ``lc.topAttrs`` "more" row does."""
+    share, as mapdata.js answerOf's ``lc.topAttrs`` "more" row does.
+    ``quiet`` counts the units that failed quietly (``_quiet_failures``)."""
     many = unit_label["many"]
     live = [c for c in clusters if c["size"] > 0 and not c["flags"]["merged"]]
     if not live:
@@ -1494,15 +1556,13 @@ def answer(
             text += f" · mostly {pick['links'][0]['name']}"
         return {"text": text, "bad": bad, "cluster_id": pick["id"]}
     elif lens == "did":
-        failed = [c for c in named if c.get("region") == "failed_quietly"]
-        if failed:
-            n = sum(c["size"] for c in failed)
+        failed = [c for c in named if c.get("region") == QUIET]
+        if failed and quiet and quiet["n"]:
             top = max(failed, key=lambda c: c["size"])
-            bad = _fmt(n)
+            bad = _fmt(quiet["n"])
             text = f"Failed quietly · {bad} {many}"
-            if top["links"]:
-                link = top["links"][0]
-                text += f" · {_pct(link['share'])}% {link['name']}"
+            if quiet.get("name"):
+                text += f" · {_pct(quiet['share'])}% {quiet['name']}"
             return {"text": text, "bad": bad, "cluster_id": top["id"]}
     pick = max(named, key=lambda c: c["size"]) if named else largest
     return {
@@ -2616,7 +2676,12 @@ def _build(
             started_at__gte=this_start, unit_id__in=list(unit_ids)
         ).count()
     standouts = _standouts(this_points, keys) if lens == "short" else None
-    meta["answer"] = answer(lens, clusters, meta["unit_label"], standouts)
+    quiet = (
+        _quiet_failures(project, clusters, (this_start, end), resolve)
+        if lens == "did"
+        else None
+    )
+    meta["answer"] = answer(lens, clusters, meta["unit_label"], standouts, quiet)
 
     if pts:
         bounds: dict | None = {
