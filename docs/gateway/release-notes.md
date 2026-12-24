@@ -7,6 +7,23 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The MCP pages say whether each server works
+
+- Gateway > Connectors & MCP > MCP servers & bundles shows each server as
+  Healthy or Unhealthy, with its number of tools and the last error, as the
+  gateway reports it. Before, every server read "Configured", also one that
+  could not be reached.
+- A server that the gateway has not called yet, or that waits for a person's own
+  sign-in, still reads "Configured".
+- `GET /agentcc/gateways/{id}/mcp-status/` returns `healthy`, `tool_count`,
+  `last_error` and `last_refreshed_at` with each server, and the totals of
+  tools, resources and prompts. They were always 0.
+
+Proof: `test_mcp_server_health.py`.
+
+**Who notices:** everybody who opens these pages. **What to do:** look at a
+server that now reads Unhealthy: its error is shown with it.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for

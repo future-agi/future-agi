@@ -57,6 +57,7 @@ from agentcc.services.connector_oauth_readiness import (
     installed_client_groups_fingerprint,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.mcp_server_health import reported_health
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -304,31 +305,20 @@ def _org_catalog_servers_by_app(
         status = "disabled" if not enabled else "configured"
 
         if isinstance(live, dict):
-            raw_healthy = live.get("healthy")
-            raw_error = str(live.get("last_error") or "").strip()
             raw_tools = live.get("tool_count")
             if isinstance(raw_tools, int) and raw_tools >= 0:
                 tool_count = raw_tools
             refreshed_at = live.get("last_refreshed_at")
-            if raw_healthy is True:
-                healthy = True
+            healthy = reported_health(live, cfg)
+            if healthy is True:
                 reachable = True
                 discovered = tool_count > 0 or bool(refreshed_at)
                 if discovered and isinstance(refreshed_at, str) and refreshed_at:
                     last_discovered_at = refreshed_at
                 status = "healthy" if enabled else "disabled"
-            elif raw_error or (
-                raw_healthy is False
-                and bool(refreshed_at)
-                and str(cfg.get("credential_mode") or "").strip().lower() != "per_user"
-            ):
-                # A reported error always means unreachable. A non-per_user
-                # server that previously completed a refresh (last_refreshed_at
-                # set) and later dropped to healthy=false is also unreachable
-                # rather than silently staying configured/connected. Idle
-                # per_user servers and never-refreshed shared servers with no
-                # last_error stay "configured" and count as connected.
-                healthy = False
+            elif healthy is False:
+                # A server that the gateway cannot judge yet stays "configured"
+                # and counts as connected.
                 reachable = False
                 discovered = False
                 status = "unreachable" if enabled else "disabled"
