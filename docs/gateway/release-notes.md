@@ -432,6 +432,20 @@ Proof: `TestReplicatedCancelOfAFailedBatchAnswersFailed`,
 404, and one whose dry runs passed with arguments the tool does not take.
 **What to do:** read `error.code`, and correct the arguments.
 
+### Logs shows requests over time
+
+- Gateway > Logs has a chart above the table: requests, errors and refused requests
+  per minute, hour or day. It counts the requests that the table lists, under the
+  same filters. A few errors among many requests are drawn high enough to see; the
+  numbers on hover are the exact ones.
+- Days are cut in your time zone, also when your browser sends an older name of it.
+  Before, a count per day answered 400 for such a name on a database that knows the
+  current names only.
+
+Proof: `test_the_database_gets_the_current_name_of_an_old_zone`.
+
+**Who notices:** everyone who opens Logs. **What to do:** nothing.
+
 ### A config save is refused when someone else changed the same section
 
 - `update-config` takes an optional `expected_version`, the config version that

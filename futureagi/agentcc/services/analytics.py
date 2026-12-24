@@ -10,6 +10,8 @@ from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import cache
+from importlib.resources import files
 from itertools import accumulate
 from math import ceil
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -1685,14 +1687,26 @@ class ChartWindowTooLarge(ValueError):
     """A chart window with more than MAX_CHART_BUCKETS buckets."""
 
 
+@cache
+def _renamed_zones():
+    """Old IANA zone names, each with the name it has now."""
+    data = files("tzdata").joinpath("zoneinfo", "tzdata.zi").read_text("utf-8")
+    links = (line.split() for line in data.splitlines() if line.startswith("L "))
+    return {old: name for _, name, old in links}
+
+
 def parse_time_zone(query_params):
     """The zone calendar buckets are cut in: ``tz`` when it names a known IANA
-    zone, else UTC."""
+    zone, else UTC.
+
+    Browsers still send old names (Asia/Calcutta), which the database may not
+    know, so the zone carries its name of today.
+    """
     name = (query_params.get("tz") or "").strip()
     if not name or len(name) > MAX_ZONE_NAME_LENGTH or name == UTC_ZONE_NAME:
         return UTC
     try:
-        return ZoneInfo(name)
+        return ZoneInfo(_renamed_zones().get(name, name))
     except (ZoneInfoNotFoundError, ValueError, OSError):
         return UTC
 
