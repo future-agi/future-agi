@@ -38,6 +38,7 @@ from django.db.models.fields.json import HasKey, KeyTextTransform, KeyTransform
 
 from tracer.models.topics import Topic
 from tracer.services.topics import measures, split, stats, store
+from tracer.services.topics.change_dimensions import LINKED_ID_KEYS
 from tracer.services.topics.explore import hurt_snapshot
 from tracer.services.topics.explore.moved import (
     BRIDGE,
@@ -192,7 +193,7 @@ def catalog_from_sample(sample, eval_items=()) -> list[dict]:
             continue
         n += 1
         for key, value in attrs.items():
-            if value is None or value == "":
+            if value is None or value == "" or key in LINKED_ID_KEYS:
                 continue
             entry = seen.setdefault(
                 key, {"types": Counter(), "values": set(), "count": 0}

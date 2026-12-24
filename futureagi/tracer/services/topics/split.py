@@ -37,6 +37,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from tracer.services.topics import pg_memory
+from tracer.services.topics.change_dimensions import LINKED_ID_KEYS
 from tracer.utils.skill_files_read import (
     CONTAINER_KEYS,
     PREFIX,
@@ -132,14 +133,15 @@ ID_KEYS = frozenset(
         "gen_ai.response.id",
         "gen_ai.tool.call.id",
         "call_id",
+        *LINKED_ID_KEYS,
     }
 )
 ID_RE = re.compile(
     r"(^|[._])(trace|span|session|call|response|tool\.call|conversation)[._]?id$",
     re.IGNORECASE,
 )
-# Outcomes, not groups of users: never suggested.
-NOT_GROUPS = frozenset({"status", "error_rate"})
+# Outcomes and linked ids, not groups of users: never suggested.
+NOT_GROUPS = frozenset({"status", "error_rate", *LINKED_ID_KEYS})
 
 ID_REASON = "Per-session ID: can’t be split"
 LIST_REASON = "List: can’t be split"

@@ -25,6 +25,7 @@ from urllib.parse import urlencode
 
 import structlog
 
+from tracer.services.topics.change_dimensions import LINKED_ID_KEYS
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -83,7 +84,7 @@ CHIP_LABELS = {
     "tool_name": "Tool",
     "language": "Language",
 }
-_SKIPPED_KEYS = frozenset({"user_id"})
+_SKIPPED_KEYS = frozenset({"user_id", *LINKED_ID_KEYS})
 
 LINK_FILTER_PARAM = "observeLinkFilter"
 DAY = timedelta(days=1)

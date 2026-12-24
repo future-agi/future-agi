@@ -5,7 +5,8 @@ A topic measure is read over the topic's sessions (``TopicSessionFact``) in
 PostgreSQL, never over the whole project's traces, so its same-days check is
 read there too. Each session keeps what it ran in ``attrs``: the prompt
 version (``prompt_version``, the version's name as the spans carry it, such
-as "v2.4") and the model (``model``). A prompt change's with group is the
+as "v2.4", and ``prompt_version_id``, the version the spans linked) and the
+model (``model``). A prompt change's with group is the
 topic's sessions on that version, its without group those on another version
 of the same template; a model change's with group is the sessions on that
 model, its without group those on any other model. A session that recorded
@@ -42,16 +43,18 @@ from django.db.models import (
     IntegerField,
     Q,
     Sum,
+    TextField,
     Value,
     When,
 )
 from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast, TruncDay
+from django.db.models.functions import Cast, Coalesce, TruncDay
 
 from model_hub.models.run_prompt import PromptVersion
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.v2.query_builders import why_compare
 from tracer.services.topics import measures
+from tracer.services.topics.change_dimensions import PROMPT_VERSION_ID
 from tracer.services.why import compare, topic_series
 from tracer.services.why.lanes import utc
 from tracer.utils.skill_files_read import reserved_value_key, stored_attribute_value
@@ -70,6 +73,19 @@ OTHER_RATES = (
 COST = "cost_per_session"
 COST_LABEL = "Cost per session"
 NOT_SET = compare.NOT_SET
+
+
+def level_of(kind: str, attrs: str = "attrs"):
+    """A session's value of the change's lane as an SQL expression. A prompt
+    is read by the version id the session linked (``prompt_version_id``),
+    else by its label, since labels repeat across templates."""
+    if kind == PROMPT:
+        return Coalesce(
+            KeyTextTransform(PROMPT_VERSION_ID, attrs),
+            KeyTextTransform(KEYS[PROMPT], attrs),
+            output_field=TextField(),
+        )
+    return KeyTextTransform(KEYS[kind], attrs)
 
 
 def other_lane(kind: str) -> str:
@@ -125,22 +141,41 @@ def _reading(metric: dict, prefix: str = ""):
 
 
 def prompt_values(project, ref: str, peers: list[str]) -> tuple[set, set] | None:
-    """The values a session's ``prompt_version`` holds when it ran the
-    version ``ref`` and when it ran one of its ``peers`` (the other versions
-    of its template): each version's name and its id. None when ``ref`` is
-    not a version id."""
+    """The values a session's prompt lane (``level_of``) holds when it ran
+    the version ``ref`` and when it ran one of its ``peers`` (the other
+    versions of its template): each version's id, and its name only when no
+    other template the project sees (``compare._versions``) has a version of
+    that name, since a session that kept only the name cannot be told apart
+    otherwise. None when ``ref`` is not a version id."""
     try:
         ids = [UUID(str(ref)), *(UUID(str(peer)) for peer in peers)]
     except ValueError:
         return None
-    versions = PromptVersion.no_workspace_objects.filter(id__in=ids)
-    names = dict(versions.values_list("id", "template_version"))
-    if ids[0] not in names:
+    rows = PromptVersion.no_workspace_objects.filter(id__in=ids).values_list(
+        "id", "template_version", "original_template_id"
+    )
+    found = {row[0]: row[1:] for row in rows}
+    if ids[0] not in found:
         return None
-    got = {str(ids[0]), str(names[ids[0]])}
-    other = {str(peer) for peer in ids[1:]}
-    other |= {str(names[peer]) for peer in ids[1:] if names.get(peer)}
-    return got, other - got
+    named = {name for name, _ in found.values() if name}
+    owners: dict[str, set] = {}
+    for name, template in (
+        compare._versions(project)
+        .filter(template_version__in=named)
+        .values_list("template_version", "original_template_id")
+    ):
+        owners.setdefault(name, set()).add(template)
+
+    def values(version_ids) -> set[str]:
+        kept = {str(version) for version in version_ids}
+        for version in version_ids:
+            name, template = found.get(version, (None, None))
+            if name and owners.get(name) == {template}:
+                kept.add(str(name))
+        return kept
+
+    got = values(ids[:1])
+    return got, values(ids[1:]) - got
 
 
 def model_values(ref: str) -> set[str]:
@@ -222,7 +257,7 @@ def elsewhere(project, metric, start, end, kind, got, other) -> list[dict]:
             window,
         )
         .exclude(topic_id__in=own)
-        .annotate(level=KeyTextTransform(KEYS[kind], "fact__attrs"))
+        .annotate(level=level_of(kind, "fact__attrs"))
         .annotate(side=side_case(got, other))
         .filter(side__isnull=False)
         .values("topic_id", "topic__name", "side")
@@ -272,7 +307,7 @@ def _cells(project, metric, start, end, kind, got, other) -> list[dict]:
         topic_series._facts(project, metric, start, end)
         .annotate(
             day=TruncDay("started_at", tzinfo=UTC),
-            level=KeyTextTransform(KEYS[kind], "attrs"),
+            level=level_of(kind),
             peer=KeyTextTransform(KEYS[other_lane(kind)], "attrs"),
             reading=_reading(metric),
         )
@@ -324,7 +359,7 @@ def also_moved(project, metric, start, end, kind, got, other, days) -> list[dict
         topic_series._facts(project, metric, start, end)
         .annotate(
             day=TruncDay("started_at", tzinfo=UTC),
-            level=KeyTextTransform(KEYS[kind], "attrs"),
+            level=level_of(kind),
             cost=measures._json_number("cost_usd", "metrics"),
         )
         .filter(day__in=sorted(days))
