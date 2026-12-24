@@ -123,6 +123,7 @@ vi.mock("src/api/project/saved-views", () => ({
 vi.mock("src/sections/projects/LLMTracing/common", () => ({
   useGetFilterColumns: () => ({ data: { result: [] } }),
   useGetEvalTagList: () => ({ data: { result: [] } }),
+  toBackendFilters: (filters) => filters,
 }));
 
 const aliceFilter = {
