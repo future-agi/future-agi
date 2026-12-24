@@ -24,6 +24,7 @@ import {
   validateRunOptions,
   workdirLabel,
 } from "../lib/runOptions";
+import { runningLimitOf } from "../lib/runningLimit";
 import CodeInterpreterPanel from "./CodeInterpreterPanel";
 import CommandLimit from "./CommandLimit";
 import DeletedPanel from "./DeletedPanel";
@@ -204,7 +205,7 @@ export default function RunTab({ sandbox }) {
     setRanWith({ cwd, timeoutSeconds: current.timeoutSeconds });
     exec.run(text, runPayload(current, caps), {
       waking,
-      runningLimit: caps?.maxActiveSandboxes ?? null,
+      runningLimit: runningLimitOf(caps),
     });
   };
 

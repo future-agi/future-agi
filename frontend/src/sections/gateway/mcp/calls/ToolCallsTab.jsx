@@ -26,7 +26,7 @@ import EventTime from "../../components/EventTime";
 import CopyReference from "../../logs/CopyReference";
 import { formatEventTime } from "../../utils/eventTime";
 import { formatMs } from "../../logs/logStatus";
-import { deniedByLabel, denialReason } from "../../logs/enforcement";
+import { refuserLabel, denialReason } from "../../logs/enforcement";
 import { useMCPTools } from "../hooks/useMCPConfig";
 import { useMCPToolCall, useMCPToolCalls } from "../hooks/useMCPToolCalls";
 import { useMCPReleaseFeatures } from "../hooks/useMCPReleaseFeatures";
@@ -116,7 +116,9 @@ function OutcomeCell({ value, data }) {
   const chip = <GatewayStatusChip tone={outcome.tone} label={outcome.label} />;
   const held = isHeldForApproval(data);
   const layer =
-    !held && data?.outcome === "denied" ? deniedByLabel(data.denied_by) : "";
+    !held && data?.outcome === "denied"
+      ? refuserLabel(data.error_code, data.denied_by)
+      : "";
   return (
     <Box
       sx={{
@@ -178,15 +180,36 @@ RunCell.propTypes = { value: PropTypes.string };
 // which tool on which server, how it ended, how long it took and what it cost.
 // Filters go to the API; a row opens the call's detail.
 export default function ToolCallsTab({ gatewayId }) {
-  const { explorer, download, off } = useMCPToolCallFeatures(gatewayId);
+  const { explorer, download, off, failed, loading, retry } =
+    useMCPToolCallFeatures(gatewayId);
   // Unmount the entire explorer (including menu/detail/trace state) on OFF.
-  // A switch the deployment has off says so; a status still loading or failed
-  // shows nothing here (the page reports the failed read).
+  // A switch the deployment has off says so; a status that failed says it
+  // could not be read, and one still loading shows the loading state.
   if (explorer)
     return <EnabledToolCallsTab gatewayId={gatewayId} download={download} />;
-  return off ? (
-    <NotAvailableState reason="The tool-call log is switched off for this deployment, so no calls are recorded or listed here." />
-  ) : null;
+  if (off)
+    return (
+      <NotAvailableState reason="The tool-call log is switched off for this deployment, so no calls are recorded or listed here." />
+    );
+  if (failed)
+    return (
+      <Alert
+        severity="error"
+        action={
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
+            onClick={() => retry()}
+          >
+            Try again
+          </Button>
+        }
+      >
+        Tool calls could not be loaded. The tool-call log did not answer.
+      </Alert>
+    );
+  return loading ? <StackedCardsSkeleton /> : null;
 }
 
 function EnabledToolCallsTab({ gatewayId, download }) {

@@ -23,6 +23,7 @@ import { isBusy, shortDigest } from "../lib/format";
 import { startWaitOf } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { redeployChanges } from "../lib/redeploy";
+import { replicaFilesNote } from "../lib/replicaFiles";
 import { normalizeScaling, tracesProjectOf } from "../lib/scalingTracing";
 import { useLogStream } from "../lib/useLogStream";
 import DeployProgress from "./DeployProgress";
@@ -66,10 +67,11 @@ const contentWords = ({ captureContent }) =>
   captureContent ? "with inputs and outputs" : "without inputs and outputs";
 
 /** What will be sent, before it is sent. */
-export function DeployReview({ bundle, settings, checks }) {
+export function DeployReview({ bundle, settings, checks, replicaFiles }) {
   const changes = redeployChanges(settings, checks);
   const before = changes?.scaling.before;
   const scaling = normalizeScaling(settings.scaling);
+  const filesNote = replicaFilesNote(scaling.maxReplicas, replicaFiles);
   const tracing = observeSettingOf(settings.tracing);
   const tracedBefore = changes?.tracing.known ? changes.tracing.before : null;
   const project =
@@ -128,6 +130,15 @@ export function DeployReview({ bundle, settings, checks }) {
               change={changes?.scaling}
               before={changes?.scaling.known ? replicaRange(before) : undefined}
             />
+            {filesNote && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="review-own-disk-note"
+              >
+                {filesNote}
+              </Typography>
+            )}
           </>
         )}
       </Row>
@@ -169,6 +180,8 @@ DeployReview.propTypes = {
   bundle: PropTypes.object.isRequired,
   settings: PropTypes.object.isRequired,
   checks: PropTypes.object.isRequired,
+  /** What the server says about files (lib/replicaFiles.js). */
+  replicaFiles: PropTypes.object,
 };
 
 /** The revision this wizard started, as EE reports it now. */

@@ -251,6 +251,8 @@ def remove_entry(
 
 @transaction.atomic
 def restore_entry(user, entry: Entry, note) -> Entry:
+    """Undo a removal: the entry is again what it was. One that its publisher had unlisted before
+    stays unlisted, and only a second restore, of the unlisted entry, makes it public."""
     note = text(note, "note")
     entry = locked_entry(entry)
     if entry.status == Entry.Status.LISTED:
@@ -259,6 +261,12 @@ def restore_entry(user, entry: Entry, note) -> Entry:
         raise HubError(
             "OMEGA_HUB_PUBLISHER_SUSPENDED", 409, "unsuspend the publisher first"
         )
+    removal = _last_removals([entry]).get(str(entry.pk))
+    unlisted = (
+        entry.status == Entry.Status.REMOVED
+        and removal is not None
+        and _was_unlisted(entry, removal)
+    )
     for version in entry.versions.all():
         version.status = (
             Version.Status.YANKED if version.yanked_at else Version.Status.APPROVED
@@ -278,6 +286,8 @@ def restore_entry(user, entry: Entry, note) -> Entry:
         data={"ref": entry.ref},
     )
     blocklist.lift_entry(entry, user)
+    if unlisted:
+        entry = unlist_entry(user, entry, "unlisted before the removal")
     return entry
 
 
@@ -424,12 +434,8 @@ def unsuspend_publisher(
         },
     )
     if restore_entries:
-        removals = _last_removals(entries)
         for entry in entries:
-            unlisted = _was_unlisted(entry, removals[str(entry.pk)])
             restore_entry(user, entry, note)
-            if unlisted:
-                unlist_entry(user, entry, "unlisted before the suspension")
     refs = [entry.ref for entry in entries]
     notify.unsuspended(
         publisher,

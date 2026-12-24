@@ -190092,6 +190092,16 @@
                     "type": "string",
                     "format": "date-time"
                 },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "results": {
                     "type": "array",
                     "items": {
@@ -190736,6 +190746,17 @@
                 "error_rate": {
                     "title": "Error rate",
                     "type": "number"
+                },
+                "pushed": {
+                    "title": "Pushed",
+                    "description": "Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it.",
+                    "type": "boolean"
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "description": "Why the provider is left out; present only when pushed is false.",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },

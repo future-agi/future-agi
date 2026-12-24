@@ -49,7 +49,11 @@ export const GatewayValue = React.memo(function GatewayValue({
 }) {
   if (column === "agentRunId") {
     if (!present(log.agent_run_id)) {
-      return <Typography variant="body2">{EMPTY}</Typography>;
+      return (
+        <Typography variant="body2" lineHeight="inherit">
+          {EMPTY}
+        </Typography>
+      );
     }
     const runId = String(log.agent_run_id);
     const run = runMetadataById?.get(runId);
@@ -98,12 +102,11 @@ export const GatewayValue = React.memo(function GatewayValue({
         </Box>
         <CopyReference value={runId} noun="run" />
       </Stack>
-
     );
   }
   const value = READERS[column]?.(log) ?? null;
   return (
-    <Typography variant="body2" noWrap>
+    <Typography variant="body2" lineHeight="inherit" noWrap>
       {value ?? EMPTY}
     </Typography>
   );
@@ -115,7 +118,6 @@ GatewayValue.propTypes = {
 
   runMetadataById: PropTypes.instanceOf(Map),
   observedRunMetadata: PropTypes.instanceOf(Map),
-
 };
 
 const GatewayCell = React.memo(function GatewayCell({ column, log }) {

@@ -7,9 +7,12 @@ import { RouterLink } from "src/routes/components";
 import { useIssueEpoch } from "src/api/errorFeed/epochFromIssue";
 import { useLinkedEnvironments } from "src/api/simulate-environments/evidenceReview";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import LinkProjectModal from "src/sections/simulate/environments/evidence/LinkProjectModal";
 import RetryButton from "src/sections/simulate/environments/workspace/improvements/RetryButton";
 import ShipButton from "src/sections/simulate/environments/workspace/improvements/ShipButton";
+import { WORKSPACE_COPY } from "src/sections/simulate/environments/workspace/workspace.constants";
 
 import IssueContinueButton from "./IssueContinueButton";
 
@@ -24,6 +27,7 @@ export default function IssueEpochAction({
   onOpenDrawer,
 }) {
   const [linking, setLinking] = useState(false);
+  const { canRun } = useSimulationAccess();
   const { allowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const { status, known } = useIssueEpoch({ clusterId, projectId });
   const linked = useLinkedEnvironments(projectId, {
@@ -56,19 +60,22 @@ export default function IssueEpochAction({
   if (unlinked) {
     return (
       <>
-        <Button
-          size="small"
-          variant="contained"
-          color="primary"
-          startIcon={
-            <Iconify icon="solar:link-minimalistic-2-linear" width={13} />
-          }
-          onClick={() => setLinking(true)}
-          data-testid="issue-link-agent"
-        >
-          Link agent
-        </Button>
-        {linking && (
+        <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={!canRun}
+            startIcon={
+              <Iconify icon="solar:link-minimalistic-2-linear" width={13} />
+            }
+            onClick={() => setLinking(true)}
+            data-testid="issue-link-agent"
+          >
+            Link agent
+          </Button>
+        </ViewerLock>
+        {linking && canRun && (
           <LinkProjectModal
             projectId={projectId}
             onClose={() => setLinking(false)}
@@ -81,17 +88,21 @@ export default function IssueEpochAction({
       </>
     );
   }
+  const locked = !canRun && action.kind === "run";
   return (
-    <Button
-      size="small"
-      variant="contained"
-      color="primary"
-      startIcon={<Iconify icon="solar:magic-stick-3-linear" width={13} />}
-      onClick={onOpenDrawer}
-      data-testid="issue-run-epoch"
-    >
-      {action.label}
-    </Button>
+    <ViewerLock locked={locked} title={WORKSPACE_COPY.viewer.run}>
+      <Button
+        size="small"
+        variant="contained"
+        color="primary"
+        disabled={locked}
+        startIcon={<Iconify icon="solar:magic-stick-3-linear" width={13} />}
+        onClick={onOpenDrawer}
+        data-testid="issue-run-epoch"
+      >
+        {action.label}
+      </Button>
+    </ViewerLock>
   );
 }
 

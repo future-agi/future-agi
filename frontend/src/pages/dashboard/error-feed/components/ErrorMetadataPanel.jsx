@@ -986,6 +986,7 @@ function Integrations({
   projectId,
   externalIssueUrl,
   externalIssueId,
+  readOnly = false,
 }) {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -1015,6 +1016,7 @@ function Integrations({
       openExternal(externalIssueUrl);
       return;
     }
+    if (readOnly) return;
     if (!linearConnected) {
       navigate(paths.dashboard.settings.integrations);
       return;
@@ -1060,7 +1062,7 @@ function Integrations({
           : "Not connected";
   const linearAction = linked
     ? `View ${externalIssueId ?? "issue"}`
-    : linearLoading
+    : readOnly || linearLoading
       ? null
       : linearConnected
         ? "Create issue"
@@ -1109,6 +1111,7 @@ Integrations.propTypes = {
   projectId: PropTypes.string,
   externalIssueUrl: PropTypes.string,
   externalIssueId: PropTypes.string,
+  readOnly: PropTypes.bool,
 };
 
 // Backend returns `"llm_judge" | "deterministic"` — EvalRow expects
@@ -1494,6 +1497,7 @@ export default function ErrorMetadataPanel({ error }) {
               projectId={error?.project_id}
               externalIssueUrl={error?.external_issue_url}
               externalIssueId={error?.external_issue_id}
+              readOnly={readOnlyTriage}
             />
           )}
         </Stack>
