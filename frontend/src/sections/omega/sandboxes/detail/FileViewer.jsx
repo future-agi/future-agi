@@ -29,6 +29,9 @@ const saveError = (error) =>
     ? new Error("The sandbox went to sleep. Resume it and save again.")
     : error;
 
+/** How often Save starts again when the file changes while it is written. */
+const SAVE_ROUNDS = 3;
+
 const isText = (file) => file?.encoding === "utf8" && !file.truncated;
 
 /** A draft over a file's current text. */
@@ -70,7 +73,9 @@ function mayReplace(draft, now) {
  *
  * Text that is not saved is kept (lib/fileDrafts) until it is saved or
  * discarded. Save reads the file again first: when it changed in the sandbox
- * since Edit was pressed, nothing is written and the person decides.
+ * since Edit was pressed, nothing is written and the person decides. The write
+ * itself replaces only the file just read, so of two people who save at the
+ * same moment the second one decides too.
  */
 export default function FileViewer({
   sandboxId,
@@ -113,22 +118,40 @@ export default function FileViewer({
     sandboxId,
     path,
     async (api, sent) => {
-      const now = await readFile(api, sandboxId, path).catch((error) => {
-        if (error?.pathGone) return null;
-        throw saveError(error);
-      });
-      if (!mayReplace(sent, now)) {
-        setFound({ now, at: Date.now() });
-        return { file: now, saved: false };
+      for (let round = 1; round <= SAVE_ROUNDS; round += 1) {
+        const now = await readFile(api, sandboxId, path).catch((error) => {
+          if (error?.pathGone) return null;
+          throw saveError(error);
+        });
+        if (!mayReplace(sent, now)) {
+          setFound({ now, at: Date.now() });
+          return { file: now, saved: false };
+        }
+        // The line ends are the file's own, also when they changed meanwhile.
+        const crlf = isText(now) ? usesCrlf(now.content) : sent.crlf;
+        const content = fromEditorText(sent.text, crlf);
+        // Only over the file just read: somebody else may save at this moment.
+        const written = await api
+          .writeFile(sandboxId, path, content, now)
+          .catch((error) => {
+            if (error?.code === "file_changed") return null;
+            throw error;
+          });
+        if (written)
+          return {
+            file: {
+              ...written,
+              path,
+              encoding: "utf8",
+              content,
+              truncated: false,
+            },
+            saved: true,
+          };
       }
-      // The line ends are the file's own, also when they changed meanwhile.
-      const crlf = isText(now) ? usesCrlf(now.content) : sent.crlf;
-      const content = fromEditorText(sent.text, crlf);
-      const written = await api.writeFile(sandboxId, path, content);
-      return {
-        file: { ...written, path, encoding: "utf8", content, truncated: false },
-        saved: true,
-      };
+      throw new Error(
+        "The file keeps changing in the sandbox, so it was not saved. Save again in a moment.",
+      );
     },
     {
       onSaved: (now, sent) => {
