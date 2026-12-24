@@ -520,15 +520,38 @@ func TestBackgroundCost_BookingKnowsWhoseProviderServed(t *testing.T) {
 
 // A stream is priced from its own last event.
 func TestBackgroundCost_FinishedStreamIsNotBookedAgain(t *testing.T) {
-	forEachCostStore(t, func(t *testing.T, store string) {
-		g := newCostGateways(t, store, ownProvider(backgroundOrgKey, nil))
-		if w := g.create(g.a, `,"background":true,"stream":true`); !strings.Contains(w.Body.String(), "response.completed") {
-			t.Fatalf("stream: %s", w.Body)
+	streamTo := func(ctx context.Context, g *costGateways, client http.ResponseWriter) {
+		req := httptest.NewRequestWithContext(ctx, "POST", "/v1/responses", strings.NewReader(costRequest+`,"background":true,"stream":true}`))
+		req.Header.Set("Authorization", "Bearer "+g.payer[g.a])
+		for k, v := range costHeaders {
+			req.Header.Set(k, v)
 		}
-		g.wantBooked("after the stream", 1)
-		g.get(g.b, 200, "resp_bg")
-		g.wantBooked("after a GET", 1)
-	})
+		g.a.httpServer.Handler.ServeHTTP(client, req)
+	}
+	for name, client := range map[string]func(leave context.CancelFunc) http.ResponseWriter{
+		"the client stays": func(context.CancelFunc) http.ResponseWriter { return httptest.NewRecorder() },
+		"the client leaves after the last event": func(leave context.CancelFunc) http.ResponseWriter {
+			return &leavingClient{ResponseRecorder: httptest.NewRecorder(), leave: leave, readsLast: true}
+		},
+		"the client leaves before the last event": func(leave context.CancelFunc) http.ResponseWriter {
+			return &leavingClient{ResponseRecorder: httptest.NewRecorder(), leave: leave}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachCostStore(t, func(t *testing.T, store string) {
+				g := newCostGateways(t, store, ownProvider(backgroundOrgKey, nil))
+				ctx, leave := context.WithCancel(t.Context())
+				defer leave()
+				streamTo(ctx, g, client(leave))
+				g.wantBooked("after the stream", 1)
+				g.get(g.b, 200, "resp_bg")
+				g.wantBooked("after a GET", 1)
+				if n := len(g.logged()); n != 1 {
+					t.Errorf("%d log entries, want the request's own", n)
+				}
+			})
+		})
+	}
 }
 
 func TestBackgroundCost_PrepaidCreditIsNeverCharged(t *testing.T) {
@@ -557,6 +580,20 @@ func TestBackgroundCost_PrepaidCreditIsNeverCharged(t *testing.T) {
 				t.Errorf("the refusal is logged as %q", text)
 			}
 		})
+	}
+}
+
+func TestBackgroundCost_RevokedKeyStillPays(t *testing.T) {
+	g := newCostGateways(t, "memory", ownProvider(backgroundOrgKey, nil))
+	g.create(g.a, `,"background":true`)
+	if !g.keys.Revoke(g.payerKey) {
+		t.Fatal("the key was not revoked")
+	}
+	g.get(g.b, 200, "the answer")
+	g.wantBooked("after the answer", 1)
+	entries := g.logged()
+	if len(entries) != 2 || entries[1]["settles_request"] != true || entries[1]["auth_key_id"] != g.payerKey {
+		t.Errorf("log entries = %v, want the request and its cost, for the key that was revoked", entries)
 	}
 }
 

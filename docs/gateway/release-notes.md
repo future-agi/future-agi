@@ -458,6 +458,37 @@ faster. A script that sent `limit` to this endpoint now gets that many
 versions, or a 400 above 100; it was ignored before. **What to do:** such a
 script must follow `next_before_version`, or leave `limit` out.
 
+### The cost of a background response is booked when its answer is read
+
+- The first `GET /v1/responses/{id}` that returns the final answer of a
+  background response books its cost, once, for the key that created it. The
+  cost counts in the budgets of the key, the user, the team, the tags and the
+  organization, in the period of that `GET`.
+- The request's log then shows the tokens and the cost of the answer. It stays
+  one request in the log, in the analytics and in the usage that is billed.
+- The cost is unknown until that first `GET`. An answer that is never read
+  through the gateway is never booked, and nothing is held for it in a budget.
+- The `request.completed` webhook is sent when the response is created, so it
+  has no cost.
+- A key that pays from prepaid credit still cannot send `background: true`: 400
+  `usage_unavailable`. The message now says that the usage is known only when
+  the answer is read.
+- A response that an older gateway created, or whose final answer an older
+  gateway read first, is not booked. An older backend does not take the late
+  cost, so the log keeps the request without one.
+
+Proof: `TestBackgroundCost_FirstReadOfTheAnswerBooksIt`,
+`TestBackgroundCost_ReadsAtTheSameTimeBookItOnce`,
+`TestBackgroundCost_CountsAgainstTheOrgsBudget`,
+`TestBackgroundCost_FinishedStreamIsNotBookedAgain`,
+`TestBackgroundCost_PrepaidCreditIsNeverCharged`,
+`agentcc/tests/test_late_request_cost.py`.
+
+**Who notices:** organizations that send background responses on their own
+provider key: their recorded spend goes up, and a budget can now refuse requests
+because of it. **What to do:** update the backend before the gateway, and check
+that the budgets have room for this spend.
+
 ### Background responses finish, and responses continue on every replica, with Redis
 
 - With Redis, `GET /v1/responses/{id}` of a background response asks the
@@ -473,6 +504,9 @@ script must follow `next_before_version`, or leave `limit` out.
   the provider for it again and returns it whole, up to 10 MiB; a larger one
   answers 502. It can be read as long as the provider keeps it, and at most 24
   hours after the request. The 409 above applies to it also after a first read.
+- While Redis is at its memory limit, a `GET` of a final background answer that
+  Redis should store answers 503 `store_unavailable`, until memory is free. An
+  answer over 4 MiB is still returned.
 - Stored responses are kept in Redis only, not also in the memory of the
   gateway.
 - Responses stored before the update can still be read. An unfinished one stays
@@ -1582,7 +1616,7 @@ held in the period it started in; other replicas do not count it in the new
 one. Other replicas count a live speech session for its first 40 seconds only.
 
 A Responses call with `background: true` on the organization's own provider
-key is recorded without a cost, so a budget does not count it.
+key holds nothing. A budget counts its cost when its final answer is first read.
 
 An estimate that is counted because the answer has no cost includes the
 request's output limit up to 4,096 tokens, so a short answer is counted too
@@ -5368,7 +5402,7 @@ usage for it. A `/v1/responses` request with `background: true` that would
 be paid from prepaid credit (a managed key's own balance) is now refused
 before the provider is called, with 400 `usage_unavailable`, streamed or
 not. A background response goes on after its stream or its queued answer,
-and its usage never passes through the gateway, so it cannot be priced.
+and its usage is known only when its answer is read, which may be never.
 Send it without `background`. Before, it was sent, and served unpriced. The
 refusal comes after the key is authenticated, as the gateway's other
 refusals of a request do: a managed key without access to the model gets
