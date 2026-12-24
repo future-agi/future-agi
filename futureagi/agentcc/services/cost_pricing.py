@@ -40,9 +40,13 @@ def log_cost_source(log: Any) -> str:
 
 def is_unpriced_log(log: Any) -> bool:
     """Return True when ``log`` is tagged unpriced with zero or missing cost."""
-    if log_cost_source(log) != COST_SOURCE_UNPRICED:
+    return is_unpriced(log_cost_source(log), getattr(log, "cost", None))
+
+
+def is_unpriced(cost_source: Any, cost: Any) -> bool:
+    """Return True when nothing priced a request: its cost is unknown, not 0."""
+    if cost_source != COST_SOURCE_UNPRICED:
         return False
-    cost = getattr(log, "cost", None)
     if cost is None or cost == "":
         return True
     try:

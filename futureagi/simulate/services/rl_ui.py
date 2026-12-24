@@ -145,12 +145,14 @@ def _resolve_run_filter(
                 environment=target.environment,
             )
         elif target.suite_release is not None:
-            org = getattr(request, "organization", None) or getattr(
-                request.user, "organization", None
-            )
-            if org is None:
+            if target.organization is None or target.workspace is None:
                 raise _run_not_found()
-            qs = qs.filter(organization=org, suite_release=target.suite_release)
+            qs = qs.filter(
+                Q(suite_release=target.suite_release)
+                | Q(target_key=target.run_target_key),
+                organization=target.organization,
+                workspace=target.workspace,
+            )
         else:
             raise _run_not_found()
         training_run = qs.first()
@@ -1271,12 +1273,18 @@ def _read_session_log_lines(log_key: str) -> list[dict[str, Any]]:
         try:
             row = json.loads(raw_line)
         except ValueError:
-            lines.append({"at": None, "level": "info", "text": raw_line})
+            lines.append(
+                {"at": None, "level": "info", "text": redact_log_text(raw_line)}
+            )
             continue
         if isinstance(row, Mapping):
-            lines.append(rl_sessions.normalize_episode_log_row(row))
+            normalized = rl_sessions.normalize_episode_log_row(row)
+            normalized["text"] = redact_log_text(str(normalized.get("text") or ""))
+            lines.append(normalized)
         else:
-            lines.append({"at": None, "level": "info", "text": str(row)})
+            lines.append(
+                {"at": None, "level": "info", "text": redact_log_text(str(row))}
+            )
     return lines
 
 
@@ -1358,11 +1366,17 @@ def _hosted_attempt_log_lines(
         .only("logged_at", "severity_text", "body")
     )
     if entries:
+        from simulate.services.hosted_harness_read_scrub import (
+            resolve_job_read_scrub_context,
+            scrub_log_text_for_read,
+        )
+
+        scrub_ctx = resolve_job_read_scrub_context(getattr(execution, "job", None))
         return [
             {
                 "at": entry.logged_at.isoformat() if entry.logged_at else None,
                 "level": (entry.severity_text or "info").lower(),
-                "text": redact_log_text(entry.body or ""),
+                "text": scrub_log_text_for_read(entry.body or "", scrub_ctx),
             }
             for entry in entries
         ], False

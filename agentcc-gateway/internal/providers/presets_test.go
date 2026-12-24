@@ -172,6 +172,40 @@ func TestPreset_AtlasCloud(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// 4d. applyProviderPreset — known type "deepinfra" uses /v1/openai prefix
+// ---------------------------------------------------------------------------
+
+func TestPreset_DeepInfra(t *testing.T) {
+	cfg := &config.ProviderConfig{
+		Type: "deepinfra",
+	}
+	applyProviderPreset(cfg)
+
+	// DeepInfra serves OpenAI-compatible routes under /v1/openai.
+	wantURL := "https://api.deepinfra.com"
+	wantFmt := "openai"
+	wantPrefix := "/v1/openai"
+
+	if cfg.BaseURL != wantURL {
+		t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, wantURL)
+	}
+	if cfg.APIFormat != wantFmt {
+		t.Errorf("APIFormat = %q, want %q", cfg.APIFormat, wantFmt)
+	}
+	if cfg.APIPathPrefix == nil {
+		t.Fatal("APIPathPrefix = nil, want a stated prefix")
+	}
+	if *cfg.APIPathPrefix != wantPrefix {
+		t.Errorf("APIPathPrefix = %q, want %q", *cfg.APIPathPrefix, wantPrefix)
+	}
+
+	wantChat := "https://api.deepinfra.com/v1/openai/chat/completions"
+	if got := cfg.EndpointURL("/v1/chat/completions"); got != wantChat {
+		t.Errorf("EndpointURL(/v1/chat/completions) = %q, want %q", got, wantChat)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // 5. applyProviderPreset — explicit BaseURL is NOT overridden by preset
 // ---------------------------------------------------------------------------
 
@@ -223,7 +257,7 @@ func TestPreset_KnownProvidersComplete(t *testing.T) {
 		"mistral":     {BaseURL: "https://api.mistral.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"together":    {BaseURL: "https://api.together.xyz", APIFormat: "openai", PathPrefix: "/v1"},
 		"fireworks":   {BaseURL: "https://api.fireworks.ai/inference", APIFormat: "openai", PathPrefix: "/v1"},
-		"deepinfra":   {BaseURL: "https://api.deepinfra.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"deepinfra":   {BaseURL: "https://api.deepinfra.com", APIFormat: "openai", PathPrefix: "/v1/openai"},
 		"perplexity":  {BaseURL: "https://api.perplexity.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"cerebras":    {BaseURL: "https://api.cerebras.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"xai":         {BaseURL: "https://api.x.ai", APIFormat: "openai", PathPrefix: "/v1"},

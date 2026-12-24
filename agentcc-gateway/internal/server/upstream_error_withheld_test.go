@@ -868,9 +868,10 @@ func TestWithheldProviderErrorKeepsOtherErrors(t *testing.T) {
 			if got == tc.err || !errors.As(got, &withheld) {
 				t.Fatalf("withheldProviderError returned %T, want a copy of the APIError", got)
 			}
-			if withheld.Status != http.StatusBadGateway || withheld.Type != models.ErrTypeUpstream || withheld.Code != "provider_401" || withheld.Message != upstreamErrorWithheld {
+			wantCode := fmt.Sprintf("provider_%d", tc.status)
+			if withheld.Status != http.StatusBadGateway || withheld.Type != models.ErrTypeUpstream || withheld.Code != wantCode || withheld.Message != upstreamErrorWithheld {
 				t.Errorf("withheld error = %d %q %q %q, want %d %q %q with the fixed message",
-					withheld.Status, withheld.Type, withheld.Code, withheld.Message, http.StatusBadGateway, models.ErrTypeUpstream, "provider_401")
+					withheld.Status, withheld.Type, withheld.Code, withheld.Message, http.StatusBadGateway, models.ErrTypeUpstream, wantCode)
 			}
 			if original := tc.err.(*models.APIError); original.Message != message {
 				t.Errorf("the provider's error now has message %q, want it left as it was", original.Message)
@@ -1175,7 +1176,14 @@ func TestAssistantsProviderErrorWithCredentialIsWithheld(t *testing.T) {
 					resp, body := gatewayCall(t, route.method, gateway+route.path, tc.caller, route.body)
 
 					assertWithheldLoggedStatus(t, logged(withheldLogMessage), tc.withheld, withheldStatus)
-					assertOpenAIFailure(t, resp.StatusCode, body, withheldStatus, "invalid_api_key", tc.withheld)
+					wantCode := "invalid_api_key"
+					if tc.withheld {
+						wantCode = fmt.Sprintf("provider_%d", withheldStatus)
+					}
+					assertOpenAIFailure(t, resp.StatusCode, body, withheldStatus, wantCode, tc.withheld)
+					if tc.withheld && (strings.Contains(body, "invalid_request_error") || strings.Contains(body, "invalid_api_key")) {
+						t.Errorf("withheld answer kept upstream type/code: %s", body)
+					}
 				})
 			}
 		})
@@ -1205,18 +1213,16 @@ func TestAssistantsProviderErrorFromPlainBodyWithCredentialIsWithheld(t *testing
 
 					resp, body := gatewayCall(t, route.method, gateway+route.path, tc.caller, route.body)
 
-					registered := strings.Contains(tc.message, withheldFixtureValue) || strings.Contains(tc.message, withheldFixtureEscaped)
-					withheld := tc.withheld && !registered
-					assertWithheldLoggedStatus(t, logged(withheldLogMessage), withheld, withheldStatus)
+					assertWithheldLoggedStatus(t, logged(withheldLogMessage), tc.withheld, withheldStatus)
 					var payload models.ErrorResponse
 					if err := json.Unmarshal([]byte(body), &payload); err != nil {
 						t.Fatalf("not an OpenAI error body: %v\n%s", err, body)
 					}
 					if resp.StatusCode != http.StatusBadGateway || payload.Error.Type != models.ErrTypeUpstream {
-						t.Errorf("error = %d %q, want the upstream's failure %d %q",
+						t.Errorf("error = %d %q, want %d %q",
 							resp.StatusCode, payload.Error.Type, http.StatusBadGateway, models.ErrTypeUpstream)
 					}
-					assertWithheldMessage(t, resp.StatusCode, body, payload.Error.Message, withheld)
+					assertWithheldMessage(t, resp.StatusCode, body, payload.Error.Message, tc.withheld)
 					credentials := []string{withheldFixtureValue, withheldFixtureEscaped}
 					if tc.caller == withheldOrgCaller {
 						credentials = append(credentials, withheldOrgKey, withheldOrgKeyEscaped)
@@ -1270,7 +1276,14 @@ func TestAssistantsUnfollowedRedirectErrorWithCredentialIsWithheld(t *testing.T)
 					resp, body := gatewayCall(t, route.method, gateway+route.path, tc.caller, route.body)
 
 					assertWithheldLoggedStatus(t, logged(withheldLogMessage), tc.withheld, status)
-					assertOpenAIFailure(t, resp.StatusCode, body, http.StatusBadGateway, "invalid_api_key", tc.withheld)
+					wantCode := "invalid_api_key"
+					if tc.withheld {
+						wantCode = fmt.Sprintf("provider_%d", status)
+					}
+					assertOpenAIFailure(t, resp.StatusCode, body, http.StatusBadGateway, wantCode, tc.withheld)
+					if tc.withheld && (strings.Contains(body, "invalid_request_error") || strings.Contains(body, "invalid_api_key")) {
+						t.Errorf("withheld redirect answer kept upstream type/code: %s", body)
+					}
 				})
 			}
 		})
