@@ -637,8 +637,10 @@ WaterfallColumn.propTypes = {
 };
 
 // A step's tooltip: its change split into how the topic was served and how
-// many asked, then where a click goes.
-function stepTip(column, unit, mode) {
+// many asked, then where a click goes. With `some`, only some sessions have a
+// value of the measure (a vote): the second part is the topic's share of those,
+// which is not how many asked.
+function stepTip(column, unit, mode, some) {
   const item = column.item ?? {};
   if (column.kind === "others") {
     const names = item.childNames ?? [];
@@ -665,9 +667,14 @@ function stepTip(column, unit, mode) {
   else if (item.before === null || (mode === "count" && item.before === 0))
     lines.push("Nothing to compare with in the period before");
   else if (parts) {
+    const fewer = (parts.volume ?? 0) < 0;
     lines.push(`Got worse or better: ${stepText(parts.rate, unit)}`);
     lines.push(
-      `${(parts.volume ?? 0) < 0 ? "Fewer" : "More"} people asked: ${stepText(parts.volume, unit)}`,
+      `${
+        some
+          ? `${fewer ? "Smaller" : "Larger"} share of the sessions with a value`
+          : `${fewer ? "Fewer" : "More"} people asked`
+      }: ${stepText(parts.volume, unit)}`,
     );
   }
   if (item.expected_handoff) lines.push("Handing over is expected here");
@@ -845,7 +852,12 @@ function MovedView({ data, open, compare, filtered = false, units = null }) {
                         go: "Click to pick what to compare with",
                       }
                     : undefined
-                  : stepTip(shown, model.unit, model.mode)
+                  : stepTip(
+                      shown,
+                      model.unit,
+                      model.mode,
+                      data.extra?.measured < data.extra?.sessions,
+                    )
               }
             />
           );

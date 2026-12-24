@@ -380,6 +380,23 @@ describe("What moved", () => {
     expect(tip).toHaveTextContent("Click to open Refund status");
   });
 
+  it("says a topic's share of the votes moved, not how many asked", async () => {
+    // Only some sessions have a value of the measure.
+    reads.views.moved = {
+      ...moved,
+      extra: { ...moved.extra, sessions: 5000, measured: 357 },
+    };
+    setup("moved");
+    fireEvent.mouseOver(
+      screen.getByRole("button", { name: "Refund status: −2.1, worse" }),
+    );
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(
+      "Smaller share of the sessions with a value: −0.1",
+    );
+    expect(tip).not.toHaveTextContent("people asked");
+  });
+
   it("lets the anchors pick what to compare with", () => {
     reads.views.moved = moved;
     const onPick = vi.fn();

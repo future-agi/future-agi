@@ -18,11 +18,13 @@ from tracer.models.topics import TopicStatus
 from tracer.services.topics import (
     analytics,
     changes,
+    hour_counts,
     measures,
     split,
     store,
     topic_detail,
 )
+from tracer.services.topics.explore import moved
 from tracer.tests._topics import live, topic
 from tracer.tests.test_topics_overview_1_changes import (
     LAST_WEEK,
@@ -234,6 +236,68 @@ def _move(made, owner, sub):
         assigned_by="centroid",
         taxonomy_version=1,
     )
+
+
+# ── One rate for one topic ──────────────────────────────────────────────────
+@pytest.mark.parametrize("counted", [False, True], ids=["units", "hour counts"])
+@pytest.mark.parametrize(
+    "measure",
+    ["thumbs_down_rate", f"eval:{EVAL_ID}", "cost_per_session", "sentiment_avg"],
+)
+def test_what_moved_starts_and_ends_at_the_lists_numbers(refunds, measure, counted):
+    """The two ends of What moved are the topic's row (its sub-topics' steps)
+    and the page's total (every topic's), though a part with few of the
+    readings has most of the sessions."""
+    project = refunds.project
+    parts = [
+        topic(project, name, parent=refunds, first_seen_at=OLD)
+        for name in ("Partial", "Full")
+    ]
+    billing = topic(project, "Billing", first_seen_at=OLD)
+    how = {**RATES, **NUMBERS}[measure]
+    # Sessions, readings and bad ones, of each part and of Billing.
+    weeks = {
+        THIS_WEEK: ((30, 3, 3), (6, 6, 1), (20, 4, 2)),
+        LAST_WEEK: ((5, 5, 1), (25, 2, 2), (10, 9, 0)),
+    }
+    for week, (partial, full, other) in weeks.items():
+        for owner, sub, (n, read, bad) in (
+            (refunds, parts[0], partial),
+            (refunds, parts[1], full),
+            (billing, None, other),
+        ):
+            for index in range(n):
+                fields = how(index < bad) if index < read else {}
+                made = fact(project, owner, started_at=week, **fields)
+                if sub is not None:
+                    _move(made, owner, sub)
+    if counted:
+        hour_counts.roll_up(project.id)
+
+    def ends(topic_id=None):
+        found = moved.compute(
+            project,
+            lens="want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id=measure,
+            unit_ids=None,
+            topic_id=topic_id,
+            params={},
+            source="live",
+        )
+        assert found["extra"]["mode"] == "compare"
+        return found["extra"]["start"]["value"], found["extra"]["end"]["value"]
+
+    listed = overview(project, measure)
+    [row] = [r for r in listed["topics"] if r["name"] == "Refunds"]
+    for shown, (start, end) in (
+        (row["measure"], ends(str(refunds.id))),
+        (listed["totals"]["measure"], ends()),
+    ):
+        # As the card rounds its two ends.
+        assert start == pytest.approx(shown["previous"], abs=0.0051)
+        assert end == pytest.approx(shown["value"], abs=0.0051)
 
 
 # ── The count itself ────────────────────────────────────────────────────────

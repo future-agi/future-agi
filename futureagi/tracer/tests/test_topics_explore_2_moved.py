@@ -28,6 +28,7 @@ def row(key, n, v, **extra):
         "name": f"Topic {key}",
         "n": n,
         "v": v,
+        "measured": n if v is not None else 0,
         "hidden": False,
         "sorting": False,
         "expected_handoff": False,
@@ -206,6 +207,20 @@ def test_decompose_steps_sum_to_the_change():
     # every step is its rate part plus its volume part
     for step in res["steps"]:
         assert step["d"] == pytest.approx(step["rate"] + step["volume"], abs=1e-12)
+
+
+def test_a_topic_weighs_as_many_sessions_as_have_a_reading():
+    """Votes on few sessions: the ends are the votes of every topic together,
+    as the list counts them, not a mean of the topics by their sessions."""
+    now = [row("a", 1000, 0.5, measured=40), row("b", 100, 0.1, measured=60)]
+    prev = [row("a", 100, 0.2, measured=10), row("b", 2000, 0.1, measured=30)]
+    res = moved.decompose(now, prev)
+    assert res["end"] == pytest.approx((20 + 6) / 100)
+    assert res["start"] == pytest.approx((2 + 3) / 40)
+    assert sum(s["d"] for s in res["steps"]) == pytest.approx(res["end"] - res["start"])
+    assert [(s["w"], s["w2"]) for s in res["steps"]] == [(0.4, 0.25), (0.6, 0.75)]
+    assert moved.pull(now)["end"] == pytest.approx(0.26)
+    assert moved.topic_pull(now, 0.3)["end"] == pytest.approx(0.26)
 
 
 def test_decompose_new_topic_has_no_volume_part():

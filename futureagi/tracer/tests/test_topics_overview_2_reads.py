@@ -1022,9 +1022,10 @@ def test_a_page_looks_for_a_rare_vote_once(world, looked):
     assert cell(page, "measure")["value"] == 0.5
     assert cell(page, "measure")["previous"] == 1.0
     assert [sub["measure"]["value"] for sub in page["subtopics"]] == [0.0]
-    # Refunds 6 at 50%, Billing 5 at 100%; the week before, Refunds at 100%.
+    # The list's own total: 2 of the week's 3 votes, however many sessions
+    # each topic has; the week before, Refunds at 100%.
     steps = moved_view(world)["extra"]
-    assert (steps["start"]["value"], steps["end"]["value"]) == (1.0, 0.727)
+    assert (steps["start"]["value"], steps["end"]["value"]) == (1.0, 0.667)
     assert looked == [1]
 
 
