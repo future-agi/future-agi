@@ -262,6 +262,24 @@ func TestAStreamHasTheTimeoutForItsFirstWords(t *testing.T) {
 	}
 }
 
+// roleChunk names the speaker of an answer, and nothing of the answer.
+const roleChunk = "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\n\n"
+
+func TestARoleIsNotTheFirstWords(t *testing.T) {
+	for _, route := range []streamRoute{chatRoute, translatedRoute, genaiTranslatedRoute, completionsRoute} {
+		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
+			plugin := &callEndPlugin{}
+			gateway, _ := limitedGateway(t, waitingUpstream(t, "", "", roleChunk).URL, testStreamLimit, time.Minute, 10*testStreamLimit, plugin)
+			began := time.Now()
+			_, body := postStream(t, gateway, route, nil)
+			if took := time.Since(began); took > 5*testStreamLimit || plugin.status.Load() != http.StatusGatewayTimeout {
+				t.Errorf("recorded as %d after %s, want 504 after about %s: %s", plugin.status.Load(), took, testStreamLimit, body)
+			}
+		})
+	}
+}
+
 // Nothing has been sent to the caller then, so the next model can answer.
 func TestAFallbackAnswersForAProviderThatOnlyKeepsAlive(t *testing.T) {
 	stream := streamEndUpstreams["/messages"]
@@ -370,7 +388,7 @@ func TestAFallbackHasTheTimeoutsForItsOwnFirstWords(t *testing.T) {
 	thinks := events[0] + strings.Replace(events[1], `"content_block":{"type":"text","text":""}`, `"content_block":{"type":"thinking","thinking":""}`, 1)
 	for name, lead := range map[string]string{
 		"keep-alives":              "",
-		"a role, then keep-alives": "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\n\n",
+		"a role, then keep-alives": roleChunk,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

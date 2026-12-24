@@ -656,8 +656,8 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	anyChunk := false
 	consumeChunk := func(chunk models.StreamChunk) error {
 		// The first chunk can be a role alone. A second one shows that the model
-		// works, in whatever form it does.
-		if anyChunk || chunkShowsWork(chunk) {
+		// works, in whatever form it does. A keep-alive sent as data has no choice.
+		if (anyChunk && len(chunk.Choices) > 0) || chunkShowsWork(chunk) {
 			models.StreamStarted(ctx)
 		}
 		anyChunk = true
