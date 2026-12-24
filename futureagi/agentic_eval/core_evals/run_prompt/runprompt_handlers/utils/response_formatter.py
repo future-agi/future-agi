@@ -27,8 +27,8 @@ logger = structlog.get_logger(__name__)
 
 
 def resolve_pricing_model(
-    requested_model: Optional[str],
-    response_model: Optional[str],
+    requested_model: str | None,
+    response_model: str | None,
 ) -> str:
     """Resolve the model name for pricing, keeping the requested provider prefix."""
     req = (requested_model or "").strip()
@@ -295,7 +295,7 @@ class ResponseFormatter:
     def build_streaming_metadata(
         chunk: Any,
         start_time: float,
-        model: Optional[str] = None,
+        model: str | None = None,
     ) -> Dict[str, Any]:
         """
         Build metadata from the final streaming chunk.
