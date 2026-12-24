@@ -220,7 +220,10 @@ def test_a_replacement_stays_with_its_person_and_its_workspace(
         name="Second workspace", organization=organization, created_by=user
     )
     client, _ = client_of("admin", second)
-    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(workspace=None)
+    # A key of the whole organization, seen from every workspace.
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(
+        workspace=None, project=None
+    )
 
     response = _replace(client, old_key)
 
