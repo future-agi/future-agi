@@ -1803,6 +1803,24 @@ Proof: `TestLogFlusher_NetworkGoesOnWhileAFlushEncodes`,
 `TestEncodeLogs_WritesTheBytesOfOneMarshal`,
 `TestLogFlusher_FlushAfterAFailureDoesNotRest`.
 
+### Credits, budgets and rate limits use Redis again by themselves after an outage
+
+After Redis was away, or when the gateway started before Redis, a gateway could
+stay without it although Redis was back: calls on Future AGI credits got 503,
+and rate limits and budgets counted on each gateway alone. These stores now
+return to Redis with the first call after the 15-second pause.
+
+A Redis that does not answer now ends a store's call at the store's own time
+limit (200 ms to 2 seconds) on every gateway. Before, a gateway that may start
+without Redis waited for `redis.timeout`.
+
+Proof: `TestStoreAloneRecoversFromAnOutage`,
+`TestOneCallerProbesAfterTheCooldown`,
+`TestSilentRedisEndsACreditCallAtTheStoresLimit`.
+
+**Who notices:** operators of a gateway with Redis. **What to do:** nothing; a
+restart after a Redis outage is no longer needed.
+
 ### Revoking a key holds when the gateway breaks the connection
 
 When the gateway closed or reset the connection in the middle of its answer,
