@@ -115959,7 +115959,7 @@
             "get": {
                 "operationId": "simulate_api_harness-jobs_health",
                 "summary": "The provider's health, and whether a private GitHub source is offered.",
-                "description": "``private_github_available`` is false exactly where job creation refuses a\nprivate GitHub source, so the source panel can say so before a submit.",
+                "description": "``private_github_available`` is false exactly where job creation refuses a\nprivate GitHub source, so the source panel can say so before a submit.\nThe internal sandbox ``snapshot`` identity is included only for\ncertification-allowlisted organizations.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -341107,7 +341107,8 @@
                 "run_ref",
                 "name",
                 "held_out",
-                "training_pass_rate"
+                "training_pass_rate",
+                "reward_versions"
             ],
             "type": "object",
             "properties": {
@@ -341128,6 +341129,14 @@
                     "title": "Training pass rate",
                     "type": "number",
                     "x-nullable": true
+                },
+                "reward_versions": {
+                    "description": "The reward definitions its scored held-out and training attempts name; empty when none names one.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -342752,6 +342761,12 @@
                 },
                 "harness": {
                     "$ref": "#/definitions/RlHarness"
+                },
+                "training_run": {
+                    "title": "Training run",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
                 }
             }
         },
@@ -417170,6 +417185,21 @@
                     "type": "string",
                     "maxLength": 128,
                     "minLength": 1
+                },
+                "agreed_amount_cents": {
+                    "title": "Agreed amount cents",
+                    "type": "integer"
+                },
+                "agreed_currency": {
+                    "title": "Agreed currency",
+                    "type": "string",
+                    "maxLength": 3,
+                    "minLength": 1
+                },
+                "proration_date": {
+                    "title": "Proration date",
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },
