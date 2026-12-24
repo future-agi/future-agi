@@ -180,7 +180,7 @@ def test_shared_writer_and_payload_locked_writer_serialize_in_both_orders(
             org,
             updater,
             description="shared writer update",
-            push=lambda _org_id, _cfg: True,
+            push=lambda _cfg: True,
         )
 
     def payload_save():
@@ -263,7 +263,7 @@ def test_shared_writer_and_mcp_revisions_writer_serialize() -> None:
             org,
             updater,
             description="shared writer update",
-            push=lambda _org_id, _cfg: True,
+            push=lambda _cfg: True,
         )
 
     def revisions_save():
