@@ -13,7 +13,9 @@ put to the topics there are again, and new topics are designed for what fits
 none of them (``design``, ``choose``: the models and rules the first topics
 were found with). Topics there are keep their ids, names and sessions; a
 person's placements are never touched. New topics and the sessions they take
-are written under a taxonomy version of their own.
+are written under a taxonomy version of their own. A theme a person turned
+away, or has a suggestion open for, never comes back this way
+(``_turned_away``): what fits it stays in no topic.
 
 MAX_UNITS answers are looked at in one step, at most STEPS steps in a night;
 the next night goes on where the last one stopped, until every unsorted
@@ -44,6 +46,7 @@ from django.utils import timezone
 
 from ee.agenthub.insights.llm import InsightModelError, Spend
 from ee.agenthub.topics import assign, choose, design, discover, drain, summarise
+from ee.agenthub.topics.naming import is_leftover
 from ee.agenthub.topics.refit import _next_version, _unit
 from tracer.services.topics import same, store
 
@@ -68,6 +71,9 @@ GROWING_STATUSES = ("live", "backfilling")
 # Answers looked up at once (``_before``).
 LOOKUPS = 500
 NEW = "new:"
+# A theme a person turned away, or was asked about (``_turned_away``).
+AWAY = "away:"
+AWAY_SHOWN = 20
 
 
 def _lens(config, lens_id: str) -> dict | None:
@@ -213,10 +219,11 @@ def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, 
     texts = {pk: choose.statement(reading) for pk, reading in readings.items()}
     question = choose.question_of(lens)
     open_topics = assign.topic_choices(project, lens_id)
+    there = [*open_topics, *_turned_away(project, lens_id)]
     chosen = _before(project, lens_id, texts.values(), open_topics)
     asked = {text for text in texts.values() if text not in chosen}
-    if open_topics:
-        chosen.update(choose.answers(question, open_topics, asked, spend))
+    if there:
+        chosen.update(choose.answers(question, there, asked, spend))
     else:
         chosen.update(dict.fromkeys(asked))
     # The model said that no topic covers these. What it left out is put to
@@ -230,7 +237,7 @@ def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, 
             spend=spend,
             existing=[
                 design.Draft(choice.name, choice.description)
-                for choice in open_topics
+                for choice in there
                 if not choice.under
             ],
         )
@@ -240,12 +247,12 @@ def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, 
             for choice in discover.choices_of(drafts)
         ]
         rest = [text for text in texts.values() if chosen.get(text) is None]
-        every = [*open_topics, *new]
+        every = [*there, *new]
         chosen.update(choose.answers(question, every, rest, spend))
     held: dict[str, list] = {}
     for fact in facts:
         key = chosen.get(texts[fact.id])
-        if key:
+        if key and not key.startswith(AWAY):
             held.setdefault(key, []).append(fact)
     fresh = {
         key[len(NEW) :]: members for key, members in held.items() if key.startswith(NEW)
@@ -266,6 +273,40 @@ def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, 
     }
     placed += _spread(project, config, lens_id, where, answers, window, version, now)
     return sum(1 + len(subs) for _, _, subs in found), placed
+
+
+def _turned_away(project, lens_id: str) -> list[choose.Choice]:
+    """The themes a person decides about, as ``choose`` offers them: topics
+    they hid or removed, and suggestions they ignored or have not answered
+    yet, the latest AWAY_SHOWN of each. An answer that fits one is not
+    unsorted, and no topic is made of it. The parts of a topic, and a topic
+    split into parts, are told apart by the topics there are."""
+    from tracer.models.topics import (
+        Topic,
+        TopicReviewItem,
+        TopicReviewState,
+        TopicStatus,
+    )
+
+    topics = Topic.no_workspace_objects.filter(
+        project=project, lens=lens_id, status=TopicStatus.HIDDEN, parent=None
+    ).order_by("-updated_at", "id")
+    items = TopicReviewItem.no_workspace_objects.filter(
+        project=project,
+        lens=lens_id,
+        state__in=(TopicReviewState.IGNORED, TopicReviewState.OPEN),
+    ).order_by("-updated_at", "id")
+    named = [
+        (topic.name, topic.description)
+        for topic in topics
+        if not {"split_into", "split_from"} & (topic.origin_ref or {}).keys()
+    ][:AWAY_SHOWN]
+    named += [(i.proposed_name, i.description) for i in items[:AWAY_SHOWN]]
+    return [
+        choose.Choice(f"{AWAY}{n}", name, description or "")
+        for n, (name, description) in enumerate(named)
+        if not is_leftover(name)
+    ]
 
 
 def _before(project, lens_id: str, texts, open_topics) -> dict[str, str | None]:

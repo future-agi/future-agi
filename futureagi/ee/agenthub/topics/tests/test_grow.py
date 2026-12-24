@@ -20,6 +20,7 @@ from tracer.models.topics import (
     Topic,
     TopicConfig,
     TopicConfigStatus,
+    TopicReviewItem,
     TopicTaxonomyVersion,
 )
 from tracer.services.topics import same, store
@@ -195,6 +196,57 @@ def test_a_lens_that_began_without_topics_gets_its_first(project, monkeypatch):
     found = where(project, "short")
     assert found["s0"] == ("Prices", None) and found["s1"] == ("Wrong dates", None)
     assert store.active_centroids(project, "short")[0] == 2
+
+
+@pytest.mark.parametrize("how", ["hidden", "removed", "ignored", "open"])
+def test_a_theme_a_person_turned_away_never_comes_back(
+    project, refunds, monkeypatch, how
+):
+    said = {"description": "Copies of invoices."}
+    if how in ("ignored", "open"):
+        TopicReviewItem.objects.create(
+            project=project, lens="want", proposed_name="Invoices", state=how, **said
+        )
+    else:
+        ref = {"removed": True} if how == "removed" else {}
+        Topic.objects.create(
+            project=project,
+            lens="want",
+            name="Invoices",
+            status="hidden",
+            origin_ref=ref,
+            **said,
+        )
+    # One split into parts is there still: its parts are.
+    Topic.objects.create(
+        project=project,
+        lens="want",
+        name="Cards and coins",
+        status="hidden",
+        origin_ref={"split_into": ["x"]},
+    )
+    add(project, 60, "invoice", E2)
+    prompts = models(
+        monkeypatch,
+        {"invoice": "Invoices", "card": "Cards"},
+        [{"name": "INVOICES"}, {"name": "Cards"}],
+    )
+
+    # All that is unsorted is about it: nothing to design a topic for.
+    assert grow.grow(project.pk, "want") == 0 and not prompts
+    assert set(where(project).values()) == {(None, None)}
+
+    # Beside another theme, that one alone gets a topic.
+    add(project, 70, "card", E3)
+    monkeypatch.setattr(
+        choose, "chat_json", _offered(choose.chat_json, "Invoices", "Cards")
+    )
+    assert grow.grow(project.pk, "want") == 1
+    (prompt,) = prompts
+    assert "- Invoices: Copies of invoices." in prompt and "invoice 1" not in prompt
+    assert "Cards and coins" not in prompt
+    places = Counter(top for top, _ in where(project).values())
+    assert places == {"Cards": 70, None: 60}
 
 
 def _offered(picker, *names):
