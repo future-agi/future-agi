@@ -75,6 +75,54 @@ def test_a_switch_that_makes_the_config_too_large_is_refused(
     assert _active(organization).pk == full.pk
 
 
+@pytest.mark.parametrize("url", [ORG_CONFIGS_URL, UPDATE_CONFIG_URL])
+class TestSwitchInToolPolicy:
+    """``tool_policy.managed`` is not where the switch is set."""
+
+    @pytest.mark.parametrize(
+        ("stored", "sent"),
+        [
+            ({}, {"enabled": False}),
+            ({}, {"enabled": "off"}),
+            ({}, False),
+            ({}, "off"),
+            ({}, []),
+            (OFF, {"enabled": True}),
+        ],
+    )
+    def test_a_new_or_changed_value_is_refused(
+        self, auth_client, organization, url, stored, sent
+    ):
+        before = _stored(organization, tool_policy=stored)
+
+        response = auth_client.post(
+            url, {"tool_policy": {"managed": sent}}, format="json"
+        )
+
+        assert response.status_code == 400, response.content
+        text = response.content.decode()
+        assert "tool_policy.managed" in text
+        assert SETTINGS_URL in text
+        assert _active(organization).pk == before.pk
+
+    @pytest.mark.parametrize("value", [{"enabled": False}, "off", [], None])
+    def test_a_stored_value_sent_back_does_not_block_a_save(
+        self, auth_client, organization, url, value
+    ):
+        """The console sends back the whole section it has read."""
+        _stored(organization, tool_policy={"managed": value})
+
+        response = auth_client.post(
+            url, {"tool_policy": {"managed": value, "deny": ["shell"]}}, format="json"
+        )
+
+        assert response.status_code == 200, response.content
+        active = _active(organization)
+        assert active.version == 2
+        assert active.tool_policy["deny"] == ["shell"]
+        assert active.tool_policy.get("managed") == value
+
+
 def _then(start, call):
     """``call``, then ``start``: the save has its result and has not committed."""
 

@@ -415,6 +415,21 @@ def parse_settings_change(body: Mapping[str, object]) -> ManagedToolSettingsChan
     return change
 
 
+def tool_policy_switch_error(tool_policy: object, stored: object) -> str | None:
+    """Why a save may not set ``tool_policy.managed``, or None.
+
+    The gateway reads the switch from ``tools.managed``. A value the active
+    version still holds may be sent back unchanged."""
+    sent = tool_policy.get("managed") if isinstance(tool_policy, Mapping) else None
+    kept = stored.get("managed") if isinstance(stored, Mapping) else None
+    if sent is None or sent == kept:
+        return None
+    return (
+        "tool_policy.managed cannot be set here. Turn managed tools on or off with "
+        "PUT /agentcc/managed-tools/settings/?workspace=<workspace id>."
+    )
+
+
 def apply_settings_change(
     org: Organization | None,
     workspace: Workspace | None,
