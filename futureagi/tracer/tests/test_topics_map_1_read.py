@@ -771,6 +771,41 @@ def test_feel_parts_are_the_top_three_want_topics(live_project, no_map_lobes):
 
 
 @pytest.mark.django_db
+def test_a_user_who_showed_no_feeling_is_not_drawn_as_other(live_project):
+    """Most users show no feeling in their words and are in no topic because
+    of it. The map draws those who did, and says how many it leaves out; a
+    feeling's share stays of every session."""
+    from tracer.tests._topics import topic
+
+    frustrated = topic(live_project, "Ignored what I said", lens="feel")
+    layout(live_project, "feel")
+
+    def sessions(held, n, prefix, feeling, **where):
+        group(live_project, "feel", held, n, prefix=prefix, feeling=feeling, **where)
+
+    sessions(frustrated, 4, "f", "frustrated")
+    # In no topic though the words showed a feeling: Other.
+    sessions(None, 2, "s", "satisfied", centre=(5.0, 5.0))
+    sessions(None, 13, "n", "neutral", centre=(9.0, 0.0))
+    sessions(None, 1, "b", "", centre=(9.0, 0.0))
+    sessions(None, 5, "l", "neutral", centre=(9.0, 0.0), days_ago=9)
+
+    result = model_for(live_project, "feel")
+
+    meta = result["meta"]
+    sizes = {c["name"]: (c["size"], c["prev_size"]) for c in result["clusters"]}
+    assert sizes == {"Ignored what I said": (4, 0), "Other": (2, 0)}
+    assert {p["feeling"] for p in result["points"]} == {"frustrated", "satisfied"}
+    assert (meta["total"], meta["total_all"]) == (6, 20)
+    assert meta["caption"] == "14 of 20 sessions showed no feeling, not drawn"
+    held = next(c for c in result["clusters"] if c["id"] == str(frustrated.id))
+    assert held["share"] == 0.2
+    # A filter matches among what is drawn.
+    matched = model_for(live_project, "feel", unit_ids={"f-000", "s-000", "n-000"})
+    assert matched["meta"]["matched"] == 2
+
+
+@pytest.mark.django_db
 def test_did_clusters_are_behaviours_with_regions_lobes_and_highlights(
     live_project, monkeypatch
 ):

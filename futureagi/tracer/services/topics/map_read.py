@@ -114,6 +114,9 @@ DID_CAPTION = "Showing what the AI did · Group by still applies to the other vi
 # The region of a What the AI did group whose units often fail with no error
 # logged (map_lobes.regions_for).
 QUIET = "failed_quietly"
+# The feelings a user's words can show (tracer.models.topics.Feeling); neutral
+# is none.
+FELT = ("satisfied", "confused", "frustrated")
 # One build per project, grouping, layout and hour serves every read of it:
 # the hub map, a topic page, the Explore tile, a group panel and filtered
 # reads. An edit to the grouping's topics or a decided suggestion changes the
@@ -652,12 +655,13 @@ def _sorting_pct(project) -> float | None:
 
 def _week_counts(
     project, lens, unit, window, this_start, resolve
-) -> tuple[dict[str, dict], int, list[list]]:
-    """``(counts, total_all, subs)``: exact per-cluster counts (this week,
-    last week, this week's outcome buckets and units without a tool call),
-    the units of ``unit`` this week, held by the grouping or not, and this
+) -> tuple[dict[str, dict], int, list[list], int]:
+    """``(counts, total_all, subs, unfelt)``: exact per-cluster counts (this
+    week, last week, this week's outcome buckets and units without a tool
+    call), the units of ``unit`` this week, held by the grouping or not, this
     week's units by ``[topic id, subtopic id, units]`` (a topic page's
-    subtopics, ``_focus``).
+    subtopics, ``_focus``), and those of How users feel the counts leave out
+    (``_felt``), 0 for any other grouping.
 
     One grouped read of the window's facts (as ``store.facts`` reads them),
     each joined to its assignment in the grouping when it has one (Where it
@@ -684,12 +688,18 @@ def _week_counts(
         held &= Q(assignments__topic__isnull=False)
     this = Q(held__started_at__gte=this_start, started_at__gte=this_start)
     last = Q(held__started_at__lt=this_start) | Q(started_at__lt=this_start)
+    if lens == "feel":
+        in_none = this & Q(held__topic_id__isnull=True) & ~Q(feeling__in=FELT)
+        this &= _felt("held__topic_id", "feeling")
+        last &= _felt("held__topic_id", "feeling")
     aggregates = {
         "this": Count("held__fact_id", filter=this),
         "last": Count("held__fact_id", filter=last),
         "no_tool": Count("held__fact_id", filter=this & Q(no_tool=True)),
         "units": Count("id", filter=Q(started_at__gte=this_start, unit=unit)),
     }
+    if lens == "feel":
+        aggregates["unfelt"] = Count("held__fact_id", filter=in_none)
     for bucket, outcomes in FACT_OUTCOMES.items():
         aggregates[f"o_{bucket}"] = Count(
             "held__fact_id", filter=this & Q(outcome__in=outcomes)
@@ -705,10 +715,11 @@ def _week_counts(
         .annotate(**aggregates)
     )
     counts: dict[str, dict] = {}
-    total_all = 0
+    total_all = unfelt = 0
     subs: list[list] = []
     for row in rows:
         total_all += row["units"]
+        unfelt += row.get("unfelt", 0)
         if not row["this"] and not row["last"]:
             # The facts the grouping doesn't hold count in total_all only.
             continue
@@ -724,7 +735,15 @@ def _week_counts(
         for bucket in BUCKETS:
             entry["mix"][bucket] += row[f"o_{bucket}"]
             entry["mix_last"][bucket] += row[f"l_{bucket}"]
-    return counts, total_all, subs
+    return counts, total_all, subs, unfelt
+
+
+def _felt(topic: str, feeling: str) -> Q:
+    """Of How users feel, the units the map draws, by their fields' names: in
+    a topic, or in none though the user's words showed a feeling. A user who
+    showed none is in no topic because there is nothing to sort, so Other
+    does not count them."""
+    return Q(**{f"{topic}__isnull": False}) | Q(**{f"{feeling}__in": FELT})
 
 
 def _quiet_failures(project, clusters, window, resolve) -> dict | None:
@@ -2075,6 +2094,8 @@ def represented_units(
             if other_ids:
                 other |= Q(topic_id__in=other_ids)
             rows = rows.filter(other)
+            if lens == "feel":
+                rows = rows.filter(_felt("topic_id", "fact__feeling"))
         elif key in members:
             rows = rows.filter(topic_id__in=members[key])
         else:
@@ -2357,6 +2378,10 @@ def _matched(project, lens, model: dict, unit_ids, week) -> dict:
     )
     if lens == "short":
         base = base.filter(topic_id__isnull=False)
+    elif lens == "feel":
+        base = store.with_fact_scope(base, project, week).filter(
+            _felt("topic_id", "fact__feeling")
+        )
     matched = base.count() if wanted else 0
     return {
         **model,
@@ -2427,6 +2452,8 @@ def _build(
     base = store.assignments(project, lens, window=(day0, end), include_other=True)
     if lens == "short":
         base = base.filter(topic_id__isnull=False)
+    elif lens == "feel":
+        base = base.filter(_felt("topic_id", "fact__feeling"))
     # The week counts and the paired counts are read beside each other.
     paired_lenses = _paired_lenses(lens)
     got: dict[str, Any] = {}
@@ -2450,7 +2477,7 @@ def _build(
     for part, read_part in reads.items():
         if part not in got:
             read_part()
-    counts, total_all, subs = got["counts"]
+    counts, total_all, subs, unfelt = got["counts"]
     pair_rows = got["pairs"]
     for t in tops:
         counts.setdefault(str(t.id), _no_counts())
@@ -2620,7 +2647,8 @@ def _build(
         pts,
         sizes_this,
         sizes_last,
-        total,
+        # A feeling's share is of every unit, those that showed none too.
+        total + unfelt,
         first_seen.read(project, lens, [t.id for t in (*tops, *merged)]),
         day0,
         meta["days"],
@@ -2671,6 +2699,11 @@ def _build(
         )
         if wrong > total:
             meta["caption"] += f" · {_fmt(wrong - total)} in no topic, not drawn"
+    elif unfelt:
+        meta["caption"] = (
+            f"{_fmt(unfelt)} of {_fmt(total_all)} {meta['unit_label']['many']} "
+            "showed no feeling, not drawn"
+        )
     if unit_ids is not None:
         meta["matched"] = base.filter(
             started_at__gte=this_start, unit_id__in=list(unit_ids)
@@ -3189,6 +3222,8 @@ def _pair_counts(project, lens: str, window, paired_lenses) -> list[list]:
     )
     if lens == "short":
         own = own.filter(topic_id__isnull=False)
+    elif lens == "feel":
+        own = own.filter(_felt("topic_id", "fact__feeling"))
     own = own.order_by().values(
         o_fact=F("fact_id"), o_topic=F("topic_id"), o_sub=F("sub_topic_id")
     )
