@@ -1505,8 +1505,6 @@ CONNECTOR_PART_VALUES_LOCKED = "connector_part_values_locked"
 
 _MCP_VIRTUAL_SERVER_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
-_MCP_VIRTUAL_SERVER_ID = re.compile(r"^vs_[0-9A-HJKMNP-TV-Z]{26}$")
-
 _MCP_MANAGED_GLOB = re.compile(
     r"^(fagi\.[a-z0-9*][a-z0-9_.*-]*|[a-z*][a-z0-9_.*]*)/[^/\s]+$"
 )
@@ -2601,30 +2599,29 @@ def _validate_managed_tool_globs(managed_tools):
 def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
     """Every virtual server with its id: the stored one for an existing slug,
     a new one for a new slug. A client-set id is refused unless it is the
-    slug's stored id. ``issued`` are ids this request already assigned (the
-    writer's rerun of an id validate_mcp gave a new slug): such an id is kept
-    for a slug still new, and replaced by the stored one when a concurrent
-    write stored the slug first."""
+    slug's stored id. A stored slug or id that does not have today's form is
+    kept, so it does not block a write to another server. ``issued`` are ids
+    this request already assigned (the writer's rerun of an id validate_mcp
+    gave a new slug): such an id is kept for a slug still new, and replaced by
+    the stored one when a concurrent write stored the slug first."""
     if not isinstance(virtual_servers, dict):
         raise serializers.ValidationError("mcp.virtual_servers must be a JSON object")
     stored = stored if isinstance(stored, dict) else {}
     out = {}
     for slug, entry in virtual_servers.items():
         path = f"mcp.virtual_servers.{slug}"
-        if not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
+        if slug not in stored and not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
             raise serializers.ValidationError(
                 f"{path}: a virtual server slug must match "
                 f"{_MCP_VIRTUAL_SERVER_SLUG.pattern}"
             )
         stored_entry = stored.get(slug)
         stored_id = stored_entry.get("id") if isinstance(stored_entry, dict) else None
-        if not (
-            isinstance(stored_id, str) and _MCP_VIRTUAL_SERVER_ID.fullmatch(stored_id)
-        ):
+        if not isinstance(stored_id, str) or not stored_id:
             stored_id = None
         if not isinstance(entry, dict):
             raise serializers.ValidationError(f"{path} must be a JSON object")
-        sent_id = entry.get("id")
+        sent_id = entry.get("id") or None
         if sent_id is not None and sent_id in issued:
             sent_id = None if stored_id else sent_id
         if sent_id is not None and sent_id != stored_id and sent_id not in issued:

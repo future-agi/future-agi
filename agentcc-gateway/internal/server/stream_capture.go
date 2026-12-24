@@ -32,6 +32,7 @@ type capturedChoice struct {
 	finishReason       string
 	nativeFinishReason string
 	tools              []*capturedTool
+	function           *capturedTool // the legacy function_call: one, with no id or type
 	refusal            strings.Builder
 	hasRefusal         bool
 	audio              *models.MessageAudio
@@ -64,7 +65,7 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 		hasContent := d.Content != nil && *d.Content != ""
 		hasFinish := choice.FinishReason != nil && *choice.FinishReason != ""
 		hasNativeFinish := choice.NativeFinishReason != nil && *choice.NativeFinishReason != ""
-		if !hasContent && !hasFinish && !hasNativeFinish && len(d.ToolCalls) == 0 && d.Refusal == nil && d.Audio == nil {
+		if !hasContent && !hasFinish && !hasNativeFinish && len(d.ToolCalls) == 0 && d.FunctionCall == nil && d.Refusal == nil && d.Audio == nil {
 			continue
 		}
 		cc := c.choice(choice.Index)
@@ -77,6 +78,13 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 		}
 		for _, delta := range d.ToolCalls {
 			c.observeTool(cc, delta)
+		}
+		if f := d.FunctionCall; f != nil && *f != (models.FunctionCallDelta{}) {
+			if cc.function == nil {
+				cc.function = &capturedTool{}
+			}
+			c.append(&cc.function.name, f.Name)
+			c.append(&cc.function.arguments, f.Arguments)
 		}
 		if d.Refusal != nil {
 			cc.hasRefusal = true
@@ -207,7 +215,7 @@ func (c *streamCapture) complete() bool {
 }
 
 func (cc *capturedChoice) toolsComplete() bool {
-	if len(cc.tools) == 0 {
+	if !cc.hasCalls() {
 		return true
 	}
 	if cc.finishReason == "" || cc.finishReason == "length" || cc.finishReason == "content_filter" {
@@ -218,8 +226,10 @@ func (cc *capturedChoice) toolsComplete() bool {
 			return false
 		}
 	}
-	return true
+	return cc.function == nil || cc.function.name.Len() > 0
 }
+
+func (cc *capturedChoice) hasCalls() bool { return len(cc.tools) > 0 || cc.function != nil }
 
 func (c *streamCapture) hasText() bool {
 	if c != nil {
@@ -248,11 +258,11 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		if cc.finishReason == "" || !cc.toolsComplete() {
 			incomplete = true
 		}
-		if cc.content.Len() == 0 && cc.finishReason == "" && len(cc.tools) == 0 && !cc.hasRefusal && cc.audio == nil {
+		if cc.content.Len() == 0 && cc.finishReason == "" && !cc.hasCalls() && !cc.hasRefusal && cc.audio == nil {
 			continue
 		}
 		msg := models.Message{Role: "assistant"}
-		if cc.content.Len() > 0 || (len(cc.tools) == 0 && !cc.hasRefusal && cc.audio == nil) {
+		if cc.content.Len() > 0 || (!cc.hasCalls() && !cc.hasRefusal && cc.audio == nil) {
 			msg.Content, _ = json.Marshal(cc.content.String())
 		}
 		if cc.hasRefusal {
@@ -269,6 +279,9 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		slices.SortFunc(tools, func(a, b *capturedTool) int { return cmp.Compare(a.index, b.index) })
 		for _, tool := range tools {
 			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: tool.kind, Function: models.FunctionCall{Name: tool.name.String(), Arguments: tool.arguments.String()}})
+		}
+		if f := cc.function; f != nil {
+			msg.FunctionCall = &models.FunctionCall{Name: f.name.String(), Arguments: f.arguments.String()}
 		}
 		choices = append(choices, models.Choice{
 			Index:              cc.index,
