@@ -149,8 +149,6 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
         list: () => api.snapshots(sandbox.id),
       }),
     {
-      // Without a connection it fails now, and doesn't start by itself later.
-      networkMode: "always",
       onSuccess: (result) => {
         const { failed, unknown, late } = result;
         if (failed.length + unknown.length + late.length > 0) return;

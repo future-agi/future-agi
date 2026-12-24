@@ -3,18 +3,52 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 
+import { secondCopyProblem } from "../../lib/switchover";
 import { CONFLICT_COPY, isConflict, isRetryable } from "./actionCopy";
 
-export default function ActionError({ error, kind, onRetry, onRefresh }) {
+export default function ActionError({
+  error,
+  kind,
+  withSecondCopy,
+  canSwitchOff,
+  onRetry,
+  onRefresh,
+}) {
   if (!error) return null;
+  const problem = withSecondCopy
+    ? secondCopyProblem(error, canSwitchOff)
+    : null;
+  if (problem)
+    return (
+      <Alert
+        severity={problem.waiting ? "info" : "error"}
+        variant="outlined"
+        data-testid="action-error"
+        action={
+          problem.refresh ? (
+            <Button color="inherit" size="small" onClick={onRefresh}>
+              Refresh
+            </Button>
+          ) : problem.retry ? (
+            <Button color="inherit" size="small" onClick={onRetry}>
+              Try again
+            </Button>
+          ) : null
+        }
+      >
+        {problem.message}
+      </Alert>
+    );
   const conflict = isConflict(error, kind);
+  // Something else runs: the deployment read again shows what, and how far.
+  const refresh = conflict || error.code === "deployment_busy";
   return (
     <Alert
       severity="error"
       variant="outlined"
       data-testid="action-error"
       action={
-        conflict ? (
+        refresh ? (
           <Button color="inherit" size="small" onClick={onRefresh}>
             Refresh
           </Button>
@@ -41,6 +75,10 @@ export default function ActionError({ error, kind, onRetry, onRefresh }) {
 ActionError.propTypes = {
   error: PropTypes.object,
   kind: PropTypes.string,
+  /** The request asked for a second copy during the switch. */
+  withSecondCopy: PropTypes.bool,
+  /** The choice of a second copy is on screen. */
+  canSwitchOff: PropTypes.bool,
   onRetry: PropTypes.func,
   onRefresh: PropTypes.func,
 };

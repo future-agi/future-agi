@@ -33,18 +33,27 @@ var (
 )
 
 // TestColdCatalogLoadUnderOneSecond verifies that cold decompression + BM25-IDF
-// inverted index build across 2,048+ connectors / 20,000+ tools completes in < 1.0s.
+// inverted index build across 2,048+ connectors / 20,000+ tools completes within
+// coldCatalogLoadBudget of process CPU time (avoiding wall-clock scheduler
+// contention flakes when many packages run in parallel).
 func TestColdCatalogLoadUnderOneSecond(t *testing.T) {
-	started := time.Now()
+	cpuStart := processCPUTime()
+	wallStart := time.Now()
 	cat, err := LoadFromGzip(embeddedCatalogGz)
-	elapsed := time.Since(started)
+	cpuElapsed := processCPUTime() - cpuStart
+	wallElapsed := time.Since(wallStart)
 	if err != nil {
 		t.Fatalf("LoadFromGzip failed: %v", err)
 	}
-	t.Logf("Cold LoadFromGzip(%d connectors, %d tools) elapsed = %v",
-		cat.Bundle.ConnectorCount, cat.Bundle.ToolCount, elapsed)
-	if elapsed >= coldCatalogLoadBudget {
-		t.Fatalf("cold catalog load = %v, want < %v", elapsed, coldCatalogLoadBudget)
+	measured := cpuElapsed
+	if measured <= 0 {
+		measured = wallElapsed
+	}
+	t.Logf("Cold LoadFromGzip(%d connectors, %d tools) cpu = %v (wall = %v)",
+		cat.Bundle.ConnectorCount, cat.Bundle.ToolCount, cpuElapsed, wallElapsed)
+	if measured >= coldCatalogLoadBudget {
+		t.Fatalf("cold catalog load cpu = %v (wall = %v), want < %v",
+			cpuElapsed, wallElapsed, coldCatalogLoadBudget)
 	}
 }
 

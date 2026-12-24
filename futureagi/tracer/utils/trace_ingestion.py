@@ -796,15 +796,23 @@ def _fetch_prompt_versions(
     parsed_data_list: list[dict[str, Any]], organization_id: str
 ) -> dict[tuple, dict]:
     """Fetches all required prompt versions."""
-    prompt_versions_cache: dict[tuple[str, str, str, str], dict[str, str | None]] = {}
-    seen_keys: set[tuple[str, str, str, str]] = set()
+    prompt_versions_cache: dict[
+        tuple[str, str, str, str, str], dict[str, str | None]
+    ] = {}
+    seen_keys: set[tuple[str, str, str, str, str]] = set()
     for d in parsed_data_list:
         prompt_details = d.get("prompt_details")
         span_details = d.get("observation_span", {})
         span_type = span_details.get("observation_type", None)
 
         if prompt_details is not None and span_type == "llm":
-            key = prompt_lookup_key(organization_id, prompt_details)
+            project = d.get("project")
+            workspace = getattr(project, "workspace", None)
+            key = prompt_lookup_key(
+                organization_id,
+                prompt_details,
+                getattr(project, "workspace_id", None),
+            )
             if key is None or key in seen_keys:
                 continue
             seen_keys.add(key)
@@ -813,6 +821,7 @@ def _fetch_prompt_versions(
                 prompt_template_name=prompt_details.get("prompt_template_name"),
                 prompt_template_version=prompt_details.get("prompt_template_version"),
                 prompt_template_label=prompt_details.get("prompt_template_label"),
+                workspace=workspace,
             )
             if prompt_version is not None:
                 prompt_versions_cache[key] = {
@@ -967,7 +976,11 @@ def _link_prompt_version(
     span_type = span_details.get("observation_type", None)
 
     if prompt_details is not None and span_type == "llm":
-        key = prompt_lookup_key(organization_id, prompt_details)
+        key = prompt_lookup_key(
+            organization_id,
+            prompt_details,
+            getattr(parsed_data.get("project"), "workspace_id", None),
+        )
         if key is not None:
             matched = all_prompt_versions.get(key)
             if matched:
