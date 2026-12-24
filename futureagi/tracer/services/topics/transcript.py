@@ -12,7 +12,9 @@ line at a time:
     [… 3 turns omitted …]                     turns left out of a long session
 
 ``broke_turn`` on a reading is the 1-based ``[Turn N]`` exchange number (1
-for a trace), so the agent reply of that exchange is where it broke.
+for a trace), so the agent reply of that exchange is where it broke. A
+recorded call is one exchange of many replies (``holds_call``): the one that
+broke is the one its reading quotes.
 """
 
 from __future__ import annotations
@@ -48,7 +50,9 @@ BUCKET_OUTCOMES = {
 }
 BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
 
-TEXT_CHARS = 4000
+# As long as the loaders make a whole conversation (``units.SESSION_CHARS``), so
+# a message is shown whole, or with the loaders' own note where it was cut.
+TEXT_CHARS = 24000
 # How much of one message, and of a conversation's, the drawer is sent as it
 # was written (``whole_messages``).
 WHOLE_CHARS = 40_000
@@ -57,6 +61,13 @@ CONVERSATION_CHARS = 400_000
 WHOLE_TURNS = 500
 CHIP_CHARS = 60
 UNREAD_NOTE = "[tool calls and other steps could not be read for this analysis]"
+CALL_NOTE = (
+    "[recorded call: only the transcript its provider sends is visible to this "
+    "analysis]"
+)
+# What stands in a quote for a value redaction replaced in the text it was
+# taken from ("<EMAIL_ADDRESS>"), also where the quote was cut inside it.
+_REPLACED = re.compile(r"<[A-Z_]+(?:>|$)")
 
 _USER = re.compile(r"^\s*(?:\[Turn (\d+)\] )?User: ?(.*)$")
 _AGENT = re.compile(r"^\s*Assistant: ?(.*)$")
@@ -202,23 +213,70 @@ def _message(
     }
 
 
-def _mark_broke(messages: list[dict], broke_turn) -> None:
-    """Marks the last agent message of exchange ``broke_turn``."""
+def holds_call(content: str | None) -> bool:
+    """Whether a unit's text holds a recorded call, whose messages are all of
+    one exchange: which exchange broke doesn't say which reply did."""
+    return CALL_NOTE in str(content or "").splitlines()
+
+
+def _holds(text: str, quote: str) -> bool:
+    """Whether ``text`` holds ``quote``, with any words where redaction had
+    replaced a value."""
+    at = 0
+    for part in _REPLACED.split(quote):
+        at = text.find(part, at)
+        if at < 0:
+            return False
+        at += len(part)
+    return True
+
+
+def _quoted_reply(messages: list[dict], quotes) -> dict | None:
+    """The agent message that the first of a reading's ``quotes`` to hold
+    words of the agent was taken from: a reading quotes what went wrong
+    before what shows it. A quote's words are whoever's said them first."""
+    for item in quotes or []:
+        quote = str(item.get("quote") or "") if isinstance(item, dict) else ""
+        if not re.search(r"\w", _REPLACED.sub("", quote)):
+            continue
+        for message in messages:
+            # Below a tool's line is what it returned; below a speaker's, what
+            # someone else said after them.
+            own = message["text"]
+            if message["role"] != "tool":
+                own = own.partition("\n")[0]
+            if _holds(own, quote):
+                if message["role"] == "agent":
+                    return message
+                break
+    return None
+
+
+def _mark_broke(messages: list[dict], broke_turn, *, call=False, quotes=None) -> None:
+    """Marks the agent message of exchange ``broke_turn`` that broke: its last
+    one or, in a text that holds a recorded ``call``, the one the reading's
+    ``quotes`` come from (``_quoted_reply``)."""
     try:
         target = int(broke_turn)
     except (TypeError, ValueError):
         return
-    agents = [m for m in messages if m["role"] == "agent" and m["turn"] == target]
-    if agents:
-        agents[-1]["broke"] = True
+    said = [m for m in messages if m["turn"] == target]
+    if call:
+        broke = _quoted_reply(said, quotes)
+    else:
+        broke = next((m for m in reversed(said) if m["role"] == "agent"), None)
+    if broke is not None:
+        broke["broke"] = True
 
 
 def parse_turns(
-    content: str | None, *, unit: str = "sessions", broke_turn=None
+    content: str | None, *, unit: str = "sessions", broke_turn=None, quotes=None
 ) -> list[dict]:
     """The unit text as messages ``{index, role: user|agent|tool, text, tool:
     {name, status} | None, broke, turn, omitted_before, steps_unlisted}``.
-    ``broke`` marks the last agent message of exchange ``broke_turn``.
+    ``broke`` marks the last agent message of exchange ``broke_turn`` or, in a
+    text that holds a recorded call, the one there that the reading's
+    ``quotes`` come from, and none when they hold no words of the agent.
     Omitted-turn notes add to the next message's ``omitted_before``, and a
     note of steps left out sets its ``steps_unlisted``; the unread note is
     dropped."""
@@ -291,7 +349,7 @@ def parse_turns(
     for message in messages:
         message["text"] = message["text"][:TEXT_CHARS]
     if broke_turn is not None:
-        _mark_broke(messages, broke_turn)
+        _mark_broke(messages, broke_turn, call=holds_call(content), quotes=quotes)
     return messages
 
 
@@ -397,13 +455,18 @@ def timeline(turns: list[dict]) -> list[dict]:
     return out
 
 
-def ask_and_reply(turns: list[dict]) -> tuple[str, str, int | None]:
+def ask_and_reply(
+    turns: list[dict], *, call: bool = False
+) -> tuple[str, str, int | None]:
     """The first user message, the agent reply that broke (else the last
-    agent reply), and the exchange it broke in."""
+    agent reply), and the exchange it broke in. A ``call`` that no reply is
+    known to have broken has none: its last one is often only a goodbye."""
     ask = next((m["text"] for m in turns if m["role"] == "user"), "")
     broke = next((m for m in turns if m.get("broke")), None)
     if broke is not None:
         return ask, broke["text"], broke.get("turn")
+    if call:
+        return ask, "", None
     agents = [m for m in turns if m["role"] == "agent"]
     return ask, (agents[-1]["text"] if agents else ""), None
 

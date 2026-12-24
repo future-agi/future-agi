@@ -11,9 +11,11 @@ pytest.importorskip("ee.agenthub.insights")
 
 from ee.agenthub.insights import billing, llm, pipeline  # noqa: E402
 from ee.usage.schemas.events import CheckResult  # noqa: E402
-from tracer.models.insights import InsightRun  # noqa: E402
+from tracer.models.insights import InsightRun, InsightUnit  # noqa: E402
 from tracer.tests.test_insights_api import (  # noqa: E402, F401
     RUNS,
+    _history_config,
+    _history_run,
     insight_enabled,
     new_run_body,
 )
@@ -363,6 +365,39 @@ class TestCreditCap:
         )
 
     @pytest.mark.django_db
+    def test_a_report_is_sized_by_how_long_the_projects_conversations_are(
+        self, auth_client, observe_project, started, refuse
+    ):
+        """Its last completed reports say how much text a unit has. The check
+        counts them at that, and offers a sample that fits at that."""
+        left = billing.credits(billing.run_cost(200)) + 1e-3
+        checked = refuse(left=left)
+        config = _history_config(observe_project, "Last week")
+        for run_status, texts in (
+            ("completed", [("done", 20_000), ("done", 24_000), ("skipped", 0)]),
+            # Neither what was not read nor a report that never finished counts.
+            ("failed", [("done", 90)]),
+        ):
+            run = _history_run(config, status=run_status)
+            run.save()
+            InsightUnit.objects.bulk_create(
+                InsightUnit(run=run, unit_id=f"s{n}", status=state, content="x" * chars)
+                for n, (state, chars) in enumerate(texts)
+            )
+        response = auth_client.post(
+            RUNS, new_run_body(observe_project, n=900, sample_size=800), format="json"
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        detail = response.json()["result"]
+        needed = billing.credits(billing.run_cost(800, unit_chars=22_000))
+        assert needed > billing.credits(billing.run_cost(800))
+        assert detail["credits_estimate"] == needed
+        assert checked == [("insights_report", needed)]
+        fits = detail["sample_size"]
+        assert fits < 200
+        assert billing.credits(billing.run_cost(fits, unit_chars=22_000)) <= left
+
+    @pytest.mark.django_db
     def test_a_report_that_would_cross_a_pause_budget_is_refused_before_it_starts(
         self, auth_client, organization, observe_project, started, monkeypatch
     ):
@@ -554,6 +589,34 @@ def test_the_estimate_carries_the_credit_fields(monkeypatch, refuse):
 
 class Org:
     id = "org-1"
+
+
+@pytest.mark.parametrize("step", ["run", "preview", "ask"])
+def test_only_a_reports_price_measures_the_last_reports_texts(
+    monkeypatch, refuse, step
+):
+    """No other step is priced by how long the texts are."""
+    refuse(left=0.0)
+    measured = []
+    monkeypatch.setattr(
+        views, "_typical_unit_chars", lambda *a, **k: measured.append(k) or 24_000
+    )
+    engine = {"kind": "builtin"}
+    out = views._credit_estimate(
+        Org(), 300, "sessions", "project", step=step, engine=engine
+    )
+    assert measured == ([{"text": True}] if step == "run" else [])
+    assert out["credits_estimate"] > 0
+    views._credits_refused(
+        views.GeneralMethods(),
+        Org(),
+        step,
+        sample_size=300,
+        unit="sessions",
+        project="project",
+        engine=engine,
+    )
+    assert len(measured) == (2 if step == "run" else 0)
 
 
 @pytest.mark.django_db

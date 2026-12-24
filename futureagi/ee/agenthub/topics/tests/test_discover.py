@@ -95,7 +95,9 @@ def _failed(i: int) -> bool:
 def _content(i: int) -> str:
     agent = REFUSAL if _failed(i) else "All done for you."
     return (
-        f"[Turn 1] User: Please help me {WANTS[i % 4]} (case {i}).\nAssistant: {agent}"
+        f"[Turn 1] User: Please help me {WANTS[i % 4]} (case {i}).\n"
+        f"Assistant: {agent}\n\n"
+        f"[Turn 2] User: I am {FEELS[i % 3]}.\nAssistant: Noted."
     )
 
 
@@ -129,6 +131,8 @@ def _reply(i: int) -> dict:
         "signals": {},
         "no_tool": False,
         "silent_failure": False,
+        "feeling": ("satisfied", "frustrated", "confused")[i % 3],
+        "feeling_quote": f"I am {FEELS[i % 3]}.",
     }
 
 
@@ -383,7 +387,8 @@ class TestTopicsPerLens:
             if i != 1:
                 return _reply(i)
             # A refusal reading, quoting text this session does not hold.
-            out = {**_reply(5), "lenses": _reply(1)["lenses"]}
+            own = {k: _reply(1)[k] for k in ("lenses", "feeling", "feeling_quote")}
+            out = {**_reply(5), **own}
             out["lenses"]["short"] = {
                 "answer": f"Agent {SHORTS[0]} when asked (case 1)",
                 "label": SHORTS[0].capitalize(),
@@ -541,9 +546,17 @@ class TestRedactedText:
             # values, and the cuts are still clear of them.
             monkeypatch.setattr(pii_scrubber, "find_pii", presidio)
         lead = "Please help me track an order (case 0)."
-        ask = _straddling(lead, CARD, units.TURN_CHARS - 1)
-        field_end = units.STEP_CHARS - 1 - len('{"note": "')
-        order = {"note": _straddling("Order details:", EMAIL, field_end)}
+        # A message longer than the whole budget is cut in its middle, here
+        # after 2,000 characters and before its last 1,000.
+        monkeypatch.setattr(units, "_message_limit", lambda *_: 3000)
+        rest = (f"{CARD} " + "ccc ddd " * 200)[:1008] + "."
+        ask = " ".join(
+            [_straddling(lead, CARD, 2000), *["aaa bbb"] * 3000, rest],
+        )
+        assert len(ask) > units.SESSION_CHARS
+        field_end = units.TIGHT_STEP_CHARS - len('{"note": "')
+        details = _straddling("Order details:", EMAIL, field_end)
+        order = {"note": details + " ccc ddd" * 20}
         image = "data:image/png;base64," + "A" * 900
         head = json.dumps({"img": image, "note": ""})[:-2]
         read_end = units.STEP_READ_CHARS - len(head)
@@ -553,15 +566,16 @@ class TestRedactedText:
         reader = seed.FakeReader({"s000": [turn]})
         world = World(monkeypatch, reader=reader)
         read = next(step for step in reader.steps if step["name"] == "read_card")
-        # A cut falls inside each value: the turn's, a tool field's, and the
-        # end of what was read of a longer field.
+        # A cut falls inside each value: the turn's two, a tool field's, and
+        # the end of what was read of a longer field.
         assert len(read["output"]) < read["output_chars"]
-        for text, cut, value in [
-            (ask, units.TURN_CHARS - 1, CARD),
-            (json.dumps(order), units.STEP_CHARS - 1, EMAIL),
-            (json.dumps(card), len(read["output"]), CARD),
+        for at, cut, value in [
+            (ask.index(CARD), 2000, CARD),
+            (ask.rindex(CARD), len(ask) - 1000, CARD),
+            (json.dumps(order).index(EMAIL), units.TIGHT_STEP_CHARS, EMAIL),
+            (json.dumps(card).index(CARD), len(read["output"]), CARD),
         ]:
-            assert text.index(value) < cut < text.index(value) + len(value)
+            assert at < cut < at + len(value)
 
         _run(lenses=[LENSES[3]], sample_size=1, redact_pii=True)
 
@@ -571,7 +585,8 @@ class TestRedactedText:
         assert f"[Turn 1] User: {lead}" in prompt
         assert 'Tool lookup_order {} -> {"note": "Order details:' in prompt
         assert f'Tool read_card {{}} -> {{"img": "{units.IMAGE_NOTE}' in prompt
-        assert "4111" not in prompt
+        assert len(units.CUT_NOTE.findall(prompt.split("</content>")[0])) == 3
+        assert "4111" not in prompt and "1111" not in prompt
         assert "jane.doe" not in prompt
 
 

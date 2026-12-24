@@ -19,7 +19,8 @@ preview, and counted under its reason (``SKIP_REASONS``): ``content_unavailable`
 when a root's full content could not be read (lost or corrupt trajectory
 items, the kill switch; the loader then gives it no text at all), and
 ``no_text`` when the loader found no readable input or output. A skipped unit
-is not a failure: it does not hold the sweep's watermark.
+is not a failure: it does not hold the sweep's watermark. A unit whose
+reading failed is noted and tried again later (``_note_unread``).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from typing import Any
 import structlog
 from django.db import transaction
 
+from ee.agenthub.insights.facets import says_nothing
 from ee.agenthub.insights.llm import InsightModelError, Spend
 from ee.agenthub.topics import assign, attribute_lens, basic, embed, read, summarise
 
@@ -53,7 +55,6 @@ MAX_QUOTES = 3
 VECTOR_DECIMALS = 4
 # The window unit numbers and attributes are read over.
 DATA_WINDOW = timedelta(days=31)
-_NONE_WORDS = ("", "none", "null")
 _TURN = re.compile(r"\[Turn (\d+)\]")
 CONTENT_UNAVAILABLE, NO_TEXT = "content_unavailable", "no_text"
 SKIP_REASONS = (CONTENT_UNAVAILABLE, NO_TEXT)
@@ -136,11 +137,8 @@ def _billing():
 def _load_units(project_id: str, unit: str, unit_ids: list[str], redact_pii: bool):
     from ee.agenthub.insights import units
 
-    if unit == TRACES:
-        return units.load_traces(str(project_id), list(unit_ids))
-    return units.load_sessions(
-        str(project_id), list(unit_ids), clear_cuts=bool(redact_pii)
-    )
+    load = units.load_traces if unit == TRACES else units.load_sessions
+    return load(str(project_id), list(unit_ids), clear_cuts=bool(redact_pii))
 
 
 def _parse_time(value) -> datetime | None:
@@ -148,12 +146,13 @@ def _parse_time(value) -> datetime | None:
     gives it."""
     if not value:
         return None
-    if not isinstance(value, datetime):
-        try:
-            value = datetime.fromisoformat(str(value))
-        except ValueError:
-            return None
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
+    try:
+        moment = (
+            value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+        )
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def batch_source_id(project_id, reason: str, unit_ids) -> str:
@@ -174,6 +173,8 @@ class _Reader:
         self.spend = spend
         self.basic_only = basic_only
         self.failures = 0
+        # The units whose own model call failed: another try may read them.
+        self.unanswered: set[str] = set()
         self.lock = threading.Lock()
 
     @property
@@ -197,6 +198,7 @@ class _Reader:
         except InsightModelError:
             with self.lock:
                 self.failures += 1
+                self.unanswered.add(str(unit_text.unit_id))
             return None, None
         except Exception:  # noqa: BLE001 - one unit's failure never stops the batch
             logger.exception("topics_drain_read_failed")
@@ -362,9 +364,7 @@ def fact_fields(
         "sentiment": _sentiment(reading.get("sentiment")),
         "feeling": str(reading.get("feeling") or ""),
         "failure_present": failed,
-        "failure_mode": ""
-        if failure_mode.strip().lower() in _NONE_WORDS
-        else failure_mode[:255],
+        "failure_mode": "" if says_nothing(failure_mode) else failure_mode[:255],
         "signals": {name: 1 if signals.get(name) else 0 for name in summarise.SIGNALS},
         "no_tool": bool(reading.get("no_tool")),
         "silent_failure": bool(reading.get("silent_failure")),
@@ -525,6 +525,7 @@ def _drain_batch(
     skipped: dict[str, int] = {}
     for unit_id in batch:
         if not _ready(unit_id, numbers.get(unit_id), existing, config, now, reason):
+            totals["_waiting"].add(unit_id)
             continue
         unit_text = texts.get(unit_id)
         # Before the retention check: a unit with no text has no arrival
@@ -548,6 +549,9 @@ def _drain_batch(
             reading, mode = basic.basic_reading(unit_text.content, lenses), read.BASIC
         if reading is None:
             totals["failed"] += 1
+            totals["_unread"][store.canonical_unit_id(unit_text.unit_id)] = (
+                str(unit_text.unit_id) in reader.unanswered
+            )
             continue
         if mode == read.BASIC:
             reading = basic.local_reading(
@@ -659,6 +663,22 @@ def _drain_batch(
         totals["billed_credits"] += float(send_charge() or 0.0)
 
 
+def _note_unread(config, batch, reason, totals) -> None:
+    """Notes the batch's units whose reading failed, to be tried again
+    (``tracer.services.topics.unread``), and lets go of the noted ones that
+    got through. In a live pass only a failed model call is noted: anything
+    else that stops a reading (no scanner to redact with) stops every unit
+    alike, and holds the sweep where it is until it works again."""
+    from tracer.services.topics import unread
+
+    unanswered, waiting = totals["_unread"], totals["_waiting"]
+    failed = [u for u, model in unanswered.items() if model or reason != LIVE]
+    through = [u for u in batch if u not in unanswered and u not in waiting]
+    no_room = unread.settle(config, failed=failed, through=through, now=_now())
+    if len(failed) > len(no_room):
+        totals["noted"] = totals.get("noted", 0) + len(failed) - len(no_room)
+
+
 def drain_units(
     project_id,
     unit_ids,
@@ -671,7 +691,9 @@ def drain_units(
     summarised, basic, failed, skipped, skipped_reasons, billed_credits,
     paused}``: ``skipped`` counts the units with no text to read, and
     ``skipped_reasons`` how many for each reason that occurred
-    (``SKIP_REASONS``). A project whose credits ran out is paused before the
+    (``SKIP_REASONS``). ``noted``, given only when there are any, is how many
+    of the ``failed`` are noted to be tried again (``_note_unread``), so the
+    sweep need not wait for them. A project whose credits ran out is paused before the
     next batch (``paused``: True). ``billing.CreditCheckUnavailable`` is
     raised for the caller to retry: nothing is read unchecked."""
     from tracer.models.project import Project
@@ -735,20 +757,27 @@ def drain_units(
             billing.pause_for_credits(config)
             totals["paused"] = True
             break
+        # The batch's units that could not be read (and whether it was their
+        # model call that failed), and those not finished yet.
+        totals["_unread"], totals["_waiting"] = {}, set()
+        batch = ids[start : start + BATCH]
         _drain_batch(
             project,
             config,
             unit,
-            ids[start : start + BATCH],
+            batch,
             resolved,
             reason,
             restricted,
             gate_denied,
             totals,
         )
+        if not restricted:
+            _note_unread(config, batch, reason, totals)
         if heartbeat is not None:
             heartbeat()
-    totals.pop("_billing", None)
+    for name in ("_billing", "_unread", "_waiting"):
+        totals.pop(name, None)
     if totals["read"] and not restricted:
         mode = read.BASIC if totals["basic"] else read.MODEL
         TopicConfig._base_manager.filter(pk=config.pk).update(reading_mode=mode)

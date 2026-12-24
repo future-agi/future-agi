@@ -756,6 +756,14 @@ def run_enable_discover(input: dict) -> dict:
     if send_charge is not None:
         send_charge()
     if input.get("initial_ids"):
+        from tracer.services.topics import unread
+
+        # The sweep moves past the units it handed over: the ones not read
+        # are noted, to be tried again.
+        through = {store.canonical_unit_id(unit_id) for unit_id in readings}
+        asked = [store.canonical_unit_id(unit_id) for unit_id in unit_ids or []]
+        failed = [unit_id for unit_id in asked if unit_id not in through]
+        unread.settle(config, failed=failed, through=through, now=_now())
         _launch_layouts(project, config, None)
     logger.info(
         "topics_enable_discovered",
@@ -765,7 +773,14 @@ def run_enable_discover(input: dict) -> dict:
         topics=written,
         cost_usd=round(spend.cost_usd, 6),
     )
-    return {"topics": written, "sampled": int(found.get("sampled") or 0)}
+    # The sort counts these as done, so only the units that were read: the
+    # others come back with its pages. A sweep handed its first units over
+    # (``initial_ids``) and goes on after all of them.
+    drawn = int(found.get("sampled") or 0)
+    return {
+        "topics": written,
+        "sampled": drawn if input.get("initial_ids") else len(readings),
+    }
 
 
 def _write_facts(
@@ -789,6 +804,7 @@ def _write_facts(
     None, like an empty ``held``, says that no unit had a fact before it was
     read: none can have lost one, and every reading is stored."""
     try:
+        from ee.agenthub.insights.facets import says_nothing
         from tracer.services.topics import store
     except ImportError:
         raise _failure("store_unavailable", retry=True) from None
@@ -834,9 +850,9 @@ def _write_facts(
                 "sentiment": reading.get("sentiment"),
                 "feeling": str(reading.get("feeling") or ""),
                 "failure_present": bool(reading.get("failure_present")),
-                "failure_mode": str(reading.get("failure_mode") or "")[:255]
-                if reading.get("failure_mode") not in (None, "none")
-                else "",
+                "failure_mode": ""
+                if says_nothing(reading.get("failure_mode"))
+                else str(reading["failure_mode"])[:255],
                 "signals": _signals(reading),
                 "no_tool": bool(reading.get("no_tool")),
                 "silent_failure": bool(reading.get("silent_failure")),
@@ -1072,6 +1088,10 @@ def run_progress(input: dict) -> dict:
             lenses[lens] = entry
             progress["lenses"] = lenses
         else:
+            from tracer.services.topics import unread
+
+            # A unit whose reading failed is still to be read, not done.
+            done = max(0, done - len(unread.noted(progress)))
             progress["done"] = done
             if total is not None:
                 # What the setup preview expected stands until the sort has

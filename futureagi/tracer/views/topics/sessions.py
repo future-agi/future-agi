@@ -242,14 +242,17 @@ def _example_cards(project, unit: str, facts: list) -> list[dict]:
             cards.append(example_card(fact))
             continue
         turns = transcript.parse_turns(
-            text["content"], unit=unit, broke_turn=fact.broke_turn
+            text["content"], unit=unit, broke_turn=fact.broke_turn, quotes=fact.quotes
         )
-        ask, reply, _ = transcript.ask_and_reply(turns)
+        call = transcript.holds_call(text["content"])
+        ask, reply, _ = transcript.ask_and_reply(turns, call=call)
         cards.append(
             example_card(
                 fact,
                 ask=ask or None,
-                reply=reply or None,
+                # A call whose quotes hold no reply shows none, never one of
+                # them, such as the caller's words, in its place.
+                reply=reply if call else reply or None,
                 tool_failed=transcript.tool_failed(turns),
             )
         )
@@ -481,8 +484,15 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         if not missing:
             broke_turn = fact.broke_turn if fact else None
             turns = transcript.parse_turns(
-                text["content"], unit=unit, broke_turn=broke_turn
+                text["content"],
+                unit=unit,
+                broke_turn=broke_turn,
+                quotes=fact.quotes if fact else None,
             )
+            # Nothing marked in a recorded call means that no quote holds the
+            # agent's words: its last reply is not where it broke either.
+            if transcript.holds_call(text["content"]):
+                broke_turn = None
             # A person reads what was written, every turn of it, not the
             # one-line, cut text the model reads.
             turns = transcript.whole_messages(

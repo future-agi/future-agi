@@ -23,11 +23,18 @@ import json
 import re
 
 from ee.agenthub.insights import facets, units
-from ee.agenthub.insights.llm import FAST, Spend, chat_json
-from ee.agenthub.insights.units import NOTE, SESSION_CHARS
+from ee.agenthub.insights.llm import FAST, THINKING_TOKENS, Spend, chat_json
+from ee.agenthub.insights.units import CUT_NOTE, NOTE, SESSION_CHARS
 
 # The built-in lenses, by Topics id, and the Insights lens each one asks.
 BUILT_IN = {"want": "usage", "short": "failures", "feel": "experience"}
+# What Topics asks beside that lens: a cause is shown only with a feeling.
+_ALSO_ASKED = {
+    "feel": (
+        " Take it only from what the user's own words show; if they show no "
+        "feeling about it, answer exactly 'none'."
+    )
+}
 # The map-only lens (CONTRACT C4): read in the same call when the map is on
 # for the organization, never shown in the Topics lens tabs.
 MAP_ONLY = {
@@ -36,8 +43,10 @@ MAP_ONLY = {
         "(for example: looked up the order and answered)"
     )
 }
-# How the user felt at the end, or "" when it can't be told.
+# How the user felt at the end, as their own words show it; "neutral" when
+# those show nothing, "" only when there are none (or no model read them).
 FEELINGS = ("satisfied", "neutral", "confused", "frustrated")
+NEUTRAL = "neutral"
 MODES = ("auto", "list")
 # What a list lens's label becomes when the answer is none of its labels.
 OTHER = "Other"
@@ -54,7 +63,8 @@ DESCRIPTION_CHARS = 500
 # engine's notes marking what was left out come on top, up to NOTE_CHARS.
 NOTE_CHARS = SESSION_CHARS
 # The reply's token cap: one lens gets what an Insights reading does, and
-# each further lens adds room for its answer and label, up to MAX_LENSES.
+# each further lens adds room for its answer and label, up to MAX_LENSES. The
+# model's own thinking has THINKING_TOKENS on top.
 BASE_TOKENS = 700
 TOKENS_PER_LENS = 200
 MAX_TOKENS = 4000
@@ -102,8 +112,17 @@ _SILENT_FAILURE_FIELD = (
     "is true (the agent had no tool or ability for it)"
 )
 _FEELING_FIELD = (
-    '"feeling": how the user felt at the end, exactly one of "satisfied", '
-    '"neutral", "confused", "frustrated", or "" when that is unclear'
+    '"feeling": how the user felt at the end, from their own words alone: '
+    '"satisfied" (thanks, praise, says it worked), "confused" (says they don\'t '
+    'follow, or why the answer makes no sense to them), "frustrated" '
+    "(complains, says it is wrong or still doesn't work, asks again in "
+    'annoyance), or "" when their words show none of these. Silence, a next '
+    'request, "continue" or a plain yes shows nothing, and how well the agent '
+    "did says nothing about it"
+)
+_FEELING_QUOTE_FIELD = (
+    '"feeling_quote": the user\'s words that show that feeling, copied exactly '
+    'from a User line (at most 200 characters), or ""'
 )
 _BROKE_TURN_FIELD = (
     '"broke_turn": the [Turn N] number where it first went wrong, or null'
@@ -178,7 +197,8 @@ def resolve_lenses(lenses) -> list[dict]:
                     "id": lens_id,
                     "key": lens_id,
                     "mode": "auto",
-                    "instruction": facets.LENSES[BUILT_IN[lens_id]].instruction,
+                    "instruction": facets.LENSES[BUILT_IN[lens_id]].instruction
+                    + _ALSO_ASKED.get(lens_id, ""),
                     "question": "",
                     "labels": [],
                 }
@@ -222,7 +242,7 @@ def _lens_line(lens: dict) -> str:
     asks = ""
     if question:
         question = facets.escape_content(question)
-        asks = f"question: {json.dumps(question, ensure_ascii=False)}; "
+        asks = f" (question: {json.dumps(question, ensure_ascii=False)})"
     if lens["mode"] == "list":
         labels = json.dumps(
             [facets.escape_content(label) for label in [*options, OTHER]],
@@ -231,10 +251,11 @@ def _lens_line(lens: dict) -> str:
         label = f'exactly one of {labels}, "{OTHER}" when none fits'
     else:
         label = _LABEL_INSTRUCTION
+    # Shown as the object to write: a small model copies the shape it sees,
+    # and a reply without the braces is no JSON.
     return (
-        f"  {json.dumps(lens['key'])}: "
-        f"{asks}"
-        f'"answer": "{lens["instruction"]}", "label": {label}'
+        f"  {json.dumps(lens['key'])}{asks}: "
+        f'{{"answer": "{lens["instruction"]}", "label": {label}}}'
     )
 
 
@@ -252,6 +273,7 @@ def build_prompt(content: str, lenses: list[dict], description: str = "") -> str
         _NO_TOOL_FIELD,
         _SILENT_FAILURE_FIELD,
         _FEELING_FIELD,
+        _FEELING_QUOTE_FIELD,
         _BROKE_TURN_FIELD,
     ]
     about = ""
@@ -288,6 +310,76 @@ def _feeling(value) -> str:
     """One of FEELINGS, else ""."""
     text = str(value or "").strip().lower()
     return text if text in FEELINGS else ""
+
+
+# What stands before a message's words, and a session's numbered first turn.
+_SAID = re.compile(r"^[ \t]*(?:\[Turn \d+\] )?(?:User|Assistant): ")
+_NUMBERED = re.compile(r"^\[Turn \d+\] ", re.MULTILINE)
+
+
+def _messages(content: str) -> list[tuple[str, str]]:
+    """Who wrote each message that holds words of its own ("user" or
+    "agent"), and those words; a trace with no input may read "{}"."""
+    found = []
+    for who, start, end in facets.speakers(content):
+        if who in ("user", "agent"):
+            words = _SAID.sub("", content[start:end])
+            if re.search(r"\w", NOTE.sub("", words)):
+                found.append((who, " ".join(words.split())))
+    return found
+
+
+def _felt(feeling: str, quote, content: str) -> str:
+    """How the user felt, held to their own words. A feeling stands only on
+    words quoted from one of their messages, and in a session being satisfied
+    only on one written after the agent answered; a trace may be one exchange
+    of a longer talk, whose earlier answers it doesn't hold. A user whose words
+    show none of them is "neutral", however little they wrote, so every
+    conversation read counts in the shares; with no words of theirs it is ""."""
+    messages = _messages(content)
+    asked = [words.casefold() for who, words in messages if who == "user"]
+    shown = _SAID.sub("", " ".join(str(quote or "").split())).casefold()
+    if feeling not in ("", NEUTRAL) and re.search(r"\w", shown):
+        where = asked
+        if feeling == "satisfied" and _NUMBERED.search(content):
+            speakers = [who for who, _ in messages]
+            # As many of the user's messages as come before the first answer.
+            before = speakers.index("agent") if "agent" in speakers else len(asked)
+            where = asked[before:]
+        if any(shown in words for words in where):
+            return feeling
+    return NEUTRAL if asked else ""
+
+
+def _settled(reading: dict, lenses: list[dict]) -> dict:
+    """The reading with each thing it says said once: an answer that there is
+    nothing to say is blank, and so is its label; Where AI falls short is
+    blank exactly when no failure stands, which is what "No problem" counts
+    (``tracer.services.topics.measures.no_problem_q``, which also counts the
+    'none' readings stored before this held); what shaped the user's
+    experience is kept only beside a feeling their words show; and their
+    sentiment is in the middle of its scale beside none, so an average is of
+    every user who wrote. A list lens keeps the label it was given."""
+    for lens in lenses:
+        said = reading["lenses"][lens["id"]]
+        if lens["id"] == "short":
+            said["answer"], said["label"] = facets.shortfall(reading, **said)
+        elif lens["mode"] == "list":
+            continue
+        elif lens["id"] == "feel":
+            if reading["feeling"] in ("", NEUTRAL) or facets.says_nothing(
+                said["answer"]
+            ):
+                said.update(answer="", label="")
+        elif said["answer"] and not facets.answered(
+            said["answer"], BUILT_IN.get(lens["id"], "custom")
+        ):
+            said.update(answer="", label="")
+    if reading["feeling"] in ("", NEUTRAL):
+        reading["sentiment"] = facets.NO_FEELING if reading["feeling"] else None
+    if not reading["failure_present"]:
+        reading["broke_turn"] = None
+    return reading
 
 
 def _broke_turn(value) -> int | None:
@@ -333,7 +425,11 @@ def normalise(raw, lenses: list[dict]) -> dict:
     return {
         **facets.normalise(raw, []),
         "lenses": {
-            lens["id"]: _lens_reading(lens, readings.get(lens["key"]))
+            # A small model may close "lenses" early and write the rest of
+            # them beside it.
+            lens["id"]: _lens_reading(
+                lens, readings.get(lens["key"], raw.get(lens["key"]))
+            )
             for lens in lenses
         },
         "signals": {name: _flag(signals.get(name)) for name in SIGNALS},
@@ -356,29 +452,60 @@ def _value_part(word: str) -> bool:
     return bool(core) and (not core.isalpha() or capitals)
 
 
+def _holds_value(words: list[str]) -> bool:
+    return any(re.search(r"[\d@]|\w[._+]\w", word) for word in words)
+
+
+def _end_masked(text: str) -> str:
+    """``text``, which a cut ends, with the part of a value it ends in as
+    CUT_VALUE."""
+    line = text.rfind("\n") + 1
+    prefix = units._SPEAKS.match(text, line) or units._CALL.match(text, line)
+    start = prefix.end() if prefix else line
+    # A field cut just after a space ends in one.
+    words = text[start:].rstrip(" ").split(" ")
+    keep = len(words)
+    while keep and _value_part(words[keep - 1]):
+        keep -= 1
+    if not _holds_value(words[keep:]):
+        return text
+    return text[:start] + " ".join([*words[:keep], CUT_VALUE])
+
+
+def _start_masked(text: str) -> str:
+    """``text``, the rest of a message after a cut, with the part of a value
+    it starts in as CUT_VALUE. What a call returned is no rest of anything."""
+    line, end, below = text.partition("\n")
+    words = line.lstrip(" ").split(" ")
+    if words[0] == "->":
+        return text
+    past = 0
+    while past < len(words) and _value_part(words[past]):
+        past += 1
+    if not _holds_value(words[:past]):
+        return text
+    return " ".join(["", CUT_VALUE, *words[past:]]) + end + below
+
+
 def _cut_values_masked(text: str) -> str:
-    """``text`` with the words just before each "…" that may be part of a
-    value (``_value_part``) as CUT_VALUE when one of them holds a digit, "@"
-    or a mark joining two parts ("jane.doe"): what a field cut short
-    (``units._clip``) kept of a card number, a phone number, an email or an
+    """``text`` with the words just before each cut, and those just after one
+    in a message, that may be part of a value (``_value_part``) as CUT_VALUE
+    when one of them holds a digit, "@" or a mark joining two parts
+    ("jane.doe"): what a cut (``units._message``, ``units._field``,
+    ``units._clip``) kept of a card number, a phone number, an email or an
     IBAN is too little of it for redaction to recognise. Who speaks, a
     step's name, the arrow, "ERROR" and the engine's notes are kept."""
-    pieces, at = [], 0
-    for mark in re.finditer("…", text):
-        head = text[at : mark.start()]
-        line = head.rfind("\n") + 1
-        prefix = units._SPEAKS.match(head, line) or units._CALL.match(head, line)
-        start = prefix.end() if prefix else line
-        # A field cut just after a space ends in " …".
-        words = head[start:].rstrip(" ").split(" ")
-        keep = len(words)
-        while keep and _value_part(words[keep - 1]):
-            keep -= 1
-        if any(re.search(r"[\d@]|\w[._+]\w", word) for word in words[keep:]):
-            head = head[:start] + " ".join([*words[:keep], CUT_VALUE])
-        pieces.append(f"{head}…")
+    pieces, at, noted = [], 0, False
+    for mark in re.finditer(f"…|{CUT_NOTE.pattern}", text):
+        kept = text[at : mark.start()]
+        kept = _start_masked(kept) if noted else kept
+        noted = mark.group() != "…"
+        masked = _end_masked(kept)
+        # A note stands apart from the words around it.
+        gap = " " if noted and masked != kept else ""
+        pieces.append(f"{masked}{gap}{mark.group()}")
         at = mark.end()
-    pieces.append(text[at:])
+    pieces.append(_start_masked(text[at:]) if noted else text[at:])
     return "".join(pieces)
 
 
@@ -498,9 +625,10 @@ def summarise(
     are checked against the text as the model saw it, and their offsets index
     the text as sent (after redaction and clipping); ``key`` names the
     session in their evidence ids. A failure stands only on a quote that
-    shows it, as in Insights. Lens answers are returned as the model wrote
-    them, including 'none' or 'not applicable', and the shortfall lens's
-    answer whether or not the failure stood. With no lens to read, or lenses
+    shows it, as in Insights, and a feeling only on the user's own words
+    (``_felt``). A lens with nothing to say ('none', 'not applicable') comes
+    back blank, and so does the shortfall lens when no failure stands
+    (``_settled``). With no lens to read, or lenses
     past their limits (``resolve_lenses``, LENS_CHARS together), nothing is
     sent and ValueError is raised."""
     resolved = resolve_lenses(lenses)
@@ -538,6 +666,8 @@ def summarise(
     reading["lens_answer"] = short.get("answer", "")
     shown, origin = _as_shown(text)
     reading = facets.backed(reading, raw, shown, key)
+    reading["feeling"] = _felt(reading["feeling"], raw.get("feeling_quote"), shown)
+    reading = _settled(reading, resolved)
     for item in reading["evidence"]:
         start, end = origin[item["start"]], origin[item["end"] - 1] + 1
         item.update(

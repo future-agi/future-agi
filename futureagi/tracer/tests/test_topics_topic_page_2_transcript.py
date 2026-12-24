@@ -109,7 +109,7 @@ def test_trace_text_without_a_marker_is_turn_one():
 
 
 def test_messages_are_clipped():
-    turns = transcript.parse_turns("User: " + "x" * 5000)
+    turns = transcript.parse_turns("User: " + "x" * (transcript.TEXT_CHARS + 1000))
     assert len(turns[0]["text"]) == transcript.TEXT_CHARS
 
 
@@ -262,6 +262,14 @@ def test_steps_left_out_of_a_turn_are_not_turns():
     turns = transcript.parse_turns(text)
     assert [m["omitted_before"] for m in turns] == [0, 0, 0]
     assert [m["steps_unlisted"] for m in turns] == [False, False, True]
+
+
+def test_a_message_the_loaders_kept_whole_is_shown_whole():
+    units = pytest.importorskip("ee.agenthub.insights.units")
+    reply = "The answer goes on. " * 1000
+    assert len(reply) < units.SESSION_CHARS <= transcript.TEXT_CHARS
+    turns = transcript.parse_turns(f"User: Explain it.\nAssistant: {reply}")
+    assert turns[1]["text"] == reply.strip()
 
 
 def test_timeline_statuses():
@@ -553,6 +561,31 @@ def test_e12_an_unsorted_unit_has_no_topic(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["result"]["topic"] is None
+
+
+@pytest.mark.django_db
+def test_e12_a_call_broke_at_the_reply_its_reading_quotes(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    fact = _reading(observe_project, SID, broke_turn=1)
+    fact.quotes = [{"quote": "You get 90 back.", "turn": 1}]
+    fact.save(update_fields=["quotes"])
+    call = [
+        transcript.CALL_NOTE,
+        "User: Where is my refund?",
+        "Assistant: You get 90 back.",
+        "User: No, I paid 40.",
+        "Assistant: Thank you for calling, goodbye.",
+    ]
+    _loaded(monkeypatch, {SID: "\n\n".join(call)})
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert [t["status"] for t in result["timeline"]] == ["ok", "broke", "ok", "ok"]
+    assert [t["text"] for t in result["turns"] if t["broke"]] == ["You get 90 back."]
 
 
 @pytest.mark.django_db

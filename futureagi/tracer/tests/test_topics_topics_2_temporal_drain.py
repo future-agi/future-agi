@@ -21,6 +21,7 @@ from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from tfc.temporal.topics import drain as live
 from tracer.models.topics import TopicConfig, TopicConfigStatus
+from tracer.services.topics import unread
 from tracer.services.topics.explore import hurt_snapshot
 from tracer.tests._topics import elsewhere, switch_on
 from tracer.tests._topics import live as live_config
@@ -397,6 +398,54 @@ def test_candidates_come_with_the_watermark(observe_project, topics_on, monkeypa
         "unit_ids": [],
         "watermark": None,
     }
+
+
+@pytest.mark.django_db
+def test_a_unit_whose_reading_failed_comes_back_with_the_sweep(
+    observe_project, topics_on, monkeypatch
+):
+    now = timezone.now()
+
+    def note(tries, wait):
+        return {"tries": tries, "after": (now + wait).isoformat()}
+
+    ago, ahead = timedelta(minutes=-1), timedelta(hours=1)
+    live_config(
+        observe_project,
+        backfill_progress={
+            "done": 5,
+            "unread": {
+                "due": note(1, ago),
+                "longer": note(2, 60 * ago),
+                "waiting": note(3, ahead),
+                "given-up": note(unread.TRIES, ago),
+            },
+        },
+    )
+    scanned = ["a", "waiting", "due"]
+    monkeypatch.setattr(
+        "tracer.services.topics.sweep.scan", lambda c, now: (scanned, True)
+    )
+    found = live.run_sweep_candidates({"project_id": str(observe_project.id)})
+    # The longest waiting first, each once; one still waiting stays out even
+    # if the scan meets it.
+    assert found["unit_ids"] == ["longer", "due", "a"]
+    assert found["watermark"] is not None
+
+
+@pytest.mark.django_db
+def test_a_noted_failure_does_not_hold_the_watermark(
+    observe_project, topics_on, monkeypatch
+):
+    live_config(observe_project)
+    monkeypatch.setattr(
+        "ee.agenthub.topics.drain.drain_units",
+        lambda *_args, **_kwargs: {"read": 1, "failed": 3, "noted": 2},
+    )
+    result = live.run_drain_batch(
+        {"project_id": str(observe_project.id), "unit_ids": ["a", "b", "c", "d"]}
+    )
+    assert result == {"read": 1, "failed": 1, "noted": 2}
 
 
 @pytest.mark.django_db

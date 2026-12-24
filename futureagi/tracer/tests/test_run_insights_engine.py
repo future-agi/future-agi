@@ -417,9 +417,9 @@ class TestEstimateAndBilling:
         asked = []
         real = observe._sizing
 
-        def sizing(unit, project=None, engine=None):
+        def sizing(unit, project=None, engine=None, **step):
             asked.append((unit, (engine or {}).get("kind")))
-            return real(unit, project, engine)
+            return real(unit, project, engine, **step)
 
         monkeypatch.setattr(observe, "_sizing", sizing)
         calls_of(execution, 6)
