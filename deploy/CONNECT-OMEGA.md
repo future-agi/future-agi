@@ -107,8 +107,11 @@ Omega yet; the installer says so. It checks the settings before it changes
 anything, starts the gateway and the Console, and ends when the gateway reaches
 Omega EE.
 
-A key file or a setting that does not fit keeps only Omega from starting, never
-Future AGI. `docker compose logs omega-keys-init` names it.
+When a setting, or what a key file holds, does not fit, only Omega stays off:
+the installer ends with 1, Future AGI runs, and
+`docker compose logs omega-keys-init` names the setting. Only a path Compose
+cannot mount stops Future AGI too
+([how to write the paths](README.md#required-settings-env)).
 
 ## 6. Check the connection
 
