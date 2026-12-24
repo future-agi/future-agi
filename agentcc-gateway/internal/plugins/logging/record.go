@@ -156,6 +156,15 @@ func answerUsage(rc *models.RequestContext) *models.Usage {
 	return rc.UsageForAccounting()
 }
 
+// stateKey names the record among the buffered ones: a request and its late
+// cost have one request ID.
+func (r *TraceRecord) stateKey() string {
+	if r.SettlesRequest {
+		return r.RequestID + "/settles"
+	}
+	return r.RequestID
+}
+
 // buildRecord constructs a TraceRecord from a RequestContext.
 func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) TraceRecord {
 	rec := TraceRecord{

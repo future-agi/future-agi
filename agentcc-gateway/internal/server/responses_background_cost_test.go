@@ -252,11 +252,14 @@ func TestBackgroundCost_FirstReadOfTheAnswerBooksIt(t *testing.T) {
 			t.Fatalf("%d log entries, want the request and its cost: %v", len(entries), entries)
 		}
 		first, late := entries[0], entries[1]
-		if first["settles_request"] != nil || first["cost"] != 0.0 {
-			t.Errorf("the request is logged with settles_request %v, cost %v", first["settles_request"], first["cost"])
+		if first["settles_request"] != nil || first["cost"] != 0.0 || first["cost_source"] != "unpriced" || first["cost_upstream"] != nil {
+			t.Errorf("the request is logged as %v", first)
 		}
 		if late["settles_request"] != true || late["cost"] != costOfAnswer || late["total_tokens"] != 1500.0 || late["auth_key_id"] != g.payerKey {
 			t.Errorf("the cost is logged as %v", late)
+		}
+		if first["timestamp"] != late["timestamp"] {
+			t.Errorf("the cost is logged at %v, the request at %v", late["timestamp"], first["timestamp"])
 		}
 		if id := created.Header().Get("X-AgentCC-Request-Id"); id == "" || first["request_id"] != id || late["request_id"] != id {
 			t.Errorf("logged under %v and %v, want %q", first["request_id"], late["request_id"], id)

@@ -25,6 +25,7 @@ const backgroundBookingTimeout = 10 * time.Second
 // of the prompt.
 type responsePayer struct {
 	RequestID      string            `json:"request_id"`
+	StartedAt      time.Time         `json:"started_at"`
 	Provider       string            `json:"provider"`
 	Model          string            `json:"model"`
 	RequestedModel string            `json:"requested_model,omitempty"`
@@ -49,6 +50,7 @@ func backgroundPayer(rc *models.RequestContext) []byte {
 	}
 	payer := responsePayer{
 		RequestID:      rc.RequestID,
+		StartedAt:      rc.StartTime,
 		Provider:       rc.Provider,
 		Model:          rc.Model,
 		RequestedModel: rc.RequestedModel,
@@ -103,6 +105,7 @@ func (h *Handlers) bookBackgroundAnswer(ctx context.Context, stored *responses.S
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	rc.RequestID = payer.RequestID
+	rc.StartTime = payer.StartedAt // the time it is priced and logged at
 	rc.EndpointType = "responses"
 	rc.Provider = payer.Provider
 	rc.Model = payer.Model
