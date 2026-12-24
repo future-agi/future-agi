@@ -21,26 +21,45 @@ import {
   deletedLine,
   deleteEach,
   selectOldSnapshots,
+  stillOld,
+  wrongNumber,
 } from "../lib/oldSnapshots";
 
-function DeleteOldDialog({ sandbox, chosen, snapshots, onClose }) {
+/** Why some could not be deleted: each different reason once. */
+function failedLine({ failed, left }) {
+  const reasons = failed.map(({ error }) => sandboxErrorText(error));
+  return [
+    `${countSnapshots(failed.length)} could not be deleted: ${[...new Set(reasons)].join(" ")}`,
+    left > 0 && `The other ${left} ${left === 1 ? "was" : "were"} not tried.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
   const { enqueueSnackbar } = useSnackbar();
   const [progress, setProgress] = useState({ at: 1, of: 1 });
-  // Only what was chosen, and of that only what is still there: a teammate may
-  // have deleted some since, and a new snapshot is never added.
-  const there = new Set(snapshots.map((snapshot) => snapshot.id));
-  const targets = chosen.filter((snapshot) => there.has(snapshot.id));
+  // Never more than was chosen: a snapshot taken since is not added.
+  const { targets } = stillOld(chosen, snapshots, numbers);
   const remove = useSandboxMutation(
-    (api) =>
-      deleteEach(
-        targets,
-        (snapshot) => api.deleteSnapshot(sandbox.id, snapshot.id),
-        (index) => setProgress({ at: index + 1, of: targets.length }),
-      ),
+    async (api) => {
+      const list = () => api.snapshots(sandbox.id);
+      // The list on the page may be old, and this can't be undone.
+      const now = stillOld(targets, await list(), numbers);
+      const result = await deleteEach(now.targets, {
+        remove: (snapshot) => api.deleteSnapshot(sandbox.id, snapshot.id),
+        list,
+        onProgress: (index) =>
+          setProgress({ at: index + 1, of: now.targets.length }),
+      });
+      return { ...result, gone: result.gone + now.gone, kept: now.kept };
+    },
     {
       onSuccess: (result) => {
         if (result.failed.length > 0) return;
-        enqueueSnackbar(deletedLine(result), { variant: "success" });
+        enqueueSnackbar(deletedLine(result), {
+          variant: result.kept > 0 ? "info" : "success",
+        });
         onClose();
       },
     },
@@ -77,10 +96,15 @@ function DeleteOldDialog({ sandbox, chosen, snapshots, onClose }) {
         )}
         {failed.length > 0 && !remove.isPending && (
           <Alert severity="error" data-testid="snapshot-prune-error">
-            {remove.data.deleted + remove.data.gone > 0 &&
-              `${deletedLine(remove.data)} `}
-            {countSnapshots(failed.length)} could not be deleted:{" "}
-            {sandboxErrorText(failed[0].error)}
+            {[deletedLine(remove.data), failedLine(remove.data)]
+              .filter(Boolean)
+              .join(" ")}
+          </Alert>
+        )}
+        {remove.error && (
+          <Alert severity="error" data-testid="snapshot-prune-error">
+            The list of snapshots could not be read, so nothing was deleted.{" "}
+            {sandboxErrorText(remove.error)}
           </Alert>
         )}
       </DialogContent>
@@ -96,7 +120,9 @@ function DeleteOldDialog({ sandbox, chosen, snapshots, onClose }) {
             onClick={() => remove.mutate()}
             data-testid="snapshot-prune-confirm"
           >
-            {failed.length > 0 ? "Try again" : `Delete ${total}`}
+            {failed.length > 0 || remove.error
+              ? "Try again"
+              : `Delete ${total}`}
           </LoadingButton>
         )}
       </DialogActions>
@@ -107,6 +133,10 @@ function DeleteOldDialog({ sandbox, chosen, snapshots, onClose }) {
 DeleteOldDialog.propTypes = {
   sandbox: PropTypes.object.isRequired,
   chosen: PropTypes.array.isRequired,
+  numbers: PropTypes.shape({
+    olderThanDays: PropTypes.string,
+    keepNewest: PropTypes.string,
+  }).isRequired,
   snapshots: PropTypes.array.isRequired,
   onClose: PropTypes.func.isRequired,
 };
@@ -116,14 +146,19 @@ DeleteOldDialog.propTypes = {
  * taken afterwards stay until they expire or somebody deletes them.
  */
 export default function DeleteOldSnapshots({ sandbox, snapshots }) {
-  const [olderThanDays, setOlderThanDays] = useState("");
-  const [keepNewest, setKeepNewest] = useState("");
-  const [chosen, setChosen] = useState(null);
+  const [numbers, setNumbers] = useState({ olderThanDays: "", keepNewest: "" });
+  // What was chosen when the question was asked, and by which numbers.
+  const [asked, setAsked] = useState(null);
+  const wrong = wrongNumber(numbers);
   const old = useMemo(
-    () => selectOldSnapshots(snapshots, { olderThanDays, keepNewest }),
-    [snapshots, olderThanDays, keepNewest],
+    () => (wrong ? [] : selectOldSnapshots(snapshots, numbers)),
+    [snapshots, numbers, wrong],
   );
-  const asked = olderThanDays !== "" || keepNewest !== "";
+  const filled = numbers.olderThanDays !== "" || numbers.keepNewest !== "";
+  const write = (name) => (event) => {
+    const { value } = event.target;
+    setNumbers((before) => ({ ...before, [name]: value }));
+  };
   return (
     <Box
       data-testid="snapshot-retention-panel"
@@ -143,20 +178,24 @@ export default function DeleteOldSnapshots({ sandbox, snapshots }) {
       </Typography>
       <TextField
         size="small"
-        type="number"
         label="Older than (days)"
-        value={olderThanDays}
-        onChange={(event) => setOlderThanDays(event.target.value)}
-        inputProps={{ min: 1, "data-testid": "snapshot-retention-ttl" }}
+        value={numbers.olderThanDays}
+        onChange={write("olderThanDays")}
+        inputProps={{
+          inputMode: "decimal",
+          "data-testid": "snapshot-retention-ttl",
+        }}
         sx={{ width: 150 }}
       />
       <TextField
         size="small"
-        type="number"
         label="Always keep the newest"
-        value={keepNewest}
-        onChange={(event) => setKeepNewest(event.target.value)}
-        inputProps={{ min: 1, "data-testid": "snapshot-retention-keep" }}
+        value={numbers.keepNewest}
+        onChange={write("keepNewest")}
+        inputProps={{
+          inputMode: "numeric",
+          "data-testid": "snapshot-retention-keep",
+        }}
         sx={{ width: 180 }}
       />
       <Button
@@ -164,27 +203,29 @@ export default function DeleteOldSnapshots({ sandbox, snapshots }) {
         variant="outlined"
         color="warning"
         disabled={old.length === 0}
-        onClick={() => setChosen(old)}
+        onClick={() => setAsked({ chosen: old, numbers })}
         data-testid="snapshot-retention-apply"
       >
         {old.length > 0 ? `Delete ${countSnapshots(old.length)}` : "Delete"}
       </Button>
       <Typography
         typography="s2"
-        color="text.secondary"
+        color={wrong ? "error.main" : "text.secondary"}
         data-testid="snapshot-retention-note"
         sx={{ flexBasis: "100%" }}
       >
-        {asked && old.length === 0
-          ? "No snapshot matches this."
-          : "This happens once. Snapshots taken later are not deleted by it."}
+        {wrong ||
+          (filled && old.length === 0
+            ? "No snapshot matches this."
+            : "This happens once. Snapshots taken later are not deleted by it.")}
       </Typography>
-      {chosen && (
+      {asked && (
         <DeleteOldDialog
           sandbox={sandbox}
-          chosen={chosen}
+          chosen={asked.chosen}
+          numbers={asked.numbers}
           snapshots={snapshots}
-          onClose={() => setChosen(null)}
+          onClose={() => setAsked(null)}
         />
       )}
     </Box>

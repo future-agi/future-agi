@@ -110,35 +110,26 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     ).not.toMatch(UNREPORTED_COPY);
   });
 
-  it("renders AnyAgentFrameworkPanel with its framework grid, live auto-detect, controlled tracing, and informational capabilities", () => {
-    const onSelect = vi.fn();
+  it("renders AnyAgentFrameworkPanel with the projects that deploy, the file check and controlled tracing", () => {
     const onToggleTracing = vi.fn();
     render(
       <AnyAgentFrameworkPanel
-        onSelectFramework={onSelect}
         tracingEnabled={false}
         onToggleTracing={onToggleTracing}
         cliReleased
+        langgraphReleased
       />,
     );
     expect(screen.getByTestId("framework-tile-omega")).toBeTruthy();
-    expect(screen.getByTestId("framework-tile-langgraph-py")).toBeTruthy();
-    expect(screen.getByTestId("framework-tile-crewai")).toBeTruthy();
-    expect(screen.getByTestId("framework-tile-mcp-server")).toBeTruthy();
-    const tileCount = screen.getAllByTestId(/^framework-tile-/).length;
-    expect(
-      screen.getByText(`Supported runtimes & frameworks (${tileCount})`),
-    ).toBeTruthy();
+    expect(screen.getByTestId("framework-tile-langgraph-js")).toBeTruthy();
     expect(screen.getByText(/omega deploy --project \./)).toBeTruthy();
 
-    // Only the wired tracing checkbox is interactive; unsupported managed add-ons are informational.
     const checkboxes = screen.getAllByRole("checkbox");
     expect(checkboxes).toHaveLength(1);
     const tracingBox = screen.getByTestId("preflight-tracing-checkbox");
     expect(tracingBox).not.toBeChecked();
     fireEvent.click(tracingBox);
     expect(onToggleTracing).toHaveBeenCalledWith(true);
-    expect(screen.getByTestId("preflight-capabilities-info")).toBeTruthy();
 
     // Python langgraph.json must not be misdetected as JS/TS due to ".js" inside "langgraph.json".
     fireEvent.change(screen.getByTestId("any-agent-detect-input"), {
@@ -217,5 +208,55 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
       ),
     );
     expect(api.invokeEndpoint).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders a customer-safe notice and disables canary controls on HTTP 501 promote", async () => {
+    const err501 = Object.assign(
+      new Error("Canary promotion is not enabled on this runtime."),
+      { status: 501 },
+    );
+    const api = {
+      canaryPromote: vi.fn().mockRejectedValue(err501),
+      canaryRollback: vi.fn(),
+    };
+
+    render(
+      <DeploymentsApiProvider api={api}>
+        <CanaryDeckBar deployment={sampleDeployment} />
+      </DeploymentsApiProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("canary-promote-btn"));
+    await waitFor(() =>
+      expect(screen.getByTestId("canary-unsupported").textContent).toContain(
+        "Canary promotion is not enabled on this runtime.",
+      ),
+    );
+    expect(screen.queryByTestId("canary-error")).toBeNull();
+    expect(screen.getByTestId("canary-promote-btn")).toBeDisabled();
+    expect(screen.getByTestId("canary-rollback-btn")).toBeDisabled();
+  });
+
+  it("falls back to a clear HTTP 501 notice and disables controls on HTTP 501 rollback", async () => {
+    const api = {
+      canaryPromote: vi.fn(),
+      canaryRollback: vi.fn().mockRejectedValue({ status: 501 }),
+    };
+
+    render(
+      <DeploymentsApiProvider api={api}>
+        <CanaryDeckBar deployment={sampleDeployment} />
+      </DeploymentsApiProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("canary-rollback-btn"));
+    await waitFor(() =>
+      expect(screen.getByTestId("canary-unsupported").textContent).toContain(
+        "HTTP 501",
+      ),
+    );
+    expect(screen.queryByTestId("canary-error")).toBeNull();
+    expect(screen.getByTestId("canary-promote-btn")).toBeDisabled();
+    expect(screen.getByTestId("canary-rollback-btn")).toBeDisabled();
   });
 });

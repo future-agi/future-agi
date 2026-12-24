@@ -258,6 +258,46 @@ func (e orgPolicyEndpoint) gateway(t *testing.T, setUp func(*tenant.RoutingConfi
 
 func orgPolicyGatewayOn(t *testing.T, providerID, format string, setUp func(*tenant.RoutingConfig, *tenant.ProviderConfig)) (*Server, *atomic.Int32) {
 	t.Helper()
+	upstream, calls := startOrgPolicyUpstream(t)
+	if format == "" {
+		format = "openai"
+	}
+	off := false
+	cfg := config.DefaultConfig()
+	cfg.Providers[providerID] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "fixture-operator", APIFormat: format,
+		Models: []string{"operator-only-model"}, AutoDiscover: &off, Local: &off}
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = orgPolicyKeys()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("no gateway can load this config: %v", err)
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	t.Cleanup(func() { registry.Close() })
+	routing := &tenant.RoutingConfig{}
+	own := &tenant.ProviderConfig{Enabled: true, APIKey: "fixture-own", APIFormat: format, Models: []string{orgPolicyModel}}
+	if setUp != nil {
+		setUp(routing, own)
+	}
+	orgs := tenant.NewStore()
+	orgs.Set(orgPolicyOrg, &tenant.OrgConfig{
+		Routing:   routing,
+		Providers: map[string]*tenant.ProviderConfig{providerID: own},
+		MCP:       &tenant.MCPOrgConfig{Search: &tenant.MCPSearchConfig{Enabled: true, Model: orgPolicyModel, CallsPerMinute: 60}},
+	})
+	keys := auth.NewKeyStore(cfg.Auth)
+	srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keys, true)), keys, nil, nil, nil, testModelDBPtr(), orgs, nil)
+	releaseTestServer(t, srv)
+	srv.ready.Store(true)
+	return srv, calls
+}
+
+// startOrgPolicyUpstream is a provider that answers every endpoint. The count
+// is of its model calls.
+func startOrgPolicyUpstream(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
 	calls := new(atomic.Int32)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if websocket.IsWebSocketUpgrade(r) {
@@ -302,40 +342,7 @@ func orgPolicyGatewayOn(t *testing.T, providerID, format string, setUp func(*ten
 		}
 	}))
 	t.Cleanup(upstream.Close)
-
-	if format == "" {
-		format = "openai"
-	}
-	off := false
-	cfg := config.DefaultConfig()
-	cfg.Providers[providerID] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "fixture-operator", APIFormat: format,
-		Models: []string{"operator-only-model"}, AutoDiscover: &off, Local: &off}
-	cfg.Auth.Enabled = true
-	cfg.Auth.Keys = orgPolicyKeys()
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("no gateway can load this config: %v", err)
-	}
-	registry, err := providers.NewRegistry(cfg)
-	if err != nil {
-		t.Fatalf("registry: %v", err)
-	}
-	t.Cleanup(func() { registry.Close() })
-	routing := &tenant.RoutingConfig{}
-	own := &tenant.ProviderConfig{Enabled: true, APIKey: "fixture-own", APIFormat: format, Models: []string{orgPolicyModel}}
-	if setUp != nil {
-		setUp(routing, own)
-	}
-	orgs := tenant.NewStore()
-	orgs.Set(orgPolicyOrg, &tenant.OrgConfig{
-		Routing:   routing,
-		Providers: map[string]*tenant.ProviderConfig{providerID: own},
-		MCP:       &tenant.MCPOrgConfig{Search: &tenant.MCPSearchConfig{Enabled: true, Model: orgPolicyModel, CallsPerMinute: 60}},
-	})
-	keys := auth.NewKeyStore(cfg.Auth)
-	srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keys, true)), keys, nil, nil, nil, testModelDBPtr(), orgs, nil)
-	releaseTestServer(t, srv)
-	srv.ready.Store(true)
-	return srv, calls
+	return upstream, calls
 }
 
 func (e orgPolicyEndpoint) call(srv *Server) *httptest.ResponseRecorder {

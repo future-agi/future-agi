@@ -66,4 +66,30 @@ describe("AgentPath failure state", () => {
     ).not.toBeInTheDocument();
     expect(container.querySelector("svg")).toBeInTheDocument();
   });
+
+  it("renders the sanitized error message instead of crashing when layout throws", () => {
+    render(
+      <AgentPath
+        data={{
+          nodes: [{ id: "writer", name: "writer", type: "agent", span_count: 1 }],
+          edges: [
+            {
+              source: "planner",
+              target: "writer",
+              transition_count: 1,
+            },
+          ],
+          path_edges: [],
+        }}
+        isLoading={false}
+        isError={false}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "We couldn't load the agent path. Please retry in a moment.",
+      ),
+    ).toBeInTheDocument();
+  });
 });
