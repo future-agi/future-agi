@@ -196,6 +196,9 @@ func TestCutAnswerWithALoweredLimitIsNotStored(t *testing.T) {
 		if tc.ownKey != "" {
 			rc.RequestHeaders = http.Header{"X-Agentcc-Cache-Key": {tc.ownKey}}
 		}
+		if tc.lowered == "max_completion_tokens" {
+			rc.Request.MaxCompletionTokens = ptr(2000)
+		}
 		p.ProcessRequest(t.Context(), rc)
 		switch tc.lowered {
 		case "max_tokens":
