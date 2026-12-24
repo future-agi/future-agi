@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
+import { GatewayContext } from "../../context/GatewayContext";
 import OrgConfigEditor from "../OrgConfigEditor";
 import { sectionEnforcement } from "../sectionEnforcement";
 import { CACHE_SETUP_DOCS_URL } from "../../utils/cacheSetup";
@@ -37,14 +38,18 @@ vi.mock("../../hooks/useGatewayAdmin", () => ({
 describe("OrgConfigEditor Cache tab and sectionEnforcement", () => {
   it("renders the real OrgConfigEditor on the Cache tab without ReferenceError and shows setup docs link", () => {
     render(
-      <OrgConfigEditor
-        open
-        onClose={vi.fn()}
-        onSave={vi.fn()}
-        initialTab={3}
-        gatewayCacheEnabled={false}
-        initialConfig={{ cache: { enabled: false } }}
-      />,
+      <GatewayContext.Provider
+        value={{ hosted: false, deploymentModeConfirmed: true }}
+      >
+        <OrgConfigEditor
+          open
+          onClose={vi.fn()}
+          onSave={vi.fn()}
+          initialTab={3}
+          gatewayCacheEnabled={false}
+          initialConfig={{ cache: { enabled: false } }}
+        />
+      </GatewayContext.Provider>,
     );
 
     fireEvent.click(screen.getByRole("tab", { name: "Cache" }));

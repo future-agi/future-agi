@@ -251,6 +251,8 @@ type postBlockSetup struct {
 	cache *cache.Store
 	// priced runs the cost plugin, so the request log carries the cost.
 	priced bool
+	// checkTimeout overrides the 2s test guardrail DefaultTimeout when > 0.
+	checkTimeout time.Duration
 }
 
 type postBlockGateway struct {
@@ -273,7 +275,11 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 			Metadata: map[string]string{"org_id": postBlockOrg, "allow_policy_override": "true"}},
 		{Name: "post-block-internal-org", Key: postBlockInternalOrgKey, Owner: "ops", KeyType: "internal",
 			Metadata: map[string]string{"org_id": postBlockOrg}}}
-	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, FailOpen: s.failOpen, DefaultTimeout: 2 * time.Second}
+	checkTimeout := s.checkTimeout
+	if checkTimeout <= 0 {
+		checkTimeout = 2 * time.Second
+	}
+	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, FailOpen: s.failOpen, DefaultTimeout: checkTimeout}
 	action := s.action
 	if action == "" {
 		action = "block"

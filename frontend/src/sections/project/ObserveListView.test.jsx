@@ -241,6 +241,26 @@ describe("ObserveListView", () => {
       );
       expect(lastActiveCell(container, "p1")).toHaveTextContent("9 days ago");
     });
+
+    it("does not fall back to updated_at when activity_query_complete is true and last_active is null", async () => {
+      respondWith([
+        project({
+          name: "Idle Edited Project",
+          last_active: null,
+          activity_query_complete: true,
+          updated_at: minutesAgo(0),
+        }),
+      ]);
+
+      const { container } = renderList();
+
+      await waitFor(() =>
+        expect(screen.getByText("Idle Edited Project")).toBeInTheDocument(),
+      );
+      const cell = lastActiveCell(container, "p1");
+      expect(cell).toHaveTextContent("");
+      expect(healthDotColor(cell)).toBeNull();
+    });
   });
 
   describe("health colour", () => {

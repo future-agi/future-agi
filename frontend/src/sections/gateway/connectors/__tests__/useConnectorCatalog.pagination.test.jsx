@@ -3,7 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useConnectorCatalog } from "../hooks/useConnectorCatalog";
+import {
+  CATALOG_QUERY_KEY,
+  useConnectorCatalog,
+} from "../hooks/useConnectorCatalog";
 
 const { api } = vi.hoisted(() => ({
   api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -157,6 +160,85 @@ describe("W21-CON-013: useConnectorCatalog parallel multi-page fetch", () => {
       "prog-p1",
       "prog-p2",
       "prog-p3",
+    ]);
+  });
+
+  it("keeps pages 2..N in cache while refetching an already-loaded multi-page catalog", async () => {
+    let round = 1;
+    let releaseRefetchRest;
+    const refetchRestGate = new Promise((resolve) => {
+      releaseRefetchRest = resolve;
+    });
+    let refetchPage1Resolved;
+    const refetchPage1Done = new Promise((resolve) => {
+      refetchPage1Resolved = resolve;
+    });
+
+    api.get.mockImplementation(async (_url, { params }) => {
+      const { page } = params;
+      const currentRound = round;
+      if (currentRound === 2 && page > 1) {
+        await refetchRestGate;
+      }
+      const response = {
+        data: {
+          results: [
+            {
+              id: `app-p${page}`,
+              name: `App Page ${page} r${currentRound}`,
+            },
+          ],
+          next: page < 3 ? `/agentcc/connectors/catalog/?page=${page + 1}` : null,
+          total_pages: 3,
+          catalog: { version: `v${currentRound}` },
+        },
+      };
+      if (currentRound === 2 && page === 1) {
+        refetchPage1Resolved();
+      }
+      return response;
+    });
+
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useConnectorCatalog({ gatewayId: "gw-refetch" }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isComplete).toBe(true));
+    expect(result.current.data.apps.map((a) => a.id)).toEqual([
+      "app-p1",
+      "app-p2",
+      "app-p3",
+    ]);
+
+    // Trigger a catalog refetch (e.g. after a refused connector add).
+    round = 2;
+    const refetchPromise = client.invalidateQueries({
+      queryKey: CATALOG_QUERY_KEY,
+    });
+    await refetchPage1Done;
+    // Allow microtasks after page 1 resolves to flush.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // Later-page apps must remain present in cache while pages 2..3 are still in flight.
+    expect(result.current.data.apps.map((a) => a.id)).toEqual([
+      "app-p1",
+      "app-p2",
+      "app-p3",
+    ]);
+
+    releaseRefetchRest();
+    await refetchPromise;
+    await waitFor(() =>
+      expect(result.current.data.apps[2].name).toBe("App Page 3 r2"),
+    );
+    expect(result.current.data.apps.map((a) => a.id)).toEqual([
+      "app-p1",
+      "app-p2",
+      "app-p3",
     ]);
   });
 });
