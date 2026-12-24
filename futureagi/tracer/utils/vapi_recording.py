@@ -11,8 +11,7 @@ import os
 import uuid
 import zlib
 from contextlib import nullcontext
-from datetime import datetime
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime
 from typing import Any, Iterable, Optional
 from urllib.parse import urlparse
 
@@ -844,16 +843,14 @@ class VapiRecordingService:
         ):
             try:
                 return datetime.fromtimestamp(
-                    timestamp_value / 1_000_000_000, tz=dt_timezone.utc
+                    timestamp_value / 1_000_000_000, tz=UTC
                 ).isoformat()
             except (OverflowError, OSError, ValueError):
                 pass
         time_value = payload.get("time")
         if isinstance(time_value, (int, float)) and not isinstance(time_value, bool):
             try:
-                return datetime.fromtimestamp(
-                    time_value / 1000, tz=dt_timezone.utc
-                ).isoformat()
+                return datetime.fromtimestamp(time_value / 1000, tz=UTC).isoformat()
             except (OverflowError, OSError, ValueError):
                 pass
         iso_value = payload.get("ts")
