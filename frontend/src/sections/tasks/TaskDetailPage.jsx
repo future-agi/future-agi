@@ -134,15 +134,29 @@ const TaskDetailPage = () => {
   const project = useWatch({ control, name: "project" });
   const formValues = useWatch({ control });
 
-  // Populate form once task is loaded
+  // Populate form once task is loaded, keeping unsaved evaluator drafts
   useEffect(() => {
     if (taskDetails) {
+      const currentEvals = getValues("evalsDetails") || [];
+      const draftsById = new Map(
+        currentEvals
+          .filter((item) => item?.id && item?.pendingUpdate)
+          .map((item) => [String(item.id), item]),
+      );
+      const defaults = getDefaultTaskValues(taskDetails, null);
+      const mergedEvals =
+        draftsById.size > 0
+          ? (defaults.evalsDetails || []).map(
+              (item) => draftsById.get(String(item.id)) || item,
+            )
+          : defaults.evalsDetails;
       reset({
-        ...getDefaultTaskValues(taskDetails, null),
+        ...defaults,
+        evalsDetails: mergedEvals,
         samplingTaskId: taskId,
       });
     }
-  }, [taskDetails, taskId, reset]);
+  }, [taskDetails, taskId, reset, getValues]);
 
   // ── Mutations ──
   const { mutate: updateTask, isPending: isUpdating } = useMutation({
@@ -156,6 +170,14 @@ const TaskDetailPage = () => {
           : {}),
       }),
     onSuccess: (_data, { mode, payload: { eval_task_id: updatedId } }) => {
+      const currentEvals = getValues("evalsDetails") || [];
+      if (currentEvals.some((item) => item?.pendingUpdate)) {
+        setValue(
+          "evalsDetails",
+          currentEvals.map(({ pendingUpdate: _unused, ...rest }) => rest),
+          { shouldDirty: false },
+        );
+      }
       // A fresh run archives/replaces the cohort. Do not leave its old audit
       // visible while the current cohort is being fetched or has not frozen.
       queryClient.resetQueries({ queryKey: ["samplingAudit", updatedId] });
@@ -304,6 +326,13 @@ const TaskDetailPage = () => {
     const src = formValues?.name
       ? formValues
       : getDefaultTaskValues(taskDetails, null);
+    if ((src.evalsDetails || []).some((item) => item?.pendingUpdate)) {
+      enqueueSnackbar(
+        "Save the task or discard the evaluator changes before duplicating it.",
+        { variant: "error" },
+      );
+      return;
+    }
 
     const samplingError = samplingContextError(src);
     if (samplingError) {
@@ -374,9 +403,15 @@ const TaskDetailPage = () => {
         return;
       }
 
+      const evalConfigUpdates = (data.evalsDetails || [])
+        .filter((item) => item?.pendingUpdate)
+        .map((item) => ({ id: item.id, ...item.pendingUpdate }));
       const transformedData = {
         eval_task_id: taskId,
         evals: data.evalsDetails?.map((item) => item.id || item) || [],
+        ...(evalConfigUpdates.length
+          ? { eval_config_updates: evalConfigUpdates }
+          : {}),
         ...filterFields,
         project_id: data.project,
         name: data.name,

@@ -5510,6 +5510,12 @@
               "format": "uuid"
             }
           },
+          "eval_config_updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/EvalConfigUpdateItem"
+            }
+          },
           "edit_type": {
             "title": "Edit type",
             "type": "string",
@@ -5526,6 +5532,72 @@
         },
         "additionalProperties": false,
         "definitions": {
+          "EvalConfigUpdateItem": {
+            "required": [
+              "id"
+            ],
+            "type": "object",
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string",
+                "format": "uuid"
+              },
+              "eval_template": {
+                "title": "Eval template",
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string",
+                "minLength": 1
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "title": "Model",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "mapping": {
+                "title": "Mapping",
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "config": {
+                "title": "Config",
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "error_localizer": {
+                "title": "Error localizer",
+                "type": "boolean"
+              }
+            }
+          },
           "SamplingAttribute": {
             "required": [
               "key"
@@ -5809,6 +5881,7 @@
             "row_type",
             "status",
             "evals",
+            "eval_config_updates",
             "edit_type",
             "eval_task_id"
           ]

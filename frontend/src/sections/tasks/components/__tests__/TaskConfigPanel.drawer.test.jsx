@@ -620,12 +620,12 @@ describe("historical task composite mappings", () => {
     await waitFor(() => expect(update()).toBeEnabled());
     await user.click(update());
     await waitFor(() =>
-      expect(mocks.patch).toHaveBeenCalledWith(
-        `/configs/${bindingId}/`,
+      expect(draftForm.getValues("evalsDetails")[0]?.pendingUpdate).toEqual(
         expectedBinding,
       ),
     );
-    const [, updated] = mocks.patch.mock.calls[0];
+    expect(mocks.patch).not.toHaveBeenCalled();
+    const updated = draftForm.getValues("evalsDetails")[0].pendingUpdate;
     expect(updated.mapping).toEqual(mapping);
     expect(updated.config.mapping).toEqual(mapping);
   });
@@ -679,8 +679,13 @@ describe("historical task composite mappings", () => {
     await waitFor(() => expect(update()).toBeEnabled());
     await selectPath(user, threshold, "output");
     await user.click(update());
-    await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith(`/configs/${bindingId}/`, expect.any(Object)));
-    const [, edited] = mocks.patch.mock.calls[0];
+    await waitFor(() =>
+      expect(draftForm.getValues("evalsDetails")[0]?.pendingUpdate).toEqual(
+        expect.any(Object),
+      ),
+    );
+    expect(mocks.patch).not.toHaveBeenCalled();
+    const edited = draftForm.getValues("evalsDetails")[0].pendingUpdate;
     expect(edited.mapping).toEqual({ vote: "input", threshold: "output" });
     expect(edited.config.mapping).toEqual(edited.mapping);
   });
@@ -821,8 +826,13 @@ describe("historical task composite mappings", () => {
     expect(mappingInput(screen, "cutoff (optional)")).toHaveValue("retained.path");
     await waitFor(() => expect(update()).toBeEnabled());
     await user.click(update());
-    await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith(`/configs/${bindingId}/`, expect.any(Object)));
-    const [, body] = mocks.patch.mock.calls[0];
+    await waitFor(() =>
+      expect(draftForm.getValues("evalsDetails")[0]?.pendingUpdate).toEqual(
+        expect.any(Object),
+      ),
+    );
+    expect(mocks.patch).not.toHaveBeenCalled();
+    const body = draftForm.getValues("evalsDetails")[0].pendingUpdate;
     expect(body.mapping).toEqual({ vote: "output", cutoff: "retained.path" });
     expect(body.config.mapping).toEqual(body.mapping);
   });
@@ -844,12 +854,22 @@ describe("historical task composite mappings", () => {
     // timer advance, or wait for the attribute-search debounce before Save.
     fireEvent.input(field, { inputType: "insertFromPaste", data: "fresh.path", target: { value: "fresh.path" } });
     fireEvent.click(save());
-    const send = editing ? mocks.patch : mocks.post;
-    const url = editing ? `/configs/${bindingId}/` : "/configs/";
-    await waitFor(() => expect(send).toHaveBeenCalledWith(url, expect.any(Object)));
-    const [, body] = send.mock.calls.find(([endpoint]) => endpoint === url);
-    expect(body.mapping).toEqual({ cutoff: "fresh.path" });
-    expect(body.config.mapping).toEqual(body.mapping);
+    if (editing) {
+      await waitFor(() =>
+        expect(draftForm.getValues("evalsDetails")[0]?.pendingUpdate).toEqual(
+          expect.any(Object),
+        ),
+      );
+      expect(mocks.patch).not.toHaveBeenCalled();
+      const body = draftForm.getValues("evalsDetails")[0].pendingUpdate;
+      expect(body.mapping).toEqual({ cutoff: "fresh.path" });
+      expect(body.config.mapping).toEqual(body.mapping);
+    } else {
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/configs/", expect.any(Object)));
+      const [, body] = mocks.post.mock.calls.find(([endpoint]) => endpoint === "/configs/");
+      expect(body.mapping).toEqual({ cutoff: "fresh.path" });
+      expect(body.config.mapping).toEqual(body.mapping);
+    }
   });
 
   it("executes a task preview with static child inputs and no row paths", async () => {
