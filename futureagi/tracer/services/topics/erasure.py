@@ -15,14 +15,18 @@ project is read from the start.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from uuid import UUID
 
 import structlog
 from django.db import transaction
+from django.utils import timezone
 
 logger = structlog.get_logger(__name__)
 
 CHUNK = 200
+# The days a start reads of a project (tfc.temporal.topics.enable.WINDOW_DAYS).
+READ_AGAIN_DAYS = 30
 EXAMPLE_CHARS = 120
 _REVIEW_KEYS = ("session_id", "unit_id")
 _EVIDENCE_KEYS = ("unit_id",)
@@ -233,14 +237,64 @@ def _lock_off(project_id) -> None:
         raise TopicsOn("Topics is on for this project.")
 
 
-def erase_project(project_id) -> int:
+class NotReadAgain(ValueError):
+    """Turning Topics on again would not read back what would be erased."""
+
+
+def _credits_used_up(project_id) -> bool:
+    """Whether a start would be refused for AI credits now, as turning Topics
+    on asks it (``cap_reached``): also when billing can't answer. False where
+    nothing is billed."""
+    try:
+        from ee.agenthub.topics import billing
+    except ImportError:
+        return False
+    from tracer.models.project import Project
+
+    project = Project._base_manager.select_related("organization").get(pk=project_id)
+    try:
+        return bool(billing.cap_reached(project.organization, project))
+    except Exception:  # noqa: BLE001 - unknown is not enough to erase on
+        logger.exception("topics_erasure_cap_unread", project_id=str(project_id))
+        return True
+
+
+def _check_read_again(project_id) -> None:
+    """NotReadAgain unless a start would read about as many of the project's
+    last 30 days as Topics holds of them: a start reads at most
+    BACKFILL_MAX_UNITS sessions, however many came in day by day, and none
+    once the month's AI credits are used up."""
+    from tracer.models.topics import TopicConfig, TopicSessionFact
+    from tracer.services.topics.setup_preview import BACKFILL_MAX_UNITS
+
+    since = timezone.now() - timedelta(days=READ_AGAIN_DAYS)
+    held = TopicSessionFact._base_manager.filter(
+        project_id=project_id, deleted=False, started_at__gte=since
+    ).count()
+    if held > BACKFILL_MAX_UNITS:
+        raise NotReadAgain(
+            f"Topics holds {held:,} readings of the last {READ_AGAIN_DAYS} days, "
+            f"and turning it on reads at most {BACKFILL_MAX_UNITS:,} sessions, the "
+            "newest week first. The rest would not be read again."
+        )
+    config = TopicConfig._base_manager.filter(project_id=project_id).first()
+    if held and not (config and config.basic_only) and _credits_used_up(project_id):
+        raise NotReadAgain(
+            "This month's AI credits for Topics are used up or could not be "
+            "checked, so turning it on would read nothing until there are more."
+        )
+
+
+def erase_project(project_id, *, accept_loss: bool = False) -> int:
     """Removes for good all that Topics made of the project: its readings,
     tombstoned ones included, their places on the maps, its topics and the
     suggestions for new ones. Topics must be off (TopicsOn otherwise). Turned
     on again, it finds the topics anew and reads the last 30 days from the
-    start. The project's settings, the list of changes people made and what
-    was billed stay. The readings go CHUNK at a time, so an erasure that was
-    cut short is run again. Returns the rows removed."""
+    start, up to BACKFILL_MAX_UNITS sessions; where that would leave out what
+    Topics holds of them, nothing is erased (NotReadAgain) unless
+    ``accept_loss``. The project's settings, the list of changes people made
+    and what was billed stay. The readings go CHUNK at a time, so an erasure
+    that was cut short is run again. Returns the rows removed."""
     from tracer.models.topics import (
         Topic,
         TopicAssignment,
@@ -253,6 +307,11 @@ def erase_project(project_id) -> int:
         TopicTaxonomyVersion,
     )
 
+    if not accept_loss:
+        with transaction.atomic():
+            _lock_off(project_id)
+        # Asked outside the lock: billing may be slow to answer.
+        _check_read_again(project_id)
     erased = 0
     # The hours these rows were counted in are marked by the tables' triggers,
     # and counted again on their schedule.
