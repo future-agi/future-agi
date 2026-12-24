@@ -1818,7 +1818,9 @@ While Redis does not answer, the one call that tries it can wait for
 Proof: `TestStoreAloneRecoversFromAnOutage`,
 `TestOneCallerProbesAfterTheCooldown`.
 
-**Who notices:** operators of a gateway with Redis. **What to do:** nothing.
+**Who notices:** operators of a gateway with Redis. **What to do:** nothing when
+Redis comes back with its data. This change does not restore data that Redis
+lost.
 
 ### Revoking a key holds when the gateway breaks the connection
 
