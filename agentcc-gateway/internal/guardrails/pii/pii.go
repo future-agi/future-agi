@@ -197,8 +197,8 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 			}
 			msg := &input.Request.Messages[i]
 			allDetections = g.checkContent(msg, allDetections, reqRem)
-			for k := range msg.ToolCalls {
-				allDetections = g.checkArguments(ctx, &msg.ToolCalls[k].Function, allDetections, reqRem)
+			for _, call := range msg.FunctionCalls() {
+				allDetections = g.checkArguments(ctx, call, allDetections, reqRem)
 			}
 		}
 	}

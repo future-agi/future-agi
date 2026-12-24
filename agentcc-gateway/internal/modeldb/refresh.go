@@ -24,18 +24,31 @@ type RefreshMetadata struct {
 	RefreshedAt time.Time `json:"refreshed_at"`
 }
 
+// refreshedTable is a runtime-refreshed pricing table with what its rows
+// declare: which models are free is not in the models themselves.
+type refreshedTable struct {
+	models map[string]*ModelInfo
+	zero   priceDeclarations
+}
+
 var (
-	runtimeBase     atomic.Pointer[map[string]*ModelInfo]
+	runtimeBase     atomic.Pointer[refreshedTable]
 	lastRefreshMeta atomic.Pointer[RefreshMetadata]
 )
 
 // BaseModels returns the active base model map: the most recent runtime-refreshed
 // pricing table when one has been applied, or BundledModels otherwise.
 func BaseModels() map[string]*ModelInfo {
-	if p := runtimeBase.Load(); p != nil && *p != nil {
-		return *p
+	models, _ := baseTable()
+	return models
+}
+
+// baseTable is BaseModels with the table's price declarations.
+func baseTable() (map[string]*ModelInfo, priceDeclarations) {
+	if t := runtimeBase.Load(); t != nil {
+		return t.models, t.zero
 	}
-	return BundledModels
+	return BundledModels, bundledZero
 }
 
 // LastRefresh returns metadata for the last successful runtime refresh, or nil
@@ -59,10 +72,16 @@ func ResetRuntimeModels() {
 // model table, applying decision and frontier fallbacks without overwriting
 // pricing or limits already provided in the document.
 func ParseLiteLLMBytes(data []byte) (map[string]*ModelInfo, error) {
+	return parseRefresh(data, nil)
+}
+
+// parseRefresh is ParseLiteLLMBytes, adding what each row declares to zero
+// when zero is not nil.
+func parseRefresh(data []byte, zero priceDeclarations) (map[string]*ModelInfo, error) {
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return nil, errors.New("modeldb refresh: empty payload")
 	}
-	parsed, err := parseLiteLLM(data, false)
+	parsed, err := loadLiteLLM(data, false, zero)
 	if err != nil {
 		return nil, err
 	}
@@ -78,12 +97,13 @@ func ParseLiteLLMBytes(data []byte) (map[string]*ModelInfo, error) {
 // table as the active base for BuildModelDB and FrontierCatalog. If parsing
 // fails, the currently active table is left untouched.
 func ApplyRuntimeLiteLLM(data []byte, source string) (RefreshMetadata, error) {
-	parsed, err := ParseLiteLLMBytes(data)
+	zero := make(priceDeclarations)
+	parsed, err := parseRefresh(data, zero)
 	if err != nil {
 		return RefreshMetadata{}, err
 	}
 	prev := len(BaseModels())
-	runtimeBase.Store(&parsed)
+	runtimeBase.Store(&refreshedTable{models: parsed, zero: zero})
 	meta := RefreshMetadata{
 		Source:      source,
 		Loaded:      len(parsed),

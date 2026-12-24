@@ -83,6 +83,90 @@ _DATADOG_LOGS_ACKNOWLEDGED = "datadog_logs_acknowledged"
 DATADOG_LATE_COMMIT_RESCAN_WINDOW = timedelta(minutes=2)
 _DATADOG_RESCAN_SEEN_IDS = "datadog_rescan_seen_ids"
 
+# Resumable import cursor stored in sync_cursor so large backfills and
+# interrupted multi-page syncs continue from the next unread page with the
+# same [sync_from, sync_to] window instead of restarting from page 1 or
+# advancing last_synced_at past unread history.
+IMPORT_RESUME_KEY = "import_resume"
+IMPORT_RUN_TIME_BUDGET_SECONDS = 2400
+
+
+def _serialize_import_page(page):
+    from integrations.services.langfuse_service import _ObservationsPage
+
+    if isinstance(page, _ObservationsPage):
+        return {
+            "kind": "observations_v2",
+            "number": page.number,
+            "params": dict(page.params),
+            "cursor": page.cursor,
+            "listed": sorted(page.listed),
+        }
+    return {"kind": "int", "page": int(page)}
+
+
+def _deserialize_import_page(data):
+    from integrations.services.langfuse_service import _ObservationsPage
+
+    if not isinstance(data, dict):
+        return 1
+    if data.get("kind") == "observations_v2":
+        return _ObservationsPage(
+            number=int(data.get("number", 1)),
+            params=dict(data.get("params") or {}),
+            cursor=data.get("cursor"),
+            listed=set(data.get("listed") or ()),
+        )
+    try:
+        page_num = int(data.get("page", 1))
+    except (TypeError, ValueError):
+        return 1
+    return page_num if page_num >= 1 else 1
+
+
+def _load_import_resume(connection):
+    cursor = connection.sync_cursor if isinstance(connection.sync_cursor, dict) else {}
+    state = cursor.get(IMPORT_RESUME_KEY)
+    if not isinstance(state, dict):
+        return None
+    raw_from = state.get("sync_from")
+    raw_to = state.get("sync_to")
+    if not isinstance(raw_from, str) or not isinstance(raw_to, str):
+        return None
+    try:
+        sync_from = datetime.fromisoformat(raw_from)
+        sync_to = datetime.fromisoformat(raw_to)
+    except ValueError:
+        return None
+    next_page = _deserialize_import_page(state.get("next_page"))
+    try:
+        pages_completed = max(0, int(state.get("pages_completed", 0)))
+    except (TypeError, ValueError):
+        pages_completed = 0
+    return sync_from, sync_to, next_page, pages_completed
+
+
+def _save_import_resume(
+    connection, *, sync_from, sync_to, next_page, pages_completed
+) -> None:
+    cursor = connection.sync_cursor if isinstance(connection.sync_cursor, dict) else {}
+    connection.sync_cursor = {
+        **cursor,
+        IMPORT_RESUME_KEY: {
+            "sync_from": sync_from.isoformat(),
+            "sync_to": sync_to.isoformat(),
+            "next_page": _serialize_import_page(next_page),
+            "pages_completed": pages_completed,
+        },
+    }
+    connection.backfill_progress = {
+        "sync_from": sync_from.isoformat(),
+        "sync_to": sync_to.isoformat(),
+        "pages_completed": pages_completed,
+        "next_page": str(next_page),
+    }
+    connection.save(update_fields=["sync_cursor", "backfill_progress", "updated_at"])
+
 
 def _trace_to_store(full_trace: dict, redact: bool, project_pk: object = None) -> dict:
     """The fetched trace as it is stored: its redacted copy when *redact* is on.
@@ -391,18 +475,28 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
     connection.status = ConnectionStatus.SYNCING
     connection.save(update_fields=["status", "updated_at"])
 
+    run_started = time.monotonic()
     now = datetime.now(UTC)
-    # For backfill: use backfill_from date if set, otherwise sync from epoch
-    # For incremental: use last_synced_at with overlap buffer
-    if not connection.last_synced_at:
-        sync_from = connection.backfill_from or datetime(2020, 1, 1, tzinfo=UTC)
+    resumed = _load_import_resume(connection)
+    if resumed is not None:
+        sync_from, sync_to, start_page, pages_completed = resumed
     else:
-        # Overlap buffer: re-scan the last 5 minutes to catch traces that
-        # were in-flight during the previous sync (some sources index async,
-        # so traces may not appear in the list API immediately).
-        # Upsert (update_or_create) makes this idempotent.
-        sync_from = connection.last_synced_at - timedelta(minutes=5)
-    sync_to = now
+        # For backfill: use backfill_from date if set, otherwise sync from epoch
+        # For incremental: use last_synced_at with overlap buffer
+        if not connection.last_synced_at:
+            sync_from = connection.backfill_from or datetime(2020, 1, 1, tzinfo=UTC)
+        else:
+            # Overlap buffer: re-scan the last 5 minutes to catch traces that
+            # were in-flight during the previous sync (some sources index async,
+            # so traces may not appear in the list API immediately).
+            # Upsert (update_or_create) makes this idempotent.
+            sync_from = connection.last_synced_at - timedelta(minutes=5)
+        sync_to = now
+        start_page = 1
+        pages_completed = 0
+
+    has_more = True
+    budget_reached = False
 
     # Create sync log (SyncLog extends BaseModel but has no org/workspace fields)
     sync_log = SyncLog.objects.create(
@@ -482,7 +576,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 return
 
         heartbeat = _SyncHeartbeat(connection_id)
-        page = 1
+        page = start_page
         has_more = True
 
         while has_more:
@@ -534,8 +628,8 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
             )
 
             traces = result.get("traces", [])
-            has_more = result.get("has_more", False)
-            page = result.get("next_page", page + 1)
+            has_more = bool(result.get("has_more", False))
+            next_page = result.get("next_page", page + 1)
 
             for trace_summary in traces:
                 try:
@@ -623,10 +717,22 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 time.sleep(0.5)
                 heartbeat.beat_if_due()
 
+            pages_completed += 1
+            page = next_page
             heartbeat.beat()
 
-            # Rate limit courtesy: 1s between pages
             if has_more:
+                _save_import_resume(
+                    connection,
+                    sync_from=sync_from,
+                    sync_to=sync_to,
+                    next_page=next_page,
+                    pages_completed=pages_completed,
+                )
+                if time.monotonic() - run_started >= IMPORT_RUN_TIME_BUDGET_SECONDS:
+                    budget_reached = True
+                    break
+                # Rate limit courtesy: 1s between pages
                 time.sleep(1)
 
         # Retry failed traces with longer backoff (rate limits should have reset)
@@ -786,6 +892,46 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                     )
                 heartbeat.beat_if_due()
 
+        if budget_reached:
+            connection.status = ConnectionStatus.ACTIVE
+            connection.status_message = (
+                f"Backfill in progress: {pages_completed} page(s) completed, "
+                "continuing on next sync."
+            )
+            connection.save(
+                update_fields=[
+                    "status",
+                    "status_message",
+                    "sync_cursor",
+                    "backfill_progress",
+                    "updated_at",
+                ]
+            )
+            IntegrationConnection.no_workspace_objects.filter(id=connection_id).update(
+                total_traces_synced=F("total_traces_synced") + total_traces_created,
+                total_spans_synced=F("total_spans_synced") + total_spans_created,
+                total_scores_synced=F("total_scores_synced") + total_scores_created,
+            )
+            sync_log.status = SyncStatus.PARTIAL
+            sync_log.completed_at = datetime.now(UTC)
+            sync_log.traces_fetched = total_traces_fetched
+            sync_log.traces_created = total_traces_created
+            sync_log.traces_updated = total_traces_updated
+            sync_log.spans_synced = total_spans
+            sync_log.scores_synced = total_scores
+            _note_refused_rows(sync_log, total_refused)
+            sync_log.error_message = connection.status_message
+            sync_log.save()
+            logger.info(
+                "sync_chunk_complete",
+                connection_id=connection_id,
+                pages_completed=pages_completed,
+                traces=total_traces_fetched,
+                spans=total_spans,
+                scores=total_scores,
+            )
+            return
+
         # A new trace that failed redaction keeps the sync time and the backfill
         # flag, so the next run pulls this window again; upserts are idempotent.
         # The _REDACTION_MAX_RUNS-th such run in a row moves the window on and
@@ -810,15 +956,21 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
             if not connection.backfill_completed:
                 connection.backfill_completed = True
                 update_fields.append("backfill_completed")
-        # A sync that succeeds ends an unsupported-version stop and any pending
-        # error-alert retries for unreached admins.
+        # A sync that completes the full window clears any saved resume cursor,
+        # unsupported-version stop, and pending error-alert retries.
         cursor = connection.sync_cursor or {}
-        if UNSUPPORTED_SINCE in cursor or PENDING_ERROR_ALERT_RECIPIENTS_KEY in cursor:
+        clear_keys = (
+            IMPORT_RESUME_KEY,
+            UNSUPPORTED_SINCE,
+            PENDING_ERROR_ALERT_RECIPIENTS_KEY,
+        )
+        if any(key in cursor for key in clear_keys):
             connection.sync_cursor = {
-                key: value
-                for key, value in cursor.items()
-                if key not in (UNSUPPORTED_SINCE, PENDING_ERROR_ALERT_RECIPIENTS_KEY)
+                key: value for key, value in cursor.items() if key not in clear_keys
             }
+        if connection.backfill_progress:
+            connection.backfill_progress = {}
+            update_fields.append("backfill_progress")
         connection.save(update_fields=update_fields)
 
         # Atomically update counters. They count each row once, when it was
@@ -893,9 +1045,11 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 f"Partial sync: {total_traces_fetched} traces ingested before error. "
                 f"{failure.message}"
             )
-            # A trace whose span ids could not be checked was not stored: keep
-            # the last sync time, so the next sync reads that trace again.
-            if not isinstance(e, SpanIdCheckUnavailable):
+            # Keep last_synced_at unchanged when unread pages remain in this
+            # window, or when a span-id check failed or redaction holds the
+            # window, so the next sync resumes from the saved page cursor
+            # without skipping older history.
+            if not has_more and not isinstance(e, SpanIdCheckUnavailable):
                 if not _hold_for_redaction(connection, redaction_failed):
                     connection.last_synced_at = datetime.now(UTC)
                     redaction_skipped = True
