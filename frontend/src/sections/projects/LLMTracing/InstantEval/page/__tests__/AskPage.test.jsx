@@ -9,7 +9,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -4454,5 +4461,165 @@ describe("the run's menu in the Insights hub", () => {
     ).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: /in Reports/ })).toBeNull();
+  });
+});
+
+describe("switching project", () => {
+  startClockAtNow();
+
+  function SwitchTo({ target }) {
+    const navigate = useNavigate();
+    return (
+      <button type="button" onClick={() => navigate(target)}>
+        Switch project
+      </button>
+    );
+  }
+
+  function HubAskRoute() {
+    const { observeId } = useParams();
+    return (
+      <InsightsHubContext.Provider
+        value={{ inHub: true, projectId: observeId, setProject: () => {} }}
+      >
+        <AskPage />
+        <Where />
+      </InsightsHubContext.Provider>
+    );
+  }
+
+  function renderWithSwitch(initialPath, targetPath) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const observeElement = (
+      <>
+        <AskPage />
+        <Where />
+      </>
+    );
+    return render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <SwitchTo target={targetPath} />
+            <Routes>
+              <Route
+                path="/dashboard/observe/:observeId/ask"
+                element={observeElement}
+              />
+              <Route
+                path="/dashboard/insights/:observeId/ask"
+                element={<HubAskRoute />}
+              />
+              <Route path="*" element={<Where />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("resets draft, scope, and error on an in-place hub project switch", async () => {
+    const { AskRefused } = await import("../../useInstantEval");
+    fakes.startAskRun
+      .mockRejectedValueOnce(
+        new AskRefused({ message: "Start failed on project A" }),
+      )
+      .mockResolvedValueOnce({ taskId: "task-b", questions: QUESTIONS });
+
+    renderWithSwitch(
+      `/dashboard/insights/${PROJECT}/ask?new=1&unit=sessions`,
+      "/dashboard/insights/p2/ask",
+    );
+
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: QUESTION },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Past 7D" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pick status ERROR" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(screen.getByText("Status")).toBeInTheDocument();
+
+    const askButton = await screen.findByRole("button", { name: "Ask" });
+    await waitFor(() => expect(askButton).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(askButton);
+    });
+    expect(
+      screen.getByText("Start failed on project A"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch project" }));
+
+    await waitFor(() => expect(where().path).toBe("/dashboard/insights/p2/ask"));
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    expect(screen.getByRole("textbox", { name: "Question 1" })).toHaveValue("");
+    expect(screen.queryByText("Start failed on project A")).toBeNull();
+    expect(screen.getByRole("button", { name: "Past 7D" })).toBeInTheDocument();
+    expect(screen.queryByText("Status")).toBeNull();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: "Did project B answer cleanly?" },
+    });
+    const askButtonAfterSwitch = await screen.findByRole("button", {
+      name: "Ask",
+    });
+    await waitFor(() => expect(askButtonAfterSwitch).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(askButtonAfterSwitch);
+    });
+    expect(fakes.startAskRun).toHaveBeenCalledTimes(2);
+    const lastCall = fakes.startAskRun.mock.calls.at(-1)[0];
+    expect(lastCall.projectId).toBe("p2");
+    expect(lastCall.datePreset).toBe("7d");
+    expect(
+      (lastCall.filters || []).some((item) => item.column_id === "status"),
+    ).toBe(false);
+  });
+
+  it("resets draft, scope, and error on an Observe route project switch", async () => {
+    const { AskRefused } = await import("../../useInstantEval");
+    fakes.startAskRun.mockRejectedValueOnce(
+      new AskRefused({ message: "Start failed on project A" }),
+    );
+
+    renderWithSwitch(
+      `/dashboard/observe/${PROJECT}/ask?new=1&unit=sessions`,
+      "/dashboard/observe/p2/ask?new=1&unit=sessions",
+    );
+
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: QUESTION },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Past 7D" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pick status ERROR" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(screen.getByText("Status")).toBeInTheDocument();
+
+    const askButton = await screen.findByRole("button", {
+      name: "Ask Jev about a sample of 1,000 sessions",
+    });
+    await act(async () => {
+      fireEvent.click(askButton);
+    });
+    expect(
+      screen.getByText("Start failed on project A"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch project" }));
+
+    await waitFor(() => expect(where().path).toBe("/dashboard/observe/p2/ask"));
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    expect(screen.getByRole("textbox", { name: "Question 1" })).toHaveValue("");
+    expect(screen.queryByText("Start failed on project A")).toBeNull();
+    expect(screen.getByRole("button", { name: "Past 7D" })).toBeInTheDocument();
+    expect(screen.queryByText("Status")).toBeNull();
   });
 });
