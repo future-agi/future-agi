@@ -464,7 +464,8 @@ func (w *Worker) processSharedJob(jobID string) {
 	snap.CompletedAt = &completedAt
 	if callErr != nil {
 		snap.Status = StatusFailed
-		if apiErr, ok := callErr.(*models.APIError); ok {
+		var apiErr *models.APIError
+		if errors.As(callErr, &apiErr) {
 			snap.Error = redactedJobError(ctx, apiErr)
 		} else {
 			snap.Error = models.ErrInternal(models.RedactForContext(ctx, callErr.Error()))
@@ -550,7 +551,8 @@ func (w *Worker) processJob(jobID string) {
 
 		if err != nil {
 			job.Status = StatusFailed
-			if apiErr, ok := err.(*models.APIError); ok {
+			var apiErr *models.APIError
+			if errors.As(err, &apiErr) {
 				job.Error = redactedJobError(ctx, apiErr)
 			} else {
 				job.Error = models.ErrInternal(models.RedactForContext(ctx, err.Error()))
