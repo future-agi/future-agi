@@ -4,15 +4,23 @@ import { Box, Skeleton, Stack, Tooltip, Typography } from "@mui/material";
 import EmptyState from "src/components/empty-state";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
+import {
+  pinnedEdgeSx,
+  pinnedLeftSx,
+} from "../../runs/detail/trace/traceTable.constants";
 import { RL_COMPARE_COPY, pct } from "../rl.constants";
 
 const COPY = RL_COMPARE_COPY;
 const RUN_W = 132;
+const NAME_W = 240;
+const GAP = 12;
+const EDGE = 16;
 const bar = { bgcolor: "divider" };
 const nameOf = (run) => run.name ?? run.id;
 const line = { borderBottom: "1px solid", borderColor: "divider" };
 // 9px around the 18px line, plus the two lines: a 38px header row, as the design.
 const HEAD_PY = "9px";
+const ROW_PY = "10px";
 const headSx = {
   typography: "s2",
   fontWeight: "fontWeightMedium",
@@ -21,10 +29,34 @@ const headSx = {
 
 const gridOf = (count) => ({
   display: "grid",
-  gridTemplateColumns: `minmax(160px, 1fr) repeat(${count}, ${RUN_W}px)`,
-  columnGap: "12px",
+  gridTemplateColumns: `minmax(${EDGE + NAME_W}px, 1fr) repeat(${count}, ${RUN_W}px)`,
+  columnGap: `${GAP}px`,
   alignItems: "center",
-  px: 2.5,
+  pr: `${EDGE}px`,
+  minWidth: "min-content",
+});
+const fitWidth = (count) => EDGE + NAME_W + count * (GAP + RUN_W) + EDGE;
+
+const SCROLLER_SX = {
+  overflowX: "auto",
+  scrollbarWidth: "auto",
+  scrollbarColor: "auto",
+};
+
+const pinnedNameSx = (count, py) => ({
+  ...pinnedLeftSx,
+  zIndex: 1,
+  alignSelf: "stretch",
+  display: "flex",
+  alignItems: "center",
+  minWidth: 0,
+  py,
+  my: `calc(-1 * ${py})`,
+  pl: `${EDGE}px`,
+  [`@container rl-compare (max-width: ${fitWidth(count) - 1}px)`]: {
+    ...pinnedEdgeSx,
+    pr: 1,
+  },
 });
 
 const Mark = ({ change, sx }) => (
@@ -131,7 +163,7 @@ export default function RlCompareTable({ runs, counts, scenarios }) {
       </Stack>
 
       {/* Its own scroll frame, so many runs beside the chat never scroll the page. */}
-      <Box sx={{ overflowX: "auto" }}>
+      <Box sx={SCROLLER_SX}>
         <Box
           sx={{
             ...grid,
@@ -139,10 +171,11 @@ export default function RlCompareTable({ runs, counts, scenarios }) {
             borderTop: "1px solid",
             borderTopColor: "divider",
             py: HEAD_PY,
-            minWidth: "min-content",
           }}
         >
-          <Typography sx={headSx}>{COPY.scenario}</Typography>
+          <Box sx={pinnedNameSx(runs.length, HEAD_PY)}>
+            <Typography sx={headSx}>{COPY.scenario}</Typography>
+          </Box>
           {runs.map((run, at) => (
             <RunHead
               key={run.id}
@@ -180,23 +213,20 @@ export default function RlCompareTable({ runs, counts, scenarios }) {
               sx={{
                 ...grid,
                 ...line,
-                py: 1.5,
-                minWidth: "min-content",
+                py: ROW_PY,
                 "&:last-of-type": { borderBottom: 0 },
               }}
             >
-              <OverflowTooltip title={row.name}>
-                <Typography
-                  noWrap
-                  sx={{
-                    typography: "s2",
-                    fontWeight: "fontWeightSemiBold",
-                    minWidth: 0,
-                  }}
-                >
-                  {row.name}
-                </Typography>
-              </OverflowTooltip>
+              <Box sx={pinnedNameSx(runs.length, ROW_PY)}>
+                <OverflowTooltip title={row.name}>
+                  <Typography
+                    noWrap
+                    sx={{ typography: "s2", fontWeight: "fontWeightSemiBold" }}
+                  >
+                    {row.name}
+                  </Typography>
+                </OverflowTooltip>
+              </Box>
               {runs.map((run, at) => (
                 <Typography
                   key={run.id}
@@ -235,9 +265,9 @@ RlCompareTable.propTypes = {
   ).isRequired,
 };
 
-// The same blocks with their real header, two run columns and a bar per cell.
-export function RlCompareTableSkeleton({ rows = 6 }) {
-  const grid = gridOf(2);
+export function RlCompareTableSkeleton({ runs = 2, rows = 6 }) {
+  const grid = gridOf(runs);
+  const cells = Array.from({ length: runs }, (_, at) => at);
   return (
     <Box data-testid="rl-compare-table-skeleton">
       <Stack
@@ -252,40 +282,52 @@ export function RlCompareTableSkeleton({ rows = 6 }) {
           <Skeleton variant="text" width={160} sx={bar} />
         </Typography>
       </Stack>
-      <Box
-        sx={{
-          ...grid,
-          ...line,
-          borderTop: "1px solid",
-          borderTopColor: "divider",
-          py: HEAD_PY,
-        }}
-      >
-        <Typography sx={headSx}>{COPY.scenario}</Typography>
-        {[0, 1].map((at) => (
-          <Typography key={at} sx={headSx}>
-            <Skeleton variant="text" width={72} sx={bar} />
-          </Typography>
-        ))}
-      </Box>
-      {Array.from({ length: rows }, (_, index) => (
+      <Box sx={SCROLLER_SX}>
         <Box
-          key={index}
           sx={{
             ...grid,
             ...line,
-            py: 1.5,
-            "&:last-of-type": { borderBottom: 0 },
+            borderTop: "1px solid",
+            borderTopColor: "divider",
+            py: HEAD_PY,
           }}
         >
-          {[220, 40, 64].map((width) => (
-            <Typography key={width} sx={{ typography: "s2" }}>
-              <Skeleton variant="text" width={width} sx={bar} />
+          <Box sx={pinnedNameSx(runs, HEAD_PY)}>
+            <Typography sx={headSx}>{COPY.scenario}</Typography>
+          </Box>
+          {cells.map((at) => (
+            <Typography key={at} sx={headSx}>
+              <Skeleton variant="text" width={72} sx={bar} />
             </Typography>
           ))}
         </Box>
-      ))}
+        {Array.from({ length: rows }, (_, index) => (
+          <Box
+            key={index}
+            sx={{
+              ...grid,
+              ...line,
+              py: ROW_PY,
+              "&:last-of-type": { borderBottom: 0 },
+            }}
+          >
+            <Box sx={pinnedNameSx(runs, ROW_PY)}>
+              <Typography sx={{ typography: "s2" }}>
+                <Skeleton variant="text" width={220} sx={bar} />
+              </Typography>
+            </Box>
+            {cells.map((at) => (
+              <Typography key={at} sx={{ typography: "s2" }}>
+                <Skeleton variant="text" width={40} sx={bar} />
+              </Typography>
+            ))}
+          </Box>
+        ))}
+      </Box>
     </Box>
   );
 }
-RlCompareTableSkeleton.propTypes = { rows: PropTypes.number };
+RlCompareTableSkeleton.propTypes = {
+  runs: PropTypes.number,
+  rows: PropTypes.number,
+};

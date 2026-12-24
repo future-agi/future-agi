@@ -146,9 +146,11 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
             runs={data.runs}
             counts={data.counts}
             scenarios={data.scenarios}
+          containerType: "inline-size",
+          containerName: "rl-compare",
           />
         ) : (
-          <RlCompareTableSkeleton />
+          <RlCompareTableSkeleton runs={runIds.length} />
         )}
       </Box>
     </Stack>
