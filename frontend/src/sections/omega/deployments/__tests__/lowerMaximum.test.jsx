@@ -7,14 +7,21 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ScalingControlsSection from "../components/ScalingControlsSection";
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
 import { SCALE_CONFLICT_COPY } from "../detail/actions/actionCopy";
 import { headerOf } from "../detail/actions/__tests__/actionFixtures";
 import { lowerMaximumQuestion } from "../lib/lowerMaximum";
-import { ID, detailView, realApi, renderDeployments } from "./helpers";
+import { planMaxReplicasFor } from "../lib/scalingTracing";
+import {
+  ID,
+  detailView,
+  questionIsRead,
+  realApi,
+  renderDeployments,
+} from "./helpers";
 import { session, workspace } from "./session-mock";
 
 vi.mock("src/auth/hooks/use-auth-context", () => ({
@@ -30,6 +37,9 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 
 beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const refusal = (status, code, message, detail) => [
@@ -86,6 +96,12 @@ const lower = async (value = 1) => {
   await save();
 };
 const question = () => screen.findByRole("dialog");
+/** The question, once a person has had the time to read it. */
+const readQuestion = async () => {
+  const dialog = await question();
+  questionIsRead();
+  return dialog;
+};
 
 describe("a lower maximum number of replicas", () => {
   it("asks before it closes conversations, with the server's numbers", async () => {
@@ -94,12 +110,12 @@ describe("a lower maximum number of replicas", () => {
     );
     await lower();
 
-    const dialog = await question();
+    const dialog = await readQuestion();
     expect(dialog).toHaveTextContent(
       "Lower the maximum of greeter to 1 replica?",
     );
     expect(dialog).toHaveTextContent(
-      "At least 28 conversations and 22 runs were started on replicas that will be switched off, deleted ones included. What is stored there cannot be opened while the maximum is 1. Nothing is deleted: set the maximum back to 3 to open it again.",
+      "At least 28 conversations and 22 runs were started on replicas that will be switched off, deleted ones included. What is stored there cannot be opened while the maximum is 1. Nothing is deleted: it can be opened again with a maximum of 3, as long as your plan and this server allow that many.",
     );
     expect(sent.map((s) => s.body)).toEqual([
       { min: 0, max: 1, expectedGeneration: 7, keepConversations: true },
@@ -135,7 +151,7 @@ describe("a lower maximum number of replicas", () => {
 
     await save();
     expect(await question()).toHaveTextContent(
-      "At least 1 run was started on replicas that will be switched off, deleted ones included. What is stored there cannot be opened while the maximum is 1. Nothing is deleted: set the maximum back to 3 to open it again.",
+      "At least 1 run was started on replicas that will be switched off, deleted ones included. What is stored there cannot be opened while the maximum is 1. Nothing is deleted: it can be opened again with a maximum of 3, as long as your plan and this server allow that many.",
     );
     expect(sent[1].body.keepConversations).toBe(true);
     expect(sent[1].key).not.toBe(sent[0].key);
@@ -146,7 +162,7 @@ describe("a lower maximum number of replicas", () => {
       body.keepConversations ? held() : saved(body),
     );
     await lower();
-    const yes = within(await question()).getByRole("button", {
+    const yes = within(await readQuestion()).getByRole("button", {
       name: "Lower the maximum",
     });
     await userEvent.dblClick(yes);
@@ -154,10 +170,42 @@ describe("a lower maximum number of replicas", () => {
     expect(sent).toHaveLength(2);
   });
 
+  it("takes the second half of a double click on Save for no answer", async () => {
+    const { sent } = open((body) =>
+      body.keepConversations ? held() : saved(body),
+    );
+    await lower();
+    // The question can come up right under the pointer.
+    fireEvent.click(
+      within(await question()).getByRole("button", {
+        name: "Lower the maximum",
+      }),
+    );
+    expect(sent).toHaveLength(1);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("promises no way back to a maximum that the plan does not allow any more", async () => {
+    const cap = planMaxReplicasFor("team");
+    const kept = cap + 3;
+    open(() => held(), { min: 0, max: kept, generation: 7 });
+    typeMaximum(1);
+    const closed = `Your plan allows at most ${cap} replicas now, so the maximum cannot be set back to ${kept} afterwards`;
+    expect(screen.getByTestId("scaling-lower-note")).toHaveTextContent(
+      `Replicas above 1 will be switched off. Conversations and runs stored on them cannot be opened while they are off. ${closed}.`,
+    );
+    await save();
+    const dialog = await question();
+    expect(dialog).toHaveTextContent(
+      `What is stored there cannot be opened while the maximum is 1. Nothing is deleted. ${closed}: what is stored on replicas above ${cap} cannot be opened again until that changes.`,
+    );
+    expect(dialog).not.toHaveTextContent("can be opened again");
+  });
+
   it("sends nothing when the button is pressed while the question fades out after Cancel", async () => {
     const { sent } = open(() => held());
     await lower();
-    const dialog = await question();
+    const dialog = await readQuestion();
     const yes = within(dialog).getByRole("button", {
       name: "Lower the maximum",
     });
@@ -226,7 +274,7 @@ describe("a lower maximum number of replicas", () => {
     );
     await lower();
     await userEvent.click(
-      within(await question()).getByRole("button", {
+      within(await readQuestion()).getByRole("button", {
         name: "Lower the maximum",
       }),
     );
@@ -283,17 +331,46 @@ describe("the words of the question", () => {
 
   it("leaves out what is not there and never shows a number it did not get", () => {
     expect(words({ conversations: 1, runs: 0 }).description).toMatch(
-      /^At least 1 conversation was started .* to open it again\.$/,
+      /^At least 1 conversation was started .* allows that many\.$/,
     );
     expect(words({ conversations: 1, runs: 1 }).description).toMatch(
       /^At least 1 conversation and 1 run were started .* What is stored there cannot/,
     );
     for (const detail of [undefined, null, {}, { conversations: "many" }])
       expect(words(detail).description).toMatch(
-        /^Conversations and runs may be stored .* to open it again\.$/,
+        /^Conversations and runs may be stored .* allows that many\.$/,
       );
     expect(words(HOLDS, 2).title).toBe(
       "Lower the maximum of greeter to 2 replicas?",
+    );
+  });
+});
+
+describe("the way back", () => {
+  const words = (replicaCap, detail = HOLDS) =>
+    lowerMaximumQuestion({
+      name: "greeter",
+      from: 3,
+      to: 1,
+      detail,
+      replicaCap,
+    }).description;
+
+  it("is open while what is allowed is as high as before, or higher", () => {
+    for (const cap of [3, 10, "unlimited", Infinity])
+      expect(words({ cap, from: "plan" })).toMatch(
+        /it can be opened again with a maximum of 3, as long as your plan and this server allow that many\.$/,
+      );
+  });
+
+  it("is closed by the plan or by the server, also when nothing is stored", () => {
+    expect(words({ cap: 1, from: "server" })).toMatch(
+      /Nothing is deleted\. This server allows at most 1 replica now, so the maximum cannot be set back to 3 afterwards: what is stored on replicas above 1 cannot be opened again until that changes\.$/,
+    );
+    expect(
+      words({ cap: 2, from: "plan" }, { conversations: 0, runs: 0, calls: 1 }),
+    ).toBe(
+      "Replicas above 1 will be switched off. Your plan allows at most 2 replicas now, so the maximum cannot be set back to 3 afterwards. 1 call is being answered there now and can be cut off.",
     );
   });
 });
@@ -305,7 +382,7 @@ describe("calls that are being answered on those replicas", () => {
 
   it("says that they can be cut off, after what can be opened again", () => {
     expect(words({ ...HOLDS, calls: 2 })).toMatch(
-      /^At least 28 conversations and 22 runs were started .* to open it again\. 2 calls are being answered there now and can be cut off\.$/,
+      /^At least 28 conversations and 22 runs were started .* allows that many\. 2 calls are being answered there now and can be cut off\.$/,
     );
     expect(words({ ...HOLDS, calls: 0 })).not.toMatch(/call/);
   });
@@ -321,7 +398,7 @@ describe("calls that are being answered on those replicas", () => {
       "Replicas above 1 will be switched off. Calls that are being answered there now can be cut off.",
     );
     expect(words({ conversations: null, runs: null, calls: 0 })).toBe(
-      "Conversations and runs may be stored on replicas that will be switched off. What is stored there cannot be opened while the maximum is 1. Nothing is deleted: set the maximum back to 3 to open it again.",
+      "Conversations and runs may be stored on replicas that will be switched off. What is stored there cannot be opened while the maximum is 1. Nothing is deleted: it can be opened again with a maximum of 3, as long as this server allows that many.",
     );
   });
 });
@@ -340,7 +417,7 @@ describe("what replicas keep, in the scaling card", () => {
   it("says what a lower maximum switches off, also in the form for a new version", () => {
     card(2, 3);
     expect(screen.getByTestId("scaling-lower-note")).toHaveTextContent(
-      "Replicas above 2 will be switched off. Conversations and runs stored on them cannot be opened until the maximum is raised again.",
+      "Replicas above 2 will be switched off. Conversations and runs stored on them cannot be opened while they are off.",
     );
   });
 

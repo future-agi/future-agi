@@ -35,7 +35,11 @@ import {
   holdsConversations,
   lowerMaximumQuestion,
 } from "../lib/lowerMaximum";
-import { normalizeScaling, readScaleContract } from "../lib/scalingTracing";
+import {
+  normalizeScaling,
+  readScaleContract,
+  replicaCapOf,
+} from "../lib/scalingTracing";
 import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import { SCALE_CONFLICT_COPY, isConflict } from "./actions/actionCopy";
 import TracingCard from "./TracingCard";
@@ -299,6 +303,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
             from: savedScaling.maxReplicas,
             to: payload.max,
             detail: err.detail,
+            replicaCap: replicaCapOf({ plan: workspacePlan }),
           }),
         });
       } else setScalingError(err);
