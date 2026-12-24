@@ -1,6 +1,7 @@
 package logspool
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,7 +43,11 @@ type DirStore struct {
 
 // dirBatch is a batch's header line in the folder. The batch itself follows.
 type dirBatch struct {
-	ID        string    `json:"id"`
+	ID string `json:"id"`
+	// Seq counts the batches in the order in which they were written, in which
+	// they are sent too, also after a restart. That of SpooledAt is another one:
+	// a flush makes several at the same time.
+	Seq       uint64    `json:"seq"`
 	SpooledAt time.Time `json:"spooled_at"`
 	Records   int       `json:"records"`
 	Attempts  int       `json:"attempts,omitempty"`
@@ -100,7 +105,7 @@ func NewDirStore(dir, refused *statedir.Dir, period string) *DirStore {
 	if s.notes.Spend == nil {
 		s.notes.Spend = map[string]map[string]tomb{}
 	}
-	slices.SortFunc(s.batches, func(a, b dirBatch) int { return a.SpooledAt.Compare(b.SpooledAt) })
+	slices.SortFunc(s.batches, func(a, b dirBatch) int { return cmp.Compare(a.Seq, b.Seq) })
 	for _, id := range slices.Clone(s.notes.Batches) {
 		if err := s.evict(id); err != nil {
 			slog.Error("log spool: a dropped batch cannot be removed", "error", err)
@@ -108,14 +113,17 @@ func NewDirStore(dir, refused *statedir.Dir, period string) *DirStore {
 	}
 	// The gateway before may have been sending one when it was killed. The oldest
 	// go first, so that is the oldest one that was never sent, or one before it.
+	// Of any other, Sending left the mark in the header.
 	for i := range s.batches {
 		s.batches[i].Unsure = true
-		if s.batches[i].Attempts == 0 {
+		if neverSent(s.batches[i]) {
 			break
 		}
 	}
 	return s
 }
+
+func neverSent(b dirBatch) bool { return b.Attempts == 0 }
 
 // run does work when it is the caller's turn, and returns when the work is
 // done or ctx ends: a disk that does not answer holds nobody up for longer.
@@ -145,31 +153,36 @@ func run[T any](ctx context.Context, s *DirStore, work func() (T, error)) (T, er
 	}
 }
 
-func (s *DirStore) encode(b *Batch) (entry dirBatch, header, body []byte, err error) {
+// encode returns the header of b, but for its place in the order, and the body.
+func (s *DirStore) encode(b *Batch) (entry dirBatch, body []byte, err error) {
 	m := metaOf(s.period, b)
 	entry = dirBatch{ID: b.ID, SpooledAt: b.SpooledAt, Records: len(b.Entries), Attempts: b.Attempts, Unsure: b.Unsure, ExpireAt: m.ExpireAt, Tomb: m.Tomb}
-	if header, err = json.Marshal(entry); err != nil {
-		return entry, nil, nil, err
-	}
-	entry.Tomb = nil
 	body, err = json.Marshal(b)
-	return entry, header, body, err
+	return entry, body, err
 }
 
 // Put spools a sealed batch, in place of one with its id. When the folder has
 // no room, the oldest batches go; their spend stays in the notes. A disk
 // without room is an error, and no batch goes for it.
 func (s *DirStore) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRecords int, err error) {
-	entry, header, body, err := s.encode(b)
+	entry, body, err := s.encode(b)
 	if err != nil {
 		return 0, 0, err
 	}
-	// Before any batch goes for it.
-	if statedir.RecordSize(header, body)+s.dir.Size(notesRecord) > s.dir.MaxBytes() {
-		return 0, 0, ErrTooLarge
-	}
 	type evicted struct{ batches, records int }
 	gone, err := run(ctx, s, func() (gone evicted, err error) {
+		entry.Seq = 1
+		if n := len(s.batches); n > 0 {
+			entry.Seq = s.batches[n-1].Seq + 1
+		}
+		header, err := json.Marshal(entry)
+		if err != nil {
+			return gone, err
+		}
+		// Before any batch goes for it.
+		if statedir.RecordSize(header, body)+s.dir.Size(notesRecord) > s.dir.MaxBytes() {
+			return gone, ErrTooLarge
+		}
 		for {
 			err = s.dir.Put(statedir.Name(b.ID), header, body)
 			if !errors.Is(err, statedir.ErrFull) {
@@ -190,6 +203,7 @@ func (s *DirStore) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRe
 			return gone, err
 		}
 		s.forget(b.ID)
+		entry.Tomb = nil
 		s.batches = append(s.batches, entry)
 		return gone, nil
 	})
@@ -463,14 +477,39 @@ func (l *dirLease) do(ctx context.Context, work func(s *DirStore) error) error {
 	return err
 }
 
-// Sending marks the batch in memory: after a kill, NewDirStore finds it.
+// Sending marks the batch in memory: after a kill, NewDirStore finds it. It would
+// not when an older one is passed over (first), so the mark goes to the disk then.
 func (l *dirLease) Sending(ctx context.Context, id string) error {
 	return l.do(ctx, func(s *DirStore) error {
-		if i := slices.IndexFunc(s.batches, func(b dirBatch) bool { return b.ID == id }); i >= 0 {
-			s.batches[i].Unsure = true
+		i := slices.IndexFunc(s.batches, func(b dirBatch) bool { return b.ID == id })
+		if i < 0 || s.batches[i].Unsure {
+			return nil
+		}
+		s.batches[i].Unsure = true
+		if slices.ContainsFunc(s.batches[:i], neverSent) {
+			if err := s.markUnsure(id); err != nil {
+				slog.Warn("log spool: the disk does not take the mark of a batch that is being sent; when the gateway is killed now, its spend can count twice", "error", err)
+			}
 		}
 		return nil
 	})
+}
+
+// markUnsure sets Unsure in the batch's header on the disk.
+func (s *DirStore) markUnsure(id string) error {
+	header, body, err := s.dir.Get(statedir.Name(id))
+	if err != nil {
+		return err
+	}
+	var b dirBatch
+	if err := json.Unmarshal(header, &b); err != nil {
+		return err
+	}
+	b.Unsure = true
+	if header, err = json.Marshal(b); err != nil {
+		return err
+	}
+	return s.dir.Put(statedir.Name(id), header, body)
 }
 
 // Delivered removes a batch that the webhook took.
@@ -493,7 +532,7 @@ func (l *dirLease) Evict(ctx context.Context, id string) error {
 
 // Update rewrites a batch: its attempts, or what is left of it, resealed.
 func (l *dirLease) Update(ctx context.Context, b *Batch) error {
-	entry, header, body, err := l.store.encode(b)
+	entry, body, err := l.store.encode(b)
 	if err != nil {
 		return err
 	}
@@ -502,9 +541,15 @@ func (l *dirLease) Update(ctx context.Context, b *Batch) error {
 		if i < 0 {
 			return nil
 		}
+		entry.Seq = s.batches[i].Seq
+		header, err := json.Marshal(entry)
+		if err != nil {
+			return err
+		}
 		if err := s.dir.Put(statedir.Name(b.ID), header, body); err != nil {
 			return err
 		}
+		entry.Tomb = nil
 		s.batches[i] = entry
 		return nil
 	})
