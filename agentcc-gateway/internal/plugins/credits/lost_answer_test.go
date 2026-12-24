@@ -340,7 +340,7 @@ func (k *lossyKey) queued() int {
 	state := k.plugin.keyHoldStateFor(k.id)
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	return len(state.pendingTTLSettles) + len(state.pendingTTLReleases)
+	return state.queued()
 }
 
 // Redis forgets a booked hold id an hour after the key's last charge. The
@@ -423,5 +423,25 @@ func TestFlushStopsAtTheFirstRefusal(t *testing.T) {
 	k.wantPicked(1)
 	k.proxy.set(isWrite, refuseWrite, 0)
 	k.plugin.flushUnrecorded(k.id)
+	k.want(50_000)
+}
+
+// At shutdown one lost answer does not leave the other charges behind.
+func TestDrainGoesOnAfterALostAnswer(t *testing.T) {
+	k := newLossyKey(t, 1_000_000)
+	if k == nil {
+		return
+	}
+	k.proxy.set(isWrite, refuseWrite, 1_000)
+	for i := range 5 {
+		rc, _ := k.call(fmt.Sprint("req-", i))
+		k.end(rc, 10_000)
+	}
+	k.proxy.set(isCharge, loseAnswer, 1)
+	sum := k.plugin.Drain(context.Background())
+	k.wantPicked(1)
+	if sum.PendingTTLSettlesFlushed != 5 || sum.PendingTTLSettlesRemaining != 0 {
+		t.Errorf("drain = %+v, want five charges sent", sum)
+	}
 	k.want(50_000)
 }

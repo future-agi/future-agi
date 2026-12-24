@@ -68,6 +68,10 @@ type keyHoldState struct {
 	pendingTTLSettles  []pendingKeySettle
 }
 
+func (s *keyHoldState) queued() int {
+	return len(s.pendingTTLSettles) + len(s.pendingTTLReleases)
+}
+
 func (s *keyHoldState) unbookedMicros() (sum int64) {
 	for _, item := range s.pendingTTLSettles {
 		sum += item.unbookedMicros
@@ -600,7 +604,7 @@ func (p *Plugin) replayQueuedKeys(ctx context.Context) {
 		keyID, state := k.(string), v.(*keyHoldState)
 		state.mu.Lock()
 		defer state.mu.Unlock()
-		if len(state.pendingTTLSettles) > 0 || len(state.pendingTTLReleases) > 0 || p.unrecordedMicros(keyID) != 0 {
+		if state.queued() > 0 || p.unrecordedMicros(keyID) != 0 {
 			p.flushUnrecordedLocked(keyID, state)
 		}
 		return true
@@ -679,6 +683,17 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 		settleBefore := len(state.pendingTTLSettles)
 
 		p.flushUnrecordedLocked(keyID, state)
+		// The flush stops at a refusal, and what stays here is lost: go on
+		// until two tries in a row send nothing.
+		for failed := 0; failed < 2 && state.queued() > 0 && ctx.Err() == nil; {
+			before := state.queued()
+			p.flushUnrecordedLocked(keyID, state)
+			if state.queued() == before {
+				failed++
+			} else {
+				failed = 0
+			}
+		}
 
 		hasUnrecordedAfter := p.unrecordedMicros(keyID) != 0
 		relAfter := len(state.pendingTTLReleases)
