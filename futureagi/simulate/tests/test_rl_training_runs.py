@@ -708,6 +708,41 @@ def test_start_evaluation_hosted_agent_with_request_none(
     assert exc_info.value.code == "public_base_url_missing"
 
 
+def test_unnamed_hosted_runs_sharing_a_checkpoint_name_each_get_an_evaluation(
+    user, trainer, chat_agent, settings, started
+):
+    from simulate.services import rl_evaluations
+
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.com"
+    env = chat_agent.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    jobs = [
+        HostedHarnessJob.no_workspace_objects.get(
+            id=_start(trainer, {"checkpoint": "ckpt-1"}).json()["run_id"]
+        )
+        for _ in range(2)
+    ]
+
+    def held_out(job):
+        evaluation, _ = rl_evaluations.start_evaluation(
+            {"env_name": ENV, "checkpoint_id": "ckpt-1", "trials": 1, **_HOSTED},
+            organization=env.organization,
+            workspace=env.workspace,
+            api_key=key,
+            started_by=user,
+            source_run=job,
+            request=None,
+        )
+        return evaluation
+
+    first, second, again = held_out(jobs[0]), held_out(jobs[1]), held_out(jobs[0])
+
+    assert jobs[0].id != jobs[1].id
+    assert (first.source_run_id, second.source_run_id) == (jobs[0].id, jobs[1].id)
+    assert again.id == first.id != second.id
+
+
 def test_sweep_idle_training_runs_closes_idle_run(trainer, lock, provider):
     from datetime import timedelta
 

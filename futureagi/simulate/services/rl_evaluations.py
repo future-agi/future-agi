@@ -466,9 +466,11 @@ def start_evaluation(
             harnesses=harnesses,
             state__in=_LIVE_STATES,
         )
-        # A named run gets its own evaluation; a call that names none takes any, as before.
+        # A run gets its own evaluation; a call for no run takes any, as before.
         if training_run is not None:
             repeats = repeats.filter(training_run=training_run)
+        elif source_run is not None:
+            repeats = repeats.filter(source_run=source_run)
         existing = (
             rl_sessions.rl_scope(
                 target_request, repeats, "locked_version__environment_id"
