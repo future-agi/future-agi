@@ -13,8 +13,18 @@ const SIDE_NOTES = {
     title: COMPARE_COPY.environmentTitle,
     fix: COMPARE_COPY.environmentFix,
   },
+  artifact: {
+    tag: COMPARE_COPY.artifactTag,
+    title: COMPARE_COPY.artifactTitle,
+    fix: COMPARE_COPY.artifactFix,
+  },
 };
-export const sideNoteOf = (task) => SIDE_NOTES[task?.failureDomain] ?? null;
+export const sideNoteOf = (task) => {
+  if (task?.failureCode === "evidence_missing") {
+    return SIDE_NOTES.artifact;
+  }
+  return SIDE_NOTES[task?.failureDomain] ?? null;
+};
 
 // The design's purple: dark mode keeps it in primary.darker, not primary.main.
 export const purple = (theme) =>

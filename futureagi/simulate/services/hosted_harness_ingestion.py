@@ -280,8 +280,12 @@ _TRIAL_FAILURE_COPY = {
 }
 # Trial endings said in the customer copy registry's own words, as the call's error message says them.
 _REGISTRY_TRIAL_FAILURES = frozenset(
-    {"target_agent_stalled", "vapi_target_id_unavailable"}
+    {"evidence_missing", "target_agent_stalled", "vapi_target_id_unavailable"}
 )
+_NORMALIZED_FAILURE_DOMAINS: Mapping[str, str] = {
+    "check_broken": "grading",
+    "evidence_missing": "artifact",
+}
 
 
 def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None:
@@ -301,15 +305,13 @@ def _truncate_sub_goal_reason(value: str) -> str:
 
 
 def _normalized_receipt_for_storage(body: dict[str, Any]) -> dict[str, Any]:
-    """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks."""
+    """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks or missing evidence."""
     result = body
     failure = result.get("failure")
-    if (
-        isinstance(failure, dict)
-        and failure.get("code") == "check_broken"
-        and failure.get("domain") != "grading"
-    ):
-        result = {**result, "failure": {**failure, "domain": "grading"}}
+    if isinstance(failure, dict):
+        target_domain = _NORMALIZED_FAILURE_DOMAINS.get(str(failure.get("code") or ""))
+        if target_domain and failure.get("domain") != target_domain:
+            result = {**result, "failure": {**failure, "domain": target_domain}}
     sub_goals = result.get("sub_goals")
     if isinstance(sub_goals, list):
         normalized_goals = []

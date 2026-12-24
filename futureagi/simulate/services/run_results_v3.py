@@ -1151,6 +1151,8 @@ def _failure_fields(receipt: Mapping[str, Any]) -> dict[str, str | None]:
     )
     if normalized_code == "check_broken":
         domain = "grading"
+    elif normalized_code == "evidence_missing":
+        domain = "artifact"
     return {
         "failure_domain": domain if domain in HARNESS_FAILURE_DOMAINS else None,
         "failure_code": normalized_code,
@@ -1250,6 +1252,10 @@ def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
     code = failure.get("code")
     if code == EGRESS_BLOCKED:
         return egress_blocked_message(blocked_hosts_from(failure))
+    if code == "evidence_missing":
+        from simulate.services.harness_failure_attribution import receipt_failure_copy
+
+        return receipt_failure_copy(code)
     if isinstance(code, str) and code in _FIXED_FAILURE_REASONS:
         return _FIXED_FAILURE_REASONS[code]
     if code not in _READER_FAILURES:

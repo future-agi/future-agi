@@ -3297,6 +3297,7 @@ def test_a_trial_s_ending_is_read_from_its_call_its_receipt_and_its_job():
     for failure in (
         {"domain": "simulator", "code": "worker_limits_not_enforced"},
         {"domain": "simulator", "code": "evidence_missing"},
+        {"domain": "artifact", "code": "evidence_missing"},
         {"domain": "environment"},
         {"domain": "grading", "code": "check_broken"},
     ):

@@ -1938,6 +1938,43 @@ class TestRunResultsV3Views:
         )
         assert "simulator" not in row["outcome_reason"].lower()
 
+    def test_evidence_missing_receipt_reports_artifact_domain_and_backend_copy(
+        self, auth_client, test_execution, analytics_call_executions
+    ):
+        call = analytics_call_executions[0]
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.error_message = "Something went wrong on our side."
+        call.call_metadata = {
+            "harness_outcome_status": "errored",
+            "hosted_harness_receipt": {
+                "status": "errored",
+                "sub_goals": [],
+                "failure": {
+                    "domain": "simulator",
+                    "code": "evidence_missing",
+                    "message": "tool capture failed for this scenario's call",
+                },
+            },
+        }
+        call.eval_outputs = {}
+        call.save(
+            update_fields=["status", "error_message", "call_metadata", "eval_outputs"]
+        )
+
+        row = next(
+            item
+            for item in auth_client.get(
+                f"/simulate/v3/test-executions/{test_execution.id}/calls/"
+            ).json()["results"]
+            if item["id"] == str(call.id)
+        )
+        assert row["failure_domain"] == "artifact"
+        assert row["failure_code"] == "evidence_missing"
+        assert row["outcome_reason"] == (
+            "This trial couldn't be scored because required tool evidence wasn't captured."
+        )
+        assert "simulator" not in row["outcome_reason"].lower()
+
     def test_a_call_where_nothing_it_tests_happened_reads_no_score(
         self, auth_client, test_execution, analytics_call_executions
     ):

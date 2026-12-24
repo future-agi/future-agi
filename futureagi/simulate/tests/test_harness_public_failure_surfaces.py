@@ -505,6 +505,25 @@ def test_l7_call_execution_error_message_uses_public_sentence(
     )
     _assert_clean_for_customer(call.error_message)
 
+    _apply_receipt_to_call(
+        allocation,
+        {
+            "scenario_key": "case-l7",
+            "status": "errored",
+            "failure": {
+                "domain": "simulator",
+                "code": "evidence_missing",
+                "message": POISON_TEXT,
+            },
+        },
+    )
+    call.refresh_from_db()
+    assert (
+        call.error_message
+        == "This trial couldn't be scored because required tool evidence wasn't captured."
+    )
+    _assert_clean_for_customer(call.error_message)
+
     settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = False
     _apply_receipt_to_call(allocation, body)
     call.refresh_from_db()

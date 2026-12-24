@@ -99,4 +99,31 @@ describe("CompareRowDrawer", () => {
     expect(screen.getByText("Ran 1 trial")).toBeInTheDocument();
     expect(screen.queryByText("Not run")).toBeNull();
   });
+
+  it("labels evidence_missing calls with Evidence note instead of Simulator", () => {
+    const row = {
+      ...rowOf("a"),
+      calls: {
+        "run-1": [
+          {
+            id: "a-c1",
+            trialIndex: 1,
+            status: "error",
+            failureDomain: "artifact",
+            failureCode: "evidence_missing",
+            outcomeReason:
+              "This trial couldn't be scored because required tool evidence wasn't captured.",
+          },
+        ],
+      },
+    };
+    render(<CompareRowDrawer row={row} runs={RUNS} {...props()} />);
+
+    expect(screen.getByText("Evidence")).toBeInTheDocument();
+    expect(
+      screen.getByText("Evidence missing · not scored"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/simulated caller/i)).toBeNull();
+    expect(screen.queryByText(/simulator policy/i)).toBeNull();
+  });
 });
