@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { render, screen, userEvent , waitFor } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 
 const mockGet = vi.fn();
 
@@ -77,6 +78,11 @@ function mockUsageOverview(overview) {
   });
 }
 
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
+
 describe("UsageSummaryV2", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -86,6 +92,45 @@ describe("UsageSummaryV2", () => {
   it("should be importable", async () => {
     const module = await import("../UsageSummaryV2");
     expect(module.default).toBeDefined();
+  });
+
+  it("shows the credit that is left, with the way to its place on Billing", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(
+      <UsageSummaryV2 credits={{ available_usd: "12.500000" }} />,
+    );
+
+    const link = await screen.findByRole("link", { name: "$12.50 available" });
+    expect(link).toHaveAttribute(
+      "href",
+      "/dashboard/settings/billing#ai-gateway-credits",
+    );
+    expect(screen.getByTestId("usage-credit-balance")).toHaveTextContent(
+      "AI Gateway credits: $12.50 available",
+    );
+  });
+
+  it("shows a used-up credit as zero", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(
+      <UsageSummaryV2 credits={{ available_usd: "0", granted_usd: "10" }} />,
+    );
+
+    expect(
+      await screen.findByRole("link", { name: /^\$0(\.00)? available$/ }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the balance is not known", { enabled: true, available_usd: null }],
+    ["there never was any credit", { available_usd: "0", granted_usd: "0" }],
+    ["the credit was not read", null],
+  ])("shows no credit line when %s", async (_, credits) => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(<UsageSummaryV2 credits={credits} />);
+
+    expect(await screen.findByText("Usage & Billing")).toBeInTheDocument();
+    expect(screen.queryByTestId("usage-credit-balance")).toBeNull();
   });
 
   it("does not show countdown chip for lifetime free plan", async () => {
@@ -474,12 +519,14 @@ describe("UsageSummaryV2", () => {
         {
           key: "sandbox_vcpu_hours",
           display_name: "Sandbox Compute",
-          display_unit: "vCPU-hours",
+          display_unit: "vcpu_hour",
           current_usage: 0,
           projected_usage: 0,
           free_allowance: 10,
           estimated_cost: 0,
-          tier_breakdown: [],
+          tier_breakdown: [
+            { range: "Above 10 vcpu_hour", rate: "$0.05", cost: 0 },
+          ],
         },
         {
           key: "observe_ingest_gb",
@@ -510,7 +557,8 @@ describe("UsageSummaryV2", () => {
     expect(screen.getByText(/of 1 GB free/)).toBeInTheDocument();
     expect(screen.getByText("1 call")).toBeInTheDocument();
     expect(screen.getByText("0 vCPU-hr total")).toBeInTheDocument();
-    expect(screen.queryByText(/vCPU-hours/)).not.toBeInTheDocument();
+    expect(screen.getByText("Above 10 vCPU-hr")).toBeInTheDocument();
+    expect(screen.queryByText(/vcpu_hour/)).not.toBeInTheDocument();
   });
 
   it("assigns fitting icons to current dimensions and uses primary contrast tokens for selected chips", async () => {
@@ -651,14 +699,16 @@ describe("UsageSummaryV2", () => {
     // Switch to 3M while the request is still in flight: page must NOT blank or lose input.
     await userEvent.click(screen.getByRole("button", { name: "3M" }));
     expect(screen.getByText("Usage & Billing")).toBeInTheDocument();
-    expect(screen.getByTestId("usage-data-loading")).toBeInTheDocument();
+    expect(screen.getByText("1 – 31 Dec 2026")).not.toBeVisible();
+    expect(screen.queryByText("Updated just now")).not.toBeInTheDocument();
     expect(screen.getByTestId("run-policy-max-credits-input")).toHaveValue(
       "250",
     );
 
     // Resolve 3M fetch and verify updated dates + preserved input.
     resolveRangeSwitch();
-    expect(await screen.findByText("1 Oct – 31 Dec 2026")).toBeInTheDocument();
+    expect(await screen.findByText("1 Oct – 31 Dec 2026")).toBeVisible();
+    expect(await screen.findByText("Updated just now")).toBeInTheDocument();
     expect(screen.getByTestId("run-policy-max-credits-input")).toHaveValue(
       "250",
     );
@@ -671,15 +721,15 @@ describe("UsageSummaryV2", () => {
       name: "Refresh usage data",
     });
     await userEvent.click(refreshBtn);
-    expect(await screen.findByTestId("usage-refresh-status")).toHaveTextContent(
-      "Updated just now",
-    );
+    expect(await screen.findByText("Updated just now")).toBeInTheDocument();
 
-    // Test Refresh failure -> inline error alert.
     shouldFailRefresh = true;
     await userEvent.click(refreshBtn);
-    expect(await screen.findByTestId("usage-refresh-error")).toHaveTextContent(
-      "Network unavailable",
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Couldn't refresh the usage data. Try again.",
+        { variant: "error" },
+      ),
     );
   });
 });

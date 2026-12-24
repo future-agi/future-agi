@@ -26,7 +26,9 @@ type bodyLimitedSink struct {
 	down    bool
 	posts   int
 	refused int
-	bodies  map[string]string
+	// received counts log entries, also those that came twice.
+	received int
+	bodies   map[string]string
 }
 
 func newBodyLimitedSink(t *testing.T) *bodyLimitedSink {
@@ -56,6 +58,7 @@ func newBodyLimitedSink(t *testing.T) *bodyLimitedSink {
 		if err := json.Unmarshal(raw, &batch); err != nil {
 			t.Errorf("decode batch: %v", err)
 		}
+		s.received += len(batch.Logs)
 		for _, l := range batch.Logs {
 			s.bodies[l.RequestID] = string(l.RequestBody) + string(l.ResponseBody)
 		}

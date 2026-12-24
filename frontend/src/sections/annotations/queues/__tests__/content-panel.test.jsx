@@ -268,6 +268,41 @@ describe("Annotation queue ContentPanel", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("renders and copies distinct snake_case and camelCase dataset columns", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <ContentPanel
+        item={{
+          source_type: "dataset_row",
+          source_content: {
+            fields: {
+              turn_1: "A",
+              turn1: "B",
+              user_email: "a@x.io",
+              userEmail: "b@x.io",
+            },
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("turn_1")).toBeInTheDocument();
+    expect(screen.getByText("turn1")).toBeInTheDocument();
+    expect(screen.getByText("user_email")).toBeInTheDocument();
+    expect(screen.getByText("userEmail")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Copy turn1" }));
+    await waitFor(async () => {
+      await expect(navigator.clipboard.readText()).resolves.toBe("B");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Copy userEmail" }));
+    await waitFor(async () => {
+      await expect(navigator.clipboard.readText()).resolves.toBe("b@x.io");
+    });
+  });
+
   it("renders ChatDetailDrawerV2 (embedded) for chat call execution queue items", async () => {
     axios.get.mockResolvedValueOnce({
       data: {

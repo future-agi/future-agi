@@ -1,0 +1,23 @@
+case_key: haystack_rhesis_visit_prep
+name: Haystack Rhesis visit-prep agent
+tiers:
+- full
+source:
+  kind: github
+  repository: rhesis-ai/rhesis
+  commit_sha: 18411daff114ca083aab437e2fe4514cbe6a2504
+  subfolder: agents/visit-prep
+agent:
+  connector: auto
+  credentials:
+  - gemini-agentcc
+  env_preset: agentcc-gemini
+  env:
+    VISIT_PREP_MODEL: gemini-2.5-flash
+    HAYSTACK_CONTENT_TRACING_ENABLED: 'false'
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14909
+  reason: dependency_install_failed_haystack_rhesis

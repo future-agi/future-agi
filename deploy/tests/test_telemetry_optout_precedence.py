@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+COMPOSE_FILES = ("docker-compose.yml", "docker-compose.distributed.yml")
 
 
 # helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
@@ -19,53 +20,68 @@ RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-
 
 
 class TelemetryOptOutPrecedenceTests(unittest.TestCase):
-    def _run_install_no_telemetry(
-        self, extra_env: dict[str, str]
+    def _installer_check(
+        self, files: str, extra_env: dict[str, str]
     ) -> subprocess.CompletedProcess:
+        """What bin/install finds and says after --no-telemetry wrote .env."""
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            shutil.copy2(ROOT / ".env.example", tmp_path / ".env.example")
-            (tmp_path / "bin" / "lib").mkdir(parents=True)
-            shutil.copy2(ROOT / "bin" / "install", tmp_path / "bin" / "install")
-            for lib in (ROOT / "bin" / "lib").glob("*.sh"):
-                shutil.copy2(lib, tmp_path / "bin" / "lib" / lib.name)
-            env = {
-                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                "HOME": tmp,
-            }
-            env.update(extra_env)
+            # Telemetry is opt-in, so there is nothing to turn off without the first line.
+            (Path(tmp) / ".env").write_text(
+                "FUTURE_AGI_ANALYTICS=true\nFUTURE_AGI_TELEMETRY_DISABLED=true\n",
+                encoding="utf-8",
+            )
             return subprocess.run(
                 [
                     "bash",
                     "-c",
                     r"""
                     set -euo pipefail
-                    ok() { :; }
-                    source ./bin/lib/env.sh
+                    root=$1
+                    warn() { printf '%s\n' "$*"; }
+                    source "$root/bin/lib/env.sh"
+                    source "$root/bin/lib/compose_state.sh"
                     NO_TELEMETRY=1
-                    eval "$(awk '/if \(\( NO_TELEMETRY == 1 \)\); then/,/^fi$/' ./bin/install | head -n 6)"
-                    eval "$(awk '/^telemetry_is_off\(\) \{/,/^\}$/' ./bin/install)"
-                    telemetry_is_off
-                    printf 'EXPORTED=%s\n' "${FUTURE_AGI_TELEMETRY_DISABLED:-}"
+                    compose_state_render
+                    block=$(awk '/^  if \(\( NO_TELEMETRY == 1 \)\); then$/,/^  fi$/' "$root/bin/install")
+                    grep -q compose_state_classify <<<"$block"
+                    eval "$block"
+                    printf 'STATE=%s\n' "$COMPOSE_STATE"
                     """,
+                    "-",
+                    str(ROOT),
                 ],
-                cwd=tmp_path,
-                env=env,
+                env={
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": tmp,
+                    "DC": f"docker compose --project-directory {tmp}",
+                    "COMPOSE_RENDERS": "1",
+                    "COMPOSE_FILE": str(ROOT / files),
+                    **extra_env,
+                },
                 capture_output=True,
                 text=True,
+                timeout=120,
             )
 
-    def test_compose_no_telemetry_wins_over_empty_shell_env(self) -> None:
-        proc = self._run_install_no_telemetry({"FUTURE_AGI_TELEMETRY_DISABLED": ""})
-        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
-        self.assertIn("EXPORTED=true", proc.stdout)
+    def test_no_telemetry_turns_it_off(self) -> None:
+        for files in COMPOSE_FILES:
+            with self.subTest(files=files):
+                proc = self._installer_check(files, {})
+                self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+                self.assertEqual(proc.stdout, "STATE=off\n")
 
-    def test_compose_no_telemetry_wins_over_false_shell_env(self) -> None:
-        proc = self._run_install_no_telemetry(
-            {"FUTURE_AGI_TELEMETRY_DISABLED": "false"}
-        )
-        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
-        self.assertIn("EXPORTED=true", proc.stdout)
+    def test_no_telemetry_names_the_shell_value_that_undoes_it(self) -> None:
+        # Compose takes the shell's value, an empty one too, before the one in .env.
+        for files in COMPOSE_FILES:
+            for value in ("", "false"):
+                with self.subTest(files=files, value=value):
+                    proc = self._installer_check(
+                        files, {"FUTURE_AGI_TELEMETRY_DISABLED": value}
+                    )
+                    self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+                    self.assertIn("STATE=on\n", proc.stdout)
+                    self.assertIn("Telemetry stays on in the configuration", proc.stdout)
+                    self.assertIn("unset FUTURE_AGI_TELEMETRY_DISABLED", proc.stdout)
 
     def test_helm_airgap_and_telemetry_false_win_over_extra_env(self) -> None:
         helm = shutil.which("helm")

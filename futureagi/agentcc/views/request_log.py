@@ -111,6 +111,25 @@ def _metadata_matches_any(key, values):
     return match
 
 
+def _custom_property_names(organization):
+    """The organization's custom properties, in name order; application and
+    service have fields of their own."""
+    return (
+        AgentccCustomPropertySchema.no_workspace_objects.filter(
+            organization=organization
+        )
+        .exclude(name__in=[tag.value for tag in RequestLogTag])
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+
+
+def _number_property_names(organization):
+    return _custom_property_names(organization).filter(
+        property_type=AgentccCustomPropertySchema.TYPE_NUMBER
+    )
+
+
 # Query param: column of the log entry v2 list filters.
 V2_LIST_FILTERS = {
     "credential_type": "credential_type",
@@ -501,15 +520,10 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
     def metadata_values(self, request):
         """Provider, model, application, service and custom tags seen in recent requests."""
         try:
-            tag_keys = (
-                AgentccCustomPropertySchema.no_workspace_objects.filter(
-                    organization=get_request_organization(request)
-                )
-                .exclude(name__in=[tag.value for tag in RequestLogTag])
-                .order_by("name")
-                .values_list("name", flat=True)
+            values = get_metadata_values(
+                super().get_queryset(),
+                _custom_property_names(get_request_organization(request)),
             )
-            values = get_metadata_values(super().get_queryset(), tag_keys)
             return self._gm.success_response(
                 AgentccRequestLogMetadataValuesSerializer(values).data
             )
@@ -685,18 +699,29 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             fmt = request.query_params.get("export_format", "csv").lower()
             # The export stops once the requester leaves the organization.
             organization = get_request_organization(request)
+            property_names = list(_custom_property_names(organization))
 
             if fmt == "json":
                 response = IncrementalStreamingHttpResponse(
-                    stream_while_member(export_json(queryset), request, organization),
-                    content_type="application/x-ndjson",
+                    stream_while_member(
+                        export_json(queryset, property_names), request, organization
+                    ),
+                    content_type="application/json",
                 )
                 response["Content-Disposition"] = (
                     'attachment; filename="agentcc-logs.json"'
                 )
             else:
                 response = IncrementalStreamingHttpResponse(
-                    stream_while_member(export_csv(queryset), request, organization),
+                    stream_while_member(
+                        export_csv(
+                            queryset,
+                            property_names,
+                            number_names=set(_number_property_names(organization)),
+                        ),
+                        request,
+                        organization,
+                    ),
                     content_type="text/csv",
                 )
                 response["Content-Disposition"] = (
