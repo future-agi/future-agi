@@ -472,6 +472,22 @@ wait, and some get a 503 where the gateway ran out of memory before.
 **What to do:** nothing. If you see that 503 often, give the gateway more
 memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
 
+### A chat request takes less memory
+
+- The gateway kept a chat request's body in memory a second time until the
+  provider had answered. It now keeps only the decoded request, and what it sends
+  to the provider. This counts most for long prompts and inline images.
+- Organizations with admission caps, and delegated calls, still keep one copy of
+  the body as it came.
+- `/v1/messages` also reads the body once less.
+- The limits for request bodies and their defaults stay as they are.
+
+Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
+`TestHeldBodyReachesTheProvider`, `TestReadOfATakenBodyIsAGatewayError`.
+
+**Who notices:** a gateway with many large chat requests at the same time.
+**What to do:** nothing.
+
 ### Failover and fallback models follow the provider's own status
 
 - With no status list set, a request now also moves to the next provider or
