@@ -215170,7 +215170,7 @@ export const UsageV2AddAddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2AddAddonUpdateBody = zod.looseObject({});
 
@@ -215258,7 +215258,7 @@ export const UsageV2AddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2AddonUpdateBody = zod.looseObject({});
 
@@ -216120,7 +216120,7 @@ export const UsageV2ReinstateAddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2ReinstateAddonUpdateBody = zod.looseObject({});
 
@@ -216212,7 +216212,7 @@ export const UsageV2RemoveAddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2RemoveAddonUpdateBody = zod.looseObject({});
 
