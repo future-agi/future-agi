@@ -675,6 +675,46 @@ func TestADoubtEndsWithItsPeriod(t *testing.T) {
 	}
 }
 
+// Recorded spend can go down for other reasons, as when old logs are deleted. What is
+// taken from a budget is bounded by the logs that can count twice there.
+func TestWhatIsTakenFromABudgetIsBounded(t *testing.T) {
+	spend := func(total float64, keys map[string]float64) tenant.OrgSpendSummary {
+		return tenant.OrgSpendSummary{TotalSpend: total, PerKey: keys}
+	}
+	for name, tc := range map[string]struct {
+		recorded, doubt, now tenant.OrgSpendSummary
+		org, key             float64 // what is taken
+	}{
+		"all were recorded": {recorded: spend(10, map[string]float64{"k": 6}), doubt: spend(3, map[string]float64{"k": 3}),
+			now: spend(10, map[string]float64{"k": 6}), org: 3, key: 3},
+		"by the logs in doubt": {recorded: spend(10, map[string]float64{"k": 6}), doubt: spend(3, map[string]float64{"k": 1}),
+			now: spend(4, map[string]float64{"k": 2}), org: 3, key: 1},
+		"by what had been recorded": {recorded: spend(2, map[string]float64{"k": 1}), doubt: spend(9, map[string]float64{"k": 9}),
+			now: spend(1, nil), org: 2, key: 1},
+		"by what counts twice for the org": {recorded: spend(10, map[string]float64{"k": 6}), doubt: spend(5, map[string]float64{"k": 5}),
+			now: spend(13, map[string]float64{"k": 6}), org: 2, key: 2},
+		"never below nothing": {recorded: spend(10, map[string]float64{"k": 6}), doubt: spend(3, map[string]float64{"k": 3}),
+			now: spend(20, map[string]float64{"k": 16})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			summary := func(o tenant.OrgSpendSummary) *tenant.SpendSummary {
+				return &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
+					Orgs: map[string]tenant.OrgSpendSummary{recountOrg: o}}
+			}
+			merged := spend(tc.recorded.TotalSpend+tc.doubt.TotalSpend, map[string]float64{"k": tc.recorded.PerKey["k"] + tc.doubt.PerKey["k"]})
+			var d doubts
+			id := d.begin(spendQuery{period: "monthly"}, logspool.PeriodStart("monthly", time.Now()), summary(tc.recorded), summary(merged),
+				&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: &tc.doubt}}, 0)
+			d.cut("monthly")
+			d.settle("monthly", summary(tc.now), func(string) bool { return false }, 0, true)
+			twice, _ := d.known(id, true)
+			if org, key := twice[recountOrg].at("org", "").Total, twice[recountOrg].at("key", "k").Total; org != tc.org || key != tc.key {
+				t.Errorf("%v is taken from the org and %v from its key, want %v and %v", org, key, tc.org, tc.key)
+			}
+		})
+	}
+}
+
 // Two orgs change their settings one after the other while waiting logs are
 // delivered. The second one's first read got no pause, and a log was delivered
 // while its spend was read.

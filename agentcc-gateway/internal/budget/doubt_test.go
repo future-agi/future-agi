@@ -74,3 +74,17 @@ func TestADoubtOfAnEndedPeriodChangesNothing(t *testing.T) {
 		t.Errorf("the next day counts %v, want 7", got)
 	}
 }
+
+// A day ends while logs of it are in doubt. The calls of the next day are not
+// lowered for them.
+func TestADoubtOfAnEndedPeriodDoesNotLowerTheNextOne(t *testing.T) {
+	tracker := NewTracker(config.BudgetsConfig{DefaultPeriod: "daily", Org: &config.BudgetLevelConfig{Limit: 100}})
+	tracker.SeedDoubt(1, "daily", "org", "", time.Now().UTC(), Spend{Total: 9, Models: map[string]float64{"m": 9}})
+	c := &tracker.org.counter
+	c.periodStart = c.periodStart.AddDate(0, 0, -1)
+	tracker.RecordSpend("", "", "", "m", nil, 7)
+	tracker.LowerDoubt(1, func(string, string) Spend { return Spend{Total: 5, Models: map[string]float64{"m": 5}} }, true)
+	if total, models := tracker.GetSpend("org", ""); total != 7 || models["m"] != 7 {
+		t.Errorf("the next day counts %v and %v for the model, want 7", total, models["m"])
+	}
+}
