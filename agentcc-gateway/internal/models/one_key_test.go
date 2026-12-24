@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOneKeyPerField(t *testing.T) {
@@ -64,6 +65,9 @@ func TestOneKeyPerField(t *testing.T) {
 func TestOneKeyPerFieldReadsTheSameEveryWay(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	keys := []string{`"text"`, `"Text"`, `"TEXT"`, `"te\u0078t"`, `"type"`, `"tYpe"`, `"other"`, `"Other"`}
+	for _, long := range []string{"k", "é", `\u00e9`, "\xff"} { // the last is read as U+FFFD
+		keys = append(keys, `"`+strings.Repeat(long, 300)+`"`)
+	}
 	for range 20000 {
 		var members []string
 		for i := range rng.Intn(6) {
@@ -110,6 +114,28 @@ func TestOneKeyPerFieldDeepAndWide(t *testing.T) {
 	want = "{" + `"text":0,` + strings.Join(last, ",") + "}"
 	if got := string(OneKeyPerField([]byte(in), contentPartShape)); got != want {
 		t.Errorf("wide: got %s, want %s", got, want)
+	}
+}
+
+// The time for a key grows with its length, whatever its letters are.
+func TestOneKeyPerFieldLongKey(t *testing.T) {
+	const size = 1 << 17
+	read := func(letter string) time.Duration {
+		key := `"` + strings.Repeat(letter, size/len(letter)) + `"`
+		in := `{` + key + `:1,"text":"a",` + key + `:2}`
+		start := time.Now()
+		got := string(OneKeyPerField([]byte(in), contentPartShape))
+		took := time.Since(start)
+		if want := `{"text":"a",` + key + `:2}`; got != want {
+			t.Errorf("%s: got %d bytes, want %d", letter, len(got), len(want))
+		}
+		return took
+	}
+	limit := 20*read("k") + 500*time.Millisecond
+	for _, letter := range []string{"é", "\u20ac", `\u00e9`, "\xff"} {
+		if took := read(letter); took > limit {
+			t.Errorf("%s: took %v, want at most %v", letter, took, limit)
+		}
 	}
 }
 

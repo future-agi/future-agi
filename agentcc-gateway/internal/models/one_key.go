@@ -260,7 +260,8 @@ func (s *KeyShape) field(name []byte) (int8, bool) {
 		}
 	}
 	for i, field := range s.Fields {
-		if strings.EqualFold(string(name), field) {
+		// No letter takes more than three times the bytes of its other cases.
+		if len(name) <= 3*len(field) && strings.EqualFold(string(name), field) {
 			return int8(i), false
 		}
 	}
@@ -283,12 +284,16 @@ func (s *KeyShape) in(field int8) *KeyShape {
 // jsonKeyName is what key, a JSON string, decodes to.
 func jsonKeyName(key []byte) []byte {
 	name := key[1 : len(key)-1]
-	for _, c := range name {
-		if c == '\\' || c >= utf8.RuneSelf && !utf8.Valid(name) {
-			var decoded string
-			_ = json.Unmarshal(key, &decoded) // key is part of valid JSON
-			return []byte(decoded)
+	for i, c := range name {
+		if c != '\\' && c < utf8.RuneSelf {
+			continue
 		}
+		if rest := name[i:]; bytes.IndexByte(rest, '\\') < 0 && utf8.Valid(rest) {
+			break
+		}
+		var decoded string
+		_ = json.Unmarshal(key, &decoded) // key is part of valid JSON
+		return []byte(decoded)
 	}
 	return name
 }
