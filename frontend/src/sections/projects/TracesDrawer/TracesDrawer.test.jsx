@@ -105,7 +105,12 @@ vi.mock("./SessionConversation", () => ({
 }));
 vi.mock("./SessionEvalsList", () => ({ default: () => null }));
 vi.mock("./Filters", () => ({ default: () => null }));
-vi.mock("src/components/InlineAnnotator", () => ({ default: () => null }));
+vi.mock("src/components/InlineAnnotator", () => ({
+  default: (props) => {
+    state.annotator = props;
+    return null;
+  },
+}));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/components/svg-color", () => ({ default: () => null }));
 vi.mock("./useTraceDrawerStore", () => ({
@@ -149,6 +154,7 @@ describe("Session drawer navigation request", () => {
     state.realQuery = false;
     state.placeholder = false;
     state.history = null;
+    state.annotator = null;
     state.fetchNext.mockReset();
     state.hasNext = false;
     state.isError = false;
@@ -497,6 +503,7 @@ describe("Session conversation paging", () => {
     state.realQuery = false;
     state.placeholder = false;
     state.history = null;
+    state.annotator = null;
     state.header = null;
     state.fetchNext.mockReset();
     state.hasNext = false;
@@ -941,12 +948,44 @@ describe("Session conversation paging", () => {
   });
 
   it.each([
-    [{ observeId: "p-1" }, "p-1"],
-    [{ projectId: "p-2", observeId: "p-1" }, "p-2"],
-    [{}, undefined],
-  ])("passes the route project %o to the conversation", (params, expected) => {
-    state.params = params;
-    renderSession();
-    expect(state.history.projectId).toBe(expected);
+    [{ observeId: "p-1" }, undefined, undefined, "p-1"],
+    [{ projectId: "p-2", observeId: "p-1" }, undefined, undefined, "p-2"],
+    [{ metricId: "m1" }, "p1", undefined, "p1"],
+    [{}, undefined, { ...context, project_id: "p1" }, undefined],
+  ])(
+    "resolves projectId from explicit prop or route params (%o, prop=%s)",
+    (params, propProjectId, navCtx, expected) => {
+      state.params = params;
+      render(
+        <TracesDrawer
+          open
+          onClose={vi.fn()}
+          projectId={propProjectId}
+          rowData={{ session_id: "session-1" }}
+          navigationContext={navCtx}
+        />,
+      );
+      expect(state.history.projectId).toBe(expected);
+      expect(state.annotator.projectId).toBe(expected);
+    },
+  );
+
+  it("passes explicit projectId to InlineAnnotator even when navigationContext is out of workspace scope", () => {
+    state.params = { metricId: "m1" };
+    render(
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        projectId="p1"
+        rowData={{ session_id: "session-1" }}
+        navigationContext={{
+          ...context,
+          workspace_id: "other-workspace",
+          project_id: "p1",
+        }}
+      />,
+    );
+    expect(state.annotator.projectId).toBe("p1");
+    expect(state.history.traces).toEqual([]);
   });
 });
