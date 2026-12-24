@@ -16,6 +16,9 @@ const TEMPLATES_CREATE = '/model-hub/eval-templates/create-v2/';
 // frontend/src/utils/axios.js endpoints.project createEvalTaskConfig and updateEvalTaskConfig, as
 // sections/tasks/components/TaskConfigPanel.jsx handleEvalAdded calls them.
 const CONFIG_PATH = '/tracer/custom-eval-config/';
+// frontend/src/hooks/useDashboards.js usePropertyCatalog, which the mapping box searches through. It
+// reads with a POST and sends the typed text as `search` in the body.
+const FIELD_SEARCH = '/tracer/dashboard/metrics/';
 
 // frontend/src/sections/evals/components/TracingTestMode.jsx: the task drawer's "Variable Mapping"
 // block. Each row is a variable's name beside its box, and the box has no label of its own.
@@ -129,10 +132,11 @@ test('TASK-E2E-002: a variable mapping cleared in a task evaluation stays empty 
 
   // Types a field name into a box, waits for the server's answer to that search and picks the
   // field. The answer reloads the list of fields, which is what used to fill a cleared box again.
-  // The catalog names the search `search` and the older endpoint behind it `q`, so either counts.
   const mapTo = async (variable: string, field: string) => {
     const searched = page.waitForResponse(
-      res => res.ok() && [...new URL(res.url()).searchParams.values()].includes(field),
+      res => res.ok() && res.request().method() === 'POST'
+        && new URL(res.url()).pathname.endsWith(FIELD_SEARCH)
+        && res.request().postDataJSON()?.search === field,
       { timeout: UI_READY },
     );
     await box(variable).fill(field);
