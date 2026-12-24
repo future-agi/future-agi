@@ -1,6 +1,7 @@
 """PR #1 tests: attempt labels, RlTrainingRun grouping, and training_runs/finish."""
 
 import json
+import uuid
 
 import pytest
 from django.utils import timezone
@@ -457,6 +458,28 @@ def test_finish_after_an_unlinked_evaluation_gives_the_run_its_own(trainer, two_
     assert linked != unlinked.json()["evaluation_id"]
     evaluation = RlEvaluation.no_workspace_objects.get(id=linked)
     assert evaluation.training_run_id == two_runs["returns-run-a"].id
+
+
+def test_a_run_of_the_same_name_on_another_environment_is_not_found(trainer, two_runs):
+    run = two_runs["returns-run-a"]
+    RlTrainingRun.no_workspace_objects.create(
+        organization=run.organization,
+        workspace=run.workspace,
+        target_key=f"env:{uuid.uuid4()}",
+        name="run-elsewhere",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=run.api_key,
+    )
+
+    refused = [
+        _evaluate(trainer, training_run="run-elsewhere"),
+        _finish(trainer, "run-elsewhere"),
+    ]
+
+    assert [(r.status_code, r.json()["error"]) for r in refused] == [
+        (404, "training_run_not_found")
+    ] * 2
+    assert not RlEvaluation.no_workspace_objects.exists()
 
 
 _HOSTED = {

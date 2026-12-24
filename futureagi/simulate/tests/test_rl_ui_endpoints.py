@@ -1125,6 +1125,14 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
         ["futureagi.reward.v2", "futureagi.reward.v3"],
         [],
     ]
+    # One run's checkpoints: each one's held-out trials are counted too.
+    by_checkpoint = signed_in_client.get(
+        _ui_url(env.id, f"compare/?checkpoints=ckpt-1,ckpt-2&run=tr_{held_v3.id}")
+    ).json()
+    assert [one["reward_versions"] for one in by_checkpoint["runs"]] == [
+        ["futureagi.reward.v3"],
+        [],
+    ]
 
 
 def test_test_evaluation_sessions_excluded_from_all_endpoints(
