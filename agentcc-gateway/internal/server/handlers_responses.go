@@ -992,8 +992,9 @@ relay:
 	// Only publish a successful terminal response after output checks pass.
 	// rememberResponse also enforces the client's storage opt-out (not the
 	// upstream's store echo, as for non-streamed responses) and keeps the same
-	// tenant and upstream binding as non-streamed responses.
-	if ended && usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
+	// tenant and upstream binding as non-streamed responses. The answer is whole
+	// with that event: a client that leaves then can still read it.
+	if usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
 		h.rememberResponse(usage.response, ownerOrgID, continuation, true, false)
 	}
 	if terminal != nil {

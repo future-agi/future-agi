@@ -426,6 +426,21 @@ Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
 **Who notices:** a caller that sends background requests to Groq. **What to
 do:** send them without `background`.
 
+### A streamed response is stored also when the client leaves at its end
+
+- `GET /v1/responses/{id}` now finds a streamed response also when the client
+  closed the connection as soon as it had `response.completed`, or when the
+  connection broke right before that event. Before, it answered 404, although
+  the response was complete and had been charged.
+- A stream that was cut earlier is still not stored, and neither is an answer
+  that a check refused or that was asked for with `store: false`.
+
+Proof: `TestResponsesStream_StoresTheWholeAnswerOfAClientThatLeft`,
+`TestResponsesStream_DoesNotStoreARefusedAnswerOfAClientThatLeft`.
+
+**Who notices:** clients that close the stream at its last event and read the
+response later. **What to do:** nothing.
+
 ### The config history loads in pages
 
 - **Config history** in the console shows the newest 20 versions, and **Load
