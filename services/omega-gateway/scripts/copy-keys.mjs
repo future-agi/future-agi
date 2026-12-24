@@ -8,7 +8,8 @@
  *
  * All or nothing: when a file or a setting is wrong the volumes are left empty and this ends
  * with 1, after one line that names the setting. The Omega services then have no keys and refuse
- * to start; Future AGI itself never waits for a success. No message holds a part of a file.
+ * to start; Future AGI itself never waits for a success. A message names settings and says how
+ * many keys a file has. It holds no part of a file and no value from .env, key names included.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -19,7 +20,6 @@ const OUT = process.env.KEYS_OUT || "/out";
 const SECRETS = "OMEGA_HOST_EVENTS_SECRETS_FILE";
 const JWKS = "OMEGA_ASSERTION_JWKS_FILE";
 const PRIVATE_KEY = "OMEGA_ISSUER_PRIVATE_KEY_PATH";
-const KEY_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const OMEGA_USER = 1000;
 
 class Refused extends Error {}
@@ -49,27 +49,33 @@ function parseKeys(raw, setting) {
   return { parsed, keys };
 }
 
-const names = (values) =>
-  values.filter((value) => KEY_NAME.test(value ?? "")).join(", ") || "none";
+const count = (keys) => (keys.length === 1 ? "1 key" : `${keys.length} keys`);
 
-/** The bare secret Future AGI signs its messages to Omega with, or null when it cannot. */
-function eventSecret(raw, keyId) {
+/**
+ * The bare secret Future AGI signs its messages to Omega with, or null when it cannot.
+ * `keyIdSetting` is the setting `keyId` comes from.
+ */
+function eventSecret(raw, keyId, keyIdSetting) {
   const { keys } = parseKeys(raw, SECRETS);
   const chosen = keys.filter((key) => key?.keyId === keyId);
   if (chosen.length === 0)
     refuse(
-      `The file in ${SECRETS} has no key named ${keyId}. Set OMEGA_GATEWAY_HOST_EVENTS_KEY_ID in .env to a name in it (${names(keys.map((key) => key?.keyId))}).`,
+      `The file in ${SECRETS} has ${count(keys)}, and ${keyIdSetting} (default: selfhost-1) names none of them. Set it in .env to the "keyId" of one.`,
     );
   if (chosen.length > 1)
-    refuse(`The file in ${SECRETS} has more than one key named ${keyId}.`);
+    refuse(
+      `${keyIdSetting} (default: selfhost-1) names ${chosen.length} of the ${count(keys)} in the file in ${SECRETS}. Give each a name of its own.`,
+    );
   const { secret } = chosen[0];
   if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32)
-    refuse(`The secret of ${keyId} in ${SECRETS} has to be 32 bytes or more.`);
+    refuse(
+      `The secret in ${SECRETS} that ${keyIdSetting} (default: selfhost-1) names has to be 32 bytes or more.`,
+    );
   // Future AGI drops spaces around it and the others do not, so what it signs would be refused.
   // The gateway and Omega EE work with such a secret, so this does not stop them.
   if (secret !== secret.trim()) {
     console.log(
-      `The secret of ${keyId} in ${SECRETS} has a space at its start or end. Omega works, but Future AGI cannot tell it who was removed: use a secret without one, here and at Omega EE.`,
+      `The secret in ${SECRETS} has a space at its start or end. Omega works, but Future AGI cannot tell it who was removed: use a secret without one, here and at Omega EE.`,
     );
     return null;
   }
@@ -94,6 +100,16 @@ function checkIssuer(issuer) {
     refuse(
       "OMEGA_ASSERTION_ISSUER has to be an https:// address without a user name, `?` or `#`.",
     );
+}
+
+/** The public keys, as the file has them. A private key in it would reach every Omega service. */
+function publicKeySet(raw) {
+  const { parsed, keys } = parseKeys(raw, JWKS);
+  if (keys.some((key) => ["d", "p", "q", "k"].some((part) => key?.[part])))
+    refuse(
+      `The file in ${JWKS} holds a private key. Leave only the public half in it.`,
+    );
+  return { parsed, keys };
 }
 
 /** The private key, or null when .env names none. */
@@ -124,7 +140,7 @@ function issuerKey(publicKeys, signingKeyId) {
     );
   if (!same.some((key) => key.kid === signingKeyId))
     refuse(
-      `The key in ${JWKS} is not named ${signingKeyId}. Set OMEGA_SQUAD_DELEGATION_KEY_ID in .env to its name (${names(same.map((key) => key.kid))}).`,
+      `The file in ${JWKS} has ${count(publicKeys)}, and OMEGA_SQUAD_DELEGATION_KEY_ID (default: selfhost-1) does not name the one that belongs to ${PRIVATE_KEY}. Set it in .env to the "kid" of that key.`,
     );
   return pem;
 }
@@ -133,13 +149,19 @@ function issuerKey(publicKeys, signingKeyId) {
 function plan(env) {
   const secrets = readNamedFile("host-events-secrets.json", SECRETS);
   const jwks = readNamedFile("jwks.json", JWKS);
-  const secret = eventSecret(secrets, env.KEY_ID);
-  const { parsed: publicSet, keys: publicKeys } = parseKeys(jwks, JWKS);
+  const secret = eventSecret(
+    secrets,
+    env.KEY_ID,
+    env.APP_KEY_ID
+      ? "OMEGA_HOST_EVENTS_KEY_ID"
+      : "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID",
+  );
+  const { parsed: publicSet, keys: publicKeys } = publicKeySet(jwks);
   checkIssuer(env.ISSUER);
   const pem = issuerKey(publicKeys, env.SIGNING_KEY_ID);
   if (!pem && !env.SIGNING_KEY_ELSEWHERE)
     console.log(
-      `${PRIVATE_KEY} is not set in .env. Nobody can open Omega unless you give Future AGI another key to sign their sessions with.`,
+      `If you give Future AGI a signing key of your own in another way, nothing is to be done. If not, set ${PRIVATE_KEY} in .env: nobody can open Omega without it.`,
     );
   return {
     gateway: {

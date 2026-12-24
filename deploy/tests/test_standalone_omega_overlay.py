@@ -245,6 +245,10 @@ class OmegaServerConfigurationTests(unittest.TestCase):
 
     def test_your_own_signing_settings_win_wherever_you_set_them(self) -> None:
         own = {key: f"own-{number}" for number, key in enumerate(APP_DEFAULTS)}
+        folder = tempfile.TemporaryDirectory(prefix="omega-own-")
+        self.addCleanup(folder.cleanup)
+        own_file = Path(folder.name) / "own.env"
+        own_file.write_text("".join(f"{key}={value}\n" for key, value in own.items()))
         for files, app_services, _ in STACKS:
             for where, settings, override in (
                 ("nowhere", {}, None),
@@ -253,6 +257,11 @@ class OmegaServerConfigurationTests(unittest.TestCase):
                     "docker-compose.override.yml",
                     {},
                     {name: {"environment": own} for name in app_services},
+                ),
+                (
+                    "an env_file of docker-compose.override.yml",
+                    {},
+                    {name: {"env_file": [str(own_file)]} for name in app_services},
                 ),
             ):
                 services = _render(files, {**HOST_FILES, **settings}, override)
@@ -290,6 +299,40 @@ class OmegaServerConfigurationTests(unittest.TestCase):
                     self.assertEqual(
                         condition["condition"], "service_completed_successfully"
                     )
+
+    def test_the_installer_can_tell_that_telemetry_is_off(self) -> None:
+        settings = {**HOST_FILES, "FUTURE_AGI_TELEMETRY_DISABLED": "true"}
+        script = (
+            'source "$1"; compose_state_render; compose_state_classify "$COMPOSE_RENDER"'
+            '; echo "$COMPOSE_STATE $COMPOSE_STATE_CAUSE"'
+        )
+        for files, _, _ in STACKS:
+            with (
+                self.subTest(files=files),
+                tempfile.TemporaryDirectory(prefix="omega-overlay-") as tmp,
+            ):
+                (Path(tmp) / ".env").write_text(
+                    "".join(f"{key}={value}\n" for key, value in settings.items())
+                )
+                for name in ("deploy", "services"):
+                    (Path(tmp) / name).symlink_to(ROOT / name)
+                result = subprocess.run(
+                    ["bash", "-c", script, "-", str(ROOT / "bin/lib/compose_state.sh")],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=120,
+                    env={
+                        **_clean_env(),
+                        "DC": f"docker compose --project-directory {tmp}",
+                        "COMPOSE_RENDERS": "1",
+                        "COMPOSE_FILE": os.pathsep.join(
+                            str(ROOT / name) for name in files
+                        ),
+                        "COMPOSE_PROFILES": ",".join(PROFILES),
+                    },
+                )
+                self.assertEqual(result.stdout.strip(), "off", result.stderr)
 
     def test_an_omega_ee_elsewhere_gets_the_events_too(self) -> None:
         remote = "https://omega.example.com"
@@ -594,19 +637,34 @@ class KeyCopyTests(unittest.TestCase):
     def test_a_wrong_setting_is_named_and_leaves_no_keys(self) -> None:
         folder = self.project_dir / "missing.json"
         folder.mkdir()  # what Docker makes of a host path that does not exist
+        keyring = json.loads(
+            Path(self.settings["OMEGA_HOST_EVENTS_SECRETS_FILE"]).read_text()
+        )
+        secret = keyring["keys"][0]["secret"]
+        swapped = self.project_dir / "swapped.json"
+        keyring["keys"] = [{"keyId": secret, "secret": "selfhost-1"}]
+        swapped.write_text(json.dumps(keyring))
         for setting, value in (
             ("OMEGA_ASSERTION_JWKS_FILE", str(folder)),
             ("OMEGA_HOST_EVENTS_SECRETS_FILE", str(folder)),
             ("OMEGA_ISSUER_PRIVATE_KEY_PATH", str(folder)),
             ("OMEGA_ASSERTION_ISSUER", "http://localhost/omega"),
             ("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", "another-key"),
+            # Names and secrets in each other's place.
+            ("OMEGA_HOST_EVENTS_SECRETS_FILE", str(swapped)),
+            ("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", secret),
+            ("OMEGA_HOST_EVENTS_KEY_ID", secret),
+            ("OMEGA_SQUAD_DELEGATION_KEY_ID", secret),
         ):
             with self.subTest(setting=setting):
                 self.assertEqual(self.copy_keys(STACKS[0][0]).returncode, 0)
                 result = self.copy_keys(STACKS[0][0], **{setting: value})
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(setting, result.stdout + result.stderr)
-                self.assertIn("deploy/README.md", result.stdout + result.stderr)
+                said = result.stdout + result.stderr
+                self.assertRegex(said, rf"\b{setting}\b")
+                self.assertIn("deploy/README.md", said)
+                for name in (secret, secret[:16], "another-key"):
+                    self.assertFalse(name in said, "a name or the secret is in the log")
                 for user, volume in (
                     (10001, "omega_app_keys"),
                     (1000, "omega_gateway_keys"),
@@ -615,11 +673,13 @@ class KeyCopyTests(unittest.TestCase):
                     self.assertEqual(self.read_as(user, volume), {}, volume)
 
     def test_future_agi_starts_when_the_copy_is_refused(self) -> None:
+        keyring = Path(self.settings["OMEGA_HOST_EVENTS_SECRETS_FILE"]).read_text()
+        secret = json.loads(keyring)["keys"][0]["secret"]
         # The rendered services with stand-ins for the big images. `slow` is the
         # databases: Future AGI is still waiting for them when the copy ends.
         for files, app_services, _ in STACKS:
             with self.subTest(files=files):
-                settings = {**self.settings, "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID": "none"}
+                settings = {**self.settings, "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID": secret}
                 rendered = _render(files, settings)
                 stand_in = {"image": self.image, "entrypoint": ["sleep", "300"]}
                 slow = {
@@ -678,6 +738,8 @@ class KeyCopyTests(unittest.TestCase):
                     self.project_dir, own, *project, "logs", "omega-keys-init"
                 ).stdout
                 self.assertIn("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", log)
+                said = up.stdout + up.stderr + log
+                self.assertFalse(secret[:16] in said, "the secret is in the output")
                 _compose(self.project_dir, own, *project, "down", "-v", "-t", "1")
 
 

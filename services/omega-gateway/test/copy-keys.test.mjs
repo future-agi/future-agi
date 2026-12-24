@@ -195,14 +195,23 @@ test("what cannot work is named, without a part of a file, and leaves every volu
         },
       },
     ],
-    // The name that is in the file is in the message too.
     [
-      "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID in .env to a name in it (prod-1)",
+      "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID",
       { inputs: { "host-events-secrets.json": secrets(["prod-1", SECRET]) } },
+    ],
+    // The setting that decides, when both are set.
+    [
+      "OMEGA_HOST_EVENTS_KEY_ID",
+      { env: { KEY_ID: "prod-1", APP_KEY_ID: "prod-1" } },
     ],
     ["OMEGA_ASSERTION_JWKS_FILE", { inputs: { "jwks.json": "folder" } }],
     ["OMEGA_ASSERTION_JWKS_FILE", { inputs: { "jwks.json": "not json" } }],
     ["OMEGA_ASSERTION_JWKS_FILE", { inputs: { "jwks.json": { keys: [] } } }],
+    // Both halves in the public file: every Omega service would get the private one.
+    [
+      "OMEGA_ASSERTION_JWKS_FILE",
+      { inputs: { "jwks.json": { keys: [jwk(privateKey, "selfhost-1")] } } },
+    ],
     ["OMEGA_ISSUER_PRIVATE_KEY_PATH", { inputs: { "issuer.pem": "folder" } }],
     ["OMEGA_ISSUER_PRIVATE_KEY_PATH", { inputs: { "issuer.pem": "no key" } }],
     [
@@ -217,7 +226,7 @@ test("what cannot work is named, without a part of a file, and leaves every volu
       },
     ],
     [
-      "OMEGA_SQUAD_DELEGATION_KEY_ID in .env to its name (prod-1)",
+      "OMEGA_SQUAD_DELEGATION_KEY_ID",
       { inputs: { "jwks.json": { keys: [jwk(publicKey, "prod-1")] } } },
     ],
     ["OMEGA_ASSERTION_ISSUER", { env: { ISSUER: "http://localhost/omega" } }],
@@ -236,13 +245,55 @@ test("what cannot work is named, without a part of a file, and leaves every volu
   }
 });
 
+test("no message holds a name from a file or from .env", (t) => {
+  // Names and secrets in each other's place.
+  const own = crypto.randomBytes(32).toString("hex");
+  const swapped = secrets([own, "selfhost-1"]);
+  const file = (content) => ({ "host-events-secrets.json": content });
+  const cases = [
+    ["1 key,", { inputs: file(swapped) }],
+    [
+      "3 keys,",
+      { inputs: file(secrets([own, "a"], ["prod-1", own], ["b", own])) },
+    ],
+    [
+      "2 of the 2 keys",
+      {
+        inputs: file(secrets([own, own], [own, own])),
+        env: { KEY_ID: own },
+      },
+    ],
+    ["32 bytes", { inputs: file(swapped), env: { KEY_ID: own } }],
+    ["OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", { env: { KEY_ID: own } }],
+    ["OMEGA_HOST_EVENTS_KEY_ID", { env: { KEY_ID: own, APP_KEY_ID: own } }],
+    ["OMEGA_SQUAD_DELEGATION_KEY_ID", { env: { SIGNING_KEY_ID: own } }],
+    [
+      "OMEGA_SQUAD_DELEGATION_KEY_ID",
+      { inputs: { "jwks.json": { keys: [jwk(publicKey, own)] } } },
+    ],
+    // The file is used, and only the note about the space is there.
+    [
+      "has a space",
+      { inputs: file(secrets([own, ` ${SECRET}`])), env: { KEY_ID: own } },
+    ],
+  ];
+  for (const [wanted, change] of cases) {
+    const { text, status } = copy(t, change);
+    assert.equal(status, wanted === "has a space" ? 0 : 1, wanted);
+    assert.ok(text.includes(wanted), wanted);
+    const names = [own, own.slice(0, 16), own.slice(-16), SECRET, "prod-1"];
+    for (const name of names)
+      assert.ok(!text.includes(name), wanted);
+  }
+});
+
 test("a private key that is no longer named does not stay in the volume", (t) => {
   const { out, app } = copy(t);
   assert.ok(app["issuer.pem"]);
   const later = copy(t, { inputs: { "issuer.pem": "unset" }, volumes: out });
   assert.equal(later.status, 0, later.text);
   assert.ok(!("issuer.pem" in later.app));
-  assert.match(later.text, /OMEGA_ISSUER_PRIVATE_KEY_PATH is not set/);
+  assert.match(later.text, /^If you .* set OMEGA_ISSUER_PRIVATE_KEY_PATH in/);
   // Unless .env says that Future AGI has its key from somewhere else.
   const elsewhere = copy(t, {
     inputs: { "issuer.pem": "unset" },
