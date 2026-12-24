@@ -191,6 +191,7 @@ export default function SettingsStep({
   checks,
   plan,
   replicaLimit,
+  replicaFiles,
   grandfatheredMaxReplicas,
   nameLocked,
   existing,
@@ -307,6 +308,7 @@ export default function SettingsStep({
         plan={plan}
         limit={replicaLimit}
         grandfatheredMaxReplicas={grandfatheredMaxReplicas}
+        replicaFiles={replicaFiles}
         problems={checks.scalingProblems}
         onChange={handleScalingChange}
       />
@@ -385,6 +387,8 @@ SettingsStep.propTypes = {
   plan: PropTypes.string,
   /** What the server allows (lib/useDeploymentLimits.js). */
   replicaLimit: PropTypes.number,
+  /** What the server says about files (lib/replicaFiles.js). */
+  replicaFiles: PropTypes.object,
   grandfatheredMaxReplicas: PropTypes.number,
   nameLocked: PropTypes.bool,
   existing: PropTypes.object,
