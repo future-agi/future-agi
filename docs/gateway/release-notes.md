@@ -789,7 +789,7 @@ Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
 - An answer's `message.function_call` and a stream's `delta.function_call` reach
   the caller, and an assistant message with `function_call` in the history
   reaches the provider. Before, the gateway left the field out.
-- The guardrails read it as they read `tool_calls`: the checks on text, Tool
+- The guardrails read it wherever they read `tool_calls`: the checks on text, Tool
   Permissions and MCP security, on the request, on a plain answer and on a stream.
   A check that rewrites the request rewrites its arguments. The request log and
   the traces mask it by the same settings.

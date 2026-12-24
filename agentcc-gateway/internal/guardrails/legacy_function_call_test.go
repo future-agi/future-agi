@@ -10,6 +10,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/mcpsec"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/toolperm"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -70,6 +71,7 @@ func TestChecks_ReadACallInEitherForm(t *testing.T) {
 	forbidden := models.FunctionCall{Name: "delete_all", Arguments: "{}"}
 	custom := models.FunctionCall{Name: "lookup", Arguments: `{"q":"bluebird"}`}
 	probes = append(probes,
+		probe{"secret-detection on an answer", secrets.New(nil), answerWith, models.FunctionCall{Name: "lookup", Arguments: `{"key":"AKIAABCDEFGHIJKLMNOP"}`}},
 		probe{"tool permissions on an answer", toolperm.New("tools", map[string]interface{}{"mode": "denylist", "apply_to": "response", "tools": []interface{}{"delete_all"}}), answerWith, forbidden},
 		probe{"a tool allowlist on an answer", toolperm.New("tools", map[string]interface{}{"mode": "allowlist", "apply_to": "response", "tools": []interface{}{"lookup"}}), answerWith, forbidden},
 		probe{"a blocked tool in a request", blocked, requestWith, forbidden},

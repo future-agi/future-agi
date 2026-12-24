@@ -213,6 +213,11 @@ func TestALegacyFunctionCallIsOutputInAStream(t *testing.T) {
 	if chunkCarriesOutput(legacyChunk("", "", "")) {
 		t.Error("an empty function call started the time to first token")
 	}
+	var output streamedOutput
+	output.observe(legacyChunk("weather", `{"a":1}`, ""))
+	if output.chars != len(`weather{"a":1}`) {
+		t.Errorf("counted %d characters of output, want the name and the arguments", output.chars)
+	}
 }
 
 func TestCompleteTextMessageIsNotAFunctionCall(t *testing.T) {

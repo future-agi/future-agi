@@ -129,6 +129,13 @@ func TestMessageKeepsFunctionCallOnTheWire(t *testing.T) {
 			t.Errorf("request %s lost %s", out, want)
 		}
 	}
+	var folded ChatCompletionRequest
+	if err := json.Unmarshal([]byte(strings.Replace(body, "function_call", "Function_Call", 1)), &folded); err != nil {
+		t.Fatal(err)
+	}
+	if call := folded.Messages[0].FunctionCall; call == nil || call.Name != "f" {
+		t.Errorf("the field in another letter case was read as %+v", call)
+	}
 	answer, err := json.Marshal(Choice{Message: Message{Role: "assistant", FunctionCall: &FunctionCall{Name: "f", Arguments: "{}"}}, FinishReason: "function_call"})
 	if err != nil || !strings.Contains(string(answer), `"content":null`) {
 		t.Errorf("answer %s (%v), want content null beside a function_call", answer, err)
