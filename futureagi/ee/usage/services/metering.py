@@ -554,6 +554,23 @@ def publish_quota(org_id: str, dimension: str, limit_native: float) -> None:
     r.setex(key, QUOTA_KEY_TTL, str(limit_native))
 
 
+def _included_on_cloud_plans() -> frozenset[str]:
+    """Usage that the Cloud plans count but do not limit by number.
+
+    ``check_usage`` does not hold it against the old free allowance, so the
+    gateway and the trace collector must not get that allowance as a limit.
+    """
+    try:
+        from ee.cloud.billing import pricing_v2
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return frozenset()
+    return frozenset(getattr(pricing_v2, "V2_INFORMATIONAL_DIMENSIONS", ()))
+
+
 def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
     config = BillingConfig.get()
     if plan is None:
@@ -564,9 +581,16 @@ def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
         except RedisError:
             logger.warning("plan_cache_write_failed", org_id=org_id)
     plan_config = config.get_plan(plan)
+    included = _included_on_cloud_plans()
+    if included and plan_config.usage_caps == "hard":
+        from ee.usage.models.usage import OrganizationStatusChoices
+
+        # Nothing is included while an invoice is unpaid, as in check_usage.
+        if _get_cached_billing_status(org_id) == OrganizationStatusChoices.UNPAID:
+            included = frozenset()
 
     for dim_key, dim_config in config.get_all_dimensions().items():
-        if plan_config.usage_caps == "hard":
+        if plan_config.usage_caps == "hard" and dim_key not in included:
             configured_allowance = _configured_free_allowance(config, dim_key, plan)
             if configured_allowance is None or float(configured_allowance) < 0:
                 limit_native = -1.0
