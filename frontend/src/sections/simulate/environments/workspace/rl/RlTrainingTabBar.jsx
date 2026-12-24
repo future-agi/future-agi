@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useSearchParams } from "react-router-dom";
-import { Skeleton, Stack, Typography } from "@mui/material";
+import { Box, Skeleton, Stack, Typography } from "@mui/material";
 import { useRlAccess } from "src/api/rl-training/rlAccess";
 import { TextLink } from "./RlTrainingGuide";
 import {
@@ -41,7 +41,9 @@ export default function RlTrainingTabBar({ envId }) {
       sx={{ flex: "1 1 0", minWidth: "min(360px, 100%)" }}
     >
       {access.isLoading ? (
-        <Skeleton variant="text" width={340} sx={{ bgcolor: "divider" }} />
+        <Box sx={{ height: 28, display: "flex", alignItems: "center" }}>
+          <Skeleton variant="text" width={340} sx={{ bgcolor: "divider" }} />
+        </Box>
       ) : (
         <Typography
           sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
