@@ -15,7 +15,6 @@ import pytest
 from ee.agenthub.insights import billing, facets, llm, summary, units
 from ee.agenthub.insights.facets import backed, included, normalise
 from ee.agenthub.insights.tests import seeded_support as seed
-from tracer.services.topics import transcript
 from tracer.utils import pii_scrubber
 
 
@@ -276,8 +275,6 @@ class TestUnitText:
             {"role": "agent", "message": None, "tool_calls": [made]},
             {"role": "agent", "message": None, "tool_results": [gave]},
             {"role": "agent-action", "message": "Assistant: transferred"},
-            # Half an emoji and a null character can't be sent or stored.
-            {"role": "user", "message": "Ok\ud83d\x00 bye"},
         ]
         text = call_text(*said)
         assert text == (
@@ -287,11 +284,8 @@ class TestUnitText:
             'Tool "find booking" {"name": "José"}\n'
             "  -> ERROR\n"
             "  -> none found\n\n"
-            f"{units.OTHER_SPEAKER}: Assistant: transferred\n\n"
-            "User: Ok\N{REPLACEMENT CHARACTER} bye"
+            f"{units.OTHER_SPEAKER}: Assistant: transferred"
         )
-        turns = transcript.parse_turns(text, unit="traces")
-        assert [t["role"] for t in turns] == ["agent", "user", "tool", "user"]
         assert units.NOTE.fullmatch(units.CALL_NOTE)
         # In a session the call is one turn of it, and its first words are the
         # caller's.
@@ -300,12 +294,19 @@ class TestUnitText:
         text = out["s1"].content
         assert out["s1"].excerpt == "Move my booking."
         assert "[Turn 1] User: \n\nAssistant: Hi, how can I help?" in text
-        turns = transcript.parse_turns(text)
-        assert [t["turn"] for t in turns if t["text"]] == [1] * 4 + [2] * 2
+        assert text.endswith("[Turn 2] User: Thanks\nAssistant: Welcome.")
         # A trace that was given a transcript to work on is not a call.
         out, _ = load({"s1": [(call[0], [], "They asked to move it.", "")]})
         assert out["s1"].content == (
             f"[Turn 1] User: {call[0]}\nAssistant: They asked to move it."
+        )
+
+    def test_a_calls_words_can_be_sent_and_stored(self, call_text):
+        # Half an emoji and a null character can't be. Compared as ASCII, so
+        # that a failure can be reported.
+        text = call_text(("user", "Ok\ud83d\x00 bye"))
+        assert ascii(text.splitlines()[-1]) == ascii(
+            "User: Ok\N{REPLACEMENT CHARACTER} bye"
         )
 
     def test_a_long_recorded_call_is_cut_clear_of_values(self, monkeypatch):

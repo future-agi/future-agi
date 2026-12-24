@@ -12,7 +12,7 @@ import pytest
 from ee.agenthub.insights import llm, units
 from ee.agenthub.insights.tests import seeded_support as seed
 from ee.agenthub.topics import summarise
-from tracer.services.topics import measures
+from tracer.services.topics import measures, transcript
 from tracer.utils.bland import normalize_bland_data
 from tracer.utils.eleven_labs import normalize_eleven_labs_data
 
@@ -229,6 +229,27 @@ class TestFeelingAndBrokeTurn:
         assert bool(reading["lenses"]["feel"]["answer"]) is felt
         assert bool(reading["lenses"]["feel"]["label"]) is felt
         assert reading["sentiment"] == (1 if felt else 3 if expected else None)
+
+    def test_the_topic_page_shows_a_call_message_by_message(self):
+        made = {"request_id": "r1", "tool_name": "find", "params_as_json": "{}"}
+        said = [
+            {"role": "agent", "message": "Hi."},
+            {"role": "user", "message": "Где мои деньги?"},
+            {"role": "agent", "message": "One moment.", "tool_calls": [made]},
+        ]
+        turns = [(seed.call_input(said), [], "", ""), ("Thanks", [], "Bye.", "")]
+        roots, _ = seed.spans("s1", turns)
+        text = units._conversation(roots[:1], {}, numbered=False)
+        shown = transcript.parse_turns(text, unit="traces")
+        assert [(m["role"], m["text"]) for m in shown] == [
+            ("agent", "Hi."),
+            ("user", "Где мои деньги?"),
+            ("agent", "One moment."),
+            ("tool", "find {}"),
+        ]
+        # In a session, the whole call is the turn it came as.
+        shown = transcript.parse_turns(units._conversation(roots, {}))
+        assert [m["turn"] for m in shown if m["text"]] == [1] * 4 + [2] * 2
 
     @pytest.mark.parametrize(
         "angry",
