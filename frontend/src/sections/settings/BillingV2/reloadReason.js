@@ -35,6 +35,18 @@ const ON_BUT_IDLE = {
     why: "the reload amount is no longer offered",
     next: "Choose another amount and save.",
   },
+  daily_amount_cap_below_reload: {
+    why: "its daily limit is lower than one reload",
+    next: "Choose a smaller amount and save.",
+  },
+  marketplace_billed: {
+    why: "your organization is billed through a cloud marketplace",
+    next: "You can turn it off.",
+  },
+  reload_unsettled: {
+    why: "an earlier reload has no result yet",
+    next: "Contact support.",
+  },
   receivable_open: {
     why: "a refunded or disputed payment is still open",
     next: "Contact support.",

@@ -78,15 +78,20 @@ export default function AutoReloadSettingsCard() {
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
+  // Only a change of what is saved replaces what somebody typed. The settings
+  // are also read again when a card changes on the same page.
+  const saved = data ? Boolean(data.enabled) : null;
+  const savedThreshold = data?.threshold_usd;
+  const savedAmount = data?.amount_usd;
+  useEffect(() => {
+    if (saved === null) return;
+    setEnabled(saved);
+    if (savedThreshold != null) setThresholdUsd(String(savedThreshold));
+    if (savedAmount != null) setAmountUsd(String(savedAmount));
+  }, [saved, savedThreshold, savedAmount]);
+
   useEffect(() => {
     if (!data) return;
-    setEnabled(Boolean(data.enabled));
-    if (data.threshold_usd != null) {
-      setThresholdUsd(String(data.threshold_usd));
-    }
-    if (data.amount_usd != null) {
-      setAmountUsd(String(data.amount_usd));
-    }
     // Given before, for this card, by a person whose word still counts.
     setConsentAccepted(
       Boolean(data.enabled) && !data.idle_reason && !chargesOtherCard(data),
