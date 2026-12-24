@@ -375,6 +375,29 @@ def test_a_group_is_worse_on_thirty_sessions_that_have_it(refunds, votes, worse)
         assert item["hurt"] == 30
 
 
+# ── Why's charts ────────────────────────────────────────────────────────────
+def test_a_why_point_counts_the_sessions_that_have_it(refunds):
+    """Why tells a step from noise by how many each point of its line is over:
+    20 costs among 50 sessions are 20, on the topic's line and on the
+    project's."""
+    from tracer.services.why import lookup, topic_series
+
+    project = refunds.project
+    sessions(refunds, 50, [{"metrics": {"cost_usd": 0.2}}] * 20)
+    metric = {
+        "type": "topic_measure",
+        "id": "cost_per_session",
+        "topic_id": str(refunds.id),
+        "lens": "want",
+        "unit": "sessions",
+    }
+    [point] = topic_series.build(project, metric, *WINDOW, "day")["points"]
+    assert (point["n"], point["value"]) == (20, pytest.approx(0.2))
+    plan = {"start": WINDOW[0], "end": WINDOW[1]}
+    [point] = lookup._overall(project, "cost_per_session", plan)
+    assert (point["n"], point["value"]) == (20, pytest.approx(0.2))
+
+
 # ── The count itself ────────────────────────────────────────────────────────
 def test_a_reading_is_a_value_the_measure_can_read(refunds):
     """A key that holds something else is no reading, and an attribute is a
