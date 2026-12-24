@@ -56,6 +56,9 @@ type RedisBalanceExistenceBackend interface {
 type pendingKeySettle struct {
 	holdID       string
 	actualMicros int64
+	// unbookedMicros is the part of actualMicros that the store's balance does
+	// not show yet: all of it, less the hold that the store has.
+	unbookedMicros int64
 }
 
 type keyHoldState struct {
@@ -63,6 +66,13 @@ type keyHoldState struct {
 	heldMicros         int64 // sum of active pod-local holds not yet settled or released
 	pendingTTLReleases []string
 	pendingTTLSettles  []pendingKeySettle
+}
+
+func (s *keyHoldState) unbookedMicros() (sum int64) {
+	for _, item := range s.pendingTTLSettles {
+		sum += item.unbookedMicros
+	}
+	return sum
 }
 
 func (p *Plugin) keyHoldTTLDuration() time.Duration {
@@ -210,7 +220,7 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 			}
 			// Charges the store refused (a full noeviction Redis) are not in
 			// its balance yet: count them, so the key never spends past it.
-			redisBal -= p.unrecordedMicros(keyID)
+			redisBal -= p.unrecordedMicros(keyID) + state.unbookedMicros()
 			key.SetBalanceMicros(redisBal) // sync local
 			balanceMicros = redisBal
 			redisReadable = true
@@ -225,11 +235,13 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 		return pipeline.ResultError(errKeyCreditsExhausted(auth.MicrosToUSD(availMicros)))
 	}
 
+	var holdID string
 	// Prefer TTL-tracked Redis holds so pod crashes cannot permanently deduct
 	// customer funds; fall back to legacy ReserveMicros or local hold.
 	if redisReadable {
 		if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
-			holdID := p.nextKeyHoldID(rc)
+			// Kept also when no answer comes: Redis may have taken the hold.
+			holdID = p.nextKeyHoldID(rc)
 			if newBal, ok := ttlHolder.ReserveKeyHold(keyID, holdID, holdMicros, p.keyHoldTTLDuration()); ok {
 				if newBal < 0 {
 					return pipeline.ResultError(errKeyCreditsExhausted(auth.MicrosToUSD(availMicros)))
@@ -260,7 +272,7 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 
 	state.heldMicros += holdMicros
 	rc.Billing.KeyHoldKeyID = keyID
-	rc.Billing.KeyHoldID = ""
+	rc.Billing.KeyHoldID = holdID
 	rc.Billing.KeyHoldMicros = holdMicros
 	rc.Billing.KeyHoldInRedis = false
 	rc.AddFinalizer(func() { p.releaseKeyHold(rc) })
@@ -289,26 +301,27 @@ func (p *Plugin) releaseKeyHold(rc *models.RequestContext) {
 	rc.Billing.KeyHoldID = ""
 	rc.Billing.KeyHoldInRedis = false
 
-	if inRedis {
-		if holdID != "" {
-			if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
-				if p.redisCredit.Available() {
-					if newBal, ok := ttlHolder.ReleaseKeyHold(keyID, holdID); ok {
-						if key := p.keyStore.Get(keyID); key != nil {
-							key.SetBalanceMicros(newBal)
-						}
-						return
-					}
-				}
-				// Queue idempotent TTL hold release for retry once Redis recovers
-				// (and TTL guarantees automatic reclamation even if this pod dies).
-				state.pendingTTLReleases = append(state.pendingTTLReleases, holdID)
+	if !inRedis {
+		state.heldMicros = max(state.heldMicros-holdMicros, 0)
+	}
+	if holdID != "" {
+		if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
+			if newBal, ok := ttlHolder.ReleaseKeyHold(keyID, holdID); ok {
 				if key := p.keyStore.Get(keyID); key != nil {
-					key.AddMicros(holdMicros)
+					key.SetBalanceMicros(newBal)
 				}
 				return
 			}
+			// Queue idempotent TTL hold release for retry once Redis recovers
+			// (and TTL guarantees automatic reclamation even if this pod dies).
+			state.pendingTTLReleases = append(state.pendingTTLReleases, holdID)
+			if key := p.keyStore.Get(keyID); key != nil && inRedis {
+				key.AddMicros(holdMicros)
+			}
+			return
 		}
+	}
+	if inRedis {
 		if holder, ok := p.redisCredit.(RedisKeyHoldBackend); ok && p.redisCredit.Available() {
 			if newBal, ok := holder.AddMicros(keyID, holdMicros); ok {
 				if key := p.keyStore.Get(keyID); key != nil {
@@ -324,12 +337,6 @@ func (p *Plugin) releaseKeyHold(rc *models.RequestContext) {
 		if key := p.keyStore.Get(keyID); key != nil {
 			key.AddMicros(holdMicros)
 		}
-		return
-	}
-
-	state.heldMicros -= holdMicros
-	if state.heldMicros < 0 {
-		state.heldMicros = 0
 	}
 }
 
@@ -367,42 +374,41 @@ func (p *Plugin) chargeKey(rc *models.RequestContext) pipeline.PluginResult {
 	rc.Billing.KeyHoldID = ""
 	rc.Billing.KeyHoldInRedis = false
 
+	if !inRedis && holdMicros > 0 {
+		state.heldMicros = max(state.heldMicros-holdMicros, 0)
+	}
+
+	// The store books a hold id once, also when it has no hold for it. So a
+	// charge whose answer was lost, or that was sent twice, counts once.
+	if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
+		if holdID == "" {
+			holdID = p.nextKeyHoldID(rc)
+		}
+		remaining := 0.0
+		if bal, ok := ttlHolder.SettleKeyHold(keyID, holdID, micros); ok {
+			key.SetBalanceMicros(bal)
+			remaining = auth.MicrosToUSD(bal)
+		} else {
+			if !inRedis {
+				holdMicros = 0 // it may not be there: count the whole charge
+			}
+			state.pendingTTLSettles = append(state.pendingTTLSettles, pendingKeySettle{
+				holdID: holdID, actualMicros: micros, unbookedMicros: max(micros-holdMicros, 0)})
+			if micros >= holdMicros {
+				remaining = key.DeductMicros(micros - holdMicros)
+			} else {
+				remaining = key.AddMicros(holdMicros - micros)
+			}
+		}
+		rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
+		rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", remaining)
+		return pipeline.ResultContinue()
+	}
+
 	if inRedis && holdMicros > 0 {
 		delta := micros - holdMicros
 		var finalBal int64
 		reconciled := false
-		if holdID != "" {
-			if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
-				if p.redisCredit.Available() {
-					if bal, ok := ttlHolder.SettleKeyHold(keyID, holdID, micros); ok {
-						finalBal, reconciled = bal, true
-					}
-				}
-				if reconciled {
-					key.SetBalanceMicros(finalBal)
-					rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
-					rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(finalBal))
-					return pipeline.ResultContinue()
-				}
-				// Redis unreachable or refused write: queue idempotent TTL settlement
-				// retry so flushUnrecordedLocked reconciles when Redis recovers.
-				state.pendingTTLSettles = append(state.pendingTTLSettles, pendingKeySettle{
-					holdID:       holdID,
-					actualMicros: micros,
-				})
-				var newBalUSD float64
-				if delta > 0 {
-					newBalUSD = key.DeductMicros(delta)
-				} else if delta < 0 {
-					newBalUSD = key.AddMicros(-delta)
-				} else {
-					newBalUSD = auth.MicrosToUSD(key.BalanceMicros())
-				}
-				rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
-				rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", newBalUSD)
-				return pipeline.ResultContinue()
-			}
-		}
 		if p.redisCredit != nil && p.redisCredit.Available() {
 			switch {
 			case delta == 0:
@@ -444,13 +450,6 @@ func (p *Plugin) chargeKey(rc *models.RequestContext) pipeline.PluginResult {
 			rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(key.BalanceMicros()))
 		}
 		return pipeline.ResultContinue()
-	}
-
-	if holdMicros > 0 {
-		state.heldMicros -= holdMicros
-		if state.heldMicros < 0 {
-			state.heldMicros = 0
-		}
 	}
 
 	// Write-through: unconditionally deduct from Redis (shared), then sync
@@ -552,6 +551,65 @@ func (p *Plugin) flushUnrecordedLocked(keyID string, state *keyHoldState) {
 	pending.Add(amount)
 }
 
+// startKeyReplay sends queued charges and releases again every keyReplayEvery
+// until ctx or stopKeyReplay ends it. The store remembers a booked hold id for
+// an hour, so a queued charge must not wait for the key's next call.
+func (p *Plugin) startKeyReplay(ctx context.Context) {
+	p.keyReplayMu.Lock()
+	defer p.keyReplayMu.Unlock()
+	if p.keyReplayDone != nil || p.redisCredit == nil {
+		return
+	}
+	ctx, p.keyReplayCancel = context.WithCancel(ctx)
+	done := make(chan struct{})
+	p.keyReplayDone = done
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(p.keyReplayEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				p.replayQueuedKeys(ctx)
+			}
+		}
+	}()
+}
+
+// stopKeyReplay ends the replay and waits for the key it is at, or for ctx.
+func (p *Plugin) stopKeyReplay(ctx context.Context) {
+	p.keyReplayMu.Lock()
+	defer p.keyReplayMu.Unlock()
+	if p.keyReplayDone == nil {
+		return
+	}
+	p.keyReplayCancel()
+	select {
+	case <-p.keyReplayDone:
+	case <-ctx.Done():
+	}
+	p.keyReplayDone = nil
+}
+
+// replayQueuedKeys flushes the keys that have something queued, each under its
+// own lock.
+func (p *Plugin) replayQueuedKeys(ctx context.Context) {
+	p.keyHolds.Range(func(k, v any) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		keyID, state := k.(string), v.(*keyHoldState)
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		if len(state.pendingTTLSettles) > 0 || len(state.pendingTTLReleases) > 0 || p.unrecordedMicros(keyID) != 0 {
+			p.flushUnrecordedLocked(keyID, state)
+		}
+		return true
+	})
+}
+
 // DrainSummary reports the counts from flushing buffered managed-key credit
 // state to Redis during graceful shutdown.
 type DrainSummary struct {
@@ -575,6 +633,10 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 	if p == nil {
 		return summary
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	p.stopKeyReplay(ctx) // it would send the same items side by side
 
 	seen := make(map[string]struct{})
 	var keys []string

@@ -114,6 +114,10 @@ if not amount or amount <= 0 then
     return -1
 end
 ` + keyHoldSweepLua + `
+-- Sent twice after a lost connection: the first one took the hold.
+if redis.call('HEXISTS', holds_key, hold_id) == 1 then
+    return tonumber(redis.call('GET', bal_key) or '0')
+end
 local balance = tonumber(redis.call('GET', bal_key) or '0')
 if balance <= 0 or balance < amount then
     return -1

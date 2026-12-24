@@ -1,0 +1,407 @@
+package credits
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+)
+
+// fault is what a lossyRedis does with a command it was told to pick.
+type fault int
+
+const (
+	loseAnswer      fault = iota // Redis runs the command, the client never hears of it
+	breakConnection              // Redis runs the command, then the connection ends: go-redis sends it again
+	refuseWrite                  // Redis does not run the command and answers that it is full
+)
+
+// lossyRedis is a TCP proxy in front of a real Redis.
+type lossyRedis struct {
+	mu    sync.Mutex
+	pick  func(cmd string) bool
+	fault fault
+	left  int // how many more commands to pick
+	hits  int
+}
+
+func (l *lossyRedis) set(pick func(string) bool, f fault, times int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pick, l.fault, l.left, l.hits = pick, f, times, 0
+}
+
+func (l *lossyRedis) picked() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.hits
+}
+
+func (l *lossyRedis) picks(cmd string) (fault, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.fault, l.left > 0 && l.pick(cmd)
+}
+
+func (l *lossyRedis) hit() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.left--
+	l.hits++
+}
+
+func (l *lossyRedis) serve(client net.Conn, addr string) {
+	defer client.Close()
+	server, err := net.Dial("tcp", addr)
+	if err != nil {
+		return
+	}
+	defer server.Close()
+	picked := make(chan fault, 1)
+	go func() {
+		defer server.Close()
+		buf := make([]byte, 1<<16)
+		for {
+			n, err := client.Read(buf)
+			if err != nil {
+				return
+			}
+			if f, ok := l.picks(string(buf[:n])); ok {
+				if f == refuseWrite {
+					l.hit()
+					client.Write([]byte("-OOM command not allowed when used memory > 'maxmemory'.\r\n"))
+					continue
+				}
+				picked <- f
+			}
+			if _, err := server.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+	}()
+	buf := make([]byte, 1<<16)
+	for {
+		n, err := server.Read(buf)
+		if err != nil {
+			return
+		}
+		select {
+		case f := <-picked:
+			// Not run yet: go-redis sends the whole script next.
+			if !strings.HasPrefix(string(buf[:n]), "-NOSCRIPT") {
+				l.hit()
+				if f == breakConnection {
+					return
+				}
+				continue
+			}
+		default:
+		}
+		if _, err := client.Write(buf[:n]); err != nil {
+			return
+		}
+	}
+}
+
+// A charge names the settled hash or is a plain DECRBY; a hold script has five
+// arguments after its three keys.
+func isCharge(cmd string) bool {
+	return strings.HasPrefix(cmd, "*3\r\n$6\r\ndecrby\r\n") || strings.Contains(cmd, ":settled\r\n")
+}
+func isHold(cmd string) bool {
+	return strings.HasPrefix(cmd, "*11\r\n") && strings.Contains(cmd, ":holdexp\r\n") && !strings.Contains(cmd, ":settled\r\n")
+}
+func isWrite(cmd string) bool { return isCharge(cmd) || isHold(cmd) }
+
+// lossyKey is a prepaid key whose balance is in a Redis behind a lossyRedis.
+type lossyKey struct {
+	t       *testing.T
+	proxy   *lossyRedis
+	plugin  *Plugin
+	id      string
+	balance int64
+	rdb     *redis.Client // not through the proxy
+	key     string
+}
+
+// newLossyKey is nil when there is no Redis to test with.
+func newLossyKey(t *testing.T, balance int64) *lossyKey {
+	t.Helper()
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Log("TEST_REDIS_ADDR unset: a lost answer is not exercised")
+		return nil
+	}
+	db := 3
+	if v := os.Getenv("TEST_REDIS_DB"); v != "" {
+		db, _ = strconv.Atoi(v)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := &lossyRedis{}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go proxy.serve(conn, addr)
+		}
+	}()
+	client, _, err := redisstate.NewResilientClient(redisstate.Config{Address: ln.Addr().String(), DB: db, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := fmt.Sprintf("test:lost-answer:%s:%d:", t.Name(), time.Now().UnixNano())
+	ks := newKeyStore()
+	k := &lossyKey{t: t, proxy: proxy, plugin: New(true, ks), id: findKey(ks, "managed").ID, balance: balance,
+		rdb: redis.NewClient(&redis.Options{Addr: addr, DB: db})}
+	k.key = prefix + k.id
+	t.Cleanup(func() {
+		k.rdb.Del(context.Background(), k.key, k.key+":holds", k.key+":holdexp", k.key+":settled")
+		k.rdb.Close()
+		client.Close()
+		ln.Close()
+	})
+	store := redisstate.NewCreditStore(client, prefix)
+	if !store.SetBalance(k.id, balance) {
+		t.Fatal("no balance set")
+	}
+	k.plugin.SetRedisCredit(store)
+	return k
+}
+
+// call runs a call's check, with a hold of 100,000 micros, and returns its status.
+func (k *lossyKey) call(id string) (*models.RequestContext, int) {
+	k.t.Helper()
+	rc := makeRC(k.id, "managed")
+	rc.RequestID = id
+	rc.Metadata["billing_estimate"] = "0.1"
+	if res := k.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
+		return rc, res.Error.Status
+	}
+	return rc, http.StatusOK
+}
+
+// callHeldLocally is call while Redis does not take the hold.
+func (k *lossyKey) callHeldLocally(id string) *models.RequestContext {
+	k.t.Helper()
+	k.proxy.set(isHold, refuseWrite, 1)
+	rc, status := k.call(id)
+	if status != http.StatusOK || k.proxy.picked() != 1 || rc.Billing.KeyHoldInRedis {
+		k.t.Fatalf("status %d, %d holds refused, in Redis %v", status, k.proxy.picked(), rc.Billing.KeyHoldInRedis)
+	}
+	return rc
+}
+
+// end finishes a call that cost micros.
+func (k *lossyKey) end(rc *models.RequestContext, micros int64) {
+	k.t.Helper()
+	if micros > 0 {
+		rc.Metadata["cost"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
+	}
+	k.plugin.ProcessResponse(context.Background(), rc)
+}
+
+// want checks what Redis has: the balance after spent micros, and no hold.
+func (k *lossyKey) want(spent int64) {
+	k.t.Helper()
+	ctx := context.Background()
+	balance, err := k.rdb.Get(ctx, k.key).Int64()
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	holds, err := k.rdb.HGetAll(ctx, k.key+":holds").Result()
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	if got := k.balance - balance; got != spent || len(holds) != 0 {
+		k.t.Errorf("the balance fell by %d, want %d; holds left: %v", got, spent, holds)
+	}
+}
+
+func (k *lossyKey) wantPicked(n int) {
+	k.t.Helper()
+	if got := k.proxy.picked(); got != n {
+		k.t.Fatalf("%d commands met the fault, want %d", got, n)
+	}
+}
+
+// A charge whose answer is lost, or that go-redis sends again, counts once.
+func TestChargeWithoutAHoldInRedisCountsOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fault fault
+		times int
+	}{
+		{"the answer is lost", loseAnswer, 1},
+		{"the flush's answer is lost too", loseAnswer, 2},
+		{"the connection breaks", breakConnection, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := newLossyKey(t, 1_000_000)
+			if k == nil {
+				return
+			}
+			rc := k.callHeldLocally("req-1")
+			k.proxy.set(isCharge, tc.fault, tc.times)
+			k.end(rc, 30_000)
+			k.plugin.flushUnrecorded(k.id)
+			k.plugin.flushUnrecorded(k.id)
+			k.wantPicked(tc.times)
+			k.want(30_000)
+		})
+	}
+}
+
+// A hold that go-redis sends again is taken once, also when the first one left
+// less than a second hold.
+func TestHoldSentTwiceIsTakenOnce(t *testing.T) {
+	for _, balance := range []int64{1_000_000, 150_000} {
+		t.Run(fmt.Sprint(balance), func(t *testing.T) {
+			k := newLossyKey(t, balance)
+			if k == nil {
+				return
+			}
+			k.proxy.set(isHold, breakConnection, 1)
+			rc, status := k.call("req-1")
+			k.wantPicked(1)
+			if status != http.StatusOK {
+				t.Errorf("HTTP %d, want the call to pass", status)
+			}
+			k.end(rc, 30_000)
+			k.want(30_000)
+		})
+	}
+}
+
+// A hold that Redis took without an answer ends with its call, not with its
+// lifetime.
+func TestHoldWithALostAnswerEndsWithItsCall(t *testing.T) {
+	for _, cost := range []int64{30_000, 0} {
+		t.Run(fmt.Sprint(cost), func(t *testing.T) {
+			k := newLossyKey(t, 1_000_000)
+			if k == nil {
+				return
+			}
+			k.proxy.set(isHold, loseAnswer, 1)
+			rc, status := k.call("req-1")
+			k.wantPicked(1)
+			if status != http.StatusOK {
+				t.Fatalf("HTTP %d", status)
+			}
+			k.end(rc, cost)
+			k.want(cost)
+		})
+	}
+}
+
+// A charge that Redis did not take yet counts at the key's next check.
+func TestQueuedChargeCountsAtTheNextCheck(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hold in Redis %v", held), func(t *testing.T) {
+			k := newLossyKey(t, 250_000)
+			if k == nil {
+				return
+			}
+			var rc *models.RequestContext
+			if held {
+				rc, _ = k.call("req-1")
+			} else {
+				rc = k.callHeldLocally("req-1")
+			}
+			k.proxy.set(isWrite, refuseWrite, 1_000)
+			k.end(rc, 200_000)
+			if _, status := k.call("req-2"); status != http.StatusPaymentRequired {
+				t.Errorf("HTTP %d with 50,000 left for a hold of 100,000, want 402", status)
+			}
+			k.proxy.set(isWrite, refuseWrite, 0)
+			k.plugin.flushUnrecorded(k.id)
+			k.want(200_000)
+		})
+	}
+}
+
+func (k *lossyKey) queued() int {
+	state := k.plugin.keyHoldStateFor(k.id)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return len(state.pendingTTLSettles) + len(state.pendingTTLReleases)
+}
+
+// Redis forgets a booked hold id an hour after the key's last charge. The
+// charge of a key that gets no more calls is sent again before that.
+func TestQueuedChargeIsSentAgainWithoutACall(t *testing.T) {
+	k := newLossyKey(t, 1_000_000)
+	if k == nil {
+		return
+	}
+	k.plugin.keyReplayEvery = 5 * time.Millisecond
+	rc, _ := k.call("req-1")
+	k.proxy.set(isCharge, loseAnswer, 1)
+	k.end(rc, 30_000)
+	k.wantPicked(1)
+	if n := k.queued(); n != 1 {
+		t.Fatalf("%d queued, want the charge", n)
+	}
+	k.plugin.StartSettlementReplay(context.Background())
+	defer k.plugin.StopSettlementReplay()
+	for deadline := time.Now().Add(10 * time.Second); k.queued() > 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the charge is still queued")
+		}
+	}
+	k.rdb.Del(context.Background(), k.key+":settled")
+	k.plugin.flushUnrecorded(k.id)
+	k.want(30_000)
+}
+
+// Drain reports what it sends, so the replay has ended before it starts.
+func TestDrainEndsTheReplay(t *testing.T) {
+	p := New(true, newKeyStore())
+	p.keyReplayEvery = time.Millisecond
+	store := &drainTestTTLRedis{available: true, balance: 1_000_000, holds: map[string]int64{}}
+	p.SetRedisCredit(store)
+	p.StartSettlementReplay(context.Background())
+	queue := func() *keyHoldState {
+		state := p.keyHoldStateFor("key-1")
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.pendingTTLSettles = append(state.pendingTTLSettles, pendingKeySettle{holdID: "hold-1", actualMicros: 30_000})
+		return state
+	}
+	left := func(state *keyHoldState) int {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return len(state.pendingTTLSettles)
+	}
+	state := queue()
+	for deadline := time.Now().Add(10 * time.Second); left(state) > 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the replay does not run")
+		}
+	}
+	p.Drain(context.Background())
+	queue()
+	time.Sleep(50 * time.Millisecond)
+	if left(state) != 1 {
+		t.Fatal("the replay still runs after Drain")
+	}
+	if sum := p.Drain(context.Background()); sum.PendingTTLSettlesFlushed != 1 {
+		t.Fatalf("drain = %+v, want one charge sent", sum)
+	}
+}
