@@ -1055,6 +1055,8 @@ def test_not_scored_leaves_out_attempts_still_being_played(
             if r["scenario"] == task
         )
         assert row["attempts"] == tiles["attempts"] == scenario["attempts"]
+        # The dots agree with the number beside them.
+        assert scenario["last_20"].count(None) == scenario["not_scored"]
         return row["not_scored"], tiles["not_scored"], scenario["not_scored"]
 
     assert not_scored() == (1, 1, 1)
