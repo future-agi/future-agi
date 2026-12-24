@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -37,6 +38,7 @@ func initCredits(d *wiringDeps) error {
 		MarkupPercent:              m.MarkupPercent,
 		HoldTTL:                    m.HoldTTL,
 		ReserveDefaultOutputTokens: m.ReserveDefaultOutputTokens,
+		DefaultMaxOutputTokens:     m.DefaultMaxOutputTokens,
 		UnpricedReserveUSD:         m.UnpricedReserveUSD,
 		AccountMissingRetryAfter:   m.AccountMissingRetryAfter,
 		GrantOnlyCredits:           m.GrantOnlyCredits,
@@ -56,19 +58,10 @@ func initCredits(d *wiringDeps) error {
 		})
 		plugin.SetOwnKeyPrices(h.OwnKeyHoldPrice)
 		plugin.SetMaxOutput(func(providerID, model string) int {
-			db := h.ModelDB()
-			if db == nil {
-				return 0
-			}
-			if info, ok := db.Get(providerID + "/" + model); ok {
-				return info.MaxOutputTokens
-			}
-			if info, ok := db.Get(model); ok {
-				return info.MaxOutputTokens
-			}
-			return 0
+			return maxOutputOf(h.ModelDB(), providerID, model)
 		})
 		plugin.SetOrgMaxTokens(h.OrgDefaultMaxTokensEstimate)
+		plugin.SetContextLength(h.ManagedContextLength)
 		h.SetBilling(plugin)
 		plugin.StartSettlementReplay(d.ctx)
 		if len(d.catalogSources) > 0 {
@@ -183,4 +176,18 @@ func checkSettlementRedisEviction(client *redisstate.Client) {
 		defer cancel()
 		return client.MaxMemoryPolicy(ctx)
 	}, func(msg string) { slog.Warn(msg) })
+}
+
+// maxOutputOf is a model's most output tokens, 0 when unknown: its entry for
+// the provider, else its own.
+func maxOutputOf(db *modeldb.ModelDB, providerID, model string) int {
+	if db == nil {
+		return 0
+	}
+	for _, id := range []string{providerID + "/" + model, model} {
+		if info, ok := db.Get(id); ok && info.MaxOutputTokens > 0 {
+			return info.MaxOutputTokens
+		}
+	}
+	return 0
 }

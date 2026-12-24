@@ -61,6 +61,14 @@ func (h *Handlers) catalogHas(providerID, model string) bool {
 	return h.catalog.Load().Has(providerID, model)
 }
 
+// ManagedContextLength is a catalog model's context in tokens, 0 when unknown.
+func (h *Handlers) ManagedContextLength(providerID, model string) int {
+	if m, ok := h.catalog.Load().Get(providerID, model); ok {
+		return m.ContextLength
+	}
+	return 0
+}
+
 func roundPrice(f float64) float64 { return math.Round(f*1e6) / 1e6 }
 
 // --- Admin endpoints -------------------------------------------------------

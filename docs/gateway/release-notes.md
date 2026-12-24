@@ -407,6 +407,51 @@ flow `GW-E2E-073`.
 **What to do:** after the message, open the settings again and make the change
 again.
 
+### Many large request bodies no longer stop a gateway
+
+- The gateway limits the bytes of request bodies in progress at once
+  (`server.max_in_flight_body_bytes`, `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES`).
+  Before, many long prompts or inline images at the same time could use all its
+  memory, and every request on that gateway failed.
+- A large body that does not fit waits up to 30 seconds. Then it gets
+  `503 server_overloaded` with `Retry-After: 1`. A body up to 1/2048 of the
+  limit is not counted. At most 128 bodies wait, half of them from one
+  organization; the next ones get the 503 at once. So do calls with a license
+  token and delegated chat calls, which do not wait.
+- The default follows the memory of the gateway: 24 MiB in a 512 MiB container,
+  75 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
+  200 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
+  the memory response cache is on. `0` turns the limit off, also the one per
+  organization unless you set that yourself.
+- One organization holds at most three eighths of the limit, at least 64 MiB.
+  When the limit is full, all organizations share a quarter more, and one uses it
+  only up to five sixteenths of the limit in total.
+  `server.max_org_in_flight_body_bytes` (`AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES`)
+  replaces both numbers, and `0` turns both off.
+- The platform's own calls share one count, up to half of the limit, or as much
+  as one organization if that is more.
+- `server.max_request_timeout` and `x-agentcc-timeout` include the wait. The
+  default timeout of a model starts after it. After the wait, a body that is
+  not chunked still gets the full `server.read_timeout`.
+
+Proof: `TestInFlightBodyGate`,
+`TestMaxInFlightBodyBytesWaitsForRoom`,
+`TestMaxInFlightBodyBytesDoesNotCountSmallBodies`,
+`TestMaxInFlightBodyBytesHowTheWaitEnds`,
+`TestMaxInFlightBodyBytesOneOrgWaitsInHalfOfThePlaces`,
+`TestMaxInFlightBodyBytesOneOrgHoldsNoMoreThanItsMaximum`,
+`TestMaxInFlightBodyBytesOrgAtItsMaximumDoesNotBlockTheLine`,
+`TestMaxInFlightBodyBytesHangUpLetsTheOwnOrgIn`,
+`TestMaxBodyBytesOfOneOrg`,
+`TestInFlightBodyGateCallsWhoseBodyWasRead`,
+`TestMaxInFlightBodyBytesOperatorValues`,
+`TestMaxInFlightBodyBytesDefaultFollowsTheMemoryLimit`.
+
+**Who notices:** a gateway that gets many large bodies at the same time: some
+wait, and some get a 503 where the gateway ran out of memory before.
+**What to do:** nothing. If you see that 503 often, give the gateway more
+memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
+
 ### Failover and fallback models follow the provider's own status
 
 - With no status list set, a request now also moves to the next provider or
@@ -2083,6 +2128,39 @@ does one whose only account belongs to another person or needs a new sign-in.
 **Who notices:** a client that handled this 404 or 403. **What to do:** wait for
 the time in `Retry-After`, then send the request again.
 
+### A rate limit on one model no longer rests the whole connected account
+
+A provider's 429 for one model now rests only that model on the account. The
+account's other models stay in use. Before, all of them waited.
+
+- **The whole account still rests** when the 429 has the code or type
+  `insufficient_quota`, `quota_exceeded` or `usage_limit_reached`, or when the
+  provider answers a 5xx or 529. A Codex account whose plan is used up rests as a
+  whole too; a Codex limit of one model rests that model.
+- **The times are as before:** `Retry-After`, or 15 seconds that double with each
+  failure in a row, at most 5 minutes. They double for each model on its own; rate
+  limits of single models no longer lengthen a rest of the whole account. A success
+  of a model ends only the rest of that model, and that of the whole account.
+- **With two or more accounts,** an account on which a model rests is tried after
+  the accounts without a rest.
+- **Account status:** an account on which only a model rests shows as active,
+  not as cooling. The pool's model list counts it as cooling for that model.
+- **A short wait when something else can serve the next request.** If another
+  account, a provider key of the organization or Future AGI credits take the model
+  while it rests, the account's 429 now says `Retry-After: 1`. Before, it gave the
+  account's own wait time. On the routes that pass the Anthropic or Gemini format
+  through, the 429 had no `Retry-After`, and still has none when nothing else can
+  serve the next request. A 429 on `/v1/messages/count_tokens` never has one, and
+  does not rest the model.
+
+**Who notices:** an organization with one connected account, a provider limit that
+all its models share, and credits or a provider key that serve them after the
+account. Before, the second model went there while the account rested. Now it is
+tried on the account first, so each model can answer one 429. A provider key of
+the organization that lists the model, or that is for the account's own provider,
+is still used before the account. **What to do:** wait for the time in
+`Retry-After`, then send the request again.
+
 ### Connected accounts and the organization's rules
 
 A caller's request goes to a connected account only when the organization's
@@ -2513,6 +2591,80 @@ Regression sources:
 `managed_accounting_attempt_test.go`, `managed_billability_bundled_refusal_test.go`,
 `pricing_dimensions_test.go`, `pricing_restore_test.go` and
 `pricecard_dimensions_test.go` under `agentcc-gateway/internal/`.
+
+### A credit call with no output limit is sent with the limit it is held for
+
+A chat call on Future AGI credits that set no `max_tokens` was held for at most
+4,096 output tokens, and the provider got no limit. A long answer could cost
+many times the hold and take the balance below zero.
+
+- Such a call now gets an output limit from the gateway, and the hold is taken
+  for that limit. It is 65,536 tokens, or less when the model's maximum, the
+  lowest maximum of the hosts that can serve the call, or the context left by
+  the prompt is lower. The new setting is `managed.default_max_output_tokens`;
+  0 sends no limit, as before.
+- When that hold is more than a quarter of the free balance, the limit is
+  16,384 tokens, and then 4,096 (`managed.reserve_default_output_tokens`). The
+  last one needs only its own hold, so a balance that was enough for one call
+  before is still enough for it. This holds for one call alone, not for many at
+  the same time: with $5, 1,000 prompt tokens and a model at $5 and $30 per
+  million tokens, 39 calls could run together before and 18 can now.
+- A call with a document, audio or video gets at most 16,384 tokens, because the
+  gateway does not know the size of that part. A larger `reasoning.max_tokens`
+  lifts this rule.
+- A model whose maximum the gateway does not know gets 4,096 tokens, unless the
+  caller sets `max_tokens`. This can happen on a self-hosted gateway with a
+  `vercel` or `openai_compatible` source. The gateway logs the name of such a
+  model once.
+- A free model gets no limit from the gateway, as before.
+- An organization's `default_max_tokens_estimate` was only the size of the
+  hold. It is now also the limit that is sent.
+- The header `x-agentcc-max-tokens-clamped` names the limit when the balance or
+  one of these rules made it lower. An answer that is cut while the gateway's
+  limit is sent is not stored in the response cache. Under a lowered limit only
+  an answer that ends with `finish_reason: "stop"` is stored.
+- A run budget or a cost cap sets its own limit of 4,096 tokens on such a call.
+  That limit stays.
+- A limit from the caller is never changed. A call on your own provider key
+  gets no limit from the gateway, also when it follows a call on credits as a
+  fallback.
+- A call that was sent and never answered is charged for 4,096 output tokens as
+  before, not for the larger limit. The gateway logs one line for each such
+  call, with the model, the hold and the charge.
+- Budgets, run budgets and the spend guard count 4,096 tokens for such a call,
+  as before. While the call runs they can count less than it will cost; its real
+  cost is counted when it ends.
+
+These calls still get no limit. They are held for 4,096 output tokens (or the
+organization's own estimate) as before, so a long answer can cost many times the
+hold:
+
+- A long prompt. The gateway counts one and a half times its estimate of the
+  prompt. When the context has room for less than 16,384 tokens beside that (or
+  less than the model's maximum, if that is lower), it sends no limit: a limit
+  that small would cut answers that arrive today. With a context of 200,000
+  tokens this starts at about 122,000 estimated prompt tokens, with 128,000 at
+  about 74,000. A small balance still gets 4,096 where that fits.
+- `reasoning.max_tokens` at or above every limit that the balance and the rules
+  above allow. A provider needs a limit above that number. Before the gateway
+  sends none, it tries the lowest limit above that number with the whole
+  balance, not a quarter of it.
+- Free models. They cost no credits.
+- Every credit call while `managed.catalogue_families` is on, and while
+  `managed.default_max_output_tokens` is 0.
+
+A provider can now refuse a call that is near the full context and has many
+large images, a document or large tool definitions, because the prompt is larger
+than the gateway's estimate. A `max_tokens` from the caller avoids this.
+
+For a call with a limit the hold still uses an estimate of the prompt, so such a
+call can cost a little more than its hold.
+
+**Who notices:** callers on Future AGI credits that set no `max_tokens` and get
+answers above the limit: the answer ends with `finish_reason: "length"`. Several
+calls at the same time hold more of the balance than before until they end.
+**What to do:** set `max_tokens` on calls that need a longer answer. Look at
+`default_max_tokens_estimate` if your organization set it to lower its holds.
 
 ### A charge on a prepaid key counts once
 

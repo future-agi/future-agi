@@ -18,6 +18,7 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -199,8 +200,16 @@ type ManagedConfig struct {
 	RequireRedis bool `yaml:"require_redis" json:"require_redis"`
 	// HoldTTL is how long a credit hold lives before RESERVE sweeps it.
 	HoldTTL time.Duration `yaml:"hold_ttl" json:"hold_ttl"`
-	// ReserveDefaultOutputTokens is the output a hold assumes when the
-	// request sets no max_tokens.
+	// DefaultMaxOutputTokens is the output limit a call on Future AGI credits
+	// that sets none is held for and sent with, at most the model's own
+	// maximum. When its hold is more than a quarter of the free balance, the
+	// call steps down to 16,384 tokens and then to ReserveDefaultOutputTokens.
+	// 0 sends no limit and holds for ReserveDefaultOutputTokens, as does a
+	// prompt that leaves too little of the context.
+	DefaultMaxOutputTokens int `yaml:"default_max_output_tokens" json:"default_max_output_tokens"`
+	// ReserveDefaultOutputTokens is the output a budget's hold and the spend
+	// guard assume when the request sets no max_tokens, and the least a credit
+	// hold does.
 	ReserveDefaultOutputTokens int `yaml:"reserve_default_output_tokens" json:"reserve_default_output_tokens"`
 	// UnpricedReserveUSD is held for a managed model with no price.
 	UnpricedReserveUSD float64 `yaml:"unpriced_reserve_usd" json:"unpriced_reserve_usd"`
@@ -1062,16 +1071,28 @@ type ServerConfig struct {
 	MaxInFlightPerOrg int `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
 	// MaxInFlightBodyBytes caps total request body bytes currently in progress
 	// across all data-plane requests; past it the gateway answers 503 with
-	// Retry-After: 1. Defaults to DefaultMaxInFlightBodyBytes; 0 or less turns
-	// the total body-byte gate off. AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
+	// Retry-After: 1, except to an org inside MaxOrgInFlightBodyBytes, which may
+	// use a quarter more. One body larger than the cap counts as the whole
+	// cap, so it runs when nothing else does. A request waits up to 30 s for room
+	// first. Defaults to DefaultMaxInFlightBodyBytes(); 0 or less turns the
+	// total body-byte gate off, and the per-org one with it unless that is set.
+	// AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
 	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
-	// MaxOrgInFlightBodyBytes caps total request body bytes currently in
-	// progress for a single authenticated org; past it that org's excess
-	// requests get 503 with Retry-After: 1 without affecting other orgs.
-	// Defaults to DefaultMaxOrgInFlightBodyBytes; 0 or less turns the per-org
-	// body-byte gate off. AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES overrides it.
-	MaxOrgInFlightBodyBytes int64         `yaml:"max_org_in_flight_body_bytes" json:"max_org_in_flight_body_bytes"`
-	DefaultRequestTimeout   time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
+	// maxInFlightBodyBytesSet: the file or the environment gave it, also when it
+	// gave the default's number.
+	maxInFlightBodyBytesSet bool
+	// MaxOrgInFlightBodyBytes is the most request body bytes a single
+	// authenticated org has in progress, and what it keeps when
+	// MaxInFlightBodyBytes is reached; past it that org's excess requests get 503
+	// with Retry-After: 1 without affecting other orgs. An org with no other body
+	// in progress may send one larger body. Unset, an org keeps
+	// defaultOrgBodyBytes and may hold more; see MaxBodyBytesOfOneOrg. 0 or less
+	// turns the per-org body-byte gate off.
+	// AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxOrgInFlightBodyBytes int64 `yaml:"max_org_in_flight_body_bytes" json:"max_org_in_flight_body_bytes"`
+	// maxOrgInFlightBodyBytesSet: the file or the environment gave it.
+	maxOrgInFlightBodyBytesSet bool
+	DefaultRequestTimeout      time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
 	// asks for in x-agentcc-timeout or a per-model timeout states. Unset, it
@@ -1656,6 +1677,10 @@ type BudgetsConfig struct {
 // is not set.
 const DefaultReserveOutputTokens = 4096
 
+// DefaultMaxOutputTokens is managed.default_max_output_tokens when it is not
+// set.
+const DefaultMaxOutputTokens = 65536
+
 // DefaultBudgetHoldUSD is budgets.default_hold_usd when it is not set.
 const DefaultBudgetHoldUSD = 0.10
 
@@ -2044,6 +2069,87 @@ func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
 
+// DefaultMaxInFlightBodyBytes is the default of server.max_in_flight_body_bytes:
+// what fits the Go memory limit, which the gateway sets at start from its
+// container's memory. It plans 160 MiB for the live heap of an idle gateway,
+// whose process shows more because Go keeps free heap, 80 MiB for the sockets
+// of a flood of refused connections, and five times its body for a chat request
+// in progress. Five times the limit and the quarter that organizations may use
+// past it leave a tenth of the rest free. caches is the memory the response
+// caches may fill. It stops at maxDefaultInFlightBodyBytes. 0, no gate, without
+// such a limit.
+func DefaultMaxInFlightBodyBytes(caches int64) int64 {
+	limit := debug.SetMemoryLimit(-1)
+	if limit == math.MaxInt64 {
+		return 0
+	}
+	return min(max((limit-(240<<20)-caches)/7, 16<<20), maxDefaultInFlightBodyBytes)
+}
+
+// maxDefaultInFlightBodyBytes: with more memory than this needs, the CPU and not
+// the memory decides how many large bodies end in time, and more of them at once
+// slow down every small request.
+const maxDefaultInFlightBodyBytes = 256 << 20
+
+// What one org gets of a limit for request bodies, in sixteenths, unless an
+// operator sets it. Two orgs that send as much as they can leave a quarter of the
+// limit to the others. A small limit goes to one org alone up to
+// minMaxOrgBodyBytes.
+const (
+	maxOrgBodySixteenths  = 6 // the most it holds at any time
+	keptOrgBodySixteenths = 5 // what it keeps when the limit is full
+	minMaxOrgBodyBytes    = 64 << 20
+)
+
+// defaultOrgBodyBytes is the default of server.max_org_in_flight_body_bytes for
+// a limit of total bytes.
+func defaultOrgBodyBytes(total int64) int64 {
+	return max(total, 0) / 16 * keptOrgBodySixteenths
+}
+
+// MaxBodyBytesOfOneOrg is the most request body bytes that one org holds at any
+// time: a MaxOrgInFlightBodyBytes that an operator set, else more than it keeps
+// when the limit is full. 0 is no maximum.
+func (s ServerConfig) MaxBodyBytesOfOneOrg() int64 {
+	if s.maxOrgInFlightBodyBytesSet || s.MaxOrgInFlightBodyBytes <= 0 {
+		return max(s.MaxOrgInFlightBodyBytes, 0)
+	}
+	return max(s.MaxInFlightBodyBytes/16*maxOrgBodySixteenths, minMaxOrgBodyBytes)
+}
+
+// minDefaultCacheBytes is the default limit of a memory cache when the process
+// has no Go memory limit to take a share of, and the least that share may be.
+const minDefaultCacheBytes = 64 << 20
+
+// CacheMaxBytes turns a cache's max_size_bytes setting into its limit, where 0
+// is no limit. Unset (0) is a quarter of the Go memory limit, which the gateway
+// sets at start from its container's memory: a fixed default would be too much
+// for a small gateway or too little for a large one. Negative is no limit.
+func CacheMaxBytes(configured int, goMemLimit int64) int64 {
+	switch {
+	case configured > 0:
+		return int64(configured)
+	case configured < 0:
+		return 0
+	case goMemLimit == math.MaxInt64:
+		return minDefaultCacheBytes
+	default:
+		return max(goMemLimit/4, minDefaultCacheBytes)
+	}
+}
+
+// memoryBytes is what the caches that run in this process's memory may fill.
+func (c CacheConfig) memoryBytes() int64 {
+	var n int64
+	if c.Enabled && (c.Backend == "" || c.Backend == "memory") {
+		n = CacheMaxBytes(c.MaxSizeBytes, debug.SetMemoryLimit(-1))
+	}
+	if s := c.Semantic; c.Enabled && s.Enabled && (s.Backend == "" || s.Backend == "memory") {
+		n += CacheMaxBytes(s.MaxSizeBytes, debug.SetMemoryLimit(-1))
+	}
+	return n
+}
+
 // MaxInFlightCeiling is the number of requests past which every caller is
 // refused: the default MaxInFlight and half as much again, which only
 // organizations below their share may use. A MaxInFlight an operator set is
@@ -2076,33 +2182,23 @@ func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
 	return s.MaxInFlight / 4
 }
 
-const (
-	// DefaultMaxInFlightBodyBytes caps total request body bytes in progress
-	// across all data-plane requests (256 MiB).
-	DefaultMaxInFlightBodyBytes int64 = 256 << 20
-	// DefaultMaxOrgInFlightBodyBytes caps request body bytes in progress for a
-	// single authenticated org (64 MiB), keeping one org from saturating the
-	// replica's memory budget for other orgs.
-	DefaultMaxOrgInFlightBodyBytes int64 = 64 << 20
-)
-
 // loadDefaults contains only defaults compatible with an existing deployment.
 func loadDefaults() *Config {
 	return &Config{
 		Video: defaultVideoConfig(),
 		Server: ServerConfig{
-			Port:                  8080,
-			Host:                  "0.0.0.0",
-			ReadHeaderTimeout:     5 * time.Second,
-			ReadTimeout:           60 * time.Second,
-			WriteTimeout:          300 * time.Second,
-			IdleTimeout:           120 * time.Second,
-			ShutdownTimeout:       30 * time.Second,
-			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
-			MaxHeaderBytes:          1 << 20, // 1MB (matches Go's default)
+			Port:                    8080,
+			Host:                    "0.0.0.0",
+			ReadHeaderTimeout:       5 * time.Second,
+			ReadTimeout:             60 * time.Second,
+			WriteTimeout:            300 * time.Second,
+			IdleTimeout:             120 * time.Second,
+			ShutdownTimeout:         30 * time.Second,
+			MaxRequestBodySize:      50 * 1024 * 1024, // 50MB
+			MaxHeaderBytes:          1 << 20,          // 1MB (matches Go's default)
 			MaxInFlight:             DefaultMaxInFlight(),
-			MaxInFlightBodyBytes:    DefaultMaxInFlightBodyBytes,
-			MaxOrgInFlightBodyBytes: DefaultMaxOrgInFlightBodyBytes,
+			MaxInFlightBodyBytes:    DefaultMaxInFlightBodyBytes(0),
+			MaxOrgInFlightBodyBytes: defaultOrgBodyBytes(DefaultMaxInFlightBodyBytes(0)),
 			DefaultRequestTimeout:   60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
@@ -2138,6 +2234,7 @@ func loadDefaults() *Config {
 			RequireRedis:               true,
 			HoldTTL:                    15 * time.Minute,
 			ReserveDefaultOutputTokens: DefaultReserveOutputTokens,
+			DefaultMaxOutputTokens:     DefaultMaxOutputTokens,
 			UnpricedReserveUSD:         0.10,
 			UpstreamKeyMode:            UpstreamKeyModeShared,
 			AccountMissingRetryAfter:   30 * time.Second,
@@ -2372,7 +2469,9 @@ func loadFromFile(cfg *Config, path string) error {
 	// from an omitted setting.
 	var presence struct {
 		Server struct {
-			MaxInFlight *int `yaml:"max_in_flight"`
+			MaxInFlight             *int   `yaml:"max_in_flight"`
+			MaxInFlightBodyBytes    *int64 `yaml:"max_in_flight_body_bytes"`
+			MaxOrgInFlightBodyBytes *int64 `yaml:"max_org_in_flight_body_bytes"`
 		} `yaml:"server"`
 		MCP struct {
 			Enabled *bool `yaml:"enabled"`
@@ -2383,6 +2482,8 @@ func loadFromFile(cfg *Config, path string) error {
 	}
 	cfg.mcpEnabledSet = presence.MCP.Enabled != nil
 	cfg.Server.maxInFlightSet = presence.Server.MaxInFlight != nil
+	cfg.Server.maxInFlightBodyBytesSet = presence.Server.MaxInFlightBodyBytes != nil
+	cfg.Server.maxOrgInFlightBodyBytesSet = presence.Server.MaxOrgInFlightBodyBytes != nil
 	return nil
 }
 
@@ -2608,18 +2709,19 @@ func envInt(name string, dst *int) bool {
 }
 
 // envInt64 is envInt for a 64-bit integer.
-func envInt64(name string, dst *int64) {
+func envInt64(name string, dst *int64) bool {
 	v := os.Getenv(name)
 	if v == "" {
-		return
+		return false
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil {
 		slog.Warn("ignoring environment variable: not a whole number",
 			"env", name, "value", v)
-		return
+		return false
 	}
 	*dst = n
+	return true
 }
 
 func loadFromEnv(cfg *Config) {
@@ -2656,8 +2758,12 @@ func loadFromEnv(cfg *Config) {
 		cfg.Server.maxInFlightSet = true
 	}
 	envInt("AGENTCC_MAX_IN_FLIGHT_PER_ORG", &cfg.Server.MaxInFlightPerOrg)
-	envInt64("AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxInFlightBodyBytes)
-	envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes)
+	if envInt64("AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxInFlightBodyBytes) {
+		cfg.Server.maxInFlightBodyBytesSet = true
+	}
+	if envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes) {
+		cfg.Server.maxOrgInFlightBodyBytesSet = true
+	}
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
@@ -2837,9 +2943,9 @@ func splitStateKeys(v string) []string {
 
 // resolveDependentDefaults fills the defaults that depend on other keys or
 // sit inside map entries, which DefaultConfig cannot set: the MCP session
-// store (redis when Redis is configured) and each managed tool server's kind
-// and billing. Validate also accepts the empty values, for a Config built in
-// code.
+// store (redis when Redis is configured), each managed tool server's kind and
+// billing, and the body limits (less when a memory cache is on). Validate also
+// accepts the empty values, for a Config built in code.
 func (c *Config) resolveDependentDefaults() {
 	if c.MCP.SessionStore == "" {
 		c.MCP.SessionStore = MCPSessionStoreMemory
@@ -2855,6 +2961,14 @@ func (c *Config) resolveDependentDefaults() {
 			s.Billing = ManagedServerBillingReserve
 		}
 		c.MCP.ManagedServers[id] = s
+	}
+	// A body limit still at its default leaves room for the caches that are on,
+	// and an organization's share follows the limit.
+	if !c.Server.maxInFlightBodyBytesSet {
+		c.Server.MaxInFlightBodyBytes = DefaultMaxInFlightBodyBytes(c.Cache.memoryBytes())
+	}
+	if !c.Server.maxOrgInFlightBodyBytesSet {
+		c.Server.MaxOrgInFlightBodyBytes = defaultOrgBodyBytes(c.Server.MaxInFlightBodyBytes)
 	}
 }
 
@@ -3106,9 +3220,9 @@ func (c *Config) validateV2Keys() error {
 	default:
 		return fmt.Errorf("privacy.default_content_mode must be full, metadata or none; got %q", c.Privacy.DefaultContentMode)
 	}
-	if c.Managed.HoldTTL < 0 || c.Managed.AccountMissingRetryAfter < 0 || c.Managed.ReserveDefaultOutputTokens < 0 ||
+	if c.Managed.HoldTTL < 0 || c.Managed.AccountMissingRetryAfter < 0 || c.Managed.ReserveDefaultOutputTokens < 0 || c.Managed.DefaultMaxOutputTokens < 0 ||
 		c.Managed.UnpricedReserveUSD < 0 || c.Managed.MaxOverdraftUSD < 0 || c.Managed.ProcessingFeeBps < 0 {
-		return fmt.Errorf("managed: hold_ttl, account_missing_retry_after, reserve_default_output_tokens, unpriced_reserve_usd, max_overdraft_usd and processing_fee_bps must not be negative")
+		return fmt.Errorf("managed: hold_ttl, account_missing_retry_after, reserve_default_output_tokens, default_max_output_tokens, unpriced_reserve_usd, max_overdraft_usd and processing_fee_bps must not be negative")
 	}
 	if sg := c.Managed.SpendGuard; !(sg.MaxUSDPerMinute >= 0) || !(sg.MaxUSDPerHour >= 0) || !(sg.AlertUSDPerHour >= 0) || !(sg.NewOrgDailyCapUSD >= 0) {
 		return fmt.Errorf("managed.spend_guard: max_usd_per_minute, max_usd_per_hour, alert_usd_per_hour and new_org_daily_cap_usd must be nonnegative and not NaN (0 is no cap)")
