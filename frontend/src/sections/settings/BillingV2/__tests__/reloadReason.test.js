@@ -1,17 +1,29 @@
 import { describe, expect, it } from "vitest";
 
-import { reloadHeldUp, reloadReasonText } from "../reloadReason";
+import {
+  agreementStands,
+  reloadHeldUp,
+  reloadReasonText,
+} from "../reloadReason";
 
 const text = (reason, enabled, canTurnOn = true) =>
   reloadReasonText(reason, { enabled, canTurnOn });
 
 describe("why automatic reload is off or adds nothing", () => {
+  it("keeps the agreement only where nothing is missing from it", () => {
+    expect(agreementStands(null)).toBe(true);
+    expect(agreementStands("daily_limit_reached")).toBe(true);
+    expect(agreementStands("consent_missing")).toBe(false);
+    expect(agreementStands("receivable_open")).toBe(false);
+  });
+
   it.each([
     ["marketplace_billed", true],
     ["receivable_open", true],
     ["dispute_open", true],
     ["reload_unsettled", true],
     ["no_billing_customer", true],
+    ["daily_limit_reached", true],
     ["consent_missing", false],
     ["consent_actor_not_admin", false],
     ["daily_caps_required", false],
@@ -53,6 +65,7 @@ describe("why automatic reload is off or adds nothing", () => {
     ["daily_amount_cap_below_reload", /lower than one reload.*smaller amount/],
     ["marketplace_billed", /through a cloud marketplace.*turn it off/],
     ["reload_unsettled", /earlier reload has no result yet.*Contact support/],
+    ["daily_limit_reached", /limit for today is used.*after midnight UTC/],
   ])("%s keeps it from adding credits while it is on", (reason, words) => {
     expect(text(reason, true)).toMatch(words);
     expect(text(reason, true)).toMatch(

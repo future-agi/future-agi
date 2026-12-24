@@ -478,6 +478,15 @@ describe("AutoReloadForm and the card it agrees to", () => {
     },
   );
 
+  it("gives no reason of an earlier reload beside a switch that is off", () => {
+    reload.data = { ...RELOAD, idle_reason: "auto_reload_consent_required" };
+    const { rerender } = render(<AutoReloadForm summary={SUMMARY} canBuy />);
+    expect(autoReload()).not.toBeChecked();
+    expect(screen.queryByText(/Automatic reload is on/)).toBeNull();
+    rerender(<AutoReloadForm summary={ENABLED} canBuy />);
+    expect(screen.getByText(/Automatic reload is on/)).toBeInTheDocument();
+  });
+
   it("keeps what somebody types when the removed card becomes known", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<AutoReloadForm summary={ENABLED} canBuy />);

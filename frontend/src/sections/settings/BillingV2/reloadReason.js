@@ -40,6 +40,7 @@ function turnedOff(reason) {
 
 // Reload is on, but nothing is charged until somebody saves it again or, with
 // `heldUp`, until something else is settled: a save alone changes nothing then.
+// With `agreed` nothing is missing from the agreement either.
 const AGREE_AGAIN = "Accept the authorization below and save.";
 const ON_BUT_IDLE = {
   consent_actor_not_admin: {
@@ -70,6 +71,12 @@ const ON_BUT_IDLE = {
     next: "Contact support.",
     heldUp: true,
   },
+  daily_limit_reached: {
+    why: "the limit for today is used. It goes on after midnight UTC",
+    next: "If you need credits before, add them yourself.",
+    heldUp: true,
+    agreed: true,
+  },
   blocked: {
     why: "your card cannot be charged right now",
     next: "Add credits yourself or contact support.",
@@ -86,6 +93,10 @@ const whyIdle = (reason) =>
 /** Whether a reload that is on adds nothing for a `reason` no save ends. */
 export const reloadHeldUp = (reason) =>
   Boolean(reason && whyIdle(reason).heldUp);
+
+/** Whether the saved agreement stands: without a `reason`, or beside this one. */
+export const agreementStands = (reason) =>
+  Boolean(!reason || whyIdle(reason).agreed);
 
 /**
  * One notice for a reload that is off or adds nothing, or "" without a reason.

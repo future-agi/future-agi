@@ -22,7 +22,11 @@ import { fCurrency } from "src/utils/format-number";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import { creditKeys } from "./gateway-credits/api";
 import { CARD_UNREADABLE_TEXT } from "./gateway-credits/autoReloadConsent";
-import { reloadHeldUp, reloadReasonText } from "./reloadReason";
+import {
+  agreementStands,
+  reloadHeldUp,
+  reloadReasonText,
+} from "./reloadReason";
 import {
   cardsUnread,
   dailyLimitText,
@@ -106,7 +110,7 @@ export default function AutoReloadSettingsCard() {
     // Given before, for this card, by a person whose word still counts.
     setConsentAccepted(
       Boolean(data.enabled && data.reload_payment_method) &&
-        !data.idle_reason &&
+        agreementStands(data.idle_reason) &&
         !chargesOtherCard(data),
     );
   }, [data]);
@@ -176,7 +180,7 @@ export default function AutoReloadSettingsCard() {
         },
       );
   const runningText =
-    isAutoReloadUnavailable || !data.enabled || data.idle_reason
+    isAutoReloadUnavailable || !data.enabled || !agreementStands(data.idle_reason)
       ? ""
       : runningReloadText(data);
 
