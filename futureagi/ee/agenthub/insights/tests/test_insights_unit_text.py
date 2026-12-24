@@ -301,6 +301,35 @@ class TestUnitText:
             f"[Turn 1] User: {call[0]}\nAssistant: They asked to move it."
         )
 
+    @pytest.mark.parametrize("name", ["content", "text", "utterance"])
+    def test_a_transcript_in_another_shape_is_read_as_it_was_sent(self, load, name):
+        said = [
+            {"role": "agent", name: "Hi, how can I help?"},
+            {"role": "user", name: "Where is my refund?"},
+        ]
+        # With one message as an import names it, the others' words would still
+        # be left out.
+        for messages in (said, [*said, {"role": "agent", "message": "Goodbye."}]):
+            sent = seed.call_input(messages)
+            calls = {"call": [(sent, [], "", "")]}
+            out, _ = load(calls, unit="traces", ids=["call-t1"])
+            assert out["call-t1"].content == f"User: {sent}\nAssistant: "
+            assert "Where is my refund?" in out["call-t1"].excerpt
+
+    def test_a_calls_message_may_hold_a_tool_call_alone(self, call_text):
+        made = {"request_id": "r1", "tool_name": "find", "params_as_json": "{}"}
+        gave = {"request_id": "r1", "result_value": "none found"}
+        text = call_text(
+            ("user", "Where is my refund?"),
+            {"role": "agent", "tool_calls": [made]},
+            {"role": "agent", "tool_results": [gave]},
+        )
+        assert text == (
+            f"{units.CALL_NOTE}\n\n"
+            "User: Where is my refund?\n\n"
+            "Tool find {} -> none found"
+        )
+
     def test_a_calls_words_can_be_sent_and_stored(self, call_text):
         # Half an emoji and a null character can't be. Compared as ASCII, so
         # that a failure can be reported.

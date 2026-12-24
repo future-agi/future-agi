@@ -426,7 +426,9 @@ def _recorded_call(span) -> list[tuple[str, str, dict]] | None:
     """A recorded call's messages, oldest first: who spoke, as their line
     names them, what they said (nothing in one that only records a tool call)
     and the message as sent. None for any other trace, one that was given a
-    transcript to work on included: that one has an output."""
+    transcript to work on included: that one has an output. So is one whose
+    messages keep their words under another name than an import's: it is read
+    as it was sent, with nothing left out."""
     attrs = span.attrs_string or {}
     sent = attrs.get("input.value") or span.input
     if isinstance(sent, str):
@@ -444,6 +446,12 @@ def _recorded_call(span) -> list[tuple[str, str, dict]] | None:
     if not isinstance(sent, list) or not sent:
         return None
     if not all(isinstance(m, dict) and "role" in m for m in sent):
+        return None
+    # A message with its words nowhere an import puts them would lose them; one
+    # that only records what a tool did may have none.
+    if not all(
+        "message" in m or m.get("tool_calls") or m.get("tool_results") for m in sent
+    ):
         return None
     messages = []
     for message in sent:
