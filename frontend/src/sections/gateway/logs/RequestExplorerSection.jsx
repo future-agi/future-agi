@@ -446,7 +446,8 @@ function ExportDialog({ format, filters, onClose }) {
           )}
           <Typography variant="caption" color="text.secondary">
             The file holds every column the table can show, hidden ones too, and
-            the API key of each request. Times in the file are in UTC.
+            the name and ID of each request&apos;s API key. Times in the file are
+            in UTC.
           </Typography>
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>

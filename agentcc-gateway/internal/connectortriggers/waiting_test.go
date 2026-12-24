@@ -677,25 +677,33 @@ func TestTriggerSwitchedOffLeavesTheSnapshot(t *testing.T) {
 			t.Fatalf("%d of %d bodies moved", len(o.store.bodies), kept)
 		}
 	})
-	t.Run("during an attempt", func(t *testing.T) {
-		o := newOutage(t, time.Hour)
-		id := o.mustAccept("evt", large("alpha", 100_000))
-		o.Keys = &workerKeys{before: func() {
-			if *o.now == o.start {
-				o.patch(`{"enabled":false}`)
+	// In the last quick attempt the worker moves the body as well.
+	for name, last := range map[string]int{"during the first attempt": 0, "during the last quick attempt": len(quickAttempts) - 1} {
+		t.Run(name, func(t *testing.T) {
+			o := newOutage(t, time.Hour)
+			id := o.mustAccept("evt", large("alpha", 100_000))
+			off := false
+			o.Keys = &workerKeys{before: func() {
+				if !off && o.now.Sub(o.start) == quickAttempts[last] {
+					off = true
+					o.patch(`{"enabled":false}`)
+				}
+			}}
+			for _, after := range quickAttempts[:last+1] {
+				*o.now = o.start.Add(after)
+				workerStep(t, o.Worker, o.scope.Org, true)
 			}
-		}}
-		workerStep(t, o.Worker, o.scope.Org, true)
-		if job := o.state().Jobs[id]; job.Sealed != "" || job.bodyBytes() < 100_000 || o.store.bodies[o.scope.Org+"/"+id] == "" || len(o.sent) != 0 {
-			t.Fatalf("job=%+v, %d bodies, %d sent", job, len(o.store.bodies), len(o.sent))
-		}
-		o.patch(`{"enabled":true}`)
-		o.back = o.start
-		o.run()
-		if row := o.page().Items; len(row) != 1 || row[0].Status != "delivered" || len(o.store.bodies) != 0 {
-			t.Fatalf("receipt=%+v bodies=%d", row, len(o.store.bodies))
-		}
-	})
+			if job := o.state().Jobs[id]; job.Sealed != "" || job.bodyBytes() < 100_000 || o.store.bodies[o.scope.Org+"/"+id] == "" || len(o.sent) != last {
+				t.Fatalf("job=%+v, %d bodies, %d sent", job, len(o.store.bodies), len(o.sent))
+			}
+			o.patch(`{"enabled":true}`)
+			o.back = o.start
+			o.run()
+			if row := o.page().Items; len(row) != 1 || row[0].Status != "delivered" || len(o.store.bodies) != 0 {
+				t.Fatalf("receipt=%+v bodies=%d", row, len(o.store.bodies))
+			}
+		})
+	}
 }
 
 // By number, too: events of switched-off triggers do not count for the others,

@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -24,9 +27,11 @@ const (
 
 type responseContinuation struct {
 	binding         string
+	providerID      string
 	store           bool
 	retriever       providers.ResponsesRetriever
 	providerSecrets []string
+	recordID        *sync.Once // a stream's ID is written to Redis once
 }
 
 // prepareResponseContinuation runs after pre-plugins and native admission, on
@@ -35,7 +40,7 @@ type responseContinuation struct {
 // the same upstream binding. Unknown, expired, deleted and foreign IDs all give
 // the same refusal, including when storage/binding support is unavailable.
 func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers.ResponsesProvider, body []byte, ownerOrgID string) (responseContinuation, *models.APIError) {
-	c := responseContinuation{store: true}
+	c := responseContinuation{store: true, recordID: new(sync.Once)}
 	if bound, ok := rp.(providers.ResponsesBindingProvider); ok {
 		c.binding = bound.ResponsesBinding(ctx)
 	}
@@ -60,10 +65,94 @@ func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers
 			return c, models.ErrBadRequest("invalid_previous_response_id", "previous_response_id must be a string")
 		}
 	}
-	if previous != "" && (h.responsesStore == nil || !h.responsesStore.CanContinue(previous, ownerOrgID, c.binding)) {
-		return c, models.ErrNotFound("response_not_found", "Response not found")
+	if previous != "" {
+		var known bool
+		if h.responsesStore != nil {
+			var err error
+			if known, err = h.responsesStore.CanContinueErr(previous, ownerOrgID, c.binding); err != nil {
+				return c, storeUnavailableAPIError("responses", err)
+			}
+		}
+		if !known {
+			return c, models.ErrNotFound("response_not_found", "Response not found")
+		}
 	}
 	return c, nil
+}
+
+// refuseContinuation is a refusal of prepareResponseContinuation as the error
+// of its dispatch. A shared store that does not answer is no provider's failure
+// and is the same for every target.
+func refuseContinuation(refusal *models.APIError) error {
+	if refusal.Status == http.StatusServiceUnavailable {
+		return routing.RejectDispatch(refusal)
+	}
+	return refusal
+}
+
+// storedRefresh returns the call that reads a stored response's answer from its
+// origin, or nil when the answer is final. A response read from Redis names its
+// provider only: the org's current configuration of that provider is asked, or
+// the gateway's own, whichever is still the upstream, with the credential, that
+// made the response. An answer that can no longer be read is refused, not shown
+// as pending.
+func (h *Handlers) storedRefresh(ctx context.Context, stored *responses.StoredResponse) (func(context.Context) ([]byte, error), *models.APIError) {
+	if stored.Refresh != nil || !stored.Pending {
+		return stored.Refresh, nil
+	}
+	refresh := func(p providers.Provider, secrets ...string) func(context.Context) ([]byte, error) {
+		bound, ok := p.(providers.ResponsesBindingProvider)
+		if !ok || stored.ContinuationBinding == "" || bound.ResponsesBinding(ctx) != stored.ContinuationBinding {
+			return nil
+		}
+		retriever, ok := p.(providers.ResponsesRetriever)
+		if !ok {
+			return nil
+		}
+		return h.responseRefresh(responseContinuation{store: true, retriever: retriever, providerSecrets: secrets}, stored.ID)
+	}
+	if h.tenantStore != nil {
+		orgCfg := h.tenantStore.Get(stored.OrgID)
+		own, err := h.orgProviderOverride(stored.OrgID, orgCfg, stored.ProviderID)
+		if err != nil {
+			slog.Warn("responses: an organization's provider cannot be built to read a background response", "org_id", stored.OrgID, "provider", stored.ProviderID, "error", err)
+		} else if own != nil {
+			if call := refresh(own, orgCfg.Providers[stored.ProviderID].APIKey); call != nil {
+				return call, nil
+			}
+		}
+	}
+	if h.registry != nil {
+		if p, ok := h.registry.GetProvider(stored.ProviderID); ok {
+			if call := refresh(p); call != nil {
+				return call, nil
+			}
+		}
+	}
+	return nil, errBackgroundOriginChanged()
+}
+
+func errBackgroundOriginChanged() *models.APIError {
+	return &models.APIError{
+		Status:  http.StatusConflict,
+		Type:    models.ErrTypeInvalidRequest,
+		Code:    "response_provider_changed",
+		Message: "This background response cannot be retrieved: the key or the settings of the provider that created it have changed. Send the request again.",
+	}
+}
+
+// responseRefresh reads response id from the provider that created it. It
+// retains only that provider and its secrets, never a request context or
+// routing state that may change before a later GET.
+func (h *Handlers) responseRefresh(c responseContinuation, id string) func(context.Context) ([]byte, error) {
+	c.providerSecrets = append([]string(nil), c.providerSecrets...)
+	return func(ctx context.Context) ([]byte, error) {
+		body, _, err := c.retriever.GetResponse(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return h.echoKeptResponse(redactResponsesBodyWithSecrets(body, c.providerSecrets...), c), nil
+	}
 }
 
 // rememberResponse records only IDs received from a successful upstream call.
@@ -89,28 +178,20 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 	if json.Unmarshal(body, &parsed) != nil || parsed.ID == "" || (honorResponseOptOut && parsed.Store != nil && !*parsed.Store) {
 		return nil
 	}
-	var refresh func(context.Context) ([]byte, error)
 	if !readable {
-		body = nil
-	} else if c.retriever != nil && (parsed.Status == "queued" || parsed.Status == "in_progress") {
-		// Retain only the originating provider, ID, and request provider secrets,
-		// never a request context or routing state that may change before a later GET.
-		retriever, id := c.retriever, parsed.ID
-		secrets := append([]string(nil), c.providerSecrets...)
-		refresh = func(ctx context.Context) ([]byte, error) {
-			body, _, err := retriever.GetResponse(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			return h.echoKeptResponse(redactResponsesBodyWithSecrets(body, secrets...), c), nil
-		}
+		h.recordStreamID(parsed.ID, ownerOrgID, c)
+		return nil
+	}
+	var refresh func(context.Context) ([]byte, error)
+	if c.retriever != nil && (parsed.Status == "queued" || parsed.Status == "in_progress") {
+		refresh = h.responseRefresh(c, parsed.ID)
 	}
 
 	deadline := time.Now().Add(responseStoreRetryBudget)
 	backoff := responseStoreInitialBackoff
 	var lastErr error
 	for attempt := 1; attempt <= responseStoreMaxAttempts; attempt++ {
-		_, err := h.responsesStore.PutWithRefreshErr(parsed.ID, ownerOrgID, c.binding, body, refresh)
+		_, err := h.responsesStore.PutWithRefreshErr(parsed.ID, ownerOrgID, c.binding, c.providerID, body, refresh)
 		if err == nil {
 			return nil
 		}
@@ -141,6 +222,22 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 	}
 	slog.Warn("responses: failed to persist response in store", "response_id", parsed.ID, "error", lastErr)
 	return lastErr
+}
+
+// recordStreamID lets a caller continue response id before, or without, a final
+// answer that is stored: right after the last event, and when the stream ended
+// incomplete or the caller left it. The stream does not wait for Redis.
+func (h *Handlers) recordStreamID(id, ownerOrgID string, c responseContinuation) {
+	put := func() {
+		if _, err := h.responsesStore.PutWithRefreshErr(id, ownerOrgID, c.binding, c.providerID, nil, nil); err != nil {
+			slog.Warn("responses: failed to record a stream's response id", "response_id", id, "error", err)
+		}
+	}
+	if !h.responsesStore.Shared() {
+		put()
+		return
+	}
+	c.recordID.Do(func() { go put() })
 }
 
 // echoKeptResponse makes body, an upstream's response, say store true when the

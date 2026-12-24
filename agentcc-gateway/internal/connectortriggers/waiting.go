@@ -368,7 +368,7 @@ func (state *State) hasPlace(event Job) bool {
 // their quick attempts are not over, because the receiver or the worker is slow.
 // It gives up those without a place and returns their ids, and reports whether
 // there was any late event.
-func (state *State) endQuickAttempts(now time.Time) (gone []string, any bool) {
+func (state *State) endQuickAttempts(now time.Time) (gone []string, ended bool) {
 	var late []Job
 	for _, job := range state.Jobs {
 		if !job.Waits && job.Lease == "" && now.Sub(job.StartedAt) >= newFor && state.enabled(job.SubscriptionID) {

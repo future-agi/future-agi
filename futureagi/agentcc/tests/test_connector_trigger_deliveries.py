@@ -703,7 +703,9 @@ def test_another_conflict_stays_a_refusal(monkeypatch, refusal):
 
 def _refusal(status: int, error: object, **headers: str) -> requests.Response:
     resp = _answer(status, {"error": error})
-    resp.headers.update({name.replace("_", "-"): text for name, text in headers.items()})
+    resp.headers.update(
+        {name.replace("_", "-"): text for name, text in headers.items()}
+    )
     return resp
 
 

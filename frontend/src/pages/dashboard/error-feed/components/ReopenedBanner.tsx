@@ -4,6 +4,9 @@ import { formatDistanceToNowStrict } from "date-fns";
 import Iconify from "src/components/iconify";
 import { useIssueEpoch } from "src/api/errorFeed/epochFromIssue";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "src/sections/simulate/environments/workspace/workspace.constants";
 
 import { isEpochLive } from "../epoch/issueEpochView";
 
@@ -35,12 +38,14 @@ function formatRelativeTime(iso?: string | null): string | null {
 interface BannerContentProps {
   issue: ReopenedIssueInfo;
   showFixButton: boolean;
+  canRun?: boolean;
   onFixAgain?: () => void;
 }
 
 function ReopenedBannerContent({
   issue,
   showFixButton,
+  canRun = true,
   onFixAgain,
 }: BannerContentProps) {
   const isManual = issue.status_origin === "manual";
@@ -63,7 +68,7 @@ function ReopenedBannerContent({
   } else if (!showFixButton) {
     detailParts.push("New occurrences arrived in production traces.");
   }
-  if (showFixButton) {
+  if (showFixButton && canRun) {
     detailParts.push("Fix again starts a new Epoch on this issue.");
   }
 
@@ -100,17 +105,20 @@ function ReopenedBannerContent({
         </Typography>
       </Box>
       {showFixButton && onFixAgain && (
-        <Button
-          size="small"
-          variant="contained"
-          color="primary"
-          startIcon={<Iconify icon="solar:magic-stick-3-linear" width={13} />}
-          onClick={onFixAgain}
-          data-testid="reopened-fix-again"
-          sx={{ flexShrink: 0 }}
-        >
-          Fix again
-        </Button>
+        <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={!canRun}
+            startIcon={<Iconify icon="solar:magic-stick-3-linear" width={13} />}
+            onClick={onFixAgain}
+            data-testid="reopened-fix-again"
+            sx={{ flexShrink: 0 }}
+          >
+            Fix again
+          </Button>
+        </ViewerLock>
       )}
     </Stack>
   );
@@ -127,6 +135,7 @@ function AuthenticatedReopenedBanner({
   projectId,
   onFixAgain,
 }: AuthenticatedBannerProps) {
+  const { canRun } = useSimulationAccess();
   const { allowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const { status, known } = useIssueEpoch({
     clusterId: issue.cluster_id,
@@ -137,6 +146,7 @@ function AuthenticatedReopenedBanner({
     <ReopenedBannerContent
       issue={issue}
       showFixButton={showFixButton}
+      canRun={canRun}
       onFixAgain={onFixAgain}
     />
   );

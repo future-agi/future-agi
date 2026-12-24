@@ -22,6 +22,7 @@ import {
   getBillingV2Endpoint,
   normalizeLogStorageMode,
 } from "src/sections/settings/BillingV2/retentionConstants";
+import { getErrorMessage } from "../../settings/integrations/utils";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { fieldRowSx } from "../components/frame/fieldRow";
 import { PageLink } from "../components/frame";
@@ -40,6 +41,8 @@ import {
 const CAPTURE_DISCLOSURE =
   "Full-content capture exports tool inputs and outputs to your organization's collector. It masks secret-named fields and recognized Bearer, sk-, AIza, AKIA/ASIA and JWT formats. Prefix-less Future AGI keys can remain in other text. Other sensitive content may still be exported. Off by default; only an organization Owner or Admin can enable it. Enabling and disabling are audited.";
 
+const LOG_STORAGE_NOT_UPDATED = "Failed to update gateway request log storage";
+
 const SecurityConfigTab = ({
   ipAcl = undefined,
   privacy = undefined,
@@ -48,6 +51,7 @@ const SecurityConfigTab = ({
   onPrivacyChange,
   onToolPolicyChange,
   ipAclOff = null,
+  logStorageRef = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const aclConfig = ipAcl || {};
@@ -97,11 +101,14 @@ const SecurityConfigTab = ({
       enqueueSnackbar("Gateway request log storage updated", {
         variant: "success",
       });
-    } catch {
+    } catch (error) {
       setLogStorageMode(prevMode);
-      enqueueSnackbar("Failed to update gateway request log storage", {
-        variant: "error",
-      });
+      enqueueSnackbar(
+        error?.statusCode
+          ? getErrorMessage(error, LOG_STORAGE_NOT_UPDATED)
+          : LOG_STORAGE_NOT_UPDATED,
+        { variant: "error" },
+      );
     } finally {
       setLogStorageSaving(false);
     }
@@ -351,6 +358,7 @@ const SecurityConfigTab = ({
 
       {/* ===== GATEWAY REQUEST LOG STORAGE ===== */}
       <Box
+        ref={logStorageRef}
         data-testid="gateway-log-storage-section"
         sx={{ mb: 3, pb: 3, borderBottom: "1px solid", borderColor: "divider" }}
       >

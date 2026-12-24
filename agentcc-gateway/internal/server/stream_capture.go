@@ -22,6 +22,9 @@ type streamCapture struct {
 	choices   []*capturedChoice
 	size      int
 	truncated bool
+	// beyondText says the stream sent something other than content: a tool
+	// call in either form, a refusal or audio, kept here or dropped.
+	beyondText bool
 	// holdAll uses the held stream's larger, still finite byte budget.
 	limit int
 }
@@ -32,6 +35,7 @@ type capturedChoice struct {
 	finishReason       string
 	nativeFinishReason string
 	tools              []*capturedTool
+	function           *capturedTool // the legacy function_call: one, with no id or type
 	refusal            strings.Builder
 	hasRefusal         bool
 	audio              *models.MessageAudio
@@ -45,6 +49,33 @@ type capturedTool struct {
 	kind      string
 	name      strings.Builder
 	arguments strings.Builder
+	// firstPart is the length of the name's first part. split says that a
+	// different part followed it. lateName is the length of the arguments when
+	// the last part of a split name came: 0 when the name was there before them.
+	firstPart int
+	split     bool
+	lateName  int
+}
+
+// callName is the call's name. Without an id, the same part again is the name
+// sent again.
+func (t *capturedTool) callName() string {
+	name := t.name.String()
+	if t.id == "" && !t.split {
+		return name[:t.firstPart]
+	}
+	return name
+}
+
+// nameIsLate says whether a further part of the name came after the arguments
+// were whole. Such a part names a second call, which the stream does not tell
+// apart: no arguments follow it, or those of both are not one JSON value.
+func (t *capturedTool) nameIsLate() bool {
+	if t.lateName == 0 {
+		return false
+	}
+	arguments := t.arguments.String()
+	return strings.TrimSpace(arguments[t.lateName:]) == "" || !json.Valid([]byte(arguments))
 }
 
 func newStreamCapture(enabled bool) *streamCapture {
@@ -64,8 +95,12 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 		hasContent := d.Content != nil && *d.Content != ""
 		hasFinish := choice.FinishReason != nil && *choice.FinishReason != ""
 		hasNativeFinish := choice.NativeFinishReason != nil && *choice.NativeFinishReason != ""
-		if !hasContent && !hasFinish && !hasNativeFinish && len(d.ToolCalls) == 0 && d.Refusal == nil && d.Audio == nil {
+		if !hasContent && !hasFinish && !hasNativeFinish && len(d.ToolCalls) == 0 && d.FunctionCall == nil && d.Refusal == nil && d.Audio == nil {
 			continue
+		}
+		hasFunction := d.FunctionCall != nil && *d.FunctionCall != (models.FunctionCallDelta{})
+		if len(d.ToolCalls) > 0 || hasFunction || (d.Refusal != nil && *d.Refusal != "") || d.Audio != nil {
+			c.beyondText = true
 		}
 		cc := c.choice(choice.Index)
 		if cc == nil {
@@ -77,6 +112,13 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 		}
 		for _, delta := range d.ToolCalls {
 			c.observeTool(cc, delta)
+		}
+		if f := d.FunctionCall; hasFunction {
+			if cc.function == nil {
+				cc.function = &capturedTool{}
+			}
+			c.appendName(cc.function, f.Name, f.Arguments != "")
+			c.append(&cc.function.arguments, f.Arguments)
 		}
 		if d.Refusal != nil {
 			cc.hasRefusal = true
@@ -115,6 +157,23 @@ func (c *streamCapture) append(dst *strings.Builder, fragment string) {
 	c.size += len(fragment)
 }
 
+// appendName adds a part of a call's name. Some providers send the whole name
+// in each chunk of the call. So the name so far, sent again once the arguments
+// have begun or beside arguments or the id it has (beside), is no further part.
+func (c *streamCapture) appendName(tool *capturedTool, part string, beside bool) {
+	begun, name := tool.arguments.Len() > 0, tool.name.String()
+	if part == "" || part == name && (beside || begun) {
+		return
+	}
+	if name != "" && (tool.split || part != name[:tool.firstPart]) {
+		tool.split, tool.lateName = true, tool.arguments.Len()
+	}
+	c.append(&tool.name, part)
+	if name == "" {
+		tool.firstPart = tool.name.Len()
+	}
+}
+
 // IDs and types are identities, not text fragments. Repeated identities are
 // harmless; a changed identity makes the capture incomplete, not a new call.
 func (c *streamCapture) identity(dst *string, value string) {
@@ -148,10 +207,11 @@ func (c *streamCapture) observeTool(cc *capturedChoice, d models.ToolCallDelta) 
 		tool = &capturedTool{index: d.Index}
 		cc.tools = append(cc.tools, tool)
 	}
+	sameID := d.ID != "" && d.ID == tool.id
 	c.identity(&tool.id, d.ID)
 	c.identity(&tool.kind, d.Type)
 	if d.Function != nil {
-		c.append(&tool.name, d.Function.Name)
+		c.appendName(tool, d.Function.Name, sameID || d.Function.Arguments != "")
 		c.append(&tool.arguments, d.Function.Arguments)
 	}
 }
@@ -206,20 +266,35 @@ func (c *streamCapture) complete() bool {
 	return true
 }
 
+// toolsComplete says whether the checks can read each call: its name and its
+// whole arguments. They do not read its id, and a call without a type is a
+// function call. But only an id tells two calls with the same index apart. So
+// without one the name must come in one part. In every call no further part may
+// come after the whole arguments (nameIsLate). A function_call never has an id,
+// and its name may come in parts: a message holds only one.
 func (cc *capturedChoice) toolsComplete() bool {
-	if len(cc.tools) == 0 {
+	if !cc.hasCalls() {
 		return true
 	}
 	if cc.finishReason == "" || cc.finishReason == "length" || cc.finishReason == "content_filter" {
 		return false
 	}
 	for _, tool := range cc.tools {
-		if tool.id == "" || tool.kind != "function" || tool.name.Len() == 0 {
+		if (tool.kind != "" && tool.kind != "function") || tool.name.Len() == 0 {
+			return false
+		}
+		if (tool.id == "" && tool.split) || tool.nameIsLate() {
 			return false
 		}
 	}
-	return true
+	return cc.function == nil || (cc.function.name.Len() > 0 && !cc.function.nameIsLate())
 }
+
+func (cc *capturedChoice) hasCalls() bool { return len(cc.tools) > 0 || cc.function != nil }
+
+// hasMoreThanText says whether the stream sent something the streaming checker
+// does not read: it reads the content only.
+func (c *streamCapture) hasMoreThanText() bool { return c != nil && c.beyondText }
 
 func (c *streamCapture) hasText() bool {
 	if c != nil {
@@ -248,11 +323,11 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		if cc.finishReason == "" || !cc.toolsComplete() {
 			incomplete = true
 		}
-		if cc.content.Len() == 0 && cc.finishReason == "" && len(cc.tools) == 0 && !cc.hasRefusal && cc.audio == nil {
+		if cc.content.Len() == 0 && cc.finishReason == "" && !cc.hasCalls() && !cc.hasRefusal && cc.audio == nil {
 			continue
 		}
 		msg := models.Message{Role: "assistant"}
-		if cc.content.Len() > 0 || (len(cc.tools) == 0 && !cc.hasRefusal && cc.audio == nil) {
+		if cc.content.Len() > 0 || (!cc.hasCalls() && !cc.hasRefusal && cc.audio == nil) {
 			msg.Content, _ = json.Marshal(cc.content.String())
 		}
 		if cc.hasRefusal {
@@ -268,7 +343,10 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		tools := slices.Clone(cc.tools)
 		slices.SortFunc(tools, func(a, b *capturedTool) int { return cmp.Compare(a.index, b.index) })
 		for _, tool := range tools {
-			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: tool.kind, Function: models.FunctionCall{Name: tool.name.String(), Arguments: tool.arguments.String()}})
+			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: tool.kind, Function: models.FunctionCall{Name: tool.callName(), Arguments: tool.arguments.String()}})
+		}
+		if f := cc.function; f != nil {
+			msg.FunctionCall = &models.FunctionCall{Name: f.callName(), Arguments: f.arguments.String()}
 		}
 		choices = append(choices, models.Choice{
 			Index:              cc.index,

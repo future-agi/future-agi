@@ -15736,7 +15736,8 @@
         "/agentcc/gateways/{id}/test-mcp-tool/": {
             "post": {
                 "operationId": "agentcc_gateways_test_mcp_tool",
-                "description": "Org-saved servers have no runtime connection for tool testing yet.",
+                "summary": "Run one of the organization's MCP tools, once.",
+                "description": "A run is a real call. A 4xx or 503 answer with a ``code`` means that\nthe tool did not run; a 200 means that it ran, or may have (see the\nresult's ``code``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -15755,6 +15756,30 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -96719,6 +96744,13 @@
                                 },
                                 "remixOf": {
                                     "type": "string"
+                                },
+                                "fileHashes": {
+                                    "description": "The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one of them. It is empty for a new version of an entry, which is not compared.",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }
@@ -98566,7 +98598,7 @@
         "/omega-hub/v1/review/publishers": {
             "get": {
                 "operationId": "omega-hub_v1_review_publishers_list",
-                "description": "",
+                "description": "By handle. `q` finds publishers by handle or name; `limit` ends the list there.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -171022,7 +171054,7 @@
         "/usage/v2/invoices/": {
             "get": {
                 "operationId": "usage_v2_invoices_list",
-                "description": "Get invoice history for the billing page (local month-close rows merged\nwith Stripe subscription/proration invoices).",
+                "description": "Get invoice history for the billing page (local month-close rows merged\nwith Stripe subscription/proration invoices, and card payments for credits).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -171083,7 +171115,7 @@
         "/usage/v2/invoices/{invoice_id}/": {
             "get": {
                 "operationId": "usage_v2_invoices_read",
-                "description": "Get invoice detail with line items (local UUID or Stripe ``in_...`` id).",
+                "description": "Get invoice detail with line items (local UUID, Stripe ``in_...`` id, or\nthe id of a card payment for credits).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -190060,6 +190092,16 @@
                     "type": "string",
                     "format": "date-time"
                 },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "results": {
                     "type": "array",
                     "items": {
@@ -190704,6 +190746,17 @@
                 "error_rate": {
                     "title": "Error rate",
                     "type": "number"
+                },
+                "pushed": {
+                    "title": "Pushed",
+                    "description": "Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it.",
+                    "type": "boolean"
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "description": "Why the provider is left out; present only when pushed is false.",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -191102,6 +191155,15 @@
                 "error": {
                     "title": "Error",
                     "type": "string"
+                },
+                "code": {
+                    "title": "Code",
+                    "description": "Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld).",
+                    "type": "string",
+                    "enum": [
+                        "mcp_run_unconfirmed",
+                        "mcp_result_withheld"
+                    ]
                 },
                 "server": {
                     "title": "Server",
@@ -192248,6 +192310,8 @@
                 "pending_settlement_usd",
                 "min_topup_usd",
                 "low_balance_threshold_usd",
+                "low_balance_alert_enabled",
+                "low_balance_default_usd",
                 "auto_reload",
                 "last_reconciled_at",
                 "billing_available",
@@ -192338,6 +192402,19 @@
                 },
                 "low_balance_threshold_usd": {
                     "title": "Low balance threshold usd",
+                    "description": "The organization's own alert level; null when it uses the default level or the alert is off.",
+                    "type": "number",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "low_balance_alert_enabled": {
+                    "title": "Low balance alert enabled",
+                    "description": "False when an admin turned the low-balance email off.",
+                    "type": "boolean"
+                },
+                "low_balance_default_usd": {
+                    "title": "Low balance default usd",
+                    "description": "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
                     "type": "number",
                     "format": "decimal",
                     "x-nullable": true
@@ -193024,6 +193101,8 @@
         "ManagedCreditSettings": {
             "required": [
                 "low_balance_threshold_usd",
+                "low_balance_alert_enabled",
+                "low_balance_default_usd",
                 "auto_reload",
                 "min_topup_usd"
             ],
@@ -193031,6 +193110,19 @@
             "properties": {
                 "low_balance_threshold_usd": {
                     "title": "Low balance threshold usd",
+                    "description": "The organization's own alert level; null when it uses the default level or the alert is off.",
+                    "type": "number",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "low_balance_alert_enabled": {
+                    "title": "Low balance alert enabled",
+                    "description": "False when an admin turned the low-balance email off.",
+                    "type": "boolean"
+                },
+                "low_balance_default_usd": {
+                    "title": "Low balance default usd",
+                    "description": "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
                     "type": "number",
                     "format": "decimal",
                     "x-nullable": true
@@ -193105,11 +193197,17 @@
             "properties": {
                 "low_balance_threshold_usd": {
                     "title": "Low balance threshold usd",
+                    "description": "The organization's own alert level. Null uses the default level.",
                     "type": "number",
                     "format": "decimal",
                     "maximum": 1000000000.0,
                     "minimum": 0.0,
                     "x-nullable": true
+                },
+                "low_balance_alert_enabled": {
+                    "title": "Low balance alert enabled",
+                    "description": "False turns the low-balance email off, and then takes no level. When omitted, a level turns the email on and null keeps the saved choice.",
+                    "type": "boolean"
                 },
                 "auto_reload": {
                     "$ref": "#/definitions/ManagedCreditAutoReloadRequest"

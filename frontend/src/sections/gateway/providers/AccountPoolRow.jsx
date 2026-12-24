@@ -195,6 +195,7 @@ export default function AccountPoolRow({
   onTogglePause,
   onRemove,
   onViewUsage,
+  onTest,
   onEditLimits,
   onRefreshOAuth,
   onReconnect,
@@ -302,6 +303,17 @@ export default function AccountPoolRow({
       >
         Usage and logs
       </Button>
+      {onTest && (
+        <Button
+          size="small"
+          variant="outlined"
+          disabled={busy || isPaused || needsReauth}
+          onClick={() => onTest(account)}
+          data-testid={`pool-test-btn-${account.id}`}
+        >
+          Test
+        </Button>
+      )}
       {(onRefreshOAuth || onReconnect) && (
         <Button
           size="small"
@@ -365,16 +377,27 @@ export default function AccountPoolRow({
       >
         <Stack spacing={1.25}>
           <Box sx={{ minWidth: 0 }}>
-            <Typography variant="s1" fontWeight={600} noWrap>
+            <Typography component="div" variant="s1" fontWeight={600} noWrap>
               {account.label || secondaryIdentity || account.provider}
             </Typography>
             {secondaryIdentity && secondaryIdentity !== account.label && (
-              <Typography variant="s3" color="text.secondary" noWrap>
+              <Typography
+                component="div"
+                variant="s3"
+                color="text.secondary"
+                noWrap
+              >
                 {renderIdentitySubtitle()}
               </Typography>
             )}
           </Box>
-          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.75}
+            flexWrap="wrap"
+            useFlexGap
+          >
             {scopePill}
             {healthBadge}
           </Stack>
@@ -424,6 +447,7 @@ AccountPoolRow.propTypes = {
   onTogglePause: PropTypes.func,
   onRemove: PropTypes.func.isRequired,
   onViewUsage: PropTypes.func,
+  onTest: PropTypes.func,
   onEditLimits: PropTypes.func,
   onRefreshOAuth: PropTypes.func,
   onReconnect: PropTypes.func,

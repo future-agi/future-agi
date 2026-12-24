@@ -22,7 +22,7 @@ import {
   typeRefusal,
 } from "./customPropertyForm";
 import { reservedReason } from "./reservedNames";
-import { fieldRowSx } from "../components/frame/fieldRow";
+import { atFieldSx } from "../components/frame/fieldRow";
 
 const PROPERTY_TYPES = [
   { value: "string", label: "Text" },
@@ -50,10 +50,12 @@ const CreateEditPropertyDialog = ({
   onClose,
   onSubmit,
   property,
+  refusedName,
   isPending,
 }) => {
   const [form, setForm] = useState(EMPTY_FORM);
   const [newValue, setNewValue] = useState("");
+  const [repeatedValue, setRepeatedValue] = useState("");
   // Errors show once the user has left the name field or pressed Create,
   // never on a form nobody has touched yet.
   const [nameTouched, setNameTouched] = useState(false);
@@ -74,6 +76,7 @@ const CreateEditPropertyDialog = ({
       setForm(EMPTY_FORM);
     }
     setNewValue("");
+    setRepeatedValue("");
     setNameTouched(false);
     setSubmitted(false);
   }, [property, open]);
@@ -81,10 +84,19 @@ const CreateEditPropertyDialog = ({
   const field = (name) => (event) =>
     setForm((f) => ({ ...f, [name]: event.target.value }));
 
+  const typedValue = newValue.trim();
+  const typedIsRepeated = form.allowed_values.includes(typedValue);
+  const valuesWithTyped =
+    typedValue && !typedIsRepeated
+      ? [...form.allowed_values, typedValue]
+      : form.allowed_values;
+
   const addValue = () => {
-    const value = newValue.trim();
-    if (!value || form.allowed_values.includes(value)) return;
-    setForm((f) => ({ ...f, allowed_values: [...f.allowed_values, value] }));
+    if (typedIsRepeated) {
+      setRepeatedValue(typedValue);
+      return;
+    }
+    setForm((f) => ({ ...f, allowed_values: valuesWithTyped }));
     setNewValue("");
   };
 
@@ -104,22 +116,30 @@ const CreateEditPropertyDialog = ({
   const isValid =
     form.name.trim() &&
     !(reserved && !isEdit) &&
-    (form.property_type !== "enum" || form.allowed_values.length > 0);
+    (form.property_type !== "enum" || valuesWithTyped.length > 0);
   const nameMissing = !form.name.trim() && (nameTouched || submitted);
+  const refusedProblem =
+    refusedName?.name === form.name.trim() ? refusedName.problem : null;
   const nameError = nameMissing
     ? "Enter a name to continue."
-    : reserved || null;
+    : reserved || refusedProblem;
   const valuesError =
-    submitted &&
-    form.property_type === "enum" &&
-    form.allowed_values.length === 0
+    submitted && form.property_type === "enum" && valuesWithTyped.length === 0
       ? "Add at least one allowed value for a list type."
       : null;
+  const valueHelp =
+    valuesError ||
+    (typedIsRepeated && repeatedValue === typedValue
+      ? `${typedValue} is already in the list.`
+      : null);
 
   const submit = () => {
     setSubmitted(true);
     if (!isValid) return;
-    onSubmit(buildCustomPropertyPayload(form, isEdit ? property.id : null));
+    const complete = { ...form, allowed_values: valuesWithTyped };
+    setForm(complete);
+    setNewValue("");
+    onSubmit(buildCustomPropertyPayload(complete, isEdit ? property.id : null));
   };
   const types = PROPERTY_TYPES.map((t) => ({
     ...t,
@@ -157,6 +177,7 @@ const CreateEditPropertyDialog = ({
               nameError ||
               "The key your requests send, for example tenant or feature."
             }
+            FormHelperTextProps={{ role: refusedProblem ? "alert" : undefined }}
           />
           <TextField
             label="Description"
@@ -219,28 +240,28 @@ const CreateEditPropertyDialog = ({
 
           {form.property_type === "enum" && (
             <Box>
-              <Stack
-                direction="row"
-                spacing={1}
-                mb={1}
-                alignItems="center"
-                sx={fieldRowSx}
-              >
+              <Stack direction="row" spacing={1} mb={1} alignItems="flex-start">
                 <TextField
                   size="small"
                   label="Allowed values"
                   value={newValue}
                   onChange={(e) => setNewValue(e.target.value)}
                   placeholder="Add a value"
+                  required
+                  error={Boolean(valueHelp)}
+                  helperText={valueHelp}
+                  FormHelperTextProps={{ role: "alert" }}
                   onKeyDown={(e) => {
                     if (e.key !== "Enter") return;
                     e.preventDefault();
                     addValue();
                   }}
                 />
-                <Button variant="outlined" onClick={addValue}>
-                  Add
-                </Button>
+                <Box sx={atFieldSx}>
+                  <Button variant="outlined" onClick={addValue}>
+                    Add
+                  </Button>
+                </Box>
               </Stack>
               <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                 {form.allowed_values.map((value) => (
@@ -253,16 +274,6 @@ const CreateEditPropertyDialog = ({
                   />
                 ))}
               </Stack>
-              {valuesError && (
-                <Typography
-                  role="alert"
-                  typography="s2"
-                  color="error"
-                  sx={{ mt: 0.5 }}
-                >
-                  {valuesError}
-                </Typography>
-              )}
             </Box>
           )}
 
@@ -307,6 +318,10 @@ CreateEditPropertyDialog.propTypes = {
   onClose: PropTypes.func.isRequired,
   onSubmit: PropTypes.func.isRequired,
   property: PropTypes.object,
+  refusedName: PropTypes.shape({
+    name: PropTypes.string.isRequired,
+    problem: PropTypes.string.isRequired,
+  }),
   isPending: PropTypes.bool,
 };
 

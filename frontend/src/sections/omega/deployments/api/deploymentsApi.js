@@ -1,4 +1,3 @@
-import { isRouteRefusedByGateway } from "src/sections/omega/sandboxes/lib/routeCapabilities";
 import {
   omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
@@ -223,19 +222,10 @@ export function createDeploymentsApi({
     /**
      * -> what the server itself allows (lib/useDeploymentLimits.js), or {} when
      * it does not say. Only `server` holds that: `limits` and the rest of the
-     * answer are the table of the plan. A server that does not offer this path
-     * does not say either. {} is kept for a while; an error is not, so the page
-     * would ask again each time the person comes back to the tab.
+     * answer are the table of the plan.
      */
     limits: () =>
-      omegaJson(deploymentRoutes.limits()).then(
-        (body) => body?.server || {},
-        (error) => {
-          if (error?.status === 404 || isRouteRefusedByGateway(error))
-            return {};
-          throw error;
-        },
-      ),
+      omegaJson(deploymentRoutes.limits()).then((body) => body?.server || {}),
     /** -> detail (revisions newest first, history, health) */
     get: (id) =>
       omegaJson(deploymentRoutes.one(id)).then((body) => body?.deployment || body),
@@ -280,9 +270,13 @@ export function createDeploymentsApi({
         method: "POST",
         json: payload,
       }).then((body) => body?.deployment || body),
+    /**
+     * -> detail. `keepConversations` asks the server to refuse a lower maximum
+     * that would switch off a replica with conversations (lib/lowerMaximum.js).
+     */
     updateScaling: (
       id,
-      { min, max, expectedGeneration } = {},
+      { min, max, expectedGeneration, keepConversations } = {},
       { idempotencyKey } = {},
     ) => {
       if (
@@ -301,7 +295,12 @@ export function createDeploymentsApi({
       }
       return omegaJson(deploymentRoutes.scaling(id), {
         method: "PUT",
-        json: { min, max, expectedGeneration },
+        json: {
+          min,
+          max,
+          expectedGeneration,
+          ...(keepConversations === true ? { keepConversations } : {}),
+        },
         headers: keyed(idempotencyKey),
       }).then((body) => body?.deployment || body);
     },

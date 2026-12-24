@@ -22,7 +22,7 @@
     "why": "Opt-in by design: live ClickHouse (owned, isolated or live). No CI job provides one; TH-10617 runs these. 214 tests in 16 files: 251 on 22 Nov (Backend CI run 45072697969), plus 2 live change-discovery tests and 3 live Output/Input content-filter tests added since, less the 42 tests of the 5 session suites that now create their own databases and run in the owned-session job.",
     "issue": "TH-10617",
     "owner": "model_hub and tracer",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -32,7 +32,7 @@
     "why": "Optional by design: compares with the grouping worker, a separate repository, when a checkout is given. 4 tests.",
     "issue": "TH-10618",
     "owner": "tracer",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -42,7 +42,7 @@
     "why": "Not applicable by design: the cloud control plane is not installed in the test settings. 1 test.",
     "issue": "TH-10618",
     "owner": "tfc platform",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -52,7 +52,7 @@
     "why": "Optional by design: compares with the harness package where it is installed; CI does not install it. 1 test.",
     "issue": "TH-10618",
     "owner": "simulate",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -62,7 +62,7 @@
     "why": "The CI environment lacks the NLTK punkt_tab data. 1 test.",
     "issue": "TH-10618",
     "owner": "model_hub",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -75,7 +75,7 @@
     "why": "This one test's own request is rejected with the measured model_type validation error (400), and the test skips instead of failing. Its request fixture is fixed by the dataset owner (dataset and experiment code is frozen for other lanes); any other 400, or this skip in another test, is unexpected. 1 test.",
     "issue": "TH-10618",
     "owner": "model_hub datasets (dataset and experiment owner)",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -85,7 +85,7 @@
     "why": "Not applicable by design on an oss run (a fork pull request or a merge group): the private package is not checked out. 1 test.",
     "issue": "TH-10618",
     "owner": "tfc platform",
-    "expires": "2027-01-06",
+    "expires": "2027-02-05",
     "runs": "oss"
   },
   {
@@ -96,7 +96,7 @@
     "why": "Not applicable by design on an oss run: the private package is not checked out. 5 tests.",
     "issue": "TH-10618",
     "owner": "tfc platform",
-    "expires": "2027-01-06",
+    "expires": "2027-02-05",
     "runs": "oss"
   },
   {
@@ -107,7 +107,7 @@
     "why": "Not applicable by design on an oss run: the private package is not checked out. 1 test.",
     "issue": "TH-10618",
     "owner": "tracer",
-    "expires": "2027-01-06",
+    "expires": "2027-02-05",
     "runs": "oss"
   },
   {
@@ -118,7 +118,7 @@
     "why": "Not applicable by design on an oss run: the private package is not checked out. 2 tests; internal runs execute them.",
     "issue": "TH-10706",
     "owner": "tracer",
-    "expires": "2027-01-06",
+    "expires": "2027-02-05",
     "runs": "oss"
   },
   {
@@ -129,7 +129,7 @@
     "why": "On an internal run the private package is checked out but lacks this module: a broken checkout, waived only until the ticket is done. 1 test.",
     "issue": "TH-10618",
     "owner": "tfc platform",
-    "expires": "2027-01-06",
+    "expires": "2027-02-05",
     "runs": "internal"
   },
   {
@@ -140,7 +140,7 @@
     "why": "The test ClickHouse schema lacks the simulation and dataset tables. 3 tests.",
     "issue": "TH-10618",
     "owner": "tracer",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -151,7 +151,7 @@
     "why": "Opt-in by design: these drive the platform and the agent-learning-kit source processor together, which needs an ALK interpreter no backend CI job provides; they run locally with TEST_ALK_PYTHON set. 20 tests, including four TH-14217 ready-copy cases verified locally with ALK. Design lifecycle count re-measured in Backend CI 48301901040, artifact 16284863969.",
     "issue": "TH-10410",
     "owner": "simulate",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -161,7 +161,7 @@
     "why": "Opt-in by design: verifies the real agent-learning-kit v1.4 live-run contract against a local ALK checkout (ALK_REPO_PATH) that no backend CI job provides. 4 tests.",
     "issue": "TH-12546",
     "owner": "atharva-bhange",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -171,7 +171,7 @@
     "why": "Not applicable inside the full Django test process: the standalone import-isolation test skips when Django is already imported; the AST checks still run. 1 test measured in Backend CI job 150775349404.",
     "issue": "TH-13800",
     "owner": "webhooks",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -181,7 +181,7 @@
     "why": "Opt-in by design: exercises real Vapi and Retell live provider voice runs when LIVE_VIEW_LIVE=1 is set in the nightly/on-demand lane, not in PR backend CI. 2 tests.",
     "issue": "TH-12546",
     "owner": "atharva-bhange",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -192,7 +192,7 @@
     "why": "Deferred managed-routing slice: FI_MANAGED_ROUTING_ENABLED is not yet in deploy/env-reference.toml on release/2026-12-11. 2 tests measured in Backend CI job 150775349404.",
     "issue": "TH-13800",
     "owner": "ee usage",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -202,7 +202,7 @@
     "why": "Opt-in by design: WT-02 needs WEBHOOKS_SW_PYTHON with standardwebhooks installed, provided only by the integration gate. 1 test measured in Backend CI job 150775349404.",
     "issue": "TH-13800",
     "owner": "webhooks",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -212,7 +212,7 @@
     "why": "Opt-in by design: WT-06 requires the test DNS server as system resolver, which standard backend CI shards do not configure. 3 tests measured in Backend CI job 150775349404.",
     "issue": "TH-13800",
     "owner": "webhooks",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -222,7 +222,7 @@
     "why": "Optional by design on internal runs: billing.yaml omits the two optional gateway call types (on oss runs the module is skipped by pytest.mark.skipif). 2 tests measured in Backend CI job 150775349404.",
     "issue": "TH-13800",
     "owner": "ee usage",
-    "expires": "2027-01-06",
+    "expires": "2027-02-05",
     "runs": "internal"
   },
   {
@@ -233,7 +233,7 @@
     "why": "By design on this build: agentcc.services.managed_tool_pricing serves the verified managed-tool price cards from code (OME-1596) and has no URL or file loader, so the loader's SSRF and feed-size tests have nothing to exercise; they run again if a loader lands. 2 tests measured in Backend CI job 152810362579.",
     "issue": "TH-13800",
     "owner": "ee usage",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -243,7 +243,7 @@
     "why": "Deferred managed-credits slice: agentcc.tests.test_managed_credits_api has not landed yet on release/2026-12-11. 2 tests measured in Backend CI job 150775349404.",
     "issue": "TH-13800",
     "owner": "ee usage",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -253,7 +253,7 @@
     "why": "Deferred managed-credits slice: agentcc.tests.test_managed_credits_diagnostics has not landed yet on release/2026-12-11. 7 tests measured in Backend CI job 150775349404.",
     "issue": "TH-13800",
     "owner": "ee usage",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -263,7 +263,7 @@
     "why": "Deferred managed-routing test support: model_route and credit_ledger_port landed on dev with #12171, but model_hub.tests.test_model_route_support, the fake gateway these tests drive, has not. 216 tests measured in Backend CI job 154136566579.",
     "issue": "TH-13800",
     "owner": "ee usage",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -273,7 +273,7 @@
     "why": "Deferred slice: docker-compose checker wiring is deferred to the omega-hub checker slice. 1 test measured in Backend CI job 150775349404.",
     "issue": "TH-13800",
     "owner": "omega_hub",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -283,7 +283,7 @@
     "why": "Not applicable on fresh test schema: omega_hub 0001_initial already includes pseudonym labels so the backfill path skips. 1 test measured in Backend CI job 150775349404.",
     "issue": "TH-13800",
     "owner": "omega_hub",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -294,7 +294,7 @@
     "why": "Deferred slice: agentic_eval.core.llm.llm.LLM._is_license_denial has not landed yet on release/2026-12-11. 84 tests measured in Backend CI job 150775349404.",
     "issue": "TH-13800",
     "owner": "ee licensing",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   },
   {
     "files": {
@@ -304,6 +304,6 @@
     "why": "Cloud overlay compatibility: the cloud overlay checked out predates the hosted sandbox job limit in billing.yaml. 1 test measured in Backend CI job 152029093979.",
     "issue": "TH-13800",
     "owner": "ee usage",
-    "expires": "2027-01-06"
+    "expires": "2027-02-05"
   }
 ]

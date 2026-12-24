@@ -10,7 +10,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
 	"github.com/futureagi/agentcc-gateway/internal/connectortriggers"
@@ -194,6 +197,54 @@ type failingTriggers struct {
 
 func (failingTriggers) RemoveOrg(context.Context, string, func([]byte) (jobs, endpoints []string, err error)) error {
 	return errors.New("synthetic store failure")
+}
+
+// failingRefusal is a Redis that does not take a refusal, or the end of one.
+type failingRefusal struct{ on atomic.Bool }
+
+func (f *failingRefusal) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (f *failingRefusal) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+func (f *failingRefusal) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if f.on.Load() && strings.Contains(cmd.String(), ":refused") {
+			cmd.SetErr(errors.New("not now"))
+			return cmd.Err()
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func TestStoredContentWhenRedisDoesNotTakeTheRefusal(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR is not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	refusal := &failingRefusal{}
+	client.Redis().AddHook(refusal)
+	srv, _ := newSharedStoreReplica(t, "http://127.0.0.1:1", client, prefix)
+	mine := uploadedID(t, uploadFile(t, srv, replicaOwnerToken, []byte("mine")))
+
+	refusal.on.Store(true)
+	if status, code := removeContent(srv); status != http.StatusServiceUnavailable || code != codeStoredContentLeft {
+		t.Errorf("the removal: %d %s", status, code)
+	}
+	if w := doReplicaHTTP(srv, http.MethodGet, "/v1/files/"+mine, replicaOwnerToken, nil, nil); w.Code != http.StatusOK {
+		t.Errorf("a removal that cannot be complete took the file: %d", w.Code)
+	}
+	refusal.on.Store(false)
+	if status, code := removeContent(srv); status != http.StatusOK {
+		t.Fatalf("once Redis takes the refusal: %d %s", status, code)
+	}
+	refusal.on.Store(true)
+	if w := doReplicaHTTP(srv, http.MethodPost, "/-/orgs/alpha/stored-content/resume", replicaAdminToken, nil, nil); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("a resume that Redis does not take: %d %s", w.Code, w.Body)
+	}
+	refusal.on.Store(false)
 }
 
 // removeContent asks for the removal of alpha's content and returns the status
