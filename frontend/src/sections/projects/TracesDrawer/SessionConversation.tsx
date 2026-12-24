@@ -77,6 +77,7 @@ export interface SessionConversationProps {
 // The JS components below, typed for what this view passes them.
 const CellMarkdown = CellMarkdownJs as unknown as ComponentType<{
   text: string;
+  preserveText?: boolean;
   fontSize?: number;
   spacing?: number;
 }>;
@@ -380,7 +381,9 @@ const TurnRow = memo(function TurnRow({
       </Typography>
     );
   } else if (markdown) {
-    body = <CellMarkdown spacing={0} fontSize={11} text={turn.text} />;
+    body = (
+      <CellMarkdown spacing={0} fontSize={11} preserveText text={turn.text} />
+    );
   } else {
     body = (
       <Typography component="div" sx={plainTextSx}>

@@ -134,8 +134,10 @@ const ConversationCard = ({ value, column, contentUnavailable = false }) => {
 
   const displayValue = useMemo(() => {
     if (shouldTruncate && typeof formattedValue === "string") {
-      const words = formattedValue.trim().split(/\s+/);
-      return words.slice(0, 100).join(" ") + "...";
+      // Cut after the 100th word but keep the original line breaks.
+      const trimmed = formattedValue.trim();
+      const match = trimmed.match(/^(?:\S+\s+){99}\S+/);
+      return (match ? match[0] : trimmed) + "...";
     }
     return formattedValue;
   }, [formattedValue, shouldTruncate]);
@@ -275,7 +277,7 @@ const ConversationCard = ({ value, column, contentUnavailable = false }) => {
               />
             ) : (
               // NOT JSON → render cell markdown
-              <CellMarkdown spacing={0} text={displayValue} />
+              <CellMarkdown spacing={0} preserveText text={displayValue} />
             )}
 
             {!isJsonContent && wordCount > 100 && (

@@ -399,6 +399,29 @@ describe("SessionConversation", () => {
     expect(marks()).toHaveLength(0);
   });
 
+  it("renders the stored text in markdown mode: code keeps its indentation, ' - ' stays prose", () => {
+    const CODE_ID = "4a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    renderConversation({
+      traces: [
+        row(
+          CODE_ID,
+          "Is 10 - 3 = 7?",
+          "```python\ndef add(a, b):\n    # sum two numbers\n    return a + b\n```",
+          "2026-12-01T10:00:00Z",
+        ),
+      ],
+    });
+
+    const [userTurn, agentTurn] = screen.getAllByTestId("session-turn");
+    expect(userTurn.querySelector("li")).toBeNull();
+    expect(within(userTurn).getByText("Is 10 - 3 = 7?")).toBeVisible();
+    const code = agentTurn.querySelector("pre code");
+    expect(code).not.toBeNull();
+    expect(code?.textContent).toContain("    # sum two numbers");
+    expect(code?.textContent).toContain("    return a + b");
+    expect(agentTurn.querySelector("h1")).toBeNull();
+  });
+
   it("styles User and Agent turns alike: roles carry a label and an icon, not a colour", () => {
     renderConversation();
     const [user, agent] = screen.getAllByTestId("session-turn");
