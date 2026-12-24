@@ -2707,18 +2707,21 @@ The figures, the machine and the command that reproduces them are in
   budget or a guardrail, gives its count back while that minute runs.
 - The calls a minute of a virtual server count the same way now. Before, a call
   that a later check refused stayed counted there.
+- A call that was not sent to a tool server leaves nothing in the state of its
+  run in Redis. Before, each one stayed there until the run was idle for a day.
 - The values the gateway filled in by itself (600, 300 and 32) are gone: a limit
   you do not set is off, so a gateway without `mcp.fair_use` limits nothing, as
   before.
 
 **Who notices:** a gateway whose config sets `mcp.fair_use`, and an organization
-whose virtual servers limit both the calls a minute and the calls of a run. **What to do:**
-check that the values are the ones you want, before you upgrade.
+whose virtual servers limit the calls a minute. **What to do:** check that the
+values are the ones you want, before you upgrade.
 
 Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
 `TestFairUseRefusedCallLeavesTheOthersTheirLimit`,
 `TestFairUseCallALaterCheckRefusesIsNotCounted`,
-`TestToolCallGiveBackIsForTheMinuteOfTheCall`,
+`TestToolCallGiveBackIsForTheMinuteOfTheCall`, `TestGiveBackIsSentOnce`,
+`TestToolCallsThatWereNotSentLeaveNothingInTheRun`,
 `TestFairUseRefusalGivesTheMinuteBack`, `TestFairUseLimitsFollowAReload`,
 `TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,
 `TestFairUseLimitsWired`, `TestFairUseLimitsSharedByReplicas`,

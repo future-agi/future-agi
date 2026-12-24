@@ -847,6 +847,10 @@
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
   },
+  "internal/redisstate/client.go|*Client.DoOnce|Do": {
+    "count": 1,
+    "reason": "Client.Do wrapper that sends each Redis command once; not an HTTP or MCP sender."
+  },
   "internal/redisstate/client.go|*Client.Ping|Do": {
     "count": 1,
     "reason": "Redis client health ping via Client.Do wrapper; not an HTTP or MCP sender."

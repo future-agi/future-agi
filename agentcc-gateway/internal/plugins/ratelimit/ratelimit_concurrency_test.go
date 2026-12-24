@@ -195,7 +195,7 @@ func TestOME1159DSettleAdjustsTheLocalMirror(t *testing.T) {
 	if !d.Allowed || d.Local {
 		t.Fatalf("reservation: %+v, want admitted by Redis", d)
 	}
-	rl.Settle([]string{"org:a:tpm"}, d.Window, -900, false) // used 100 of 1000
+	rl.Settle([]string{"org:a:tpm"}, d, -900) // used 100 of 1000
 	srv.full.Store(true)
 	if d := rl.AllowN(checks()); !d.Allowed || !d.Local {
 		t.Fatalf("fallback after settling to 100 of 1000: %+v, want admitted locally", d)

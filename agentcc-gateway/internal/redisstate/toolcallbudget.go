@@ -45,9 +45,13 @@ func (s *ToolCallBudgetStore) do(ctx context.Context, fn func(context.Context, r
 	if s == nil || s.client == nil {
 		return ErrToolCallsNeedRedis
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
+	ctx, cancel := toolCallContext(ctx)
 	defer cancel()
 	return s.client.Do(func(r redis.UniversalClient) error { return fn(ctx, r) })
+}
+
+func toolCallContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
 }
 
 // Rate checks all matching ceilings atomically. Redis owns the clock/window;
@@ -110,7 +114,9 @@ return 0
 `)
 
 // GiveBack takes back what Rate added to limits for a call that was refused after
-// it. A minute that has ended keeps its count, and the next one is not touched.
+// it. A minute that has ended keeps its count, and the next one is not touched. It
+// is sent once: a call that stays counted takes a place until the minute ends, one
+// that is taken out twice lets another through.
 func (s *ToolCallBudgetStore) GiveBack(ctx context.Context, limits []ToolCallLimit) error {
 	keys, minutes := limitArgs(limits)
 	if len(keys) == 0 {
@@ -119,7 +125,12 @@ func (s *ToolCallBudgetStore) GiveBack(ctx context.Context, limits []ToolCallLim
 	for i, limit := range limits {
 		minutes[i] = limit.ends
 	}
-	return s.do(ctx, func(ctx context.Context, r redis.UniversalClient) error {
+	if s == nil || s.client == nil {
+		return ErrToolCallsNeedRedis
+	}
+	ctx, cancel := toolCallContext(ctx)
+	defer cancel()
+	return s.client.DoOnce(func(r redis.UniversalClient) error {
 		return toolRateGiveBack.Run(ctx, r, keys, minutes...).Err()
 	})
 }
@@ -172,7 +183,9 @@ func (s *ToolCallBudgetStore) Reserve(ctx context.Context, hold string, limits [
 }
 
 // toolFinish: KEYS as toolReserve; ARGV are hold field, settled or void,
-// TTL, then matching per-tool fields. Replay state lives until run expiry.
+// TTL, then matching per-tool fields. Replay state of a call that was sent lives
+// until run expiry. One that was not sent leaves nothing, so a caller that keeps
+// asking and is refused does not make the run's state grow.
 var toolFinish = redis.NewScript(toolScopeExpiryLua + `
 if redis.call('HGET',KEYS[3],ARGV[1])~='held' then return 0 end
 if ARGV[2]=='void' then
@@ -182,8 +195,10 @@ if ARGV[2]=='void' then
    redis.call('HINCRBY',KEYS[3],ARGV[i],-1)
   end
  end
+ redis.call('HDEL',KEYS[3],ARGV[1])
+else
+ redis.call('HSET',KEYS[3],ARGV[1],ARGV[2])
 end
-redis.call('HSET',KEYS[3],ARGV[1],ARGV[2])
 expireScope(ARGV[3])
 return 1
 `)

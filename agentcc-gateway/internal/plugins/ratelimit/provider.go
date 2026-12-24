@@ -15,8 +15,7 @@ import (
 
 type providerSlotHold struct {
 	tpmKey        string
-	window        int64
-	tpmLocal      bool
+	decision      redisstate.LimitDecision
 	leaseKey      string
 	leaseID       string
 	leaseLocal    bool
@@ -92,7 +91,7 @@ func (h *ProviderHold) releaseSlot(s *providerSlotHold, tpmDelta int64) {
 		h.plugin.activeLeases.Add(-1)
 	}
 	if s.tpmKey != "" && tpmDelta != 0 {
-		h.plugin.multi.Settle([]string{s.tpmKey}, s.window, tpmDelta, s.tpmLocal)
+		h.plugin.multi.Settle([]string{s.tpmKey}, s.decision, tpmDelta)
 	}
 }
 
@@ -240,8 +239,7 @@ func (p *Plugin) admitProviderBucket(
 	slot := &providerSlotHold{}
 	if bucket.TPM > 0 {
 		slot.tpmKey = tpmKey
-		slot.window = d.Window
-		slot.tpmLocal = d.Local
+		slot.decision = d
 	}
 	if leaseID != "" {
 		slot.leaseKey = concKey

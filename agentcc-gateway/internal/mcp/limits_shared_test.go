@@ -193,8 +193,8 @@ func TestCallCountsMCPFirstThenV6(t *testing.T) {
 }
 
 // Every key a counted tool call leaves (run counter, per-tool counter and the
-// per-call holds, settled or voided) expires with the run scope; none
-// persists to grow Redis per call.
+// holds of the calls that were sent) expires with the run scope; none
+// persists to grow Redis per call. A voided hold leaves nothing.
 func TestW5bToolLimitKeysExpire(t *testing.T) {
 	for _, row := range []struct {
 		name string
@@ -232,13 +232,13 @@ func TestW5bToolLimitKeysExpire(t *testing.T) {
 				t.Fatal(err)
 			}
 			// One canonical run counter plus one hash: per-tool counts and
-			// both holds are fields that cannot expire independently.
+			// the settled hold are fields that cannot expire independently.
 			if len(keys) != 2 {
 				t.Fatalf("keys %v", keys)
 			}
 			run := mc6Key(org, call().Agent.BudgetScope, "calls")
 			fields, err := r.HGetAll(ctx, run+":state").Result()
-			if err != nil || len(fields) != 3 || fields[settled.(*toolCountHold).id] != "settled" || fields[voided.(*toolCountHold).id] != "void" {
+			if err != nil || len(fields) != 2 || fields[settled.(*toolCountHold).id] != "settled" || fields[voided.(*toolCountHold).id] != "" {
 				t.Fatalf("run state %v: %v", fields, err)
 			}
 			// PEXPIRETIME measures the stored deadline, not two PTTL reads

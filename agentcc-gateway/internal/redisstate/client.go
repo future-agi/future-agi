@@ -199,6 +199,21 @@ func (c *Client) Do(fn func(rdb redis.UniversalClient) error) error {
 	return err
 }
 
+// DoOnce is Do for a command that must not run twice, such as one that takes
+// something out of a counter. The client sends a command again when the connection
+// ends before the answer, and Redis can have run it by then. fn gets a client on
+// the same connections that sends each command once.
+func (c *Client) DoOnce(fn func(rdb redis.UniversalClient) error) error {
+	return c.Do(func(rdb redis.UniversalClient) error {
+		if client, ok := rdb.(*redis.Client); ok {
+			once := client.WithTimeout(client.Options().ReadTimeout)
+			once.Options().MaxRetries = 0 // of the copy
+			rdb = once
+		}
+		return fn(rdb)
+	})
+}
+
 // askRedis finishes a probe whose caller ended it: the breaker sends one PING
 // on the client's own timeout, and its result counts like that of any command.
 // It does not count once the breaker has closed or opened again since. A
