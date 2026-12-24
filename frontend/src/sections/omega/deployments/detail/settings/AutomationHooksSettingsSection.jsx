@@ -16,6 +16,7 @@ import { newIdempotencyKey } from "../../api/idempotency";
 import { isBusy, liveRevisionOf } from "../../lib/format";
 import {
   CopyableValue,
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -23,6 +24,11 @@ import {
   errorText,
   isFeatureUnavailable,
 } from "./SettingsPrimitives";
+
+/** What a row is called, there and in the question before it goes. */
+const cronName = (job) => `${job.schedule} · ${job.method} ${job.path}`;
+const notificationName = (rule) =>
+  `${rule.kind || "webhook"}: ${(rule.events || []).join(", ")}`;
 
 function CronJobsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
@@ -189,7 +195,7 @@ function CronJobsCard({ deployment, canManage }) {
                   >
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                       <Typography typography="s2" sx={{ fontFamily: MONO_FONT, fontWeight: 600 }}>
-                        {job.schedule} · {job.method} {job.path}
+                        {cronName(job)}
                       </Typography>
                       <Chip
                         size="small"
@@ -234,16 +240,15 @@ function CronJobsCard({ deployment, canManage }) {
                           >
                             Run now
                           </Button>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            color="error"
+                          <DangerButton
+                            title="Delete this cron job?"
+                            description={`${cronName(job)} runs no more, and the list of its past runs is deleted with it.`}
                             disabled={pending}
-                            onClick={() => handleDelete(job.id)}
-                            data-testid={`cron-delete-${job.id}`}
+                            onConfirm={() => handleDelete(job.id)}
+                            testId={`cron-delete-${job.id}`}
                           >
                             Delete
-                          </Button>
+                          </DangerButton>
                         </>
                       ) : null}
                     </Box>
@@ -449,12 +454,14 @@ function DeployHooksCard({ deployment, canManage }) {
             label={`Trigger URL for ${createdHook.name}`}
             value={createdHook.url}
             testId="deploy-hook-url-reveal"
+            secret
           />
           {createdHook.token ? (
             <CopyableValue
               label="Bearer token (shown once)"
               value={createdHook.token}
               testId="deploy-hook-token-reveal"
+              secret
             />
           ) : null}
         </Box>
@@ -509,16 +516,15 @@ function DeployHooksCard({ deployment, canManage }) {
                       >
                         Rotate
                       </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color="error"
+                      <DangerButton
+                        title={`Revoke the deploy hook ${h.name}?`}
+                        description="Whatever calls its address can no longer start a deploy. A new hook gets another address and token."
                         disabled={pending}
-                        onClick={() => handleRevoke(h.id)}
-                        data-testid={`deploy-hook-revoke-${h.id}`}
+                        onConfirm={() => handleRevoke(h.id)}
+                        testId={`deploy-hook-revoke-${h.id}`}
                       >
                         Revoke
-                      </Button>
+                      </DangerButton>
                     </Box>
                   ) : null}
                 </Box>
@@ -823,19 +829,18 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                   }}
                 >
                   <Typography typography="s2">
-                    {(r.kind || "webhook")}: {(r.events || []).join(", ")}
+                    {notificationName(r)}
                   </Typography>
                   {canManage ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      color="error"
+                    <DangerButton
+                      title="Remove this notification?"
+                      description={`${notificationName(r)}. Nobody is told about these events through it any more.`}
                       disabled={pending}
-                      onClick={() => handleDelete(r.id)}
-                      data-testid={`notification-delete-${r.id}`}
+                      onConfirm={() => handleDelete(r.id)}
+                      testId={`notification-delete-${r.id}`}
                     >
                       Remove
-                    </Button>
+                    </DangerButton>
                   ) : null}
                 </Box>
               ))}
