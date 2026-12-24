@@ -595,10 +595,12 @@ def test_webhooks_that_answer_only_some_requests_leave_room_for_the_others(
         slow_failures.add(slow, 1, answered_since=True)
         make_event("slow", webhook=slow)
     make_event("answered")
-    # Every request stays open until those that may be open together are.
-    receiver.on_post = _until(
+    # Every request stays open until those that may be open together are, and long
+    # enough after that for one that may not.
+    may_be_open = _until(
         lambda: '"answered"' in receiver.sent and _most_slow_ones(receiver) >= 9
     )
+    receiver.on_post = lambda: (may_be_open(), time.sleep(0.5))
 
     assert deliver_webhook_events() == {"delivered": 16, "failed": 0}
     assert _most_slow_ones(receiver) == 9
