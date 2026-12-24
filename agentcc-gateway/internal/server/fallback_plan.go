@@ -213,8 +213,16 @@ func (h *Handlers) fixFallbackRoute(rc *models.RequestContext) {
 // when no provider resolves model, the model the request's first attempt was
 // to be routed with, while routing is still choosing it. rc.Model is final by
 // then (resolveRoute renames it before provider resolution).
+//
+// A model with its routing suffix ("openai/gpt-4o:nitro") is not covered by the
+// chain of the plain name here: resolution asks for it without the suffix next
+// (resolveProviderOrgFirst), and the provider it names may serve that.
 func (h *Handlers) provisionalFallbackRoute(rc *models.RequestContext, model string) models.FallbackRoute {
-	return h.fallbackRouteFor(rc, rc.Model, model)
+	route := h.fallbackRouteFor(rc, rc.Model, model)
+	if _, _, suffixed := stripModelVariantSuffix(model); suffixed {
+		return route.WithoutPlain()
+	}
+	return route
 }
 
 // fallbackRouteFor is the route of a request routed under requested whose

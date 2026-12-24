@@ -26,7 +26,9 @@ func TestFallbackChainCoversTheModelNamedWithItsProvider(t *testing.T) {
 		"platform": {BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"gpt-4o"}},
 		"deepseek": {BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"writer"}},
 		"own":      {BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"other"}},
-	}})
+	}, Routing: config.RoutingConfig{Targets: map[string][]config.RoutingTargetConfig{
+		"platform/pooled": {{Provider: "platform", ModelOverride: "gpt-4o"}, {Provider: "deepseek", ModelOverride: "writer"}},
+	}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +55,7 @@ func TestFallbackChainCoversTheModelNamedWithItsProvider(t *testing.T) {
 		{"a model whose own name has a slash is another model", "mistral/writer", "mistral/writer", map[string][]string{"writer": {"spare"}}, nil, nil},
 		{"also when the gateway has a provider of that name", "deepseek/writer", "deepseek/writer", map[string][]string{"writer": {"spare"}}, nil, nil},
 		{"such a model named with its provider", "router/deepseek/writer", "router/deepseek/writer", map[string][]string{"deepseek/writer": {"spare"}}, nil, []string{"spare"}},
+		{"a model the gateway routes under its whole name", "platform/pooled", "platform/pooled", map[string][]string{"pooled": {"spare"}}, nil, nil},
 		{"another model's chain", "own/writer", "own/writer", map[string][]string{"reader": {"spare"}}, nil, nil},
 		{"config.yaml's chain, when the org has none", "platform/gpt-4o", "platform/gpt-4o", nil, map[string][]string{"gpt-4o": {"spare"}}, []string{"spare"}},
 		{"config.yaml's chain is not added to the org's", "own/writer", "own/writer", map[string][]string{"reader": {"spare"}}, map[string][]string{"writer": {"node"}}, nil},
@@ -142,6 +145,65 @@ func TestModelFallbackServesTheModelNamedWithItsProvider(t *testing.T) {
 					t.Errorf("x-agentcc-provider = %q, want spare", got)
 				}
 			})
+		}
+	}
+}
+
+// Resolution asks for "main/writer:nitro" first and for "main/writer" next. The
+// chain of "writer" must not answer in between: the provider may be healthy.
+func TestARoutingSuffixKeepsTheProviderTheRequestNames(t *testing.T) {
+	var calls []string
+	serve := func(name string) config.ProviderConfig {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				return // the gateway warms the connection
+			}
+			calls = append(calls, name)
+			var body bytes.Buffer
+			_, _ = body.ReadFrom(r.Body)
+			if strings.Contains(body.String(), `"stream":true`) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"c","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+		}))
+		t.Cleanup(srv.Close)
+		return config.ProviderConfig{BaseURL: srv.URL + "/v1", APIKey: "k", APIFormat: "openai"}
+	}
+	cfg := config.DefaultConfig()
+	mainProvider, spare := serve("main"), serve("spare")
+	mainProvider.Models, spare.Models = []string{"writer"}, []string{"spare-mini"}
+	cfg.Providers = map[string]config.ProviderConfig{"main": mainProvider, "spare": spare}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
+	key, raw := keys.Create("key", "owner", nil, nil, map[string]string{"org_id": "org"}, "off")
+	key.KeyType = "internal"
+	h := NewHandlers(registry, pipeline.NewEngine(authplugin.New(keys, true)), 1<<20, 5*time.Second, 10*time.Second,
+		nil, nil, nil,
+		routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)),
+		nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, tenant.NewStore(), providers.NewOrgProviderCache(cfg.Providers, false), keys)
+	h.setNodeFallbackPlans(routing.NewModelFallbacks(map[string][]string{"writer": {"spare-mini"}}))
+
+	for _, model := range []string{"main/writer:nitro", "main/writer:floor"} {
+		for path, handle := range map[string]http.HandlerFunc{"/v1/chat/completions": h.ChatCompletion, "/v1/messages": h.AnthropicMessages} {
+			for _, stream := range []string{"false", "true"} {
+				t.Run(path+" "+model+" stream="+stream, func(t *testing.T) {
+					calls = nil
+					req := httptest.NewRequest(http.MethodPost, path,
+						strings.NewReader(`{"model":"`+model+`","max_tokens":8,"stream":`+stream+`,"messages":[{"role":"user","content":"hi"}]}`))
+					req.Header.Set("Authorization", "Bearer "+raw)
+					rec := httptest.NewRecorder()
+					handle(rec, req)
+					if rec.Code != http.StatusOK || !slices.Equal(calls, []string{"main"}) {
+						t.Fatalf("status = %d, calls = %v, want 200 from main; %s", rec.Code, calls, rec.Body)
+					}
+				})
+			}
 		}
 	}
 }

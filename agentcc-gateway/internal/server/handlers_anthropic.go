@@ -142,9 +142,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	// Only lossless native pass-through may forward those fields unchanged.
 	managed := credentialType(rc) == models.CredentialManaged
 	ap, native := provider.(providers.AnthropicNativeProvider)
-	nativePassThrough := native && !managed && !h.messagesRoutingChain(rc, orgCfg, func() bool {
-		return messagesNativeOnly(rc, body, anthropicHeaders, unreadable)
-	})
+	nativePassThrough := native && !managed && !h.messagesRoutingChain(rc, orgCfg)
 	if !nativePassThrough {
 		if rc.Routing.ComputerUse.Required {
 			writeAnthropicErrorFromError(w, computerUseUnavailable())
@@ -240,7 +238,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 
 	if _, native := provider.(providers.AnthropicNativeProvider); native && !managed {
 		// Canonical adapters do not forward native version/beta headers.
-		if messagesNativeHeaders(anthropicHeaders) {
+		if anthropicHeaders["anthropic-beta"] != "" || (anthropicHeaders["anthropic-version"] != "" && anthropicHeaders["anthropic-version"] != "2023-06-01") {
 			writeAnthropicErrorFromError(w, models.ErrBadRequest("messages_routing_translation_unsupported",
 				"Native version or beta headers cannot be preserved by the configured Messages routing chain"))
 			return

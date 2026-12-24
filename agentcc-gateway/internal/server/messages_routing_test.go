@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -228,47 +229,118 @@ func TestMessagesRoutingNativeOnlyRefusedNotDropped(t *testing.T) {
 	}
 }
 
-// The chain of the plain name covers "alpha/org-model" too, but a call that only
-// the pass-through can carry keeps it, as it does without a chain.
-func TestMessagesUnderTheFullIDKeepWhatOnlyPassThroughCarries(t *testing.T) {
-	const chains = `{"model_fallbacks":{"org-model":["org-model-2"],"org-model-2":["org-model"]}}`
-	for _, tt := range []struct{ name, extra, beta string }{
-		{"cached system prompt", `,"system":[{"type":"text","text":"x","cache_control":{"type":"ephemeral"}}]`, ""},
-		{"thinking", `,"thinking":{"type":"enabled","budget_tokens":1024}`, ""},
-		{"metadata", `,"metadata":{"user_id":"u"}`, ""},
-		{"beta header", "", "synthetic-native-feature"},
+// A chain saved for "org-model" leaves a call for "alpha/org-model" on the
+// pass-through: the provider gets the body as written and the caller its answer,
+// also where the canonical path would change one of them without a word.
+func TestMessagesUnderTheFullIDPassThroughAsWritten(t *testing.T) {
+	const answer = `{"id":"msg_1","type":"message","role":"assistant","model":"writer","content":[{"type":"text","text":"ok"}],"stop_reason":"stop_sequence","stop_sequence":"###","usage":{"input_tokens":3,"output_tokens":1}}`
+	const events = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"writer\",\"content\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":0}}}\n\n" +
+		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":1}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+	const tooLarge = `{"type":"error","error":{"type":"request_too_large","message":"too large"}}`
+	var status int
+	var sent map[string]json.RawMessage
+	calls := 0
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			return // the gateway warms the connection
+		}
+		calls++
+		sent = nil
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		switch {
+		case status != 200:
+			w.WriteHeader(status)
+			io.WriteString(w, tooLarge)
+		case string(sent["stream"]) == "true":
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, events)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, answer)
+		}
+	}))
+	t.Cleanup(provider.Close)
+	srv := r7Gateway(t, map[string]r7Op{"alpha": {&r7Upstream{Server: provider}, []string{"writer", "spare"}}}, func(cfg *config.Config) {
+		p := cfg.Providers["alpha"]
+		p.APIFormat = "anthropic"
+		cfg.Providers["alpha"] = p
+	})
+	r7Push(t, srv, r7OrgA, `{"providers":{"alpha":{"api_key":"org-alpha-key","api_format":"anthropic","models":["writer","spare"],"enabled":true}},"routing":{"model_fallbacks":{"writer":["spare"]}}}`)
+
+	long := strings.Repeat("documents_", 7)
+	for _, tt := range []struct {
+		name, extra, beta string
+		status            int
+	}{
+		{name: "stop sequences", extra: `,"stop_sequences":["###"]`, status: 200},
+		{name: "two text blocks", extra: `,"messages":[{"role":"user","content":[{"type":"text","text":"Total: 1"},{"type":"text","text":"2 items"}]}]`, status: 200},
+		{name: "a system message between the others", extra: `,"messages":[{"role":"user","content":"a"},{"role":"system","content":"be short"},{"role":"user","content":"b"}]`, status: 200},
+		{name: "tool names over 64 characters", extra: `,"tools":[{"name":"` + long + `search","input_schema":{"type":"object"}},{"name":"` + long + `delete","input_schema":{"type":"object"}}]`, status: 200},
+		{name: "a cached system prompt", extra: `,"system":[{"type":"text","text":"x","cache_control":{"type":"ephemeral"}}]`, status: 200},
+		{name: "thinking", extra: `,"thinking":{"type":"enabled","budget_tokens":1024}`, status: 200},
+		{name: "a beta header", beta: "synthetic-native-feature", status: 200},
+		{name: "a request the provider finds too large", status: 413},
 	} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%v", tt.name, stream), func(t *testing.T) {
-				srv, up := messagesRoutingGateway(t, true, chains)
-				call := func(model string) *httptest.ResponseRecorder {
-					body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hello"}],"max_tokens":32,"stream":%v%s}`, model, stream, tt.extra)
-					req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
-					req.Header.Set("x-api-key", r7CustA)
-					if tt.beta != "" {
-						req.Header.Set("anthropic-beta", tt.beta)
-					}
-					w := httptest.NewRecorder()
-					srv.httpServer.Handler.ServeHTTP(w, req)
-					return w
+				status, calls = tt.status, 0
+				messages := `,"messages":[{"role":"user","content":"hello"}]`
+				if strings.Contains(tt.extra, `"messages"`) {
+					messages = ""
 				}
-				if w := call("alpha/org-model-2"); w.Code != 200 || len(up.snapshot()) != 1 {
-					t.Fatalf("healthy provider -> %d %s, calls %v", w.Code, w.Body, up.snapshot())
+				body := fmt.Sprintf(`{"model":"alpha/writer","max_tokens":32,"stream":%v%s%s}`, stream, messages, tt.extra)
+				req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
+				req.Header.Set("x-api-key", r7CustA)
+				if tt.beta != "" {
+					req.Header.Set("anthropic-beta", tt.beta)
 				}
-				// org-model fails: the provider's error, and no other model.
-				if w := call("alpha/org-model"); w.Code < 500 || len(up.snapshot()) != 2 {
-					t.Fatalf("failing provider -> %d %s, calls %v", w.Code, w.Body, up.snapshot())
+				w := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(w, req)
+
+				if w.Code != tt.status || calls != 1 {
+					t.Fatalf("status = %d after %d calls, want %d after one; %s", w.Code, calls, tt.status, w.Body)
+				}
+				var want map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(body), &want); err != nil {
+					t.Fatal(err)
+				}
+				want["model"] = json.RawMessage(`"writer"`)
+				if !reflect.DeepEqual(sent, want) {
+					t.Errorf("the provider got\n%s\nwant\n%s", sent, want)
+				}
+				if tt.status != 200 {
+					return
+				}
+				if !stream && w.Body.String() != answer {
+					t.Errorf("the caller got %s", w.Body)
+				}
+				if stream && !strings.Contains(w.Body.String(), `"stop_reason":"refusal"`) {
+					t.Errorf("the caller got %s", w.Body)
 				}
 			})
 		}
 	}
-	for _, stream := range []bool{false, true} {
-		t.Run(fmt.Sprintf("plain text/stream=%v", stream), func(t *testing.T) {
-			srv, up := messagesRoutingGateway(t, true, chains)
-			w := messagesRoutingCall(srv, r7CustA, "alpha/org-model", stream, "")
-			if w.Code != 200 || !strings.Contains(w.Body.String(), `"model":"org-model-2"`) || len(up.snapshot()) != 2 {
-				t.Fatalf("fallback -> %d %s, calls %v", w.Code, w.Body, up.snapshot())
-			}
-		})
+}
+
+// Such a call has no fallback. One under the plain name, or with a chain saved
+// for the whole id, has it.
+func TestMessagesFallbackNeedsAChainForTheIDAsNamed(t *testing.T) {
+	for _, tt := range []struct {
+		model, chain string
+		calls        int
+	}{
+		{"alpha/org-model", "org-model", 1},
+		{"alpha/org-model", "alpha/org-model", 2},
+		{"org-model", "org-model", 2},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s with a chain for %s/stream=%v", tt.model, tt.chain, stream), func(t *testing.T) {
+				srv, up := messagesRoutingGateway(t, true, `{"model_fallbacks":{"`+tt.chain+`":["org-model-2"]}}`)
+				w := messagesRoutingCall(srv, r7CustA, tt.model, stream, "")
+				if (w.Code == 200) != (tt.calls == 2) || len(up.snapshot()) != tt.calls {
+					t.Fatalf("-> %d %s, calls %v, want %d", w.Code, w.Body, up.snapshot(), tt.calls)
+				}
+			})
+		}
 	}
 }

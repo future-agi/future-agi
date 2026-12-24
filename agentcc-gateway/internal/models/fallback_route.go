@@ -59,6 +59,12 @@ func (r FallbackRoute) Inherit() string { return r.inherit }
 // request names no provider.
 func (r FallbackRoute) Plain() string { return r.plain }
 
+// WithoutPlain is r without the name Plain returns.
+func (r FallbackRoute) WithoutPlain() FallbackRoute {
+	r.plain = ""
+	return r
+}
+
 // Declares reports whether the request sent its own models[].
 func (r FallbackRoute) Declares() bool { return r.declares }
 

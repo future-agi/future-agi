@@ -314,8 +314,9 @@ Proof: `TestModelTimeoutCoversTheModelNamedWithItsProvider`,
 
 **Who notices:** an organization that set a timeout under a model's plain name
 and calls it as `provider/model`: a longer one now gives the call its time, and
-a shorter one ends it sooner, with its retries and a stream that is still
-running. **What to do:** nothing, or save another timeout for the whole id.
+a shorter one ends it sooner, with its retries and a stream that is silent for
+that long. On `/v1/messages` such a timeout ends the whole call, so no fallback
+follows it. **What to do:** nothing, or save another timeout for the whole id.
 
 ### A fallback chain covers the model named with its provider
 
@@ -326,21 +327,23 @@ running. **What to do:** nothing, or save another timeout for the whole id.
   provider's error and no other model was tried.
 - A chain saved for the whole id still wins. `deepseek/deepseek-r1` on OpenRouter
   is a name of its own, as for model timeouts above.
-- `POST /v1/messages` under the whole id keeps going to an Anthropic provider as
-  written when the request holds what only that provider can read, such as a
-  cached system prompt, thinking or a beta header. Such a request has no fallback,
-  as before.
+- `POST /v1/messages` to an Anthropic provider of your own is different: a call
+  under the whole id still goes to it as written, without a fallback, as before.
+  A chain saved for the whole id still runs there, and with it the request is
+  translated.
 - The models a chain may reach do not change: the key's models, providers,
   groups and budgets are checked on every one of them, as before.
 
 Proof: `TestFallbackChainCoversTheModelNamedWithItsProvider`,
 `TestModelFallbackServesTheModelNamedWithItsProvider`,
-`TestMessagesUnderTheFullIDKeepWhatOnlyPassThroughCarries`
+`TestMessagesUnderTheFullIDPassThroughAsWritten`
 
 **Who notices:** an organization with a chain that calls the model as
 `provider/model`: when that provider fails, the next model answers and its
-price applies. **What to do:** nothing. To send a chat request without a
-fallback, add the header `x-agentcc-config: {"fallback": {"enabled": false}}`.
+price applies. That holds for a request with `provider.allow_fallbacks: false`
+too: it limits the providers of a model, not the chain. **What to do:** nothing.
+To send a chat request without a fallback, add the header
+`x-agentcc-config: {"fallback": {"enabled": false}}`.
 
 ### Failover and fallback models follow the provider's own status
 
