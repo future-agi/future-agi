@@ -647,7 +647,7 @@ const DEFAULT_PROJECT_OPTIONS = [{ value: "", label: "All Projects" }];
 // Observe catalog subscription so the picker and the empty-state decision
 // never disagree about freshness.
 export default function ErrorFeedFilters({
-  selected,
+  selected = [],
   onClearSelection,
   projectOptions = DEFAULT_PROJECT_OPTIONS,
   stats = null,
