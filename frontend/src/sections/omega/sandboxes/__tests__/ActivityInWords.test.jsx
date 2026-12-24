@@ -127,6 +127,17 @@ describe("how an action ended", () => {
     expect(shown).not.toHaveTextContent("Tried to");
   });
 
+  it("a snapshot that was saved is not called tried when its sandbox had trouble afterwards", async () => {
+    const saved = { snapshotId: "snap_1", operationCompleted: true };
+    const [done, not] = await show(
+      line("sandbox.snapshot", saved, "sandboxes_unavailable", 1),
+      line("sandbox.snapshot", {}, "sandboxes_unavailable", 2),
+    );
+    expect(done).toHaveTextContent("Took a snapshot");
+    expect(done).toHaveTextContent("sandboxes unavailable");
+    expect(not).toHaveTextContent("Tried to take a snapshot");
+  });
+
   it("says when a refused deletion of a folder may have removed some of it", async () => {
     const all = { path: "old", recursive: true };
     const one = { path: "old", recursive: false };

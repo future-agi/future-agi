@@ -37,6 +37,8 @@ function readOutcome({ verb, outcome, detail }) {
   let done = quiet || (runs && FAILED.has(outcome));
   // The connection to it broke: it may have run in part, or not at all.
   if (runs && outcome === "runtime_error") done = null;
+  // The server's own word: only what comes after it went wrong.
+  if (detail?.operationCompleted === true) done = true;
   return {
     ok,
     quiet,
@@ -100,7 +102,7 @@ function detailText(line, { done }) {
   if (typeof d.from === "string" && typeof d.to === "string")
     parts.push(`${d.from} → ${d.to}`);
   if (d.recursive === true) parts.push("and everything in it");
-  // Such a deletion stops at the first thing it can't remove.
+  // Such a deletion removes what it can.
   if (d.recursive === true && !done && line.outcome !== "not_found")
     parts.push("some of it may be gone");
   if (typeof d.bytes === "number") parts.push(formatBytes(d.bytes));
