@@ -38,9 +38,11 @@ type Plugin struct {
 	// sender sends every alert in the background: the engine waits for this
 	// plugin before the request ends, so a slow channel would hold it up.
 	sender *alertpkg.Sender
-	// stopQuiet ends the timer of WatchQuiet and waits for its last check. nil
-	// when no timer runs.
-	stopQuiet func()
+	// stopQuiet ends the timer of WatchQuiet, and quietEnded is closed after its
+	// last check. Both are nil when there is no timer.
+	stopQuiet  func()
+	quietEnded chan struct{}
+	inProgress requestsInProgress
 }
 
 // orgRules is what one org's rules hand on when they are rebuilt, keyed by rule
@@ -71,9 +73,7 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 // Close takes no more alerts and waits, until ctx ends, for the sends that are
 // running. It returns how many had not ended by then.
 func (p *Plugin) Close(ctx context.Context) (unsent int) {
-	if p.stopQuiet != nil {
-		p.stopQuiet()
-	}
+	p.StopQuiet()
 	return p.sender.Close(ctx)
 }
 
@@ -82,14 +82,15 @@ func (p *Plugin) Close(ctx context.Context) (unsent int) {
 const QuietInterval = 10 * time.Second
 
 // WatchQuiet checks the rules for too little traffic every interval until
-// Close: no request ends while they come true. Only for the one gateway of an
-// install. Each gateway counts its own requests, so one of several would report
-// the traffic that went to the others as missing. Call it once.
+// StopQuiet or Close: no request ends while they come true. Only for the one
+// gateway of an install. Each gateway counts its own requests, so one of several
+// would report the traffic that went to the others as missing. Call it once,
+// before the first request.
 func (p *Plugin) WatchQuiet(interval time.Duration) {
-	stop, done := make(chan struct{}), make(chan struct{})
-	p.stopQuiet = sync.OnceFunc(func() { close(stop); <-done })
+	stop, ended := make(chan struct{}), make(chan struct{})
+	p.stopQuiet, p.quietEnded = sync.OnceFunc(func() { close(stop) }), ended
 	go func() {
-		defer close(done)
+		defer close(ended)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -103,22 +104,114 @@ func (p *Plugin) WatchQuiet(interval time.Duration) {
 	}()
 }
 
+// StopQuiet ends the timer of WatchQuiet and waits for its last check. A gateway
+// that is stopping gets no requests, and that is no pause to report.
+func (p *Plugin) StopQuiet() {
+	if p.stopQuiet != nil {
+		p.stopQuiet()
+		<-p.quietEnded
+	}
+}
+
+// WatchesQuiet reports whether the timer of WatchQuiet runs.
+func (p *Plugin) WatchesQuiet() bool {
+	if p.quietEnded == nil {
+		return false
+	}
+	select {
+	case <-p.quietEnded:
+		return false
+	default:
+		return true
+	}
+}
+
+// requestsInProgress counts the requests that began and have not ended. A rule
+// counts a request only when it ends, so without this a request longer than the
+// rule's window reads as no traffic.
+type requestsInProgress struct {
+	mu    sync.Mutex
+	byOrg map[string]int // "" counts every request
+	begun map[*models.RequestContext]*begunRequest
+}
+
+type begunRequest struct {
+	orgID string
+	stop  func() bool // of the wait for the end of its context
+}
+
+// begin counts rc until end, or until ctx ends: a request that never reaches
+// end does not count for ever.
+func (q *requestsInProgress) begin(ctx context.Context, rc *models.RequestContext) {
+	if ctx.Done() == nil {
+		return
+	}
+	r := &begunRequest{orgID: rc.Metadata[tenant.MetadataKeyOrgID]}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.begun == nil {
+		q.byOrg, q.begun = make(map[string]int), make(map[*models.RequestContext]*begunRequest)
+	}
+	q.remove(rc, q.begun[rc])
+	q.begun[rc] = r
+	q.add(r.orgID, 1)
+	r.stop = context.AfterFunc(ctx, func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		q.remove(rc, r)
+	})
+}
+
+func (q *requestsInProgress) end(rc *models.RequestContext) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if r := q.begun[rc]; r != nil {
+		r.stop()
+		q.remove(rc, r)
+	}
+}
+
+func (q *requestsInProgress) any(orgID string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.byOrg[orgID] > 0
+}
+
+// remove takes r out if rc still stands for it. The caller holds the lock.
+func (q *requestsInProgress) remove(rc *models.RequestContext, r *begunRequest) {
+	if r != nil && q.begun[rc] == r {
+		delete(q.begun, rc)
+		q.add(r.orgID, -1)
+	}
+}
+
+func (q *requestsInProgress) add(orgID string, n int) {
+	for _, id := range slices.Compact([]string{"", orgID}) {
+		if q.byOrg[id] += n; q.byOrg[id] == 0 {
+			delete(q.byOrg, id)
+		}
+	}
+}
+
 // checkQuiet sends the alerts of the quiet rules that are true now. It builds
-// the rules of an org that sent no request yet: its silence counts too.
+// the rules of an org that sent no request yet: its silence counts too. An org
+// with a request in progress has traffic.
 func (p *Plugin) checkQuiet() {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("alert check panicked", "panic", r, "stack", string(debug.Stack()))
 		}
 	}()
-	if p.enabled && p.manager != nil {
+	if p.enabled && p.manager != nil && !p.inProgress.any("") {
 		p.sender.EvaluateQuiet("", p.manager)
 	}
 	if p.tenantStore == nil {
 		return
 	}
-	for orgID, cfg := range p.tenantStore.GetAll() {
-		if cfg != nil && hasQuietRule(cfg.Alerting) {
+	for orgID := range p.tenantStore.GetAll() {
+		// Read again: a save since the list was made has its own rules.
+		cfg := p.tenantStore.Get(orgID)
+		if cfg != nil && hasQuietRule(cfg.Alerting) && !p.inProgress.any(orgID) {
 			p.sender.EvaluateQuiet(orgID, p.getOrgManager(orgID, cfg.Alerting))
 		}
 	}
@@ -151,18 +244,23 @@ func (p *Plugin) Name() string         { return "alerting" }
 func (p *Plugin) Priority() int        { return 997 }
 func (p *Plugin) IsPostParallel() bool { return true } // Metrics recording, safe to parallelize.
 
-// ProcessRequest is a no-op.
-func (p *Plugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
+// ProcessRequest notes the request as in progress, where a timer asks for it.
+func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if p.quietEnded != nil {
+		p.inProgress.begin(ctx, rc)
+	}
 	return pipeline.ResultContinue()
 }
 
 // ProcessResponse records request metrics and evaluates alert rules (global + per-org).
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	p.inProgress.end(rc)
 	// Collect metrics once.
 	metrics := p.collectMetrics(rc)
 
 	// Global alerting.
 	if p.enabled && p.manager != nil {
+		p.sender.EvaluatePause("", p.manager, alertpkg.Request{}, metrics, rc.Elapsed())
 		for metric, value := range metrics {
 			p.manager.Record(metric, value)
 		}
@@ -177,7 +275,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 			if orgCfg != nil && orgCfg.Alerting != nil && orgCfg.Alerting.Enabled {
 				orgMgr := p.getOrgManager(orgID, orgCfg.Alerting)
 				if orgMgr != nil {
-					orgMgr.RecordRequest(requestFacts(rc), metrics)
+					facts := requestFacts(rc)
+					p.sender.EvaluatePause(orgID, orgMgr, facts, metrics, rc.Elapsed())
+					orgMgr.RecordRequest(facts, metrics)
 					p.sender.Evaluate(orgID, orgMgr)
 				}
 			} else {

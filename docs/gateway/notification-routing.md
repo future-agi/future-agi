@@ -155,9 +155,13 @@ class, whatever its metric. The alert's webhook payload carries the rule's
 
 Rules are checked each time a request ends. A rule that no traffic can meet,
 such as `request_count < 1`, is also checked every 10 seconds, once it has
-counted one whole window. On a gateway with Redis (`redis.enabled`) it is
-checked only when a request ends: each gateway counts its own requests, and one
-of several can be idle while the others work.
+counted one whole window, unless a request is still running. Without a cooldown
+(`0s`) it sends one alert per window.
+
+On a gateway with Redis (`redis.enabled`) there is no such timer, because each
+gateway counts its own requests and one of several can be idle while the others
+work. A rule for no traffic then reports a pause only when traffic is back: with
+the first request after it.
 
 Organization alert rules run in the gateway's `alerting` plugin, which must be
 loaded (`alerting.enabled` in the gateway config).

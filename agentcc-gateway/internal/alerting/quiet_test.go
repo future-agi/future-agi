@@ -100,3 +100,67 @@ func TestEvaluateQuiet(t *testing.T) {
 		t.Fatalf("fired %v inside the cooldown", got)
 	}
 }
+
+// A rule without a cooldown is limited by the requests that fire it, and a pause
+// has none.
+func TestEvaluateQuiet_WithoutACooldownOncePerWindow(t *testing.T) {
+	ch := &captureChannel{}
+	r := NewRule("no traffic", "request_count", "<", 1, 50*time.Millisecond, 0, []string{"c"})
+	m := NewManagerWithChannels([]*Rule{r}, map[string]Channel{"c": ch})
+	s := NewSender()
+	started := time.Now()
+	for time.Since(started) < 300*time.Millisecond {
+		s.EvaluateQuiet("o", m)
+		time.Sleep(time.Millisecond)
+	}
+	windows := int(time.Since(started) / r.Window)
+	finish(t, s, 5*time.Second)
+	if got := len(ch.Alerts()); got < 2 || got > windows {
+		t.Fatalf("%d alerts in %d windows, want one for each window", got, windows)
+	}
+}
+
+// Where no timer runs, a pause is reported with the request that ends it, and is
+// checked before that request is counted.
+func TestEvaluatePause(t *testing.T) {
+	request := map[string]float64{"request_count": 1}
+	checkout := Request{KeyName: "checkout"}
+	tests := []struct {
+		name      string
+		condition string
+		threshold float64
+		filter    *Filter
+		paused    time.Duration
+		took      time.Duration
+		fires     bool
+	}{
+		{"the first request after a pause", "<", 1, nil, time.Minute, time.Second, true},
+		{"at most none", "<=", 0, nil, time.Minute, time.Second, true},
+		{"none", "==", 0, nil, time.Minute, time.Second, true},
+		{"of the filter's key", "<", 1, &Filter{APIKeys: []string{"checkout"}}, time.Minute, time.Second, true},
+		{"of another key", "<", 1, &Filter{APIKeys: []string{"search"}}, time.Minute, time.Second, false},
+		{"no whole window counted", "<", 1, nil, 59 * time.Second, time.Second, false},
+		{"the request ran for the whole window", "<", 1, nil, time.Minute, time.Minute, false},
+		{"still true once it is counted", "<", 3, nil, time.Minute, time.Second, false}, // Evaluate reports it
+		{"too much", ">=", 1, nil, time.Minute, time.Second, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ch := &captureChannel{}
+			r := NewRule("rule", "request_count", tt.condition, tt.threshold, time.Minute, time.Hour, []string{"c"}).WithFilter(tt.filter)
+			c := &clock{}
+			c.drive(r)
+			c.t = c.t.Add(tt.paused)
+			s := NewSender()
+			s.EvaluatePause("o", NewManagerWithChannels([]*Rule{r}, map[string]Channel{"c": ch}), checkout, request, tt.took)
+			finish(t, s, 5*time.Second)
+			alerts := ch.Alerts()
+			if fired := len(alerts) == 1; fired != tt.fires {
+				t.Fatalf("fired = %v, want %v", fired, tt.fires)
+			}
+			if tt.fires && alerts[0].Value != 0 {
+				t.Fatalf("value %v, want 0: the request that ends the pause is not part of it", alerts[0].Value)
+			}
+		})
+	}
+}

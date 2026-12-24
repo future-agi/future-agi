@@ -275,7 +275,8 @@ func (r *Rule) value() (value float64, ok bool) {
 
 // quiet reports whether r asks for too little: a window without a request
 // meets it. Such a rule comes true while nothing is counted, so it is also
-// checked on a timer (Sender.EvaluateQuiet), and only over a whole window of
+// checked on a timer (Sender.EvaluateQuiet) and before the request that ends the
+// pause is counted (Sender.EvaluatePause), and only over a whole window of
 // counts: until then a low count says when the counting began.
 func (r *Rule) quiet() bool {
 	switch r.Condition {
@@ -308,20 +309,32 @@ func (d delivery) send() {
 // Evaluate checks all rules and sends the alerts of those past their
 // threshold, one after another. A request path uses Sender.Evaluate.
 func (m *Manager) Evaluate() {
-	for _, d := range m.fire(false, func(string, int) bool { return true }) {
+	for _, d := range m.fire(nil, func(string, int) bool { return true }) {
 		d.send()
 	}
 }
 
-// fire checks all rules, or only the quiet ones, and returns the alerts of
-// those past their threshold. admit is asked before a rule fires, with its name
-// and its number of sends: a rule it refuses does not start its cooldown.
-func (m *Manager) fire(quietOnly bool, admit func(rule string, sends int) bool) []delivery {
+// fire checks all rules, or, when paused is set, the quiet ones that it takes,
+// and returns the alerts of those past their threshold. admit is asked before a
+// rule fires, with its name and its number of sends: a rule it refuses does not
+// start its cooldown.
+func (m *Manager) fire(paused func(r *Rule) bool, admit func(rule string, sends int) bool) []delivery {
 	var due []delivery
 	now := time.Now()
 	for _, r := range m.rules {
-		if quiet := r.quiet(); (quietOnly && !quiet) || (quiet && r.counter.Age() < r.Window) {
+		quiet, cooldown := r.quiet(), r.Cooldown
+		if quiet && r.counter.Age() < r.Window {
 			continue
+		}
+		if paused != nil {
+			if !quiet || !paused(r) {
+				continue
+			}
+			// No request limits how often a pause is checked, so a rule
+			// without a cooldown reports it once per window.
+			if cooldown == 0 {
+				cooldown = r.Window
+			}
 		}
 		value, ok := r.value()
 		if !ok || !conditionMet(value, r.Condition, r.Threshold) {
@@ -334,7 +347,7 @@ func (m *Manager) fire(quietOnly bool, admit func(rule string, sends int) bool) 
 				sends++
 			}
 		}
-		if !r.cooldown.claim(now, r.Cooldown, func() bool { return admit(r.Name, sends) }) {
+		if !r.cooldown.claim(now, cooldown, func() bool { return admit(r.Name, sends) }) {
 			continue
 		}
 

@@ -752,7 +752,7 @@ export default function AlertsSection({ tab = "rules" }) {
             : "Where a rule sends its notification."}
         </Typography>
         <Tooltip
-          title={`A rule runs only on a gateway that enforces org alerting. After a rule fires it waits its cooldown (${DEFAULT_ALERT_COOLDOWN} when none is set) before it can fire again; a 0s cooldown fires on every request past its threshold. Pause keeps the rule saved as Disabled; Resume does not switch org alerting on.`}
+          title={`A rule runs only on a gateway that enforces org alerting. After a rule fires it waits its cooldown (${DEFAULT_ALERT_COOLDOWN} when none is set) before it can fire again; a 0s cooldown fires on every request past its threshold, and once per window while there is too little traffic. Pause keeps the rule saved as Disabled; Resume does not switch org alerting on.`}
         >
           <IconButton size="small" aria-label="About alert rules">
             <Iconify icon="solar:info-circle-linear" width={16} />

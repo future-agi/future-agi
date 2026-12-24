@@ -605,7 +605,9 @@ fired; `fired_at` has the time. **What to do:** nothing.
   first request after the outage. The gateway checks such a rule every 10
   seconds, also for an organization that has sent no request since the start.
 - Such a rule first counts one whole window. It no longer fires on the first
-  request after the gateway starts or the rule is made.
+  request after the gateway starts or the rule is made. It does not fire while a
+  request is still running, or because the gateway is being stopped. With a
+  cooldown of `0s` it sends one alert per window.
 - Saving a gateway setting keeps the counts of the rules. Until now every save
   set them back to zero, so 4 errors, a saved setting and 1 more error were not
   5 errors. A rule starts to count again only when its name, metric, window or
@@ -627,7 +629,11 @@ too. **What to do:** check the threshold and the cooldown of your `<`, `<=` and
 **Not with Redis yet:** each gateway counts its own requests. With several
 gateways one of them can be idle while the others work, so with
 `redis.enabled` a rule for too little traffic is still checked only when a
-request ends.
+request ends. A rule for no traffic then reports a pause only when traffic is
+back, with the first request after it, as before.
+
+**After a restart** the cooldowns begin anew, as before. A gateway that is
+restarted while traffic is stopped sends one more alert, one window later.
 
 ### Helm: a stopping gateway pod gets up to 85 seconds
 

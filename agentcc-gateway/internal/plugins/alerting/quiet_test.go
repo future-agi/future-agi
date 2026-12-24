@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	alertpkg "github.com/futureagi/agentcc-gateway/internal/alerting"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -99,4 +101,81 @@ func TestWatchQuietReportsStoppedTraffic(t *testing.T) {
 	if got := len(busy.Bodies()) + len(off.Bodies()); got != 0 {
 		t.Fatalf("%d alerts for an org with traffic or with alerting off", got)
 	}
+}
+
+// waitFor waits until ok, and fails the test after ten seconds.
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for started := time.Now(); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(started) > 10*time.Second {
+			t.Fatal("waited ten seconds for " + what)
+		}
+	}
+}
+
+func operatorRule(hook *bodyRecorder) *alertpkg.Manager {
+	return alertpkg.NewManager(config.AlertingConfig{
+		Rules:    []config.AlertRuleConfig{{Name: "no traffic", Metric: "request_count", Condition: "<", Threshold: 1, Window: time.Second, Cooldown: time.Hour, Channels: []string{"hook"}}},
+		Channels: []config.AlertChannelConfig{{Name: "hook", Type: "webhook", URL: hook.srv.URL}},
+	})
+}
+
+// Without the timer (a gateway with Redis) a pause is reported when it ends.
+func TestAPauseIsReportedWithTheRequestThatEndsIt(t *testing.T) {
+	org, operator := newBodyRecorder(t), newBodyRecorder(t)
+	store := tenant.NewStore()
+	store.Set("org-a", r7OrgAlerting(t, noTraffic, org.srv.URL, org.srv.URL))
+	p := New(operatorRule(operator), true, store, egressGuard(t, org.hostPort()))
+	failedRequests(p, "org-a", 1)
+	if got := len(org.Bodies()) + len(operator.Bodies()); got != 0 {
+		t.Fatalf("%d alerts with the first request", got)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	failedRequests(p, "org-a", 1)
+	settle(t, p)
+	if o, op := len(org.Bodies()), len(operator.Bodies()); o != 2 || op != 1 {
+		t.Fatalf("a pause of a window sent %d alerts of the org and %d of the operator, want one for each channel (2 and 1)", o, op)
+	}
+}
+
+func TestWatchQuietChecksTheOperatorsRules(t *testing.T) {
+	hook := newBodyRecorder(t)
+	p := New(operatorRule(hook), true, nil, nil)
+	p.WatchQuiet(20 * time.Millisecond)
+	waitFor(t, "the alert of the operator's rule", func() bool { return len(hook.Bodies()) == 1 })
+	settle(t, p)
+	if p.WatchesQuiet() {
+		t.Fatal("the timer runs on after Close")
+	}
+}
+
+// A rule counts a request when it ends. Until then it is traffic all the same.
+func TestWatchQuietWaitsForARequestInProgress(t *testing.T) {
+	hook, operator := newBodyRecorder(t), newBodyRecorder(t)
+	store := tenant.NewStore()
+	store.Set("org-a", r7OrgAlerting(t, noTraffic, hook.srv.URL, hook.srv.URL))
+	p := New(operatorRule(operator), true, store, egressGuard(t, hook.hostPort()))
+	p.WatchQuiet(20 * time.Millisecond)
+	alerts := func() int { return len(hook.Bodies()) + len(operator.Bodies()) }
+
+	begin := func() (*models.RequestContext, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		rc := newTestRC()
+		rc.Metadata[tenant.MetadataKeyOrgID] = "org-a"
+		p.ProcessRequest(ctx, rc)
+		return rc, cancel
+	}
+	first, cancelFirst := begin()
+	defer cancelFirst()
+	_, cancelSecond := begin()
+	defer cancelSecond()
+	time.Sleep(1300 * time.Millisecond)
+	p.ProcessResponse(context.Background(), first)
+	time.Sleep(1300 * time.Millisecond)
+	if got := alerts(); got != 0 {
+		t.Fatalf("%d alerts while a request was running", got)
+	}
+	cancelSecond() // it never reaches the end of the pipeline
+	waitFor(t, "the alerts after the last request", func() bool { return alerts() == 3 })
+	settle(t, p)
 }

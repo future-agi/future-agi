@@ -50,14 +50,28 @@ func NewSender() *Sender {
 // returns at once. An alert goes to all of its rule's channels or, past the
 // limits, to none: then its cooldown does not start, and the next evaluation
 // tries again.
-func (s *Sender) Evaluate(owner string, m *Manager) { s.evaluate(owner, m, false) }
+func (s *Sender) Evaluate(owner string, m *Manager) { s.evaluate(owner, m, nil) }
 
 // EvaluateQuiet is Evaluate for the rules that a window without a request
 // meets. No request ends while such a rule comes true, so a timer calls this.
-func (s *Sender) EvaluateQuiet(owner string, m *Manager) { s.evaluate(owner, m, true) }
+func (s *Sender) EvaluateQuiet(owner string, m *Manager) {
+	s.evaluate(owner, m, func(*Rule) bool { return true })
+}
 
-func (s *Sender) evaluate(owner string, m *Manager, quietOnly bool) {
-	for _, d := range m.fire(quietOnly, func(rule string, sends int) bool { return s.admit(owner, rule, sends) }) {
+// EvaluatePause is EvaluateQuiet for the pause that a request ends. It is called
+// just before that request is counted, and checks the rules that are true now
+// and not once it is counted: where no timer runs, nothing else reports them. A
+// request that ran for the whole window (took) says that traffic had not
+// stopped.
+func (s *Sender) EvaluatePause(owner string, m *Manager, req Request, metrics map[string]float64, took time.Duration) {
+	s.evaluate(owner, m, func(r *Rule) bool {
+		value, _ := r.value()
+		return took < r.Window && r.Filter.Matches(req) && !conditionMet(value+metrics[r.Metric], r.Condition, r.Threshold)
+	})
+}
+
+func (s *Sender) evaluate(owner string, m *Manager, paused func(*Rule) bool) {
+	for _, d := range m.fire(paused, func(rule string, sends int) bool { return s.admit(owner, rule, sends) }) {
 		go s.send(owner, d)
 	}
 }
