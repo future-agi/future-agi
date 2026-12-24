@@ -144,7 +144,7 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
       }),
     {
       onSuccess: (result) => {
-        if (result.failed.length > 0) return;
+        if (result.failed.length + result.unknown.length > 0) return;
         enqueueSnackbar(
           result.gone > 0 ? deletedLine(result) : "Snapshot deleted.",
           { variant: "success" },
@@ -155,6 +155,8 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
     },
   );
   const error = remove.data?.failed[0]?.error;
+  // No answer, and no list either: it may be gone.
+  const unsure = remove.data?.unknown[0]?.error;
   return (
     <ClosableDialog
       open
@@ -172,13 +174,14 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
           </Box>
           ? This cannot be undone.
         </Typography>
-        {error && (
+        {(error || unsure) && (
           <Typography
             typography="s2"
             color="error.main"
             data-testid="snapshot-delete-error"
           >
-            {sandboxErrorText(error)}
+            {unsure && "It is not known whether this snapshot was deleted. "}
+            {sandboxErrorText(error ?? unsure)}
           </Typography>
         )}
       </DialogContent>
