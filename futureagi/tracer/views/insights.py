@@ -1075,10 +1075,15 @@ def _typical_unit_chars(project, unit: str | None, *, text=False) -> int | None:
     return sum(sizes) // len(sizes) if sizes else None
 
 
-def _sizing(unit: str | None, project=None, engine: dict | None = None) -> dict:
+def _sizing(
+    unit: str | None, project=None, engine: dict | None = None, *, step="run"
+) -> dict:
     """What a step's cost depends on: the engine the run is pinned to
     (``engine``), else the one it would likely start on, the models that
-    engine runs on, the kind of unit and how large one typically reads."""
+    engine runs on, the kind of unit and how large one typically reads. The
+    texts of the last reports are measured for a report only: no other step's
+    price depends on them. A report made while at most 9,000 characters of a
+    conversation were read says no more than that of a long one."""
     try:
         from ee.agenthub.insights.agent import (
             CONTRACT_V2,
@@ -1099,7 +1104,7 @@ def _sizing(unit: str | None, project=None, engine: dict | None = None) -> dict:
         sizing["models"] = models
     if contract == CONTRACT_V2:
         sizing["unit_chars"] = _typical_unit_chars(project, unit)
-    elif chars := _typical_unit_chars(project, unit, text=True):
+    elif step == "run" and (chars := _typical_unit_chars(project, unit, text=True)):
         sizing["unit_chars"] = chars
     return sizing
 
@@ -1147,7 +1152,7 @@ def _credit_estimate(
         return out
     # A draft is the built-in engine's; the other steps run on the agent's
     # models when there is one.
-    sizing = _sizing(unit, project, engine) if step != "draft" else {}
+    sizing = _sizing(unit, project, engine, step=step) if step != "draft" else {}
     cost = _step_cost(billing, step, sample_size, sizing)
     out["credits_estimate"] = billing.credits(cost)
     try:
@@ -1198,7 +1203,7 @@ def _credits_refused(
     billing = _billing()
     if billing is None:
         return None
-    sizing = _sizing(unit, project, engine) if step != "draft" else {}
+    sizing = _sizing(unit, project, engine, step=step) if step != "draft" else {}
     if saved_categories:
         sizing["saved_categories"] = True
     try:

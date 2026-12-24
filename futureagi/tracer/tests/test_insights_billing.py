@@ -591,6 +591,34 @@ class Org:
     id = "org-1"
 
 
+@pytest.mark.parametrize("step", ["run", "preview", "ask"])
+def test_only_a_reports_price_measures_the_last_reports_texts(
+    monkeypatch, refuse, step
+):
+    """No other step is priced by how long the texts are."""
+    refuse(left=0.0)
+    measured = []
+    monkeypatch.setattr(
+        views, "_typical_unit_chars", lambda *a, **k: measured.append(k) or 24_000
+    )
+    engine = {"kind": "builtin"}
+    out = views._credit_estimate(
+        Org(), 300, "sessions", "project", step=step, engine=engine
+    )
+    assert measured == ([{"text": True}] if step == "run" else [])
+    assert out["credits_estimate"] > 0
+    views._credits_refused(
+        views.GeneralMethods(),
+        Org(),
+        step,
+        sample_size=300,
+        unit="sessions",
+        project="project",
+        engine=engine,
+    )
+    assert len(measured) == (2 if step == "run" else 0)
+
+
 @pytest.mark.django_db
 def test_rows_handed_over_are_priced_like_a_scope(auth_client, observe_project):
     """A selection or a run again on the same rows shows its credits too."""
