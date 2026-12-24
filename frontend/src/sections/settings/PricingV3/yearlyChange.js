@@ -1,4 +1,17 @@
 /**
+ * A contract and the free Startup Plan come with the same plan and period as a
+ * paid one, but there is no subscription whose payment could be changed: the
+ * "change" would be a first purchase. The server's reply does not name the
+ * subscription, so only a plan minimum above zero without a contract counts.
+ */
+function paysForThePlan({
+  custom_contract: contract,
+  plan_minimum_usd: minimum,
+}) {
+  return !contract?.active && Number(minimum) > 0;
+}
+
+/**
  * What the card of the current plan offers about yearly payment, or says when
  * the shown prices are not the ones the customer pays.
  * @returns {{ canChange: boolean, note: string } | null} null when the card
@@ -7,6 +20,7 @@
 export function yearlyChangeOffer({ data, hasYearlyPrice, isAnnual }) {
   // While the plan itself is not sure, its payment period is only a guess.
   if (!hasYearlyPrice || !data || data.plan_unavailable) return null;
+  if (!paysForThePlan(data)) return null;
   if (data.billing_interval === "annual") {
     return isAnnual
       ? null

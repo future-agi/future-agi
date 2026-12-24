@@ -3,7 +3,7 @@ import { firstYearlyPayment, yearlyChangeOffer } from "../yearlyChange";
 
 const offer = (data, rest = {}) =>
   yearlyChangeOffer({
-    data: { billing_interval: "monthly", ...data },
+    data: { billing_interval: "monthly", plan_minimum_usd: 11, ...data },
     hasYearlyPrice: true,
     isAnnual: true,
     ...rest,
@@ -20,7 +20,7 @@ describe("yearlyChangeOffer", () => {
   });
 
   it("tells a customer who pays by the year so when monthly prices are shown", () => {
-    const data = { billing_interval: "annual" };
+    const data = { billing_interval: "annual", plan_minimum_usd: 11 };
     expect(offer(data, { isAnnual: false })).toEqual({
       canChange: false,
       note: "You pay for this plan by the year.",
@@ -32,6 +32,24 @@ describe("yearlyChangeOffer", () => {
     expect(offer({ plan_unavailable: true })).toBeNull();
     expect(offer({ billing_interval: undefined })).toBeNull();
     expect(offer({}, { data: null })).toBeNull();
+  });
+
+  it.each([
+    ["has a contract", { custom_contract: { active: true } }],
+    ["pays nothing for the plan", { plan_minimum_usd: 0 }],
+    ["may not pay for the plan", { plan_minimum_usd: undefined }],
+  ])("says nothing about paying to a company that %s", (_name, company) => {
+    expect(offer(company)).toBeNull();
+    expect(offer({ ...company, pending_cancel: true })).toBeNull();
+    expect(
+      offer({ ...company, billing_interval: "annual" }, { isAnnual: false }),
+    ).toBeNull();
+  });
+
+  it("offers the change to a customer whose contract is over", () => {
+    expect(offer({ custom_contract: { active: false } })).toMatchObject({
+      canChange: true,
+    });
   });
 
   it("says why a plan that is set to end cannot be changed", () => {

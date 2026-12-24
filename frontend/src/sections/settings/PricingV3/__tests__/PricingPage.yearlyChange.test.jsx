@@ -65,6 +65,7 @@ const plansReply = (changes = {}) => ({
       current_plan: "team",
       plan_v2: "team",
       billing_interval: "monthly",
+      plan_minimum_usd: 11,
       pending_cancel: false,
       allow_plan_change: true,
       allow_self_serve_addons: true,
@@ -82,6 +83,49 @@ const plansReply = (changes = {}) => ({
     },
   },
 });
+
+// What the server answers for a company that has the Team plan without paying
+// for it by card: the same plan and period as for one that does.
+const withoutSubscription = ({ price = 0, ...contract }) => ({
+  plan_display_name: contract.plan_display_name,
+  billing_interval: contract.billing_cadence,
+  billing_cadence: contract.billing_cadence,
+  payment_rail: contract.payment_rail,
+  plan_minimum_usd: 0,
+  addon_fees_usd: 0,
+  custom_limits: {},
+  custom_contract: {
+    active: true,
+    status: "active",
+    contract_price_usd: price,
+    contract_start_date: "2026-12-01",
+    contract_end_date: "2027-12-01",
+    next_invoice_date: null,
+    custom_limits: {},
+    allow_self_serve_addons: true,
+    allow_plan_change: true,
+    recent_invoices: [],
+    ...contract,
+  },
+  scoped_credits: {
+    total_remaining_usd: 0,
+    total_monthly_usd: 0,
+    grants: [],
+  },
+});
+
+const STARTUP_PLAN = withoutSubscription({
+  plan_key: "startup",
+  plan_display_name: "Startup Plan",
+  billing_cadence: "monthly",
+  payment_rail: "comped",
+});
+const CONTRACT = {
+  plan_key: "team",
+  plan_display_name: "Team, contract",
+  payment_rail: "mercury_bank_transfer",
+  price: 33,
+};
 
 const preview = (changes = {}) => ({
   data: {
@@ -171,6 +215,37 @@ describe("PricingPage, from monthly to yearly payment", () => {
       ),
     );
     expect(callsTo(CHANGE)).toEqual([[CHANGE, REQUEST]]);
+  });
+
+  it.each([
+    ["on the free Startup Plan", STARTUP_PLAN],
+    [
+      "on the free Startup Plan without a contract",
+      { ...STARTUP_PLAN, custom_contract: null },
+    ],
+    [
+      "with a contract paid by the month",
+      withoutSubscription({ ...CONTRACT, billing_cadence: "monthly" }),
+    ],
+    [
+      "with a contract paid by the year",
+      withoutSubscription({ ...CONTRACT, billing_cadence: "annual" }),
+    ],
+  ])("offers no change and names no payment %s", async (_name, reply) => {
+    const card = await renderPage(reply);
+    for (const _prices of ["shown first", "after the switch"]) {
+      expect(card).not.toHaveTextContent("You pay for this plan");
+      expect(
+        within(card).queryByRole("button", {
+          name: "Change to yearly payment",
+        }),
+      ).toBeNull();
+      expect(
+        within(card).getByRole("button", { name: "Current plan" }),
+      ).toBeDisabled();
+      showYearlyPrices();
+    }
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it("names the day of the yearly payment when nothing is charged now", async () => {
