@@ -936,8 +936,9 @@ schedules.
 ### Try it and the guardrail test wait for a slow model
 
 - Try it (Models, a model, Try it) no longer stops an answer 90 seconds after
-  its start. It goes on for as long as text arrives, and stops after 5 minutes
-  without any.
+  its start. The gateway's own limits still end one: by default 60 seconds
+  without a word, and 5 minutes for the whole answer (see "A stream is not cut
+  while the model is still writing").
 - When an answer is cut, the text that has arrived stays on the page below the
   reason. Until now the reason replaced it.
 - A model's thinking is shown above its answer, folded. While a model thinks or
