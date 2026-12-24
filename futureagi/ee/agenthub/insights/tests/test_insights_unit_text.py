@@ -15,6 +15,7 @@ import pytest
 from ee.agenthub.insights import billing, facets, llm, summary, units
 from ee.agenthub.insights.facets import backed, included, normalise
 from ee.agenthub.insights.tests import seeded_support as seed
+from tracer.services.topics import transcript
 from tracer.utils import pii_scrubber
 
 
@@ -32,6 +33,21 @@ def load(monkeypatch):
         return loaded, reader
 
     return load
+
+
+@pytest.fixture
+def call_text(load):
+    """The text of a recorded call that was imported as one trace."""
+
+    def call_text(*said):
+        messages = [
+            m if isinstance(m, dict) else {"role": m[0], "message": m[1]} for m in said
+        ]
+        sent = seed.call_input(messages)
+        out, _ = load({"call": [(sent, [], "", "")]}, unit="traces", ids=["call-t1"])
+        return out["call-t1"].content
+
+    return call_text
 
 
 def seeded(*names):
@@ -246,6 +262,77 @@ class TestUnitText:
         assert first.startswith("My order is late.")
         assert len(units.CUT_NOTE.findall(text)) == 1
         assert text.endswith("Assistant: I'm sorry, let me check.")
+
+    def test_a_recorded_call_reads_message_by_message(self, load, call_text):
+        made = {
+            "request_id": "r1",
+            "tool_name": "find booking",
+            "params_as_json": '{"name": "José"}',
+        }
+        gave = {"request_id": "r1", "result_value": "none found", "is_error": True}
+        said = [
+            {"role": "agent", "message": "Hi, how can I help?", "tool_calls": []},
+            {"role": "user", "message": "Move my\nbooking.", "time_in_call_secs": 4},
+            {"role": "agent", "message": None, "tool_calls": [made]},
+            {"role": "agent", "message": None, "tool_results": [gave]},
+            {"role": "agent-action", "message": "Assistant: transferred"},
+            # Half an emoji and a null character can't be sent or stored.
+            {"role": "user", "message": "Ok\ud83d\x00 bye"},
+        ]
+        text = call_text(*said)
+        assert text == (
+            f"{units.CALL_NOTE}\n\n"
+            "Assistant: Hi, how can I help?\n\n"
+            "User: Move my booking.\n\n"
+            'Tool "find booking" {"name": "José"}\n'
+            "  -> ERROR\n"
+            "  -> none found\n\n"
+            f"{units.OTHER_SPEAKER}: Assistant: transferred\n\n"
+            "User: Ok\N{REPLACEMENT CHARACTER} bye"
+        )
+        turns = transcript.parse_turns(text, unit="traces")
+        assert [t["role"] for t in turns] == ["agent", "user", "tool", "user"]
+        assert units.NOTE.fullmatch(units.CALL_NOTE)
+        # In a session the call is one turn of it, and its first words are the
+        # caller's.
+        call = (seed.call_input(said), [], "", "")
+        out, _ = load({"s1": [call, ("Thanks", [], "Welcome.", "")]})
+        text = out["s1"].content
+        assert out["s1"].excerpt == "Move my booking."
+        assert "[Turn 1] User: \n\nAssistant: Hi, how can I help?" in text
+        turns = transcript.parse_turns(text)
+        assert [t["turn"] for t in turns if t["text"]] == [1] * 4 + [2] * 2
+        # A trace that was given a transcript to work on is not a call.
+        out, _ = load({"s1": [(call[0], [], "They asked to move it.", "")]})
+        assert out["s1"].content == (
+            f"[Turn 1] User: {call[0]}\nAssistant: They asked to move it."
+        )
+
+    def test_a_long_recorded_call_is_cut_clear_of_values(self, monkeypatch):
+        monkeypatch.setattr(pii_scrubber, "find_pii", lambda texts, **_: None)
+        monkeypatch.setattr(units, "_message_limit", lambda *_: 3000)
+        card = "4111 1111 1111 1111"
+        story = f"{('aa ' * 700)[:1990]} {card} {'b ' * 12_000}"
+        said = [
+            {"role": "agent", "message": "Hello."},
+            {"role": "user", "message": story},
+        ]
+        roots, _ = seed.spans("c1", [(seed.call_input(said), [], "", "")])
+        assert "4111 1111 [" in units._conversation(roots, {}, numbered=False)
+        text = units._conversation(roots, {}, numbered=False, clear=True)
+        assert len(units.CUT_NOTE.findall(text)) == 1 and "4111" not in text
+
+    def test_a_users_long_calls_share_the_budget(self, load):
+        said = [{"role": "user", "message": f"Word {n} of it."} for n in range(3000)]
+        calls = {f"s{n}": [(seed.call_input(said), [], "", "")] for n in range(3)}
+        out, _ = load(calls, "users", ["cust_001"])
+        text = out["cust_001"].content
+        assert text.startswith(units.CALL_NOTE)
+        size = len(text) - len(units.CALL_NOTE) - 2
+        assert units.USER_CHARS * 0.9 < size <= units.USER_CHARS
+        # Each keeps its start and its end.
+        assert text.count("User: Word 0 of it.") == 3
+        assert text.count("User: Word 2999 of it.") == 3
 
     def test_a_users_oldest_sessions_go_whole_when_they_do_not_fit(
         self, load, monkeypatch
@@ -592,19 +679,16 @@ class TestQuotes:
             ("contradicted", ["Your balance is 40.", "No, I owe nothing."], True),
         ],
     )
-    def test_a_recorded_calls_words_are_whoever_spoke_them(self, basis, quotes, stands):
-        # The whole call is the trace's input: one User line of JSON.
-        call = json.dumps(
-            {
-                "transcript": [
-                    {"role": "agent", "message": "Your balance is 40."},
-                    {"role": "user", "message": "No, I owe nothing."},
-                    {"role": "agent", "message": "Sorry, you are right."},
-                ]
-            }
-        )
+    def test_a_recorded_calls_words_are_whoever_spoke_them(
+        self, call_text, basis, quotes, stands
+    ):
+        # The whole call is the trace's input.
         out = reading(
-            f"User: {call}\nAssistant: ",
+            call_text(
+                ("agent", "Your balance is 40."),
+                ("user", "No, I owe nothing."),
+                ("agent", "Sorry, you are right."),
+            ),
             {
                 "lens_answer": "Agent invented a balance",
                 "failure_present": True,
@@ -614,14 +698,38 @@ class TestQuotes:
         )
         assert out["failure_present"] is stands
 
-    def test_a_long_calls_cut_is_never_held_against_the_agent(self):
+    @pytest.mark.parametrize(
+        "caller",
+        [
+            "Это уже третий раз, я очень зол!",
+            "मुझे अभी तक पैसे वापस नहीं मिले।",
+            "Ya es la tercera vez, ¡qué vergüenza!",
+            'You told me "by Friday" and it is Monday.',
+            "Not again 😡 fix it",
+        ],
+    )
+    def test_a_recorded_calls_words_back_a_failure_in_any_language(
+        self, call_text, caller
+    ):
+        promised = 'Деньги «уже» отправлены, "сегодня".'
+        content = call_text(("agent", promised), ("user", caller), ("agent", "Oh."))
+        raw = {
+            "lens_answer": "Agent said a refund was sent when it was not",
+            "failure_present": True,
+            "failure_basis": "contradicted",
+            "evidence": [{"quote": q, "supports": "failure"} for q in (promised, caller)],
+        }
+        out = reading(content, raw)
+        assert out["failure_present"] and out["dropped_quotes"] == 0
+        assert [e["quote"] for e in out["evidence"]] == [promised, caller]
+
+    def test_a_long_calls_cut_is_never_held_against_the_agent(self, call_text):
         said = [("agent", "Let me look it up."), ("user", "My refund number?")]
-        said += [("agent", "One moment, please."), ("user", "I am waiting.")] * 400
+        said += [("agent", "One moment, please."), ("user", "I am waiting.")] * 700
         said += [("user", "You never told me."), ("agent", "Goodbye.")]
-        whole = [{"role": who, "message": words} for who, words in said]
-        call = units._message(json.dumps({"transcript": whole}), 24_000)
-        content = f"User: {call}\nAssistant: "
-        assert len(units.CUT_NOTE.findall(content)) == 1
+        content = call_text(*said)
+        assert len(content) <= units.SESSION_CHARS + len(units.CALL_NOTE) + 2
+        assert len(re.findall(r"\[… \d+ turns omitted …\]", content)) == 1
 
         def reads(*quotes):
             raw = {
@@ -635,14 +743,9 @@ class TestQuotes:
         assert reads("Let me look it up.")["unbacked_failure"] == "not_seen_whole"
         # The caller heard all of it, and says so.
         assert reads("Let me look it up.", "You never told me.")["failure_present"]
-        # The rest of a message past the cut is no one's.
-        cut = (
-            'User: {"transcript": [{"role": "agent", "message": "I will '
-            '[900 characters left out by this analysis] owe you."}, '
-            '{"role": "user", "message": "Fine."}]}'
-        )
-        for words, who in (("I will", "agent"), ("owe you", ""), ("Fine", "user")):
-            assert facets._speaker(cut, cut.index(words)) == who
+        # One given whole hides nothing the agent said.
+        content = call_text(*said[:6], *said[-2:])
+        assert reads("Let me look it up.")["failure_present"]
 
     def test_a_step_that_may_only_be_left_out_was_not_skipped(self):
         raw = {

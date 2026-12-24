@@ -231,12 +231,25 @@ class TestFeelingAndBrokeTurn:
         assert bool(reading["lenses"]["feel"]["label"]) is felt
         assert reading["sentiment"] == (1 if felt else 3 if expected else None)
 
-    def test_the_shares_of_a_voice_project_are_of_all_its_calls(self, monkeypatch):
+    @pytest.mark.parametrize(
+        "angry",
+        [
+            "This is the third time I call!",
+            "Это уже третий раз, я очень зол!",
+            "मैं बहुत नाराज़ हूँ।",
+            "¡Ya es la tercera vez, qué vergüenza!",
+            'You said "by Friday" and it is Monday!',
+        ],
+    )
+    def test_the_shares_of_a_voice_project_are_of_all_its_calls(
+        self, monkeypatch, angry
+    ):
         """A call comes in as one trace, its transcript in the input: the
         feeling is the caller's, and the calls without one count too."""
 
         def text(normalized):
-            root, _ = seed.spans("c1", [(json.dumps(normalized["input"]), [], "", "")])
+            sent = seed.call_input(normalized["input"]["transcript"])
+            root, _ = seed.spans("c1", [(sent, [], "", "")])
             return units._conversation(root, {}, numbered=False)
 
         def eleven_labs(caller):
@@ -266,7 +279,7 @@ class TestFeelingAndBrokeTurn:
 
         quiet = "I would like to move my booking."
         calls = [
-            ("frustrated", "This is the third time I call!", None),
+            ("frustrated", angry, None),
             ("satisfied", "Great, that fixed it.", None),
             # The agent's words are never the caller's.
             ("frustrated", quiet, "are you frustrated?"),

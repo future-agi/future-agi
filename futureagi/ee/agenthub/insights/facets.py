@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass
 
 from ee.agenthub.insights.llm import FAST, THINKING_TOKENS, Spend, chat_json
-from ee.agenthub.insights.units import CUT_NOTE, NOTE, UNREAD_NOTE
+from ee.agenthub.insights.units import CALL_NOTE, CUT_NOTE, NOTE, UNREAD_NOTE
 
 OUTCOMES = (
     "resolved",
@@ -390,6 +390,7 @@ _SKIPPED_STEP = re.compile(r"\bwithout (?:first )?(?:check|verify)ing\b", re.IGN
 _STEPS_UNSEEN = re.compile(
     rf"{re.escape(UNREAD_NOTE)}|\[… \d+ (?:steps|turns) omitted …\]"
 )
+_TURNS_LEFT_OUT = re.compile(r"\[… \d+ turns omitted …\]")
 # Who said the line a quote starts on: a line after "-> " is what the call
 # above it returned (``units._call``).
 _SPEAKER = re.compile(r"[ \t]*(?:\[Turn \d+\] )?(User|Assistant|Tool|Step|->)(?!\w)")
@@ -402,33 +403,14 @@ _SPEAKERS = {
 }
 
 
-# A recorded call whose provider sends all of it as the call's input: JSON on
-# the one User line, where each message names who spoke before what they said.
-CALL_LINE = re.compile(
-    r'^[ \t]*(?:\[Turn \d+\] )?User: \{\s*"transcript"\s*:\s*\[', re.MULTILINE
-)
-# Past a cut, no one is named until the next message.
-_CALL_SPOKE = re.compile(rf'"role"\s*:\s*"(\w+)"|{CUT_NOTE.pattern}')
-_CALL_SPEAKERS = {"user": "user", "agent": "agent", "assistant": "agent"}
-
-
 def speakers(content: str) -> list[tuple[str, int, int]]:
-    """The lines of a unit's text in order, and a recorded call's messages one
-    by one: who each is from ("user", "agent", "tool", or "" for none of them),
-    and where it starts and ends."""
+    """The lines of a unit's text in order: who each is from ("user", "agent",
+    "tool", or "" for none of them), and where it starts and ends."""
     found, at = [], 0
     for line in content.split("\n"):
-        spoke = list(_CALL_SPOKE.finditer(line)) if CALL_LINE.match(line) else []
-        if spoke:
-            starts = [0, *(m.start() for m in spoke[1:])]
-            ends = [*(start - 1 for start in starts[1:]), len(line)]
-            for message, start, end in zip(spoke, starts, ends, strict=True):
-                who = _CALL_SPEAKERS.get(str(message.group(1)).lower(), "")
-                found.append((who, at + start, at + end))
-        else:
-            match = _SPEAKER.match(line)
-            who = _SPEAKERS[match.group(1)] if match else ""
-            found.append((who, at, at + len(line)))
+        match = _SPEAKER.match(line)
+        who = _SPEAKERS[match.group(1)] if match else ""
+        found.append((who, at, at + len(line)))
         at += len(line) + 1
     return found
 
@@ -439,9 +421,9 @@ def _speaker(content: str, offset: int) -> str:
 
 def _may_hide_source(content: str) -> bool:
     """Whether the agent may have had what it said from somewhere this text
-    only partly shows: it called tools, a note marks something left out or not
-    visible, or the text is what was said on a call."""
-    if NOTE.search(content) or CALL_LINE.search(content):
+    only partly shows: it called tools, or a note marks something left out or
+    not visible, as one does in every recorded call."""
+    if NOTE.search(content):
         return True
     return any(who == "tool" for who, _, _ in speakers(content))
 
@@ -530,11 +512,12 @@ _ASKED = re.compile(r"\bwhen (?:the )?(?:user|customer|asked)\b[^,;.]*", re.IGNO
 def _judges_unseen(facets: dict, basis: str, content: str, showing: list[dict]) -> bool:
     """Whether the failure says a message held too little when this analysis
     itself left part of that message out: each of the agent's messages its
-    quotes come from, or, with none quoted, the answer after each quote. A
-    recorded call is cut as one, whole messages with it. A mistake the reading
-    calls plainly wrong or contradicted is in the part shown, so there only
-    words about the message's end or amount count; and what the user wrote
-    after such a message stands, since they had all of it."""
+    quotes come from, or, with none quoted, the answer after each quote. On a
+    recorded call, whose messages are short, what one lacks may be in another
+    that was left out. A mistake the reading calls plainly wrong or
+    contradicted is in the part shown, so there only words about the message's
+    end or amount count; and what the user wrote after such a message stands,
+    since they had all of it."""
     went_wrong = "\n".join(
         _ASKED.sub("", facets[key]) for key in ("lens_answer", "failure_mode")
     )
@@ -553,9 +536,9 @@ def _judges_unseen(facets: dict, basis: str, content: str, showing: list[dict]) 
     if not judged:
         answers = (next((a for a in agent if a > n), None) for n in quoted)
         judged = [n for n in answers if n is not None]
-    call = CALL_LINE.search(content) is not None
-    spans = [(0, len(content)) if call else said[n][1:] for n in judged]
-    if not spans or not all(CUT_NOTE.search(content, *span) for span in spans):
+    elsewhere = CALL_NOTE in content and _TURNS_LEFT_OUT.search(content)
+    unseen = [elsewhere or CUT_NOTE.search(content, *said[n][1:]) for n in judged]
+    if not unseen or not all(unseen):
         return False
     return not any(said[n][0] == "user" and n > min(judged) for n in quoted)
 

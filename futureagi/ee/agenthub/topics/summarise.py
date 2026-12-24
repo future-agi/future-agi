@@ -311,19 +311,15 @@ def _feeling(value) -> str:
 # What stands before a message's words, and a session's numbered first turn.
 _SAID = re.compile(r"^[ \t]*(?:\[Turn \d+\] )?(?:User|Assistant): ")
 _NUMBERED = re.compile(r"^\[Turn \d+\] ", re.MULTILINE)
-# What was said in one message of a recorded call.
-_CALL_WORDS = re.compile(r'"message"\s*:\s*"((?:[^"\\]|\\.)*)')
 
 
 def _messages(content: str) -> list[tuple[str, str]]:
     """Who wrote each message that holds words of its own ("user" or
     "agent"), and those words; a trace with no input may read "{}"."""
-    call = facets.CALL_LINE.search(content) is not None
     found = []
     for who, start, end in facets.speakers(content):
         if who in ("user", "agent"):
-            text = content[start:end]
-            words = " ".join(_CALL_WORDS.findall(text)) if call else _SAID.sub("", text)
+            words = _SAID.sub("", content[start:end])
             if re.search(r"\w", NOTE.sub("", words)):
                 found.append((who, " ".join(words.split())))
     return found

@@ -4,7 +4,8 @@ A trace reads as one exchange, a session as its turns in order, and a user as
 their recent sessions. Each exchange shows what the agent did as well as what
 it said: its tool calls with their arguments and results, any step that
 failed, and a note where the user or a step sent an image or audio, which this
-text can't show. A conversation is given whole when it fits the budget, as
+text can't show. A recorded call, which an import sends as one trace, reads
+message by message. A conversation is given whole when it fits the budget, as
 nearly every chat does. One that doesn't has its longest messages cut to one
 common length, each keeping its start and its end, and then whole turns left
 out (the first and last turns, every turn where a step failed, then the second
@@ -28,7 +29,7 @@ from datetime import datetime
 import structlog
 
 # Attribute keys known to hold a recording or image URL.
-from ee.agenthub.insights.evidence import _MEDIA_ATTRIBUTES
+from ee.agenthub.insights.evidence import _MEDIA_ATTRIBUTES, _clean
 from tracer.services.analysis_retention import retained_spans
 
 # A span's text is read as Instant eval reads it: one parser for both. Its
@@ -67,6 +68,10 @@ STEP_READ_CHARS = 1000
 IMAGE_NOTE = "[image attached: not visible to this analysis]"
 AUDIO_NOTE = "[audio attached: not heard by this analysis]"
 UNREAD_NOTE = "[tool calls and other steps could not be read for this analysis]"
+CALL_NOTE = (
+    "[recorded call: only the transcript its provider sends is visible to this "
+    "analysis]"
+)
 # Where a message or a step's field was cut, with how much of it is not shown.
 CUT_NOTE = re.compile(r"\[\d+ characters left out by this analysis\]")
 # The most a cut's note takes, with the spaces around it.
@@ -399,11 +404,107 @@ def own_words(content: str, start: int, end: int) -> tuple[int, int] | None:
 
 def _io(span) -> tuple[str, str]:
     """A root's input as the user's words and its output as the agent's
-    reply, never the user's question an output object also holds."""
+    reply, never the user's question an output object also holds. Of a
+    recorded call, the caller's first words (else the first ones said)."""
+    if (call := _recorded_call(span)) is not None:
+        said = [(speaker, words) for speaker, words, _ in call if words]
+        first = next((words for speaker, words in said if speaker == "User"), "")
+        return first or next((words for _, words in said), ""), ""
     attrs = span.attrs_string or {}
     text_in = _readable(attrs.get("input.value") or span.input)
     text_out = _readable(attrs.get("output.value") or span.output, _agent_text)
     return text_in, text_out
+
+
+# A recorded call as an import sends it (ElevenLabs, Bland): all of it as the
+# trace's input, in JSON, and no output.
+_CALL_INPUT = re.compile(r'\s*\{\s*"transcript"\s*:\s*\[')
+_CALL_SPEAKERS = {"user": "User", "agent": "Assistant", "assistant": "Assistant"}
+
+
+def _recorded_call(span) -> list[tuple[str, str, dict]] | None:
+    """A recorded call's messages, oldest first: who spoke, as their line
+    names them, what they said (nothing in one that only records a tool call)
+    and the message as sent. None for any other trace, one that was given a
+    transcript to work on included: that one has an output."""
+    attrs = span.attrs_string or {}
+    sent = attrs.get("input.value") or span.input
+    if isinstance(sent, str):
+        if not _CALL_INPUT.match(sent):
+            return None
+        try:
+            sent = json.loads(sent)
+        except (ValueError, RecursionError):
+            return None
+    if not isinstance(sent, dict) or list(sent) != ["transcript"]:
+        return None
+    if re.search(r"\w", str(attrs.get("output.value") or span.output or "")):
+        return None
+    sent = sent["transcript"]
+    if not isinstance(sent, list) or not sent:
+        return None
+    if not all(isinstance(m, dict) and "role" in m for m in sent):
+        return None
+    messages = []
+    for message in sent:
+        words = " ".join(_scrub(_decoded(message.get("message"))).split())
+        speaker = _CALL_SPEAKERS.get(str(message["role"]).lower(), OTHER_SPEAKER)
+        messages.append((speaker, words, message))
+    return messages
+
+
+def _decoded(value) -> str:
+    """A value of a call's JSON as text that can be sent and stored: half of
+    a surrogate pair is replaced, a null character left out."""
+    return _clean(str(value or "")).replace("\x00", "")
+
+
+def _call_steps(call: list[tuple[str, str, dict]]) -> list[list[dict]]:
+    """The tool calls each message of a recorded call holds, as steps, each
+    with what it returned, which may come with a later message."""
+
+    def held(message: dict, key: str) -> list[dict]:
+        items = message.get(key)
+        items = items if isinstance(items, list) else []
+        return [item for item in items if isinstance(item, dict)]
+
+    returned = {
+        str(result.get("request_id")): result
+        for _, _, message in call
+        for result in held(message, "tool_results")
+    }
+    steps = []
+    for _, _, message in call:
+        steps.append([])
+        for made in held(message, "tool_calls"):
+            result = returned.get(str(made.get("request_id"))) or {}
+            steps[-1].append(
+                {
+                    "observation_type": "tool",
+                    "name": _decoded(made.get("tool_name")),
+                    "input": _decoded(made.get("params_as_json")),
+                    "output": _decoded(result.get("result_value")),
+                    "status": "ERROR" if result.get("is_error") else "",
+                    "status_message": _decoded(result.get("raw_error_message")),
+                }
+            )
+    return steps
+
+
+def _message_lengths(spans) -> list[int]:
+    """How long each message of these exchanges is on one line."""
+    lengths = []
+    for span in spans:
+        call = _recorded_call(span)
+        texts = _io(span) if call is None else [words for _, words, _ in call]
+        lengths += [len(" ".join(text.split())) for text in texts]
+    return lengths
+
+
+def _call_note(spans) -> str:
+    """What a unit's text opens with when it holds a recorded call."""
+    called = any(_recorded_call(span) is not None for span in spans)
+    return f"{CALL_NOTE}\n\n" if called else ""
 
 
 UNITS_CONSUMER = "insights_units"
@@ -595,26 +696,80 @@ def _exchange(
         if media[key] > seen.get(key, 0) and note not in user:
             user = f"{user} {note}".strip()
         seen[key] = max(seen.get(key, 0), media[key])
+    did, failed = _did(root, steps, step_chars, step_budget, indent, clear)
+    lines = [f"{indent}{head}User: {user}", *did, f"{indent}Assistant: {answer}"]
+    return _Turn("\n".join(lines), failed)
+
+
+def _did(
+    root, steps: list[dict], chars: int, budget: int, indent: str, clear: bool
+) -> tuple[list[str], bool]:
+    """A trace's tool calls and failed steps as lines, the trace's own failure
+    last, and whether anything failed."""
     shown = [s for s in steps if _is_shown(s)]
     total = max((s.get("in_trace") or 0 for s in shown), default=0)
-    lines = [f"{indent}{head}User: {user}"]
-    lines += [
-        indent + line.replace("\n", f"\n{indent}")
-        for line in _step_lines(
-            shown,
-            chars=step_chars,
-            budget=step_budget,
-            total=max(total, len(shown)),
-            clear=clear,
-        )
-    ]
+    lines = _step_lines(
+        shown,
+        chars=chars,
+        budget=budget,
+        total=max(total, len(shown)),
+        clear=clear,
+    )
     failed = _is_error(root) or any(_step_failed(s) for s in shown)
     if _is_error(root):
         name = _name(_clip(root.name or "turn", 80, clear))
         message = _clip(root.status_message or "", 200, clear)
-        lines.append(indent + _call(f"Step {name} (turn)", "", "", message))
-    lines.append(f"{indent}Assistant: {answer}")
-    return _Turn("\n".join(lines), failed)
+        lines.append(_call(f"Step {name} (turn)", "", "", message))
+    return [indent + line.replace("\n", f"\n{indent}") for line in lines], failed
+
+
+def _turns_of(
+    root,
+    steps: list[dict] | None,
+    seen: dict[str, int],
+    *,
+    text_chars: int | None,
+    step_chars: int,
+    step_budget: int,
+    indent: str = "",
+    head: str = "",
+    clear: bool = False,
+) -> list[_Turn]:
+    """One trace's turns: the one ``_exchange`` makes, or, for a recorded call,
+    one for each message, with the tool calls made there, then what the trace
+    itself shows. A call in a session starts with a line of the caller's,
+    empty when the agent spoke first, which carries the turn's number."""
+    call = _recorded_call(root)
+    if call is None:
+        exchange = _exchange(
+            root,
+            steps,
+            seen,
+            text_chars=text_chars,
+            step_chars=step_chars,
+            step_budget=step_budget,
+            indent=indent,
+            head=head,
+            clear=clear,
+        )
+        return [exchange]
+    turns = []
+    for (speaker, words, _), made in zip(call, _call_steps(call), strict=True):
+        lines = [f"{speaker}: {_message(words, text_chars, clear)}"] if words else []
+        lines += _step_lines(
+            made, chars=step_chars, budget=step_budget, total=len(made), clear=clear
+        )
+        text = "\n".join(lines).replace("\n", f"\n{indent}")
+        if text:
+            turns.append(_Turn(indent + text, any(map(_step_failed, made))))
+    did, failed = _did(root, steps or [], step_chars, step_budget, indent, clear)
+    if did:
+        turns.append(_Turn("\n".join(did), failed))
+    opens = f"{indent}User: "
+    if not turns or (head and not turns[0].text.startswith(opens)):
+        turns.insert(0, _Turn(opens))
+    turns[0].text = f"{indent}{head}{turns[0].text[len(indent) :]}"
+    return turns
 
 
 def _joined(turns: list[_Turn]) -> str:
@@ -634,7 +789,9 @@ def _conversation(
     def turns(text_chars, step_chars, step_budget, clear=False) -> list[_Turn]:
         seen: dict[str, int] = {}
         return [
-            _exchange(
+            turn
+            for number, span in enumerate(spans, start=1)
+            for turn in _turns_of(
                 span,
                 (activity or {}).get(str(span.trace_id)),
                 seen,
@@ -644,9 +801,9 @@ def _conversation(
                 head=f"[Turn {number}] " if numbered else "",
                 clear=clear,
             )
-            for number, span in enumerate(spans, start=1)
         ]
 
+    opens = _call_note(spans)
     roomy = (STEP_CHARS, STEP_BUDGET)
     whole = _joined(turns(None, *roomy))
     if clear and len(whole) <= SESSION_CHARS:
@@ -654,12 +811,12 @@ def _conversation(
         # again.
         whole = _joined(turns(None, *roomy, clear=True))
     if len(whole) <= SESSION_CHARS:
-        return whole
-    lengths = [len(" ".join(text.split())) for span in spans for text in _io(span)]
+        return opens + whole
+    lengths = _message_lengths(spans)
     tight = (TIGHT_STEP_CHARS, TIGHT_STEP_BUDGET)
     around = len(_joined(turns(None, *tight))) - sum(lengths)
     limit = _message_limit(lengths, SESSION_CHARS - around, MESSAGE_CHARS)
-    return _turns_text(turns(limit, *tight, clear=clear), SESSION_CHARS)
+    return opens + _turns_text(turns(limit, *tight, clear=clear), SESSION_CHARS)
 
 
 def _turns_text(turns: list[_Turn], budget: int) -> str:
@@ -892,12 +1049,20 @@ def _user_sessions(
     groups: list[list], first: int, activity, text_chars: int | None
 ) -> list[str]:
     """Each of a user's sessions as a heading and its first turns, numbered
-    from ``first``, their messages cut to ``text_chars`` (None: whole)."""
+    from ``first``, their messages cut to ``text_chars`` (None: whole). A
+    recorded call then takes its share of USER_CHARS at most, messages left
+    out."""
     blocks = []
+    share = USER_CHARS
+    if text_chars is not None:
+        # What is left beside each session's heading.
+        share -= 100 * len(groups)
+        share //= sum(len(group[:USER_TURNS_PER_SESSION]) for group in groups)
     for index, group in enumerate(groups, start=first):
         seen: dict[str, int] = {}
-        shown = [
-            _exchange(
+        shown = []
+        for span in group[:USER_TURNS_PER_SESSION]:
+            turns = _turns_of(
                 span,
                 (activity or {}).get(str(span.trace_id)),
                 seen,
@@ -905,9 +1070,9 @@ def _user_sessions(
                 step_chars=USER_STEP_CHARS,
                 step_budget=USER_STEP_BUDGET,
                 indent="  ",
-            ).text
-            for span in group[:USER_TURNS_PER_SESSION]
-        ]
+            )
+            called = len(turns) > 1
+            shown.append(_turns_text(turns, share) if called else turns[0].text)
         more = len(group) - len(shown)
         errors = sum(1 for s in group if _is_error(s))
         header = (
@@ -977,7 +1142,7 @@ def load_users(
         before = len(ordered) - len(recent)
         blocks = _user_sessions(recent, before + 1, activity, None)
         if (size := len("\n\n".join(blocks))) > USER_CHARS:
-            lengths = [len(" ".join(t.split())) for span in read for t in _io(span)]
+            lengths = _message_lengths(read)
             room = USER_CHARS - (size - sum(lengths))
             limit = _message_limit(lengths, room, USER_MESSAGE_CHARS)
             blocks = _user_sessions(recent, before + 1, activity, limit)
@@ -993,7 +1158,7 @@ def load_users(
         first_input = _io(ordered[0][0])[0]
         units[end_user_id] = UnitText(
             unit_id=end_user_id,
-            content=_unread(activity) + content,
+            content=_unread(activity) + _call_note(read) + content,
             excerpt=_clip(_plain(first_input), EXCERPT_CHARS),
             label=label,
             user_id=label,
