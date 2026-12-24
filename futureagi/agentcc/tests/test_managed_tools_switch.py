@@ -201,14 +201,12 @@ SAVES = {
     _writer: lambda config: config.cache == {"enabled": False},
     _policy_sync: lambda config: True,
 }
-# The shared writer locks the organization row and these three only the payload,
+# The shared writer locks the organization row and these two only the payload,
 # so one of the pair can still fail.
 NOT_ORDERED = {
     (_writer, _connector),
     (_connector, _writer),
     (_update_config, _writer),
-    (_bundle, _writer),
-    (_writer, _bundle),
 }
 PAIRS = [
     *(pair for pair in permutations(SAVES, 2) if pair not in NOT_ORDERED),
