@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -535,7 +534,7 @@ func (s *Store) Snapshot(ctx context.Context, last *Raw, keys ...[]byte) (*Raw, 
 // look reads, at one moment, which batches wait, which were dropped undelivered
 // in the last hour, and the tombstones of the current budget period.
 func (s *Store) look(ctx context.Context) (*Raw, error) {
-	r := &Raw{TombStart: PeriodStart(s.period, s.now())}
+	r := &Raw{unsure: map[string]bool{}, TombStart: PeriodStart(s.period, s.now())}
 	err := s.do(ctx, func(rdb redis.UniversalClient) error {
 		tx := rdb.TxPipeline()
 		spooled, done := tx.ZRangeWithScores(ctx, s.tKey(), 0, -1), tx.SMembersMap(ctx, s.dKey())
@@ -545,11 +544,12 @@ func (s *Store) look(ctx context.Context) (*Raw, error) {
 			return err
 		}
 		r.waiting, r.dropped = undelivered(spooled.Val(), done.Val()), dropped.Val()
-		r.Unsure = slices.ContainsFunc(r.waiting, func(name string) bool {
+		for _, name := range r.waiting {
 			id, _, _ := strings.Cut(name, "@")
-			_, ok := marked.Val()[id]
-			return ok
-		})
+			if _, ok := marked.Val()[id]; ok {
+				r.unsure[name] = true
+			}
+		}
 		var err error
 		r.Tombs, err = tombstones(tombs.Val())
 		return err

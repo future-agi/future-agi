@@ -66,6 +66,7 @@ type counter struct {
 	heldModel   map[string]float64
 	periodStart time.Time
 	requests    int64
+	doubts      Doubts // SeedDoubt
 }
 
 // Reservation represents an active in-flight pre-flight hold across one or more
@@ -621,6 +622,7 @@ func (c *counter) maybeReset(period string, now time.Time) {
 		c.totalSpend = 0
 		c.modelSpend = make(map[string]float64)
 		c.requests = 0
+		c.doubts = Doubts{}
 		c.periodStart = start
 	}
 }

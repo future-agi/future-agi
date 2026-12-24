@@ -564,7 +564,7 @@ func main() {
 		logFlusher.SetJournal(logJournal)
 		logFlusher.CountRecovered(logRecovered)
 		if spendSeed != nil {
-			spendSeed.waiting.sender = logFlusher
+			spendSeed.waiting.sendWith(logFlusher)
 		}
 		spoolingFlusher = logFlusher
 		loggingPlugin.SetFlusher(logFlusher)
@@ -614,7 +614,7 @@ func main() {
 		orgInvalidators = append(orgInvalidators, budgetPlugin.InvalidateOrg)
 		if cfg.ControlPlane.URL != "" {
 			reseeder := newOrgReseeder(syncCtxBg, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, budgetPlugin)
-			reseeder.waiting, reseeder.countedTwice = spendSeed.waiting, spendSeed.countedTwice
+			reseeder.waiting, reseeder.seededInDoubt = spendSeed.waiting, spendSeed.seededInDoubt
 			orgInvalidators = append(orgInvalidators, reseeder.orgChanged)
 		}
 	}
@@ -1133,12 +1133,10 @@ type spendSeeder struct {
 	// over, from when on nothing may be held anew.
 	late  map[string]*lateOrg
 	ended bool
-	// doubts counts the seeds with spend that can count twice, and recounting is
-	// set while recountUntilSure runs (countedTwice).
-	doubts     int
+	// recounting is set while recountUntilSettled runs.
 	recounting bool
 	// The constants of the same name, but in tests.
-	recountEvery, recountSettle time.Duration
+	recountFirst, recountEvery, recountHold time.Duration
 }
 
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool logspool.Spool, spoolKey []byte) *spendSeeder {
@@ -1146,7 +1144,7 @@ func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin 
 		redisBudgetStore: redisBudgetStore, ctx: context.Background(),
 		waiting: newWaitingLogs(spool, spoolKey, max(cfg.Server.MaxRequestTimeout, server.MaxAsyncJobTimeout(cfg))),
 		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{},
-		recountEvery: recountEvery, recountSettle: recountSettle}
+		recountFirst: recountFirst, recountEvery: recountEvery, recountHold: recountHold}
 }
 
 // stopOn makes the seed stop when ctx ends (the server's shutdown): an
@@ -1254,9 +1252,7 @@ func (s *spendSeeder) seedPeriod(attempt int, l *seedRetryLog) error {
 		return errSpendOfAnotherPeriod
 	}
 	late := seedSummary(s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore, period, summary)
-	if summary.Sure != nil {
-		s.countedTwice()
-	}
+	s.seededInDoubt(summary)
 	s.periodSeeded(period, summary, late)
 	l.succeeded(attempt, len(summary.Orgs))
 	return nil
@@ -1664,7 +1660,8 @@ func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstat
 		budgetPlugin.SeedOrgFromSummary(orgID, summary)
 		return
 	}
-	orgSpend := summary.Orgs[orgID]
+	budgetPlugin.SeedDoubt(orgID, summary)
+	orgSpend := summary.Certain().Orgs[orgID]
 	budgetPlugin.SeedOrgSpend(orgID, budgetplugin.OrgSpendSummary{
 		TotalSpend: orgSpend.TotalSpend,
 		PerKey:     orgSpend.PerKey,
@@ -1674,7 +1671,7 @@ func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstat
 		PerTag:     orgSpend.PerTag,
 	})
 	if redisBudgetStore != nil {
-		seedRedisSpend(redisBudgetStore.SeedSpend, period, orgID, summary.Certain().Orgs[orgID])
+		seedRedisSpend(redisBudgetStore.SeedSpend, period, orgID, orgSpend)
 	}
 }
 
@@ -1702,7 +1699,17 @@ func spendLevels(spend tenant.OrgSpendSummary) map[string]map[string]float64 {
 // period is the period summary was read for: only the levels that count over
 // it are seeded.
 func seedNodeTracker(tracker *budgetpkg.Tracker, period string, summary *tenant.SpendSummary) {
-	node := nodeSpend(summary)
+	node := nodeSpend(summary.Certain())
+	if summary.Sure != nil {
+		// Not into Redis, as an org's (budgetplugin.Plugin.SeedDoubt).
+		all, now := nodeSpend(summary), time.Now()
+		tracker.SeedDoubt(summary.Doubt, period, "org", "", now, budgetpkg.Spend{Total: all.TotalSpend, Models: all.PerModel})
+		for level, spends := range spendLevels(all) {
+			for name, spend := range spends {
+				tracker.SeedDoubt(summary.Doubt, period, level, name, now, budgetpkg.Spend{Total: spend})
+			}
+		}
+	}
 	tracker.SeedSpendFor(period, "org", "", node.TotalSpend, node.PerModel)
 	for level, spend := range spendLevels(node) {
 		for name, s := range spend {

@@ -657,8 +657,8 @@ func TestUnsureBatches(t *testing.T) {
 					t.Errorf("%s: the webhook may have %q, want %q", when, got, want)
 				}
 				raw, err := s.Snapshot(ctx, nil, testKey)
-				if err != nil || raw.Unsure != (len(want) > 0) {
-					t.Errorf("%s: the snapshot says %v, %v", when, raw.Unsure, err)
+				if err != nil || raw.Unsure() != (len(want) > 0) {
+					t.Errorf("%s: the snapshot says %v, %v", when, raw.Unsure(), err)
 				}
 			}
 			unsure("no answer came for one", "unanswered")

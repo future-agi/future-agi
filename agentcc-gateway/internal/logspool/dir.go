@@ -419,7 +419,7 @@ func (s *DirStore) Snapshot(ctx context.Context, last *Raw, keys ...[]byte) (*Ra
 // look is what the folder holds now. The spend of a batch that is noted already is
 // in Tombs, so the batch counts as dropped although it is still there.
 func (s *DirStore) look() *Raw {
-	r := &Raw{Tombs: map[string]float64{}, TombStart: PeriodStart(s.period, s.now()), dropped: slices.Collect(maps.Keys(s.evicted))}
+	r := &Raw{unsure: map[string]bool{}, Tombs: map[string]float64{}, TombStart: PeriodStart(s.period, s.now()), dropped: slices.Collect(maps.Keys(s.evicted))}
 	suffix := "total"
 	if s.period != "total" {
 		suffix = strconv.FormatInt(r.TombStart.Unix(), 10)
@@ -432,7 +432,9 @@ func (s *DirStore) look() *Raw {
 			r.dropped = append(r.dropped, b.name())
 		} else {
 			r.waiting = append(r.waiting, b.name())
-			r.Unsure = r.Unsure || b.Unsure
+			if b.Unsure {
+				r.unsure[b.name()] = true
+			}
 		}
 	}
 	return r

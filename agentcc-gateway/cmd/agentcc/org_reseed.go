@@ -42,10 +42,9 @@ type orgReseeder struct {
 	// waiting are the request logs whose spend the control plane does not have
 	// yet; nil adds none.
 	waiting *waitingLogs
-	// countedTwice is called when an org was seeded with spend that can count twice
-	// (spendSeeder.countedTwice). Nil when waiting is.
-	countedTwice func()
-	reads        chan struct{}
+	// seededInDoubt is spendSeeder.seededInDoubt. Nil when waiting is.
+	seededInDoubt func(*tenant.SpendSummary)
+	reads         chan struct{}
 
 	mu sync.Mutex
 	// running holds the orgs with a run, each with the mark that its config
@@ -94,7 +93,8 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 	done := map[string]bool{}
 	backoff := seedFirstBackoff
 	for {
-		failed, twice := false, false
+		failed := false
+		var inDoubt []*tenant.SpendSummary
 		r.plugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
 			if done[period] {
 				return nil
@@ -118,12 +118,14 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 			}
 			done[period] = true
 			delete(logged, period)
-			twice = twice || summary != nil && summary.Sure != nil
 			delete(readers, period)
+			if summary != nil && summary.Sure != nil {
+				inDoubt = append(inDoubt, summary)
+			}
 			return summary
 		})
-		if twice && r.countedTwice != nil {
-			r.countedTwice()
+		for _, summary := range inDoubt {
+			r.seededInDoubt(summary)
 		}
 		if !failed {
 			return false
@@ -149,15 +151,10 @@ func (r *orgReseeder) read(reader *tenant.SpendReader, orgID, period string) (*t
 	ctx, cancel := context.WithTimeout(r.ctx, seedAttemptTimeout)
 	defer cancel()
 	summary, err := r.waiting.addTo(ctx, spendQuery{org: orgID, period: period, holds: r.plugin.SpendSeeding, slots: r.reads,
-		read: func(ctx context.Context) (*tenant.SpendSummary, error) {
-			summary, err := reader.Read(ctx, r.waiting.recorded)
-			if err == nil {
-				// Without the waiting logs it is a floor, whenever they are delivered.
-				r.plugin.SeedOrgFromSummary(orgID, summary)
-			}
-			return summary, err
-		}})
-	if err == nil && summary != nil && !summary.CurrentAt(time.Now()) {
+		read: func(ctx context.Context) (*tenant.SpendSummary, error) { return reader.Read(ctx, r.waiting.recorded) },
+		// It counts at once, whenever the waiting logs are delivered.
+		floor: func(summary *tenant.SpendSummary) { r.plugin.SeedOrgFromSummary(orgID, summary) }})
+	if err == nil && summary != nil && (summary.Period != period || !summary.CurrentAt(time.Now())) {
 		return nil, errSpendOfAnotherPeriod
 	}
 	return summary, err

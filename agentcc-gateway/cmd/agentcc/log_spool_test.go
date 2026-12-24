@@ -251,8 +251,13 @@ type sender struct {
 	send  func(lease logspool.Lease) bool
 }
 
-func (s *sender) Flush() bool            { return true }
-func (s *sender) Hold(func(string) bool) {}
+func (s *sender) Flush() bool                { return true }
+func (s *sender) Dropped() int64             { return 0 }
+func (s *sender) Watch(logging.SpendWatcher) {}
+func (s *sender) HoldNew(now func()) func() bool {
+	now()
+	return func() bool { return true }
+}
 func (s *sender) SendUnsure(_ context.Context, lease logspool.Lease) bool {
 	s.sends++
 	return s.send(lease)
@@ -469,7 +474,7 @@ func wireSeed(t *testing.T, cfg *config.Config, spool logspool.Spool, key []byte
 	t.Cleanup(func() { cancel(); seeder.background.Wait() })
 	flusher := logging.NewLogFlusher(logging.FormatLogsWebhookURL(cfg.ControlPlane.URL), "", 5*time.Millisecond, 100)
 	flusher.SetSpool(spool, key)
-	seeder.waiting.sender = flusher
+	seeder.waiting.sendWith(flusher)
 	return seeder, flusher, func() float64 { spend, _ := tracker.GetSpend("org", seedOrg); return spend }
 }
 

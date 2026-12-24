@@ -2,19 +2,24 @@ package main
 
 // A log that the control plane has can still wait here, when its answer never came.
 // While the control plane does not say so, a restarted gateway counts it twice. That
-// ends when it does.
+// ends when it does, and nothing else is taken from a budget then.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/logspool"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/logging"
@@ -22,230 +27,691 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// quickRecount shortens the waits before the recorded spend is read again.
-func quickRecount(s *spendSeeder) {
-	s.waiting.pauses.turn = 300 * time.Millisecond
-	s.recountEvery, s.recountSettle = 300*time.Millisecond, 50*time.Millisecond
-}
+const recountOrg, neighbour = "org-recount", "org-neighbour"
 
-// recountPlane has recorded calls of 6 and 4, and takes no logs before takesLogs.
-// The log of the 4 waits here as well, with one of 1 that is new, in a batch that
-// the gateway knows to be in doubt or not.
-type recountPlane struct {
-	*sentLogs
-	mu sync.Mutex
+// loggedCalls is a control plane that has the logs of some calls and answers for
+// their spend as the real one does: under the names and at the cost that the logs
+// have. It takes no log more than once.
+type loggedCalls struct {
+	*httptest.Server
+	mu     sync.Mutex
+	logs   map[string]logspool.SpendLine
+	status int    // of the log webhook, 0 when it takes them
+	refuse string // an org whose logs it does not take
+	reads  int
 	// before and after are called once, before and after the next answer for the
 	// spend.
 	before, after func()
 }
 
-func newRecountPlane(t *testing.T, inDoubt bool) (*recountPlane, logspool.Spool, []byte) {
+func newLoggedCalls(t *testing.T, calls ...paidCall) *loggedCalls {
 	t.Helper()
-	cp := &recountPlane{sentLogs: newSentLogs(t, map[string]float64{"earlier": 6, "arrived": 4})}
-	cp.logs = http.StatusUnauthorized
-	answer := cp.Config.Handler
-	cp.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.URL.Path, "spend-summary") {
-			answer.ServeHTTP(w, r)
+	p := &loggedCalls{logs: map[string]logspool.SpendLine{}}
+	for _, c := range calls {
+		p.take([]json.RawMessage{c.entry()})
+	}
+	p.Server = httptest.NewServer(p)
+	t.Cleanup(p.Close)
+	return p
+}
+
+func (p *loggedCalls) take(entries []json.RawMessage) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, entry := range entries {
+		if l, err := logspool.SpendOf(entry); err == nil {
+			p.logs[l.Org+"/"+l.RequestID] = l
+		}
+	}
+}
+
+func (p *loggedCalls) set(change func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	change()
+}
+
+func (p *loggedCalls) has(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.logs[recountOrg+"/"+id]
+	return ok
+}
+
+func (p *loggedCalls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !strings.Contains(r.URL.Path, "spend-summary") {
+		var batch struct{ Logs []json.RawMessage }
+		_ = json.NewDecoder(r.Body).Decode(&batch)
+		status := 0
+		p.set(func() {
+			status = p.status
+			for _, entry := range batch.Logs {
+				if l, _ := logspool.SpendOf(entry); p.refuse != "" && l.Org == p.refuse {
+					status = http.StatusUnauthorized
+				}
+			}
+		})
+		if status != 0 {
+			w.WriteHeader(status)
 			return
 		}
-		cp.mu.Lock()
-		before, after := cp.before, cp.after
-		cp.before, cp.after = nil, nil
-		cp.mu.Unlock()
-		if before != nil {
-			before()
-		}
-		answer.ServeHTTP(w, r)
-		if after != nil {
-			after()
+		p.take(batch.Logs)
+		return
+	}
+	var before, after func()
+	p.set(func() {
+		before, after = p.before, p.after
+		p.before, p.after = nil, nil
+		p.reads++
+	})
+	if before != nil {
+		before()
+	}
+	period, only := r.URL.Query().Get("period"), r.URL.Query().Get("org_id")
+	summary := &tenant.SpendSummary{Period: period, PeriodStart: logspool.PeriodStart(period, time.Now()).Format(time.RFC3339), Orgs: map[string]tenant.OrgSpendSummary{}}
+	p.set(func() {
+		for _, l := range p.logs {
+			if only != "" && l.Org != only || !l.In(period, logspool.PeriodStart(period, time.Now())) {
+				continue
+			}
+			o, ok := summary.Orgs[l.Org]
+			if !ok {
+				o = tenant.OrgSpendSummary{PerKey: map[string]float64{}, PerUser: map[string]float64{}, PerModel: map[string]float64{}}
+			}
+			o.TotalSpend += l.Cost
+			o.PerKey[l.KeyID] += l.Cost
+			o.PerUser[l.UserID] += l.Cost
+			o.PerModel[l.Model] += l.Cost
+			summary.Orgs[l.Org] = o
 		}
 	})
-	spool, _, _, key := newLogSpool(spoolConfig(cp.URL), nil, "", openRoot(t, t.TempDir()))
-	batch, _, err := logspool.NewBatch(key, time.Now(), []json.RawMessage{paidEntry("arrived", 4), paidEntry("not sent", 1)}, nil)
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": true, "result": summary})
+	if after != nil {
+		after()
+	}
+}
+
+// paidCall is a call that costs 1, unless it says otherwise. Its log can have
+// another cost or model than the budgets count.
+type paidCall struct {
+	id, org, key, owner, user, model string
+	routed                           string // the model that a routing rule sent it to
+	cost                             float64
+	unpriced                         bool // the budgets count an estimate, and the log has no cost
+}
+
+func (c paidCall) record() logging.TraceRecord {
+	metadata := map[string]string{"key_org_id": cmp.Or(c.org, recountOrg), "auth_key_name": c.key}
+	if !c.unpriced {
+		metadata["cost"] = fmt.Sprint(cmp.Or(c.cost, 1))
+	}
+	return logging.TraceRecord{RequestID: c.id, Timestamp: time.Now(), Model: cmp.Or(c.model, "m-1"), UserID: c.user, Metadata: metadata}
+}
+
+func (c paidCall) entry() json.RawMessage {
+	cost := cmp.Or(c.cost, 1)
+	if c.unpriced {
+		cost = 0
+	}
+	entry, _ := json.Marshal(map[string]any{"request_id": c.id, "timestamp": time.Now().UTC(), "cost": cost, "model": cmp.Or(c.model, "m-1"), "user_id": c.user,
+		"metadata": map[string]string{"key_org_id": cmp.Or(c.org, recountOrg), "auth_key_name": c.key}})
+	return entry
+}
+
+// calls are n calls like c.
+func calls(n int, name string, c paidCall) (all []paidCall) {
+	for i := range n {
+		c.id = fmt.Sprint(name, "-", i)
+		all = append(all, c)
+	}
+	return all
+}
+
+// recountGateway is a gateway whose logs wait in a folder.
+type recountGateway struct {
+	t       *testing.T
+	plane   *loggedCalls
+	spool   logspool.Spool
+	key     []byte
+	tenants *tenant.Store
+	seeder  *spendSeeder
+	orgs    *orgReseeder
+	flusher *logging.LogFlusher
+}
+
+func newRecountGateway(t *testing.T, plane *loggedCalls, node config.BudgetsConfig, orgs map[string]*tenant.BudgetsConfig) *recountGateway {
+	t.Helper()
+	return newRecountGatewayWith(t, plane, node, orgs, nil, nil)
+}
+
+func newRecountGatewayWith(t *testing.T, plane *loggedCalls, node config.BudgetsConfig, orgs map[string]*tenant.BudgetsConfig,
+	redis *redisstate.BudgetStore, wrap func(logspool.Spool) logspool.Spool) *recountGateway {
+	t.Helper()
+	cfg := spoolConfig(plane.URL)
+	node.DefaultPeriod = cmp.Or(node.DefaultPeriod, "monthly")
+	cfg.Budgets = node
+	g := &recountGateway{t: t, plane: plane, tenants: tenant.NewStore()}
+	g.spool, _, _, g.key = newLogSpool(cfg, nil, "", openRoot(t, t.TempDir()))
+	if wrap != nil {
+		g.spool = wrap(g.spool)
+	}
+	for org, b := range orgs {
+		g.push(org, b)
+	}
+	plugin, tracker := buildBudgetPlugin(cfg, g.tenants, redis)
+	ctx, cancel := context.WithCancel(context.Background())
+	g.seeder = newSpendSeeder(cfg, g.tenants, plugin, tracker, redis, g.spool, g.key).stopOn(ctx)
+	t.Cleanup(func() { cancel(); g.seeder.background.Wait() })
+	g.seeder.waiting.pauses.turn = 300 * time.Millisecond
+	g.seeder.recountFirst, g.seeder.recountEvery = 50*time.Millisecond, 300*time.Millisecond
+	g.flusher = logging.NewLogFlusher(logging.FormatLogsWebhookURL(plane.URL), "", time.Hour, 100)
+	g.flusher.SetSpool(g.spool, g.key)
+	g.seeder.waiting.sendWith(g.flusher)
+	g.orgs = newOrgReseeder(ctx, plane.URL, "", plugin)
+	g.orgs.waiting, g.orgs.seededInDoubt = g.seeder.waiting, g.seeder.seededInDoubt
+	return g
+}
+
+func (g *recountGateway) push(org string, budgets *tenant.BudgetsConfig) {
+	g.t.Helper()
+	if err := g.tenants.Set(org, &tenant.OrgConfig{Budgets: budgets}); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+// changed gives an org new settings, and waits until its spend is read for them.
+func (g *recountGateway) changed(org string, budgets *tenant.BudgetsConfig) {
+	g.t.Helper()
+	g.push(org, budgets)
+	g.orgs.orgChanged(org)
+	waitFor(g.t, "the org's spend", 20*time.Second, func() bool {
+		g.orgs.mu.Lock()
+		defer g.orgs.mu.Unlock()
+		return len(g.orgs.running) == 0
+	})
+}
+
+// wait puts the logs of calls into the folder. With inDoubt the control plane may
+// have them.
+func (g *recountGateway) wait(inDoubt bool, calls ...paidCall) {
+	g.t.Helper()
+	var entries []json.RawMessage
+	for _, c := range calls {
+		entries = append(entries, c.entry())
+	}
+	batch, _, err := logspool.NewBatch(g.key, time.Now(), entries, nil)
 	if err == nil {
 		batch.Unsure = inDoubt
-		_, _, err = spool.Put(context.Background(), batch)
+		_, _, err = g.spool.Put(context.Background(), batch)
 	}
 	if err != nil {
-		t.Fatal(err)
+		g.t.Fatal(err)
 	}
-	return cp, spool, key
 }
 
-// takesLogs makes the control plane take logs.
-func (cp *recountPlane) takesLogs() {
-	cp.sentLogs.mu.Lock()
-	cp.logs = 0
-	cp.sentLogs.mu.Unlock()
+// call makes a call, and reports whether the budgets let it through.
+func (g *recountGateway) call(c paidCall) bool {
+	rc := &models.RequestContext{RequestID: c.id, Model: cmp.Or(c.model, "m-1"), RoutedModel: c.routed, Provider: "openai", UserID: c.user,
+		Metadata: map[string]string{tenant.MetadataKeyOrgID: cmp.Or(c.org, recountOrg), "auth_key_name": c.key, "auth_key_owner": c.owner}}
+	if g.seeder.budgetPlugin.ProcessRequest(context.Background(), rc).Error != nil {
+		return false
+	}
+	rc.Metadata["cost"] = fmt.Sprint(cmp.Or(c.cost, 1))
+	g.seeder.budgetPlugin.ProcessResponse(context.Background(), rc)
+	g.flusher.Enqueue(c.record())
+	return true
 }
 
-// recounted waits until the budgets are corrected.
-func recounted(t *testing.T, s *spendSeeder) {
+// left is how many more calls like c are let through.
+func (g *recountGateway) left(c paidCall) (n int) {
+	for ; n < 500; n++ {
+		c.id = fmt.Sprint("left-", time.Now().UnixNano())
+		if !g.call(c) {
+			break
+		}
+	}
+	return n
+}
+
+// settled waits until the budgets are corrected.
+func (g *recountGateway) settled() {
+	g.t.Helper()
+	settled(g.t, g.seeder)
+}
+
+func settled(t *testing.T, s *spendSeeder) {
 	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	waitFor(t, "the budgets to be corrected", 20*time.Second, func() bool {
 		s.mu.Lock()
-		doubts, running := s.doubts, s.recounting
-		s.mu.Unlock()
-		if doubts > 0 && !running {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the budgets are not corrected (%d seeds)", doubts)
-		}
+		defer s.mu.Unlock()
+		return !s.recounting && len(s.waiting.doubts.open()) == 0
+	})
+}
+
+func (g *recountGateway) wantLeft(when string, c paidCall, want int) {
+	g.t.Helper()
+	if got := g.left(c); got != want {
+		g.t.Errorf("%s, %d more calls are let through, want %d", when, got, want)
 	}
+}
+
+func userBudget(user string, limit float64) *tenant.BudgetsConfig {
+	return &tenant.BudgetsConfig{Enabled: true, Users: map[string]*tenant.BudgetLevelConfig{user: {Limit: limit}}}
+}
+
+func nodeBudget(org config.BudgetLevelConfig) config.BudgetsConfig {
+	return config.BudgetsConfig{Enabled: true, Org: &org}
 }
 
 func TestALogThatTheControlPlaneHadStopsCountingTwice(t *testing.T) {
-	cp, spool, key := newRecountPlane(t, true)
-	seeder, flusher, spend := wireSeed(t, spoolConfig(cp.URL), spool, key)
-	quickRecount(seeder)
-	seeder.run()
-	if got := spend(); got != 15 {
-		t.Fatalf("the budget counts %v at the start, want 15: 4 twice, to be safe", got)
-	}
+	arrived := calls(4, "arrived", paidCall{})
+	for level, tt := range map[string]struct {
+		budgets *tenant.BudgetsConfig
+		node    config.BudgetsConfig
+	}{
+		"the org's":              {budgets: blocking(30, "monthly")},
+		"the org's, daily":       {budgets: blocking(30, "daily")},
+		"a key's":                {budgets: &tenant.BudgetsConfig{Enabled: true, Keys: map[string]*tenant.BudgetLevelConfig{"key-1": {Limit: 30}}}},
+		"a user's":               {budgets: userBudget("user-1", 30)},
+		"the node's":             {node: nodeBudget(config.BudgetLevelConfig{Limit: 30})},
+		"the node's for a model": {node: nodeBudget(config.BudgetLevelConfig{Limit: 1000, PerModel: map[string]float64{"m-1": 30}})},
+		"the node's for a key":   {node: config.BudgetsConfig{Enabled: true, Keys: map[string]config.BudgetLevelConfig{"key-1": {Limit: 30}}}},
+	} {
+		t.Run(level, func(t *testing.T) {
+			named := func(calls []paidCall) []paidCall {
+				calls = slices.Clone(calls)
+				for i := range calls {
+					calls[i].key, calls[i].user = "key-1", "user-1"
+				}
+				return calls
+			}
+			one := named([]paidCall{{}})[0]
+			plane := newLoggedCalls(t, named(slices.Concat(calls(6, "earlier", paidCall{}), arrived))...)
+			plane.status = http.StatusUnauthorized
+			g := newRecountGateway(t, plane, tt.node, map[string]*tenant.BudgetsConfig{recountOrg: tt.budgets})
+			// The control plane had 4 of these 5.
+			g.wait(true, named(append(calls(1, "new", paidCall{}), arrived...))...)
+			g.seeder.run()
 
-	// A call before the second read, whose log is still in the buffer, and two
-	// that end during it. The buffer is sent after the first of these.
-	call := func(id string, cost float64) {
-		rc := &models.RequestContext{RequestID: id, Model: "m-1", Metadata: map[string]string{"cost": fmt.Sprint(cost)}}
-		seeder.budgetPlugin.ProcessResponse(context.Background(), rc)
-		flusher.Enqueue(logging.TraceRecord{RequestID: id, Timestamp: time.Now(), Model: "m-1",
-			Metadata: map[string]string{"cost": fmt.Sprint(cost), "key_org_id": seedOrg}})
+			call := func(id string) {
+				c := one
+				c.id = id
+				if !g.call(c) {
+					t.Errorf("the call %q was refused", id)
+				}
+			}
+			// A call before the second read, whose log is still in the buffer, and two
+			// that end during it. The buffer is sent after the first of these.
+			call("before")
+			plane.set(func() {
+				plane.before = func() {
+					if !plane.has("before") {
+						t.Error("the spend is read before the log of an earlier call was sent")
+					}
+					call("meanwhile")
+					g.flusher.Flush()
+				}
+				plane.after = func() { call("afterwards") }
+				plane.status = 0
+			})
+			g.settled()
+			g.wantLeft("after 11 at the start and 3 since", one, 16)
+			g.flusher.Flush()
+			if !plane.has("meanwhile") || !plane.has("afterwards") {
+				t.Error("a log that waited for the read was not sent after it")
+			}
+		})
 	}
-	call("before", 2)
-	cp.mu.Lock()
-	cp.before = func() {
-		if !cp.has("before") {
-			t.Error("the spend is read before the log of an earlier call was sent")
+}
+
+// A budget counts some calls that are logged under another name, or at no cost. The
+// second read takes nothing of these. The gateway runs, and the read comes from a
+// change of the settings.
+func TestCallsThatAreLoggedOtherwiseStayCounted(t *testing.T) {
+	routed := nodeBudget(config.BudgetLevelConfig{Limit: 1000, PerModel: map[string]float64{"m-2": 20}})
+	for name, tt := range map[string]struct {
+		node    config.BudgetsConfig
+		budgets *tenant.BudgetsConfig
+		call    paidCall
+	}{
+		"a key's owner, for other users": {budgets: userBudget("owner", 20), call: paidCall{owner: "owner", user: "somebody"}},
+		"a model without a price":        {budgets: blocking(20, "monthly"), call: paidCall{unpriced: true}},
+		"a model that was routed to":     {node: routed, call: paidCall{routed: "m-2"}},
+	} {
+		for whose, inDoubt := range map[string]paidCall{
+			"its own log is in doubt": {user: "owner", model: "m-2"},
+			"a neighbour's is":        {user: "owner", model: "m-2", org: neighbour},
+		} {
+			t.Run(name+"/"+whose, func(t *testing.T) {
+				plane := newLoggedCalls(t)
+				g := newRecountGateway(t, plane, tt.node, map[string]*tenant.BudgetsConfig{recountOrg: tt.budgets, neighbour: blocking(5, "monthly")})
+				g.seeder.run()
+				for _, c := range calls(12, "earlier", tt.call) {
+					if !g.call(c) {
+						t.Fatal("refused too early")
+					}
+				}
+				g.flusher.Flush()
+				// The control plane takes 3 more, and its answer never comes.
+				lost := calls(3, "lost", inDoubt)
+				for _, c := range lost {
+					g.seeder.budgetPlugin.ProcessResponse(context.Background(), &models.RequestContext{RequestID: c.id, Model: c.model, Provider: "openai", UserID: c.user,
+						Metadata: map[string]string{tenant.MetadataKeyOrgID: cmp.Or(c.org, recountOrg), "cost": "1"}})
+					plane.take([]json.RawMessage{c.entry()})
+				}
+				plane.set(func() { plane.status = http.StatusUnauthorized })
+				g.wait(true, lost...)
+				org := cmp.Or(inDoubt.org, recountOrg)
+				changed := tt.budgets
+				if org == neighbour || changed == nil {
+					changed = blocking(500, "monthly")
+				}
+				g.changed(org, changed)
+				if len(g.seeder.waiting.doubts.open()) == 0 {
+					t.Fatal("no log was in doubt")
+				}
+				plane.set(func() { plane.status = 0 })
+				g.settled()
+				want := 8
+				if org == recountOrg || tt.node.Enabled {
+					want = 5 // the 3 count there too
+				}
+				g.wantLeft("after 12 calls of 20, and 3 whose logs were in doubt", tt.call, want)
+			})
 		}
-		call("meanwhile", 16)
-		flusher.Flush()
-	}
-	cp.after = func() { call("afterwards", 8) }
-	cp.mu.Unlock()
-	cp.takesLogs()
-	recounted(t, seeder)
-	if got := spend(); got != 37 {
-		t.Errorf("the budget counts %v, want 37: 11 at the start, and calls of 2, 16 and 8", got)
-	}
-	flusher.Flush()
-	if !cp.has("meanwhile") || !cp.has("afterwards") {
-		t.Error("a log that waited for the read was not sent after it")
 	}
 }
 
-// laterInDoubt leaves a log in doubt when the counters are noted.
-type laterInDoubt struct {
-	sender
-	leave func()
+// None of the logs in doubt had arrived.
+func TestLogsInDoubtThatNeverArrivedStayCounted(t *testing.T) {
+	plane := newLoggedCalls(t, calls(6, "earlier", paidCall{})...)
+	plane.status = http.StatusUnauthorized
+	g := newRecountGateway(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(20, "monthly")})
+	g.wait(true, calls(4, "lost", paidCall{})...)
+	g.seeder.run()
+	plane.set(func() { plane.status = 0 })
+	g.settled()
+	g.wantLeft("after 10 calls of 20", paidCall{}, 10)
 }
 
-func (s *laterInDoubt) Hold(held func(string) bool) {
-	if held != nil {
-		s.leave()
+// The control plane still refuses the log of one org. The others do not wait.
+func TestAnOrgWhoseLogsAreRefusedDoesNotHoldUpTheOthers(t *testing.T) {
+	mine, theirs := calls(4, "mine", paidCall{}), calls(4, "theirs", paidCall{org: neighbour})
+	plane := newLoggedCalls(t, append(slices.Clone(mine), theirs...)...)
+	plane.status = http.StatusUnauthorized
+	g := newRecountGateway(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(10, "monthly"), neighbour: blocking(10, "monthly")})
+	g.wait(true, mine...)
+	g.wait(true, theirs...)
+	g.seeder.run()
+	plane.set(func() { plane.status, plane.refuse = 0, neighbour })
+	waitFor(t, "the first org", 20*time.Second, func() bool { return !slices.Contains(g.seeder.waiting.doubts.open()["monthly"], recountOrg) })
+	g.wantLeft("after 4 calls of 10", paidCall{}, 6)
+	g.wantLeft("with 4 calls that can count twice", paidCall{org: neighbour}, 2)
+	plane.set(func() { plane.refuse = "" })
+	g.settled()
+	g.wantLeft("after 6 calls of 10", paidCall{org: neighbour}, 4)
+}
+
+// The read takes longer than the logs of later calls wait for it, so they can be in
+// it or not. It is read again then.
+func TestASecondReadThatIsSlowIsNotTheLast(t *testing.T) {
+	arrived := calls(4, "arrived", paidCall{})
+	plane := newLoggedCalls(t, append(calls(6, "earlier", paidCall{}), arrived...)...)
+	plane.status = http.StatusUnauthorized
+	g := newRecountGateway(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(30, "monthly")})
+	g.seeder.recountHold = 50 * time.Millisecond
+	g.wait(true, arrived...)
+	g.seeder.run()
+	plane.set(func() {
+		plane.status = 0
+		plane.before = func() {
+			for _, c := range calls(3, "meanwhile", paidCall{}) {
+				g.call(c)
+			}
+			time.Sleep(200 * time.Millisecond)
+			g.flusher.Flush()
+			if !plane.has("meanwhile-0") {
+				t.Error("the logs of later calls still wait for the read")
+			}
+		}
+	})
+	g.settled()
+	g.wantLeft("after 13 calls of 30", paidCall{}, 17)
+}
+
+// unreadableSpool cannot be read while broken is set.
+type unreadableSpool struct {
+	logspool.Spool
+	broken atomic.Bool
+}
+
+func (s *unreadableSpool) Snapshot(ctx context.Context, last *logspool.Raw, keys ...[]byte) (*logspool.Raw, error) {
+	if s.broken.Load() {
+		return nil, errors.New("unreadable")
+	}
+	return s.Spool.Snapshot(ctx, last, keys...)
+}
+
+func TestASecondReadWithoutTheWaitingLogsChangesNothing(t *testing.T) {
+	arrived := calls(4, "arrived", paidCall{})
+	plane := newLoggedCalls(t, arrived...)
+	plane.status = http.StatusUnauthorized
+	var spool *unreadableSpool
+	g := newRecountGatewayWith(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(30, "monthly")}, nil,
+		func(s logspool.Spool) logspool.Spool { spool = &unreadableSpool{Spool: s}; return spool })
+	g.wait(true, arrived...)
+	g.wait(false, calls(9, "waiting", paidCall{org: neighbour})...)
+	g.wait(false, calls(9, "waiting", paidCall{})...)
+	g.seeder.run()
+	reads := 0
+	plane.set(func() {
+		plane.status, plane.refuse, reads = 0, neighbour, plane.reads
+		plane.before = func() { spool.broken.Store(true) }
+	})
+	waitFor(t, "a second read", 20*time.Second, func() bool { plane.mu.Lock(); defer plane.mu.Unlock(); return plane.reads > reads })
+	time.Sleep(100 * time.Millisecond)
+	g.wantLeft("with 17 calls counted of 30", paidCall{}, 13)
+	spool.broken.Store(false)
+	g.settled()
+	g.wantLeft("with the 4 that counted twice", paidCall{}, 4)
+}
+
+// lossySender has lost a log, once lost is set.
+type lossySender struct {
+	*logging.LogFlusher
+	lost atomic.Int64
+}
+
+func (s *lossySender) Dropped() int64 { return s.lost.Load() }
+
+func TestNothingIsTakenBackWhenLogsWereLost(t *testing.T) {
+	arrived := calls(4, "arrived", paidCall{})
+	plane := newLoggedCalls(t, arrived...)
+	plane.status = http.StatusUnauthorized
+	g := newRecountGateway(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(30, "monthly")})
+	sender := &lossySender{LogFlusher: g.flusher}
+	g.seeder.waiting.sendWith(sender)
+	g.wait(true, arrived...)
+	g.seeder.run()
+	sender.lost.Store(1)
+	plane.set(func() { plane.status = 0 })
+	g.settled()
+	g.wantLeft("with 8 calls counted of 30", paidCall{}, 22)
+}
+
+// The settings change while a log is in doubt since the start, and again. What other
+// gateways spent meanwhile is only in the later reads, and it stays.
+func TestEachReadInDoubtIsCorrectedOnItsOwn(t *testing.T) {
+	for name, arrives := range map[string]bool{"the logs arrive before the last change": true, "after it": false} {
+		t.Run(name, func(t *testing.T) {
+			arrived := calls(4, "arrived", paidCall{})
+			plane := newLoggedCalls(t, append(calls(6, "earlier", paidCall{}), arrived...)...)
+			plane.status = http.StatusUnauthorized
+			g := newRecountGateway(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(100, "monthly")})
+			g.seeder.recountFirst = time.Second // not before the changes
+			g.wait(true, arrived...)
+			g.seeder.run()
+			g.call(paidCall{id: "own"})
+			other := func(n int, name string) {
+				for _, c := range calls(n, name, paidCall{}) {
+					plane.take([]json.RawMessage{c.entry()})
+				}
+			}
+			other(5, "second gateway")
+			g.changed(recountOrg, blocking(101, "monthly"))
+			other(3, "third gateway")
+			if arrives {
+				plane.set(func() { plane.status = 0 })
+			}
+			g.changed(recountOrg, blocking(102, "monthly"))
+			plane.set(func() { plane.status = 0 })
+			g.settled()
+			g.wantLeft("after 19 calls of 102", paidCall{}, 83)
+		})
 	}
 }
 
-// Another gateway can leave such a log behind before the spend is read.
-func TestASecondReadThatIsInDoubtIsNotTheLast(t *testing.T) {
-	cp, spool, key := newRecountPlane(t, false)
-	seeder, _, spend := wireSeed(t, spoolConfig(cp.URL), spool, key)
-	quickRecount(seeder)
-	seeder.waiting.sender = &laterInDoubt{sender: sender{send: func(logspool.Lease) bool { return false }},
-		leave: func() { unsureBatch(t, spool, key, "late", 1) }}
-	if seeder.recount() {
-		t.Error("the budgets count as corrected, and a log can still count twice")
-	}
-	if got := spend(); got != 0 {
-		t.Errorf("the budget counts %v from that read, want 0", got)
-	}
-}
-
-// A budget that is seeded so while the spend is read again can miss that read.
+// A budget that is seeded in doubt while the spend is read again is corrected after
+// a read of its own.
 func TestASeedDuringTheSecondReadIsCorrectedToo(t *testing.T) {
-	cp, spool, key := newRecountPlane(t, true)
-	seeder, _, _ := wireSeed(t, spoolConfig(cp.URL), spool, key)
-	quickRecount(seeder)
-	seeder.run()
-	var again atomic.Bool
-	cp.mu.Lock()
-	cp.before = func() {
-		seeder.countedTwice()
-		cp.mu.Lock()
-		cp.before = func() { again.Store(true) }
-		cp.mu.Unlock()
-	}
-	cp.mu.Unlock()
-	cp.takesLogs()
-	recounted(t, seeder)
-	if !again.Load() {
-		t.Error("the spend was not read again after that")
-	}
+	mine, theirs := calls(4, "mine", paidCall{}), calls(4, "theirs", paidCall{org: neighbour})
+	plane := newLoggedCalls(t, append(slices.Clone(mine), theirs...)...)
+	plane.status = http.StatusUnauthorized
+	g := newRecountGateway(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(10, "monthly"), neighbour: {}})
+	g.wait(true, mine...)
+	g.seeder.run()
+	plane.set(func() {
+		plane.status = 0
+		plane.before = func() {
+			plane.set(func() { plane.refuse = neighbour })
+			g.wait(true, theirs...)
+			g.changed(neighbour, blocking(10, "monthly"))
+			plane.set(func() { plane.refuse = "" })
+		}
+	})
+	g.settled()
+	g.wantLeft("after 4 calls of 10", paidCall{}, 6)
+	g.wantLeft("after 4 calls of 10", paidCall{org: neighbour}, 6)
 }
 
 // An org's settings can arrive when the budgets were corrected already. Its spend
 // was read before that.
 func TestALateOrgStopsCountingTwice(t *testing.T) {
-	cp, spool, key := newRecountPlane(t, true)
-	cfg := spoolConfig(cp.URL)
-	cfg.Budgets.Enabled = false
-	seeder, _, _ := wireSeed(t, cfg, spool, key)
-	quickRecount(seeder)
-	seeder.tenantStore.Set("another", &tenant.OrgConfig{})
-	seeder.run()
-	cp.takesLogs()
-	recounted(t, seeder)
+	arrived := calls(4, "arrived", paidCall{})
+	plane := newLoggedCalls(t, arrived...)
+	plane.status = http.StatusUnauthorized
+	g := newRecountGateway(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{neighbour: {}})
+	g.wait(true, arrived...)
+	g.seeder.run()
+	plane.set(func() { plane.status = 0 })
+	g.settled()
 
-	seeder.tenantStore.Set(seedOrg, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: true, OrgLimit: 13, HardLimit: true}})
-	refused := func() bool {
-		return seeder.budgetPlugin.ProcessRequest(context.Background(), failClosedRequest(seedOrg)).Error != nil
-	}
-	for deadline := time.Now().Add(20 * time.Second); refused(); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("11 of 13 are spent, and the org is still refused")
-		}
-	}
+	g.push(recountOrg, blocking(10, "monthly"))
+	waitFor(t, "the late org", 20*time.Second, func() bool {
+		return g.seeder.budgetPlugin.ProcessRequest(context.Background(), failClosedRequest(recountOrg)).Error == nil
+	})
+	g.settled()
+	time.Sleep(100 * time.Millisecond)
+	g.wantLeft("after 4 calls of 10", paidCall{}, 6)
 }
 
 // Nothing lowers a counter in Redis, and other gateways count there too.
 func TestRedisNeverCountsALogTwice(t *testing.T) {
 	c, prefix := seedRedis(t)
-	for name, before := range map[string]float64{"its counter is right": 11, "it has no counter": 0} {
+	for name, counted := range map[string]float64{"its counter is right": 11, "it has no counter": 0} {
 		t.Run(name, func(t *testing.T) {
-			cp, spool, key := newRecountPlane(t, true)
-			cfg := spoolConfig(cp.URL)
+			arrived := calls(4, "arrived", paidCall{})
+			plane := newLoggedCalls(t, append(calls(6, "earlier", paidCall{}), arrived...)...)
+			plane.status = http.StatusUnauthorized
 			store := redisstate.NewBudgetStore(c, prefix+strings.ReplaceAll(name, " ", "")+":")
-			tenants := tenant.NewStore()
-			tenants.Set(seedOrg, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: true, OrgLimit: 100, HardLimit: true}})
-			if before > 0 {
-				store.RecordSpend(seedOrg, "org", "", "monthly", "m-1", before)
+			if counted > 0 {
+				store.RecordSpend(recountOrg, "org", "", "monthly", "m-1", counted)
 			}
-			plugin, tracker := buildBudgetPlugin(cfg, tenants, store)
-			ctx, cancel := context.WithCancel(context.Background())
-			seeder := newSpendSeeder(cfg, tenants, plugin, tracker, store, spool, key).stopOn(ctx)
-			quickRecount(seeder)
-			t.Cleanup(func() { cancel(); seeder.background.Wait() })
-			flusher := logging.NewLogFlusher(logging.FormatLogsWebhookURL(cp.URL), "", time.Hour, 100)
-			flusher.SetSpool(spool, key)
-			seeder.waiting.sender = flusher
-			reseeder := newOrgReseeder(ctx, cp.URL, "", plugin)
-			reseeder.waiting, reseeder.countedTwice = seeder.waiting, seeder.countedTwice
-
-			shared := func() float64 { spend, _, _ := store.GetSpend(seedOrg, "org", "", "monthly"); return spend }
-			seeder.run()
-			reseeder.seed(seedOrg, nil, map[string]string{})
+			g := newRecountGatewayWith(t, plane, config.BudgetsConfig{Enabled: true, Org: &config.BudgetLevelConfig{Limit: 1000}},
+				map[string]*tenant.BudgetsConfig{recountOrg: blocking(100, "monthly")}, store, nil)
+			g.wait(true, append(calls(1, "new", paidCall{}), arrived...)...)
+			shared := func() float64 {
+				spend, _, _ := store.GetSpend(recountOrg, "org", "", "monthly")
+				return spend
+			}
+			g.seeder.run()
+			g.changed(recountOrg, blocking(101, "monthly"))
 			if got := shared(); got > 11 {
 				t.Errorf("Redis counts %v, and 11 are spent", got)
 			}
-			cp.takesLogs()
-			recounted(t, seeder)
-			if got := shared(); got != 11 {
-				t.Errorf("Redis counts %v in the end, want 11", got)
+			plane.set(func() {
+				plane.status = 0
+				// Its log is not in the read.
+				plane.before = func() { g.call(paidCall{id: "meanwhile"}) }
+			})
+			g.settled()
+			if got := shared(); got != 12 {
+				t.Errorf("Redis counts %v in the end, want 12", got)
 			}
-			if got, _ := tracker.GetSpend("org", seedOrg); got != 11 {
-				t.Errorf("the gateway counts %v in the end, want 11", got)
+			if got, _ := g.seeder.tracker.GetSpend("org", ""); got != 12 {
+				t.Errorf("the gateway counts %v in the end, want 12", got)
 			}
+			g.wantLeft("after 12 calls of 101", paidCall{}, 89)
 		})
+	}
+}
+
+// Its counters began anew when the day ended, so that nothing is left to take back.
+func TestADoubtEndsWithItsPeriod(t *testing.T) {
+	var d doubts
+	start := logspool.PeriodStart("daily", time.Now())
+	spend := func(total float64) *tenant.SpendSummary {
+		return &tenant.SpendSummary{Period: "daily", PeriodStart: start.Format(time.RFC3339), Orgs: map[string]tenant.OrgSpendSummary{recountOrg: {TotalSpend: total}}}
+	}
+	id := d.begin(spendQuery{period: "daily"}, start.AddDate(0, 0, -1), spend(4), spend(8),
+		&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: 4}}}, 0)
+	d.cut("daily")
+	d.settle("daily", spend(0), func(string) bool { return false }, 0, true)
+	if twice, open := d.known(id, true); len(twice) > 0 || len(open) > 0 {
+		t.Errorf("%v count twice and %v is open, a day later", twice, open)
+	}
+	if d.Watching() {
+		t.Error("the logs that come in are still counted")
+	}
+}
+
+// Two orgs change their settings one after the other while waiting logs are
+// delivered. The second one's first read got no pause, and a log was delivered
+// while its spend was read.
+func TestTwoOrgsThatChangeDuringTheDeliveriesCountEachLogOnce(t *testing.T) {
+	const many = 300
+	c, prefix := seedRedis(t)
+	logs := logspool.NewStore(c, prefix, "monthly", 0)
+	plane := newPeriodPlane(t)
+	plane.spent[waitingOrg] = 20
+	plane.takes = 10 * time.Millisecond
+	g := bootGateway(t, plane, gatewayRedis{counters: redisstate.NewBudgetStore(c, prefix+"budget:"), logs: logs},
+		config.BudgetsConfig{DefaultPeriod: "monthly"}, map[string]*tenant.BudgetsConfig{waitingOrg: {}, "first": {}})
+	g.seeder.run()
+	g.waitForTheEnd()
+	manyWaitingLogs(t, logs, waitingOrg, many)
+	deliverWaitingLogs(t, logs, plane)
+	left := func() int {
+		waiting, err := logs.Waiting(context.Background())
+		if err != nil {
+			return many
+		}
+		return len(waiting)
+	}
+	waitFor(t, "the first delivery", 10*time.Second, func() bool { return left() < many })
+	g.push("first", blocking(1000, "daily"))
+	g.orgs.orgChanged("first")
+	time.Sleep(4 * time.Second)
+	g.push(waitingOrg, blocking(1000, "daily"))
+	g.orgs.orgChanged(waitingOrg)
+	waitFor(t, "all deliveries", 60*time.Second, func() bool { return left() == 0 })
+	counted := func() float64 {
+		spend, _, _ := g.seeder.redisBudgetStore.GetSpend(waitingOrg, "org", "", "daily")
+		return spend
+	}
+	waitFor(t, "the org's spend", 20*time.Second, func() bool { return counted() >= many+20 })
+	time.Sleep(time.Second)
+	if got := counted(); got != many+20 {
+		t.Errorf("counted %v, %d are spent", got, many+20)
 	}
 }

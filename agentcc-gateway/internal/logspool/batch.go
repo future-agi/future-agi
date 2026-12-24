@@ -73,6 +73,12 @@ func SpendOf(entry json.RawMessage) (SpendLine, error) {
 	return line, err
 }
 
+// CountedSpend is SpendOf for an entry whose spend counts in its org's.
+func CountedSpend(entry json.RawMessage) (line SpendLine, ok bool) {
+	line, counted, err := parseSpend(entry)
+	return line, counted && err == nil
+}
+
 // parseSpend is SpendOf, and whether the line counts in its org's spend. The
 // request of a platform-funded key does not: its entry's metadata carries
 // key_billing: platform_funded, which the gateway writes only from the key's

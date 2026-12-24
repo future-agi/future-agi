@@ -111,7 +111,7 @@ func TestSnapshotReadsEachBatchOnceAndFewAtATime(t *testing.T) {
 		if got := raw.Spend("daily", start); got.Orgs["org-0"].TotalSpend != float64(step.all/2) || len(got.Orgs) != 2 {
 			t.Errorf("with %d batches the spend is %v", step.all, got.Orgs)
 		}
-		if got := raw.OrgSpend("org-1", "daily", start); got.Orgs["org-1"].TotalSpend != float64(step.all/2) || len(got.Orgs) != 1 {
+		if got, _ := raw.Parts("org-1", "daily", start); got.Orgs["org-1"].TotalSpend != float64(step.all/2) || len(got.Orgs) != 1 {
 			t.Errorf("with %d batches the spend of one org is %v", step.all, got.Orgs)
 		}
 	}

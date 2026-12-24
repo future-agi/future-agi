@@ -50,28 +50,39 @@ type Spend struct {
 	Orgs map[string]*tenant.OrgSpendSummary
 }
 
-func (x *Spend) add(org, keyID, userID, model string, cost float64) {
-	if org == "" || cost <= 0 {
+func (x *Spend) add(l SpendLine) {
+	if l.Org == "" || l.Cost <= 0 {
 		return
 	}
+	o := x.of(l.Org)
+	o.TotalSpend += l.Cost
+	if l.KeyID != "" {
+		o.PerKey[l.KeyID] += l.Cost
+	}
+	if l.UserID != "" {
+		o.PerUser[l.UserID] += l.Cost
+	}
+	if l.Model != "" {
+		o.PerModel[l.Model] += l.Cost
+	}
+}
+
+// of is the org's spend in x, zero at first.
+func (x *Spend) of(org string) *tenant.OrgSpendSummary {
 	if x.Orgs == nil {
 		x.Orgs = map[string]*tenant.OrgSpendSummary{}
 	}
-	o := x.Orgs[org]
-	if o == nil {
-		o = &tenant.OrgSpendSummary{PerKey: map[string]float64{}, PerUser: map[string]float64{}, PerModel: map[string]float64{}}
-		x.Orgs[org] = o
+	if x.Orgs[org] == nil {
+		x.Orgs[org] = &tenant.OrgSpendSummary{PerKey: map[string]float64{}, PerUser: map[string]float64{}, PerModel: map[string]float64{}}
 	}
-	o.TotalSpend += cost
-	if keyID != "" {
-		o.PerKey[keyID] += cost
-	}
-	if userID != "" {
-		o.PerUser[userID] += cost
-	}
-	if model != "" {
-		o.PerModel[model] += cost
-	}
+	return x.Orgs[org]
+}
+
+func addTo(o *tenant.OrgSpendSummary, more *tenant.OrgSpendSummary) {
+	o.TotalSpend += more.TotalSpend
+	o.PerKey = addInto(o.PerKey, more.PerKey)
+	o.PerUser = addInto(o.PerUser, more.PerUser)
+	o.PerModel = addInto(o.PerModel, more.PerModel)
 }
 
 // Empty reports whether x holds no spend.
@@ -85,8 +96,8 @@ type Raw struct {
 	// spend of each: none for one that cannot be read or whose MAC is wrong.
 	waiting []string
 	lines   map[string][]SpendLine
-	// Unsure is set when the webhook may have one of them (Batch.Unsure).
-	Unsure bool
+	// unsure has those that the webhook may have (Batch.Unsure).
+	unsure map[string]bool
 	// dropped are the batches that left the spool undelivered before that
 	// moment: their spend is in Tombs.
 	dropped   []string
@@ -180,40 +191,56 @@ func (r *Raw) Oldest(now time.Time) time.Time {
 // requests that started in it, and the tombstones when they are that period's. A
 // request that two batches have counts once.
 func (r *Raw) Spend(period string, periodStart time.Time) *Spend {
-	return r.spend("", period, periodStart)
+	x, doubt := r.Parts("", period, periodStart)
+	for org, spend := range doubt.Orgs {
+		addTo(x.of(org), spend)
+	}
+	return x
 }
 
-// OrgSpend is Spend of one org.
-func (r *Raw) OrgSpend(org, period string, periodStart time.Time) *Spend {
-	return r.spend(org, period, periodStart)
-}
+// Unsure reports whether the webhook may have one of the batches (Batch.Unsure).
+func (r *Raw) Unsure() bool { return len(r.unsure) > 0 }
 
-func (r *Raw) spend(org, period string, periodStart time.Time) *Spend {
-	x := &Spend{}
+// Parts is Spend in two parts, of one org when org is not "": x has the logs that
+// the webhook does not have, and doubt those of the batches that it may have.
+func (r *Raw) Parts(org, period string, periodStart time.Time) (x, doubt *Spend) {
+	x, doubt = &Spend{}, &Spend{}
 	if r == nil {
-		return x
+		return x, doubt
 	}
 	type request struct{ org, id string }
 	seen := map[request]bool{}
-	for _, id := range r.waiting {
-		for _, l := range r.lines[id] {
-			if org != "" && l.Org != org || period != "total" && l.StartedAt.Before(periodStart) || seen[request{l.Org, l.RequestID}] {
+	add := func(x *Spend, unsure bool) {
+		for _, name := range r.waiting {
+			if r.unsure[name] != unsure {
 				continue
 			}
-			seen[request{l.Org, l.RequestID}] = true
-			x.add(l.Org, l.KeyID, l.UserID, l.Model, l.Cost)
+			for _, l := range r.lines[name] {
+				if org != "" && l.Org != org || !l.In(period, periodStart) || seen[request{l.Org, l.RequestID}] {
+					continue
+				}
+				seen[request{l.Org, l.RequestID}] = true
+				x.add(l)
+			}
 		}
 	}
+	add(doubt, true)
+	add(x, false)
 	if period == "total" || r.TombStart.Equal(periodStart) {
 		for field, cost := range r.Tombs {
 			parts := strings.SplitN(field, fieldSep, 4)
 			if len(parts) != 4 || org != "" && parts[0] != org {
 				continue
 			}
-			x.add(parts[0], parts[1], parts[2], parts[3], cost)
+			x.add(SpendLine{Org: parts[0], KeyID: parts[1], UserID: parts[2], Model: parts[3], Cost: cost})
 		}
 	}
-	return x
+	return x, doubt
+}
+
+// In reports whether the request counts in the period that starts at start.
+func (l SpendLine) In(period string, start time.Time) bool {
+	return period == "total" || !l.StartedAt.Before(start)
 }
 
 // Merge returns the spend summary S' = S + X, per org and within it per key,
@@ -235,10 +262,7 @@ func Merge(s *tenant.SpendSummary, x *Spend, period string, periodStart time.Tim
 	}
 	for org, xo := range x.Orgs {
 		o := out.Orgs[org]
-		o.TotalSpend += xo.TotalSpend
-		o.PerKey = addInto(o.PerKey, xo.PerKey)
-		o.PerUser = addInto(o.PerUser, xo.PerUser)
-		o.PerModel = addInto(o.PerModel, xo.PerModel)
+		addTo(&o, xo)
 		out.Orgs[org] = o
 	}
 	return out

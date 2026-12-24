@@ -1,127 +1,180 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"time"
 
-	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/logspool"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// recountEvery is the wait before the recorded spend is read again. recountSettle
-// is how long a call has to hand in its log after it was counted. The logs of later
-// calls wait for the read, but no longer than recountHold.
+// The logs in question are sent, and the recorded spend is read again, first after
+// recountFirst and then less and less often: every recountEvery while the control
+// plane does not take them, and up to every recountSlowly when it did and the read
+// did not settle all. The logs of later calls wait for the read, but no longer than
+// recountHold.
 const (
-	recountEvery  = pauseTurn
-	recountSettle = 2 * time.Second
-	recountHold   = 15 * time.Second
+	recountFirst  = 5 * time.Second
+	recountEvery  = 30 * time.Second
+	recountSlowly = 10 * time.Minute
+	recountHold   = time.Minute
 )
 
-// countedTwice is called when budgets were seeded with logs that the control plane
-// may have recorded already (tenant.SpendSummary.Sure). They are corrected once it
-// has answered for these logs.
-func (s *spendSeeder) countedTwice() {
+// seededInDoubt is called when budgets have been seeded with a summary. When that
+// has the spend of logs in doubt, they are corrected once the control plane has
+// answered for these logs, or now if it has.
+func (s *spendSeeder) seededInDoubt(summary *tenant.SpendSummary) {
+	if summary.Sure == nil {
+		return
+	}
+	s.correct(summary.Doubt, true)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.doubts++
 	if !s.recounting {
 		s.recounting = true
-		s.goBackground(s.recountUntilSure)
+		s.goBackground(s.recountUntilSettled)
 	}
 }
 
-// recountUntilSure tries until the budgets are corrected and none was seeded so
-// since the try began.
-func (s *spendSeeder) recountUntilSure() {
-	again := time.NewTicker(s.recountEvery)
-	defer again.Stop()
-	for {
+func (s *spendSeeder) recountUntilSettled() {
+	for wait := s.recountFirst; ; {
+		again := time.NewTimer(wait)
 		select {
 		case <-s.ctx.Done():
+			again.Stop()
 			return
 		case <-again.C:
 		}
-		s.mu.Lock()
-		doubts := s.doubts
-		s.mu.Unlock()
-		if !s.recount() {
-			continue
+		most := s.recountEvery
+		if s.recount() {
+			most = recountSlowly
 		}
+		wait = min(2*wait, most)
 		s.mu.Lock()
-		if s.doubts == doubts {
+		if len(s.waiting.doubts.open()) == 0 {
 			s.recounting = false
 			s.mu.Unlock()
-			slog.Info("spend seed: the control plane has answered for the request logs that it may have had already; the recorded spend was read again, and none of them counts twice")
+			slog.Info("spend seed: the budgets are settled for the request logs that the control plane may have had already")
 			return
 		}
 		s.mu.Unlock()
 	}
 }
 
-// recount notes the counters, reads the recorded spend of each period again and
-// lowers each counter by what it was above that when it was noted. So a call that is
-// counted meanwhile stays counted. For that the read must have the calls that were
-// counted before the note and no later ones: the logs of the first leave the buffer
-// before it, and those of the others stay there. It reports false when that cannot
-// be done now.
-func (s *spendSeeder) recount() bool {
-	resume, sure := s.waiting.pause(s.ctx, true) // sends the logs in question
-	resume()
-	if !sure {
+// recount sends the logs in doubt, reads the recorded spend again, and takes from
+// the budgets what counts twice there. It does so for each org that has none of
+// these logs left, and reports whether there was one.
+func (s *spendSeeder) recount() (read bool) {
+	s.waiting.pause(s.ctx, true, true).resume() // sends them
+	left, err := s.waiting.now(s.ctx)
+	if err != nil {
 		return false
 	}
-	notes, later, done := s.budgetPlugin.NoteSpend()
-	s.waiting.sender.Hold(later)
-	release := sync.OnceFunc(func() { s.waiting.sender.Hold(nil); done() })
-	defer release()
-	defer time.AfterFunc(recountHold, release).Stop() // a slow read then lowers less
-	select {
-	case <-s.ctx.Done():
-		return false
-	case <-time.After(s.recountSettle):
-	}
-	if !s.waiting.sender.Flush() {
-		return false
-	}
-	for _, period := range s.budgetPlugin.CountedPeriods() {
-		summary, err := s.fetch(period)
-		if err != nil || summary == nil || summary.Sure != nil || !summary.CurrentAt(time.Now()) {
-			return false
-		}
-		lowerSpend(notes, summary)
-		// Redis was seeded without the logs in question, so it can lack some.
-		seedSummary(s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, nil, period, summary)
-		if s.redisBudgetStore != nil && s.budgetPlugin.SeedsEveryOrgIn(period) {
-			for orgID, spend := range summary.Orgs {
-				if s.tracker != nil || orgBudgetsEnabled(s.tenantStore, orgID) {
-					seedRedisSpend(s.redisBudgetStore.SeedSpendFloor, period, orgID, spend)
-				}
+	for period, orgs := range s.waiting.doubts.open() {
+		_, doubt := left.Parts("", period, logspool.PeriodStart(period, time.Now()))
+		ready := 0
+		for _, org := range orgs {
+			if doubt.Orgs[org] == nil {
+				ready++
 			}
 		}
+		if ready > 0 {
+			s.recountPeriod(period, orgs)
+			read = true
+		}
 	}
-	return true
+	return read
 }
 
-// lowerSpend lowers the noted counters to a summary of the recorded spend. A level
-// that the summary does not name stays as it is.
-func lowerSpend(notes map[string][]budgetpkg.SpendNote, summary *tenant.SpendSummary) {
-	start := budgetpkg.PeriodStart(summary.Period, time.Now().UTC())
-	for orgID, counters := range notes {
-		spend, ok := summary.Orgs[orgID]
-		if orgID == "" {
-			spend, ok = nodeSpend(summary), true
+func (s *spendSeeder) recountPeriod(period string, orgs []string) {
+	doubts, sender := &s.waiting.doubts, s.waiting.sender
+	only := ""
+	if len(orgs) == 1 && !s.sharesNodeBudgets() {
+		only = orgs[0]
+	}
+	release := func() bool { return true }
+	if sender == nil {
+		doubts.cut(period)
+	} else {
+		// What came in before the cut is recorded or waits when the spend is read,
+		// and what comes in after it stays in the buffer.
+		release = sync.OnceValue(sender.HoldNew(func() { doubts.cut(period) }))
+		defer release()
+	}
+	tooLong := time.AfterFunc(s.recountHold, func() { release() })
+	defer tooLong.Stop()
+	if sender != nil && !sender.Flush() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
+	defer cancel()
+	reader := tenant.NewSpendReader(s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period, only, nil)
+	now, err := s.waiting.addTo(ctx, spendQuery{org: only, period: period, holds: func() bool { return true }, again: true,
+		read: func(ctx context.Context) (*tenant.SpendSummary, error) { return reader.Read(ctx, s.waiting.recorded) }})
+	held := tooLong.Stop() && release()
+	if err != nil || now == nil || now.Period != period || !now.CurrentAt(time.Now()) {
+		return
+	}
+	inDoubt := func(org string) bool {
+		if only != "" && org != only {
+			return true // it was seeded meanwhile, and is not in the answer
 		}
-		if !ok {
-			continue
-		}
-		levels := spendLevels(spend)
-		for _, note := range counters {
-			if note.Level == "org" {
-				note.LowerTo(start, spend.TotalSpend, spend.PerModel)
-			} else if s, ok := levels[note.Level][note.Key]; ok {
-				note.LowerTo(start, s, nil)
-			}
+		return now.Sure != nil && now.Orgs[org].TotalSpend != now.Sure.Orgs[org].TotalSpend
+	}
+	s.floorShared(period, now, orgs, inDoubt)
+	settled, lost := doubts.settle(period, now, inDoubt, s.waiting.dropped(), held)
+	for _, id := range settled {
+		s.correct(id, false)
+	}
+	if lost {
+		slog.Warn("spend seed: request logs were lost since the start, so nobody can tell which of those that the control plane may have had already count twice; what they added stays until the next restart or the end of the budget period", "period", period)
+	}
+}
+
+// correct takes from the budgets in memory what is known to count twice of a seed.
+func (s *spendSeeder) correct(seed uint64, seeded bool) {
+	twice, open := s.waiting.doubts.known(seed, seeded)
+	node := nameSpend{}
+	for org, names := range twice {
+		s.budgetPlugin.LowerDoubt(org, seed, names.at, !open[org])
+		for name, spend := range names {
+			node[name] += spend
 		}
 	}
+	if s.tracker != nil {
+		s.tracker.LowerDoubt(seed, node.at, len(open) == 0)
+	}
+}
+
+// floorShared raises the counters in Redis, which were seeded without the logs in
+// doubt, to what is recorded now and the logs that came in meanwhile.
+func (s *spendSeeder) floorShared(period string, now *tenant.SpendSummary, orgs []string, inDoubt func(org string) bool) {
+	if s.redisBudgetStore == nil {
+		return
+	}
+	for _, orgID := range orgs {
+		spend, ok := now.Orgs[orgID]
+		if !ok || inDoubt(orgID) {
+			continue
+		}
+		spend.TotalSpend += s.waiting.doubts.after(period, orgID)
+		budgets := orgBudgetsEnabled(s.tenantStore, orgID)
+		if s.budgetPlugin.SeedsEveryOrgIn(period) && (s.tracker != nil || budgets) {
+			seedRedisSpend(s.redisBudgetStore.SeedSpendFloor, period, orgID, spend)
+		} else if budgets {
+			s.budgetPlugin.SeedOrgFromSummary(orgID, &tenant.SpendSummary{Period: now.Period, PeriodStart: now.PeriodStart,
+				Orgs: map[string]tenant.OrgSpendSummary{orgID: spend}})
+		}
+	}
+	if s.sharesNodeBudgets() && now.Sure == nil {
+		seedNodeTracker(s.tracker, period, now)
+	}
+}
+
+// sharesNodeBudgets reports whether the node's own budgets are counted in Redis too
+// (buildBudgetPlugin).
+func (s *spendSeeder) sharesNodeBudgets() bool {
+	return s.tracker != nil && s.redisBudgetStore != nil && s.cfg.Video.Enabled
 }

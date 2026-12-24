@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/logspool"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -36,11 +37,9 @@ type waitingLogs struct {
 	key   []byte
 	// sender sends those of the logs that the control plane may have already
 	// (LogFlusher). Nil when this gateway sends none.
-	sender interface {
-		SendUnsure(context.Context, logspool.Lease) bool
-		Hold(held func(requestID string) bool)
-		Flush() bool
-	}
+	sender logSender // sendWith
+	// doubts has the seeds with spend that can count twice.
+	doubts doubts
 	// longestCall is how long a request can run.
 	longestCall time.Duration
 
@@ -53,6 +52,29 @@ type waitingLogs struct {
 	pauses pauses
 	// unreadable is set when the logs could not be read, and that was logged.
 	unreadable atomic.Bool
+}
+
+// logSender is what the seed needs of the LogFlusher.
+type logSender interface {
+	SendUnsure(context.Context, logspool.Lease) bool
+	Watch(logging.SpendWatcher)
+	HoldNew(now func()) (release func() (heldAll bool))
+	Flush() bool
+	Dropped() int64
+}
+
+// sendWith makes sender send the logs in doubt, and tell of those that come in.
+func (w *waitingLogs) sendWith(sender logSender) {
+	w.sender = sender
+	sender.Watch(&w.doubts)
+}
+
+// dropped is how many logs this gateway has lost.
+func (w *waitingLogs) dropped() int64 {
+	if w.sender == nil {
+		return 0
+	}
+	return w.sender.Dropped()
 }
 
 func newWaitingLogs(spool logspool.Spool, key []byte, longestCall time.Duration) *waitingLogs {
@@ -71,14 +93,21 @@ type spendQuery struct {
 	slots chan struct{}
 	// read asks the control plane.
 	read func(ctx context.Context) (*tenant.SpendSummary, error)
+	// floor, if set, is called with an answer while the spend of waiting logs is
+	// still to be added to it.
+	floor func(*tenant.SpendSummary)
+	// again is set for the second read (spendSeeder.recount): it needs all of the
+	// waiting logs, and its answer seeds nothing.
+	again bool
 }
 
 // addTo is the spend that q reads, with that of the logs that wait after it. Logs
 // that were delivered meanwhile may be in the answer or not, so the answer is then
 // dropped and read again, until none were or ctx ends. Logs that start to wait
 // meanwhile do not matter: they are not in the answer. Those that may be in the
-// answer although they wait are sent before the read (pause). When the waiting
-// logs cannot be read, the answer is used without them.
+// answer although they wait are sent before the read (pause); the spend of those
+// that are left is in the summary, and Sure is the summary without it. When the
+// waiting logs cannot be read, the answer is used without them.
 func (w *waitingLogs) addTo(ctx context.Context, q spendQuery) (*tenant.SpendSummary, error) {
 	patient := q.holds()
 	for wait := firstRereadWait; ; wait = min(2*wait, seedMaxBackoff) {
@@ -140,35 +169,45 @@ func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery, patient bool) 
 		waiting, _ := w.ids(ctx)
 		wait = len(waiting) > 0
 	}
-	resume, sure := w.pause(ctx, wait)
-	defer resume()
+	p := w.pause(ctx, wait, false)
+	defer p.resume()
 	before, spoolErr := w.ids(ctx)
 	summary, err := q.read(ctx)
 	if err != nil || summary == nil {
 		return summary, false, err
 	}
+	if len(before) > 0 && q.floor != nil {
+		q.floor(summary)
+	}
 	now, err := w.now(ctx)
 	switch {
 	case ctx.Err() != nil:
 		return nil, false, ctx.Err()
+	case (spoolErr != nil || err != nil) && q.again:
+		return nil, false, cmp.Or(spoolErr, err)
 	case spoolErr != nil || err != nil:
 		if !w.unreadable.Swap(true) {
 			slog.Warn("spend seed: the request-log spool could not be read; seeding without it", "error", cmp.Or(spoolErr, err))
 		}
 		return summary, false, nil
-	case now.Delivered(before), now.Unsure && (sure || !patient): // or sent, and not answered
+	case now.Delivered(before), now.Unsure() && (p.sure || !patient): // or sent, and not answered
 		return nil, true, nil
-	case now.Unsure:
-		w.pauses.countsTwice()
+	case !p.paused && !patient && len(before) > 0:
+		// Another gateway delivers. One of an older version does not mark what it
+		// sends (logspool.Lease.Sending).
+		return nil, true, nil
 	}
 	start := logspool.SummaryPeriodStart(summary, q.period, time.Now())
-	spend := now.Spend(q.period, start)
-	if q.org != "" {
-		spend = now.OrgSpend(q.org, q.period, start)
+	spend, doubt := now.Parts(q.org, q.period, start)
+	certain := logspool.Merge(summary, spend, q.period, start)
+	if doubt.Empty() {
+		return certain, false, nil
 	}
-	merged := logspool.Merge(summary, spend, q.period, start)
-	if now.Unsure {
-		merged.Sure = summary
+	merged := logspool.Merge(certain, doubt, q.period, start)
+	merged.Sure = certain
+	if !q.again {
+		merged.Doubt = w.doubts.begin(q, start, summary, merged, doubt, w.dropped())
+		w.pauses.countsTwice()
 	}
 	return merged, false, nil
 }
@@ -208,7 +247,7 @@ type pauses struct {
 
 // countsTwice notes that the spend of logs is used that the control plane may have
 // already, and does not take now. A budget does not wait for that; it is corrected
-// later (spendSeeder.countedTwice).
+// later (spendSeeder.recount).
 func (p *pauses) countsTwice() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -225,22 +264,29 @@ func (w *waitingLogs) unsure(ctx context.Context) bool {
 	return err != nil || len(ids) > 0
 }
 
+// pause is what a read got of the pause that it asked for.
+type pause struct {
+	resume func()
+	paused bool // no other gateway delivers until resume is called
+	sure   bool // no log waits that the control plane may have already
+}
+
 // pause keeps every gateway on this spool from delivering waiting logs until
 // resume is called: they deliver under a lease, and the read then has it. Without
 // that, a delivery of many batches would make each read start again, and the calls
 // that wait for one would be refused until all are delivered. A read that does not
 // get the lease, at once or, with patient, in pauseWait, goes on without it. The
 // pause starts with sending the logs that the control plane may have although they
-// wait, as when a gateway was killed before the answer came; sure reports that none
-// of them is left.
-func (w *waitingLogs) pause(ctx context.Context, patient bool) (resume func(), sure bool) {
+// wait, as when a gateway was killed before the answer came; not when the control
+// plane has just refused them, but for a read with sendNow.
+func (w *waitingLogs) pause(ctx context.Context, patient, sendNow bool) pause {
 	for end := time.Now().Add(pauseWait); ; {
-		resume, sure, err := w.tryPause(ctx, end)
+		resume, sure, err := w.tryPause(ctx, end, sendNow)
 		if resume != nil {
-			return resume, sure
+			return pause{resume: resume, paused: true, sure: sure}
 		}
 		if err != nil || ctx.Err() != nil || !patient {
-			return func() {}, !w.unsure(ctx)
+			return pause{resume: func() {}, sure: !w.unsure(ctx)}
 		}
 		select {
 		case <-ctx.Done():
@@ -253,7 +299,7 @@ func (w *waitingLogs) pause(ctx context.Context, patient bool) (resume func(), s
 var errNoPause = errors.New("another gateway keeps the lease")
 
 // tryPause returns nil when others have the lease, or are to have it.
-func (w *waitingLogs) tryPause(ctx context.Context, end time.Time) (resume func(), sure bool, _ error) {
+func (w *waitingLogs) tryPause(ctx context.Context, end time.Time, sendNow bool) (resume func(), sure bool, _ error) {
 	p := &w.pauses
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -269,7 +315,7 @@ func (w *waitingLogs) tryPause(ctx context.Context, end time.Time) (resume func(
 			ours = true
 			p.sure = !w.unsure(ctx)
 			// Not for each org's own read while the control plane takes none.
-			if !p.sure && w.sender != nil && now.Sub(p.twice) >= p.turn {
+			if !p.sure && w.sender != nil && (sendNow || now.Sub(p.twice) >= p.turn) {
 				p.sure = w.sender.SendUnsure(ctx, lease)
 			}
 		}

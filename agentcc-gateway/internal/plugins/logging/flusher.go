@@ -57,8 +57,10 @@ var (
 
 type LogFlusher struct {
 	buffer []TraceRecord
-	// held names the requests whose records stay in the buffer (Hold). Under mu.
-	held func(requestID string) bool
+	// later is set while records are held (HoldNew), and watch while the spend of
+	// new records is watched (Watch). Both under mu.
+	later *laterRecords
+	watch SpendWatcher
 	// states holds, by request id, the v2 state captured with each buffered
 	// or in-flight record that EnqueueRequest took, until the record is sent
 	// or dropped for good. Under mu.
@@ -484,9 +486,11 @@ func (f *LogFlusher) EnqueueEvent(kind string, payload any) {
 }
 
 func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
+	var entry json.RawMessage
 	if f.journal != nil {
 		// Before a flush can take the record: it drops the copy.
-		if entry, err := spoolEntry(rec, st); err == nil {
+		var err error
+		if entry, err = spoolEntry(rec, st); err == nil {
 			f.journal.Add(rec.RequestID, entry)
 		}
 	}
@@ -496,6 +500,7 @@ func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 		// instead, at the next flush or by Close.
 		f.spill = append(f.spill, rec)
 		f.keepStateLocked(rec, st)
+		f.cameInLocked(rec, st, entry, false)
 		f.mu.Unlock()
 		f.requestFlush()
 		return
@@ -529,11 +534,71 @@ func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 	}
 	f.buffer = append(f.buffer, rec)
 	f.keepStateLocked(rec, st)
+	f.cameInLocked(rec, st, entry, true)
 	shouldFlush := len(f.buffer) >= f.maxBuffer
 	f.mu.Unlock()
 
 	if shouldFlush {
 		f.requestFlush()
+	}
+}
+
+// cameInLocked tells of a new record that is in the buffer now, or is to be
+// spooled. entry is its log entry, nil when nothing needed one yet. Under mu.
+func (f *LogFlusher) cameInLocked(rec TraceRecord, st *requestState, entry json.RawMessage, buffered bool) {
+	if f.later != nil {
+		f.later.ids[rec.RequestID] = struct{}{}
+		f.later.left = f.later.left || !buffered
+	}
+	if f.watch == nil || !f.watch.Watching() {
+		return
+	}
+	if entry == nil {
+		entry, _ = spoolEntry(rec, st)
+	}
+	if line, ok := logspool.CountedSpend(entry); ok {
+		f.watch.Logged(line)
+	}
+}
+
+// SpendWatcher is told the spend of each record that comes in while it is watching.
+// It must not call the flusher.
+type SpendWatcher interface {
+	Watching() bool
+	Logged(logspool.SpendLine)
+}
+
+// Watch sets the watcher.
+func (f *LogFlusher) Watch(watch SpendWatcher) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.watch = watch
+}
+
+// laterRecords are the records that came in since HoldNew, by request id. left says
+// that the buffer had no room for one of them, so it does not wait there.
+type laterRecords struct {
+	ids  map[string]struct{}
+	left bool
+}
+
+// HoldNew keeps the records that come in from now on in the buffer, until release
+// is called or the flusher closes. A full buffer still gives them to the spool;
+// release reports whether it did not. now is called at the moment that is between
+// the records before and those after.
+func (f *LogFlusher) HoldNew(now func()) (release func() (heldAll bool)) {
+	later := &laterRecords{ids: map[string]struct{}{}}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.later = later
+	now()
+	return func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.later == later {
+			f.later = nil
+		}
+		return !later.left && !f.closed
 	}
 }
 
@@ -1027,15 +1092,6 @@ func (f *LogFlusher) flush() {
 	f.flushPaced(f.newEncodePacer())
 }
 
-// Hold keeps the records of the requests that held names in the buffer, until it
-// is called with nil or the flusher closes. A full buffer still gives new ones to
-// the spool.
-func (f *LogFlusher) Hold(held func(requestID string) bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.held = held
-}
-
 // Flush sends what is buffered now and not held, and reports whether the webhook
 // or the spool has all of that.
 func (f *LogFlusher) Flush() bool {
@@ -1526,12 +1582,12 @@ func (f *LogFlusher) take() []TraceRecord {
 	defer f.mu.Unlock()
 	records := f.buffer
 	f.buffer = nil
-	if f.held == nil || f.closed {
+	if f.later == nil || f.closed {
 		return records
 	}
 	var taken []TraceRecord
 	for _, rec := range records {
-		if f.held(rec.RequestID) {
+		if _, held := f.later.ids[rec.RequestID]; held {
 			f.buffer = append(f.buffer, rec)
 		} else {
 			taken = append(taken, rec)

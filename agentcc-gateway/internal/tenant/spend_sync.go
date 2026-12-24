@@ -29,8 +29,10 @@ type SpendSummary struct {
 	Orgs        map[string]OrgSpendSummary `json:"orgs"`
 
 	// Sure is set when Orgs also has the spend of request logs that the control
-	// plane may have recorded already: it is the summary without them.
-	Sure *SpendSummary `json:"-"`
+	// plane may have recorded already: it is the summary without them. Doubt is
+	// then the number under which the counters note what these logs added.
+	Sure  *SpendSummary `json:"-"`
+	Doubt uint64        `json:"-"`
 }
 
 // Certain is the part of the summary that counts nothing twice.

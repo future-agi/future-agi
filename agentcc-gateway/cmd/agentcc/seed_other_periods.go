@@ -157,9 +157,7 @@ func (s *spendSeeder) seedLateOrgs(all bool) {
 				// Not when the period has ended since: it starts from zero.
 				if summary.CurrentAt(time.Now()) {
 					seedOrgSpend(s.budgetPlugin, s.redisBudgetStore, period, orgID, summary)
-					if summary.Sure != nil {
-						s.countedTwice() // it may have been corrected before this
-					}
+					s.seededInDoubt(summary)
 				}
 			}
 		}

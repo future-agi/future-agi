@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -351,9 +352,14 @@ func TestABudgetSetDuringDeliveriesThatDoNotPauseCountsWhatIsRecorded(t *testing
 	plane.during = func(read string, n int) func() {
 		switch {
 		case read == "daily "+waitingOrg && n == 1:
-			ids, err := redis.logs.Waiting(ctx)
-			if err != nil || len(ids) != 1 || lease.Delivered(ctx, ids[0]) != nil {
-				t.Errorf("the logs %v were not delivered (%v)", ids, err)
+			names, err := redis.logs.Waiting(ctx)
+			if err != nil || len(names) != 1 {
+				t.Errorf("the logs %v wait (%v), want one batch", names, err)
+				return nil
+			}
+			id, _, _ := strings.Cut(names[0], "@")
+			if err := lease.Delivered(ctx, id); err != nil {
+				t.Error(err)
 			}
 			return func() { plane.spent[waitingOrg] = 9 }
 		case read == "daily "+waitingOrg && n == 2:
@@ -414,13 +420,12 @@ func TestAReadWaitsForNoLeaseWhenNoLogsWait(t *testing.T) {
 func TestThePauseLastsUntilTheLastReadEnds(t *testing.T) {
 	redis, _, _ := fourWaitingCalls(t)
 	waiting, ctx := newWaitingLogs(redis.logs, seedSpoolKey, 0), context.Background()
-	first, _ := waiting.pause(ctx, true)
-	second, _ := waiting.pause(ctx, true)
-	first()
+	first, second := waiting.pause(ctx, true, false), waiting.pause(ctx, true, false)
+	first.resume()
 	if lease, err := redis.logs.Acquire(ctx); err != nil || lease != nil {
 		t.Errorf("logs can be delivered during the second read (%v)", err)
 	}
-	second()
+	second.resume()
 	if lease, err := redis.logs.Acquire(ctx); err != nil || lease == nil {
 		t.Errorf("logs cannot be delivered after both reads (%v)", err)
 	}
@@ -439,9 +444,9 @@ func TestReadsLeaveTheDeliveriesTheirTurn(t *testing.T) {
 		reads.Go(func() {
 			time.Sleep(time.Duration(i) * 20 * time.Millisecond)
 			for ctx.Err() == nil {
-				resume, _ := waiting.pause(ctx, true)
+				p := waiting.pause(ctx, true, false)
 				time.Sleep(60 * time.Millisecond)
-				resume()
+				p.resume()
 			}
 		})
 	}

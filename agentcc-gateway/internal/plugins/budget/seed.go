@@ -143,7 +143,7 @@ func (r *StartupRestore) claimWithPeriodWithRestoreState(orgID string) (string, 
 		r.pending = nil
 	}
 	budgets := orgCfg.Budgets
-	return snapshot.Period, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend, spend) }, true
+	return snapshot.Period, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend) }, true
 }
 
 // OrgBudgetPeriods returns the distinct canonical periods configured on an
@@ -196,15 +196,15 @@ func (p *Plugin) SeedOrgFromSummary(orgID string, summary *tenant.SpendSummary) 
 	if !summary.CurrentAt(now) {
 		return false
 	}
-	spend, ok := summary.Orgs[orgID]
-	if !ok {
+	if _, ok := summary.Orgs[orgID]; !ok {
 		return false
 	}
 	orgCfg := p.tenantStore.Get(orgID)
 	if orgCfg == nil || orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
 		return false
 	}
-	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, spend, summary.Certain().Orgs[orgID])
+	p.SeedDoubt(orgID, summary)
+	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, summary.Certain().Orgs[orgID])
 	return true
 }
 
@@ -258,10 +258,7 @@ func sameRestoreBudgets(a, b *tenant.BudgetsConfig) bool {
 	return maps.EqualFunc(a.Users, b.Users, sameLevel) && maps.EqualFunc(a.Keys, b.Keys, sameLevel)
 }
 
-// seedOrgSpend seeds the counters in memory from summary and those in Redis from
-// shared. Nothing lowers one in Redis, so shared has only what counts once for
-// certain (tenant.SpendSummary.Certain).
-func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summaryPeriod string, now time.Time, summary, shared tenant.OrgSpendSummary) {
+func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summaryPeriod string, now time.Time, summary tenant.OrgSpendSummary) {
 	if budgets == nil || !budgets.Enabled {
 		return
 	}
@@ -276,28 +273,19 @@ func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summa
 	// Use the time validated by CurrentAt for both ledgers, even if the
 	// window rolls over between checking the period and writing the floor.
 	summaryPeriod = budgetpkg.CanonicalPeriod(summaryPeriod)
-	eachSeededLevel(budgets, summaryPeriod, summary, func(level, key, period string, limit, spend float64, models map[string]float64) {
+	seed := func(level, key, period string, limit, spend float64, models map[string]float64) {
+		period = restorePeriod(budgets, period)
+		if budgetpkg.CanonicalPeriod(period) != summaryPeriod {
+			return
+		}
 		if limit > 0 {
 			seedCounter(hc.getOrCreateCounter(level, key), period, now, spend, models)
 		}
-	})
-	if seeder != nil {
-		eachSeededLevel(budgets, summaryPeriod, shared, func(level, key, period string, _, spend float64, models map[string]float64) {
+		if seeder != nil {
 			seeder.SeedSpendFloorAt(orgID, level, key, period, now, spend, models)
-		})
-	}
-
-	slog.Info("org spend seeded", "org_id", orgID, "total", summary.TotalSpend)
-}
-
-// eachSeededLevel calls seedLevel for each level of the org's budgets that counts
-// over summaryPeriod and that the summary names.
-func eachSeededLevel(budgets *tenant.BudgetsConfig, summaryPeriod string, summary tenant.OrgSpendSummary, seedLevel func(level, key, period string, limit, spend float64, models map[string]float64)) {
-	seed := func(level, key, period string, limit, spend float64, models map[string]float64) {
-		if period = restorePeriod(budgets, period); budgetpkg.CanonicalPeriod(period) == summaryPeriod {
-			seedLevel(level, key, period, limit, spend, models)
 		}
 	}
+
 	if budgets.OrgLimit > 0 {
 		seed("org", "", budgets.OrgPeriod, budgets.OrgLimit, summary.TotalSpend, summary.PerModel)
 	}
@@ -321,6 +309,8 @@ func eachSeededLevel(budgets *tenant.BudgetsConfig, summaryPeriod string, summar
 			seed("tag", tag, lc.Period, lc.Limit, spend, nil)
 		}
 	}
+
+	slog.Info("org spend seeded", "org_id", orgID, "total", summary.TotalSpend)
 }
 
 // SeedOrgSpend initialises the per-org hierarchy counters from historical
@@ -470,19 +460,25 @@ func seedCounter(bc *orgBudgetCounter, period string, now time.Time, totalSpend 
 	bc.mu.Lock()
 	defer bc.mu.Unlock()
 
+	if !bc.startSeed(period, now) {
+		return // a live request already advanced this counter past the snapshot
+	}
+	bc.doubts.Raise(&bc.totalSpend, bc.modelSpend, budgetpkg.Spend{Total: totalSpend, Models: modelSpend}, 0)
+}
+
+// startSeed makes the counter count in the period of a seed at now. It reports
+// false when the counter is in a later one already. Caller must hold bc.mu.
+func (bc *orgBudgetCounter) startSeed(period string, now time.Time) bool {
 	start := budgetpkg.PeriodStart(period, now)
 	// Compared in the seed's period: a counter that counted a shorter one, before
 	// the budget's period was changed, started later without being past it.
 	if budgetpkg.PeriodStart(period, bc.periodStart).After(start) {
-		return // a live request already advanced this counter past the snapshot
+		return false
 	}
 	bc.roll(period, now)
 	if bc.modelSpend == nil {
 		bc.modelSpend = make(map[string]float64)
 	}
 	bc.periodStart = start
-	bc.totalSpend = max(bc.totalSpend, totalSpend)
-	for m, s := range modelSpend {
-		bc.modelSpend[m] = max(bc.modelSpend[m], s)
-	}
+	return true
 }

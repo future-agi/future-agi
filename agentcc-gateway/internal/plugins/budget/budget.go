@@ -52,10 +52,6 @@ type Plugin struct {
 	orgCounters  sync.Map           // orgID -> *orgHierarchyCounters
 	now          func() time.Time   // the clock; time.Now outside tests
 
-	// later collects, while a note is open (NoteSpend), the ids of the requests
-	// that are counted after it.
-	later atomic.Pointer[sync.Map]
-
 	// estimate is the worst-case cost of a call (SetAdmissionEstimator).
 	estimate    Estimator
 	maxCallTime time.Duration // SetMaxCallTime
@@ -264,6 +260,7 @@ type orgBudgetCounter struct {
 	heldSpend   int64 // micro-dollars, as the shared ledger holds them: a sum of floats need not return to 0
 	modelHeld   map[string]int64
 	periodStart time.Time
+	doubts      budgetpkg.Doubts // SeedDoubt
 
 	// The level's throttle (K9): the wall-clock minute and the requests
 	// admitted in it past the limit. Guarded by orgHierarchyCounters.throttleMu.
@@ -840,9 +837,6 @@ func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {
 
 // ProcessResponse records actual spend against all applicable budgets.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	if later := p.later.Load(); later != nil {
-		later.Store(rc.RequestID, struct{}{})
-	}
 	defer p.releaseTrackerHolds(rc)
 	defer p.releaseOrgHolds(rc)
 	p.finishCaps(rc) // no cap state for a platform-funded call: it returns at once
