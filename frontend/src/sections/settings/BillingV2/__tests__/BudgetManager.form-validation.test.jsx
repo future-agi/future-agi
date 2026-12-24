@@ -190,4 +190,25 @@ describe("BudgetManager form validation and UX", () => {
     ).toBeVisible();
     expect(screen.getByText(helperText)).toBeInTheDocument();
   });
+
+  it.each([
+    ["the name", /^Budget Name/, " Credits cap ", { name: "Credits cap" }],
+    ["the limit", /^Threshold/, "1,000", { threshold_value: "1000" }],
+    ["nothing", /^Threshold/, " 500 ", {}],
+  ])(
+    "sends only what was changed in an edit: %s",
+    async (_what, field, value, sent) => {
+      mount();
+      fireEvent.click(await screen.findByTitle("Edit budget"));
+      fireEvent.change(screen.getByLabelText(field), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(state.put).toHaveBeenCalledWith(
+          "/usage/v2/budgets/budget-1/",
+          sent,
+        ),
+      );
+    },
+  );
 });

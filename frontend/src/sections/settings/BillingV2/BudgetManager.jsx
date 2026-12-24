@@ -269,6 +269,8 @@ export default function BudgetManager() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [draft, setNewBudget] = useState(EMPTY_BUDGET);
+  // The budget as it was when its form was opened.
+  const [openedBudget, setOpenedBudget] = useState(EMPTY_BUDGET);
 
   const queryClient = useQueryClient();
 
@@ -377,13 +379,15 @@ export default function BudgetManager() {
   const handleOpenEdit = useCallback(
     (budget) => {
       if (!canEdit) return;
-      setEditingId(budget.id);
-      setNewBudget({
+      const shown = {
         name: budget.name,
         scope: budget.scope,
         threshold_value: String(budget.threshold_value),
         action: budget.action,
-      });
+      };
+      setEditingId(budget.id);
+      setNewBudget(shown);
+      setOpenedBudget(shown);
       setDialogOpen(true);
     },
     [canEdit],
@@ -437,7 +441,14 @@ export default function BudgetManager() {
       threshold_value: thresholdNormalized,
     };
     if (editingId) {
-      updateMutation.mutate({ id: editingId, data: payload });
+      // Only what was changed here: somebody else may have changed the rest
+      // while this form was open.
+      const data = Object.fromEntries(
+        Object.entries(payload).filter(
+          ([field, value]) => value !== openedBudget[field],
+        ),
+      );
+      updateMutation.mutate({ id: editingId, data });
     } else {
       createMutation.mutate(payload);
     }
@@ -446,6 +457,7 @@ export default function BudgetManager() {
     canSubmit,
     editingId,
     newBudget,
+    openedBudget,
     trimmedName,
     thresholdNormalized,
     updateMutation,
