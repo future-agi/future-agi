@@ -6,6 +6,7 @@ const TURNED_OFF = {
   payment_method_removed: {
     why: "the card it charged was removed",
     next: "Turn it on again to use your default card.",
+    nextWithoutCard: "Add a card, then turn it on again.",
   },
   authentication_required: {
     why: "your bank asked to confirm the last automatic charge",
@@ -15,13 +16,23 @@ const TURNED_OFF = {
     why: "the last reload did not finish",
     next: "Turn it on again to resume.",
   },
+  refused: {
+    why: "the last automatic charge did not go through",
+    next: "Check your payment method, then turn it on again.",
+  },
   declined: {
     why: "your card was declined",
     next: "Update your payment method, then turn it on again.",
   },
 };
-const UNFINISHED =
-  /^(settings_changed|stale_claim_cleared|payment_intent_|stripe_refused_)/;
+const REFUSED = /^stripe_refused_/;
+const UNFINISHED = /^(settings_changed|stale_claim_cleared|payment_intent_)/;
+
+function turnedOff(reason) {
+  if (TURNED_OFF[reason]) return TURNED_OFF[reason];
+  if (REFUSED.test(reason)) return TURNED_OFF.refused;
+  return TURNED_OFF[UNFINISHED.test(reason) ? "unfinished" : "declined"];
+}
 
 // Reload is on, but nothing is charged until somebody saves it again.
 const AGREE_AGAIN = "Accept the authorization below and save.";
@@ -61,9 +72,13 @@ ON_BUT_IDLE.dispute_open = ON_BUT_IDLE.receivable_open;
 
 /**
  * One notice for a reload that is off or adds nothing, or "" without a reason.
- * `canTurnOn` is false where the person cannot act on the second sentence.
+ * `canTurnOn` is false where the person cannot act on the second sentence,
+ * `hasCard` where there is no card left to turn it on with.
  */
-export function reloadReasonText(reason, { enabled, canTurnOn }) {
+export function reloadReasonText(
+  reason,
+  { enabled, canTurnOn, hasCard = true },
+) {
   if (!reason) return "";
   if (enabled) {
     const words =
@@ -74,9 +89,8 @@ export function reloadReasonText(reason, { enabled, canTurnOn }) {
     const text = `Automatic reload is on but adds nothing because ${words.why}.`;
     return canTurnOn ? `${text} ${words.next}` : text;
   }
-  const words =
-    TURNED_OFF[reason] ??
-    TURNED_OFF[UNFINISHED.test(reason) ? "unfinished" : "declined"];
+  const words = turnedOff(reason);
   const text = `Automatic reload was turned off because ${words.why}.`;
-  return canTurnOn ? `${text} ${words.next}` : text;
+  if (!canTurnOn) return text;
+  return `${text} ${(!hasCard && words.nextWithoutCard) || words.next}`;
 }

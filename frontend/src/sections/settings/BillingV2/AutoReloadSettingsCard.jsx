@@ -55,6 +55,12 @@ const chargesOtherCard = (data) =>
       data.reload_payment_method.id !== data.default_payment_method_id,
   );
 
+function agreedCardText(data) {
+  const last4 = data.reload_payment_method?.last4;
+  const card = last4 ? `your card ending in ${last4}` : "a card";
+  return `Automatic reload was agreed for ${card}, which is not your default card.`;
+}
+
 const DEFAULT_CONSENT_VERSION = "auto-reload-v1";
 const DEFAULT_CONSENT_TERMS =
   "I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits.";
@@ -154,7 +160,11 @@ export default function AutoReloadSettingsCard() {
     ? ""
     : reloadReasonText(
         data.enabled ? data.idle_reason : data.last_failure_reason,
-        { enabled: data.enabled, canTurnOn: canEdit },
+        {
+          enabled: data.enabled,
+          canTurnOn: canEdit,
+          hasCard: hasPaymentMethod,
+        },
       );
   const runningText =
     isAutoReloadUnavailable || !data.enabled || data.idle_reason
@@ -291,9 +301,8 @@ export default function AutoReloadSettingsCard() {
 
       {canEdit && !isAutoReloadUnavailable && enabled && chargesOtherCard(data) && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          This is not your default card. The next change you save moves
-          automatic reload to your default card, so it needs the authorization
-          below.
+          {agreedCardText(data)} The next change you save moves automatic
+          reload to your default card, so it needs the authorization below.
         </Alert>
       )}
 
