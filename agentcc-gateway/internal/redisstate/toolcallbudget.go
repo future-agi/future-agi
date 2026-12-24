@@ -27,6 +27,9 @@ type ToolCallBudgetStore struct{ client *Client }
 
 func NewToolCallBudgetStore(client *Client) *ToolCallBudgetStore { return &ToolCallBudgetStore{client} }
 
+// ErrToolCallsNeedRedis is every operation of a store that has no Redis.
+var ErrToolCallsNeedRedis = errors.New("tool-call limits need Redis, and this gateway has none")
+
 type ToolCallLimit struct {
 	Key   string
 	Limit int64
@@ -36,7 +39,7 @@ type ToolCallLimit struct {
 // Redis failures and must not count against the shared breaker.
 func (s *ToolCallBudgetStore) do(ctx context.Context, fn func(context.Context, redis.UniversalClient) error) error {
 	if s == nil || s.client == nil {
-		return errors.New("tool limits unavailable")
+		return ErrToolCallsNeedRedis
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
 	defer cancel()

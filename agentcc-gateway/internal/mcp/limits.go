@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"sync"
@@ -15,13 +17,19 @@ import (
 )
 
 // ToolLimits enforces explicitly configured, non-dollar virtual-server limits.
-// No configured limits means no Redis access. Configured limits fail closed
-// without shared state; there is deliberately no process-local fallback.
+// No configured limits means no access to the counts. Configured limits fail
+// closed when the counts cannot be read. The counts are shared over Redis; only
+// a gateway configured as the only one may count in its own memory.
 type ToolLimits struct {
-	store *redisstate.ToolCallBudgetStore
+	store redisstate.ToolCallCounts
 }
 
-func NewToolLimits(store *redisstate.ToolCallBudgetStore) *ToolLimits { return &ToolLimits{store} }
+func NewToolLimits(store redisstate.ToolCallCounts) *ToolLimits {
+	if store == nil {
+		store = (*redisstate.ToolCallBudgetStore)(nil) // Answers every read with ErrToolCallsNeedRedis.
+	}
+	return &ToolLimits{store}
+}
 
 func callLimits(cc *CallContext) tenant.MCPVirtualServerBudgets {
 	if v := callViewOf(cc); v != nil {
@@ -50,6 +58,22 @@ func matchingLimits(cc *CallContext, cfg tenant.MCPVirtualServerBudgets) []strin
 }
 func limitUnavailable() *Denial {
 	return &Denial{Type: models.ErrTypeServer, Code: "policy_unavailable", Message: "Tool limits could not be checked. No tool call was sent."}
+}
+
+// limitsNeedRedis tells the operator what to set: a retry cannot succeed on a
+// gateway that has nothing to count on.
+const limitsNeedRedis = "This gateway has a tool-call limit to check and no Redis to count on. No tool call was sent. " +
+	"The gateway's operator can set AGENTCC_REDIS_ADDRESS or, when this is the only gateway, AGENTCC_MCP_LOCAL_LIMITS=true."
+
+// limitCheckFailed is the refusal for counts that could not be read.
+func limitCheckFailed(cc *CallContext, err error) *Denial {
+	slog.Warn("mcp tool limits: the counts could not be read; tool call refused",
+		"request_id", cc.RequestID, "org_id", cc.Principal.OrgID, "error", err)
+	d := limitUnavailable()
+	if errors.Is(err, redisstate.ErrToolCallsNeedRedis) {
+		d.Message = limitsNeedRedis
+	}
+	return d
 }
 
 // limitBlocked refuses a call whose rate limit is configured as zero. Zero is
@@ -118,7 +142,7 @@ func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
 	}
 	index, retry, err := l.store.Rate(cc.Context(), limits)
 	if err != nil {
-		return nil, limitUnavailable()
+		return nil, limitCheckFailed(cc, err)
 	}
 	if index >= 0 {
 		return nil, &Denial{Type: models.ErrTypeRateLimit, Code: "tool_rate_limited", Message: fmt.Sprintf("Tool rate limit reached. Try again in ~%ds", retry), Metadata: map[string]any{"scope": scopes[index], "limit": limits[index].Limit, "window_s": 60, "retry_after_s": retry}}
@@ -180,7 +204,10 @@ func (l *ToolLimits) Hold(cc *CallContext, _ int64) (BudgetHold, *Denial) {
 	hold := run + ":hold:" + limitDigest(cc.ToolCallID)
 	ttl := scopeTTL(cc)
 	index, remaining, err := l.store.Reserve(cc.Context(), hold, limits, ttl)
-	if err != nil || index == -2 {
+	if err != nil {
+		return nil, limitCheckFailed(cc, err)
+	}
+	if index == -2 {
 		return nil, limitUnavailable()
 	}
 	meta := map[string]any{"scope": scope}
@@ -203,7 +230,7 @@ func toolBudgetExhausted(scope string) *Denial {
 }
 
 type toolCountHold struct {
-	store  *redisstate.ToolCallBudgetStore
+	store  redisstate.ToolCallCounts
 	id     string
 	limits []redisstate.ToolCallLimit
 	ttl    time.Duration

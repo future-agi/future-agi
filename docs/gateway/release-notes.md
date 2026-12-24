@@ -360,6 +360,39 @@ Proof: `TestStoreSetKeepsTheLastSavedOrActivatedConfig`,
 **Who notices:** an admin who activates an older config version. **What to
 do:** nothing.
 
+### The only gateway of an install without Redis counts a run's tool calls
+
+- A gateway without Redis has no place where several gateways count together, so
+  a limit on the tool calls of a run (the Run guard) or of a virtual server
+  could not be counted. The first tool call of every run was refused as soon as
+  one of these limits was set. The Standalone image runs one gateway without
+  Redis, so each of these limits stopped all agents there.
+- `mcp.ratelimit.local: true`, or `AGENTCC_MCP_LOCAL_LIMITS=true`, says that this
+  is the only gateway of the install. It then counts these calls in its own
+  memory, and says so in its log at start. The Standalone image sets it unless
+  you set `AGENTCC_MCP_LOCAL_LIMITS=false`.
+- A run's count starts again when the gateway restarts and, as with Redis, when
+  the run was idle for 24 hours (`routing.agents.budget_scope_ttl_seconds`). The
+  gateway keeps 100,000 runs at most. Past that, the longest idle run of the
+  organization with the most runs starts again, with a warning in the log.
+- It is off by default. Without Redis it is refused at start together with
+  `mcp.ratelimit.replicas` above 1: gateways that each count for themselves
+  would let through more than the limit. With Redis it changes nothing.
+- A refusal for this reason now says that these limits need Redis, or this
+  setting. Resume and stop of a run still need Redis, so without it the refusal
+  of a paused run no longer offers a resume.
+
+Proof: `TestToolCallCountsAgree`, `TestToolCallCountsWired`,
+`TestMemoryToolCallCountsKeepEachOrganizationsShare`,
+`TestMemoryToolCallCountsAdmitTheLimitAtOnce`,
+`TestMCPRunGuardCountsLocallyOnTheOnlyGateway`,
+`TestVirtualServerLimitsWithoutRedis`, `TestMCPLocalLimits`,
+`TestRunPausedMessageWithoutARunStoreOffersNoResume`
+
+**Who notices:** a self-hosted install without Redis that limits the tool calls
+of a run or of a virtual server. **What to do:** nothing on the Standalone image.
+Elsewhere, set it when you run one gateway, or give the gateways Redis.
+
 ### A gateway loads the org configs in pages, and is ready after the first load
 
 - The gateway asks the control plane for 100 organizations at a time. Before,

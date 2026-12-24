@@ -428,6 +428,16 @@ resolve_standalone_memory_limits() {
   done
 }
 
+# The gateway of this image is the only one and has no Redis, so it counts the
+# tool-call limits of runs and virtual servers itself unless the operator says no.
+resolve_standalone_tool_limits() {
+  export AGENTCC_MCP_LOCAL_LIMITS="${AGENTCC_MCP_LOCAL_LIMITS:-true}"
+  case "$(printf %s "$AGENTCC_MCP_LOCAL_LIMITS" | tr '[:upper:]' '[:lower:]')" in
+    true|false|1|0) ;;
+    *) fail "AGENTCC_MCP_LOCAL_LIMITS must be true or false, got '${AGENTCC_MCP_LOCAL_LIMITS}'" ;;
+  esac
+}
+
 # Build a split-worker supervisord config from the stock template when opted in.
 # Only [program:api] is rewritten (leaving every other section intact) and [program:worker] is appended with autostart=true
 # so default Standalone installs never carry a STOPPED worker program.
@@ -736,6 +746,7 @@ install -d -m 0755 /var/lib/nginx
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
 resolve_standalone_memory_limits
+resolve_standalone_tool_limits
 resolve_standalone_integration_encryption_key
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Development (docker-compose.dev.yml, ./bin/dev): reload the API, and the
