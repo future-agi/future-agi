@@ -64,7 +64,7 @@ var cancelCensus = map[string]int{
 	"server/handlers_rerank.go Handlers.Rerank time limit":                          1,
 	"server/handlers_responses.go Handlers.CreateResponse time limit":               1,
 	"server/handlers_search.go Handlers.Search time limit":                          1,
-	"server/handlers_speech.go Handlers.relaySpeech time limit":                     1,
+	"server/handlers_speech.go Handlers.relaySpeech time limit":                     2, // session pipeline + upstream WebSocket dial
 	"server/handlers_vector_stores.go Handlers.proxyVectorStoresChecked time limit": 1,
 	// The Connected Account test run (POST /v1/account-pools/test): one time
 	// limit per run, cancelled when the handler returns. It calls the pooled
