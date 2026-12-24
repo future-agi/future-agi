@@ -7,65 +7,17 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
-### After a restart, budgets of every period wait for their recorded spend
+### The Webhooks page says when nothing is sent
 
-- At start the gateway reads what was already spent, so that a used-up budget
-  stays used up. It did so with retries for its default budget period only. The
-  spend of another period, such as a daily budget next to a monthly default, was
-  read once. When that failed, the gateway's own budgets of that period counted
-  from zero until the period ended. An organization's did so when the read of its
-  own spend failed too, until a later one worked.
-- Each period is now read until its spend is known, side by side with the others.
-  Until then a call held to a blocking budget of that period answers 503
-  `budget_state_unavailable` ("Retry shortly"), as one of the default period does.
-  A period that cannot be read does not hold the others, and an organization's
-  budgets stop waiting as soon as its own spend is read.
-- The reason in the metadata of that answer is now `spend_not_read`. It was
-  `redis_unavailable`, which still means that the gateway has lost its Redis.
-- With Redis, request logs that wait to be sent to the control plane count as
-  spent. They were counted twice when they were sent while the gateway was still
-  reading the spend. That is cured for every period, the default one too: while a
-  gateway reads the spend after its start, none of the gateways on that Redis
-  sends waiting logs, and they take turns when a read takes long. Logs of new
-  calls are sent as always.
-- A spend summary of the day, week or month before, as when the period ends
-  during the read, is read again and not counted in the new period. This too
-  holds for every period.
-- An organization with `budgets.fail_mode: open` and budgets that only warn or
-  throttle are not held, as before. A period that only they use is not reported
-  as held, and its failed reads are not logged as errors.
-- The app no longer sends its own model calls (prompt runs, evaluations) to the
-  provider directly when a budget holds them for this reason: they fail, and can
-  be run again.
-- `/readyz`, `/-/health` and the log name the periods that are held. `/readyz`
-  stays 200.
-- Not changed: the control plane sends no spend by team or tag. Such a budget
-  waits like the others, and then counts from zero after a restart without Redis.
+- While request logging is off, the gateway makes no webhook events for
+  requests, errors, guardrails and budgets. The Webhooks page now says so, with
+  a link to the settings. Before, each webhook just stayed silent and read
+  Active. Batch completed is sent all the same.
 
-Proof: `TestUsedUpDailyBudgetIsHeldAfterARestartUntilItsSpendIsRead`,
-`TestAPeriodWhoseReadFailsTwiceIsReadByTheThirdTry`,
-`TestAPeriodThatCannotBeReadDoesNotHoldTheOthers`,
-`TestAHangingReadDelaysNoOtherPeriod`,
-`TestAnOrgsOwnReadEndsTheHoldForItAlone`,
-`TestLateOrgWithABudgetOfAnotherPeriodIsHeldUntilItsSpendIsRead`,
-`TestTheSeedDoesNotEndBeforeTheFullListOfSettings`,
-`TestNodeBudgetOfAnotherPeriodIsHeldUntilRead`,
-`TestWaitingLogsAreCountedOnceInEveryPeriod`,
-`TestCallsAreServedWhileManyWaitingLogsAreDelivered`,
-`TestReadsLeaveTheDeliveriesTheirTurn`,
-`TestSpendOfThePeriodBeforeIsReadAgain`,
-`TestAPeriodOfBudgetsThatOnlyWarnIsNotReportedAsHeld`,
-`test_fail_closed_gateway_policy_refusals_do_not_fall_back`.
+Proof: `LogStorageOffNotice.test.jsx`.
 
-**Who notices:** callers with a blocking daily, weekly or total budget, in the
-first moments after a gateway starts, and for as long as the control plane does
-not answer. A budget with room left waits too, as the gateway cannot know that it
-has. So does one on a gateway with Redis: its counters survive the restart, and
-the budgets still wait for the read. Also a client that matches the reason
-`redis_unavailable` for such a call. **What to do:** nothing in the usual case.
-Match `spend_not_read` where you matched the old reason. Alert on
-`agentcc_budget_held_seconds`, and see the "Budget spend seed runbook" in the
-gateway README when it stays above zero.
+**Who notices:** admins of an organization that stores no request logs. **What
+to do:** turn request logging on if you need these webhooks.
 
 ### A webhook says when the cost of a request is not known
 
@@ -117,61 +69,6 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
-
-### Request logs survive a crash of the gateway without Redis
-
-- A gateway with a state folder (`AGENTCC_STATE_DIR`, set on the Standalone
-  install) now keeps there the request logs that the control plane has not
-  taken yet. Before, a gateway without Redis had them in memory: a kill lost
-  the last seconds, and a restart while the control plane was down lost all
-  that waited, with their spend.
-- After a restart the budgets count the recorded spend and that of the logs that
-  wait, also when the control plane comes back late. While the gateway reads the
-  recorded spend it sends no waiting logs, but for those that it was sending when
-  it was killed. They go first, as the control plane may have them already: it
-  keeps one log for each request, also when one is sent twice. When it does not
-  take them at that moment, the budgets do not wait for it. Such a log can then
-  count twice until the next restart, and the gateway's log says so. With Redis
-  too.
-- The copy has no request or answer body and no headers, so a log that comes
-  back this way shows none, as with Redis. It does hold the client's address,
-  the user id, the key's name, metadata, and the text of errors and guardrail
-  results.
-- Records of tool calls (MCP) and their usage, of feedback and outcomes, and
-  the notice of unusual spend wait for the same send, but have no copy: a kill,
-  or a stop while the control plane is down, still loses them.
-- The logs may take a fifth of `AGENTCC_STATE_DIR_MAX_MB`, which all
-  organizations share. When that is full, the oldest are dropped, and the
-  gateway's log says so. After a restart, the spend of dropped logs counts
-  against budgets of the default period only. A full disk drops none that are
-  there already.
-- A batch that the control plane refuses with 400 or 413 no longer holds the
-  others up: it is sent in parts. Only a log that the control plane calls
-  malformed on its own (`invalid_log_batch`) is given up, with one error in the
-  gateway's log. With a state folder it is kept in `logs-refused`. The others
-  wait and are sent again, less and less often. A gateway that stops with
-  thousands of waiting logs saves them in batches that the control plane takes.
-  All of this holds with Redis too.
-- A slow disk holds a call up by at most a tenth of a second.
-- A power cut can still lose the last seconds: the copy is not forced to the
-  disk for each request.
-
-Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
-`TestTheCopyOfALogEndsWithTheLog`,
-`TestFolderSpoolKeepsItsBatchesOverARestart`,
-`TestFullFolderSpoolDropsTheOldestAndKeepsItsSpend`,
-`TestSeedCountsWhatWaitedInAKilledGateway`,
-`TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate`,
-`TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce`,
-`TestLogsThatArrivedBeforeTheKillCountOnce`,
-`TestWaitingLogsGoAlthoughTheSpendCannotBeRead`,
-`TestALogTheWebhookCallsMalformedDoesNotHoldTheOthersUp`,
-`TestALogTheWebhookRefusesWaitsAndDoesNotHoldTheOthersUp`,
-`TestTheStopSpoolsBatchesThatTheWebhookTakes`,
-`TestTheJournalDoesNotHoldCallsUp`.
-
-**Who notices:** nobody, unless the gateway is killed or the control plane is
-down. **What to do:** nothing.
 
 ### Finished batches say until when they are kept, and there is a setting
 
@@ -923,6 +820,27 @@ self-hosted install: emails can start within a minute of the deploy.
 you upgrade. If a webhook URL redirects, save its final URL. See U18 for the
 schedules.
 
+### Try it and the guardrail test wait for a slow model
+
+- Try it (Models, a model, Try it) no longer stops an answer 90 seconds after
+  its start. It goes on for as long as text arrives, and stops after 5 minutes
+  without any.
+- When an answer is cut, the text that has arrived stays on the page below the
+  reason. Until now the reason replaced it.
+- A model's thinking is shown above its answer, folded. While a model thinks or
+  is silent, the page says so and counts the seconds. The time to the first
+  token now ends at the first piece of thinking.
+- The guardrail Test page waits as long as the gateway works on the request (5
+  minutes at the latest) and shows its answer. Until now the server gave up
+  after 30 seconds and the page did not say why.
+
+Proof: `agentcc/tests/test_playground_tool_calls.py`,
+`gateway-test-request.test.js`, `ModelTryIt.stream.test.jsx`.
+
+**Who notices:** people who try a slow or a thinking model. **What to do:**
+nothing. A proxy in front of the platform API that closes a silent request
+sooner than after 5 minutes still ends a test early.
+
 ### Webhooks are sent side by side
 
 - A webhook URL that answers slowly, or not at all, no longer holds up the
@@ -1100,6 +1018,66 @@ organization that sets "Output tokens assumed per request"
 output too, and its requests without `max_tokens` are refused every time
 when the prompt plus that number is above its token limit.
 Embeddings traffic now counts against the organization's limits.
+
+### After a restart, budgets of every period wait for their recorded spend
+
+- At start the gateway reads what was already spent, so that a used-up budget
+  stays used up. It did so with retries for its default budget period only. The
+  spend of another period, such as a daily budget next to a monthly default, was
+  read once. When that failed, the gateway's own budgets of that period counted
+  from zero until the period ended. An organization's did so when the read of its
+  own spend failed too, until a later one worked.
+- Each period is now read until its spend is known, side by side with the others.
+  Until then a call held to a blocking budget of that period answers 503
+  `budget_state_unavailable` ("Retry shortly"), as one of the default period does.
+  A period that cannot be read does not hold the others, and an organization's
+  budgets stop waiting as soon as its own spend is read.
+- The reason in the metadata of that answer is now `spend_not_read`. It was
+  `redis_unavailable`, which still means that the gateway has lost its Redis.
+- With Redis, request logs that wait to be sent to the control plane count as
+  spent. They were counted twice when they were sent while the gateway was still
+  reading the spend. That is cured for every period, the default one too: while a
+  gateway reads the spend after its start, none of the gateways on that Redis
+  sends waiting logs, and they take turns when a read takes long. Logs of new
+  calls are sent as always.
+- A spend summary of the day, week or month before, as when the period ends
+  during the read, is read again and not counted in the new period. This too
+  holds for every period.
+- An organization with `budgets.fail_mode: open` and budgets that only warn or
+  throttle are not held, as before. A period that only they use is not reported
+  as held, and its failed reads are not logged as errors.
+- The app no longer sends its own model calls (prompt runs, evaluations) to the
+  provider directly when a budget holds them for this reason: they fail, and can
+  be run again.
+- `/readyz`, `/-/health` and the log name the periods that are held. `/readyz`
+  stays 200.
+- Not changed: the control plane sends no spend by team or tag. Such a budget
+  waits like the others, and then counts from zero after a restart without Redis.
+
+Proof: `TestUsedUpDailyBudgetIsHeldAfterARestartUntilItsSpendIsRead`,
+`TestAPeriodWhoseReadFailsTwiceIsReadByTheThirdTry`,
+`TestAPeriodThatCannotBeReadDoesNotHoldTheOthers`,
+`TestAHangingReadDelaysNoOtherPeriod`,
+`TestAnOrgsOwnReadEndsTheHoldForItAlone`,
+`TestLateOrgWithABudgetOfAnotherPeriodIsHeldUntilItsSpendIsRead`,
+`TestTheSeedDoesNotEndBeforeTheFullListOfSettings`,
+`TestNodeBudgetOfAnotherPeriodIsHeldUntilRead`,
+`TestWaitingLogsAreCountedOnceInEveryPeriod`,
+`TestCallsAreServedWhileManyWaitingLogsAreDelivered`,
+`TestReadsLeaveTheDeliveriesTheirTurn`,
+`TestSpendOfThePeriodBeforeIsReadAgain`,
+`TestAPeriodOfBudgetsThatOnlyWarnIsNotReportedAsHeld`,
+`test_fail_closed_gateway_policy_refusals_do_not_fall_back`.
+
+**Who notices:** callers with a blocking daily, weekly or total budget, in the
+first moments after a gateway starts, and for as long as the control plane does
+not answer. A budget with room left waits too, as the gateway cannot know that it
+has. So does one on a gateway with Redis: its counters survive the restart, and
+the budgets still wait for the read. Also a client that matches the reason
+`redis_unavailable` for such a call. **What to do:** nothing in the usual case.
+Match `spend_not_read` where you matched the old reason. Alert on
+`agentcc_budget_held_seconds`, and see the "Budget spend seed runbook" in the
+gateway README when it stays above zero.
 
 ### A budget switched on in the middle of a period counts the earlier spend on large installs
 
@@ -1432,6 +1410,61 @@ decision models, who gets 503 instead of 500. **What to do:** delete again when
 the gateway is back. The platform still shows the key or the workspace until
 then, and the gateway may already refuse the key, or some keys of the
 workspace.
+
+### Request logs survive a crash of the gateway without Redis
+
+- A gateway with a state folder (`AGENTCC_STATE_DIR`, set on the Standalone
+  install) now keeps there the request logs that the control plane has not
+  taken yet. Before, a gateway without Redis had them in memory: a kill lost
+  the last seconds, and a restart while the control plane was down lost all
+  that waited, with their spend.
+- After a restart the budgets count the recorded spend and that of the logs that
+  wait, also when the control plane comes back late. While the gateway reads the
+  recorded spend it sends no waiting logs, but for those that it was sending when
+  it was killed. They go first, as the control plane may have them already: it
+  keeps one log for each request, also when one is sent twice. When it does not
+  take them at that moment, the budgets do not wait for it. Such a log can then
+  count twice until the next restart, and the gateway's log says so. With Redis
+  too.
+- The copy has no request or answer body and no headers, so a log that comes
+  back this way shows none, as with Redis. It does hold the client's address,
+  the user id, the key's name, metadata, and the text of errors and guardrail
+  results.
+- Records of tool calls (MCP) and their usage, of feedback and outcomes, and
+  the notice of unusual spend wait for the same send, but have no copy: a kill,
+  or a stop while the control plane is down, still loses them.
+- The logs may take a fifth of `AGENTCC_STATE_DIR_MAX_MB`, which all
+  organizations share. When that is full, the oldest are dropped, and the
+  gateway's log says so. After a restart, the spend of dropped logs counts
+  against budgets of the default period only. A full disk drops none that are
+  there already.
+- A batch that the control plane refuses with 400 or 413 no longer holds the
+  others up: it is sent in parts. Only a log that the control plane calls
+  malformed on its own (`invalid_log_batch`) is given up, with one error in the
+  gateway's log. With a state folder it is kept in `logs-refused`. The others
+  wait and are sent again, less and less often. A gateway that stops with
+  thousands of waiting logs saves them in batches that the control plane takes.
+  All of this holds with Redis too.
+- A slow disk holds a call up by at most a tenth of a second.
+- A power cut can still lose the last seconds: the copy is not forced to the
+  disk for each request.
+
+Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
+`TestTheCopyOfALogEndsWithTheLog`,
+`TestFolderSpoolKeepsItsBatchesOverARestart`,
+`TestFullFolderSpoolDropsTheOldestAndKeepsItsSpend`,
+`TestSeedCountsWhatWaitedInAKilledGateway`,
+`TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate`,
+`TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce`,
+`TestLogsThatArrivedBeforeTheKillCountOnce`,
+`TestWaitingLogsGoAlthoughTheSpendCannotBeRead`,
+`TestALogTheWebhookCallsMalformedDoesNotHoldTheOthersUp`,
+`TestALogTheWebhookRefusesWaitsAndDoesNotHoldTheOthersUp`,
+`TestTheStopSpoolsBatchesThatTheWebhookTakes`,
+`TestTheJournalDoesNotHoldCallsUp`.
+
+**Who notices:** nobody, unless the gateway is killed or the control plane is
+down. **What to do:** nothing.
 
 ### A gateway that stops answers and logs the requests that it cuts
 
