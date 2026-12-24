@@ -57,6 +57,8 @@ var (
 
 type LogFlusher struct {
 	buffer []TraceRecord
+	// held names the requests whose records stay in the buffer (Hold). Under mu.
+	held func(requestID string) bool
 	// states holds, by request id, the v2 state captured with each buffered
 	// or in-flight record that EnqueueRequest took, until the record is sent
 	// or dropped for good. Under mu.
@@ -1025,6 +1027,24 @@ func (f *LogFlusher) flush() {
 	f.flushPaced(f.newEncodePacer())
 }
 
+// Hold keeps the records of the requests that held names in the buffer, until it
+// is called with nil or the flusher closes. A full buffer still gives new ones to
+// the spool.
+func (f *LogFlusher) Hold(held func(requestID string) bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.held = held
+}
+
+// Flush sends what is buffered now and not held, and reports whether the webhook
+// or the spool has all of that.
+func (f *LogFlusher) Flush() bool {
+	f.flushPaced(nil)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.consecutiveFails == 0 && len(f.spill) == 0
+}
+
 func (f *LogFlusher) flushPaced(pace *encodePacer) {
 	f.sendMu.Lock()
 	defer f.sendMu.Unlock()
@@ -1483,13 +1503,25 @@ func (f *LogFlusher) countLostEvents(n int) {
 	}
 }
 
-// take empties the buffer and returns what was in it.
+// take empties the buffer, but for the records that are held, and returns what
+// was in it.
 func (f *LogFlusher) take() []TraceRecord {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	records := f.buffer
 	f.buffer = nil
-	return records
+	if f.held == nil || f.closed {
+		return records
+	}
+	var taken []TraceRecord
+	for _, rec := range records {
+		if f.held(rec.RequestID) {
+			f.buffer = append(f.buffer, rec)
+		} else {
+			taken = append(taken, rec)
+		}
+	}
+	return taken
 }
 
 // takeEvents empties the event queue and returns what was in it.

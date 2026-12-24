@@ -38,6 +38,8 @@ type waitingLogs struct {
 	// (LogFlusher). Nil when this gateway sends none.
 	sender interface {
 		SendUnsure(context.Context, logspool.Lease) bool
+		Hold(held func(requestID string) bool)
+		Flush() bool
 	}
 
 	// turn is held by the one that reads the waiting logs, and with it last, what
@@ -52,7 +54,8 @@ type waitingLogs struct {
 }
 
 func newWaitingLogs(spool logspool.Spool, key []byte) *waitingLogs {
-	return &waitingLogs{spool: spool, key: key, turn: make(chan struct{}, 1)}
+	return &waitingLogs{spool: spool, key: key, turn: make(chan struct{}, 1),
+		pauses: pauses{turn: pauseTurn, deliveries: deliveryTurn}}
 }
 
 // spendQuery is one read of the recorded spend.
@@ -134,7 +137,11 @@ func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery) (_ *tenant.Spe
 	if q.org != "" {
 		spend = now.OrgSpend(q.org, q.period, start)
 	}
-	return logspool.Merge(summary, spend, q.period, start), false, nil
+	merged := logspool.Merge(summary, spend, q.period, start)
+	if !sure {
+		merged.Sure = summary
+	}
+	return merged, false, nil
 }
 
 // A read waits pauseWait at the most for the lease that it pauses the deliveries
@@ -148,13 +155,15 @@ const (
 
 // After pauseTurn the reads let the deliveries have the lease for deliveryTurn: a
 // control plane that takes logs may not answer the reads.
-var (
+const (
 	pauseTurn    = 30 * time.Second
 	deliveryTurn = 1500 * time.Millisecond
 )
 
 // pauses is the pause that the running reads share.
 type pauses struct {
+	turn, deliveries time.Duration // pauseTurn and deliveryTurn, but in tests
+
 	mu     sync.Mutex
 	reads  int
 	resume func() // nil when no read has the lease
@@ -169,12 +178,13 @@ type pauses struct {
 }
 
 // countsTwice notes that the spend of logs is used that the control plane may have
-// already, and does not take now. A budget does not wait for that.
+// already, and does not take now. A budget does not wait for that; it is corrected
+// later (spendSeeder.countedTwice).
 func (p *pauses) countsTwice() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.twice.IsZero() {
-		slog.Warn("spend seed: the control plane does not take request logs that it may have already; their spend can count twice until the next restart")
+		slog.Warn("spend seed: the control plane does not take request logs that it may have already; their spend can count twice until it does")
 	}
 	p.twice = time.Now()
 }
@@ -229,14 +239,14 @@ func (w *waitingLogs) tryPause(ctx context.Context, end time.Time) (resume func(
 			ours = true
 			p.sure = !w.unsure(ctx)
 			// Not for each org's own read while the control plane takes none.
-			if !p.sure && w.sender != nil && now.Sub(p.twice) >= pauseTurn {
+			if !p.sure && w.sender != nil && now.Sub(p.twice) >= p.turn {
 				p.sure = w.sender.SendUnsure(ctx, lease)
 			}
 		}
 	}
-	if !ours || now.Sub(p.from) >= pauseTurn {
+	if !ours || now.Sub(p.from) >= p.turn {
 		if now.After(end) {
-			p.noWait = now.Add(pauseTurn)
+			p.noWait = now.Add(p.turn)
 		}
 		if now.Before(p.noWait) {
 			return nil, false, errNoPause
@@ -252,8 +262,8 @@ func (w *waitingLogs) tryPause(ctx context.Context, end time.Time) (resume func(
 		}
 		p.resume()
 		p.resume = nil
-		if time.Since(p.from) >= pauseTurn {
-			p.next = time.Now().Add(deliveryTurn)
+		if time.Since(p.from) >= p.turn {
+			p.next = time.Now().Add(p.deliveries)
 		}
 	}, p.sure, nil
 }

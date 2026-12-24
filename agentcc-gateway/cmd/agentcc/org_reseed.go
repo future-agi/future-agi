@@ -40,7 +40,10 @@ type orgReseeder struct {
 	// waiting are the request logs whose spend the control plane does not have
 	// yet; nil adds none.
 	waiting *waitingLogs
-	reads   chan struct{}
+	// countedTwice is called when an org was seeded with spend that can count twice
+	// (spendSeeder.countedTwice). Nil when waiting is.
+	countedTwice func()
+	reads        chan struct{}
 
 	mu sync.Mutex
 	// running holds the orgs with a run, each with the mark that its config
@@ -87,7 +90,7 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 	done := map[string]bool{}
 	backoff := seedFirstBackoff
 	for {
-		failed := false
+		failed, twice := false, false
 		r.plugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
 			if done[period] {
 				return nil
@@ -108,8 +111,12 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 			}
 			done[period] = true
 			delete(logged, period)
+			twice = twice || summary != nil && summary.Sure != nil
 			return summary
 		})
+		if twice && r.countedTwice != nil {
+			r.countedTwice()
+		}
 		if !failed {
 			return false
 		}

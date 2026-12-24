@@ -27,6 +27,18 @@ type SpendSummary struct {
 	Period      string                     `json:"period"`
 	PeriodStart string                     `json:"period_start"`
 	Orgs        map[string]OrgSpendSummary `json:"orgs"`
+
+	// Sure is set when Orgs also has the spend of request logs that the control
+	// plane may have recorded already: it is the summary without them.
+	Sure *SpendSummary `json:"-"`
+}
+
+// Certain is the part of the summary that counts nothing twice.
+func (s *SpendSummary) Certain() *SpendSummary {
+	if s.Sure != nil {
+		return s.Sure
+	}
+	return s
 }
 
 // CurrentAt checks the actual UTC window, not just its recurrence (e.g. monthly).

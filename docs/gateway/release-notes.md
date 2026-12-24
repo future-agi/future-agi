@@ -1424,9 +1424,11 @@ workspace.
   may have already: a gateway was sending them when it was killed, or their send
   got no answer. They go first. The control plane keeps one log for each request,
   also when one is sent twice. When it does not take them at that moment, or
-  refuses them because of a wrong webhook secret, the budgets do not wait for it.
-  Such a log can then count twice until the next restart, and the gateway's log
-  says so. With Redis too, for the logs of every gateway that shares it.
+  refuses them because of a wrong webhook secret, the budgets do not wait for it,
+  and such a log can count twice. Once the control plane has taken it, the
+  gateway reads the recorded spend again within a minute and corrects its
+  budgets. The gateway's log says both. With Redis the budgets that all gateways
+  share get the spend of the waiting logs only then.
 - The copy has no request or answer body and no headers, so a log that comes
   back this way shows none, as with Redis. It does hold the client's address,
   the user id, the key's name, metadata, and the text of errors and guardrail
@@ -1458,6 +1460,8 @@ Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
 `TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate`,
 `TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce`,
 `TestLogsThatArrivedBeforeTheKillCountOnce`,
+`TestALogThatTheControlPlaneHadStopsCountingTwice`,
+`TestALateOrgStopsCountingTwice`, `TestRedisNeverCountsALogTwice`,
 `TestWaitingLogsGoAlthoughTheSpendCannotBeRead`,
 `TestALogTheWebhookCallsMalformedDoesNotHoldTheOthersUp`,
 `TestALogTheWebhookRefusesWaitsAndDoesNotHoldTheOthersUp`,

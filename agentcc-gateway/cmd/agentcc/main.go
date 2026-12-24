@@ -615,7 +615,7 @@ func main() {
 		orgInvalidators = append(orgInvalidators, budgetPlugin.InvalidateOrg)
 		if cfg.ControlPlane.URL != "" {
 			reseeder := newOrgReseeder(syncCtxBg, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, budgetPlugin)
-			reseeder.waiting = spendSeed.waiting
+			reseeder.waiting, reseeder.countedTwice = spendSeed.waiting, spendSeed.countedTwice
 			orgInvalidators = append(orgInvalidators, reseeder.orgChanged)
 		}
 	}
@@ -1134,12 +1134,19 @@ type spendSeeder struct {
 	// over, from when on nothing may be held anew.
 	late  map[string]*lateOrg
 	ended bool
+	// doubts counts the seeds with spend that can count twice, and recounting is
+	// set while recountUntilSure runs (countedTwice).
+	doubts     int
+	recounting bool
+	// The constants of the same name, but in tests.
+	recountEvery, recountSettle time.Duration
 }
 
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool logspool.Spool, spoolKey []byte) *spendSeeder {
 	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
 		redisBudgetStore: redisBudgetStore, waiting: newWaitingLogs(spool, spoolKey), ctx: context.Background(),
-		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{}}
+		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{},
+		recountEvery: recountEvery, recountSettle: recountSettle}
 }
 
 // stopOn makes the seed stop when ctx ends (the server's shutdown): an
@@ -1244,6 +1251,9 @@ func (s *spendSeeder) seedPeriod(attempt int, l *seedRetryLog) error {
 		return errSpendOfAnotherPeriod
 	}
 	late := seedSummary(s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore, period, summary)
+	if summary.Sure != nil {
+		s.countedTwice()
+	}
 	s.periodSeeded(period, summary, late)
 	l.succeeded(attempt, len(summary.Orgs))
 	return nil
@@ -1660,16 +1670,23 @@ func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstat
 		PerTag:     orgSpend.PerTag,
 	})
 	if redisBudgetStore != nil {
-		redisBudgetStore.SeedSpend(orgID, "org", "", period, orgSpend.TotalSpend, orgSpend.PerModel)
-		for _, lv := range []struct {
-			level string
-			spend map[string]float64
-		}{{"key", orgSpend.PerKey}, {"user", orgSpend.PerUser}, {"team", orgSpend.PerTeam}, {"tag", orgSpend.PerTag}} {
-			for name, spend := range lv.spend {
-				redisBudgetStore.SeedSpend(orgID, lv.level, budgetplugin.RedisLevelKey(name), period, spend, nil)
-			}
+		seedRedisSpend(redisBudgetStore.SeedSpend, period, orgID, summary.Certain().Orgs[orgID])
+	}
+}
+
+// seedRedisSpend seeds the levels of an org's spend in Redis with seed.
+func seedRedisSpend(seed func(org, level, key, period string, total float64, models map[string]float64) bool, period, orgID string, spend tenant.OrgSpendSummary) {
+	seed(orgID, "org", "", period, spend.TotalSpend, spend.PerModel)
+	for level, names := range spendLevels(spend) {
+		for name, s := range names {
+			seed(orgID, level, budgetplugin.RedisLevelKey(name), period, s, nil)
 		}
 	}
+}
+
+// spendLevels is the spend below the org level, by level and key.
+func spendLevels(spend tenant.OrgSpendSummary) map[string]map[string]float64 {
+	return map[string]map[string]float64{"key": spend.PerKey, "user": spend.PerUser, "team": spend.PerTeam, "tag": spend.PerTag}
 }
 
 // seedNodeTracker seeds the node's own budgets (budgets: in the gateway's
@@ -1681,28 +1698,32 @@ func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstat
 // period is the period summary was read for: only the levels that count over
 // it are seeded.
 func seedNodeTracker(tracker *budgetpkg.Tracker, period string, summary *tenant.SpendSummary) {
-	var total float64
-	perModel := map[string]float64{}
-	levels := map[string]map[string]float64{"key": {}, "user": {}, "team": {}, "tag": {}}
-	for _, orgSpend := range summary.Orgs {
-		total += orgSpend.TotalSpend
-		for m, s := range orgSpend.PerModel {
-			perModel[m] += s
+	node := nodeSpend(summary)
+	tracker.SeedSpendFor(period, "org", "", node.TotalSpend, node.PerModel)
+	for level, spend := range spendLevels(node) {
+		for name, s := range spend {
+			tracker.SeedSpendFor(period, level, name, s, nil)
 		}
-		for level, spend := range map[string]map[string]float64{
-			"key": orgSpend.PerKey, "user": orgSpend.PerUser, "team": orgSpend.PerTeam, "tag": orgSpend.PerTag,
-		} {
+	}
+}
+
+// nodeSpend is the spend of all the orgs in summary together.
+func nodeSpend(summary *tenant.SpendSummary) tenant.OrgSpendSummary {
+	node := tenant.OrgSpendSummary{PerModel: map[string]float64{}, PerKey: map[string]float64{},
+		PerUser: map[string]float64{}, PerTeam: map[string]float64{}, PerTag: map[string]float64{}}
+	levels := spendLevels(node)
+	for _, orgSpend := range summary.Orgs {
+		node.TotalSpend += orgSpend.TotalSpend
+		for m, s := range orgSpend.PerModel {
+			node.PerModel[m] += s
+		}
+		for level, spend := range spendLevels(orgSpend) {
 			for name, s := range spend {
 				levels[level][name] += s
 			}
 		}
 	}
-	tracker.SeedSpendFor(period, "org", "", total, perModel)
-	for level, spend := range levels {
-		for name, s := range spend {
-			tracker.SeedSpendFor(period, level, name, s, nil)
-		}
-	}
+	return node
 }
 
 // waitForOrgConfigs returns once the tenant store holds an org config, or

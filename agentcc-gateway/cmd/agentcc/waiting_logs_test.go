@@ -278,11 +278,9 @@ func TestThePauseLastsUntilTheLastReadEnds(t *testing.T) {
 // Reads that follow each other without a gap, as when the control plane takes logs
 // but answers no read, must not keep the logs from it.
 func TestReadsLeaveTheDeliveriesTheirTurn(t *testing.T) {
-	turn, gap := pauseTurn, deliveryTurn
-	pauseTurn, deliveryTurn = 300*time.Millisecond, 200*time.Millisecond
-	t.Cleanup(func() { pauseTurn, deliveryTurn = turn, gap })
 	redis, _, _ := fourWaitingCalls(t)
 	waiting := newWaitingLogs(redis.logs, seedSpoolKey)
+	waiting.pauses.turn, waiting.pauses.deliveries = 300*time.Millisecond, 200*time.Millisecond
 	ctx, stop := context.WithCancel(context.Background())
 	var reads sync.WaitGroup
 	t.Cleanup(func() { stop(); reads.Wait() })
