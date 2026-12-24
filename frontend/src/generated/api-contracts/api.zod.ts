@@ -181604,6 +181604,7 @@ export const tracerFeedIssuesOverviewListResponseStatusDefault = true;
 export const tracerFeedIssuesOverviewListResponseResultPatternSummaryInsightsItemTitleDefault = ``;
 
 export const tracerFeedIssuesOverviewListResponseResultRepresentativeTotalDefault = 0;
+export const tracerFeedIssuesOverviewListResponseResultUsersInWindowDefault = 0;
 
 export const TracerFeedIssuesOverviewListResponse = zod.object({
   status: zod
@@ -181691,6 +181692,9 @@ export const TracerFeedIssuesOverviewListResponse = zod.object({
       .default(
         tracerFeedIssuesOverviewListResponseResultRepresentativeTotalDefault,
       ),
+    users_in_window: zod
+      .number()
+      .default(tracerFeedIssuesOverviewListResponseResultUsersInWindowDefault),
     voice_provider: zod.string().min(1).optional(),
   }),
 });
@@ -196938,6 +196942,7 @@ export const TracerSharedReadParams = zod.object({
 export const tracerSharedReadResponseDataOverviewPatternSummaryInsightsItemTitleDefault = ``;
 
 export const tracerSharedReadResponseDataOverviewRepresentativeTotalDefault = 0;
+export const tracerSharedReadResponseDataOverviewUsersInWindowDefault = 0;
 
 export const TracerSharedReadResponse = zod.object({
   resource_type: zod.enum([
@@ -197188,6 +197193,9 @@ export const TracerSharedReadResponse = zod.object({
           .default(
             tracerSharedReadResponseDataOverviewRepresentativeTotalDefault,
           ),
+        users_in_window: zod
+          .number()
+          .default(tracerSharedReadResponseDataOverviewUsersInWindowDefault),
         voice_provider: zod.string().min(1).optional(),
       })
       .optional(),

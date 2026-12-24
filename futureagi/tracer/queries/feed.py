@@ -1639,30 +1639,33 @@ def _trace_ids_for_cluster(cluster_id: str, project_id: str) -> list[str]:
 
 
 def _fetch_events_over_time(
-    cluster_id: str, days: int = 14, project_id: str | None = None
-) -> list[EventsOverTimePoint]:
-    """Bucket current occurrences; Omega uses report recorded time."""
+    cluster_id: str, project_id: str, days: int = 14
+) -> tuple[list[EventsOverTimePoint], int]:
+    """(daily points, distinct users in the window); Omega buckets by report
+    recorded time."""
     since = timezone.now() - timedelta(days=days)
     members = _members_with_occurrence_time().filter(
-        cluster__cluster_id=cluster_id, occurrence_at__gte=since
+        cluster__cluster_id=cluster_id,
+        cluster__project_id=project_id,
+        occurrence_at__gte=since,
     )
-    if project_id is not None:
-        members = members.filter(cluster__project_id=project_id)
     rows = (
         members.annotate(bucket=TruncDate("occurrence_at"))
         .values("bucket")
         .annotate(errors=Count("id", distinct=False))
         .order_by("bucket")
     )
-    return [
+    users_by_day, users_in_window = _users_by_day(cluster_id, project_id, since)
+    points = [
         EventsOverTimePoint(
             date=row["bucket"].isoformat() if row["bucket"] else "",
             errors=row["errors"],
             passing=0,
-            users=0,
+            users=users_by_day.get(row["bucket"], 0),
         )
         for row in rows
     ]
+    return points, users_in_window
 
 
 # Words that sklearn's default English stopword list doesn't catch but that
@@ -3498,7 +3501,7 @@ def get_overview(
     pass_reel = _fetch_success_trace_pass_reel(cluster_id, project_id)
     highlight_terms = _cluster_highlight_terms(cluster_id, project_id)
 
-    events_over_time = _fetch_events_over_time(cluster_id, project_id=project_id)
+    events_over_time, users_in_window = _fetch_events_over_time(cluster_id, project_id)
     pattern_summary = _fetch_pattern_summary(cluster_id, project_id)
     sources = _CardSources()
     representative_traces = _fetch_representative_traces(
@@ -3532,6 +3535,7 @@ def get_overview(
         pattern_summary=pattern_summary,
         representative_traces=representative_traces,
         representative_total=member_total or 0,
+        users_in_window=users_in_window,
         voice_provider=voice_provider_for_project(cluster.project_id),
     )
 
@@ -3820,10 +3824,71 @@ def _users_affected_in_window(
         users_by_trace = reader.distinct_end_users_by_trace_ids(
             [str(t) for t in trace_ids], [project_id] if project_id else None
         )
+    return _distinct_users(users_by_trace)
+
+
+def _distinct_users(users_by_trace: dict) -> int:
+    """Distinct end users across a ``{trace_id: {end_user_id}}`` map."""
     all_users: set = set()
     for users in users_by_trace.values():
         all_users.update(users)
     return len(all_users)
+
+
+def _users_by_day(
+    cluster_id: str, project_id: str, since: datetime
+) -> tuple[dict, int]:
+    """(distinct end users per local day, distinct end users in the window).
+
+    Cross-store: member rows (PG) give the (trace, day) pairs in the window,
+    CH gives each trace's end users. A trace can have several current
+    findings; each occurrence uses its source-aware timestamp. Session
+    members resolve to their session's rep trace first.
+    """
+    users_by_day: dict[object, set] = {}
+    ect_rows_in_window = list(
+        _members_with_occurrence_time()
+        .filter(
+            cluster__cluster_id=cluster_id,
+            cluster__project_id=project_id,
+            occurrence_at__gte=since,
+        )
+        .values_list("trace_id", "trace_session_id", "occurrence_at")
+    )
+    if not ect_rows_in_window:
+        return {}, 0
+    # timezone.localtime matches TruncDate (active timezone), so these day
+    # keys line up with the error and passing buckets.
+    window_session_ids = [str(s) for t, s, _ in ect_rows_in_window if s and not t]
+    rep_map = _session_rep_trace_map(window_session_ids, project_id)
+    buckets_by_trace: dict[str, list] = {}
+    for tid, sid, ect_created in ect_rows_in_window:
+        if not ect_created:
+            continue
+        effective_tid = str(tid) if tid else rep_map.get(str(sid or ""))
+        if not effective_tid:
+            continue
+        buckets_by_trace.setdefault(effective_tid, []).append(
+            timezone.localtime(ect_created).date()
+        )
+
+    with get_reader() as reader:
+        users_by_trace = reader.distinct_end_users_by_trace_ids(
+            list(buckets_by_trace.keys()), [project_id] if project_id else None
+        )
+
+    for tid, user_ids in users_by_trace.items():
+        buckets = buckets_by_trace.get(str(tid))
+        if not buckets:
+            continue
+        for uid in user_ids:
+            for bucket in buckets:
+                users_by_day.setdefault(bucket, set()).add(uid)
+
+    return (
+        {bucket: len(users) for bucket, users in users_by_day.items()},
+        _distinct_users(users_by_trace),
+    )
 
 
 def _avg_eval_score(
@@ -4006,65 +4071,7 @@ def _fetch_events_over_time_with_passing(
     )
     errors_by_day: dict = {row["bucket"]: row["errors"] for row in err_rows}
 
-    # Distinct end users affected per day (via the cluster's traces).
-    # Was: ObservationSpan.filter(
-    #          trace__error_cluster_traces__cluster__cluster_id=,
-    #          trace__error_cluster_traces__created_at__gte=since,
-    #          end_user__isnull=False
-    #      ).annotate(bucket=TruncDate("trace__...__created_at"))
-    #       .values("bucket").annotate(users=Count("end_user_id", distinct=True))
-    # Cross-store: ECT (PG) gives us the (trace_id, bucket-day) pairs in
-    # the window, then CH list_by_trace_ids gets the spans + end_user_ids,
-    # then we group end_user_id by bucket in Python.
-    #
-    # A trace can have several current findings. Each occurrence uses its
-    # source-aware timestamp (report time for Omega, junction time otherwise),
-    # while affected users are distinct within each day bucket.
-    users_by_day: dict[object, set] = {}
-    ect_rows_in_window = list(
-        _members_with_occurrence_time()
-        .filter(
-            cluster__cluster_id=cluster_id,
-            cluster__project_id=project_id,
-            occurrence_at__gte=since,
-        )
-        .values_list("trace_id", "trace_session_id", "occurrence_at")
-    )
-    if ect_rows_in_window:
-        # trace_id → list of bucket-dates (one ECT row may pair a trace
-        # with multiple buckets; that's preserved 1:1 in the legacy join).
-        # Use timezone.localtime to match Django's TruncDate semantics
-        # (which converts to the active timezone before truncating —
-        # otherwise UTC-side .date() can disagree with the err_rows /
-        # pass_rows keys, breaking the day-bucket union below).
-        # Session members resolve to their session's rep trace first.
-        window_session_ids = [str(s) for t, s, _ in ect_rows_in_window if s and not t]
-        rep_map = _session_rep_trace_map(window_session_ids, project_id)
-        buckets_by_trace: dict[str, list] = {}
-        for tid, sid, ect_created in ect_rows_in_window:
-            if not ect_created:
-                continue
-            effective_tid = str(tid) if tid else rep_map.get(str(sid or ""))
-            if not effective_tid:
-                continue
-            buckets_by_trace.setdefault(effective_tid, []).append(
-                timezone.localtime(ect_created).date()
-            )
-
-        with get_reader() as reader:
-            users_by_trace = reader.distinct_end_users_by_trace_ids(
-                list(buckets_by_trace.keys()), [project_id] if project_id else None
-            )
-
-        for tid, user_ids in users_by_trace.items():
-            buckets = buckets_by_trace.get(str(tid))
-            if not buckets:
-                continue
-            for uid in user_ids:
-                for bucket in buckets:
-                    users_by_day.setdefault(bucket, set()).add(uid)
-
-    users_by_day = {bucket: len(users) for bucket, users in users_by_day.items()}
+    users_by_day, _ = _users_by_day(cluster_id, project_id, since)
 
     # Project-wide passing investigations per day — context for
     # the dual-axis chart
