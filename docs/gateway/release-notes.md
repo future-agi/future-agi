@@ -97,8 +97,9 @@ Helm chart sets `max_in_flight: 1024`, so chart installs are in this case.
   time. An organization that is alone on the gateway loses places by it.
 - A key without an organization counts as its own organization, and a license
   token as its customer.
-- The cap does not hold for an `internal` key without an organization. With
-  `max_in_flight` set, a burst on that key can still fill the gateway.
+- The cap does not hold for the platform's own key. With `max_in_flight` set, a
+  burst on that key can still fill the gateway. Every other `internal` key
+  without an organization stops at the cap.
 - The cap does not hold for calls that name no organization to this check: those
   with key auth off, and MCP sign-in. These calls share one count.
 - A negative number turns off the share and the extra 50%.
@@ -115,13 +116,15 @@ On the native Google API the error has only the status `UNAVAILABLE` and the
 message, no code, so a client there cannot match `org_overloaded`.
 **What to do:** wait for `Retry-After` and retry, as before. An operator who did
 not set `max_in_flight` must allow memory for 50% more calls, or set it. With the
-Helm chart, set `max_in_flight_per_org` too, for example to 256: until you set
-it, one organization can hold every place.
+Helm chart, set `max_in_flight_per_org` too when several organizations use the
+gateway, for example to 512: until you set it, one organization can hold every
+place.
 
 Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestInFlightLimitsFromTheEnvironment`,
 `TestMaxInFlightSetByAnOperatorIsTheCeiling`,
 `TestMaxInFlightPerOrgAppliesOnlyWhenFull`,
+`TestMaxInFlightPerOrgValueWithTheOperatorsLimit`,
 `TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
 `TestMaxInFlightPerOrgRefusalShape`.
 
@@ -195,6 +198,7 @@ each batch that has to run.
     -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
     app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
   ```
+
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but

@@ -198,9 +198,10 @@ func TestMaxInFlightPerOrgAppliesOnlyWhenFull(t *testing.T) {
 	}
 }
 
-// A configured cap holds on a gateway with room, but not for an internal key
-// without an organization, which can carry the calls of many customers.
-func TestMaxInFlightPerOrgHardCapSkipsTheInternalKey(t *testing.T) {
+// A configured cap holds on a gateway with room, but not for the backend's own
+// key, which carries the calls of many customers. A synced internal key belongs
+// to one hosted run, so it stops at the cap.
+func TestMaxInFlightPerOrgHardCapSkipsOnlyTheBackendsKey(t *testing.T) {
 	const maxInFlight, share = 8, 2
 	for _, tc := range []struct {
 		name string
@@ -211,7 +212,7 @@ func TestMaxInFlightPerOrgHardCapSkipsTheInternalKey(t *testing.T) {
 		{"customer key without an organization", auth.Identity{KeyID: "k-orgless"}, share},
 		{"internal key of an organization", auth.Identity{KeyID: "k-i", OrgID: "org-a", Internal: true}, share},
 		{"the backend's key", auth.Identity{KeyID: "k-i", Internal: true, FromConfig: true}, maxInFlight},
-		{"synced internal key without an organization", auth.Identity{KeyID: "harness_authoring_1", Internal: true}, maxInFlight},
+		{"synced internal key without an organization", auth.Identity{KeyID: "harness_authoring_1", Internal: true}, share},
 		{"no identity", auth.Identity{}, maxInFlight},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -231,6 +232,52 @@ func TestMaxInFlightPerOrgHardCapSkipsTheInternalKey(t *testing.T) {
 			}
 		})
 	}
+}
+
+// With both settings given, a caller stops at its value while the gateway is
+// otherwise empty. Beside one that holds 512 it gets the other 512, and then the
+// gateway is full.
+func TestMaxInFlightPerOrgValueWithTheOperatorsLimit(t *testing.T) {
+	t.Setenv("AGENTCC_MAX_IN_FLIGHT", "1024")
+	t.Setenv("AGENTCC_MAX_IN_FLIGHT_PER_ORG", "512")
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	s := cfg.Server
+	var admitted func()
+	h := MaxInFlight(s.MaxInFlightCeiling())(MaxInFlightPerOrg(s.EffectiveMaxInFlightPerOrg(), s.MaxInFlight, s.MaxInFlightPerOrg > 0)(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { admitted() })))
+	// fill sends calls of id, each while those before it hold their slots, until
+	// one is refused. Then it runs whileHeld and lets them all end.
+	fill := func(id auth.Identity, whileHeld func()) (served int, refusal string) {
+		var send func()
+		send = func() {
+			rr, ok := httptest.NewRecorder(), false
+			admitted = func() { ok = true; served++; send() }
+			h.ServeHTTP(rr, reqWithIdentity(http.MethodPost, "/v1/chat/completions", id))
+			if !ok {
+				refusal = rr.Body.String()
+				whileHeld()
+			}
+		}
+		send()
+		return served, refusal
+	}
+	check := func(who string, id auth.Identity, want int, code string, whileHeld func()) {
+		t.Helper()
+		if served, refusal := fill(id, whileHeld); served != want || !strings.Contains(refusal, code) {
+			t.Errorf("%s: %d calls served, then %s, want %d, then %s", who, served, refusal, want, code)
+		}
+	}
+	org := auth.Identity{KeyID: "k-a", OrgID: "org-a"}
+	orgless := auth.Identity{KeyID: "k-orgless"}
+	nothing := func() {}
+	check("organization alone", org, 512, "org_overloaded", nothing)
+	check("key without an organization alone", orgless, 512, "org_overloaded", nothing)
+	check("organization first", org, 512, "org_overloaded", func() {
+		check("key without an organization beside it", orgless, 512, "server_overloaded", nothing)
+	})
 }
 
 // Calls on a license token have no key identity; they count for the customer

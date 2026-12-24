@@ -98,9 +98,9 @@ func isHealthProbePath(path string) bool {
 // of maxInFlight. Synced internal keys, such as the one of each hosted authoring
 // execution, get the ordinary share.
 //
-// With hardCap, share also holds below maxInFlight, but not for any internal key
-// without an organization, nor for requests that name no tenant (auth off, MCP
-// sign-in): those share one count, and a cap would hold for all of them together.
+// With hardCap, share also holds below maxInFlight, but not for the backend's own
+// key, nor for requests that name no tenant (auth off, MCP sign-in): those share
+// one count, and a cap would hold for all of them together.
 //
 // It runs after KeyAuth so tenant identity comes only from the authenticated
 // key or license token, never from caller-supplied headers. When maxInFlight <= 0, the gateway
@@ -164,7 +164,8 @@ func inFlightTenant(r *http.Request) (key string, capped, backend bool) {
 		case id.OrgID != "":
 			return "org:" + id.OrgID, true, false
 		case id.KeyID != "":
-			return "key:" + id.KeyID, !id.Internal, id.Internal && id.FromConfig
+			backend = id.Internal && id.FromConfig
+			return "key:" + id.KeyID, !backend, backend
 		}
 	}
 	if c := GetLicenseClaims(r.Context()); c != nil {
