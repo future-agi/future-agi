@@ -61,11 +61,13 @@ import {
   NOT_REPORTED,
   batchPipelineNote,
   formatBytes,
+  formatKeptFor,
   isBlock,
 } from "../gatewayReport";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { FIELD_LABEL_OFFSET } from "../../components/frame/fieldRow";
 import CopyButton from "../ui/CopyButton";
+import { ALL_FAILED, batchEndReason, batchStorageText } from "./batchEnd";
 import { batchResultsExport } from "./batchResultsExport";
 
 const NotReported = ({ what }) => (
@@ -82,6 +84,14 @@ const BATCH_INTRO =
 // cancelled while the gateway's reported batch settings remain visible.
 const BATCH_SUBMIT_OFF =
   "Batch submission from the console is not available yet.";
+
+// The list below holds this browser tab's own submissions, so an empty one says
+// nothing about the batches the organization sent to /v1/batches. Those have no
+// recorded person, and the API opens such a batch for an Owner or Admin only.
+const apiJobsNote = (isAdmin) =>
+  isAdmin
+    ? "Batches sent with the API are not listed here; open one by its ID above."
+    : "Batches sent with the API are not listed here; an Owner or Admin can open one by its ID.";
 
 const SAMPLE_REQUEST = {
   model: "gpt-5-mini",
@@ -320,10 +330,14 @@ const BatchJobsView = ({
             rows={[
               {
                 label: "Storage",
+                value: batchStorageText(batchConfig.storage),
+              },
+              {
+                label: "Results kept",
                 value:
-                  batchConfig.storage === "memory"
-                    ? "In this gateway node's memory: a restart loses its batches"
-                    : batchConfig.storage || NOT_REPORTED,
+                  typeof batchConfig.result_retention_s === "number"
+                    ? `At least ${formatKeptFor(batchConfig.result_retention_s)} after a batch ends`
+                    : NOT_REPORTED,
               },
               {
                 label: "Concurrency",
@@ -389,13 +403,13 @@ const BatchJobsView = ({
         {trackedJobs.length === 0 ? (
           <GatewayEmptyState
             icon="inbox"
-            title="No batch jobs yet"
+            title="No jobs submitted in this browser tab"
             description={
               !submissionAvailable
-                ? `${BATCH_SUBMIT_OFF.slice(0, -1)}; you can still open a job by its ID.`
+                ? `${BATCH_SUBMIT_OFF} ${apiJobsNote(canEdit)}`
                 : canEdit
-                  ? "Submit a batch job to follow it here."
-                  : "An Owner or Admin can submit one."
+                  ? `Submit a batch job to follow it here. ${apiJobsNote(true)}`
+                  : `An Owner or Admin can submit one. ${apiJobsNote(false)}`
             }
             actionLabel={
               canEdit && submissionAvailable ? "Submit batch job" : undefined
@@ -831,15 +845,20 @@ const BatchDetailDialog = ({
   const unknownCompletion = batch?.outcome === "unknown";
   const isRunning =
     !unknownCompletion && ["pending", "processing"].includes(batch?.status);
-  const reportedError = typeof batch?.error === "string" ? batch.error : "";
+  const readError = typeof batch?.error === "string" ? batch.error : "";
+  const reportedError = [readError, batchEndReason(batch?.error_code)]
+    .filter(Boolean)
+    .join(" ");
   const canRetry =
     error ||
     !batch?.status ||
     unknownCompletion ||
-    reportedError ||
+    readError ||
     batch?.status === "failed";
   const hasProgress =
     batch?.total > 0 && summary?.completed != null && summary?.failed != null;
+  // The gateway gives no reason of its own when each request ended in an error.
+  const allFailed = batch?.total > 0 && summary?.failed === batch.total;
 
   return (
     <ClosableDialog
@@ -923,7 +942,9 @@ const BatchDetailDialog = ({
                 work.
               </Alert>
             ) : batch.status === "failed" ? (
-              <Alert severity="error">Batch failed. {reportedError}</Alert>
+              <Alert severity="error">
+                Batch failed. {reportedError || (allFailed && ALL_FAILED)}
+              </Alert>
             ) : reportedError ? (
               <Alert severity="warning">{reportedError}</Alert>
             ) : !batch.status ? (
@@ -975,6 +996,13 @@ const BatchDetailDialog = ({
                 },
               ]}
             />
+
+            {isTerminal && batch.expires_at && (
+              <Typography variant="body2" color="text.secondary">
+                Results can be read until <EventTime value={batch.expires_at} />
+                .
+              </Typography>
+            )}
 
             {isRunning && (
               <LinearProgress

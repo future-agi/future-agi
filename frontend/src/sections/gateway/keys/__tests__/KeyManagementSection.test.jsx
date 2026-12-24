@@ -72,6 +72,9 @@ const state = vi.hoisted(() => ({
   modeConfirmed: true,
   snackbars: [],
 }));
+vi.mock("../../custom-properties/hooks/useCustomProperties", () => ({
+  useCustomProperties: () => ({ data: [] }),
+}));
 
 vi.mock(
   "ag-grid-react",
@@ -905,7 +908,6 @@ describe("Viewer personal-key lifecycle", () => {
 });
 
 describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
-
   it.each(["peer", "unknown", "foreign-org"])(
     "refuses %s ownership even when the contact label matches",
     async (kind) => {

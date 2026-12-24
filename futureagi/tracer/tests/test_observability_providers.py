@@ -356,6 +356,108 @@ class TestFetchVapiLogs:
         mock_requests_get.assert_called_once()
         assert len(result) == 50
 
+    @patch("tracer.services.observability_providers.requests.get")
+    def test_paginates_backwards_on_newest_first_vapi_calls(
+        self, mock_requests_get, vapi_connection
+    ):
+        """Walks backwards via createdAtLt while keeping the updatedAt window fixed."""
+        from datetime import UTC, datetime, timedelta
+
+        from tracer.services.observability_providers import (
+            VAPI_PAGE_LIMIT,
+            ObservabilityService,
+        )
+
+        start = datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC)
+        end = datetime(2025, 1, 2, 0, 0, 0, tzinfo=UTC)
+        total_calls = VAPI_PAGE_LIMIT + 50
+        # Newest first, matching Vapi GET /call default ordering.
+        newest_first = [
+            {
+                "id": f"call-{idx}",
+                "createdAt": (start + timedelta(minutes=total_calls - idx))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "updatedAt": (start + timedelta(minutes=total_calls - idx, seconds=30))
+                .isoformat()
+                .replace("+00:00", "Z"),
+            }
+            for idx in range(total_calls)
+        ]
+
+        mock_resp1 = Mock()
+        mock_resp1.json.return_value = newest_first[:VAPI_PAGE_LIMIT]
+        mock_resp1.raise_for_status = Mock()
+
+        mock_resp2 = Mock()
+        mock_resp2.json.return_value = newest_first[VAPI_PAGE_LIMIT:]
+        mock_resp2.raise_for_status = Mock()
+
+        mock_requests_get.side_effect = [mock_resp1, mock_resp2]
+
+        result = ObservabilityService.get_call_logs(
+            vapi_connection, start_time=start, end_time=end
+        )
+
+        assert mock_requests_get.call_count == 2
+        assert len(result) == total_calls
+        second_params = mock_requests_get.call_args_list[1].kwargs["params"]
+        assert second_params["updatedAtGt"] == start.isoformat()
+        assert second_params["updatedAtLe"] == end.isoformat()
+        assert (
+            second_params["createdAtLt"]
+            == newest_first[VAPI_PAGE_LIMIT - 1]["createdAt"]
+        )
+
+    @patch("tracer.services.observability_providers.requests.get")
+    def test_paginates_backwards_with_updated_at_when_created_at_absent(
+        self, mock_requests_get, vapi_connection
+    ):
+        """Falls back to oldest updatedAtLt when calls omit createdAt."""
+        from datetime import UTC, datetime, timedelta
+
+        from tracer.services.observability_providers import (
+            VAPI_PAGE_LIMIT,
+            ObservabilityService,
+        )
+
+        start = datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC)
+        end = datetime(2025, 1, 2, 0, 0, 0, tzinfo=UTC)
+        total_calls = VAPI_PAGE_LIMIT + 25
+        newest_first = [
+            {
+                "id": f"call-{idx}",
+                "updatedAt": (start + timedelta(minutes=total_calls - idx))
+                .isoformat()
+                .replace("+00:00", "Z"),
+            }
+            for idx in range(total_calls)
+        ]
+
+        mock_resp1 = Mock()
+        mock_resp1.json.return_value = newest_first[:VAPI_PAGE_LIMIT]
+        mock_resp1.raise_for_status = Mock()
+
+        mock_resp2 = Mock()
+        mock_resp2.json.return_value = newest_first[VAPI_PAGE_LIMIT:]
+        mock_resp2.raise_for_status = Mock()
+
+        mock_requests_get.side_effect = [mock_resp1, mock_resp2]
+
+        result = ObservabilityService.get_call_logs(
+            vapi_connection, start_time=start, end_time=end
+        )
+
+        assert mock_requests_get.call_count == 2
+        assert len(result) == total_calls
+        second_params = mock_requests_get.call_args_list[1].kwargs["params"]
+        assert second_params["updatedAtGt"] == start.isoformat()
+        assert "updatedAtLe" not in second_params
+        assert (
+            second_params["updatedAtLt"]
+            == newest_first[VAPI_PAGE_LIMIT - 1]["updatedAt"]
+        )
+
 
 def _end(hours: int = 0):
     """An aware UTC end_time, offset by ``hours`` (positive = later)."""

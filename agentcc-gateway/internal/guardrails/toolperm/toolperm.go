@@ -119,7 +119,15 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 
 	// Collect tools from the request (pre-stage).
 	if (g.applyTo == "request" || g.applyTo == "both") && input.Request != nil {
-		for _, tool := range input.Request.Tools {
+		offered, readable := input.Request.OfferedTools()
+		if !readable && g.mode != "audit" {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: "tool permission cannot read the functions this request offers: each needs a name",
+			}
+		}
+		for _, tool := range offered {
 			// The capability the provider will forward, not the function name
 			// beside it. An entry naming one capability in its type and another
 			// in its function passed a denylist for the first and was sent
@@ -134,7 +142,15 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 	// Collect tools from the response (post-stage). These are function calls
 	// the model made, so they are matched by their exact names.
 	if (g.applyTo == "response" || g.applyTo == "both") && input.Response != nil {
-		for _, name := range extractResponseToolNames(input.Response) {
+		names, readable := extractResponseToolNames(input.Response)
+		if !readable && g.mode != "audit" {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: "tool permission cannot read the calls this answer makes: each needs a name",
+			}
+		}
+		for _, name := range names {
 			tools = append(tools, toolRef{name: name})
 		}
 	}
@@ -212,18 +228,21 @@ func (g *ToolPermGuardrail) matchesAny(name string) bool {
 	return false
 }
 
-// extractResponseToolNames gets tool call names from response choices.
-func extractResponseToolNames(resp *models.ChatCompletionResponse) []string {
+// extractResponseToolNames gets tool call names from response choices. readable
+// is false when a call has no name.
+func extractResponseToolNames(resp *models.ChatCompletionResponse) (names []string, readable bool) {
 	if resp == nil {
-		return nil
+		return nil, true
 	}
-	var names []string
+	readable = true
 	for _, choice := range resp.Choices {
-		for _, tc := range choice.Message.ToolCalls {
-			if tc.Function.Name != "" {
-				names = append(names, tc.Function.Name)
+		for _, call := range choice.Message.FunctionCalls() {
+			if strings.TrimSpace(call.Name) == "" {
+				readable = false
+				continue
 			}
+			names = append(names, call.Name)
 		}
 	}
-	return names
+	return names, readable
 }

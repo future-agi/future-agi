@@ -137,7 +137,11 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 	// Check request tools and tool calls.
 	if input.Request != nil {
 		// Check tool definitions in the request.
-		for _, tool := range input.Request.Tools {
+		offered, readable := input.Request.OfferedTools()
+		if !readable && len(g.blockedTools) > 0 {
+			violations = append(violations, "the functions this request offers cannot be read: each needs a name")
+		}
+		for _, tool := range offered {
 			name := tool.Function.Name
 			if g.isBlockedTool(name) {
 				violations = append(violations, fmt.Sprintf("blocked tool: %s", name))
@@ -147,19 +151,19 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 		// Check tool calls in messages (for multi-turn with tool results).
 		callCount := 0
 		for _, msg := range input.Request.Messages {
-			for _, tc := range msg.ToolCalls {
+			for _, call := range msg.FunctionCalls() {
 				callCount++
-				if g.isBlockedTool(tc.Function.Name) {
-					violations = append(violations, fmt.Sprintf("blocked tool call: %s", tc.Function.Name))
+				if g.isBlockedTool(call.Name) {
+					violations = append(violations, fmt.Sprintf("blocked tool call: %s", call.Name))
 				}
-				if g.validateInputs && containsInjection(tc.Function.Arguments) {
-					violations = append(violations, fmt.Sprintf("injection detected in tool args: %s", tc.Function.Name))
+				if g.validateInputs && containsInjection(call.Arguments) {
+					violations = append(violations, fmt.Sprintf("injection detected in tool args: %s", call.Name))
 				}
-				if g.validateInputs && g.containsCustomInjection(tc.Function.Arguments) {
-					violations = append(violations, fmt.Sprintf("custom injection pattern in tool args: %s", tc.Function.Name))
+				if g.validateInputs && g.containsCustomInjection(call.Arguments) {
+					violations = append(violations, fmt.Sprintf("custom injection pattern in tool args: %s", call.Name))
 				}
-				if !g.checkToolRateLimit(tc.Function.Name) {
-					violations = append(violations, fmt.Sprintf("rate limit exceeded for tool: %s", tc.Function.Name))
+				if !g.checkToolRateLimit(call.Name) {
+					violations = append(violations, fmt.Sprintf("rate limit exceeded for tool: %s", call.Name))
 				}
 			}
 		}
@@ -173,15 +177,15 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 	// Check response tool calls.
 	if input.Response != nil {
 		for _, choice := range input.Response.Choices {
-			for _, tc := range choice.Message.ToolCalls {
-				if g.isBlockedTool(tc.Function.Name) {
-					violations = append(violations, fmt.Sprintf("blocked response tool call: %s", tc.Function.Name))
+			for _, call := range choice.Message.FunctionCalls() {
+				if g.isBlockedTool(call.Name) {
+					violations = append(violations, fmt.Sprintf("blocked response tool call: %s", call.Name))
 				}
-				if g.validateOutputs && containsInjection(tc.Function.Arguments) {
-					violations = append(violations, fmt.Sprintf("injection in response tool args: %s", tc.Function.Name))
+				if g.validateOutputs && containsInjection(call.Arguments) {
+					violations = append(violations, fmt.Sprintf("injection in response tool args: %s", call.Name))
 				}
-				if g.validateOutputs && g.containsCustomInjection(tc.Function.Arguments) {
-					violations = append(violations, fmt.Sprintf("custom injection in response tool args: %s", tc.Function.Name))
+				if g.validateOutputs && g.containsCustomInjection(call.Arguments) {
+					violations = append(violations, fmt.Sprintf("custom injection in response tool args: %s", call.Name))
 				}
 			}
 		}

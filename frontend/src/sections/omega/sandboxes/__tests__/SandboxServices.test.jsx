@@ -1,5 +1,6 @@
 import React from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
 import OverviewTab from "../detail/OverviewTab";
@@ -109,10 +110,38 @@ describe("services and preview links of a sandbox", () => {
       expect(screen.getByTestId("ports-unavailable")).toBeInTheDocument();
       const asked = services.mock.calls.length;
       await act(() => vi.advanceTimersByTimeAsync(30_000));
-      act(() => window.dispatchEvent(new Event("visibilitychange")));
+      const comeBack = () =>
+        act(async () => {
+          window.dispatchEvent(new Event("visibilitychange"));
+          await vi.advanceTimersByTimeAsync(100);
+        });
+      await comeBack();
       expect(services).toHaveBeenCalledTimes(asked);
+
+      // It was so for a moment only, and somebody comes back later.
+      services.mockImplementation(async () => [WEB]);
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+      expect(services).toHaveBeenCalledTimes(asked);
+      await comeBack();
+      expect(services).toHaveBeenCalledTimes(asked + 1);
+      expect(screen.queryByTestId("ports-unavailable")).toBeNull();
+      expect(screen.getByTestId("service-port-row")).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("doesn't take a missing connection for an empty list", async () => {
+    try {
+      onlineManager.setOnline(false);
+      const services = show(vi.fn(async () => [WEB]));
+      expect(panel()).toHaveTextContent("Your browser has no connection.");
+      expect(screen.queryByTestId("ports-empty")).toBeNull();
+      expect(services).not.toHaveBeenCalled();
+      act(() => onlineManager.setOnline(true));
+      expect(await screen.findByTestId("service-port-row")).toBeInTheDocument();
+    } finally {
+      onlineManager.setOnline(true);
     }
   });
 

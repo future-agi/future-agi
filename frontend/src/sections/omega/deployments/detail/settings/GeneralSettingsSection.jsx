@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
@@ -9,16 +8,16 @@ import MenuItem from "@mui/material/MenuItem";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { useNavigate } from "react-router-dom";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
-import { forgetAccessToken } from "../../lib/accessTokens";
-import { isBusy, liveRevisionOf } from "../../lib/format";
-import { deploymentsPath } from "../../lib/links";
+import { HOLD_LABELS, servingRevision } from "../../lib/deploymentStatus";
+import { liveRevisionOf } from "../../lib/format";
+import { holdOf } from "../../lib/holdState";
+import { manageAction } from "../manage/manageActions";
 import {
-  ConfirmDangerDialog,
   CopyableValue,
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -27,6 +26,7 @@ import {
   isFeatureUnavailable,
   metadataVersionOf,
 } from "./SettingsPrimitives";
+import GithubPushNotice from "./GithubPushNotice";
 
 function MetadataCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
@@ -254,12 +254,11 @@ TagsCard.propTypes = {
   onUpdated: PropTypes.func,
 };
 
-function ServingAndLifecycleCard({ deployment, canManage, onUpdated }) {
+function ServingCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
   const live = liveRevisionOf(deployment);
   const [studio, setStudio] = useState(live?.studio !== false);
   const [savingStudio, setSavingStudio] = useState(false);
-  const [suspending, setSuspending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -267,8 +266,11 @@ function ServingAndLifecycleCard({ deployment, canManage, onUpdated }) {
     setStudio(live?.studio !== false);
   }, [live?.revision, live?.studio]);
 
-  const busy = isBusy(deployment.status);
-  const suspended = Boolean(deployment.suspended);
+  // While it is held the server keeps the number and refuses a new revision.
+  const hold = holdOf(deployment)?.kind;
+  const kept = hold && hold !== "deleting" ? deployment.liveRevision : null;
+  // A new revision needs what a restart needs, so the reason is the same.
+  const studioOff = manageAction(deployment, "restart").reason;
 
   const handleSaveStudio = async (nextStudio) => {
     if (!live || typeof api?.updateRevisionEnv !== "function") return;
@@ -297,51 +299,19 @@ function ServingAndLifecycleCard({ deployment, canManage, onUpdated }) {
     }
   };
 
-  const handleToggleSuspend = async () => {
-    if (!deployment.liveRevision) return;
-    const fn = suspended ? api?.unsuspend : api?.suspend;
-    if (typeof fn !== "function") return;
-    setSuspending(true);
-    setError("");
-    setNotice("");
-    try {
-      const updated = await fn(
-        deployment.id,
-        { expectedRevision: deployment.liveRevision },
-        { idempotencyKey: newIdempotencyKey(suspended ? "unsuspend" : "suspend") },
-      );
-      setNotice(
-        suspended
-          ? "Deployment resumed from pause."
-          : "Deployment paused (replicas stopped).",
-      );
-      onUpdated?.(updated);
-    } catch (err) {
-      setError(
-        errorText(
-          err,
-          suspended
-            ? "Failed to unsuspend deployment."
-            : "Failed to suspend deployment.",
-        ),
-      );
-    } finally {
-      setSuspending(false);
-    }
-  };
-
   return (
     <SettingsCard
-      title="Serving & pause control"
-      description="Toggle Studio access on the served endpoint or temporarily pause serving without deleting revisions."
+      title="Serving"
+      description="What runs now, and whether people can open Studio at its address."
       testId="settings-general-serving"
     >
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2 }}>
         <Typography typography="s2" color="text.secondary">
           Live revision:{" "}
           <Box component="span" sx={{ fontFamily: MONO_FONT, color: "text.primary" }}>
-            {deployment.liveRevision ?? "None"}
+            {servingRevision(deployment) ?? "None"}
           </Box>
+          {hold ? ` (${HOLD_LABELS[hold]}${kept ? `, revision ${kept} is kept` : ""})` : ""}
         </Typography>
         {deployment.region ? (
           <Typography typography="s2" color="text.secondary">
@@ -366,7 +336,7 @@ function ServingAndLifecycleCard({ deployment, canManage, onUpdated }) {
           control={
             <Switch
               checked={studio}
-              disabled={!canManage || busy || savingStudio}
+              disabled={!canManage || Boolean(studioOff) || savingStudio}
               onChange={(e) => handleSaveStudio(e.target.checked)}
               inputProps={{ "data-testid": "general-studio-toggle" }}
             />
@@ -374,23 +344,11 @@ function ServingAndLifecycleCard({ deployment, canManage, onUpdated }) {
           label="Expose Studio UI on this deployment (deploys a new revision)"
         />
       ) : null}
-
-      <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
-        <Button
-          size="small"
-          variant="outlined"
-          color={suspended ? "primary" : "warning"}
-          disabled={!canManage || busy || !deployment.liveRevision || suspending}
-          onClick={handleToggleSuspend}
-          data-testid="general-suspend-toggle"
-        >
-          {suspending
-            ? "Updating…"
-            : suspended
-              ? "Resume paused deployment"
-              : "Pause (suspend) deployment"}
-        </Button>
-      </Box>
+      {live && canManage && studioOff ? (
+        <Typography typography="s2" color="text.secondary">
+          {studioOff}
+        </Typography>
+      ) : null}
 
       <FeedbackBanners
         error={error}
@@ -402,7 +360,7 @@ function ServingAndLifecycleCard({ deployment, canManage, onUpdated }) {
   );
 }
 
-ServingAndLifecycleCard.propTypes = {
+ServingCard.propTypes = {
   deployment: PropTypes.object.isRequired,
   canManage: PropTypes.bool.isRequired,
   onUpdated: PropTypes.func,
@@ -650,28 +608,43 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
             </Button>
             {source?.connected ? (
               <>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
+                {/* The GitHub App has no such secret. */}
+                {source.mode === "public-webhook" ? (
+                  <DangerButton
+                    title={`Make a new webhook secret for ${source.repo || "this repository"}?`}
+                    description="The current secret stops at once. A push deploys nothing until you enter the new one in the webhook settings on GitHub."
+                    color="inherit"
+                    disabled={!canManage || saving}
+                    onConfirm={handleRotateWebhook}
+                    testId="github-webhook-secret-rotate"
+                  >
+                    Rotate webhook secret
+                  </DangerButton>
+                ) : null}
+                <DangerButton
+                  title={`Disconnect ${source.repo || "this repository"}?`}
+                  description={
+                    // The server takes the previews down only for this kind.
+                    source.mode === "public-webhook"
+                      ? "A push no longer deploys, and the open previews are taken down. What runs now stays."
+                      : "A push no longer deploys. What runs now stays."
+                  }
                   disabled={!canManage || saving}
-                  onClick={handleRotateWebhook}
-                >
-                  Rotate webhook secret
-                </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="error"
-                  disabled={!canManage || saving}
-                  onClick={handleDisconnect}
-                  data-testid="github-disconnect-btn"
+                  onConfirm={handleDisconnect}
+                  testId="github-disconnect-btn"
                 >
                   Disconnect
-                </Button>
+                </DangerButton>
               </>
             ) : null}
           </Box>
+          <GithubPushNotice
+            deployment={deployment}
+            source={source}
+            canManage={canManage}
+            onSource={setSource}
+            onLive={onUpdated}
+          />
           {webhookSecret ? (
             <CopyableValue
               label="Webhook secret (shown once)"
@@ -819,71 +792,6 @@ GithubAndPreviewsCard.propTypes = {
   onUpdated: PropTypes.func,
 };
 
-function DeleteDeploymentCard({ deployment, canManage }) {
-  const api = useDeploymentsApi();
-  const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState("");
-
-  const handleDelete = async () => {
-    if (typeof api?.remove !== "function") return;
-    setDeleting(true);
-    setError("");
-    try {
-      await api.remove(deployment.id);
-      forgetAccessToken(deployment.id);
-      navigate(deploymentsPath());
-    } catch (err) {
-      setError(errorText(err, "Failed to delete deployment."));
-      setDeleting(false);
-    }
-  };
-
-  return (
-    <SettingsCard
-      title="Delete deployment"
-      description="Permanently stops this deployment and deletes all revisions, containers, images, and run data."
-      testId="settings-general-delete"
-    >
-      {!canManage ? (
-        <Alert severity="info" variant="outlined">
-          Only workspace owners and admins can delete a deployment.
-        </Alert>
-      ) : (
-        <Box>
-          <Button
-            size="small"
-            variant="outlined"
-            color="error"
-            onClick={() => setOpen(true)}
-            data-testid="general-delete-open"
-          >
-            Delete deployment
-          </Button>
-        </Box>
-      )}
-      <ConfirmDangerDialog
-        open={open}
-        title={`Delete ${deployment.name}?`}
-        description="This stops the serving endpoint and removes every revision and stored artifact. This action cannot be undone."
-        confirmLabel="Delete permanently"
-        requireText={deployment.name}
-        pending={deleting}
-        error={error}
-        onClose={() => setOpen(false)}
-        onConfirm={handleDelete}
-        testId="general-delete-dialog"
-      />
-    </SettingsCard>
-  );
-}
-
-DeleteDeploymentCard.propTypes = {
-  deployment: PropTypes.object.isRequired,
-  canManage: PropTypes.bool.isRequired,
-};
-
 export default function GeneralSettingsSection({
   deployment,
   canManage,
@@ -905,7 +813,7 @@ export default function GeneralSettingsSection({
         canManage={canManage}
         onUpdated={onUpdated}
       />
-      <ServingAndLifecycleCard
+      <ServingCard
         deployment={deployment}
         canManage={canManage}
         onUpdated={onUpdated}
@@ -915,7 +823,6 @@ export default function GeneralSettingsSection({
         canManage={canManage}
         onUpdated={onUpdated}
       />
-      <DeleteDeploymentCard deployment={deployment} canManage={canManage} />
     </Box>
   );
 }

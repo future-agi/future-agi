@@ -108,12 +108,7 @@ function useRedeployTarget(linked, name) {
 function Wizard({ linked = null, initialBundle = null }) {
   const navigate = useNavigate();
   const workspacePlan = useDeploymentPlan();
-  const { limits: serverLimits, reread: rereadLimits } = useDeploymentLimits();
-  const replicaLimit = serverLimits.maxReplicas;
-  const currentCap = useMemo(
-    () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
-    [replicaLimit, workspacePlan],
-  );
+  const { limits: newLimits, reread: rereadLimits } = useDeploymentLimits();
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
   const [edits, setEdits] = useHubDraftState("wizard.edits", () =>
@@ -127,6 +122,13 @@ function Wizard({ linked = null, initialBundle = null }) {
     base: current,
     lookup,
   } = useRedeployTarget(linked, edits.name);
+  // What the deployment's own detail says counts first, limit by limit.
+  const serverLimits = { ...newLimits, ...current?.limits };
+  const replicaLimit = serverLimits.maxReplicas;
+  const currentCap = useMemo(
+    () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
+    [replicaLimit, workspacePlan],
+  );
   // The review shows, and Deploy sends, the settings and the server's limits as
   // they were read when the review opened; a version that appears meanwhile is
   // said, not mixed in, and the server still decides over its limits.
@@ -163,6 +165,7 @@ function Wizard({ linked = null, initialBundle = null }) {
     [bundle, settings, checks],
   );
   const [key, renewKey] = useRequestKey(input);
+  const replicaFiles = base?.replicaFiles ?? newLimits.replicaFiles;
 
   const create = useDeploymentMutation(
     (api) => api.create(input, { idempotencyKey: key }),
@@ -176,9 +179,11 @@ function Wizard({ linked = null, initialBundle = null }) {
         setTracked({ id: detail.id, revision: detail.revision });
       },
       // The limits the review was held to may be the reason: Settings shows
-      // today's. Not awaited, so the refusal shows at once.
+      // today's, from both places that say them. Not awaited, so the refusal
+      // shows at once.
       onError: () => {
         rereadLimits();
+        if (existing) lookup.retry();
       },
     },
   );
@@ -256,6 +261,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             plan={workspacePlan}
             replicaLimit={replicaLimit}
             grandfatheredMaxReplicas={existingMaxReplicas}
+            replicaFiles={replicaFiles}
             nameLocked={Boolean(linked)}
             existing={existing}
             lookup={lookup}
@@ -281,6 +287,7 @@ function Wizard({ linked = null, initialBundle = null }) {
                 bundle={bundle}
                 settings={settings}
                 checks={checks}
+                replicaFiles={replicaFiles}
               />
               {outdated && (
                 <Alert severity="warning" data-testid="review-outdated">

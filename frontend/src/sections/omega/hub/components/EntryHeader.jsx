@@ -10,6 +10,7 @@ import ListSubheader from "@mui/material/ListSubheader";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Typography from "@mui/material/Typography";
+import { useSearchParams } from "react-router-dom";
 
 import { RouterLink } from "src/routes/components";
 
@@ -23,6 +24,7 @@ import EntryCover, { PublisherAvatar } from "./EntryCover";
 import HubIcon from "./HubIcon";
 import LikeButton from "./LikeButton";
 import { useModeration } from "./ModerateMenu";
+import { useOwnerActions } from "./OwnerActions";
 import TierBadge from "./TierBadge";
 import ToneChip from "./ToneChip";
 
@@ -201,16 +203,71 @@ TryBox.propTypes = {
 const END_ICON_SX = { "& .MuiButton-endIcon": { ml: 0.75, mr: 0 } };
 
 // More: what a visitor does now and then (download the bundle, report a
-// problem), then, for a maintainer only, a labelled Maintainer group with
-// every moderation action. The pinned reference is copied from the button
+// problem), then, for the people who own the publisher, a labelled Publisher
+// group (OwnerActions), and for a maintainer only, a labelled Maintainer group
+// with every moderation action. The pinned reference is copied from the button
 // beside it under the title, so More holds no second copy of it. Escape
 // closes it and focus goes back to the More button.
-function MoreMenu({ entry, version, downloadHref, isMaintainer, onReport }) {
+function MoreMenu({
+  entry,
+  version,
+  versionStatus,
+  yankedReason,
+  downloadHref,
+  isMaintainer,
+  isOwner,
+  onReport,
+}) {
   const [anchor, setAnchor] = useState(null);
   const buttonId = useId();
   const menuId = useId();
-  const moderation = useModeration({ entry, version });
+  const [, setSearch] = useSearchParams();
+  // The page stays on the version that was taken back, which says so and gives
+  // the reason. The latest one left would offer the same step again.
+  const onYanked = (taken) =>
+    setSearch(
+      (search) => {
+        const next = new URLSearchParams(search);
+        next.set("version", taken);
+        return next;
+      },
+      { replace: true },
+    );
+  const moderation = useModeration({
+    entry,
+    version,
+    versionStatus,
+    yankedReason,
+    onYanked,
+  });
+  // A maintainer yanks from their own group, so the item is not there twice.
+  const owner = useOwnerActions({
+    entry,
+    version,
+    canYank: Boolean(version) && versionStatus !== "yanked" && !isMaintainer,
+    onYanked,
+  });
   const close = () => setAnchor(null);
+  const group = (key, label, actions) => [
+    <Divider key={`${key}-divider`} />,
+    <ListSubheader
+      key={key}
+      sx={{ lineHeight: "25px", typography: "s3", fontWeight: 600 }}
+    >
+      {label}
+    </ListSubheader>,
+    ...actions.items.map((item) => (
+      <MenuItem
+        key={`${key}-${item.key}`}
+        onClick={() => {
+          close();
+          actions.choose(item.key);
+        }}
+      >
+        {item.label}
+      </MenuItem>
+    )),
+  ];
   const items = [
     downloadHref ? (
       <MenuItem
@@ -234,28 +291,8 @@ function MoreMenu({ entry, version, downloadHref, isMaintainer, onReport }) {
     >
       Report a problem
     </MenuItem>,
-    ...(isMaintainer
-      ? [
-          <Divider key="maintainer-divider" />,
-          <ListSubheader
-            key="maintainer"
-            sx={{ lineHeight: "25px", typography: "s3", fontWeight: 600 }}
-          >
-            Maintainer
-          </ListSubheader>,
-          ...moderation.items.map((item) => (
-            <MenuItem
-              key={item.key}
-              onClick={() => {
-                close();
-                moderation.choose(item.key);
-              }}
-            >
-              {item.label}
-            </MenuItem>
-          )),
-        ]
-      : []),
+    ...(isOwner ? group("publisher", "Publisher", owner) : []),
+    ...(isMaintainer ? group("maintainer", "Maintainer", moderation) : []),
   ].filter(Boolean);
   return (
     <>
@@ -288,6 +325,7 @@ function MoreMenu({ entry, version, downloadHref, isMaintainer, onReport }) {
       >
         {items}
       </Menu>
+      {isOwner && owner.dialogs}
       {isMaintainer && moderation.dialogs}
     </>
   );
@@ -296,8 +334,11 @@ function MoreMenu({ entry, version, downloadHref, isMaintainer, onReport }) {
 MoreMenu.propTypes = {
   entry: PropTypes.object.isRequired,
   version: PropTypes.string,
+  versionStatus: PropTypes.string,
+  yankedReason: PropTypes.string,
   downloadHref: PropTypes.string,
   isMaintainer: PropTypes.bool,
+  isOwner: PropTypes.bool,
   onReport: PropTypes.func.isRequired,
 };
 
@@ -314,6 +355,7 @@ export default function EntryHeader({
   signedIn,
   onRetryAccount,
   isMaintainer = false,
+  isOwner = false,
   onReport,
   commands,
   downloadHref,
@@ -572,8 +614,11 @@ export default function EntryHeader({
               <MoreMenu
                 entry={entry}
                 version={version?.version}
+                versionStatus={version?.status}
+                yankedReason={version?.yankedReason}
                 downloadHref={downloadHref}
                 isMaintainer={isMaintainer}
+                isOwner={isOwner}
                 onReport={onReport}
               />
             </Box>
@@ -591,6 +636,7 @@ EntryHeader.propTypes = {
   signedIn: PropTypes.bool,
   onRetryAccount: PropTypes.func,
   isMaintainer: PropTypes.bool,
+  isOwner: PropTypes.bool,
   onReport: PropTypes.func.isRequired,
   commands: PropTypes.shape({ run: PropTypes.string, add: PropTypes.string }),
   downloadHref: PropTypes.string,

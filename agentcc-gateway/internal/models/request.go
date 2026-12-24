@@ -89,8 +89,9 @@ type ChatCompletionRequest struct {
 
 	// HasUnknownMessageFields is set during UnmarshalJSON when any decoded
 	// message object was null or contained a key outside the canonical wire set
-	// (role, content, name, tool_calls, tool_call_id, thinking_blocks,
-	// reasoning_content, annotations), avoiding a second full-body JSON parse.
+	// (role, content, name, tool_calls, function_call, tool_call_id,
+	// thinking_blocks, reasoning_content, annotations), avoiding a second
+	// full-body JSON parse.
 	HasUnknownMessageFields bool `json:"-"`
 }
 
@@ -103,39 +104,110 @@ type AudioConfig struct {
 
 // UnmarshalJSON implements single-pass unmarshaling to capture unknown fields
 // without parsing large payloads twice (eliminating 2x CPU/memory amplification).
+func skipJSONWS(data []byte, pos int) int {
+	for pos < len(data) {
+		switch data[pos] {
+		case ' ', '\t', '\r', '\n':
+			pos++
+		default:
+			return pos
+		}
+	}
+	return pos
+}
+
+func skipJSONString(data []byte, pos int) int {
+	pos++ // skip opening '"'
+	for pos < len(data) {
+		if data[pos] == '\\' {
+			pos += 2
+			continue
+		}
+		if data[pos] == '"' {
+			return pos + 1
+		}
+		pos++
+	}
+	return pos
+}
+
+// skipJSONValue returns the end offset of a syntactically valid JSON value
+// starting at pos (after json.Valid has already confirmed data is valid JSON).
+func skipJSONValue(data []byte, pos int) int {
+	pos = skipJSONWS(data, pos)
+	if pos >= len(data) {
+		return pos
+	}
+	switch data[pos] {
+	case '"':
+		return skipJSONString(data, pos)
+	case '{', '[':
+		depth := 1
+		pos++
+		for pos < len(data) && depth > 0 {
+			switch data[pos] {
+			case '"':
+				pos = skipJSONString(data, pos)
+			case '{', '[':
+				depth++
+				pos++
+			case '}', ']':
+				depth--
+				pos++
+			default:
+				pos++
+			}
+		}
+		return pos
+	default:
+		for pos < len(data) {
+			switch data[pos] {
+			case ' ', '\t', '\r', '\n', ',', '}', ']':
+				return pos
+			default:
+				pos++
+			}
+		}
+		return pos
+	}
+}
+
 func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 	if err := checkJSONDepth(data, maxJSONNestingDepth); err != nil {
 		return err
 	}
-
-	dec := json.NewDecoder(bytes.NewReader(data))
-	tok, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	if tok == nil {
-		return nil
-	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+	if !json.Valid(data) {
 		var raw map[string]json.RawMessage
 		return json.Unmarshal(data, &raw)
 	}
 
-	for dec.More() {
-		keyTok, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		k, ok := keyTok.(string)
-		if !ok {
-			var raw map[string]json.RawMessage
-			return json.Unmarshal(data, &raw)
-		}
-		var v json.RawMessage
-		if err := dec.Decode(&v); err != nil {
-			return err
-		}
+	pos := skipJSONWS(data, 0)
+	if pos >= len(data) {
+		var raw map[string]json.RawMessage
+		return json.Unmarshal(data, &raw)
+	}
+	if bytes.Equal(bytes.TrimSpace(data[pos:]), []byte("null")) {
+		return nil
+	}
+	if data[pos] != '{' {
+		var raw map[string]json.RawMessage
+		return json.Unmarshal(data, &raw)
+	}
 
+	pos = skipJSONWS(data, pos+1)
+	for pos < len(data) && data[pos] != '}' {
+		keyEnd := skipJSONString(data, pos)
+		var k string
+		if err := json.Unmarshal(data[pos:keyEnd], &k); err != nil {
+			return err
+		}
+		pos = skipJSONWS(data, keyEnd)
+		pos = skipJSONWS(data, pos+1) // skip ':'
+		valStart := pos
+		valEnd := skipJSONValue(data, valStart)
+		v := data[valStart:valEnd]
+
+		var err error
 		switch k {
 		case "model":
 			err = json.Unmarshal(v, &r.Model)
@@ -207,7 +279,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 				if r.Extra == nil {
 					r.Extra = make(map[string]json.RawMessage)
 				}
-				r.Extra[k] = v
+				r.Extra[k] = bytes.Clone(v)
 			}
 		}
 		if err != nil {
@@ -217,10 +289,14 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 			}
 			return err
 		}
+
+		pos = skipJSONWS(data, valEnd)
+		if pos < len(data) && data[pos] == ',' {
+			pos = skipJSONWS(data, pos+1)
+		}
 	}
 
-	_, err = dec.Token() // consume closing '}'
-	return err
+	return nil
 }
 
 func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
@@ -228,89 +304,115 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 	if bytes.Equal(trimmed, []byte("null")) {
 		return nil, false, nil
 	}
-	var rawMsgs []json.RawMessage
-	if err := json.Unmarshal(trimmed, &rawMsgs); err != nil {
+	if len(trimmed) == 0 || trimmed[0] != '[' {
 		var msgs []Message
 		return nil, false, json.Unmarshal(trimmed, &msgs)
 	}
-	msgs := make([]Message, len(rawMsgs))
+
+	msgs := make([]Message, 0)
 	hasUnknown := false
-	for i, rawMsg := range rawMsgs {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(rawMsg, &fields); err != nil {
+	pos := skipJSONWS(trimmed, 1)
+	for pos < len(trimmed) && trimmed[pos] != ']' {
+		elemEnd := skipJSONValue(trimmed, pos)
+		elem := trimmed[pos:elemEnd]
+		if bytes.Equal(elem, []byte("null")) {
+			hasUnknown = true
+			msgs = append(msgs, Message{})
+		} else if len(elem) == 0 || elem[0] != '{' {
 			var fallback []Message
 			return nil, false, json.Unmarshal(trimmed, &fallback)
-		}
-		if fields == nil {
-			hasUnknown = true
-			continue
-		}
-		var msg Message
-		needFallback := false
-		for k, val := range fields {
-			var err error
-			switch k {
-			case "role":
-				err = json.Unmarshal(val, &msg.Role)
-			case "content":
-				msg.Content = val
-			case "name":
-				err = json.Unmarshal(val, &msg.Name)
-			case "tool_calls":
-				err = json.Unmarshal(val, &msg.ToolCalls)
-			case "tool_call_id":
-				err = json.Unmarshal(val, &msg.ToolCallID)
-			case "thinking_blocks":
-				msg.ThinkingBlocks = val
-			case "reasoning_content":
-				err = json.Unmarshal(val, &msg.ReasoningContent)
-			case "annotations":
-				msg.Annotations = val
-			case "prefix":
-				hasUnknown = true
-				err = json.Unmarshal(val, &msg.Prefix)
-			case "audio":
-				hasUnknown = true
-				err = json.Unmarshal(val, &msg.Audio)
-			case "refusal":
-				hasUnknown = true
-				err = json.Unmarshal(val, &msg.Refusal)
-			case "reasoning":
-				hasUnknown = true
-				err = json.Unmarshal(val, &msg.Reasoning)
-			case "reasoning_details":
-				hasUnknown = true
-				msg.ReasoningDetails = val
-			case "images":
-				hasUnknown = true
-				msg.Images = val
-			default:
-				hasUnknown = true
-				if isFoldedMessageField(k) {
-					needFallback = true
+		} else {
+			var msg Message
+			needFallback := false
+			fpos := skipJSONWS(elem, 1)
+			for fpos < len(elem) && elem[fpos] != '}' {
+				keyEnd := skipJSONString(elem, fpos)
+				var k string
+				if err := json.Unmarshal(elem[fpos:keyEnd], &k); err != nil {
+					var fallback []Message
+					return nil, false, json.Unmarshal(trimmed, &fallback)
+				}
+				fpos = skipJSONWS(elem, keyEnd)
+				fpos = skipJSONWS(elem, fpos+1) // skip ':'
+				valEnd := skipJSONValue(elem, fpos)
+				val := elem[fpos:valEnd]
+
+				var err error
+				switch k {
+				case "role":
+					err = json.Unmarshal(val, &msg.Role)
+				case "content":
+					msg.Content = bytes.Clone(val)
+				case "name":
+					err = json.Unmarshal(val, &msg.Name)
+				case "tool_calls":
+					err = json.Unmarshal(val, &msg.ToolCalls)
+				case "function_call":
+					err = json.Unmarshal(val, &msg.FunctionCall)
+				case "tool_call_id":
+					err = json.Unmarshal(val, &msg.ToolCallID)
+				case "thinking_blocks":
+					msg.ThinkingBlocks = bytes.Clone(val)
+				case "reasoning_content":
+					err = json.Unmarshal(val, &msg.ReasoningContent)
+				case "annotations":
+					msg.Annotations = bytes.Clone(val)
+				case "prefix":
+					hasUnknown = true
+					err = json.Unmarshal(val, &msg.Prefix)
+				case "audio":
+					hasUnknown = true
+					err = json.Unmarshal(val, &msg.Audio)
+				case "refusal":
+					hasUnknown = true
+					err = json.Unmarshal(val, &msg.Refusal)
+				case "reasoning":
+					hasUnknown = true
+					err = json.Unmarshal(val, &msg.Reasoning)
+				case "reasoning_details":
+					hasUnknown = true
+					msg.ReasoningDetails = bytes.Clone(val)
+				case "images":
+					hasUnknown = true
+					msg.Images = bytes.Clone(val)
+				default:
+					hasUnknown = true
+					if isFoldedMessageField(k) {
+						needFallback = true
+					}
+				}
+				if err != nil {
+					return nil, false, err
+				}
+
+				fpos = skipJSONWS(elem, valEnd)
+				if fpos < len(elem) && elem[fpos] == ',' {
+					fpos = skipJSONWS(elem, fpos+1)
 				}
 			}
-			if err != nil {
-				return nil, false, err
+			if needFallback {
+				msg = Message{}
+				if err := json.Unmarshal(elem, &msg); err != nil {
+					return nil, false, err
+				}
 			}
-		}
-		if needFallback {
-			msg = Message{}
-			if err := json.Unmarshal(rawMsg, &msg); err != nil {
-				return nil, false, err
+			if len(msg.Content) > 0 {
+				registerContentCache(msg.Content)
 			}
+			msgs = append(msgs, msg)
 		}
-		if len(msg.Content) > 0 {
-			registerContentCache(msg.Content)
+
+		pos = skipJSONWS(trimmed, elemEnd)
+		if pos < len(trimmed) && trimmed[pos] == ',' {
+			pos = skipJSONWS(trimmed, pos+1)
 		}
-		msgs[i] = msg
 	}
 	return msgs, hasUnknown, nil
 }
 
 func isFoldedMessageField(k string) bool {
 	for _, name := range [...]string{
-		"role", "content", "name", "tool_calls", "tool_call_id",
+		"role", "content", "name", "tool_calls", "function_call", "tool_call_id",
 		"prefix", "audio", "refusal", "thinking_blocks",
 		"reasoning_content", "reasoning", "reasoning_details",
 		"annotations", "images",
@@ -370,6 +472,9 @@ type Message struct {
 	Name       string          `json:"name,omitempty"`
 	ToolCalls  []ToolCall      `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
+	// FunctionCall is the legacy form of one call. Read calls with
+	// FunctionCalls, which lists both forms.
+	FunctionCall *FunctionCall `json:"function_call,omitempty"`
 	// Prefix marks a last assistant message for the model to continue (Mistral,
 	// DeepSeek beta). Only an upstream that documents it is sent it.
 	Prefix bool `json:"prefix,omitempty"`
