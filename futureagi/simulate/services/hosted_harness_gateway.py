@@ -122,6 +122,7 @@ from simulate.services.harness_environment_evidence import (
 )
 from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
+    _EXPLICIT_CONNECTOR_MODALITIES,
     APPROVED_DESIGN_NOT_USED,
     APPROVED_DESIGN_NOT_USED_MESSAGE,
     DISPATCH_FOLLOW_UP,
@@ -2157,10 +2158,156 @@ ALK_GUEST_SETTINGS = (
     "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS",
 )
 
+# Speech model allowlist helpers — kept in lockstep with:
+# - ALK `fi/alk/harness/simulator_voice.py` (503-529, 1236-1244, 1306-1310)
+# - ALK `fi/simulate/simulation/livekit_models.py` (120-228)
+# - `agentcc-gateway/internal/providers/speech/speech.go` (105, 428-437)
+_GATEWAY_SPEECH_VENDORS = ("deepgram", "cartesia")
+_DEEPGRAM_STT_DEFAULT = "nova-3"
+_CARTESIA_STT_DEFAULT = "ink-2"
+_DEEPGRAM_TTS_DEFAULTS = ("aura", "aura-2")
+_CARTESIA_TTS_DEFAULTS = ("sonic-3.6", "sonic-3")
+_OPENAI_SPEECH_PLACEHOLDERS = frozenset({"gpt-4o-mini-transcribe", "gpt-4o-mini-tts"})
+
+
+def _canonical_speech_model(vendor: str, raw_model: str) -> str:
+    """Map a configured speech model name to its exact AgentCC gateway model ID.
+
+    Mirrors ``agentcc-gateway/internal/providers/speech/speech.go`` (``RequestModel``
+    and ``splitAura``): never strips or switches a vendor prefix, skips OpenAI
+    placeholder names and wildcards, and collapses Deepgram Aura voice names to
+    their pricing family (``aura-2-*`` -> ``deepgram/aura-2``, ``aura-*`` ->
+    ``deepgram/aura``).
+    """
+    cleaned = str(raw_model or "").strip()
+    if not cleaned or "*" in cleaned or cleaned.lower() in _OPENAI_SPEECH_PLACEHOLDERS:
+        return ""
+    if vendor == "deepgram":
+        if cleaned.startswith("aura-2-"):
+            bare = "aura-2"
+        elif cleaned.startswith("aura-"):
+            bare = "aura"
+        else:
+            bare = cleaned
+    else:
+        bare = cleaned
+    return f"{vendor}/{bare}"
+
+
+def _simulator_speech_models(simulator_env: Mapping[str, str]) -> list[str]:
+    """Derive exact AgentCC gateway speech model IDs needed by a voice simulator."""
+    stt_provider = (
+        str(simulator_env.get("SIMULATOR_STT_PROVIDER") or "").strip().lower()
+    )
+    tts_provider = (
+        str(simulator_env.get("SIMULATOR_TTS_PROVIDER") or "").strip().lower()
+    )
+    stt_model = str(simulator_env.get("SIMULATOR_STT_MODEL") or "").strip()
+    tts_model = str(simulator_env.get("SIMULATOR_TTS_MODEL") or "").strip()
+
+    models: list[str] = []
+
+    # STT: hosted runs default to Deepgram nova-3 unless Cartesia is explicitly requested.
+    if stt_provider == "cartesia":
+        models.append(f"cartesia/{_CARTESIA_STT_DEFAULT}")
+        if stt_model:
+            models.append(_canonical_speech_model("cartesia", stt_model))
+    else:
+        models.append(f"deepgram/{_DEEPGRAM_STT_DEFAULT}")
+        if stt_model:
+            models.append(_canonical_speech_model("deepgram", stt_model))
+
+    # TTS: Deepgram persona voice rotation (`_with_voice`) swaps in aura-1 voices even
+    # when SIMULATOR_TTS_MODEL=aura-2-..., so both aura families are required whenever
+    # Deepgram TTS may run. Unset TTS provider may use Cartesia (primary when
+    # AGENTCC_API_KEY is set) or Deepgram fallback.
+    if tts_provider == "deepgram":
+        models.extend(f"deepgram/{name}" for name in _DEEPGRAM_TTS_DEFAULTS)
+        if tts_model:
+            models.append(_canonical_speech_model("deepgram", tts_model))
+    elif tts_provider == "cartesia":
+        models.extend(f"cartesia/{name}" for name in _CARTESIA_TTS_DEFAULTS)
+        if tts_model:
+            models.append(_canonical_speech_model("cartesia", tts_model))
+    else:
+        models.extend(f"deepgram/{name}" for name in _DEEPGRAM_TTS_DEFAULTS)
+        models.extend(f"cartesia/{name}" for name in _CARTESIA_TTS_DEFAULTS)
+        if tts_model:
+            lowered = tts_model.lower()
+            if lowered.startswith("aura"):
+                models.append(_canonical_speech_model("deepgram", tts_model))
+            elif lowered.startswith("sonic"):
+                models.append(_canonical_speech_model("cartesia", tts_model))
+            else:
+                for vendor in _GATEWAY_SPEECH_VENDORS:
+                    models.append(_canonical_speech_model(vendor, tts_model))
+
+    return list(dict.fromkeys(model for model in models if model))
+
+
+def _resolve_launch_contract(
+    *,
+    authoring_archive: bytes | None = None,
+    build_checkpoint_archive: bytes | None = None,
+    job: Any = None,
+    seed_contract: bytes | str | None = None,
+) -> dict[str, Any] | None:
+    """Resolve the authored/seed contract for a launch in priority order:
+    run archive -> job stage outputs -> seed contract JSON."""
+    archive = authoring_archive or build_checkpoint_archive
+    if archive:
+        contract = authored_contract(archive)
+        if contract:
+            return contract
+    if job is not None:
+        contract = authored_contract_data(job)
+        if contract:
+            return contract
+    if seed_contract:
+        try:
+            parsed = json.loads(seed_contract)
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, dict) and parsed:
+            return parsed
+    return None
+
+
+def _launch_may_use_speech(
+    payload: Mapping[str, Any],
+    secrets_map: Mapping[str, Any],
+    *,
+    release: Any = None,
+    contract: Mapping[str, Any] | None = None,
+) -> bool:
+    """Whether a calling launch may invoke STT/TTS speech models via AgentCC."""
+    if release is not None:
+        return bool((getattr(release, "simulator", None) or {}).get("voice"))
+    connector = _effective_connector(payload, secrets_map)
+    modality = _EXPLICIT_CONNECTOR_MODALITIES.get(connector)
+    if modality == "voice":
+        return True
+    if modality == "text":
+        return False
+    if connector == "auto":
+        contract_modality = (
+            str(contract.get("modality") or "").strip().lower()
+            if isinstance(contract, Mapping)
+            else ""
+        )
+        if contract_modality == "voice":
+            return True
+        if contract_modality in {"text", "chat"}:
+            return False
+        return True
+    return False
+
 
 def _sandbox_model_allowlist(
     simulator_env: Mapping[str, str],
     extra_models: Iterable[str] = (),
+    *,
+    include_speech: bool = False,
 ) -> list[str]:
     fallback_models = [
         one.strip()
@@ -2169,11 +2316,13 @@ def _sandbox_model_allowlist(
         )
         if one.strip()
     ]
+    speech_models = _simulator_speech_models(simulator_env) if include_speech else []
     return [
         str(simulator_env.get("SIMULATOR_LLM_MODEL") or "").strip(),
         str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip(),
         str(os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "").strip(),
         *fallback_models,
+        *speech_models,
         *extra_models,
     ]
 
@@ -2186,13 +2335,16 @@ def _mint_ephemeral_sandbox_key(
     workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    include_speech: bool = False,
 ) -> tuple[dict[str, str], str | None]:
     """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
     if not run_id:
         return simulator_env, None
     from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
 
-    models = _sandbox_model_allowlist(simulator_env, extra_models)
+    models = _sandbox_model_allowlist(
+        simulator_env, extra_models, include_speech=include_speech
+    )
     ephemeral = issue_platform_sandbox_key(
         run_id=str(run_id),
         models=models,
@@ -2216,6 +2368,7 @@ def _require_ephemeral_sandbox_key(
     organization_id: Any = None,
     workspace_id: Any = None,
     extra_models: Iterable[str] = (),
+    include_speech: bool = False,
 ) -> tuple[dict[str, str], str | None]:
     """Mint a per-run ephemeral gateway key for a launch sandbox, or fail closed when required.
 
@@ -2238,6 +2391,7 @@ def _require_ephemeral_sandbox_key(
         workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
+        include_speech=include_speech,
     )
     if minted_key_id is not None:
         return updated, minted_key_id
@@ -2341,6 +2495,7 @@ def _with_ephemeral_sandbox_key(
     workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    include_speech: bool = False,
 ) -> dict[str, str]:
     """Replace the shared harness gateway key with a per-run short-lived scoped key."""
     updated, _key_id = _mint_ephemeral_sandbox_key(
@@ -2350,6 +2505,7 @@ def _with_ephemeral_sandbox_key(
         workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
+        include_speech=include_speech,
     )
     return updated
 
@@ -2361,6 +2517,7 @@ def _platform_simulator_material(
     workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    include_speech: bool = False,
 ) -> dict[str, str]:
     """Return control-process-only simulator config.
 
@@ -2413,22 +2570,14 @@ def _platform_simulator_material(
             issue_platform_sandbox_key,
         )
 
-        fallback_models = [
-            one.strip()
-            for one in str(settings.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").split(
-                ","
-            )
-            if one.strip()
-        ]
+        allowlist_env = {**settings, "ALK_HARNESS_MODEL": authoring_model}
         ephemeral = issue_platform_sandbox_key(
             run_id=str(run_id),
-            models=[
-                model,
-                authoring_model,
-                agentcc_model,
-                *fallback_models,
-                *extra_models,
-            ],
+            models=_sandbox_model_allowlist(
+                allowlist_env,
+                extra_models=(agentcc_model, *extra_models),
+                include_speech=include_speech,
+            ),
             customer_organization_id=organization_id,
             customer_workspace_id=workspace_id,
             ttl_seconds=ttl_seconds,
@@ -9004,6 +9153,17 @@ class HostedHarnessGateway:
                             _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
                         )
                 else:
+                    launch_contract = (
+                        _resolve_launch_contract(
+                            authoring_archive=authoring_archive,
+                            build_checkpoint_archive=build_checkpoint_archive,
+                            job=job,
+                            seed_contract=seed_contract,
+                        )
+                        if release is None
+                        and _effective_connector(payload, secrets_map) == "auto"
+                        else None
+                    )
                     simulator_env, minted_key_id = _require_ephemeral_sandbox_key(
                         simulator_env,
                         run_id=ephemeral_key_run_id,
@@ -9013,6 +9173,12 @@ class HostedHarnessGateway:
                         extra_models=(hosted_agent_model,)
                         if hosted_agent_model
                         else (),
+                        include_speech=_launch_may_use_speech(
+                            payload,
+                            secrets_map,
+                            release=release,
+                            contract=launch_contract,
+                        ),
                     )
 
             # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.

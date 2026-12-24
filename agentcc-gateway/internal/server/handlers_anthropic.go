@@ -282,7 +282,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	// The route is chosen: fix the identity the request's fallback plan is
 	// judged for and dispatched on (fallback_plan.go).
 	fixFallbackRoute(rc)
-	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel); v != nil {
+	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel, provider); v != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 		return
 	}
@@ -360,7 +360,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	// but render every refusal in this endpoint's Anthropic envelope, just as
 	// the unknown-model path above does.
 	fixFallbackRoute(rc)
-	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel); v != nil {
+	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel, provider); v != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 		return
 	}

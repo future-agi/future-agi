@@ -161,6 +161,23 @@ func IsSignedToolCallID(id string) bool {
 	return toolCallIDSignature(id) != ""
 }
 
+// ExtraContentThoughtSignature extracts a non-empty thought_signature from a
+// tool call's OpenAI-compatible extra_content.google.thought_signature payload.
+func ExtraContentThoughtSignature(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var extra struct {
+		Google struct {
+			ThoughtSignature string `json:"thought_signature"`
+		} `json:"google"`
+	}
+	if json.Unmarshal(raw, &extra) != nil {
+		return ""
+	}
+	return strings.TrimSpace(extra.Google.ThoughtSignature)
+}
+
 type geminiFileData struct {
 	MimeType string `json:"mimeType"`
 	FileURI  string `json:"fileUri"`
@@ -802,7 +819,7 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 			// signature they carried (or none, matching Gemini's wire format).
 			sig := toolCallIDSignature(tc.ID)
 			if strings.TrimSpace(sig) == "" {
-				sig = ""
+				sig = ExtraContentThoughtSignature(tc.ExtraContent)
 			}
 			if i == 0 && sig == "" {
 				sig = dummyThoughtSignature
