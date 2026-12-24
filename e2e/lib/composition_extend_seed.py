@@ -1,4 +1,4 @@
-"""Seed a built agent composition for the Extend E2E flow (SIM-E2E-126).
+"""Seed a built agent composition for the Extend E2E flow (SIM-E2E-127).
 
 ``e2e/flows/simulate/composition-extend.spec.ts`` copies this script into the stack's
 backend container and runs it there. It uploads a two-scenario suite release and its

@@ -37,11 +37,11 @@ function seedBuiltComposition(organizationId: string, workspaceId: string): Comp
 }
 
 test(
-  'SIM-E2E-126: Extend on a built agent composition asks its builder for the scenarios',
+  'SIM-E2E-127: Extend on a built agent composition asks its builder for the scenarios',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-126',
+      id: 'SIM-E2E-127',
       area: 'simulate',
       userGoal:
         'A user who composed their own agent with a suite asks Extend for more scenarios and the builder '
