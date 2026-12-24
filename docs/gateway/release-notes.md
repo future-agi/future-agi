@@ -528,6 +528,19 @@ Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
 **Who notices:** a gateway with many large chat requests at the same time.
 **What to do:** nothing.
 
+### Calls to Bedrock with many tool results in a row are prepared faster
+
+- The gateway puts the tool results that follow each other into one message for
+  Bedrock. It now adds each result once. With 200 results of 1 KB this takes
+  11 ms instead of 535 ms. What Bedrock gets is the same.
+- Other places that join texts of a request do it in one pass, too.
+
+Proof: `TestTranslateRequest_MergesManyToolMessages`,
+`TestCompletionRequest_PromptStringOfALongList`.
+
+**Who notices:** agents that call many tools in one turn with a model on Bedrock.
+**What to do:** nothing.
+
 ### Failover and fallback models follow the provider's own status
 
 - With no status list set, a request now also moves to the next provider or
