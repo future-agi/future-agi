@@ -36,7 +36,6 @@ vi.mock("src/pages/dashboard/settings/stripeVariables", () => ({
   stripePromise: Promise.resolve({}),
 }));
 
-const PREVIEW_URL = "/usage/v2/plan/preview/";
 const DECLINED =
   "Your card was declined. Please check your card details or try another card.";
 
@@ -79,7 +78,8 @@ const refusal = (statusCode, result) => ({ statusCode, status: false, result });
 function answerWith(...answers) {
   const queue = [...answers];
   mockPost.mockImplementation((url) => {
-    if (url === PREVIEW_URL) {
+    // Asked before a plan is changed, and before the Security Pack is added.
+    if (String(url).includes("preview")) {
       return Promise.resolve({
         data: {
           result: {
@@ -87,6 +87,7 @@ function answerWith(...answers) {
             target_plan_display_name: "Business",
             direction: "upgrade",
             estimated_charge_today_usd: 5,
+            preview_source: "stripe",
             recurring_usd: 20,
           },
         },
