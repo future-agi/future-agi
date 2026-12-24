@@ -48,7 +48,6 @@ from django.db.models import F, TextField, Value, Window
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import MD5, Coalesce, RowNumber, TruncDay
 
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
@@ -91,9 +90,7 @@ def outcome_of(metric: dict) -> bool | None:
     except (KeyError, ValueError):
         return None
     if kind == measures.EVAL:
-        if metric.get("output") != PASS_FAIL or metric.get("reverse_output"):
-            return None
-        return True
+        return True if pairs.flips_on_pass(metric) else None
     if kind != measures.RATE or metric["id"] == "thumbs_down_rate":
         return None
     return bool(measures.higher_is_better(metric["id"]))

@@ -1739,9 +1739,19 @@ def summarise_behaviour(explanation_id: str) -> None:
         if candidate is None:
             reason = NOT_FOUND
         else:
+            from tracer.services.why import pairs
+
+            # An eval's pairs flip on its pass, as on the behaviour page.
+            outcome = (
+                pairs.outcome_for_metric(metric)
+                if metric["type"] == series.EVAL_METRIC
+                else None
+            )
             since, until = _compare_window(event, lanes.utc(onset["t"]), start, end)
             try:
-                summary = module.summarise(explanation.project, since, until, candidate)
+                summary = module.summarise(
+                    explanation.project, since, until, candidate, outcome=outcome
+                )
             except Exception as exc:
                 if not _unavailable(exc):
                     raise

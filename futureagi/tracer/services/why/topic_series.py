@@ -25,6 +25,7 @@ from tracer.services.clickhouse.query_builders.eval_metrics import (
     normalize_eval_output_type,
 )
 from tracer.services.topics import measures, scope, store
+from tracer.services.why import pairs
 
 TYPE = "topic_measure"
 LENS = {"usage": "want", "failures": "short", "experience": "feel"}
@@ -107,17 +108,16 @@ def _resolve_eval(project, metric):
         or bool(metric.get("reverse_output")) != reversed_output
     ):
         return None
-    return {
+    resolved = {
         "id": code,
         "output": output,
         **({"reverse_output": True} if reversed_output else {}),
         "measure_label": f"Eval · {config.name}" if config.name else "Eval",
-        # A numeric score can be a loss. Match Why's conservative treatment
-        # of scores and reversed pass/fail checks.
-        "higher_is_better": True
-        if output == PASS_FAIL and not reversed_output
-        else None,
     }
+    # A numeric score can be a loss. Match Why's conservative treatment
+    # of scores and reversed pass/fail checks.
+    resolved["higher_is_better"] = True if pairs.flips_on_pass(resolved) else None
+    return resolved
 
 
 def eval_reading(metric, evals):

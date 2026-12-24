@@ -1298,8 +1298,8 @@ def test_a_pair_whose_source_goes_while_it_is_built_is_not_saved(
             )
 
     def reading(pair, then=None):
-        def summarise(project, start, end, candidate, run=None):
-            found = read(project, start, end, candidate, run)
+        def summarise(project, start, end, candidate, run=None, *, outcome=None):
+            found = read(project, start, end, candidate, run, outcome=outcome)
             # The pair has been read; anything ``then`` does lands before
             # the pair is saved.
             if then is not None:
@@ -1369,8 +1369,8 @@ def test_a_pair_that_arrived_before_the_cutoff_is_not_saved(
         if arrived is not None:
             pair[pairs.ARRIVED] = arrived
 
-        def summarise(project, start, end, candidate, run=None):
-            found = read(project, start, end, candidate, run)
+        def summarise(project, start, end, candidate, run=None, *, outcome=None):
+            found = read(project, start, end, candidate, run, outcome=outcome)
             return {
                 **found,
                 "flips": flips,
