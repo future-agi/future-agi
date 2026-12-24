@@ -97,7 +97,7 @@ test('EVAL-E2E-032: a task runs the evaluator version that was chosen for it', {
       await page.getByRole('button', { name: 'All', exact: true }).click();
     });
 
-    const configId = await test.step('add the evaluator with version 1 chosen', async () => {
+    const { configId, configName } = await test.step('add the evaluator with version 1 chosen', async () => {
       await mockModel.assertReady();
       await page.getByRole('button', { name: 'Add evaluation', exact: true }).click();
       await page.getByPlaceholder('Search evaluations...').fill(evalName);
@@ -114,7 +114,8 @@ test('EVAL-E2E-032: a task runs the evaluator version that was chosen for it', {
       const response = await saved;
       const body = await response.json() as { result: { id: string } };
       expect(response.ok(), JSON.stringify(body)).toBe(true);
-      return body.result.id;
+      // The window names the task's evaluator itself (evaluator name, "task" and the time, 50 characters at most).
+      return { configId: body.result.id, configName: (response.request().postDataJSON() as { name: string }).name };
     });
 
     const taskId = await test.step('create the task', async () => {
@@ -158,7 +159,7 @@ test('EVAL-E2E-032: a task runs the evaluator version that was chosen for it', {
         { waitUntil: 'domcontentloaded' });
       await page.getByText(childName, { exact: true }).first().click();
       await page.getByRole('tab', { name: 'Evals' }).click();
-      await page.getByText(evalName).first().click();
+      await page.getByText(configName, { exact: true }).first().click();
       await expect(page.getByText(`${v1Marker} saw ${answer}`)).toBeVisible({ timeout: UI_READY });
       await expect(page.getByText(v2Marker)).toHaveCount(0);
     });

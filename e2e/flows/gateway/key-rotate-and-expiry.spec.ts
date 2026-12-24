@@ -117,8 +117,11 @@ test('GW-E2E-061: Rotate ends the old secret of a gateway key at once, and a key
       await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
       const dialog = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Save changes', exact: true }) });
       await typeExpiry(page, dialog, soon);
+      const response = answered('PATCH', `${KEYS}${rotated.id}/`);
       await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
-      await expect(dialog).toBeHidden({ timeout: UI_READY });
+      expect((await response).ok()).toBe(true);
+      // Not `dialog`: its button reads "Saving…" during the save, so that locator is empty at once.
+      await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: UI_READY });
       expect(Date.parse((await detail(rotated.id)).expires_at ?? '')).toBe(soon);
       expect(await keyStatus(rotated.key)).toBe(200);
       expect(Date.now(), 'the key was still valid when the gateway accepted it').toBeLessThan(soon);
@@ -130,7 +133,8 @@ test('GW-E2E-061: Rotate ends the old secret of a gateway key at once, and a key
         { timeout: soon - Date.now() + 3 * MINUTE_MS, intervals: [2000, 5000] }).toBe(401);
       expect(Date.now()).toBeGreaterThanOrEqual(soon);
       await page.goto(KEYS_ROUTE, { waitUntil: 'domcontentloaded' });
-      await expect(page.getByRole('row').filter({ hasText: name }).getByText('Expired', { exact: true }))
+      // The pinned name and the status are two row elements of the grid with the same row-id, the key's id.
+      await expect(page.locator(`.ag-row[row-id="${rotated.id}"]`).getByText('Expired', { exact: true }))
         .toBeVisible({ timeout: UI_READY });
     });
   } finally {
