@@ -114,6 +114,7 @@ func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
 		}
 	}
 	if !validApprovalPrincipal(cc.Principal) || cc.VirtualServer == "" {
+		logUnchecked(cc, "limits", missingIdentity(cc))
 		return nil, limitUnavailable()
 	}
 	index, retry, err := l.store.Rate(cc.Context(), limits)
@@ -150,6 +151,7 @@ func (l *ToolLimits) Hold(cc *CallContext, _ int64) (BudgetHold, *Denial) {
 		return noHold{}, nil
 	}
 	if !validApprovalPrincipal(cc.Principal) || !models.ValidAgentID(scope) || !toolCallID.MatchString(cc.ToolCallID) || cc.VirtualServer == "" {
+		logUnchecked(cc, "limits", missingIdentity(cc))
 		return nil, limitUnavailable()
 	}
 	cc.Budget.Scope = scope

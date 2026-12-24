@@ -400,6 +400,27 @@ func (v MCPVirtualServerSettings) DefaultForOrg() bool {
 	return boolOr(v.Access.DefaultForOrg, false)
 }
 
+// virtualServerSettings is one of the org's virtual servers with its defaults
+// applied. One stored without an id is known by its slug. When another one has
+// that slug as its id, its own id stays empty, so the two never share an
+// approval, a counter or a list of tools.
+func (m *MCPOrgConfig) virtualServerSettings(slug string) MCPVirtualServerSettings {
+	out := mcpVirtualServerSettings(slug, m.VirtualServers[slug])
+	if out.ID == "" && !m.isVirtualServerID(slug) {
+		out.ID = slug
+	}
+	return out
+}
+
+func (m *MCPOrgConfig) isVirtualServerID(id string) bool {
+	for _, v := range m.VirtualServers {
+		if v != nil && v.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func mcpVirtualServerSettings(slug string, v *MCPVirtualServerConfig) MCPVirtualServerSettings {
 	out := MCPVirtualServerSettings{
 		Slug:         slug,
@@ -458,11 +479,11 @@ func (c *OrgConfig) MCPVirtualServer(idOrSlug string) (MCPVirtualServerSettings,
 	}
 	for _, slug := range m.sortedVirtualServerSlugs() {
 		if v := m.VirtualServers[slug]; v.ID == idOrSlug {
-			return mcpVirtualServerSettings(slug, v), true
+			return m.virtualServerSettings(slug), true
 		}
 	}
 	if v, ok := m.VirtualServers[idOrSlug]; ok && v != nil {
-		return mcpVirtualServerSettings(idOrSlug, v), true
+		return m.virtualServerSettings(idOrSlug), true
 	}
 	return MCPVirtualServerSettings{}, false
 }
@@ -485,14 +506,14 @@ func (c *OrgConfig) MCPDefaultVirtualServer(keyID string) (MCPVirtualServerSetti
 		for _, slug := range slugs {
 			v := m.VirtualServers[slug]
 			if v.Access != nil && containsString(v.Access.Keys, keyID) {
-				return mcpVirtualServerSettings(slug, v), true
+				return m.virtualServerSettings(slug), true
 			}
 		}
 	}
 	for _, slug := range slugs {
 		v := m.VirtualServers[slug]
 		if v.Access != nil && boolOr(v.Access.DefaultForOrg, false) {
-			return mcpVirtualServerSettings(slug, v), true
+			return m.virtualServerSettings(slug), true
 		}
 	}
 	compat := mcpVirtualServerSettings("", &MCPVirtualServerConfig{})
