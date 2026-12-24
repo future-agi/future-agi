@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 
 // What this browser tab is buying on the card page. The address knows it only
 // until the first reload; after that the page would show the old plan without a
-// word. `since` is the time of the return, `savedAt` counts until then, and
-// `cap` is the monthly spend limit before the purchase.
+// word. `since` is the time of the return, `savedAt` counts until then, `before`
+// and `cap` are the plan and the monthly spend limit before the purchase, and
+// `isDone` says that the server has changed the plan.
 const STORAGE_KEY = "plan-purchase";
 const MAX_AGE_MS = 30 * 60_000;
 export const LATE_AFTER_MS = 60_000;
@@ -48,12 +49,35 @@ export function forgetPurchase() {
   }
 }
 
-// Without a known plan any paid one counts, so nothing false is said beside it.
-export function isBoughtPlan(purchase, planKey) {
-  const shown = String(planKey || "").toLowerCase();
-  return purchase?.plan
-    ? shown === purchase.plan
-    : !["", "free", "developer"].includes(shown);
+const planOf = (plans) =>
+  plans?.plan_unavailable ? "" : String(plans?.plan_v2 || "").toLowerCase();
+const isPaid = (plan) => !["", "free", "developer"].includes(plan);
+
+export function isBoughtPlan(purchase, plans) {
+  const shown = planOf(plans);
+  // Without a known plan any paid one counts, so nothing false is said beside it.
+  if (!purchase?.plan) return isPaid(shown);
+  if (shown !== purchase.plan) return false;
+  // The plan from before with another billing period: the period tells.
+  const { before, interval } = purchase;
+  return (
+    shown !== before ||
+    !interval ||
+    !plans.billing_interval ||
+    plans.billing_interval === interval
+  );
+}
+
+// Another paid plan than the one from before: the bought plan was there and the
+// organization has gone on from it, in another window or by a colleague.
+export function isPurchaseOvertaken(purchase, plans) {
+  const shown = planOf(plans);
+  return (
+    purchase?.before !== undefined &&
+    isPaid(shown) &&
+    shown !== purchase.before &&
+    shown !== purchase.plan
+  );
 }
 
 // One clock from the return, whatever the server answers, or if it never does.
@@ -74,5 +98,6 @@ export function usePurchaseClock(since, onOver) {
     };
   }, [since]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return isLate;
+  // A page that opens late says so from its first picture on.
+  return since !== undefined && (isLate || Date.now() - since >= LATE_AFTER_MS);
 }

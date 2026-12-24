@@ -70,6 +70,7 @@ import {
   forgetPurchase,
   isBoughtPlan,
   isPurchaseOver,
+  isPurchaseOvertaken,
   readPurchase,
   savePurchase,
   usePurchaseClock,
@@ -1332,13 +1333,19 @@ export default function PricingPage() {
         });
         if (id !== look.current.id) return;
         const planData = pollRes?.data?.result ?? pollRes?.data;
-        if (isBoughtPlan(bought, planData?.plan_v2)) {
+        const isBought = isBoughtPlan(bought, planData);
+        // Bought and changed again since: the page only shows the plan of now.
+        const isChangedSince =
+          isPurchaseOvertaken(bought, planData) ||
+          (bought.isDone && planData && !planData.plan_unavailable);
+        if (isBought || isChangedSince) {
           endPurchase();
           // The query keeps the whole reply; its reader selects data.result.
           queryClient.setQueryData(PLANS_QUERY_KEY, pollRes);
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+          if (!isBought) return;
           // Without a known plan, a paid one at once is the plan from before.
           if (bought.plan || (attempt > 0 && !wasPlanShown.current)) {
             enqueueSnackbar("Plan upgraded successfully!", {
@@ -1367,9 +1374,8 @@ export default function PricingPage() {
       );
     };
 
-    if (kept?.interval === "annual" && (sessionId || isResumed)) {
-      setIsAnnual(true);
-    }
+    // Also after going back from the card page or the bank.
+    if (kept?.interval === "annual") setIsAnnual(true);
     if (upgrade === "success" && sessionId) {
       let isStillPending = false;
       let isLimitSaid = false;
@@ -1403,6 +1409,7 @@ export default function PricingPage() {
               // question of the bank or a refused card, which only a second
               // try tells; the server refuses one while it is still at work.
               canChooseAgain: isPending,
+              isDone: !isPending,
             });
           }
           if (cancelled) return;
@@ -1513,16 +1520,22 @@ export default function PricingPage() {
         plan: normalizedPlan === "developer" ? "team" : normalizedPlan,
         billing_interval: billingInterval || (isAnnual ? "annual" : "monthly"),
       };
-      const res = await axios.post(
-        endpoints.settings.v2.upgradeToPayg,
-        payload,
-      );
+      const res = await axios
+        .post(endpoints.settings.v2.upgradeToPayg, payload)
+        .catch((err) => {
+          // Chosen again and the card is refused: this purchase ends here.
+          if (err?.statusCode === 402 && purchase?.plan === payload.plan) {
+            endPurchase();
+          }
+          throw err;
+        });
       const result = res.data?.result;
       if (result?.checkout_url) {
         // Redirect to Stripe Checkout when no default payment method is on file
         savePurchase({
           plan: payload.plan,
           interval: payload.billing_interval,
+          before: String(data?.plan_v2 || "").toLowerCase(),
           cap: data?.hard_cap_usd,
         });
         window.location.href = result.checkout_url;
@@ -1735,7 +1748,8 @@ export default function PricingPage() {
   );
 
   // The page's own plan decides, however it got here.
-  const isPlanThere = isBoughtPlan(purchase, data?.plan_v2);
+  const isPlanThere =
+    isBoughtPlan(purchase, data) || isPurchaseOvertaken(purchase, data);
   const isWaitingForPlan = purchase !== null && !isPlanThere;
   useEffect(() => {
     if (!purchase || !isPlanThere) return;
@@ -1745,7 +1759,7 @@ export default function PricingPage() {
     setPurchase(null);
   }, [purchase, isPlanThere]);
   const planSetupNotice = isWaitingForPlan && (
-    <PlanSetupNotice isLate={isPurchaseLate} />
+    <PlanSetupNotice isLate={isPurchaseLate} isDone={purchase.isDone} />
   );
   // Off only while the page can expect the answer. After that the purchase can
   // have ended at the bank, and these buttons are the way there.

@@ -5,8 +5,9 @@ import { Alert, AlertTitle, CircularProgress, Link } from "@mui/material";
 // Back from the card page the plan is not there yet: the server still has to
 // charge the card and switch the plan. Says so until the page shows the plan.
 // Once it is late the page cannot know why, so it names what the person can do.
-export default function PlanSetupNotice({ isLate }) {
-  if (isLate) {
+// `isDone`: the server has switched the plan, only this page does not show it.
+export default function PlanSetupNotice({ isLate, isDone }) {
+  if (isLate && !isDone) {
     return (
       <Alert
         severity="warning"
@@ -33,12 +34,19 @@ export default function PlanSetupNotice({ isLate }) {
       data-testid="plan-setup-notice"
       sx={{ mb: 3 }}
     >
-      <AlertTitle>Your card is saved. We are setting up your plan.</AlertTitle>
-      This can take up to a minute. Your new plan appears here when it is ready.
+      <AlertTitle>
+        {isDone
+          ? "Your new plan is active"
+          : "Your card is saved. We are setting up your plan."}
+      </AlertTitle>
+      {isDone
+        ? "This page is still loading it. If you see the old plan for more than a minute, load the page again."
+        : "This can take up to a minute. Your new plan appears here when it is ready."}
     </Alert>
   );
 }
 
 PlanSetupNotice.propTypes = {
   isLate: PropTypes.bool,
+  isDone: PropTypes.bool,
 };

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { act, fireEvent, render, screen, within } from "src/utils/test-utils";
 import PricingPage from "../PricingPage";
+import { savePurchase } from "../planPurchase";
 
 const { mockGet, mockPost, mockPut } = vi.hoisted(() => ({
   mockGet: vi.fn(),
@@ -387,15 +388,16 @@ describe("Plans page after the card page", () => {
         plans = () => new Promise(() => {});
         return { status: 200, data: { result: { plan: "team" } } };
       },
+      "Your new plan is active",
     ],
   ])(
     "gives the buttons back after a minute and ends the line after half an hour, while %s",
-    async (_name, answer) => {
+    async (_name, answer, text = "Your plan is not ready yet") => {
       await comeBackFromTheCardPage();
       const reply = answer();
       if (reply) confirmation.resolve(reply);
       await tick(61_000);
-      expect(notice()).toHaveTextContent("Your plan is not ready yet");
+      expect(notice()).toHaveTextContent(text);
       expect(upgradeTo("Team")).toBeEnabled();
 
       await tick(28 * 60_000);
@@ -410,6 +412,134 @@ describe("Plans page after the card page", () => {
       expect(notice()).not.toBeInTheDocument();
     },
   );
+
+  describe("when the plan was bought and changed again somewhere else", () => {
+    const readTheAnswerElsewhere = async (answer) => {
+      await buy("Team");
+      const { unmount } = await comeBackFromTheCardPage();
+      unmount();
+      confirmation.resolve(answer);
+      await tick();
+    };
+    const bought = { status: 200, data: { result: { plan: "team" } } };
+
+    it.each([
+      [
+        "left before the answer",
+        async () => {
+          await readTheAnswerElsewhere(bought);
+          return () => openPage("");
+        },
+      ],
+      [
+        "left while the server was busy",
+        async () => {
+          await readTheAnswerElsewhere(stillPending("team"));
+          return () => openPage("");
+        },
+      ],
+      [
+        "open, between two looks",
+        async () => {
+          await buy("Team");
+          await comeBackFromTheCardPage();
+          confirmation.resolve(stillPending("team"));
+          await tick(61_000);
+          return () => tick(15_000);
+        },
+      ],
+      [
+        "open, without an answer",
+        async () => {
+          await buy("Team");
+          await comeBackFromTheCardPage();
+          return () => tick(61_000);
+        },
+      ],
+    ])("does not wait beside a higher plan, page %s", async (_name, start) => {
+      const goOn = await start();
+      plans = () => Promise.resolve(plansOn("business", 50));
+      await goOn();
+
+      expect(screen.getByText("Current: Business")).toBeInTheDocument();
+      expect(notice()).not.toBeInTheDocument();
+      await tick(60_000);
+      expect(notice()).not.toBeInTheDocument();
+      // Business is not what this window has bought.
+      expect(successMessages()).toHaveLength(0);
+      expect(sessionStorage.getItem("plan-purchase")).toBeNull();
+    });
+
+    it("does not wait beside the plan from before once the server has said that it was bought", async () => {
+      await readTheAnswerElsewhere(bought);
+      await openPage("");
+
+      expect(upgradeTo("Team")).toBeEnabled();
+      expect(notice()).not.toBeInTheDocument();
+      expect(successMessages()).toHaveLength(0);
+    });
+
+    it("still waits for a plan that is bought from another paid one", async () => {
+      plans = () => Promise.resolve(plansOn("team"));
+      await buy("Business");
+      await comeBackFromTheCardPage();
+      confirmation.resolve(stillPending("business"));
+      await tick(20_000);
+      expect(screen.getByText("Current: Team")).toBeInTheDocument();
+      expect(notice()).toBeInTheDocument();
+
+      plans = () => Promise.resolve(plansOn("business"));
+      await tick(2000);
+      expect(notice()).not.toBeInTheDocument();
+      expect(successMessages()).toHaveLength(1);
+    });
+  });
+
+  it("does not take the old billing period of the same plan for the bought one", async () => {
+    const teamBilled = (interval) => () => {
+      const reply = plansOn("team");
+      reply.data.result.billing_interval = interval;
+      return Promise.resolve(reply);
+    };
+    savePurchase({ plan: "team", interval: "annual", before: "team" });
+    plans = teamBilled("monthly");
+    await comeBackFromTheCardPage();
+    confirmation.resolve(stillPending("team"));
+    await tick(10_000);
+    expect(notice()).toBeInTheDocument();
+    expect(successMessages()).toHaveLength(0);
+
+    plans = teamBilled("annual");
+    await tick(2000);
+    expect(notice()).not.toBeInTheDocument();
+    expect(successMessages()).toHaveLength(1);
+  });
+
+  it("does not take a plan that the server cannot read for the bought one", async () => {
+    await buy("Team");
+    await comeBackFromTheCardPage();
+    plans = () => {
+      const reply = plansOn("team");
+      reply.data.result.plan_unavailable = true;
+      return Promise.resolve(reply);
+    };
+    confirmation.resolve(stillPending("team"));
+    await tick(10_000);
+    expect(notice()).toBeInTheDocument();
+    expect(successMessages()).toHaveLength(0);
+  });
+
+  it("says from the first picture on that it takes longer when the page is opened late", async () => {
+    const { unmount } = await comeBackFromTheCardPage();
+    confirmation.resolve(stillPending("team"));
+    await tick(120_000);
+    unmount();
+
+    const page = openPage("");
+    const firstPicture = notice().textContent;
+    await page;
+    expect(firstPicture).toContain("Your plan is not ready yet");
+  });
 
   // The payment provider's notice was at work when the page asked, and it ended
   // without a plan. The list of the plans cannot say that.
@@ -454,39 +584,57 @@ describe("Plans page after the card page", () => {
       },
     );
 
+    const declined = [402, "Your card was declined."];
+    const busy = [
+      409,
+      "Another billing change is in progress. Try again shortly.",
+    ];
     it.each([
-      ["the card was refused", 402, "Your card was declined."],
-      [
-        "the server is still at work",
-        409,
-        "Another billing change is in progress. Try again shortly.",
-      ],
-    ])("says why when %s", async (_name, status, message) => {
-      await buy("Team");
-      await answers["the server was busy"]();
+      ["the card was refused", "Team", declined, false],
+      ["the card was refused for another plan", "Business", declined, true],
+      ["the server is still at work", "Team", busy, true],
+    ])(
+      "says why when %s",
+      async (_name, plan, [status, message], isWaiting) => {
+        await buy("Team");
+        await answers["the server was busy"]();
 
-      onChoosing(() => Promise.reject(refusal(status, message)));
-      await choose("Team");
-      const said = [...messages(), document.body.textContent].join(" ");
-      expect(said).toContain(message);
-      expect(notice()).toBeInTheDocument();
-    });
+        onChoosing(() => Promise.reject(refusal(status, message)));
+        await choose(plan);
+        const said = [...messages(), document.body.textContent].join(" ");
+        expect(said).toContain(message);
+        expect(Boolean(notice())).toBe(isWaiting);
+      },
+    );
+
+    const plansWithYearlyPrices = () => {
+      const reply = plansOn("developer");
+      // Invented amounts: the switch shows only when a year costs less.
+      reply.data.result.pricing_v2 = {
+        plans: Object.entries(NAMES).map(([key, display_name], rank) => ({
+          key,
+          display_name,
+          rank,
+          monthly_usd: rank,
+          annual_usd: rank * 10,
+        })),
+      };
+      return Promise.resolve(reply);
+    };
+
+    it.each(["", "?upgrade=cancelled"])(
+      "keeps the billing period after going back from the card page (%s)",
+      async (search) => {
+        plans = plansWithYearlyPrices;
+        await buy("Team", { yearly: true });
+        await openPage(search);
+        expect(notice()).not.toBeInTheDocument();
+        expect(yearlySwitch()).toBeChecked();
+      },
+    );
 
     it("asks for the billing period that was bought, also after a reload", async () => {
-      plans = () => {
-        const reply = plansOn("developer");
-        // Invented amounts: the switch shows only when a year costs less.
-        reply.data.result.pricing_v2 = {
-          plans: Object.entries(NAMES).map(([key, display_name], rank) => ({
-            key,
-            display_name,
-            rank,
-            monthly_usd: rank,
-            annual_usd: rank * 10,
-          })),
-        };
-        return Promise.resolve(reply);
-      };
+      plans = plansWithYearlyPrices;
       await buy("Team", { yearly: true });
       const { unmount } = await comeBackFromTheCardPage();
       unmount();
