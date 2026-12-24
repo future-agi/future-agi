@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db.models import Q
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -42,8 +43,9 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 from tfc.tests.sign_in import SignedInClient, password_sign_in
+from tracer.models.observation_span import EvalTargetType
 from tracer.models.project import Project
-from tracer.models.trace_error_analysis import TraceErrorGroup
+from tracer.models.trace_error_analysis import ClusterSource, TraceErrorGroup
 from tracer.utils.feed import post_rca_comment_to_linked_issue
 from tracer.views.feed.linear_issue_view import (
     CreateLinearIssueView,
@@ -96,10 +98,16 @@ def _cluster(
     rca_confidence=None,
     rca_evidence_trace_ids=None,
     project_id="11111111-1111-1111-1111-111111111111",
+    source=ClusterSource.SCANNER,
+    eval_config_id=None,
+    eval_target_type=None,
 ):
     """Cluster fixture with every field _build_issue_description reads."""
     return SimpleNamespace(
         project_id=project_id,
+        source=source,
+        eval_config_id=eval_config_id,
+        eval_target_type=eval_target_type,
         cluster_id=cluster_id,
         priority=priority,
         unique_traces=unique_traces,
@@ -208,9 +216,32 @@ class TestBuildIssueDescriptionTraceJudge(SimpleTestCase):
         body = _build_issue_description(cluster, trace_id=trace_id)
 
         # The judge reads only the issue's own project's eval rows.
-        mock_judge.assert_called_once_with(str(trace_id), cluster.project_id)
+        mock_judge.assert_called_once_with(
+            str(trace_id), cluster.project_id, rows_q=None
+        )
         assert "## Evaluator reasoning — sampled trace (0.42/1.00)" in body
         assert "Output drifted from the rubric." in body
+
+    @patch("tracer.views.feed.linear_issue_view.trace_judge")
+    def test_eval_issue_judge_scoped_to_the_issue_eval(self, mock_judge):
+        mock_judge.return_value = ("Skipped verification.", 0.4)
+        cfg_id = uuid.uuid4()
+        trace_id = uuid.uuid4()
+        cluster = _cluster(
+            "E-1",
+            source=ClusterSource.EVAL,
+            eval_config_id=cfg_id,
+            eval_target_type=EvalTargetType.TRACE,
+        )
+
+        _build_issue_description(cluster, trace_id=trace_id)
+
+        mock_judge.assert_called_once_with(
+            str(trace_id),
+            cluster.project_id,
+            rows_q=Q(target_type=EvalTargetType.TRACE)
+            & Q(custom_eval_config_id=cfg_id),
+        )
 
     @patch("tracer.views.feed.linear_issue_view.trace_judge")
     def test_no_score_suffix_when_score_is_none(self, mock_judge):
