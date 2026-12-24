@@ -181,7 +181,9 @@ func TestALongPeriodIsReadInPieces(t *testing.T) {
 			for _, most := range []int{1000, 30, 4} {
 				t.Run(fmt.Sprintf("%s %s, %d in one answer", period, org, most), func(t *testing.T) {
 					p := newPiecePlane(t, most, history(time.Now().UTC())...)
-					r := NewSpendReader(p.URL, "", period, org, make(chan struct{}, 1))
+					slots := make(chan struct{}, 1)
+					slots <- struct{}{}
+					r := NewSpendReader(p.URL, "", period, org, slots)
 					s, err := r.Read(t.Context(), longAgo(time.Hour))
 					p.wantSpend(t, s, err, period, org)
 					if asked := p.requests(); most == 1000 && (len(asked) != 1 || asked[0] != "- -") {
@@ -193,6 +195,33 @@ func TestALongPeriodIsReadInPieces(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A read of many pieces does not keep the others waiting for all of them.
+func TestAReadInPiecesLetsTheOthersReadToo(t *testing.T) {
+	p := newPiecePlane(t, 30, history(time.Now().UTC())...)
+	slots, other := make(chan struct{}, 1), make(chan struct{})
+	slots <- struct{}{}
+	p.before = func(since, _ string) int {
+		if since != "-" && other != nil { // it has begun with the pieces
+			go func(done chan struct{}) { slots <- struct{}{}; close(done); <-slots }(other)
+			time.Sleep(50 * time.Millisecond)
+			other = nil
+		}
+		return 0
+	}
+	turn := other
+	r := NewSpendReader(p.URL, "", "total", "", slots)
+	s, err := r.Read(t.Context(), longAgo(time.Hour))
+	p.wantSpend(t, s, err, "total", "")
+	select {
+	case <-turn:
+	default:
+		t.Error("the other read has to wait for the end of this one")
+	}
+	if len(slots) != 1 {
+		t.Errorf("%d slots are held after the read, want that of its caller", len(slots))
 	}
 }
 

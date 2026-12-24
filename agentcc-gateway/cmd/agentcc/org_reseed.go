@@ -97,7 +97,7 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 			if readers[period] == nil {
 				readers[period] = tenant.NewSpendReader(r.url, r.token, period, orgID, r.reads)
 			}
-			summary, err := r.read(readers[period], period)
+			summary, err := r.read(readers[period], orgID, period)
 			if err != nil {
 				retry := !errors.Is(err, tenant.ErrOrgSpendUnsupported)
 				failed = failed || retry
@@ -136,12 +136,11 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 // read is the org's spend in the current period, that of the waiting request logs
 // included: it ends the start-up seed's hold of the org's budgets of that period,
 // so it must be all of it.
-func (r *orgReseeder) read(reader *tenant.SpendReader, period string) (*tenant.SpendSummary, error) {
+func (r *orgReseeder) read(reader *tenant.SpendReader, orgID, period string) (*tenant.SpendSummary, error) {
 	ctx, cancel := context.WithTimeout(r.ctx, seedAttemptTimeout)
 	defer cancel()
-	summary, err := r.waiting.addTo(ctx, period, func() (*tenant.SpendSummary, error) {
-		return reader.Read(ctx, r.waiting.recorded)
-	})
+	summary, err := r.waiting.addTo(ctx, spendQuery{org: orgID, period: period, holds: r.plugin.SpendSeeding, slots: r.reads,
+		read: func(ctx context.Context) (*tenant.SpendSummary, error) { return reader.Read(ctx, r.waiting.recorded) }})
 	if err == nil && summary != nil && !summary.CurrentAt(time.Now()) {
 		return nil, errSpendOfAnotherPeriod
 	}

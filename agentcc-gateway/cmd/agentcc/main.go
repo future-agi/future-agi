@@ -1114,7 +1114,7 @@ type spendSeeder struct {
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool *logspool.Store, spoolKey []byte) *spendSeeder {
 	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
 		redisBudgetStore: redisBudgetStore, ctx: context.Background(),
-		waiting: &waitingLogs{spool: spool, key: spoolKey, longestCall: max(cfg.Server.MaxRequestTimeout, cfg.Async.MaxJobTimeout)},
+		waiting: newWaitingLogs(spool, spoolKey, max(cfg.Server.MaxRequestTimeout, cfg.Async.MaxJobTimeout)),
 		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{}}
 }
 
@@ -1236,9 +1236,8 @@ func (s *spendSeeder) seedPeriod(attempt int, l *seedRetryLog) error {
 func (s *spendSeeder) fetch(reader *tenant.SpendReader, period string) (*tenant.SpendSummary, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
 	defer cancel()
-	return s.waiting.addTo(ctx, period, func() (*tenant.SpendSummary, error) {
-		return reader.Read(ctx, s.waiting.recorded)
-	})
+	return s.waiting.addTo(ctx, spendQuery{period: period, holds: func() bool { return true },
+		read: func(ctx context.Context) (*tenant.SpendSummary, error) { return reader.Read(ctx, s.waiting.recorded) }})
 }
 
 // seedAttemptTimeout bounds one attempt to read the spend summary, all its

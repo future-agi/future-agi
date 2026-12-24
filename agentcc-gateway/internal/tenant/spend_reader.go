@@ -26,7 +26,7 @@ import (
 // One goroutine at a time may use a SpendReader.
 type SpendReader struct {
 	query spendQuery
-	slots chan struct{} // bounds the requests in flight; nil does not
+	slots chan struct{} // NewSpendReader
 	start time.Time     // of the period that the fields below are about
 	// inPieces is set once the period was too long for one answer, and tooLong
 	// has the parts of it that are read in shorter pieces than the others.
@@ -47,8 +47,9 @@ type stretch struct {
 
 func (s stretch) has(t time.Time) bool { return !t.Before(s.start) && t.Before(s.end) }
 
-// NewSpendReader reads the spend of every org, or with orgID of that one. With
-// slots, a request to the control plane holds one of them.
+// NewSpendReader reads the spend of every org, or with orgID of that one. slots
+// bounds the reads that run at once, nil does not: a caller of Read holds one of
+// them, and between two pieces it goes to another that waits.
 func NewSpendReader(baseURL, adminToken, period, orgID string, slots chan struct{}) *SpendReader {
 	return &SpendReader{slots: slots,
 		query: spendQuery{baseURL: baseURL, adminToken: adminToken, period: budget.CanonicalPeriod(period), orgID: orgID}}
@@ -180,20 +181,16 @@ func (r *SpendReader) readPieces(ctx context.Context, settled time.Time) (*Spend
 		}
 		r.passed(since, until, time.Since(began))
 		since = until
+		if r.slots != nil {
+			<-r.slots
+			r.slots <- struct{}{} // not later than ctx: the others have one like it
+		}
 	}
 }
 
 // request reads the requests that started in [since, until), where the start of
 // the period and a zero time are no bound.
 func (r *SpendReader) request(ctx context.Context, since, until time.Time) (*SpendSummary, error) {
-	if r.slots != nil {
-		select {
-		case r.slots <- struct{}{}:
-			defer func() { <-r.slots }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
 	q := r.query
 	q.until = until
 	if since.After(r.start) {
