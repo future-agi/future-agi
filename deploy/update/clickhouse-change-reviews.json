@@ -1449,7 +1449,7 @@
           "clickhouse:simulate_agent_version",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "Adds activated_at Nullable(DateTime64(6)) to simulate_agent_version with ADD COLUMN IF NOT EXISTS, matching Django migration simulate.0217_agentversion_activated_at. Metadata-only: zero mutation, backfill, or part rewrite; repeatable no-op on re-run and safe before or after simulate.0217. Registered as cdc_008 in oss_cdc_upgrade with expected type check before any write. Rollback: DROP COLUMN IF EXISTS.",
+        "mitigation": "Adds activated_at Nullable(DateTime64(6)) to simulate_agent_version with ADD COLUMN IF NOT EXISTS, matching Django migration simulate.0218_agentversion_activated_at. Metadata-only: zero mutation, backfill, or part rewrite; repeatable no-op on re-run and safe before or after simulate.0218. Registered as cdc_008 in oss_cdc_upgrade with expected type check before any write. Rollback: DROP COLUMN IF EXISTS.",
         "reviewer": "nik13",
         "review": "https://github.com/future-agi/future-agi/pull/15671#discussion_r5044338774",
         "large_volume_rehearsal": true
@@ -1458,7 +1458,7 @@
     {
       "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_046_cdc_agent_version_activated_at.sql",
       "before_sha256": null,
-      "after_sha256": "cb403e68d5df180ec6dc6520bbe0ffb61d7b724e09a21550c2a507790c7eb3d4",
+      "after_sha256": "d11fbe1a2fc259c611e323b6ee3a4706b8cb6b1dafb0c94051b0913e4e00acab",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -1467,7 +1467,7 @@
         "tables": [
           "clickhouse:simulate_agent_version"
         ],
-        "mitigation": "Operator-run replicated equivalent of cdc_008: adds activated_at Nullable(DateTime64(6)) to simulate_agent_version with ADD COLUMN IF NOT EXISTS. Metadata-only: zero mutation, backfill, or part rewrite; repeatable and safe before or after Django migration simulate.0217. Replicated tables propagate the ALTER through Keeper. Rollback: DROP COLUMN IF EXISTS.",
+        "mitigation": "Operator-run replicated equivalent of cdc_008: adds activated_at Nullable(DateTime64(6)) to simulate_agent_version with ADD COLUMN IF NOT EXISTS (SQL DDL byte-for-byte identical to reviewed statement; header comment updated for renumbered Django migration simulate.0218). Metadata-only: zero mutation, backfill, or part rewrite; repeatable and safe before or after simulate.0218. Replicated tables propagate the ALTER through Keeper. Rollback: DROP COLUMN IF EXISTS.",
         "reviewer": "nik13",
         "review": "https://github.com/future-agi/future-agi/pull/15671#discussion_r5044338774",
         "large_volume_rehearsal": true
