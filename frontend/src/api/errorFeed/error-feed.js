@@ -8,7 +8,9 @@ import axios, { endpoints } from "src/utils/axios";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
 import {
   fetchProjectDetail,
+  fetchProjectDetailWithTraces,
   projectDetailQueryKey,
+  projectDetailWithTracesQueryKey,
 } from "src/api/project/project-detail";
 
 // Mirrors `DeepAnalysisResponse.status` on the backend
@@ -145,14 +147,22 @@ export const useObserveProjectScanStatus = (
     : [];
 
   const results = useQueries({
-    queries: targets.map((project) => ({
-      queryKey: projectDetailQueryKey(project.value),
-      queryFn: ({ signal }) => fetchProjectDetail(project.value, { signal }),
-      select: (res) => res?.data?.result,
-      enabled: Boolean(enabled && project?.value),
-      staleTime: 60 * 1000,
-      retry: false,
-    })),
+    queries: targets.map((project) => {
+      const needsHasTraces = !(project.last30DaysVol > 0);
+      return {
+        queryKey: needsHasTraces
+          ? projectDetailWithTracesQueryKey(project.value)
+          : projectDetailQueryKey(project.value),
+        queryFn: ({ signal }) =>
+          needsHasTraces
+            ? fetchProjectDetailWithTraces(project.value, { signal })
+            : fetchProjectDetail(project.value, { signal }),
+        select: (res) => res?.data?.result,
+        enabled: Boolean(enabled && project?.value),
+        staleTime: 60 * 1000,
+        retry: false,
+      };
+    }),
   });
 
   return {
