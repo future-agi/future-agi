@@ -274,10 +274,14 @@ export function useSandboxMetrics(id, enabled = true) {
 export const servicesNotOffered = (error) =>
   error?.code === "services_unavailable" || isRouteRefusedByGateway(error);
 
+/** How long "this deployment has none" is taken for granted. */
+const NO_SERVICES_HOLDS_MS = 5 * 60_000;
+
 /**
  * The services of a sandbox, read again while the page is open. One read that
  * fails doesn't end that, unless the first one did (then "Try again" does) or
- * the deployment has none.
+ * the deployment has none. That may be so for a moment only, so it is asked
+ * again when somebody comes back to the page some minutes later.
  */
 export function useSandboxServices(id, enabled = true) {
   const api = useSandboxesApi();
@@ -292,7 +296,10 @@ export function useSandboxServices(id, enabled = true) {
     enabled:
       Boolean(id) && Boolean(enabled) && typeof api.services === "function",
     refetchInterval: (query) => (again(query) ? DETAIL_POLL_MS : false),
-    refetchOnWindowFocus: (query) => !servicesNotOffered(query.state.error),
+    refetchOnWindowFocus: ({ state }) =>
+      !servicesNotOffered(state.error) ||
+      (!isRouteRefusedByGateway(state.error) &&
+        Date.now() - state.errorUpdatedAt > NO_SERVICES_HOLDS_MS),
     retry: false,
   });
 }
