@@ -8,10 +8,13 @@ from __future__ import annotations
 import threading
 import time
 from contextlib import contextmanager
+from io import StringIO
 from types import SimpleNamespace
 
 import pytest
 from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connections, transaction
 
 from tracer.models.topics import (
@@ -174,6 +177,11 @@ def test_hours_counted_by_an_older_rule_are_counted_again(reader, project):
     assert usage_refresh.refresh_all(30)["read"] == 3
     assert hour_counts.roll_up(project.id)["left"] is None
 
+    assert sum(counted.values_list("no_problem", flat=True)) == 3
+    # Or all at once, by the check INSTALLATION.md names.
+    counted.update(no_problem=0)
+    with pytest.raises(CommandError, match="counted again"):
+        call_command("backfill_topic_hour_counts", "--check", stdout=StringIO())
     assert sum(counted.values_list("no_problem", flat=True)) == 3
 
 
