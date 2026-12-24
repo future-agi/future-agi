@@ -1073,6 +1073,8 @@ class AgentccProviderCredentialViewSet(
             return self._gm.bad_request(_RAW_KEY_NEEDS_BASE_URL)
 
         try:
+            if not uses_saved_key and _is_openrouter_provider(provider_name, base_url):
+                self._refuse_rejected_openrouter_key(base_url, api_key, api_path_prefix)
             models = self._fetch_models_from_provider(
                 provider_name, base_url, api_key, api_format, api_path_prefix
             )
@@ -1252,6 +1254,23 @@ class AgentccProviderCredentialViewSet(
             RuntimeError,
         ) as e:
             return outcome(*_provider_test_error_outcome(e))
+
+    def _refuse_rejected_openrouter_key(
+        self, base_url: str, api_key: str, api_path_prefix: str | None = None
+    ) -> None:
+        """Raise the provider's 401 or 403 for a key that OpenRouter rejects.
+
+        Its model list is public, so listing models says nothing about the key.
+        Any other failure of this check is no verdict on the key: the listing
+        goes on and reports its own error.
+        """
+        try:
+            self._probe_openrouter_key(base_url, api_key, api_path_prefix)
+        except http_requests.HTTPError as e:
+            if getattr(e.response, "status_code", None) in (401, 403):
+                raise
+        except (http_requests.RequestException, _ProviderRedirectRefused):
+            logger.info("openrouter_key_check_skipped")
 
     def _probe_openrouter_key(
         self,

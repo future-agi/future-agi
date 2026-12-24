@@ -12,6 +12,7 @@ import {
   isExecLive,
   startExec,
 } from "../lib/execOutput";
+import useLeaveWarning from "./useLeaveWarning";
 
 /**
  * One streamed command at a time for a sandbox. `run(command)` opens the exec
@@ -34,6 +35,7 @@ export default function useExecStream(sandboxId) {
   latest.current = state;
 
   useEffect(() => () => stream.current?.close(), []);
+  useLeaveWarning(isExecLive(state));
 
   const run = useCallback(
     (command, options = {}, wake = {}) => {
