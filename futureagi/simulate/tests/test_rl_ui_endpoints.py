@@ -984,6 +984,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "name",
         "held_out",
         "training_pass_rate",
+        "reward_versions",
     }
     assert set(cmp_body["runs"][0]["held_out"].keys()) == {
         "checkpoint",
@@ -1063,6 +1064,65 @@ def test_not_scored_leaves_out_attempts_still_being_played(
         state=RlSession.State.EXPIRED
     )
     assert not_scored() == (2, 2, 2)
+
+
+def test_compare_names_the_reward_versions_each_run_was_scored_with(
+    signed_in_client, user, lock
+):
+    from simulate.services.rl_reward_definitions import WEIGHTED_REWARD_V1
+
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    v2, same, held_v3, unscored = (
+        _training_run(env, key, f"versions-{name}")
+        for name in ("v2", "same", "held-v3", "unscored")
+    )
+
+    def attempt(run, version="futureagi.reward.v2", **kwargs):
+        session = _make_session(lock, api_key=key, training_run=run, **kwargs)
+        RlSession.no_workspace_objects.filter(id=session.id).update(
+            grading={**(session.grading or {}), "reward_definition": version},
+            # The weighted reward is not what compare shows, so it is never named.
+            weighted_reward=WEIGHTED_REWARD_V1,
+        )
+
+    attempt(v2)
+    attempt(same)
+    attempt(held_v3)
+    attempt(unscored, scored=False)
+    held_out = RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="ckpt-1",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=1,
+        total=1,
+        graded=1,
+        passed=1,
+        failed=0,
+        training_run=held_v3,
+        request_digest="versions",
+    )
+    attempt(held_v3, "futureagi.reward.v3", split="test", test_evaluation=held_out)
+
+    def versions(*runs):
+        refs = ",".join(f"tr_{run.id}" for run in runs)
+        body = signed_in_client.get(_ui_url(env.id, f"compare/?runs={refs}")).json()
+        return [run["reward_versions"] for run in body["runs"]]
+
+    assert versions(v2, same) == [["futureagi.reward.v2"], ["futureagi.reward.v2"]]
+    assert versions(v2, held_v3, unscored) == [
+        ["futureagi.reward.v2"],
+        ["futureagi.reward.v2", "futureagi.reward.v3"],
+        [],
+    ]
 
 
 def test_test_evaluation_sessions_excluded_from_all_endpoints(
@@ -2059,6 +2119,54 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
     assert tr_ev.source_run_id == tr_job.id
     assert tr_ev.training_run is not None
     assert tr_ev.training_run.name == "hosted-tr"
+
+    # 3. Compare and the attempt page name the definition each receipt carries, for
+    # training attempts and for a held-out evaluation played as a hosted run.
+    def receipt(job, definition):
+        execution = HostedHarnessExecution.no_workspace_objects.filter(job=job).first()
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=job,
+            attempt=HostedHarnessAttempt.no_workspace_objects.create(
+                job=job,
+                attempt_number=1,
+                expires_at=timezone.now() + timedelta(hours=1),
+            ),
+            execution=execution,
+            scenario=execution.source_scenario,
+            attempt_number=1,
+            status="passed",
+            body={"call": {"policy_calls": 1, "reward_definition": definition}},
+        )
+        return execution
+
+    tr_ex = receipt(tr_job, "futureagi.reward.v1")
+    held_job = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer, {"checkpoint": "ckpt-held"}).json()["run_id"]
+    )
+    receipt(held_job, "futureagi.reward.v2")
+
+    def versions():
+        refs = f"hr_{hr_job.id},tr_{tr_ev.training_run_id}"
+        compared = signed_in_client.get(_ui_url(env.id, f"compare/?runs={refs}"))
+        assert compared.status_code == 200
+        return [run["reward_versions"] for run in compared.json()["runs"]]
+
+    # The first run's receipt names no definition, so the run lists none.
+    assert versions() == [[], ["futureagi.reward.v1"]]
+    attempt = signed_in_client.get(
+        _ui_url(env.id, f"attempts/e_{tr_ex.call_execution_id}/")
+    )
+    assert attempt.json()["reward_version"] == "futureagi.reward.v1"
+
+    RlEvaluation.no_workspace_objects.filter(id=tr_ev.id).update(
+        run=held_job,
+        state=RlEvaluation.State.COMPLETED,
+        test_tasks=1,
+        total=1,
+        graded=1,
+        passed=1,
+    )
+    assert versions() == [[], ["futureagi.reward.v1", "futureagi.reward.v2"]]
 
 
 @pytest.mark.django_db

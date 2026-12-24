@@ -1497,6 +1497,13 @@ def _attempt_status(
     return "running", None, None
 
 
+def receipt_reward_definition(execution) -> str | None:
+    """The reward definition an episode's receipt names; none before receipts named one."""
+    receipt = getattr(execution, "receipt", None)
+    call = (getattr(receipt, "body", None) or {}).get("call")
+    return call.get("reward_definition") if isinstance(call, dict) else None
+
+
 def receipt_failure_reason(execution) -> str | None:
     """Why an episode's receipt carries no reward: its failure's code only. The failure's
     message is built from exception text and is never shown to the person."""

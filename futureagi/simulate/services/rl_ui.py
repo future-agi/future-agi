@@ -1174,7 +1174,6 @@ def attempt_detail(
         ]
         meta = _scenario_metadata(target, [session.task])
         title, _ = meta.get(session.task, (session.task, None))
-        grading = session.grading or {}
         credits_map = rl_credits.session_credits([session])
         return {
             "attempt_ref": f"s_{session.id}",
@@ -1185,8 +1184,7 @@ def attempt_detail(
             "reward": float(session.reward)
             if scored and session.reward is not None
             else None,
-            "reward_version": grading.get("reward_definition")
-            or (session.release or {}).get("reward_version"),
+            "reward_version": rl_sessions.reward_version(session),
             **_weighted_reward_fields(session),
             "credits": rl_credits.format_credits(credits_map.get(session.id)),
             "round": session.round,
@@ -1237,7 +1235,7 @@ def attempt_detail(
         "title": title,
         "result": result_label,
         "reward": value,
-        "reward_version": rl_runs.REWARD_DEFINITION,
+        "reward_version": rl_runs.receipt_reward_definition(execution),
         **_weighted_reward_fields(None),
         "credits": rl_credits.format_credits(credits_map.get(execution.id)),
         "round": run_meta.get("round"),
