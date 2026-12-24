@@ -187,3 +187,11 @@ describe("RlCompareView", () => {
     expect(reads.compare.refetch).toHaveBeenCalled();
   });
 });
+
+  it("says the limit, with no Try again, for a link with too many runs", () => {
+    reads.compare = { data: undefined, isError: false, refetch: vi.fn() };
+    renderView(["a", "b", "c", "d", "e", "f"]);
+    expect(screen.getByText("You can compare 2 to 5 runs")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByTestId("rl-compare-table-skeleton")).toBeNull();
+  });

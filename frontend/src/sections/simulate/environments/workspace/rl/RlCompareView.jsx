@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import ErrorState from "src/components/error-state/ErrorState";
 import Iconify from "src/components/iconify";
 import { useCompare, useTrainingRuns } from "src/api/rl-training/trainingRuns";
 import RlCompareChips, {
@@ -28,13 +29,14 @@ const SKELETON_HEIGHT = 8 + 30 + (16 + 1) + (16 + 84) + (16 + 331) - 16;
   off page 1 is older and sorts first.
 */
 export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
-  const compare = useCompare(env.id, runIds);
+  const tooMany = runIds.length > RL_COMPARE_MAX;
+  const compare = useCompare(env.id, runIds, { enabled: !tooMany });
   const list = useTrainingRuns(env.id, { page: 1 });
   const listed = list.data?.results ?? [];
   const kind = listed.find((run) => runIds.includes(run.id))?.trains;
   const startedAt = (id) =>
     listed.find((run) => run.id === id)?.startedAt ?? "";
-  const data = compare.data;
+  const data = tooMany ? undefined : compare.data;
 
   const header = (
     <Stack direction="row" alignItems="center" spacing={1.5} minWidth={0}>
@@ -63,7 +65,8 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
         >
           {data
             ? COPY.subtitle(RL_RUNS_COPY.kinds[kind], data.scenarios.length)
-            : !compare.isError && (
+            : !tooMany &&
+              !compare.isError && (
                 <Skeleton
                   variant="text"
                   width={160}
@@ -75,7 +78,7 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
     </Stack>
   );
 
-  if (compare.isError && !data) {
+  if (tooMany || (compare.isError && !data)) {
     return (
       <Stack spacing={2} data-testid="rl-compare-view">
         {header}
@@ -87,11 +90,15 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
             justifyContent: "center",
           }}
         >
-          <RlTabError
-            title={COPY.loadError}
-            error={compare.error}
-            onRetry={() => compare.refetch()}
-          />
+          {tooMany ? (
+            <ErrorState title={COPY.tooMany} />
+          ) : (
+            <RlTabError
+              title={COPY.loadError}
+              error={compare.error}
+              onRetry={() => compare.refetch()}
+            />
+          )}
         </Box>
       </Stack>
     );
@@ -139,6 +146,8 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
           borderColor: "divider",
           borderRadius: "8px",
           overflow: "hidden",
+          containerType: "inline-size",
+          containerName: "rl-compare",
         }}
       >
         {data ? (
@@ -146,8 +155,6 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
             runs={data.runs}
             counts={data.counts}
             scenarios={data.scenarios}
-          containerType: "inline-size",
-          containerName: "rl-compare",
           />
         ) : (
           <RlCompareTableSkeleton runs={runIds.length} />

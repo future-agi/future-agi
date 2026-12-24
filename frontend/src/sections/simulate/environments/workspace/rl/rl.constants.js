@@ -712,6 +712,7 @@ export const RL_COMPARE_COPY = {
   noMatchBody: "Clear the search.",
   empty: "No scenarios scored in these runs yet.",
   loadError: "Couldn't load this comparison",
+  tooMany: `You can compare 2 to ${RL_COMPARE_MAX} runs`,
 };
 
 // "?rlCompare=a,b" as ids; fewer than two is no comparison.
