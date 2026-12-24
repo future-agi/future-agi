@@ -109,7 +109,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, req.Stream)
 	defer cancel()
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
@@ -789,6 +789,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	}
 	closeStream := closeNativeStreamOnce(stream)
 	defer closeStream()
+	models.StreamStarted(ctx)
 
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream).

@@ -178,6 +178,50 @@ func TestStateDirDownloadIsNotReadIntoMemory(t *testing.T) {
 	}
 }
 
+// An expired response that an earlier gateway left takes no space for long,
+// although nobody asks for it. One that has not expired stays.
+func TestARunningGatewayRemovesExpiredResponsesFromItsStateDir(t *testing.T) {
+	path := t.TempDir()
+	root, err := statedir.Open(path, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := root.Dir("responses", responsesStatePercent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	responses.NewDirStore(dir, time.Nanosecond).Put("resp_old", "alpha", []byte(`{"id":"resp_old"}`))
+	responses.NewDirStore(dir, time.Hour).Put("resp_new", "alpha", []byte(`{"id":"resp_new"}`))
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	onDisk := func(id string) bool {
+		_, err := os.Stat(filepath.Join(path, "responses", statedir.Name("alpha", id)+".rec"))
+		return err == nil
+	}
+	if !onDisk("resp_old") || !onDisk("resp_new") {
+		t.Fatal("the earlier gateway left no records")
+	}
+
+	srv, stop := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)
+	srv.httpServer.Addr = "127.0.0.1:0"
+	srv.cleanEvery = 5 * time.Millisecond
+	ended := make(chan error, 1)
+	go func() { ended <- srv.Start() }()
+	for deadline := time.Now().Add(10 * time.Second); onDisk("resp_old"); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the expired response is still on the disk")
+		}
+	}
+	if w := doReplicaHTTP(srv, http.MethodGet, "/v1/responses/resp_new", replicaOwnerToken, nil, nil); w.Code != http.StatusOK || !onDisk("resp_new") {
+		t.Errorf("a response that has not expired: %d %s, on the disk: %v", w.Code, w.Body, onDisk("resp_new"))
+	}
+	stop()
+	if err := <-ended; err != nil {
+		t.Errorf("Start: %v", err)
+	}
+}
+
 func TestStateDirNeverSendsACutOffFile(t *testing.T) {
 	path := t.TempDir()
 	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)

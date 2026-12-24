@@ -371,3 +371,26 @@ func TestDirStore_AFailedDeleteCanBeRepeated(t *testing.T) {
 		t.Fatalf("%d records left", n)
 	}
 }
+
+func TestDirStore_EachResponseOfAnOrganizationIsRemovedAndCountedOnce(t *testing.T) {
+	path := t.TempDir()
+	s, _ := openDirStore(t, path, time.Hour)
+	refresh := func(context.Context) ([]byte, error) { return nil, nil }
+	s.PutBound("finished", "acme", "account", []byte("answer"))
+	s.PutBound("streaming", "acme", "account", nil)
+	s.PutWithRefresh("background", "acme", "account", []byte("queued"), refresh)
+	s.PutBound("other", "beta", "account", []byte("answer"))
+	if got := recordsOnDisk(t, path); got != 4 {
+		t.Fatalf("%d records on the disk before, want 4", got)
+	}
+	removed, others, err := s.RemoveOrg("acme")
+	if removed != 3 || others != 0 || err != nil {
+		t.Fatalf("removed %d, others %d, %v; want 3, 0 and no error", removed, others, err)
+	}
+	if got := recordsOnDisk(t, path); got != 1 {
+		t.Fatalf("%d records on the disk after, want the one of the other organization", got)
+	}
+	if s.CanContinue("streaming", "acme", "account") || !s.CanContinue("other", "beta", "account") {
+		t.Fatal("a response of the organization is left in memory, or another organization's is gone")
+	}
+}

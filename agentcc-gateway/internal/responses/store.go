@@ -324,6 +324,47 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
+// RefuseOrg makes a folder take no new response of orgID for an hour, or take
+// them again. The other stores know no such refusal.
+func (s *Store) RefuseOrg(orgID string, refuse bool) {
+	if s.dir != nil {
+		s.dir.dir.RefuseOwner(orgID, refuse)
+	}
+}
+
+// RemoveOrg removes every response of orgID. others is the number of damaged
+// records in the folder that do not say whose they are. After an error the call
+// can be repeated. In Redis the responses stay until they expire; only this
+// process's copies go.
+func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
+	inFolder := map[storeKey]bool{}
+	if s.dir != nil {
+		s.mu.RLock()
+		for key := range s.responses {
+			if key.orgID == orgID && s.dir.dir.Size(key.recordName()) > 0 {
+				inFolder[key] = true
+			}
+		}
+		s.mu.RUnlock()
+		if removed, others, err = s.dir.dir.RemoveOwner(orgID); err != nil {
+			err = fmt.Errorf("responses store remove: %w", err)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, r := range s.responses {
+		if key.orgID != orgID || s.dir != nil && s.dir.dir.Size(key.recordName()) > 0 {
+			continue
+		}
+		delete(s.responses, key)
+		// With Redis this was a copy. In the folder it is counted already.
+		if s.redis == nil && !r.deleted && !inFolder[key] {
+			removed++
+		}
+	}
+	return removed, others, err
+}
+
 // KeepClean calls CleanExpired at every interval until ctx ends.
 func (s *Store) KeepClean(ctx context.Context, every time.Duration) {
 	tick := time.NewTicker(every)
