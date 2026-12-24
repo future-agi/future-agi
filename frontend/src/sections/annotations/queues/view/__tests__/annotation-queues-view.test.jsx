@@ -35,8 +35,13 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
 }));
 
 // The real table renders through AG Grid; this stand-in shows each queue
-// name and, in the archived view, the Restore action the row menu offers.
-function MockAnnotationQueueTable({ data, archivedView, onRestore }) {
+// name and the Archive or, in the archived view, Restore action of its menu.
+function MockAnnotationQueueTable({
+  data,
+  archivedView,
+  onArchive,
+  onRestore,
+}) {
   return (
     <div data-testid="queue-table">
       {data.map((queue) => (
@@ -46,7 +51,11 @@ function MockAnnotationQueueTable({ data, archivedView, onRestore }) {
             <button type="button" onClick={() => onRestore(queue)}>
               {`Restore ${queue.name}`}
             </button>
-          ) : null}
+          ) : (
+            <button type="button" onClick={() => onArchive(queue)}>
+              {`Archive ${queue.name}`}
+            </button>
+          )}
         </div>
       ))}
     </div>
@@ -56,6 +65,7 @@ function MockAnnotationQueueTable({ data, archivedView, onRestore }) {
 MockAnnotationQueueTable.propTypes = {
   data: PropTypes.array.isRequired,
   archivedView: PropTypes.bool,
+  onArchive: PropTypes.func,
   onRestore: PropTypes.func,
 };
 
@@ -74,6 +84,30 @@ const ARCHIVED_QUEUE = {
   item_count: 12,
   completed_count: 4,
 };
+
+describe("AnnotationQueuesView: archiving a default queue", () => {
+  it("says that a queue manager has to restore it", async () => {
+    vi.clearAllMocks();
+    mocks.useAnnotationQueuesList.mockReturnValue({
+      data: {
+        results: [{ id: "queue-1", name: "Default - Shop", is_default: true }],
+        count: 1,
+      },
+      isLoading: false,
+    });
+    const user = userEvent.setup();
+    render(<AnnotationQueuesView />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Archive Default - Shop" }),
+    );
+
+    expect(
+      await screen.findByText(/until a queue manager restores it/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/automatically/)).not.toBeInTheDocument();
+  });
+});
 
 describe("AnnotationQueuesView: archiving the last active queue", () => {
   beforeEach(() => {

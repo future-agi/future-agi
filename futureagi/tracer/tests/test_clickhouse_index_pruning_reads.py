@@ -14,6 +14,7 @@ Under ClickHouse 25.3's analyzer:
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from unittest.mock import patch
 
 from tracer.services.clickhouse import (
@@ -27,6 +28,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryReadState,
     pinned_read_state,
 )
+from tracer.views import observe_comment
 
 
 class _CapturingSpanReaderClient:
@@ -87,6 +89,25 @@ def test_trace_session_ids_by_trace_ids_does_not_shadow_trace_id():
     assert settings.get("use_skip_indexes_if_final") == 1
     assert not re.search(r"toString\(\s*trace_id\s*\)\s+AS\s+trace_id\b", sql)
     assert "trace_id IN %(trace_ids)s" in sql
+
+
+def test_comment_trace_check_uses_the_trace_id_index_under_final(monkeypatch):
+    project_id = "11111111-1111-4111-8111-111111111111"
+    client = _CapturingSpanReaderClient(rows=[(1,)])
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader",
+        lambda: nullcontext(_reader_with(client)),
+    )
+
+    assert observe_comment._trace_exists(project_id, "trace-1") is True
+
+    assert len(client.calls) == 1
+    sql, params, settings = client.calls[0]
+    assert settings.get("use_skip_indexes_if_final") == 1
+    assert "is_deleted" not in sql
+    assert "FROM spans FINAL" in sql
+    assert "project_id = %(pid)s AND trace_id = %(tid)s" in sql
+    assert params == {"pid": project_id, "tid": "trace-1"}
 
 
 def test_attribute_reads_candidate_templates_qualify_prewhere_project_id():

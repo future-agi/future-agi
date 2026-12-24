@@ -137,20 +137,31 @@ def load_source_summaries(rule, project, ids, include_io):
     Traces summarize their root span. Inputs/outputs are read only when
     ``include_io`` (already privacy-gated by the caller).
     """
+    from model_hub.utils.annotation_queue_helpers import _CH_TRACE_ID_BATCH
     from tracer.services.clickhouse.v2 import get_reader
 
-    ids = [str(value) for value in ids]
+    ids = list(dict.fromkeys(str(value) for value in ids))
     if not ids:
         return {}
     scope = {"project_id": str(project.pk), "org_id": str(project.organization_id)}
+    out: dict[str, dict[str, Any]] = {}
     with get_reader() as reader:
-        if rule.source_type == "trace":
-            spans = reader.roots_by_trace_ids(ids, **scope)
-            key = "trace_id"
-        else:
-            spans = reader.list_by_ids(ids, include_heavy=False, **scope)
-            key = "id"
-    out = {}
+        # The hourly cap allows 10,000 items; that many ids inlined into one
+        # statement exceed ClickHouse's max_query_size.
+        for start in range(0, len(ids), _CH_TRACE_ID_BATCH):
+            chunk = ids[start : start + _CH_TRACE_ID_BATCH]
+            if rule.source_type == "trace":
+                spans = reader.roots_by_trace_ids(chunk, **scope)
+                key = "trace_id"
+            else:
+                spans = reader.list_by_ids(chunk, include_heavy=False, **scope)
+                key = "id"
+            _add_source_summaries(out, spans, key, set(chunk), include_io)
+    return out
+
+
+def _add_source_summaries(out, spans, key, ids, include_io):
+    """Add the first span of each id in ``ids`` to ``out`` as its summary."""
     for span in spans:
         get = (
             span.get
@@ -173,7 +184,6 @@ def load_source_summaries(rule, project, ids, include_io):
             summary["input"] = _text(_scrubbed_io("input", get("input")))
             summary["output"] = _text(_scrubbed_io("output", get("output")))
         out[source_id] = summary
-    return out
 
 
 def _delivery_id(rule, source_id):
@@ -324,14 +334,22 @@ def merge_tags(existing, tags):
 
 
 def add_trace_tags(project, trace_id, tags):
-    """Add tags through the trace tag write path used by the trace API.
+    """Add tags where the trace API keeps them and where Observe shows them.
 
-    A PostgreSQL trace saves its JSON tags; a collector-only trace reads its
-    current CH tag list and writes the merged list via update_collector_trace_tags.
+    A PostgreSQL trace saves its JSON tags first. Observe reads ClickHouse: the
+    trace's saved-tags row when it has one, else its ``traces`` row. The tags are
+    added to the one it shows. A failed read or write raises, so the trace gets no
+    receipt and the next run adds what is still missing; only the mirror of a
+    PostgreSQL trace that has no ``traces`` row is best effort.
     """
     from tracer.models.trace import Trace
     from tracer.services import trace_tags
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.saved_tags_writer import (
+        ENTITY_TRACE,
+        write_saved_tags,
+    )
+    from tracer.services.clickhouse.v2.trace_writer import mirror_traces_to_clickhouse
 
     trace = (
         Trace.no_workspace_objects.filter(project=project, id=trace_id).first()
@@ -354,17 +372,69 @@ def add_trace_tags(project, trace_id, tags):
             if merged != list(trace.tags or []):
                 trace.tags = merged
                 trace.save(update_fields=["tags", "updated_at"])
+    analytics = V2AnalyticsQueryService()
+    saved = _saved_trace_tags(analytics, project, trace_id)
+    if saved is not None:
+        merged = merge_tags(saved, tags)
+        if merged != saved:
+            write_saved_tags(
+                project_id=project.pk,
+                entity_type=ENTITY_TRACE,
+                entity_id=trace_id,
+                tags=merged,
+                organization_id=project.organization_id,
+                workspace_id=project.workspace_id,
+            )
         return
     current = trace_tags.read_collector_trace_tags(
-        V2AnalyticsQueryService(), trace_id=str(trace_id), project_id=str(project.pk)
+        analytics, trace_id=str(trace_id), project_id=str(project.pk)
     )
     if current is None:
-        raise trace_tags.TraceTagsNotFound
+        if trace is None:
+            raise trace_tags.TraceTagsNotFound
+        # No ``traces`` row to add to: the usual mirror writes the whole trace.
+        # It never raises and does nothing while the mirror is switched off.
+        mirror_traces_to_clickhouse([trace.pk])
+        return
     merged = merge_tags(current, tags)
     if merged != current:
         trace_tags.update_collector_trace_tags(
             trace_id=str(trace_id), project_ids=[str(project.pk)], tags=merged
         )
+
+
+def _saved_trace_tags(analytics, project, trace_id):
+    """The trace's saved tags; None when Observe shows its ingested tags instead.
+
+    Only a missing table reads as "no saved tags". Any other failed read raises:
+    the tags could otherwise go to the ingested list while Observe shows the
+    saved one.
+    """
+    from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+    from tracer.services.clickhouse.v2.saved_tags_guard import read_saved_tags_tolerant
+    from tracer.services.clickhouse.v2.saved_tags_overlay import (
+        build_saved_tags_query,
+        saved_tags_from_rows,
+    )
+    from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
+
+    if not saved_tags_enabled():
+        return None
+    query, params = build_saved_tags_query(
+        project_id=project.pk, entity_type=ENTITY_TRACE, entity_ids=[trace_id]
+    )
+    result = read_saved_tags_tolerant(
+        lambda: analytics.execute_ch_query(
+            query, params, timeout_ms=5000, settings={"max_threads": 1}
+        ),
+        default=None,
+    )
+    if result is None:
+        return None
+    saved = saved_tags_from_rows(
+        (row["entity_id"], row["latest_tags"]) for row in result.data
+    )
+    return saved.get(str(trace_id))
 
 
 def _is_uuid(value):

@@ -515,6 +515,10 @@ def _validate_strict_clickhouse_filters(
         "table": builder.TABLE,
         "annotation_label_ids": getattr(builder, "annotation_label_ids", None),
         "project_id": getattr(builder, "project_id", None),
+        # The bounded read compiles relational filters per candidate batch. A
+        # negative one (``has_eval`` = false) is valid only with that scope, so
+        # validate under it too; this SQL is never sent.
+        "candidate_ids_param": "strict_validation_ids",
     }
     if query_mode is not None:
         fb_kwargs["query_mode"] = query_mode

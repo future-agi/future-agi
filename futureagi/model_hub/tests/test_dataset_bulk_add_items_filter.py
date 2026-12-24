@@ -726,6 +726,49 @@ class TestAddItemsFilterMode:
         )
         assert not QueueItem.objects.filter(queue=active_queue, trace=trace).exists()
 
+    def test_filter_mode_availability_read_stops_at_the_request_deadline(
+        self, auth_client, active_queue, observe_project, monkeypatch
+    ):
+        import model_hub.views.annotation_queues as views_mod
+        from model_hub.services.bulk_selection import ResolveResult
+        from tracer.services.clickhouse.v2.query_settings import current_settings
+
+        trace = Trace.objects.create(project=observe_project, name="capped-trace")
+        seen = {}
+
+        def available(_source_type, ids, *, deadline=None, **_kwargs):
+            seen["cap_seconds"] = current_settings()["max_execution_time"]
+            seen["deadline"] = deadline
+            return list(ids), 0, None, {}
+
+        monkeypatch.setitem(
+            views_mod.FILTER_MODE_RESOLVERS,
+            "trace",
+            lambda **_kwargs: ResolveResult(
+                ids=[str(trace.id)], total_matching=1, truncated=False
+            ),
+        )
+        monkeypatch.setattr(
+            views_mod, "filter_available_source_ids_for_annotation", available
+        )
+
+        resp = auth_client.post(
+            _add_items_url(active_queue.id),
+            {
+                "selection": {
+                    "mode": "filter",
+                    "source_type": "trace",
+                    "project_id": str(observe_project.id),
+                }
+            },
+            format="json",
+        )
+
+        assert resp.status_code == 200, resp.data
+        wall_ms = views_mod.ADD_ITEMS_FILTER_MODE_WALL_MS
+        assert 0 < seen["cap_seconds"] <= wall_ms / 1000
+        assert seen["deadline"].total_ms == wall_ms
+
     def test_filter_mode_queue_item_count_matches_added(
         self, auth_client, active_queue, observe_project
     ):
@@ -955,6 +998,40 @@ def test_bounded_bulk_selector_receives_only_the_request_remainder(monkeypatch):
         ("selector", 4_321),
         ("remaining", 1),
     ]
+
+
+def test_availability_read_starts_no_batch_after_the_deadline(monkeypatch):
+    from model_hub.utils import annotation_queue_helpers as helpers
+    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+
+    batches = []
+
+    class Reader:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def roots_by_trace_ids(self, trace_ids, **_kwargs):
+            batches.append(len(trace_ids))
+            return []
+
+    class Deadline:
+        def remaining_ms(self, *, floor_ms):
+            if batches:
+                raise ReadDeadlineExceeded("read deadline exceeded")
+            return 1_000
+
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+    helpers.filter_available_source_ids_for_annotation(
+        "trace",
+        [f"trace-{index}" for index in range(helpers._CH_TRACE_ID_BATCH + 1)],
+        project_id="project-1",
+        deadline=Deadline(),
+    )
+
+    assert batches == [helpers._CH_TRACE_ID_BATCH]
 
 
 def test_filter_mode_pg_statements_receive_shrinking_timeouts(monkeypatch):

@@ -74,6 +74,13 @@ const DEFAULT_SETTINGS = {
   thumbs_up_down: {},
 };
 
+// A label saved through the API can have no settings (null or {}). It opens
+// with its type's defaults, so the form has a value for every field.
+const settingsForEdit = ({ settings, type }) =>
+  settings && Object.keys(settings).length > 0
+    ? settings
+    : DEFAULT_SETTINGS[type] || {};
+
 CreateLabelDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
@@ -123,8 +130,7 @@ export default function CreateLabelDrawer({
           name: editLabel.name || "",
           description: editLabel.description || "",
           type: editLabel.type || "categorical",
-          settings:
-            editLabel.settings || DEFAULT_SETTINGS[editLabel.type] || {},
+          settings: settingsForEdit(editLabel),
           allow_notes: editLabel.allow_notes ?? editLabel.allowNotes ?? false,
         });
         setPreviewValue({});

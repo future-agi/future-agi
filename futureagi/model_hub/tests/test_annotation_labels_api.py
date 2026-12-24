@@ -378,6 +378,43 @@ class TestUpdateLabel:
         )
         assert resp.status_code == status.HTTP_200_OK
 
+    @pytest.mark.parametrize("label_type", ["categorical", "numeric", "text", "star"])
+    def test_rename_keeps_a_label_stored_without_settings(
+        self, auth_client, organization, workspace, label_type
+    ):
+        """An edit that sends empty stored settings back is accepted."""
+        label = AnnotationsLabels.objects.create(
+            name="Stored Without Settings",
+            type=label_type,
+            settings={},
+            organization=organization,
+            workspace=workspace,
+        )
+
+        resp = auth_client.patch(
+            detail_url(label.id), {"name": "Renamed", "settings": {}}, format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        label.refresh_from_db()
+        assert (label.name, label.settings) == ("Renamed", {})
+
+        # Only an empty object is "no settings"; any other empty value is not.
+        resp = auth_client.patch(detail_url(label.id), {"settings": []}, format="json")
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        label.refresh_from_db()
+        assert label.settings == {}
+
+    def test_update_cannot_empty_stored_settings(self, auth_client):
+        label_id = self._create_and_get_id(auth_client)
+
+        resp = auth_client.patch(detail_url(label_id), {"settings": {}}, format="json")
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        stored = AnnotationsLabels.objects.get(pk=label_id).settings
+        assert stored["options"] == make_categorical_settings()["options"]
+
     def test_update_nonexistent_label(self, auth_client):
         """TC-17: Update non-existent label returns 404."""
         fake_id = uuid.uuid4()
