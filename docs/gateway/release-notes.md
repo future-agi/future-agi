@@ -1943,6 +1943,33 @@ do:** look for the ERROR line `the org configs are too large to load`, which
 names the size, the limit and the setting. Then raise the setting together with
 the gateway's memory, or make the configs smaller.
 
+### Try a tool runs your organization's tools
+
+"Try a tool" on Connectors, and the MCP playground, refused every run. They
+now run one of your organization's own tools through the gateway.
+
+- **A run is a real call.** It can change data. The console sends it once and
+  never repeats it.
+- **It runs as an organization admin, not as one of your keys.** So a key's own
+  tool limits do not apply. Your organization's access rules, approvals and
+  guardrails do. A tool of a catalog connector runs through that connector's
+  own virtual server.
+- **Only organization Owners and Admins can run a tool.** Each run is in the
+  audit log as `mcp_tool.run_started`, with the user, the server and the tool.
+  The entry never holds the arguments or the result.
+- **A lost answer is not called a failure.** After a timeout or a lost
+  connection the page says "The tool may still have run. Check before you try
+  again."
+- **An older gateway may not support this.** When the gateway cannot run a tool
+  for one organization, the page says to update it, and no tool runs.
+
+Proof: `futureagi/agentcc/tests/test_mcp_tool_test_api.py` and
+`frontend/src/sections/gateway/mcp/playground/toolRun.test.tsx`.
+
+**Who notices:** an Owner or Admin who uses Try a tool, and a script that calls
+`POST /agentcc/gateways/{id}/test-mcp-tool/`: it had 400 for each call, and a
+Member now gets 403. **What to do:** check what a tool does before you run it.
+
 ### MCP tool-span content capture
 
 Full-content capture exports tool inputs and outputs to your organization's
