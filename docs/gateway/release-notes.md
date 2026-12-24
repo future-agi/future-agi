@@ -119,8 +119,27 @@ each batch that has to run.
   is kept in memory, as before.
 - With Redis the folder is not used. A move to Redis does not take its files
   and responses along.
-- Erasing an organization in the app does not remove its files and responses
-  from the folder. The gateway's README, State without Redis, says how to.
+- The app's `hard_erase_organization` command removes the organization's files
+  and responses from the gateway too, and needs a running gateway for it. When
+  the gateway does not confirm, the organization stays, and the command says why.
+  Files and responses that the gateway had removed by then are gone: run the
+  command again to finish. `--skip-gateway` is for an install that has no gateway.
+- The command calls the gateway with `AGENTCC_ADMIN_TOKEN`. A Standalone install
+  without that value in its `.env` makes a new one at every start, which the
+  command cannot know: set it and restart first.
+- After a move to Redis the command refuses while the old folder still holds
+  something of the organization. The gateway's README has the command that
+  removes it (State without Redis).
+- The gateway's admin routes for this are
+  `DELETE /-/orgs/{org_id}/stored-content` and
+  `POST /-/orgs/{org_id}/stored-content/resume`. On a Standalone install the
+  command is:
+
+  ```bash
+  docker compose exec --user 10001 --workdir /app/backend \
+    -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+    app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
+  ```
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
@@ -136,7 +155,14 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
 `TestStateDirDownloadIsNotReadIntoMemory`,
 `TestStateDirKeepsFilesAndResponsesOverARestart`,
-`TestARunningGatewayKeepsItsStateFolderToItself`.
+`TestARunningGatewayKeepsItsStateFolderToItself`,
+`TestRemoveStoredContentOfOneOrganization`,
+`TestStoredContentInAFolderLeftBehindByAMoveToRedis`,
+`TestStoredContentInAFolderTheGatewayCouldNotUse`,
+`TestStoredContentWithAFileTheStartCouldNotRead`,
+`TestStoredContentIsTakenAgainAfterAResume`,
+`test_hard_erase_organization_needs_the_gateway`,
+`test_hard_erase_organization_asks_the_database_before_the_gateway`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.
