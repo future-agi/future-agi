@@ -55,7 +55,8 @@ def failures_saved_by_another_provider(
     One row per provider and workspace. A request counts once for a provider,
     however often it was tried there; ``recent_calls`` are those since
     ``recent``. A try on Future AGI credits says nothing about the
-    organization's own provider.
+    organization's own provider, and one of the same name on credits is another
+    provider: a failure that it saved counts.
     """
     rows = (
         AgentccRequestAttempt.objects.filter(
@@ -63,7 +64,10 @@ def failures_saved_by_another_provider(
             outcome__in=_FAILED_OUTCOMES,
         )
         .exclude(credential_type=MANAGED)
-        .exclude(provider=F("request_log__provider"))
+        .exclude(
+            Q(provider=F("request_log__provider"))
+            & ~Q(request_log__billing_mode=MANAGED)
+        )
         .values("provider", workspace_id=F("request_log__workspace_id"))
         .annotate(
             request_count=Count("request_log_id", distinct=True),

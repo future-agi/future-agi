@@ -931,7 +931,8 @@ def _summarize_provider_stats(
         recent_failures += row["recent_failures"] or 0
     if req_count <= 0:
         return {}
-    avg_latency_ms = round(latency_sum / latency_count, 2) if latency_count > 0 else 0
+    # None of the requests reached the provider: there is no latency to show.
+    avg_latency_ms = round(latency_sum / latency_count, 2) if latency_count else None
     error_rate = round(error_count / req_count * 100, 2)
     return {
         "request_count": req_count,

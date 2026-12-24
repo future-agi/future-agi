@@ -309,6 +309,37 @@ def test_a_request_the_provider_answered_in_the_end_is_no_failure(
     assert provider["error_rate"] == 0
 
 
+def test_a_failure_saved_by_the_same_provider_on_credits_counts(
+    gateway, auth_client, organization
+):
+    # The organization's own key failed, and the provider of that name on Future
+    # AGI credits answered.
+    for _ in range(5):
+        _saved_by_fallback(
+            organization,
+            {**FAILED, "credential_type": "byok"},
+            answered_by=PROVIDER,
+            billing_mode="managed",
+        )
+
+    provider = _provider(auth_client)
+
+    assert provider["request_count"] == 5
+    assert provider["error_rate"] == 100
+    assert provider["status"] == "unhealthy"
+
+
+def test_a_provider_that_no_request_reached_has_no_latency(
+    gateway, auth_client, organization
+):
+    _saved_by_fallback(organization, {**FAILED, "latency_ms": None})
+
+    provider = _provider(auth_client)
+
+    assert provider["request_count"] == 1
+    assert provider["avg_latency"] is None
+
+
 @pytest.mark.parametrize(
     ("attempt", "billing_mode", "counted"),
     [
