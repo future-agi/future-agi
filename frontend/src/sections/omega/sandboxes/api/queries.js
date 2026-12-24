@@ -263,22 +263,36 @@ export function useSandboxMetrics(id, enabled = true) {
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "metrics"),
     queryFn: ({ signal }) => api.metrics(id, { signal }),
-    enabled: Boolean(id) && Boolean(enabled) && typeof api.metrics === "function",
+    enabled:
+      Boolean(id) && Boolean(enabled) && typeof api.metrics === "function",
     refetchInterval: pollIntervalUnlessGatewayRefused(5_000, enabled),
     retry: false,
   });
 }
 
+/** The answer of a deployment whose sandboxes have no services. */
+export const servicesNotOffered = (error) =>
+  error?.code === "services_unavailable" || isRouteRefusedByGateway(error);
+
+/**
+ * The services of a sandbox, read again while the page is open. One read that
+ * fails doesn't end that, unless the first one did (then "Try again" does) or
+ * the deployment has none.
+ */
 export function useSandboxServices(id, enabled = true) {
   const api = useSandboxesApi();
   const scope = useScope();
+  const again = ({ state }) =>
+    enabled &&
+    !servicesNotOffered(state.error) &&
+    (!state.error || state.data !== undefined);
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "services"),
     queryFn: ({ signal }) => api.services(id, { signal }),
     enabled:
       Boolean(id) && Boolean(enabled) && typeof api.services === "function",
-    refetchInterval: (query) =>
-      enabled && !query.state.error ? DETAIL_POLL_MS : false,
+    refetchInterval: (query) => (again(query) ? DETAIL_POLL_MS : false),
+    refetchOnWindowFocus: (query) => !servicesNotOffered(query.state.error),
     retry: false,
   });
 }

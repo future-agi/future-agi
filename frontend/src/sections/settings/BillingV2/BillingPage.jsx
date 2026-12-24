@@ -350,6 +350,11 @@ function formatInvoicePlans(inv, detail = null) {
   return single || "—";
 }
 
+// A single payment has one date and no period.
+function formatInvoicePeriod({ period_start: start, period_end: end }) {
+  return !end || start === end ? start : `${start} — ${end}`;
+}
+
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
   const status = STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
@@ -392,9 +397,18 @@ function InvoiceRow({ inv }) {
           </IconButton>
         </TableCell>
         <TableCell>
-          <Typography variant="body2">
-            {inv.period_start} — {inv.period_end}
-          </Typography>
+          <Typography variant="body2">{formatInvoicePeriod(inv)}</Typography>
+          {inv.invoice_number && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ whiteSpace: "nowrap", cursor: "text" }}
+              // Selecting the number to copy it must not open the row.
+              onClick={(event) => event.stopPropagation()}
+            >
+              {inv.invoice_number}
+            </Typography>
+          )}
         </TableCell>
         <TableCell>
           <Typography
@@ -560,6 +574,7 @@ function InvoiceRow({ inv }) {
 InvoiceRow.propTypes = {
   inv: PropTypes.shape({
     id: PropTypes.string,
+    invoice_number: PropTypes.string,
     period_start: PropTypes.string,
     period_end: PropTypes.string,
     plan: PropTypes.string,
@@ -609,7 +624,7 @@ function InvoiceHistory() {
         <EmptyState
           icon="solar:document-text-linear"
           title="No invoices yet"
-          description="Your first invoice will appear at the end of the billing period."
+          description="An invoice appears here as soon as it is issued."
           sx={{ pt: 6, pb: 6 }}
         />
       </Section>
