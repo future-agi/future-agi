@@ -495,11 +495,14 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     )
     assert no_ho.status_code == 200
     assert no_ho.json()["headline"]["verdict"] == "no_held_out"
+    assert no_ho.json()["headline"]["verdict_reason"] == "no_held_out"
+    assert no_ho.json()["reward_versions_differ"] is False
     # Training 1/4 -> 3/3: 75 points with 4 and 3 scored is a call of its own.
     assert no_ho.json()["headline"]["delta"] == 0.75
     assert no_ho.json()["headline"]["training"] == {
         "delta": 0.75,
         "verdict": "improved",
+        "verdict_reason": None,
     }
     assert no_ho.json()["counts"]["better"] >= 1
     assert no_ho.json()["counts"]["too_few"] >= 1
@@ -563,9 +566,14 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     imp_body = improved.json()
     assert imp_body["headline"]["basis"] == "held_out"
     assert imp_body["headline"]["verdict"] == "improved"
+    assert imp_body["headline"]["verdict_reason"] is None
     assert imp_body["headline"]["delta"] == 0.8
     # The held-out basis no longer hides the training change.
-    assert imp_body["headline"]["training"] == {"delta": 0.75, "verdict": "improved"}
+    assert imp_body["headline"]["training"] == {
+        "delta": 0.75,
+        "verdict": "improved",
+        "verdict_reason": None,
+    }
     assert all(
         s["scenario"] != "secret-test-only-scenario" for s in imp_body["scenarios"]
     )
@@ -588,6 +596,7 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     assert ckpt_cmp.json()["headline"]["training"] == {
         "delta": None,
         "verdict": "not enough to tell",
+        "verdict_reason": "too_few_scored",
     }
 
 
@@ -978,7 +987,13 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
     )
     assert cmp_resp.status_code == 200
     cmp_body = cmp_resp.json()
-    assert set(cmp_body.keys()) == {"runs", "headline", "counts", "scenarios"}
+    assert set(cmp_body.keys()) == {
+        "runs",
+        "reward_versions_differ",
+        "headline",
+        "counts",
+        "scenarios",
+    }
     assert set(cmp_body["runs"][0].keys()) == {
         "run_ref",
         "name",
@@ -996,9 +1011,14 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "baseline",
         "delta",
         "verdict",
+        "verdict_reason",
         "training",
     }
-    assert set(cmp_body["headline"]["training"].keys()) == {"delta", "verdict"}
+    assert set(cmp_body["headline"]["training"].keys()) == {
+        "delta",
+        "verdict",
+        "verdict_reason",
+    }
     assert set(cmp_body["counts"].keys()) == {"better", "worse", "same", "too_few"}
     assert len(cmp_body["scenarios"]) >= 1
     assert set(cmp_body["scenarios"][0].keys()) == {"scenario", "title", "by_run"}
@@ -1075,9 +1095,9 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
 
     env = lock.environment
     key = _key(env.organization, env.workspace, user, kind="rl_trainer")
-    v2, same, held_v3, unscored = (
+    v2, same, held_v3, unscored, unscored_too = (
         _training_run(env, key, f"versions-{name}")
-        for name in ("v2", "same", "held-v3", "unscored")
+        for name in ("v2", "same", "held-v3", "unscored", "unscored-too")
     )
 
     def attempt(run, version="futureagi.reward.v2", **kwargs):
@@ -1114,10 +1134,31 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
     )
     attempt(held_v3, "futureagi.reward.v3", split="test", test_evaluation=held_out)
 
-    def versions(*runs):
+    def compare(*runs):
         refs = ",".join(f"tr_{run.id}" for run in runs)
-        body = signed_in_client.get(_ui_url(env.id, f"compare/?runs={refs}")).json()
-        return [run["reward_versions"] for run in body["runs"]]
+        return signed_in_client.get(_ui_url(env.id, f"compare/?runs={refs}")).json()
+
+    def versions(*runs):
+        return [run["reward_versions"] for run in compare(*runs)["runs"]]
+
+    # Runs scored under different definitions get no call, a run with none included.
+    no_call = {"verdict": None, "verdict_reason": "reward_versions_differ"}
+    for runs in ((v2, held_v3), (v2, unscored), (unscored, v2, same)):
+        differing = compare(*runs)
+        assert differing["reward_versions_differ"] is True
+        assert differing["headline"]["verdict"] is None
+        assert differing["headline"]["verdict_reason"] == "reward_versions_differ"
+        assert differing["headline"]["training"] == {
+            "delta": differing["headline"]["training"]["delta"],
+            **no_call,
+        }
+        assert set(differing["counts"].values()) == {0}
+    for runs in ((v2, same), (unscored, unscored_too)):
+        agreeing = compare(*runs)
+        assert agreeing["reward_versions_differ"] is False
+        assert agreeing["headline"]["verdict"] == "no_held_out"
+        assert agreeing["headline"]["training"]["verdict_reason"] == "too_few_scored"
+        assert sum(agreeing["counts"].values()) > 0
 
     assert versions(v2, same) == [["futureagi.reward.v2"], ["futureagi.reward.v2"]]
     assert versions(v2, held_v3, unscored) == [
@@ -1662,12 +1703,14 @@ def test_compare_large_n_five_point_delta_reads_not_enough_to_tell(
     assert five_body["headline"]["basis"] == "held_out"
     assert five_body["headline"]["delta"] == 0.05
     assert five_body["headline"]["verdict"] == "not enough to tell"
+    assert five_body["headline"]["verdict_reason"] == "change_too_small"
 
     few_resp = signed_in_client.get(
         _ui_url(env.id, f"compare/?runs=tr_{tr_base.id},tr_{tr_two_graded.id}")
     )
     assert few_resp.status_code == 200
     assert few_resp.json()["headline"]["verdict"] == "not enough to tell"
+    assert few_resp.json()["headline"]["verdict_reason"] == "too_few_scored"
 
 
 def test_held_out_start_expired_key_returns_409(signed_in_client, user, lock):
@@ -2988,13 +3031,21 @@ def test_compare_calls_the_training_change_worse_or_too_few(
     assert went_worse["basis"] == "training"
     assert went_worse["verdict"] == "no_held_out"
     assert went_worse["delta"] == -1.0
-    assert went_worse["training"] == {"delta": -1.0, "verdict": "worse"}
+    assert went_worse["training"] == {
+        "delta": -1.0,
+        "verdict": "worse",
+        "verdict_reason": None,
+    }
 
     too_few = signed_in_client.get(
         _ui_url(env.id, f"compare/?runs=tr_{base.id},tr_{thin.id}")
     ).json()["headline"]
     assert too_few["verdict"] == "no_held_out"
-    assert too_few["training"] == {"delta": -1.0, "verdict": "not enough to tell"}
+    assert too_few["training"] == {
+        "delta": -1.0,
+        "verdict": "not enough to tell",
+        "verdict_reason": "too_few_scored",
+    }
 
 
 def test_runs_list_puts_the_untagged_bucket_first_and_counts_named_runs(

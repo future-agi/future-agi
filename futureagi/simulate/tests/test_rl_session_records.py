@@ -803,7 +803,11 @@ class TestRlAccessScreen:
         )
         assert ws_row.is_valid(), ws_row.errors
         cmp_train = RlUiCompareTrainingSerializer(
-            data={"delta": None, "verdict": "not enough to tell"}
+            data={
+                "delta": None,
+                "verdict": "not enough to tell",
+                "verdict_reason": "too_few_scored",
+            }
         )
         assert cmp_train.is_valid(), cmp_train.errors
         cmp_head = RlUiCompareHeadlineSerializer(
@@ -811,8 +815,13 @@ class TestRlAccessScreen:
                 "basis": "training",
                 "baseline": "first",
                 "delta": None,
-                "verdict": "no_held_out",
-                "training": {"delta": None, "verdict": "not enough to tell"},
+                "verdict": None,
+                "verdict_reason": "reward_versions_differ",
+                "training": {
+                    "delta": None,
+                    "verdict": None,
+                    "verdict_reason": "reward_versions_differ",
+                },
             }
         )
         assert cmp_head.is_valid(), cmp_head.errors

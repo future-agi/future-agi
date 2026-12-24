@@ -1441,17 +1441,24 @@ _MIN_SCORED_TO_CALL = 3
 _MIN_DELTA_TO_CALL = 0.10
 
 
-def _verdict(delta: float | None, baseline_scored: int, target_scored: int) -> str:
+def _call(
+    delta: float | None, baseline_scored: int, target_scored: int
+) -> tuple[str, str | None]:
     """One check for every compared score: a change of 10 points or more, with at least
-    three scored on each side, is a call; anything less is not enough to tell."""
+    three scored on each side, is a call; anything less is not enough to tell, with why."""
     if (
-        delta is not None
-        and baseline_scored >= _MIN_SCORED_TO_CALL
-        and target_scored >= _MIN_SCORED_TO_CALL
-        and abs(delta) >= _MIN_DELTA_TO_CALL
+        delta is None
+        or baseline_scored < _MIN_SCORED_TO_CALL
+        or target_scored < _MIN_SCORED_TO_CALL
     ):
-        return "improved" if delta > 0 else "worse"
-    return "not enough to tell"
+        return "not enough to tell", "too_few_scored"
+    if abs(delta) < _MIN_DELTA_TO_CALL:
+        return "not enough to tell", "change_too_small"
+    return ("improved" if delta > 0 else "worse"), None
+
+
+def _verdict(delta: float | None, baseline_scored: int, target_scored: int) -> str:
+    return _call(delta, baseline_scored, target_scored)[0]
 
 
 def compare_runs(
@@ -1539,11 +1546,30 @@ def compare_runs(
         if base_tr is not None and tgt_tr is not None
         else None
     )
+    versions = [
+        sorted(
+            {
+                p.reward_version
+                for p in c["points"] + _held_out_points(c["held_out_eval"])
+                if p.scored and p.reward_version
+            }
+        )
+        for c in compared
+    ]
+    # Rewards scored under different definitions are not compared: no call is made.
+    versions_differ = any(one != versions[0] for one in versions)
+
+    def called(*scores) -> dict[str, str | None]:
+        if versions_differ:
+            return {"verdict": None, "verdict_reason": "reward_versions_differ"}
+        verdict, reason = _call(*scores)
+        return {"verdict": verdict, "verdict_reason": reason}
+
     # The training row's own delta and call, the same check as held-out, whichever basis
     # the headline takes.
     training = {
         "delta": training_delta,
-        "verdict": _verdict(
+        **called(
             training_delta,
             baseline["training_scored"],
             target_item["training_scored"],
@@ -1564,7 +1590,7 @@ def compare_runs(
             "basis": "held_out",
             "baseline": baseline["run_ref"],
             "delta": delta,
-            "verdict": _verdict(
+            **called(
                 delta, baseline["held_out_graded"], target_item["held_out_graded"]
             ),
             "training": training,
@@ -1576,7 +1602,10 @@ def compare_runs(
             "basis": "training",
             "baseline": baseline["run_ref"],
             "delta": training_delta,
-            "verdict": "no_held_out",
+            "verdict": None if versions_differ else "no_held_out",
+            "verdict_reason": "reward_versions_differ"
+            if versions_differ
+            else "no_held_out",
             "training": training,
         }
 
@@ -1613,7 +1642,9 @@ def compare_runs(
         b_rate = by_run[0]["pass_rate"]
         t_scored = by_run[-1]["scored"]
         t_rate = by_run[-1]["pass_rate"]
-        if (
+        if versions_differ:
+            pass
+        elif (
             b_scored < _MIN_SCORED_TO_CALL
             or t_scored < _MIN_SCORED_TO_CALL
             or b_rate is None
@@ -1638,16 +1669,11 @@ def compare_runs(
                 "name": c["name"],
                 "held_out": c["held_out"],
                 "training_pass_rate": c["training_pass_rate"],
-                "reward_versions": sorted(
-                    {
-                        p.reward_version
-                        for p in c["points"] + _held_out_points(c["held_out_eval"])
-                        if p.scored and p.reward_version
-                    }
-                ),
+                "reward_versions": versions[idx],
             }
-            for c in compared
+            for idx, c in enumerate(compared)
         ],
+        "reward_versions_differ": versions_differ,
         "headline": headline,
         "counts": counts,
         "scenarios": scenarios_out,
