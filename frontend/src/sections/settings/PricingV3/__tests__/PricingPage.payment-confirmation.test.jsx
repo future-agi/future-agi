@@ -79,6 +79,23 @@ const waiting = (extra) => ({
   },
 });
 
+// The window may ask for the amount before the add-on is added.
+const answerAdd = (reply) =>
+  mockPost.mockImplementation((url) =>
+    Promise.resolve(
+      String(url).includes("preview")
+        ? {
+            data: {
+              result: {
+                estimated_charge_today_usd: 1,
+                preview_source: "stripe",
+              },
+            },
+          }
+        : reply,
+    ),
+  );
+
 const messages = () => enqueueSnackbar.mock.calls.map(([text]) => text);
 
 function at(search) {
@@ -100,7 +117,9 @@ async function renderPlans(plan) {
 
 async function addSecurityPack() {
   fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
-  fireEvent.click(await screen.findByRole("button", { name: /^Add for / }));
+  const confirm = await screen.findByRole("button", { name: /^Add for / });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
 }
 
 describe("a payment the bank wants confirmed", () => {
@@ -133,7 +152,7 @@ describe("a payment the bank wants confirmed", () => {
 
   it("opens the confirmation page for an add-on", async () => {
     const location = at("");
-    mockPost.mockResolvedValue(waiting({ checkout_url: INVOICE_URL }));
+    answerAdd(waiting({ checkout_url: INVOICE_URL }));
     await renderPlans("business");
     await addSecurityPack();
 
@@ -142,7 +161,7 @@ describe("a payment the bank wants confirmed", () => {
   });
 
   it("does not call an add-on active before the payment is confirmed", async () => {
-    mockPost.mockResolvedValue(waiting());
+    answerAdd(waiting());
     await renderPlans("business");
     await addSecurityPack();
 
@@ -170,7 +189,7 @@ describe("a payment that went through", () => {
   });
 
   it("names the add-on, not the plan under it", async () => {
-    mockPost.mockResolvedValue({
+    answerAdd({
       data: { result: { action: "added", plan: "business" } },
     });
     await renderPlans("business");
