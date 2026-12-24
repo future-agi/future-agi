@@ -64,7 +64,7 @@ func heldBodyRequest(path, key string, body io.Reader) *http.Request {
 }
 
 // rawBodyCopies counts, from the memory profile, the copies of a body of size
-// bytes that this package read: how many were ever made by a handler, and how many
+// bytes that the gateway read: how many were ever made by a handler, and how many
 // are alive now. A profile samples every allocation this large.
 func rawBodyCopies(size int) (byHandler, alive int64) {
 	for range 3 {
@@ -91,7 +91,8 @@ func rawBodyCopies(size int) (byHandler, alive int64) {
 			switch {
 			case frame.Function == "io.ReadAll":
 				read = true
-			case read && (strings.Contains(frame.Function, "server.(*Handlers).") || strings.Contains(frame.Function, "enforceCallerMetadata")):
+			case read && (strings.Contains(frame.Function, "server.(*Handlers).") || strings.Contains(frame.Function, "enforceCallerMetadata") ||
+				strings.HasSuffix(frame.Function, ".readRequestModel")):
 				reader = frame.Function
 			}
 		}
@@ -111,6 +112,32 @@ func rawBodyCopies(size int) (byHandler, alive int64) {
 func TestRawBodyIsFreeWhileTheProviderWorks(t *testing.T) {
 	const size = 8 << 20
 	arrived, release := make(chan struct{}, 1), make(chan struct{})
+	check := func(t *testing.T, srv *Server, r *http.Request) {
+		t.Helper()
+		madeBefore, aliveBefore := rawBodyCopies(size)
+		answered := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, r)
+			answered <- w
+		}()
+		select {
+		case <-arrived:
+		case w := <-answered:
+			t.Fatalf("answered before the provider: %d %.300s", w.Code, w.Body)
+		case <-time.After(time.Minute):
+			t.Fatal("the provider got no call")
+		}
+		made, alive := rawBodyCopies(size)
+		release <- struct{}{}
+		<-answered
+		if made -= madeBefore; made != 0 {
+			t.Errorf("the handler made %d copies of the body, want the one read in front of it", made)
+		}
+		if alive -= aliveBefore; alive != 0 {
+			t.Errorf("%d raw copies of the body are alive while the provider works, want 0", alive)
+		}
+	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			_, _ = io.Copy(io.Discard, r.Body)
@@ -137,33 +164,24 @@ func TestRawBodyIsFreeWhileTheProviderWorks(t *testing.T) {
 		{"messages, enforced metadata", "/v1/messages", heldBodyLoggedKey, `{"model":"claude-held","max_tokens":16,` + user + `}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			madeBefore, aliveBefore := rawBodyCopies(size)
 			head, tail, _ := strings.Cut(tc.body, "FILL")
-			answered := make(chan *httptest.ResponseRecorder, 1)
-			go func() {
-				w := httptest.NewRecorder()
-				fill := io.LimitReader(repeatedByte('A'), size)
-				srv.httpServer.Handler.ServeHTTP(w, heldBodyRequest(tc.path, tc.key, io.MultiReader(strings.NewReader(head), fill, strings.NewReader(tail))))
-				answered <- w
-			}()
-			select {
-			case <-arrived:
-			case w := <-answered:
-				t.Fatalf("answered before the provider: %d %.300s", w.Code, w.Body)
-			case <-time.After(time.Minute):
-				t.Fatal("the provider got no call")
-			}
-			made, alive := rawBodyCopies(size)
-			release <- struct{}{}
-			<-answered
-			if made -= madeBefore; made != 0 {
-				t.Errorf("the handler made %d copies of the body, want the one read in front of it", made)
-			}
-			if alive -= aliveBefore; alive != 0 {
-				t.Errorf("%d raw copies of the body are alive while the provider works, want 0", alive)
-			}
+			fill := io.LimitReader(repeatedByte('A'), size)
+			check(t, srv, heldBodyRequest(tc.path, tc.key, io.MultiReader(strings.NewReader(head), fill, strings.NewReader(tail))))
 		})
 	}
+
+	// A license call is read once more, in front of the guard.
+	license, public := signLicenseToken(t, "turing_small")
+	licensed := newHeldBodyServer(t, upstream.URL, func(cfg *config.Config) {
+		cfg.LicenseAuth = config.LicenseAuthConfig{Enabled: true, PublicKey: public}
+		openai := cfg.Providers["openai"]
+		openai.Models = append(openai.Models, "turing_small")
+		cfg.Providers["openai"] = openai
+	})
+	t.Run("license", func(t *testing.T) {
+		body := `{"model":"turing_small","messages":[{"role":"user","content":"` + strings.Repeat("A", size) + `"}]}`
+		check(t, licensed, heldBodyRequest("/v1/chat/completions", license, strings.NewReader(body)))
+	})
 }
 
 type repeatedByte byte

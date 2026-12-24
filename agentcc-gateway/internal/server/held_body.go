@@ -11,9 +11,9 @@ import (
 // body, but takeBody gets the bytes themselves and leaves none behind: every copy
 // of the request shares this object, so none of them keeps the bytes alive.
 type heldBody struct {
-	io.Closer        // the body the bytes came from
-	rest      []byte // what is not read yet
-	taken     bool
+	source io.Closer // the body the bytes came from, until Close
+	rest   []byte    // what is not read yet
+	taken  bool
 }
 
 // errBodyTaken is a fault of the gateway: code that read a body after its handler
@@ -33,6 +33,14 @@ func (b *heldBody) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// Close lets go of the source: it can hold the bytes too, when a check in front
+// read them and put them back.
+func (b *heldBody) Close() error {
+	source := b.source
+	b.source = http.NoBody
+	return source.Close()
+}
+
 // peekBody returns the body of r, up to one byte past limit, and leaves it for the
 // next reader. The caller must not change the bytes.
 func peekBody(r *http.Request, limit int64) ([]byte, error) {
@@ -43,7 +51,7 @@ func peekBody(r *http.Request, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.Body = &heldBody{Closer: r.Body, rest: raw}
+	r.Body = &heldBody{source: r.Body, rest: raw}
 	return raw, nil
 }
 
