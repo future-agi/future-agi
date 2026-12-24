@@ -12,7 +12,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { createEmbedBridge } from "./bridge";
-import { HELLO_TIMEOUT_MS, diagnoseMissingHello } from "./diagnosis";
+import {
+  DIAGNOSIS,
+  HELLO_TIMEOUT_MS,
+  LOAD_AGAIN,
+  STILL_LOADING,
+  diagnoseMissingHello,
+} from "./diagnosis";
 import { EMBED_STATUS, GATE_EVENT, nextEmbedStatus } from "./gate-status";
 import { childPathFromParent, parentPathFromChild } from "./route-sync";
 
@@ -41,8 +47,28 @@ export { EMBED_STATUS };
 // user reconnects (retry).
 export const NO_KEY_GATE_TIMEOUT_MS = 8000;
 
-const keyCheckTimeoutMs = (noKeyTimeoutMs) =>
-  noKeyTimeoutMs > 0 ? noKeyTimeoutMs : NO_KEY_GATE_TIMEOUT_MS;
+//
+// A child that asks its own server again after a failed answer (the Console)
+// needs longer than that; its surface names the bound with `keyCheckTimeoutMs`.
+const keyCheckBound = ({ keyCheckTimeoutMs, noKeyTimeoutMs }) => {
+  if (keyCheckTimeoutMs > 0) return keyCheckTimeoutMs;
+  return noKeyTimeoutMs > 0 ? noKeyTimeoutMs : NO_KEY_GATE_TIMEOUT_MS;
+};
+
+// While a surface says that nothing is there, how often its `explainNoHello` is
+// asked whether that has changed.
+export const RETURN_CHECK_MS = 15000;
+
+// A frame may load itself once more (LOAD_AGAIN), and again only after its page
+// has been connected for this long. A hello is not enough: a page that says
+// hello and then breaks would be loaded without end.
+export const LOADED_WELL_MS = 60000;
+
+const WAITING = new Set([
+  EMBED_STATUS.connecting,
+  EMBED_STATUS.checking,
+  EMBED_STATUS.diagnosing,
+]);
 
 export function useEmbedSession({
   frameRef,
@@ -62,6 +88,9 @@ export function useEmbedSession({
   onBadge,
   helloTimeoutMs = HELLO_TIMEOUT_MS,
   noKeyTimeoutMs = NO_KEY_GATE_TIMEOUT_MS,
+  keyCheckTimeoutMs,
+  explainNoHello,
+  slowAfterMs,
   requireGate = false,
   requireDoc = false,
 }) {
@@ -70,6 +99,11 @@ export function useEmbedSession({
   const [status, setStatus] = useState(EMBED_STATUS.connecting);
   const [diagnosis, setDiagnosis] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  // This attempt has been waiting for longer than slowAfterMs.
+  const [slow, setSlow] = useState(false);
+  // The frame was loaded once more by itself (LOAD_AGAIN; see LOADED_WELL_MS).
+  const loadedAgain = useRef(false);
+  const startOver = useRef(() => {});
 
   const bridgeRef = useRef(null);
   const helloSeen = useRef(false);
@@ -79,6 +113,14 @@ export function useEmbedSession({
   const checkingKey = useRef(false);
   // This attempt's bound for a key passed with no word from the child.
   const keyCheckLapsed = useRef(false);
+  // A key was handed to the current document.
+  const keyHanded = useRef(false);
+  // The child has said that it gave up on a key it was handed. For one that
+  // asks again by itself (keyCheckTimeoutMs), a further key does not bring the
+  // long "checking" back: Reconnect stays until the child says "ready". A
+  // child that says "needs-key" before it was handed any has not given up: the
+  // first key it gets still opens it.
+  const childGaveUp = useRef(false);
   // Cancels the running wait for a hello.
   const stopHelloWait = useRef(() => {});
   // The frame element fired a load event (so a bridge started later knows).
@@ -104,6 +146,8 @@ export function useEmbedSession({
     navigate,
     basePath,
     noKeyTimeoutMs,
+    keyCheckTimeoutMs,
+    explainNoHello,
     requireGate,
     frameSrc,
     probePath,
@@ -142,7 +186,7 @@ export function useEmbedSession({
           checkingKey.current = false;
           step({ kind: GATE_EVENT.noVerdict });
         },
-        forKey ? keyCheckTimeoutMs(bound) : bound,
+        forKey ? keyCheckBound(latest.current) : bound,
       );
     },
     [step],
@@ -154,6 +198,10 @@ export function useEmbedSession({
   }, []);
 
   // Waits helloTimeoutMs for a hello. None: find out why, then show the cause.
+  // A surface's own `explainNoHello` is asked first: it can say that the page is
+  // still loading (the wait goes on, and it is asked again after the same
+  // time), have the frame loaded once more, name the cause, or leave it to the
+  // shared diagnosis.
   const waitForHello = useCallback(() => {
     cancelHelloWait();
     helloSeen.current = false;
@@ -163,19 +211,42 @@ export function useEmbedSession({
       probePath: probe,
       helloTimeoutMs: timeoutMs,
     } = latest.current;
-    const timer = setTimeout(async () => {
-      if (helloSeen.current || cancelled) return;
-      setStatus(EMBED_STATUS.diagnosing);
-      const result = await diagnoseMissingHello({ src, probePath: probe });
-      if (cancelled || helloSeen.current) return;
+    const startedAt = Date.now();
+    const over = () => cancelled || helloSeen.current;
+    const look = async () => {
+      if (over()) return;
+      const cause = await latest.current.explainNoHello?.({
+        src,
+        loaded: frameLoaded.current,
+        waitedMs: Date.now() - startedAt,
+        frame: frameRef.current,
+        loadedAgain: loadedAgain.current,
+      });
+      if (over()) return;
+      if (cause === STILL_LOADING) {
+        timer = setTimeout(look, timeoutMs);
+        return;
+      }
+      if (cause === LOAD_AGAIN && !loadedAgain.current) {
+        loadedAgain.current = true;
+        startOver.current();
+        return;
+      }
+      const named = cause && cause !== LOAD_AGAIN;
+      if (!named) setStatus(EMBED_STATUS.diagnosing);
+      const result = named
+        ? { cause }
+        : await diagnoseMissingHello({ src, probePath: probe });
+      if (over()) return;
       setDiagnosis(result);
       setStatus(EMBED_STATUS.timeout);
-    }, timeoutMs);
+    };
+    let timer = setTimeout(look, timeoutMs);
     stopHelloWait.current = () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cancelHelloWait]);
+  }, [cancelHelloWait, frameRef]);
 
   // The bridge lives as long as the frame's origin does.
   useEffect(() => {
@@ -219,6 +290,8 @@ export function useEmbedSession({
             // A new document (requireDoc): what the old one was handed or
             // proved ends, and so do the bounds that waited on it.
             clearNoKeyTimer();
+            keyHanded.current = false;
+            childGaveUp.current = false;
             setDiagnosis(null);
             step(event);
             // Load waits for a live proof/new hello; an early replacement
@@ -226,10 +299,13 @@ export function useEmbedSession({
             waitForHello();
             break;
           case GATE_EVENT.keySent:
+            keyHanded.current = true;
             if (latest.current.requireGate) {
               // Its bound already passed unanswered: another key is the same
               // unconfirmed attempt and must not bring "checking" back.
               if (keyCheckLapsed.current) break;
+              if (childGaveUp.current && latest.current.keyCheckTimeoutMs > 0)
+                break;
               step(event);
               // Only the child's gate can say the key works.
               awaitVerdict({ forKey: true });
@@ -244,6 +320,8 @@ export function useEmbedSession({
             break;
           case GATE_EVENT.gate:
             clearNoKeyTimer();
+            childGaveUp.current =
+              event.state === "needs-key" && keyHanded.current;
             step(event);
             break;
           case "route": {
@@ -346,9 +424,29 @@ export function useEmbedSession({
     latest.current.onStatusChange?.(status, diagnosis);
   }, [status, diagnosis]);
 
+  // One wait from the frame's start to an answer, whatever step it is in.
+  const waiting = WAITING.has(status);
+  useEffect(() => {
+    setSlow(false);
+    if (!waiting || !slowAfterMs) return undefined;
+    const timer = setTimeout(() => setSlow(true), slowAfterMs);
+    return () => clearTimeout(timer);
+  }, [attempt, waiting, slowAfterMs]);
+
+  const connected = status === EMBED_STATUS.connected;
+  useEffect(() => {
+    if (!connected) return undefined;
+    const timer = setTimeout(() => {
+      loadedAgain.current = false;
+    }, LOADED_WELL_MS);
+    return () => clearTimeout(timer);
+  }, [connected, attempt]);
+
   // Reloads the frame and starts a fresh handshake and timer.
-  const retry = useCallback(() => {
+  const reload = useCallback(() => {
     clearNoKeyTimer();
+    keyHanded.current = false;
+    childGaveUp.current = false;
     // A new frame element: its document has not loaded yet.
     frameLoaded.current = false;
     const bridge = bridgeRef.current;
@@ -362,6 +460,43 @@ export function useEmbedSession({
     setStatus(EMBED_STATUS.connecting);
     setAttempt((n) => n + 1);
   }, [clearNoKeyTimer]);
+  startOver.current = reload;
+  // The person's own retry: the frame may load itself once more again.
+  const retry = useCallback(() => {
+    loadedAgain.current = false;
+    reload();
+  }, [reload]);
 
-  return { status, diagnosis, attempt, retry, onFrameLoad };
+  // Nothing was there, and the surface says so. A surface that can tell
+  // (`explainNoHello`) is asked now and then, and as soon as the browser is
+  // online again; once the page is there, the frame is loaded by itself. Not
+  // where the page was there all along: another load changes nothing then.
+  const gone =
+    status === EMBED_STATUS.timeout && diagnosis?.cause !== DIAGNOSIS.tooSlow;
+  useEffect(() => {
+    if (!gone || loadedAgain.current || !latest.current.explainNoHello)
+      return undefined;
+    let over = false;
+    const look = async () => {
+      const cause = await latest.current.explainNoHello({
+        src: latest.current.frameSrc,
+        loaded: true,
+        waitedMs: 0,
+        frame: null,
+        loadedAgain: false,
+      });
+      if (over || cause !== LOAD_AGAIN) return;
+      loadedAgain.current = true;
+      reload();
+    };
+    const timer = setInterval(look, RETURN_CHECK_MS);
+    window.addEventListener("online", look);
+    return () => {
+      over = true;
+      clearInterval(timer);
+      window.removeEventListener("online", look);
+    };
+  }, [gone, reload]);
+
+  return { status, diagnosis, attempt, slow, retry, onFrameLoad };
 }

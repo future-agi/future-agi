@@ -58,6 +58,7 @@ type Config struct {
 	Routing       RoutingConfig             `yaml:"routing" json:"routing"`
 	RBAC          RBACConfig                `yaml:"rbac" json:"rbac"`
 	Budgets       BudgetsConfig             `yaml:"budgets" json:"budgets"`
+	Batches       BatchesConfig             `yaml:"batches" json:"batches"`
 	Audit         AuditConfig               `yaml:"audit" json:"audit"`
 	OTel          OTelConfig                `yaml:"otel" json:"otel"`
 	Prometheus    PrometheusConfig          `yaml:"prometheus" json:"prometheus"`
@@ -77,6 +78,7 @@ type Config struct {
 	MCP           MCPConfig                 `yaml:"mcp" json:"mcp"`
 	A2A           A2AConfig                 `yaml:"a2a" json:"a2a"`
 	Redis         RedisStateConfig          `yaml:"redis" json:"redis"`
+	StateDir      StateDirConfig            `yaml:"state_dir" json:"state_dir"`
 	Managed       ManagedConfig             `yaml:"managed" json:"managed"`
 	Catalog       CatalogConfig             `yaml:"catalog" json:"catalog"`
 	Generations   GenerationsConfig         `yaml:"generations" json:"generations"`
@@ -1036,19 +1038,40 @@ type ServerConfig struct {
 	ShutdownTimeout    time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
 	MaxRequestBodySize int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
 	MaxHeaderBytes     int           `yaml:"max_header_bytes" json:"max_header_bytes"`
-	// MaxInFlight caps concurrent data-plane requests; past it the gateway
-	// answers 503 with Retry-After: 1 before any auth or quota Redis work.
+	// MaxInFlight caps concurrent data-plane requests. Past MaxInFlightCeiling
+	// the gateway answers 503 with Retry-After: 1 before any auth or quota
+	// Redis work; the ceiling is MaxInFlight itself when an operator set it.
 	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
 	// AGENTCC_MAX_IN_FLIGHT overrides it.
 	MaxInFlight int `yaml:"max_in_flight" json:"max_in_flight"`
-	// MaxInFlightPerOrg caps concurrent data-plane requests for a single
-	// authenticated organization (or orgless key) so one tenant's slow or
-	// retrying provider cannot consume all MaxInFlight slots. When 0 (the
-	// default), it derives from MaxInFlight via DefaultMaxInFlightPerOrg.
-	// A negative value disables the per-org cap. AGENTCC_MAX_IN_FLIGHT_PER_ORG
-	// overrides it.
-	MaxInFlightPerOrg     int           `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
-	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
+	// maxInFlightSet: the file or the environment gave MaxInFlight, also when
+	// it gave the default's number.
+	maxInFlightSet bool
+	// MaxInFlightPerOrg is the number of slots a single authenticated
+	// organization (or orgless key) keeps when the gateway is full, so one
+	// tenant's slow or retrying provider cannot shut the others out: at the
+	// default MaxInFlight, organizations below it still get slots, up to
+	// MaxInFlightCeiling. When 0 (the default), it is a quarter of the default
+	// MaxInFlight and limits nobody below MaxInFlight, so an organization alone
+	// may use every slot. With a MaxInFlight an operator set, 0 means no share:
+	// one organization can hold every slot. A positive value is also a cap that
+	// holds at any time, on an empty gateway too, except for each internal
+	// key without an organization in auth.keys, which can still fill the
+	// gateway. A negative value turns it and the extra slots off.
+	// AGENTCC_MAX_IN_FLIGHT_PER_ORG overrides it.
+	MaxInFlightPerOrg int `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
+	// MaxInFlightBodyBytes caps total request body bytes currently in progress
+	// across all data-plane requests; past it the gateway answers 503 with
+	// Retry-After: 1. Defaults to DefaultMaxInFlightBodyBytes; 0 or less turns
+	// the total body-byte gate off. AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
+	// MaxOrgInFlightBodyBytes caps total request body bytes currently in
+	// progress for a single authenticated org; past it that org's excess
+	// requests get 503 with Retry-After: 1 without affecting other orgs.
+	// Defaults to DefaultMaxOrgInFlightBodyBytes; 0 or less turns the per-org
+	// body-byte gate off. AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxOrgInFlightBodyBytes int64         `yaml:"max_org_in_flight_body_bytes" json:"max_org_in_flight_body_bytes"`
+	DefaultRequestTimeout   time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
 	// asks for in x-agentcc-timeout or a per-model timeout states. Unset, it
@@ -1273,11 +1296,12 @@ type CacheConfig struct {
 	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
-// SemanticCacheConfig controls semantic similarity caching.
+// SemanticCacheConfig controls the text-match (L2) cache, which answers a
+// prompt from a stored one with the same words in the same order.
 type SemanticCacheConfig struct {
 	Enabled    bool           `yaml:"enabled" json:"enabled"`
 	Backend    string         `yaml:"backend" json:"backend"`     // "memory" (default), "qdrant", "weaviate", "pinecone"
-	Threshold  float64        `yaml:"threshold" json:"threshold"` // 0.0-1.0 cosine similarity
+	Threshold  float64        `yaml:"threshold" json:"threshold"` // accepted, has no effect
 	Dimensions int            `yaml:"dimensions" json:"dimensions"`
 	MaxEntries int            `yaml:"max_entries" json:"max_entries"`
 	Qdrant     QdrantConfig   `yaml:"qdrant" json:"qdrant"`
@@ -2020,24 +2044,22 @@ func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
 
-// DefaultMaxInFlightPerOrg derives the per-organization concurrent request
-// ceiling from the global MaxInFlight limit so no single organization can
-// consume all slots. When globalLimit <= 1, no separate per-org cap applies.
-func DefaultMaxInFlightPerOrg(globalLimit int) int {
-	if globalLimit <= 1 {
-		return 0
+// MaxInFlightCeiling is the number of requests past which every caller is
+// refused: the default MaxInFlight and half as much again, which only
+// organizations below their share may use. A MaxInFlight an operator set is
+// never exceeded, and without a per-org share it is MaxInFlight too.
+func (s ServerConfig) MaxInFlightCeiling() int {
+	if s.maxInFlightSet || s.MaxInFlight <= 0 || s.EffectiveMaxInFlightPerOrg() <= 0 {
+		return s.MaxInFlight
 	}
-	perOrg := globalLimit / 2
-	if perOrg < 1 {
-		return 1
-	}
-	return perOrg
+	return s.MaxInFlight + s.MaxInFlight/2
 }
 
 // EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
-// request cap: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
-// when MaxInFlight > 0), 0 when disabled by a negative value, or the default
-// fraction of MaxInFlight when unset (0).
+// request share: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
+// when MaxInFlight > 0), 0 when disabled by a negative value, or, when unset
+// (0), a quarter of the default MaxInFlight and 0 for a MaxInFlight an operator
+// set.
 func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
 	if s.MaxInFlightPerOrg < 0 {
 		return 0
@@ -2048,8 +2070,21 @@ func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
 		}
 		return s.MaxInFlightPerOrg
 	}
-	return DefaultMaxInFlightPerOrg(s.MaxInFlight)
+	if s.maxInFlightSet {
+		return 0
+	}
+	return s.MaxInFlight / 4
 }
+
+const (
+	// DefaultMaxInFlightBodyBytes caps total request body bytes in progress
+	// across all data-plane requests (256 MiB).
+	DefaultMaxInFlightBodyBytes int64 = 256 << 20
+	// DefaultMaxOrgInFlightBodyBytes caps request body bytes in progress for a
+	// single authenticated org (64 MiB), keeping one org from saturating the
+	// replica's memory budget for other orgs.
+	DefaultMaxOrgInFlightBodyBytes int64 = 64 << 20
+)
 
 // loadDefaults contains only defaults compatible with an existing deployment.
 func loadDefaults() *Config {
@@ -2064,9 +2099,11 @@ func loadDefaults() *Config {
 			IdleTimeout:           120 * time.Second,
 			ShutdownTimeout:       30 * time.Second,
 			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
-			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
-			MaxInFlight:           DefaultMaxInFlight(),
-			DefaultRequestTimeout: 60 * time.Second,
+			MaxHeaderBytes:          1 << 20, // 1MB (matches Go's default)
+			MaxInFlight:             DefaultMaxInFlight(),
+			MaxInFlightBodyBytes:    DefaultMaxInFlightBodyBytes,
+			MaxOrgInFlightBodyBytes: DefaultMaxOrgInFlightBodyBytes,
+			DefaultRequestTimeout:   60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
 			TLS: ServerTLSConfig{
@@ -2331,8 +2368,12 @@ func loadFromFile(cfg *Config, path string) error {
 			return err
 		}
 	}
-	// A pointer distinguishes an explicit false from an omitted setting.
+	// A pointer distinguishes an explicit false, or the default's own number,
+	// from an omitted setting.
 	var presence struct {
+		Server struct {
+			MaxInFlight *int `yaml:"max_in_flight"`
+		} `yaml:"server"`
 		MCP struct {
 			Enabled *bool `yaml:"enabled"`
 		} `yaml:"mcp"`
@@ -2341,6 +2382,7 @@ func loadFromFile(cfg *Config, path string) error {
 		return err
 	}
 	cfg.mcpEnabledSet = presence.MCP.Enabled != nil
+	cfg.Server.maxInFlightSet = presence.Server.MaxInFlight != nil
 	return nil
 }
 
@@ -2549,13 +2591,29 @@ func envDuration(name string, dst *time.Duration) {
 	*dst = d
 }
 
-// envInt is envDuration for a plain integer.
-func envInt(name string, dst *int) {
+// envInt is envDuration for a plain integer. It reports whether it set dst.
+func envInt(name string, dst *int) bool {
+	v := os.Getenv(name)
+	if v == "" {
+		return false
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		slog.Warn("ignoring environment variable: not a whole number",
+			"env", name, "value", v)
+		return false
+	}
+	*dst = n
+	return true
+}
+
+// envInt64 is envInt for a 64-bit integer.
+func envInt64(name string, dst *int64) {
 	v := os.Getenv(name)
 	if v == "" {
 		return
 	}
-	n, err := strconv.Atoi(v)
+	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil {
 		slog.Warn("ignoring environment variable: not a whole number",
 			"env", name, "value", v)
@@ -2594,8 +2652,12 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.PoolSize = DefaultRedisPoolSize()
 	}
 	envInt("AGENTCC_REDIS_POOL_SIZE", &cfg.Redis.PoolSize)
-	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
+	if envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight) {
+		cfg.Server.maxInFlightSet = true
+	}
 	envInt("AGENTCC_MAX_IN_FLIGHT_PER_ORG", &cfg.Server.MaxInFlightPerOrg)
+	envInt64("AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxInFlightBodyBytes)
+	envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
@@ -2731,10 +2793,12 @@ func loadFromEnv(cfg *Config) {
 		}
 	}
 
+	cfg.StateDir.loadEnv()
 	envInt("AGENTCC_CACHE_MAX_SIZE_BYTES", &cfg.Cache.MaxSizeBytes)
 	envInt("AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES", &cfg.Cache.Semantic.MaxSizeBytes)
 
 	loadCatalogueFamiliesEnv(cfg)
+	cfg.Batches.loadEnv()
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
 		cfg.Managed.UpstreamUserHashKey = v
 	}
@@ -2829,6 +2893,9 @@ func (c *Config) Validate() error {
 		slog.Warn("control-plane sync_interval clamped to 60s for revocation freshness")
 		c.ControlPlane.SyncInterval = time.Minute
 	}
+	if err := c.Batches.validate(); err != nil {
+		return err
+	}
 	if err := validateCatalogueFamilies(c.Managed.CatalogueFamilies); err != nil {
 		return err
 	}
@@ -2841,6 +2908,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.StateDir.validate(); err != nil {
 		return err
 	}
 	if err := c.validateAdmin(); err != nil {

@@ -47,6 +47,7 @@ import {
   lastRun,
   ownerLabel,
   relativeTime,
+  reportsSpend,
   statusLabel,
   typeLabel,
 } from "./lib/format";
@@ -151,12 +152,15 @@ function EnvironmentsTable({ agent }) {
 
 EnvironmentsTable.propTypes = { agent: PropTypes.object.isRequired };
 
-function ActivityTiles({ activity }) {
+function ActivityTiles({ activity, showSpend }) {
   return (
     <Box
       sx={{
         display: "grid",
-        gridTemplateColumns: { xs: "repeat(2, 1fr)", md: "repeat(5, 1fr)" },
+        gridTemplateColumns: {
+          xs: "repeat(2, 1fr)",
+          md: `repeat(${showSpend ? 5 : 4}, 1fr)`,
+        },
         gap: 1.5,
       }}
     >
@@ -175,11 +179,13 @@ function ActivityTiles({ activity }) {
         label="Failure rate"
         value={failureRate(activity)}
       />
-      <Tile
-        testId="activity-spend"
-        label="Estimated spend"
-        value={estimatedSpend(activity?.costUsd24h)}
-      />
+      {showSpend && (
+        <Tile
+          testId="activity-spend"
+          label="Estimated spend"
+          value={estimatedSpend(activity?.costUsd24h)}
+        />
+      )}
       <Tile
         testId="activity-last-run"
         label="Last run"
@@ -189,7 +195,10 @@ function ActivityTiles({ activity }) {
   );
 }
 
-ActivityTiles.propTypes = { activity: PropTypes.object };
+ActivityTiles.propTypes = {
+  activity: PropTypes.object,
+  showSpend: PropTypes.bool,
+};
 
 function TracesLink({ name, href }) {
   return (
@@ -706,7 +715,10 @@ export default function AgentRecordPage() {
               <EnvironmentsTable agent={agent} />
             </Section>
             <Section title="Activity (24 h)">
-              <ActivityTiles activity={agent.activity} />
+              <ActivityTiles
+                activity={agent.activity}
+                showSpend={reportsSpend(source, agent.activity)}
+              />
             </Section>
             <Section title="Recent runs">
               {source === "local" ? (

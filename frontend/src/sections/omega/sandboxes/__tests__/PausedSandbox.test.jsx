@@ -31,6 +31,15 @@ describe.each([
   });
 });
 
+it("a sandbox that needs recovery offers Resume and no Fork, which the server refuses", async () => {
+  const sandbox = sandboxView({ state: "recovery_required" });
+  const api = fakeApi({ resume: vi.fn(async () => sandboxView()) });
+  renderSandboxes(<DetailActions sandbox={sandbox} />, { api });
+  expect(screen.queryByTestId("sandbox-fork")).toBeNull();
+  fireEvent.click(screen.getByTestId("sandbox-resume"));
+  await waitFor(() => expect(api.resume).toHaveBeenCalledTimes(1));
+});
+
 describe("the pages of a paused sandbox", () => {
   const sandbox = sandboxView({ state: "paused", pausedAt: PAUSED_AT });
 

@@ -43,9 +43,11 @@ const UserSummaryCardsSection = ({ setLastActiveDate }) => {
   const data = metricsData?.result?.[0];
   const summaryCards = getSummaryCards(data);
   useEffect(() => {
-    const parsedDate = data?.lastActive ? parseISO(data.lastActive) : null;
-    setLastActiveDate(parsedDate);
-  }, [data?.lastActive, setLastActiveDate]);
+    const parsedDate = data?.last_active ? parseISO(data.last_active) : null;
+    setLastActiveDate(
+      parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : null,
+    );
+  }, [data?.last_active, setLastActiveDate]);
 
   useEffect(() => {
     if (!cardRefs.current.length) return;
