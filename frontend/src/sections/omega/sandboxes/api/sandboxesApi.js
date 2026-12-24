@@ -22,6 +22,7 @@ import {
 
 import { sandboxMessageFacts } from "../lib/offStateCopy";
 import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "../lib/offerCopy";
+import { sayWhenOffline } from "../lib/notSent";
 import { onlyHere } from "../lib/requestPlace";
 
 /**
@@ -579,11 +580,19 @@ function isPrototypeBuild() {
  * @param {{ omegaJson?: Function, omegaFetch?: Function, openOmegaStream?: Function, prototypeBuild?: boolean }} [deps]
  */
 export function createSandboxesApi({
-  omegaJson = sharedOmegaJson,
+  omegaJson: request = sharedOmegaJson,
   omegaFetch = sharedOmegaFetch,
   openOmegaStream = sharedOpenOmegaStream,
   prototypeBuild = isPrototypeBuild(),
 } = {}) {
+  const omegaJson = async (...args) => {
+    try {
+      return await request(...args);
+    } catch (error) {
+      const method = args[1]?.method ?? "GET";
+      throw method === "GET" ? error : sayWhenOffline(error);
+    }
+  };
   // Creates, restores and snapshots carry an Idempotency-Key when the caller
   // gives one, so a retry after a lost reply replays EE's first answer
   // instead of starting a second container.

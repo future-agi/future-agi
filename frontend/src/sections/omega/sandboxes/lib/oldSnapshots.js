@@ -1,3 +1,5 @@
+import { wasNotSent } from "./notSent";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const madeAt = (snapshot) => Date.parse(snapshot?.createdAt || "");
 
@@ -124,7 +126,8 @@ export async function deleteEach(snapshots, { remove, list, onProgress }) {
   for (const { snapshot, error } of failures) {
     // A refusal says that this request deleted nothing. Any other failure
     // doesn't, and without an answer it was most likely this one.
-    const refused = error?.status >= 400 && error.status < 500;
+    const refused =
+      wasNotSent(error) || (error?.status >= 400 && error.status < 500);
     if (now ? has(now, snapshot) : refused) failed.push({ snapshot, error });
     else if (!now) unknown.push({ snapshot, error });
     else if (refused) gone += 1;

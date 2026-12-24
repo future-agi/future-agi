@@ -1,0 +1,144 @@
+import React from "react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
+import { createAssertionMinter } from "src/sections/omega/shared/sessionAssertion";
+
+import { createSandboxesApi } from "../api/sandboxesApi";
+import DetailActions from "../detail/DetailActions";
+import FileRowMenu from "../detail/FileRowMenu";
+import SnapshotsTab from "../detail/SnapshotsTab";
+import { NO_CONNECTION } from "../lib/notSent";
+import { renderSandboxes, sandboxView } from "./helpers";
+
+const sandbox = sandboxView();
+const copy = sandboxView({ id: "sbx_00000000000000000000000c" });
+const snapshot = {
+  id: "snap_0123456789abcdef01234567",
+  sandboxId: sandbox.id,
+  createdAt: "2026-10-31T12:00:00.000Z",
+  kind: "files",
+  contentAddress: { artifactId: "art_1", sha256: "a".repeat(64) },
+};
+
+/** The page's real client. `net.down` takes the connection away. */
+let net;
+function realClient() {
+  const answer = (path, method) => {
+    if (path.endsWith("/snapshots") && method === "GET")
+      return { snapshots: [snapshot] };
+    if (path.endsWith("/fork")) return { sandbox: copy };
+    if (path.includes("/files/")) return { deleted: "a.txt" };
+    if (/snap_\w+$/.test(path)) return { deleted: true };
+    return { sandbox };
+  };
+  const { omegaJson, omegaFetch } = createOmegaClient({
+    mintAssertion: createAssertionMinter({
+      post: async () => {
+        if (net.down) throw new Error("Network Error");
+        const accessToken = "omega_delegate_test";
+        return { data: { tokenType: "Bearer", accessToken, expiresIn: 45 } };
+      },
+    }),
+    fetchImpl: async (url, { method, headers }) => {
+      if (method !== "GET")
+        net.sent.push({ method, url, key: headers["Idempotency-Key"] });
+      await net.onSend?.(method);
+      if (net.down) throw new TypeError("Failed to fetch");
+      const { pathname } = new URL(url, "http://localhost");
+      return new Response(JSON.stringify(answer(pathname, method)), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  });
+  return createSandboxesApi({ omegaJson, omegaFetch });
+}
+const connection = (up) =>
+  act(async () => {
+    net.down = !up;
+    onlineManager.setOnline(up);
+  });
+const pass = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+beforeEach(() => {
+  net = { down: false, sent: [] };
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+});
+afterEach(() => {
+  onlineManager.setOnline(true);
+  vi.useRealTimers();
+});
+
+const actions = <DetailActions sandbox={sandbox} />;
+const click = async (...ids) => {
+  for (const id of ids) fireEvent.click(await screen.findByTestId(id));
+};
+
+describe("a button that is pressed without a connection", () => {
+  it.each([
+    ["Delete", actions, ["sandbox-delete"], "sandbox-delete-confirm"],
+    ["Hibernate", actions, [], "sandbox-hibernate"],
+    ["Fork", actions, [], "sandbox-fork"],
+    ["Snapshot", actions, [], "sandbox-quick-snapshot"],
+    [
+      "Delete snapshot",
+      <SnapshotsTab key="tab" sandbox={sandbox} />,
+      ["snapshot-delete"],
+      "snapshot-delete-confirm",
+    ],
+    [
+      "Delete file",
+      <FileRowMenu
+        key="menu"
+        sandboxId={sandbox.id}
+        entry={{ name: "a.txt" }}
+        path="a.txt"
+        canEdit
+      />,
+      ["file-actions", "file-action-delete"],
+      "file-delete-confirm",
+    ],
+  ])(
+    "%s says so at once and does nothing later",
+    async (_, page, way, last) => {
+      renderSandboxes(page, { api: realClient() });
+      await click(...way);
+      await screen.findByTestId(last);
+      await connection(false);
+      await click(last);
+      expect(await screen.findByText(NO_CONNECTION)).toBeInTheDocument();
+      expect(screen.queryByText(/not known|made all the same/)).toBeNull();
+      await connection(true);
+      await pass(60_000);
+      expect(net.sent).toEqual([]);
+      // Pressed again, it is done once.
+      await waitFor(() => expect(screen.getByTestId(last)).toBeEnabled());
+      await click(last);
+      await waitFor(() => expect(net.sent).toHaveLength(1));
+      await pass(5_000);
+      expect(net.sent).toHaveLength(1);
+    },
+  );
+
+  it("a copy whose answer was lost waits for the connection, with its own key", async () => {
+    renderSandboxes(actions, { api: realClient() });
+    net.onSend = async () => {
+      net.onSend = null;
+      net.down = true;
+      onlineManager.setOnline(false);
+    };
+    await click("sandbox-fork");
+    await pass(8_000);
+    expect(net.sent).toHaveLength(1);
+    await connection(true);
+    await pass(1_000);
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy.id),
+    );
+    expect(net.sent).toHaveLength(2);
+    expect(net.sent[1].key).toBe(net.sent[0].key);
+  });
+});
