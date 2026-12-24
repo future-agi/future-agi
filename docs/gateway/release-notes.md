@@ -165,6 +165,7 @@ each batch that has to run.
     -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
     app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
   ```
+
 - A file or a response that got damaged on the disk answers 410 with
   `file_damaged` or `response_damaged`, and the log names its record. After the
   next start of the gateway it answers 404. A damaged response is deleted 24
@@ -969,6 +970,64 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 **Who notices:** a script that calls these endpoints over a long window. With
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
+
+### An MCP server's token that you save in the console goes into the credential vault
+
+- `update-mcp-server`, which the console's server dialog uses, stores a new
+  token or API key in the MCP credential vault. The org config keeps only a
+  reference.
+- A save without a token keeps the stored one. `auth: {"type": "none"}` and
+  `remove-mcp-server` revoke it.
+- A save that gives the server another scheme, host or port needs the token
+  again. Without it, the answer is 400 and nothing is saved.
+- A new or changed server URL must be an absolute `http` or `https` URL without
+  a user name or password. Other values answer 400.
+- A save that is refused stores no token. Without a usable
+  `INTEGRATION_ENCRYPTION_KEY` a save with a token answers 400. With
+  `ENV_TYPE=local` and no key, the save answers 200, but the token cannot be read
+  after a restart: set the key.
+- A token that an org config already holds moves to the vault when someone saves
+  that server. No migration moves the others.
+
+Proof: `agentcc/tests/test_mcp_console_server_token.py`,
+`agentcc/tests/test_mcp_migrate_secrets_command.py`.
+
+**Who notices:** an organization with an MCP server that uses a token or an API
+key. **What to do:** first upgrade the gateway, the backend and its workers to a
+release that has this change and the one in "MCP: tool pins and shared credential
+removals run every minute". When all of them run it, do these steps once, on
+self-hosted installations too (U25):
+
+1. Run `python manage.py agentcc_mcp_migrate_secrets` without a flag. It writes
+   nothing. It prints the date that it uses as "before the vault", and how many
+   organizations it would open. It also prints a line for each organization that
+   had MCP servers before the vault and is not opened, because none of its servers
+   now matches one of those: its id and its number of servers.
+2. Decide about the access. `--apply` moves the tokens. It also sets
+   `mcp.access.default: allow` for each organization that still has an MCP server
+   from before the vault and states no default, also when it holds no token. A key
+   can then use the organization's own MCP servers on `/mcp` without a virtual
+   server. A server counts as from before the vault when its URL is the same, also
+   under a new id, or when it has the same id with the same scheme, host and port.
+   A server without a readable URL does not count. An organization whose servers
+   were all added later is not opened. To allow access there, set
+   `mcp.access.default` yourself.
+3. Run it with `--apply`, then with `--check`. To move the tokens and open
+   nothing, add `--servers-before 2020-01-01T00:00:00+00:00` to both. `--check`
+   without that date still fails and asks for the access default. Do not run
+   `--apply` without the date to make it pass.
+
+The output for all organizations has no server names: `--check` prints the number of
+tokens in each config version, and `--apply` prints only the kind of a refusal. Add
+`--org ORGANIZATION_ID` to see the paths and the full text for one organization.
+An organization that cannot be migrated is reported and stays as it was; the others
+are migrated. If the run for all organizations prints `DataError`, and with `--org`
+the text says "value too long", a server id in one of its config versions has more
+than 64 characters. Old versions count too, so a shorter id in the active version is
+not enough.
+
+**During the upgrade and after a rollback:** a save on an older backend, without a
+token, drops the server's reference and its token. Enter the token again there.
 
 ### Analytics and log pages: a query ends after 60 seconds
 
