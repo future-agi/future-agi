@@ -1935,12 +1935,27 @@ def _served_refresh_state(
     return None if automatic == token else state
 
 
+def _names_a_topic(identity: Any) -> bool:
+    """Whether the chart is of one Insights topic (``topics.observe_filter``)."""
+
+    from tracer.services.clickhouse.query_builders.session_filters import (
+        TOPIC_FILTER_COL,
+    )
+
+    return any(
+        isinstance(item, dict) and item.get("column_id") == TOPIC_FILTER_COL
+        for item in identity.get("filters") or []
+    )
+
+
 def _open_window_hit_is_due(namespace: str, identity: Any, snapshot: Any) -> bool:
     """Whether a served hit was computed while its window was open, long enough ago.
 
     Only the window's end matters: a snapshot completed after its window closed
     already holds every span that window can contain (late ingestion aside),
-    while one completed before the end is missing what arrived since.
+    while one completed before the end is missing what arrived since. The
+    exception is a chart of a topic: its units are sorted, and re-sorted, after
+    the window closes, so it stays due.
     """
 
     if namespace not in _OPEN_WINDOW_REVALIDATION_NAMESPACES:
@@ -1950,7 +1965,9 @@ def _open_window_hit_is_due(namespace: str, identity: Any, snapshot: Any) -> boo
         return False
     completed_at = _parse_utc_instant(snapshot.get("query_completed_at"))
     window_end = _frozen_window_end(identity)
-    if completed_at is None or window_end is None or window_end <= completed_at:
+    if completed_at is None or window_end is None:
+        return False
+    if window_end <= completed_at and not _names_a_topic(identity):
         return False
     return (datetime.now(UTC) - completed_at).total_seconds() >= floor_seconds
 
