@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -164,13 +165,12 @@ func (s *DirStore) encode(b *Batch) (entry dirBatch, body []byte, err error) {
 // Put spools a sealed batch, in place of one with its id. When the folder has
 // no room, the oldest batches go; their spend stays in the notes. A disk
 // without room is an error, and no batch goes for it.
-func (s *DirStore) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRecords int, err error) {
+func (s *DirStore) Put(ctx context.Context, b *Batch) (Evicted, error) {
 	entry, body, err := s.encode(b)
 	if err != nil {
-		return 0, 0, err
+		return Evicted{}, err
 	}
-	type evicted struct{ batches, records int }
-	gone, err := run(ctx, s, func() (gone evicted, err error) {
+	return run(ctx, s, func() (gone Evicted, err error) {
 		entry.Seq = 1
 		if n := len(s.batches); n > 0 {
 			entry.Seq = s.batches[n-1].Seq + 1
@@ -193,11 +193,19 @@ func (s *DirStore) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRe
 				return gone, ErrTooLarge
 			}
 			oldest := s.batches[i]
+			spend, unread := s.tombOf(oldest.ID)
 			if err := s.evict(oldest.ID); err != nil {
 				return gone, err
 			}
-			gone.batches++
-			gone.records += oldest.Records
+			gone.Batches++
+			gone.Records += oldest.Records
+			if unread != nil {
+				gone.Unread++
+			}
+			for _, l := range spend {
+				org, _, _ := strings.Cut(l.Field, fieldSep)
+				gone.addOrg(org)
+			}
 		}
 		if err != nil {
 			return gone, err
@@ -207,7 +215,6 @@ func (s *DirStore) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRe
 		s.batches = append(s.batches, entry)
 		return gone, nil
 	})
-	return gone.batches, gone.records, err
 }
 
 // evict takes a batch off the disk and keeps its spend in the notes. The notes
@@ -215,7 +222,11 @@ func (s *DirStore) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRe
 func (s *DirStore) evict(id string) error {
 	var unsaved error
 	if !slices.Contains(s.notes.Batches, id) {
-		s.bury(s.tombOf(id))
+		spend, err := s.tombOf(id)
+		if err != nil {
+			slog.Error("log spool: the spend of a dropped batch cannot be read", "error", err)
+		}
+		s.bury(spend)
 		s.notes.Batches = append(s.notes.Batches, id)
 		unsaved = s.saveNotes()
 		if unsaved != nil && !errors.Is(unsaved, statedir.ErrFull) && !errors.Is(unsaved, statedir.ErrDiskFull) {
@@ -239,17 +250,14 @@ func (s *DirStore) evict(id string) error {
 	return nil
 }
 
-func (s *DirStore) tombOf(id string) []tombLine {
+func (s *DirStore) tombOf(id string) ([]tombLine, error) {
 	header, body, err := s.dir.Open(statedir.Name(id))
 	var b dirBatch
 	if err == nil {
 		body.Close()
 		err = json.Unmarshal(header, &b)
 	}
-	if err != nil {
-		slog.Error("log spool: the spend of a dropped batch cannot be read", "error", err)
-	}
-	return b.Tomb
+	return b.Tomb, err
 }
 
 func (s *DirStore) remove(id string) error {

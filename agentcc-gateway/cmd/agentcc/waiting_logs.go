@@ -60,7 +60,7 @@ type logSender interface {
 	Watch(logging.SpendWatcher)
 	HoldNew(now func()) (release func() (heldAll bool))
 	Flush() bool
-	Dropped() int64
+	Lost() logging.Lost
 }
 
 // sendWith makes sender send the logs in doubt, and tell of those that come in.
@@ -69,12 +69,12 @@ func (w *waitingLogs) sendWith(sender logSender) {
 	sender.Watch(&w.doubts)
 }
 
-// dropped is how many logs this gateway has lost.
-func (w *waitingLogs) dropped() int64 {
+// lost are the logs that this gateway has lost.
+func (w *waitingLogs) lost() logging.Lost {
 	if w.sender == nil {
-		return 0
+		return logging.Lost{}
 	}
-	return w.sender.Dropped()
+	return w.sender.Lost()
 }
 
 func newWaitingLogs(spool logspool.Spool, key []byte, longestCall time.Duration) *waitingLogs {
@@ -206,7 +206,7 @@ func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery, patient bool) 
 	merged := logspool.Merge(certain, doubt, q.period, start)
 	merged.Sure = certain
 	if !q.again {
-		merged.Doubt = w.doubts.begin(q, start, summary, merged, doubt, w.dropped())
+		merged.Doubt = w.doubts.begin(q, start, summary, merged, doubt, w.lost())
 		w.pauses.countsTwice()
 	}
 	return merged, false, nil

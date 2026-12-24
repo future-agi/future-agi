@@ -66,8 +66,16 @@ type spendFields struct {
 // control plane could not tell a redelivery of it from a new request.
 var ErrNoRequestID = errors.New("logspool: entry has no request id")
 
-// SpendOf is the spend line of one encoded log entry. The org is the one the
-// control plane stores the entry under: its key's org, else its org id.
+// OrgOf is the org that the control plane stores a log with this metadata under:
+// its key's org, else its org id.
+func OrgOf(metadata map[string]string) string {
+	if org := metadata["key_org_id"]; org != "" {
+		return org
+	}
+	return metadata["org_id"]
+}
+
+// SpendOf is the spend line of one encoded log entry, for the org of OrgOf.
 func SpendOf(entry json.RawMessage) (SpendLine, error) {
 	line, _, err := parseSpend(entry)
 	return line, err
@@ -91,14 +99,10 @@ func parseSpend(entry json.RawMessage) (SpendLine, bool, error) {
 	if f.RequestID == "" {
 		return SpendLine{}, false, ErrNoRequestID
 	}
-	org := f.Metadata["key_org_id"]
-	if org == "" {
-		org = f.Metadata["org_id"]
-	}
 	counted := f.Metadata[models.MetadataKeyBilling] != models.BillingPlatformFunded
 	// The key a spend line counts under is the key's name (auth_key_name), as
 	// the budgets and the control plane's spend summary key it.
-	return SpendLine{Org: org, RequestID: f.RequestID, KeyID: f.Metadata["auth_key_name"], UserID: f.UserID,
+	return SpendLine{Org: OrgOf(f.Metadata), RequestID: f.RequestID, KeyID: f.Metadata["auth_key_name"], UserID: f.UserID,
 		Model: f.Model, Cost: f.Cost, StartedAt: f.Timestamp.UTC()}, counted, nil
 }
 

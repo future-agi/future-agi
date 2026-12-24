@@ -8,6 +8,7 @@ import (
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/logspool"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -34,8 +35,8 @@ type doubtfulSeed struct {
 	oneOrg bool // it is the seed of one org, not of all
 	seeded bool // the budgets have it
 	parted bool // doubts.cut has parted its logs, for the second read that runs now
-	// dropped is how many logs the gateway had lost by then (LogFlusher.Dropped).
-	dropped int64
+	// lost are the logs that the gateway had lost by then.
+	lost logging.Lost
 	// orgs are those that are not settled, and twice is what is known to count
 	// twice, by org.
 	orgs  map[string]map[spendName]*nameInDoubt
@@ -82,8 +83,8 @@ func (n nameSpend) at(level, key string) budgetpkg.Spend {
 
 // begin notes a seed with merged: what was recorded, the certain logs, and those in
 // doubt. It returns its number.
-func (d *doubts) begin(q spendQuery, start time.Time, recorded, merged *tenant.SpendSummary, doubt *logspool.Spend, dropped int64) uint64 {
-	seed := &doubtfulSeed{period: q.period, start: start, oneOrg: q.org != "", dropped: dropped,
+func (d *doubts) begin(q spendQuery, start time.Time, recorded, merged *tenant.SpendSummary, doubt *logspool.Spend, lost logging.Lost) uint64 {
+	seed := &doubtfulSeed{period: q.period, start: start, oneOrg: q.org != "", lost: lost,
 		orgs: map[string]map[spendName]*nameInDoubt{}, twice: map[string]nameSpend{}}
 	for org, spend := range doubt.Orgs {
 		had, has := namesOf(recorded.Orgs[org]), namesOf(merged.Orgs[org])
@@ -169,9 +170,9 @@ func (d *doubts) each(period string, do func(id uint64, seed *doubtfulSeed)) {
 // settle compares the seeds of a period with now, the second read, and returns
 // those that something is known of. It leaves out the orgs that skip names. With
 // held, now has no log that came in after the cut, so what counts twice is known;
-// otherwise it can be more than what shows. When logs were lost since the seed,
-// nothing can be told, and lost is true.
-func (d *doubts) settle(period string, now *tenant.SpendSummary, skip func(org string) bool, dropped int64, held bool) (ids []uint64, lost bool) {
+// otherwise it can be more than what shows, unless that is all there can be. Of an org that lost logs since the seed
+// nothing can be told, and it is in unknown.
+func (d *doubts) settle(period string, now *tenant.SpendSummary, skip func(org string) bool, lost logging.Lost, held bool) (ids []uint64, unknown []string) {
 	start := logspool.SummaryPeriodStart(now, period, time.Now())
 	d.each(period, func(id uint64, seed *doubtfulSeed) {
 		if !seed.start.Equal(start) {
@@ -186,8 +187,8 @@ func (d *doubts) settle(period string, now *tenant.SpendSummary, skip func(org s
 			if skip(org) {
 				continue
 			}
-			if seed.dropped != dropped {
-				lost = true
+			if seed.lost.Of(org) != lost.Of(org) {
+				unknown = append(unknown, org)
 				if seed.twice[org] == nil {
 					seed.twice[org] = nameSpend{}
 				}
@@ -207,7 +208,7 @@ func (d *doubts) settle(period string, now *tenant.SpendSummary, skip func(org s
 				}
 			}
 			seed.twice[org] = twice
-			if held || names[total].since == names[total].cut {
+			if held || names[total].since == names[total].cut || allTwice(names, twice) {
 				delete(seed.orgs, org)
 			}
 		}
@@ -220,7 +221,19 @@ func (d *doubts) settle(period string, now *tenant.SpendSummary, skip func(org s
 		open = open || len(seed.orgs) > 0
 	}
 	d.watching.Store(open)
-	return ids, lost
+	return ids, unknown
+}
+
+// allTwice reports whether all that can count twice is known to. More logs in the
+// second read than those before the cut can only hide some of it.
+func allTwice(names map[spendName]*nameInDoubt, twice nameSpend) bool {
+	const rounding = 1e-9
+	for name, n := range names {
+		if twice[name] < n.most-rounding {
+			return false
+		}
+	}
+	return true
 }
 
 // after is the spend of the org's logs that came in after the cut, until its seeds

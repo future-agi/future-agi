@@ -46,6 +46,7 @@ type Journal struct {
 	idle   chan struct{} // closed when the queue is worked off, nil while it is
 	slow   bool          // an Add gave up waiting since the queue was empty
 	lossy  bool          // the last entry has no copy, and that was logged
+	missed int64         // Missed
 
 	// The rest is only used by the goroutine that works the queue off.
 	last   *journalPart
@@ -156,9 +157,9 @@ func (r *Recovered) add(ctx context.Context, spool Spool, key []byte, part strin
 	}
 	batch.ID = statedir.Name(append([]string{filepath.Base(part)}, ids...)...)
 	batch.Seal(key)
-	batches, logs, err := spool.Put(ctx, batch)
-	r.DroppedBatches += batches
-	r.DroppedLogs += logs
+	evicted, err := spool.Put(ctx, batch)
+	r.DroppedBatches += evicted.Batches
+	r.DroppedLogs += evicted.Records
 	if err != nil {
 		return err
 	}
@@ -239,13 +240,16 @@ func (j *Journal) Add(id string, entry json.RawMessage) {
 	op := journalOp{id: id, line: line, written: make(chan struct{})}
 	j.mu.Lock()
 	if j.queued+int64(len(line)) > journalQueueBytes {
-		j.lose(errors.New("the disk is too slow"))
+		j.lose(1, errors.New("the disk is too slow"))
 		j.mu.Unlock()
 		return
 	}
 	j.queued += int64(len(line))
 	j.put(op)
 	slow := j.slow
+	if slow {
+		j.missed++
+	}
 	j.mu.Unlock()
 	if slow {
 		return // one call waited in vain already
@@ -257,8 +261,20 @@ func (j *Journal) Add(id string, entry json.RawMessage) {
 	case <-timer.C:
 		j.mu.Lock()
 		j.slow = j.idle != nil
+		j.missed++
 		j.mu.Unlock()
 	}
+}
+
+// Missed counts the entries that had no copy yet when Add returned, or never got
+// one: the folder is full, or the disk fails or is slow.
+func (j *Journal) Missed() int64 {
+	if j == nil {
+		return 0
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.missed
 }
 
 // Done drops the copies of entries that were delivered, spooled or dropped. It
@@ -337,7 +353,7 @@ func (j *Journal) write(adds []journalOp) {
 	err := j.append(lines)
 	j.mu.Lock()
 	if err != nil {
-		j.lose(err)
+		j.lose(len(adds), err)
 	} else {
 		j.lossy = false
 	}
@@ -439,9 +455,10 @@ func (j *Journal) end(part *journalPart) {
 	}
 }
 
-// lose says once, until a write works again, that logs have no copy. The
-// caller holds mu.
-func (j *Journal) lose(err error) {
+// lose counts n logs without a copy, and says so once until a write works again.
+// The caller holds mu.
+func (j *Journal) lose(n int, err error) {
+	j.missed += int64(n)
 	if !j.lossy {
 		slog.Warn("log journal: request logs that wait for the next send are in memory only; a killed gateway loses them", "error", err)
 	}

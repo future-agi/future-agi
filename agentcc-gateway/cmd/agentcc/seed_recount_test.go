@@ -38,6 +38,8 @@ type loggedCalls struct {
 	logs   map[string]logspool.SpendLine
 	status int    // of the log webhook, 0 when it takes them
 	refuse string // an org whose logs it does not take
+	// malformed is a request whose log it calls malformed.
+	malformed string
 	reads  int
 	// before and after are called once, before and after the next answer for the
 	// spend.
@@ -82,17 +84,22 @@ func (p *loggedCalls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.Contains(r.URL.Path, "spend-summary") {
 		var batch struct{ Logs []json.RawMessage }
 		_ = json.NewDecoder(r.Body).Decode(&batch)
-		status := 0
+		status, code := 0, ""
 		p.set(func() {
 			status = p.status
 			for _, entry := range batch.Logs {
-				if l, _ := logspool.SpendOf(entry); p.refuse != "" && l.Org == p.refuse {
+				l, _ := logspool.SpendOf(entry)
+				if p.refuse != "" && l.Org == p.refuse {
 					status = http.StatusUnauthorized
+				}
+				if status == 0 && p.malformed != "" && l.RequestID == p.malformed {
+					status, code = http.StatusBadRequest, "invalid_log_batch"
 				}
 			}
 		})
 		if status != 0 {
 			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": code})
 			return
 		}
 		p.take(batch.Logs)
@@ -242,7 +249,7 @@ func (g *recountGateway) wait(inDoubt bool, calls ...paidCall) {
 	batch, _, err := logspool.NewBatch(g.key, time.Now(), entries, nil)
 	if err == nil {
 		batch.Unsure = inDoubt
-		_, _, err = g.spool.Put(context.Background(), batch)
+		_, err = g.spool.Put(context.Background(), batch)
 	}
 	if err != nil {
 		g.t.Fatal(err)
@@ -537,27 +544,73 @@ func TestASecondReadWithoutTheWaitingLogsChangesNothing(t *testing.T) {
 	g.wantLeft("with the 4 that counted twice", paidCall{}, 4)
 }
 
-// lossySender has lost a log, once lost is set.
-type lossySender struct {
-	*logging.LogFlusher
-	lost atomic.Int64
+// The control plane never takes a log that it calls malformed. Nobody can tell then
+// which of that org's logs count twice. Of the other orgs' logs one can.
+func TestNothingIsTakenBackOfAnOrgWhoseLogsWereLost(t *testing.T) {
+	for org, want := range map[string]int{recountOrg: 30 - 1 - 2*4, neighbour: 30 - 4} {
+		t.Run(org, func(t *testing.T) {
+			arrived := calls(4, "arrived", paidCall{})
+			plane := newLoggedCalls(t, arrived...)
+			plane.status, plane.malformed = http.StatusUnauthorized, "malformed"
+			g := newRecountGateway(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(30, "monthly"), neighbour: blocking(30, "monthly")})
+			g.wait(true, arrived...)
+			g.seeder.run()
+			g.call(paidCall{id: "malformed", org: org})
+			plane.set(func() { plane.status = 0 })
+			g.flusher.Flush()
+			if g.flusher.Dropped() != 1 {
+				t.Fatalf("%d logs are lost, want 1", g.flusher.Dropped())
+			}
+			g.settled()
+			g.wantLeft("after the malformed log", paidCall{}, want)
+		})
+	}
 }
 
-func (s *lossySender) Dropped() int64 { return s.lost.Load() }
-
-func TestNothingIsTakenBackWhenLogsWereLost(t *testing.T) {
+// With Redis no log has a copy on the disk, so a killed gateway loses those that it
+// holds in memory. While the recorded spend is read a second time, the logs of new
+// calls are sent as soon as ever, and still count once.
+func TestTheLogsOfNewCallsAreNotHeldForASlowSecondReadWithRedis(t *testing.T) {
+	c, prefix := seedRedis(t)
 	arrived := calls(4, "arrived", paidCall{})
-	plane := newLoggedCalls(t, arrived...)
+	plane := newLoggedCalls(t, append(calls(6, "earlier", paidCall{}), arrived...)...)
 	plane.status = http.StatusUnauthorized
-	g := newRecountGateway(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(30, "monthly")})
-	sender := &lossySender{LogFlusher: g.flusher}
-	g.seeder.waiting.sendWith(sender)
+	store := redisstate.NewBudgetStore(c, prefix+"budget:")
+	g := newRecountGatewayWith(t, plane, config.BudgetsConfig{Enabled: true, Org: &config.BudgetLevelConfig{Limit: 1000}},
+		map[string]*tenant.BudgetsConfig{recountOrg: blocking(100, "monthly")}, store,
+		func(logspool.Spool) logspool.Spool { return logspool.NewStore(c, prefix, "monthly", 0) })
+	g.flusher = logging.NewLogFlusher(logging.FormatLogsWebhookURL(plane.URL), "", 200*time.Millisecond, 100)
+	g.flusher.SetSpool(g.spool, g.key)
+	g.seeder.waiting.sendWith(g.flusher)
 	g.wait(true, arrived...)
 	g.seeder.run()
-	sender.lost.Store(1)
-	plane.set(func() { plane.status = 0 })
+	var slow atomic.Bool
+	plane.set(func() {
+		plane.status = 0
+		plane.before = func() {
+			slow.Store(true)
+			g.call(paidCall{id: "meanwhile"})
+			for end := time.Now().Add(5 * time.Second); !plane.has("meanwhile"); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Error("the log of a new call is only in memory for as long as the read takes")
+					return
+				}
+			}
+		}
+	})
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go g.flusher.Run(ctx)
 	g.settled()
-	g.wantLeft("with 8 calls counted of 30", paidCall{}, 22)
+	if !slow.Load() {
+		t.Fatal("there was no second read")
+	}
+	if got, _, _ := store.GetSpend(recountOrg, "org", "", "monthly"); got != 11 {
+		t.Errorf("Redis counts %v in the end, want 11", got)
+	}
+	if got, _ := g.seeder.tracker.GetSpend("org", ""); got != 11 {
+		t.Errorf("the gateway counts %v in the end, want 11", got)
+	}
 }
 
 // The settings change while a log is in doubt since the start, and again. What other
@@ -685,14 +738,43 @@ func TestADoubtEndsWithItsPeriod(t *testing.T) {
 		return &tenant.SpendSummary{Period: "daily", PeriodStart: start.Format(time.RFC3339), Orgs: map[string]tenant.OrgSpendSummary{recountOrg: {TotalSpend: total}}}
 	}
 	id := d.begin(spendQuery{period: "daily"}, start.AddDate(0, 0, -1), spend(4), spend(8),
-		&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: 4}}}, 0)
+		&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: 4}}}, logging.Lost{})
 	d.cut("daily")
-	d.settle("daily", spend(0), func(string) bool { return false }, 0, true)
+	d.settle("daily", spend(0), func(string) bool { return false }, logging.Lost{}, true)
 	if twice, open := d.known(id, true); len(twice) > 0 || len(open) > 0 {
 		t.Errorf("%v count twice and %v is open, a day later", twice, open)
 	}
 	if d.Watching() {
 		t.Error("the logs that come in are still counted")
+	}
+}
+
+// The logs of new calls were not held until the read ended, and nobody knows whether
+// it has them. It settles the org all the same when all that can count twice shows.
+func TestALogAfterTheCutLeavesAnOrgOpenOnlyWhenItCanHideSomething(t *testing.T) {
+	summary := func(total float64) *tenant.SpendSummary {
+		return &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
+			Orgs: map[string]tenant.OrgSpendSummary{recountOrg: {TotalSpend: total}}}
+	}
+	for name, tc := range map[string]struct {
+		now, twice float64
+		open       bool
+	}{
+		"the read does not have it": {now: 10, twice: 4},
+		"it does":                   {now: 11, twice: 3, open: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var d doubts
+			id := d.begin(spendQuery{period: "monthly"}, logspool.PeriodStart("monthly", time.Now()), summary(10), summary(14),
+				&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: 4}}}, logging.Lost{})
+			d.cut("monthly")
+			d.Logged(logspool.SpendLine{Org: recountOrg, RequestID: "later", Cost: 1, StartedAt: time.Now()})
+			d.settle("monthly", summary(tc.now), func(string) bool { return false }, logging.Lost{}, false)
+			twice, open := d.known(id, true)
+			if got := twice[recountOrg].at("org", "").Total; got != tc.twice || open[recountOrg] != tc.open {
+				t.Errorf("%v counts twice and the org is open: %v; want %v and %v", got, open[recountOrg], tc.twice, tc.open)
+			}
+		})
 	}
 }
 
@@ -706,18 +788,18 @@ func TestASeedNewerThanTheSecondReadIsNotSettledByIt(t *testing.T) {
 	var d doubts
 	begin := func(recorded, doubt float64) uint64 {
 		return d.begin(spendQuery{org: recountOrg, period: "monthly"}, logspool.PeriodStart("monthly", time.Now()), summary(recorded), summary(recorded+doubt),
-			&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: doubt}}}, 0)
+			&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: doubt}}}, logging.Lost{})
 	}
 	never := func(string) bool { return false }
 	begin(10, 3)
 	d.cut("monthly")
 	newer := begin(12, 3) // two were recorded meanwhile, and the 3 are really missing
-	d.settle("monthly", summary(10), never, 0, true)
+	d.settle("monthly", summary(10), never, logging.Lost{}, true)
 	if twice, open := d.known(newer, true); len(twice) > 0 || !open[recountOrg] {
 		t.Errorf("%v counts twice of the newer seed, and %v is open", twice, open)
 	}
 	d.cut("monthly")
-	d.settle("monthly", summary(15), never, 0, true)
+	d.settle("monthly", summary(15), never, logging.Lost{}, true)
 	if twice, open := d.known(newer, true); twice[recountOrg].at("org", "").Total != 0 || len(open) > 0 {
 		t.Errorf("%v counts twice of the newer seed after its own read, and %v is open", twice, open)
 	}
@@ -752,9 +834,9 @@ func TestWhatIsTakenFromABudgetIsBounded(t *testing.T) {
 			merged := spend(tc.recorded.TotalSpend+tc.doubt.TotalSpend, map[string]float64{"k": tc.recorded.PerKey["k"] + tc.doubt.PerKey["k"]})
 			var d doubts
 			id := d.begin(spendQuery{period: "monthly"}, logspool.PeriodStart("monthly", time.Now()), summary(tc.recorded), summary(merged),
-				&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: &tc.doubt}}, 0)
+				&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: &tc.doubt}}, logging.Lost{})
 			d.cut("monthly")
-			d.settle("monthly", summary(tc.now), func(string) bool { return false }, 0, true)
+			d.settle("monthly", summary(tc.now), func(string) bool { return false }, logging.Lost{}, true)
 			twice, _ := d.known(id, true)
 			if org, key := twice[recountOrg].at("org", "").Total, twice[recountOrg].at("key", "k").Total; org != tc.org || key != tc.key {
 				t.Errorf("%v is taken from the org and %v from its key, want %v and %v", org, key, tc.org, tc.key)

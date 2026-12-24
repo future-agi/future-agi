@@ -148,12 +148,12 @@ func TestSizeEvictionKeepsTheEvictedSpend(t *testing.T) {
 	first := batch(t, entry("org-a", "req-1", 1.5, time.Now()))
 	raw, _ := json.Marshal(first)
 	s, _ := testStore(t, "monthly", int64(len(raw))+64)
-	if nb, nr, err := s.Put(ctx, first); err != nil || nb != 0 || nr != 0 {
-		t.Fatalf("first Put = (%d, %d), %v", nb, nr, err)
+	if gone, err := s.Put(ctx, first); err != nil || gone.Batches != 0 || gone.Records != 0 {
+		t.Fatalf("first Put = %+v, %v", gone, err)
 	}
 	second := batch(t, entry("org-a", "req-2", 2.0, time.Now()))
-	if nb, nr, err := s.Put(ctx, second); err != nil || nb != 1 || nr != 1 {
-		t.Fatalf("second Put evicted (%d batches, %d records, %v), want (1, 1)", nb, nr, err)
+	if gone, err := s.Put(ctx, second); err != nil || gone.Batches != 1 || gone.Records != 1 {
+		t.Fatalf("second Put evicted %+v, %v; want one batch with one record", gone, err)
 	}
 	stats, _ := s.Stats(ctx)
 	if stats.Pending != 1 {
@@ -176,15 +176,15 @@ func TestSizeEvictionEvictsOtherBatchOnSameMillisecondTie(t *testing.T) {
 	first.Seal(testKey)
 	raw, _ := json.Marshal(first)
 	s, _ := testStore(t, "monthly", int64(len(raw))+64)
-	if nb, nr, err := s.Put(ctx, first); err != nil || nb != 0 || nr != 0 {
-		t.Fatalf("first Put = (%d, %d), %v", nb, nr, err)
+	if gone, err := s.Put(ctx, first); err != nil || gone.Batches != 0 || gone.Records != 0 {
+		t.Fatalf("first Put = %+v, %v", gone, err)
 	}
 	second := batch(t, entry("org-a", "req-2", 2.0, now))
 	second.ID = "aaaa-second"
 	second.SpooledAt = now
 	second.Seal(testKey)
-	if nb, nr, err := s.Put(ctx, second); err != nil || nb != 1 || nr != 1 {
-		t.Fatalf("second Put evicted (%d batches, %d records, %v), want (1, 1)", nb, nr, err)
+	if gone, err := s.Put(ctx, second); err != nil || gone.Batches != 1 || gone.Records != 1 {
+		t.Fatalf("second Put evicted %+v, %v; want one batch with one record", gone, err)
 	}
 	if got := total(spendOf(t, s, "monthly"), "org-a"); got != 3.5 {
 		t.Fatalf("spool spend = %v, want 3.5", got)
@@ -198,7 +198,7 @@ func TestDeliveredIsMarkedEvenWhenTheRemovalCannotRun(t *testing.T) {
 	ctx := context.Background()
 	s, rdb := testStore(t, "monthly", 0)
 	b := batch(t, entry("org-a", "req-1", 2.5, time.Now()))
-	if _, _, err := s.Put(ctx, b); err != nil {
+	if _, err := s.Put(ctx, b); err != nil {
 		t.Fatal(err)
 	}
 	lease, err := s.Acquire(ctx)
@@ -230,7 +230,7 @@ func TestTheLeaseIsTokenFenced(t *testing.T) {
 	ctx := context.Background()
 	s, rdb := testStore(t, "monthly", 0)
 	b := batch(t, entry("org-a", "req-1", 1, time.Now()))
-	if _, _, err := s.Put(ctx, b); err != nil {
+	if _, err := s.Put(ctx, b); err != nil {
 		t.Fatal(err)
 	}
 	first, _ := s.Acquire(ctx)
@@ -265,12 +265,12 @@ func TestSnapshotFiltersThePeriodDedupesAndSkipsTamperedBatches(t *testing.T) {
 		batch(t, entry("org-a", "req-1", 1, now), entry("org-a", "req-old", 5, lastMonth)),
 		batch(t, entry("org-a", "req-1", 1, now)), // the same request, delivered again
 	} {
-		if _, _, err := s.Put(ctx, b); err != nil {
+		if _, err := s.Put(ctx, b); err != nil {
 			t.Fatal(err)
 		}
 	}
 	tampered := batch(t, entry("org-a", "req-forged", 100, now))
-	if _, _, err := s.Put(ctx, tampered); err != nil {
+	if _, err := s.Put(ctx, tampered); err != nil {
 		t.Fatal(err)
 	}
 	tampered.Spend[0].Cost = 1000
@@ -367,13 +367,11 @@ func TestPutReturnsEvictedBatchesAndRecords(t *testing.T) {
 	}
 	s, _ := testStore(t, "monthly", maxBytes)
 
-	nb, nr, err := s.Put(ctx, first)
-	if err != nil || nb != 0 || nr != 0 {
-		t.Fatalf("first Put = (%d, %d, %v), want (0, 0, nil)", nb, nr, err)
+	if gone, err := s.Put(ctx, first); err != nil || gone.Batches != 0 || gone.Records != 0 {
+		t.Fatalf("first Put = %+v, %v; want nothing evicted", gone, err)
 	}
-	nb, nr, err = s.Put(ctx, second)
-	if err != nil || nb != 1 || nr != 3 {
-		t.Fatalf("second Put = (%d batches, %d records, %v), want (1, 3, nil)", nb, nr, err)
+	if gone, err := s.Put(ctx, second); err != nil || gone.Batches != 1 || gone.Records != 3 {
+		t.Fatalf("second Put = %+v, %v; want one batch with 3 records evicted", gone, err)
 	}
 
 	// An events-only batch has 0 log entries: evicting it returns 1 batch, 0 records.
@@ -383,11 +381,10 @@ func TestPutReturnsEvictedBatchesAndRecords(t *testing.T) {
 	}
 	rawEvents, _ := json.Marshal(eventsOnly)
 	s2, _ := testStore(t, "monthly", int64(len(rawSecond))+int64(len(rawEvents))-1)
-	if _, _, err := s2.Put(ctx, eventsOnly); err != nil {
+	if _, err := s2.Put(ctx, eventsOnly); err != nil {
 		t.Fatalf("Put(eventsOnly): %v", err)
 	}
-	nb, nr, err = s2.Put(ctx, second)
-	if err != nil || nb != 1 || nr != 0 {
-		t.Fatalf("evicting events-only batch = (%d batches, %d records, %v), want (1, 0, nil)", nb, nr, err)
+	if gone, err := s2.Put(ctx, second); err != nil || gone.Batches != 1 || gone.Records != 0 {
+		t.Fatalf("evicting events-only batch = %+v, %v; want one batch without records", gone, err)
 	}
 }

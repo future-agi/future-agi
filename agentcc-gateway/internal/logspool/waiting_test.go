@@ -3,6 +3,8 @@ package logspool
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -17,7 +19,7 @@ func TestOnlyADeliveredBatchCountsAsDelivered(t *testing.T) {
 	store, _ := testStore(t, "daily", 1<<20)
 	put := func(id string) *Batch {
 		b := batch(t, entry("org", id, 1, now))
-		if _, _, err := store.Put(ctx, b); err != nil {
+		if _, err := store.Put(ctx, b); err != nil {
 			t.Fatal(err)
 		}
 		return b
@@ -83,7 +85,7 @@ func TestSnapshotReadsEachBatchOnceAndFewAtATime(t *testing.T) {
 	store, rdb := testStore(t, "daily", 1<<20)
 	put := func(n int) {
 		for i := range n {
-			if _, _, err := store.Put(ctx, batch(t, entry("org-"+strconv.Itoa(i%2), rand.Text(), 1, now))); err != nil {
+			if _, err := store.Put(ctx, batch(t, entry("org-"+strconv.Itoa(i%2), rand.Text(), 1, now))); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -144,7 +146,7 @@ func TestABatchThatLeavesDuringTheSnapshotCountsOnce(t *testing.T) {
 					b := batch(t, entry("org", strconv.Itoa(i), 1, now))
 					b.SpooledAt = now.Add(time.Duration(i) * time.Second)
 					b.Seal(testKey)
-					if _, _, err := store.Put(ctx, b); err != nil {
+					if _, err := store.Put(ctx, b); err != nil {
 						t.Fatal(err)
 					}
 					ids = append(ids, b.ID)
@@ -188,7 +190,7 @@ func TestABatchThatLostItsContentIsNotDelivered(t *testing.T) {
 	ctx := context.Background()
 	store, rdb := testStore(t, "daily", 1<<20)
 	b := batch(t, entry("org", "req-1", 1, time.Now().UTC()))
-	if _, _, err := store.Put(ctx, b); err != nil {
+	if _, err := store.Put(ctx, b); err != nil {
 		t.Fatal(err)
 	}
 	before, err := store.Waiting(ctx)
@@ -204,5 +206,35 @@ func TestABatchThatLostItsContentIsNotDelivered(t *testing.T) {
 	}
 	if raw.Delivered(before) {
 		t.Error("Delivered() = true for a batch that is still listed")
+	}
+}
+
+// A budget that is corrected later needs to know whose logs are gone.
+func TestAPutTellsWhoseBatchesItDropped(t *testing.T) {
+	ctx := context.Background()
+	first := batch(t, entry("org-a", "req-1", 1, time.Now()), entry("org-a", "req-2", 1, time.Now()), entry("org-b", "req-3", 1, time.Now()))
+	raw, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inRedis, _ := testStore(t, "monthly", int64(len(raw))+64)
+	inFolder, _ := openSpool(t, t.TempDir(), 4096)
+	for name, s := range map[string]Spool{"Redis": inRedis, "folder": inFolder} {
+		t.Run(name, func(t *testing.T) {
+			var gone Evicted
+			for i := 0; gone.Batches == 0; i++ {
+				b := first
+				if i > 0 {
+					b = batch(t, entry("org-c", "req-c-"+strconv.Itoa(i), 1, time.Now()))
+				}
+				if gone, err = s.Put(ctx, b); err != nil || i > 20 {
+					t.Fatalf("batch %d: %+v, %v", i, gone, err)
+				}
+			}
+			slices.Sort(gone.Orgs)
+			if gone.Batches != 1 || gone.Records != 3 || gone.Unread != 0 || !slices.Equal(gone.Orgs, []string{"org-a", "org-b"}) {
+				t.Errorf("dropped %+v, want the 3 logs of org-a and org-b", gone)
+			}
+		})
 	}
 }

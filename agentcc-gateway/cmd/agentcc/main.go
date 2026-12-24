@@ -224,7 +224,7 @@ func main() {
 			}
 		}
 	}
-	// OME-1643: Open the HTTP listener before runWiring loads the connector
+	// Open the HTTP listener before runWiring loads the connector
 	// catalog so clients receive 503 + Retry-After instead of connection resets
 	// while the catalog initializes. And before the wait for a state folder that
 	// another gateway still uses, so that /healthz answers meanwhile.

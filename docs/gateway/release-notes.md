@@ -1892,12 +1892,15 @@ workspace.
   refuses them because of a wrong webhook secret, the budgets do not wait for it,
   and such a log can count twice. Once the control plane has taken it, the
   gateway reads the recorded spend again, usually within a minute, and takes from
-  its budgets what counted twice, and nothing else. When it has lost other logs
-  since its start, it cannot know, and changes nothing until the next restart. The
-  gateway's log says each of these. With Redis the counters that all gateways
-  share get the spend of such a log only once it is certain. A gateway of an
-  earlier version on the same Redis does not know that rule, and can leave a
-  counter there too high until the budget's period ends.
+  its budgets what counted twice, and nothing else. Where it has lost other logs
+  of an organization since its start, it cannot know, and leaves the budgets of
+  that organization as they are until the next restart. The gateway's log says each
+  of these. With Redis the counters that all gateways share get the spend of such a
+  log only once it is certain. A gateway of an earlier version on the same Redis
+  does not know that rule, and can leave a counter there too high until the
+  budget's period ends.
+- With Redis a killed gateway still loses the logs that it had not sent yet,
+  usually those of the last seconds, as before.
 - The copy has no request or answer body and no headers, so a log that comes
   back this way shows none, as with Redis. It does hold the client's address,
   the user id, the key's name, metadata, and the text of errors and guardrail

@@ -165,7 +165,7 @@ func TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := spool.Put(context.Background(), batch); err != nil {
+		if _, err := spool.Put(context.Background(), batch); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -252,7 +252,7 @@ type sender struct {
 }
 
 func (s *sender) Flush() bool                { return true }
-func (s *sender) Dropped() int64             { return 0 }
+func (s *sender) Lost() logging.Lost         { return logging.Lost{} }
 func (s *sender) Watch(logging.SpendWatcher) {}
 func (s *sender) HoldNew(now func()) func() bool {
 	now()
@@ -280,7 +280,7 @@ func putLog(t *testing.T, spool logspool.Spool, key []byte, id string, cost floa
 	b, _, err := logspool.NewBatch(key, time.Now(), []json.RawMessage{paidEntry(id, cost)}, nil)
 	if err == nil {
 		b.Unsure = unsure
-		_, _, err = spool.Put(context.Background(), b)
+		_, err = spool.Put(context.Background(), b)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -495,7 +495,7 @@ func TestLogsThatArrivedBeforeTheKillCountOnce(t *testing.T) {
 			spool, _, _, key := newLogSpool(cfg, nil, "", root)
 			batch, _, err := logspool.NewBatch(key, time.Now(), []json.RawMessage{paidEntry("arrived", 4), paidEntry("not sent", 1)}, nil)
 			if err == nil {
-				_, _, err = spool.Put(context.Background(), batch)
+				_, err = spool.Put(context.Background(), batch)
 			}
 			if err != nil {
 				t.Fatal(err)

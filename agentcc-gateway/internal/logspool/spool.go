@@ -3,6 +3,7 @@ package logspool
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -10,9 +11,8 @@ import (
 // every replica shares, and DirStore in a folder of one gateway.
 type Spool interface {
 	// Put spools a sealed batch, evicting the oldest ones when there is no
-	// room. It returns how many batches and log records it evicted, also with
-	// an error.
-	Put(ctx context.Context, b *Batch) (evictedBatches, evictedRecords int, err error)
+	// room. It returns what it evicted, also with an error.
+	Put(ctx context.Context, b *Batch) (Evicted, error)
 	// Acquire takes the drain lease, or returns nil when another holds it.
 	Acquire(ctx context.Context) (Lease, error)
 	Oldest(ctx context.Context, n int) ([]Stored, error)
@@ -33,6 +33,21 @@ type Spool interface {
 	// for the operator to look at. It returns where they are, "" when the
 	// spool has no place for them.
 	KeepRefused(ctx context.Context, entries []json.RawMessage) (folder string, err error)
+}
+
+// Evicted is what a Put dropped to make room.
+type Evicted struct {
+	Batches, Records int
+	// Orgs are those whose spend the batches had, and Unread is how many batches
+	// could not be asked for it.
+	Orgs   []string
+	Unread int
+}
+
+func (e *Evicted) addOrg(org string) {
+	if !slices.Contains(e.Orgs, org) {
+		e.Orgs = append(e.Orgs, org)
+	}
 }
 
 // Lease is a held drain lease. Every removal needs one.

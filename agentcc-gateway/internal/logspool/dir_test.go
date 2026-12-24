@@ -45,11 +45,11 @@ func openSpool(t *testing.T, path string, maxBytes int64) (s *DirStore, restart 
 
 func putBatch(t *testing.T, s Spool, b *Batch) (evictedBatches, evictedRecords int) {
 	t.Helper()
-	evictedBatches, evictedRecords, err := s.Put(context.Background(), b)
+	gone, err := s.Put(context.Background(), b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return evictedBatches, evictedRecords
+	return gone.Batches, gone.Records
 }
 
 func requestIDs(t *testing.T, s Spool) []string {
@@ -157,7 +157,7 @@ func TestFullFolderSpoolDropsTheOldestAndKeepsItsSpend(t *testing.T) {
 	}
 	big := entry("org-a", "req-big", 1, now)
 	big = append(big[:len(big)-1], []byte(`,"pad":"`+strings.Repeat("x", 20<<10)+`"}`)...)
-	if _, _, err := s.Put(context.Background(), batch(t, big)); !errors.Is(err, ErrTooLarge) {
+	if _, err := s.Put(context.Background(), batch(t, big)); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("a batch larger than the spool: %v, want ErrTooLarge", err)
 	}
 }
@@ -367,7 +367,11 @@ func TestFolderSpoolCountsABatchOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.bury(s.tombOf(b.ID))
+	spend, err := s.tombOf(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.bury(spend)
 	s.notes.Batches = append(s.notes.Batches, b.ID)
 	after, err := s.Snapshot(ctx, nil, testKey)
 	if err != nil || after.Delivered(before) || total(after.Spend("daily", after.TombStart), "org-a") != 3 {
@@ -425,7 +429,7 @@ func TestFolderSpoolDropsNothingWhenTheDiskTakesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(logs, 0o700) })
-	if evicted, _, err := s.Put(context.Background(), batch(t, entry("org-a", "req-2", 1, time.Now()))); evicted != 0 || err == nil {
+	if evicted, err := s.Put(context.Background(), batch(t, entry("org-a", "req-2", 1, time.Now()))); evicted.Batches != 0 || err == nil {
 		t.Fatalf("dropped %d batches, %v", evicted, err)
 	}
 	if got := requestIDs(t, s); !reflect.DeepEqual(got, []string{"req-1"}) {
@@ -442,7 +446,7 @@ func TestFolderSpoolDropsNothingForABatchThatDoesNotFit(t *testing.T) {
 	putBatch(t, s, batch(t, entry("org-a", "req-2", 1, time.Now())))
 	big := entry("org-a", "req-big", 1, time.Now())
 	big = append(big[:len(big)-1], []byte(`,"pad":"`+strings.Repeat("x", 20<<10)+`"}`)...)
-	if evicted, _, err := s.Put(context.Background(), batch(t, big)); evicted != 0 || !errors.Is(err, ErrTooLarge) {
+	if evicted, err := s.Put(context.Background(), batch(t, big)); evicted.Batches != 0 || !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("dropped %d batches, %v", evicted, err)
 	}
 	if got := requestIDs(t, s); len(got) != 2 {
@@ -461,7 +465,7 @@ func TestFolderSpoolReturnsWhenTheDiskDoesNotAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	b := batch(t, entry("org-a", "req-1", 1, time.Now()))
-	if _, _, err := s.Put(ctx, b); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.Put(ctx, b); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Put while the disk hangs: %v", err)
 	}
 	close(disk)

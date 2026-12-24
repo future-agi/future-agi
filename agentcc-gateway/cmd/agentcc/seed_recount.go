@@ -14,7 +14,8 @@ import (
 // recountFirst and then less and less often: every recountEvery while the control
 // plane does not take them, and up to every recountSlowly when it did and the read
 // did not settle all. The logs of later calls wait for the read, but no longer than
-// recountHold.
+// recountHold, and those without a copy on the disk no longer than any log waits for
+// its send (logging.LogFlusher.HoldNew).
 const (
 	recountFirst  = 5 * time.Second
 	recountEvery  = 30 * time.Second
@@ -123,13 +124,14 @@ func (s *spendSeeder) recountPeriod(period string, orgs []string) {
 		}
 		return now.Sure != nil && now.Orgs[org].TotalSpend != now.Sure.Orgs[org].TotalSpend
 	}
-	s.floorShared(period, now, orgs, inDoubt)
-	settled, lost := doubts.settle(period, now, inDoubt, s.waiting.dropped(), held)
+	s.floorShared(period, now, orgs, inDoubt, held)
+	settled, unknown := doubts.settle(period, now, inDoubt, s.waiting.lost(), held)
 	for _, id := range settled {
 		s.correct(id, false)
 	}
-	if lost {
-		slog.Warn("spend seed: request logs were lost since the start, so nobody can tell which of those that the control plane may have had already count twice; what they added stays until the next restart or the end of the budget period", "period", period)
+	if len(unknown) > 0 {
+		slog.Warn("spend seed: request logs of these organizations were lost since the start, so nobody can tell which of those that the control plane may have had already count twice; what they added to the budgets stays until the next restart or the end of the budget period",
+			"period", period, "orgs", len(unknown), "org_ids", unknown[:min(len(unknown), 10)])
 	}
 }
 
@@ -149,8 +151,10 @@ func (s *spendSeeder) correct(seed uint64, seeded bool) {
 }
 
 // floorShared raises the counters in Redis, which were seeded without the logs in
-// doubt, to what is recorded now and the logs that came in meanwhile.
-func (s *spendSeeder) floorShared(period string, now *tenant.SpendSummary, orgs []string, inDoubt func(org string) bool) {
+// doubt, to what is recorded now and the logs that came in meanwhile. When these were
+// not all held, some of them can be recorded already. They are left out then, as
+// nothing lowers these counters, until a read that they are held for.
+func (s *spendSeeder) floorShared(period string, now *tenant.SpendSummary, orgs []string, inDoubt func(org string) bool, held bool) {
 	if s.redisBudgetStore == nil {
 		return
 	}
@@ -159,7 +163,9 @@ func (s *spendSeeder) floorShared(period string, now *tenant.SpendSummary, orgs 
 		if !ok || inDoubt(orgID) {
 			continue
 		}
-		spend.TotalSpend += s.waiting.doubts.after(period, orgID)
+		if held {
+			spend.TotalSpend += s.waiting.doubts.after(period, orgID)
+		}
 		budgets := orgBudgetsEnabled(s.tenantStore, orgID)
 		if s.budgetPlugin.SeedsEveryOrgIn(period) && (s.tracker != nil || budgets) {
 			seedRedisSpend(s.redisBudgetStore.SeedSpendFloor, period, orgID, spend)

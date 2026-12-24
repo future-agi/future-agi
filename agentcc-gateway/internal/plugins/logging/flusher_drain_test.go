@@ -416,9 +416,9 @@ type fullDisk struct {
 	full bool
 }
 
-func (s *fullDisk) Put(ctx context.Context, b *logspool.Batch) (int, int, error) {
+func (s *fullDisk) Put(ctx context.Context, b *logspool.Batch) (logspool.Evicted, error) {
 	if s.full {
-		return 0, 0, errors.New("no space left on device")
+		return logspool.Evicted{}, errors.New("no space left on device")
 	}
 	return s.Spool.Put(ctx, b)
 }

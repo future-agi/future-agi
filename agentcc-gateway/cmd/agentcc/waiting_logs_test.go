@@ -53,7 +53,7 @@ func waitingCallsOf(t *testing.T, started time.Time) (redis gatewayRedis, delive
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, _, err := redis.logs.Put(ctx, batch); err != nil {
+	if _, err := redis.logs.Put(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
 	spoil = func() {
@@ -208,7 +208,7 @@ func manyWaitingLogs(t *testing.T, store *logspool.Store, org string, n int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := store.Put(context.Background(), batch); err != nil {
+		if _, err := store.Put(context.Background(), batch); err != nil {
 			t.Fatal(err)
 		}
 	}

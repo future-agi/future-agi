@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"reflect"
@@ -84,6 +85,9 @@ type LogFlusher struct {
 	client           *http.Client
 	consecutiveFails int
 	droppedRecords   atomic.Int64
+	// lost has the same records by organization (Lost). Under lostMu.
+	lostMu sync.Mutex
+	lostBy Lost
 
 	// kick asks Run for a flush once the buffer reaches maxBuffer. It holds
 	// one request, so the records that arrive during a slow send wait for
@@ -339,7 +343,7 @@ func (f *LogFlusher) Spool() logspool.Spool { return f.spool }
 func (f *LogFlusher) SetJournal(j *logspool.Journal) { f.journal = j }
 
 // CountRecovered counts the batches that the spool dropped for the logs of a
-// killed gateway.
+// killed gateway. That was before any budget was seeded, so Lost leaves them out.
 func (f *LogFlusher) CountRecovered(r logspool.Recovered) {
 	if r.DroppedBatches > 0 {
 		f.countDropped(logspool.ReasonSize, int64(r.DroppedBatches))
@@ -352,6 +356,60 @@ func (f *LogFlusher) CountRecovered(r logspool.Recovered) {
 // exhausting retries.
 func (f *LogFlusher) Dropped() int64 {
 	return f.droppedRecords.Load()
+}
+
+// Lost are the request logs that are gone for good, by organization.
+type Lost struct {
+	orgs map[string]int64
+	// unknown are those that do not say whose they are.
+	unknown int64
+}
+
+// Of is how many can be the organization's.
+func (l Lost) Of(org string) int64 { return l.orgs[org] + l.unknown }
+
+// Lost returns those until now.
+func (f *LogFlusher) Lost() Lost {
+	f.lostMu.Lock()
+	defer f.lostMu.Unlock()
+	return Lost{orgs: maps.Clone(f.lostBy.orgs), unknown: f.lostBy.unknown}
+}
+
+func (f *LogFlusher) addLost(orgs []string, unknown int) {
+	f.lostMu.Lock()
+	defer f.lostMu.Unlock()
+	if f.lostBy.orgs == nil {
+		f.lostBy.orgs = map[string]int64{}
+	}
+	for _, org := range orgs {
+		f.lostBy.orgs[org]++
+	}
+	f.lostBy.unknown += int64(unknown)
+}
+
+// lose counts records that are gone for good.
+func (f *LogFlusher) lose(records ...TraceRecord) {
+	f.droppedRecords.Add(int64(len(records)))
+	orgs := make([]string, len(records))
+	for i, rec := range records {
+		orgs[i] = logspool.OrgOf(rec.Metadata)
+	}
+	f.addLost(orgs, 0)
+}
+
+// loseEntries counts log entries that are gone for good.
+func (f *LogFlusher) loseEntries(entries []json.RawMessage) {
+	f.droppedRecords.Add(int64(len(entries)))
+	var orgs []string
+	unknown := 0
+	for _, entry := range entries {
+		if line, err := logspool.SpendOf(entry); err != nil {
+			unknown++
+		} else {
+			orgs = append(orgs, line.Org)
+		}
+	}
+	f.addLost(orgs, unknown)
 }
 
 func (f *LogFlusher) Run(ctx context.Context) {
@@ -507,7 +565,7 @@ func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 	}
 	if f.closed {
 		f.lost++
-		f.droppedRecords.Add(1)
+		f.lose(rec)
 		f.forgetLocked([]TraceRecord{rec})
 		f.mu.Unlock()
 		return
@@ -516,7 +574,7 @@ func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 		// The webhook is not keeping up: refuse the record rather than let
 		// the buffer grow without bound.
 		f.overflow++
-		f.droppedRecords.Add(1)
+		f.lose(rec)
 		overflow := f.overflow
 		warn := time.Since(f.overflowWarned) >= overflowWarnInterval
 		if warn {
@@ -549,6 +607,7 @@ func (f *LogFlusher) cameInLocked(rec TraceRecord, st *requestState, entry json.
 	if f.later != nil {
 		f.later.ids[rec.RequestID] = struct{}{}
 		f.later.left = f.later.left || !buffered
+		f.later.bare = f.later.bare || f.journal == nil || entry == nil || rec.RequestID == ""
 	}
 	if f.watch == nil || !f.watch.Watching() {
 		return
@@ -575,31 +634,49 @@ func (f *LogFlusher) Watch(watch SpendWatcher) {
 	f.watch = watch
 }
 
-// laterRecords are the records that came in since HoldNew, by request id. left says
-// that the buffer had no room for one of them, so it does not wait there.
+// laterRecords are the records that came in since HoldNew, by request id.
 type laterRecords struct {
 	ids  map[string]struct{}
+	from time.Time
+	// left says that one of them does not wait in the buffer: it had no room, or
+	// they were held for too long.
 	left bool
+	// bare says that one has no copy on the disk, and missed is what
+	// Journal.Missed was before the first of them.
+	bare   bool
+	missed int64
 }
 
 // HoldNew keeps the records that come in from now on in the buffer, until release
-// is called or the flusher closes. A full buffer still gives them to the spool;
-// release reports whether it did not. now is called at the moment that is between
-// the records before and those after.
+// is called or the flusher closes. A full buffer still gives them to the spool. A
+// record without a copy on the disk is lost when the gateway is killed, so with one
+// they are held for a flush interval at most, as long as any record waits for its
+// send. release reports whether all were held. now is called at the moment that is
+// between the records before and those after.
 func (f *LogFlusher) HoldNew(now func()) (release func() (heldAll bool)) {
-	later := &laterRecords{ids: map[string]struct{}{}}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	later := &laterRecords{ids: map[string]struct{}{}, from: time.Now(), missed: f.journal.Missed()}
 	f.later = later
 	now()
+	look := time.AfterFunc(f.interval, f.requestFlush)
 	return func() bool {
+		look.Stop()
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.later == later {
 			f.later = nil
+			if len(later.ids) > 0 {
+				f.requestFlush() // they have waited
+			}
 		}
 		return !later.left && !f.closed
 	}
+}
+
+// heldTooLong reports whether the records are not to be held any longer (HoldNew).
+func (f *LogFlusher) heldTooLong(later *laterRecords) bool {
+	return time.Since(later.from) >= f.interval && (later.bare || f.journal.Missed() != later.missed)
 }
 
 // keepStateLocked keeps st as rec's captured v2 state. Under mu.
@@ -1192,7 +1269,7 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage,
 	body, err := f.encodeLogsPaced(records, events, pace)
 	if err != nil {
 		slog.Error("log flusher: marshal failed", "error", err, "count", len(records), "events", len(events))
-		f.droppedRecords.Add(int64(len(records)))
+		f.lose(records...)
 		f.drop(records)
 		f.countLostEvents(len(events))
 		return true
@@ -1224,7 +1301,7 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage,
 				"count", len(records),
 				"consecutive_failures", attempt,
 			)
-			f.droppedRecords.Add(int64(len(records)))
+			f.lose(records...)
 			f.drop(records)
 			f.countLostEvents(len(events))
 			return false
@@ -1257,7 +1334,7 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage,
 			"status", status,
 			"count", len(records),
 		)
-		f.droppedRecords.Add(int64(len(records)))
+		f.lose(records...)
 		f.drop(records)
 		f.countLostEvents(len(events))
 		return true
@@ -1317,7 +1394,7 @@ func (f *LogFlusher) Close(ctx context.Context) {
 			slog.Info("log flusher: spooled undelivered request logs at shutdown", "count", before-len(left))
 		}
 		undelivered = len(left)
-		f.droppedRecords.Add(int64(undelivered))
+		f.lose(left...)
 	}
 	f.spoolSpill()
 	if f.hasEvents() {
@@ -1329,7 +1406,7 @@ func (f *LogFlusher) Close(ctx context.Context) {
 	delivered := len(records) - undelivered
 
 	f.mu.Lock()
-	f.droppedRecords.Add(int64(len(f.spill)))
+	f.lose(f.spill...)
 	undelivered += f.lost + len(f.spill) // spilled after the last spool write
 	f.spill = nil
 	lostEvents := f.lostEvents + len(f.events)
@@ -1401,7 +1478,7 @@ func (f *LogFlusher) deliverLeft(ctx context.Context, records []TraceRecord) ([]
 			if entries, err := f.spoolEntries(batch); f.spool != nil && err == nil {
 				f.setAside(ctx, status.status, entries)
 			} else {
-				f.droppedRecords.Add(int64(len(batch)))
+				f.lose(batch...)
 			}
 			f.forget(batch)
 		}
@@ -1582,6 +1659,10 @@ func (f *LogFlusher) take() []TraceRecord {
 	defer f.mu.Unlock()
 	records := f.buffer
 	f.buffer = nil
+	if f.later != nil && f.heldTooLong(f.later) {
+		f.later.left = true
+		f.later = nil
+	}
 	if f.later == nil || f.closed {
 		return records
 	}
@@ -1723,7 +1804,7 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 			f.spill = append(f.spill, records...) // spooled at the next flush
 			return
 		}
-		f.droppedRecords.Add(int64(len(records)))
+		f.lose(records...)
 		slog.Warn("log flusher: buffer full, dropping records",
 			"dropped", len(records),
 		)
@@ -1734,7 +1815,7 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 		if f.spool != nil {
 			f.spill = append(f.spill, records[capacity:]...)
 		} else {
-			f.droppedRecords.Add(int64(len(records) - capacity))
+			f.lose(records[capacity:]...)
 			slog.Warn("log flusher: partial re-enqueue, dropping excess",
 				"re_enqueued", capacity,
 				"dropped", len(records)-capacity,
@@ -1796,7 +1877,7 @@ func (f *LogFlusher) spoolRecords(records []TraceRecord, events []json.RawMessag
 			}
 		}
 		slog.Error("log flusher: request logs that cannot be encoded are dropped", "count", len(bad), "error", err)
-		f.droppedRecords.Add(int64(len(bad)))
+		f.lose(bad...)
 		f.drop(bad)
 		records, entries = good, slices.DeleteFunc(entries, func(e json.RawMessage) bool { return e == nil })
 	}
@@ -1834,12 +1915,13 @@ func (f *LogFlusher) spoolBatch(entries, events []json.RawMessage, unsure bool) 
 	batch.Unsure = unsure
 	ctx, cancel := context.WithTimeout(context.Background(), spoolWriteTimeout)
 	defer cancel()
-	evictedBatches, evictedRecords, err := f.spool.Put(ctx, batch)
-	if evictedBatches > 0 {
+	evicted, err := f.spool.Put(ctx, batch)
+	if evicted.Batches > 0 {
 		slog.Warn("log flusher: spool full, oldest batches dropped (their spend is kept for the budget seed)",
-			"dropped_batches", evictedBatches, "dropped_records", evictedRecords)
-		f.countDropped(logspool.ReasonSize, int64(evictedBatches))
-		f.droppedRecords.Add(int64(evictedRecords))
+			"dropped_batches", evicted.Batches, "dropped_records", evicted.Records)
+		f.countDropped(logspool.ReasonSize, int64(evicted.Batches))
+		f.droppedRecords.Add(int64(evicted.Records))
+		f.addLost(evicted.Orgs, evicted.Unread)
 	}
 	if err != nil {
 		slog.Error("log flusher: spool write failed", "error", err, "count", len(entries))
@@ -1849,7 +1931,7 @@ func (f *LogFlusher) spoolBatch(entries, events []json.RawMessage, unsure bool) 
 		slog.Warn("log flusher: entries without a request id are not spooled", "count", skipped)
 		f.countLost(skipped)
 		f.countDropped(reasonNoRequestID, int64(skipped))
-		f.droppedRecords.Add(int64(skipped))
+		f.droppedRecords.Add(int64(skipped)) // and no budget's: none counts a log without an id
 	}
 	f.spoolMu.Lock()
 	f.spooled++
@@ -1894,7 +1976,7 @@ func (f *LogFlusher) spillAgain(records []TraceRecord, err error) {
 	f.mu.Unlock()
 	if lost := records[kept:]; len(lost) > 0 {
 		slog.Error("log flusher: could not spool records, dropping them", "count", len(lost), "error", err)
-		f.droppedRecords.Add(int64(len(lost)))
+		f.lose(lost...)
 		f.drop(lost)
 	}
 }
@@ -1910,7 +1992,13 @@ func (f *LogFlusher) countDropped(reason string, n int64) {
 
 func (f *LogFlusher) countSpooledDrop(reason string, b *logspool.Batch) {
 	f.countDropped(reason, 1)
-	if b != nil && len(b.Entries) > 0 {
+	if b != nil && b.Verify(f.spoolKey) {
+		f.loseEntries(b.Entries)
+		return
+	}
+	// A damaged batch can say anything.
+	f.addLost(nil, 1)
+	if b != nil {
 		f.droppedRecords.Add(int64(len(b.Entries)))
 	}
 }
@@ -2261,7 +2349,7 @@ func (f *LogFlusher) setAside(ctx context.Context, status int, entries []json.Ra
 		return
 	}
 	f.countDropped(logspool.ReasonRefused, 1)
-	f.droppedRecords.Add(int64(len(entries)))
+	f.loseEntries(entries)
 	attrs := []any{"status", status, "count", len(entries)}
 	folder, err := f.spool.KeepRefused(ctx, entries)
 	if err != nil {

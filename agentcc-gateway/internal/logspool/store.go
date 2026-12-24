@@ -143,16 +143,20 @@ func metaOf(period string, b *Batch) meta {
 // evictLua removes one batch, folding its spend into the tombstones first
 // unless it was delivered or is dropped without spend (keepSpend 0).
 // A batch whose spend is kept so is named for an hour (Evicted): it has left the
-// spool without being delivered.
+// spool without being delivered. orgs has whose spend that was, and unread counts
+// the batches without it.
 // Shared by the put, evict and remove scripts.
 const evictLua = `
+local orgs, unread = {}, 0
 local function evict(id, keepSpend)
   local j = redis.call('HGET', KEYS[1], id)
   if keepSpend == 1 and redis.call('SISMEMBER', KEYS[3], id) == 0 then
     local m = redis.call('HGET', KEYS[4], id)
+    if not m then unread = unread + 1 end
     if m then
       local meta = cjson.decode(m)
       for _, l in ipairs(meta['t'] or {}) do
+        orgs[string.match(l['f'], '^[^\31]*')] = true
         local k = ARGV[1] .. l['k']
         redis.call('HINCRBYFLOAT', k, l['f'], l['c'])
         local ttl = redis.call('PTTL', k)
@@ -203,7 +207,9 @@ while total > max do
   evictedRecords = evictedRecords + nr
   total = tonumber(redis.call('GET', KEYS[5]) or '0')
 end
-return {evicted, evictedRecords}
+local out = {evicted, evictedRecords, unread}
+for org in pairs(orgs) do out[#out + 1] = org end
+return out
 `)
 
 // KEYS: b, t, d, s, bytes, u, lease. ARGV: tomb prefix, now ms, id, token, mode.
@@ -259,33 +265,41 @@ func (s *Store) do(ctx context.Context, fn func(rdb redis.UniversalClient) error
 }
 
 // Put spools a sealed batch. Older batches are evicted, oldest first, until
-// the spool is within its size; their spend stays as tombstones. It returns
-// how many batches and log records were evicted.
-func (s *Store) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRecords int, err error) {
+// the spool is within its size; their spend stays as tombstones.
+func (s *Store) Put(ctx context.Context, b *Batch) (evicted Evicted, err error) {
 	raw, err := json.Marshal(b)
 	if err != nil {
-		return 0, 0, err
+		return evicted, err
 	}
 	if int64(len(raw)) > s.maxBytes {
-		return 0, 0, ErrTooLarge
+		return evicted, ErrTooLarge
 	}
 	m, err := json.Marshal(metaOf(s.period, b))
 	if err != nil {
-		return 0, 0, err
+		return evicted, err
 	}
 	err = s.do(ctx, func(rdb redis.UniversalClient) error {
 		res, err := putScript.Run(ctx, rdb, []string{s.bKey(), s.tKey(), s.dKey(), s.sKey(), s.bytesKey(), s.uKey()},
-			s.tombPrefix(), s.now().UnixMilli(), b.ID, raw, m, b.SpooledAt.UnixMilli(), s.maxBytes, flag(b.Unsure)).Int64Slice()
+			s.tombPrefix(), s.now().UnixMilli(), b.ID, raw, m, b.SpooledAt.UnixMilli(), s.maxBytes, flag(b.Unsure)).Slice()
 		if err != nil {
 			return err
 		}
-		if len(res) >= 2 {
-			evictedBatches = int(res[0])
-			evictedRecords = int(res[1])
+		if len(res) < 3 {
+			return fmt.Errorf("logspool: the spool answered %v", res)
+		}
+		counts := [3]int64{}
+		for i := range counts {
+			counts[i], _ = res[i].(int64)
+		}
+		evicted = Evicted{Batches: int(counts[0]), Records: int(counts[1]), Unread: int(counts[2])}
+		for _, org := range res[3:] {
+			if name, ok := org.(string); ok {
+				evicted.addOrg(name)
+			}
 		}
 		return nil
 	})
-	return evictedBatches, evictedRecords, err
+	return evicted, err
 }
 
 // redisLease is a random token, renewed while held and released by
