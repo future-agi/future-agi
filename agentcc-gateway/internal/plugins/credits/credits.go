@@ -54,6 +54,11 @@ type Plugin struct {
 	ownKeyPrices models.PriceLookup // prices for a prepaid key's call on the org's own provider; nil reads prices
 	maxOutput    func(providerID, model string) int
 	orgMaxTokens func(orgID string) int
+	// contextLength is a model's context in tokens, for a request with no
+	// endpoint set; nil or 0 is unknown.
+	contextLength func(providerID, model string) int
+	// unknownMax is the models whose missing maximum output was logged.
+	unknownMax sync.Map
 }
 
 // New creates a new credits plugin.
@@ -167,6 +172,9 @@ func (p *Plugin) SetOwnKeyPrices(prices models.PriceLookup) { p.ownKeyPrices = p
 
 // SetMaxOutput sets the lookup of a model's max output tokens; 0 is unknown.
 func (p *Plugin) SetMaxOutput(fn func(providerID, model string) int) { p.maxOutput = fn }
+
+// SetContextLength sets the lookup of a model's context length; 0 is unknown.
+func (p *Plugin) SetContextLength(fn func(providerID, model string) int) { p.contextLength = fn }
 
 // SetOrgMaxTokens sets the lookup of an org's
 // managed_models.default_max_tokens_estimate; 0 is unset.

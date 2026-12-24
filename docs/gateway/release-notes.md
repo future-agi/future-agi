@@ -2592,6 +2592,80 @@ Regression sources:
 `pricing_dimensions_test.go`, `pricing_restore_test.go` and
 `pricecard_dimensions_test.go` under `agentcc-gateway/internal/`.
 
+### A credit call with no output limit is sent with the limit it is held for
+
+A chat call on Future AGI credits that set no `max_tokens` was held for at most
+4,096 output tokens, and the provider got no limit. A long answer could cost
+many times the hold and take the balance below zero.
+
+- Such a call now gets an output limit from the gateway, and the hold is taken
+  for that limit. It is 65,536 tokens, or less when the model's maximum, the
+  lowest maximum of the hosts that can serve the call, or the context left by
+  the prompt is lower. The new setting is `managed.default_max_output_tokens`;
+  0 sends no limit, as before.
+- When that hold is more than a quarter of the free balance, the limit is
+  16,384 tokens, and then 4,096 (`managed.reserve_default_output_tokens`). The
+  last one needs only its own hold, so a balance that was enough for one call
+  before is still enough for it. This holds for one call alone, not for many at
+  the same time: with $5, 1,000 prompt tokens and a model at $5 and $30 per
+  million tokens, 39 calls could run together before and 18 can now.
+- A call with a document, audio or video gets at most 16,384 tokens, because the
+  gateway does not know the size of that part. A larger `reasoning.max_tokens`
+  lifts this rule.
+- A model whose maximum the gateway does not know gets 4,096 tokens, unless the
+  caller sets `max_tokens`. This can happen on a self-hosted gateway with a
+  `vercel` or `openai_compatible` source. The gateway logs the name of such a
+  model once.
+- A free model gets no limit from the gateway, as before.
+- An organization's `default_max_tokens_estimate` was only the size of the
+  hold. It is now also the limit that is sent.
+- The header `x-agentcc-max-tokens-clamped` names the limit when the balance or
+  one of these rules made it lower. An answer that is cut while the gateway's
+  limit is sent is not stored in the response cache. Under a lowered limit only
+  an answer that ends with `finish_reason: "stop"` is stored.
+- A run budget or a cost cap sets its own limit of 4,096 tokens on such a call.
+  That limit stays.
+- A limit from the caller is never changed. A call on your own provider key
+  gets no limit from the gateway, also when it follows a call on credits as a
+  fallback.
+- A call that was sent and never answered is charged for 4,096 output tokens as
+  before, not for the larger limit. The gateway logs one line for each such
+  call, with the model, the hold and the charge.
+- Budgets, run budgets and the spend guard count 4,096 tokens for such a call,
+  as before. While the call runs they can count less than it will cost; its real
+  cost is counted when it ends.
+
+These calls still get no limit. They are held for 4,096 output tokens (or the
+organization's own estimate) as before, so a long answer can cost many times the
+hold:
+
+- A long prompt. The gateway counts one and a half times its estimate of the
+  prompt. When the context has room for less than 16,384 tokens beside that (or
+  less than the model's maximum, if that is lower), it sends no limit: a limit
+  that small would cut answers that arrive today. With a context of 200,000
+  tokens this starts at about 122,000 estimated prompt tokens, with 128,000 at
+  about 74,000. A small balance still gets 4,096 where that fits.
+- `reasoning.max_tokens` at or above every limit that the balance and the rules
+  above allow. A provider needs a limit above that number. Before the gateway
+  sends none, it tries the lowest limit above that number with the whole
+  balance, not a quarter of it.
+- Free models. They cost no credits.
+- Every credit call while `managed.catalogue_families` is on, and while
+  `managed.default_max_output_tokens` is 0.
+
+A provider can now refuse a call that is near the full context and has many
+large images, a document or large tool definitions, because the prompt is larger
+than the gateway's estimate. A `max_tokens` from the caller avoids this.
+
+For a call with a limit the hold still uses an estimate of the prompt, so such a
+call can cost a little more than its hold.
+
+**Who notices:** callers on Future AGI credits that set no `max_tokens` and get
+answers above the limit: the answer ends with `finish_reason: "length"`. Several
+calls at the same time hold more of the balance than before until they end.
+**What to do:** set `max_tokens` on calls that need a longer answer. Look at
+`default_max_tokens_estimate` if your organization set it to lower its holds.
+
 ### A charge on a prepaid key counts once
 
 A prepaid key is a managed key with its own balance in Redis. When Redis booked

@@ -121,6 +121,13 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 			x.BilledCostMicros, x.UpstreamCostMicros, x.LandedCostMicros = hold, upstream, upstream
 		})
 		charged = true
+		held := b.AttemptHoldMicros
+		if a.Pricing != nil && a.Pricing.HoldMicros > 0 {
+			held = a.Pricing.HoldMicros
+		}
+		slog.Info("managed credits: charged a call that got no answer",
+			"request_id", rc.RequestID, "attempt_id", a.AttemptID, "provider", a.Provider, "model", a.Model,
+			"hold_micros", held, "charged_micros", hold)
 	}
 	if !charged {
 		return false
@@ -145,8 +152,9 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 // request's latest attempt, latest, on a marked request), not rejected by the
 // provider, without reported usage. It is the hold snapshotted on a, or, for
 // the latest attempt without a snapshot, the request's latest hold
-// (latestHold). A hold raised for a price that may not have applied is charged
-// at its lower amount (models.AttemptPricing.WithoutUsage).
+// (latestHold). A hold raised for a price that may not have applied, or for the
+// gateway's own output limit, is charged at its lower amount
+// (models.AttemptPricing.WithoutUsage).
 func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64 {
 	if !a.DispatchedWithoutUsage && !(latest && marked) {
 		return 0
