@@ -108,6 +108,13 @@ describe("the table in the HTML of a result", () => {
     expect(table.more).toBe(30);
   });
 
+  it.each(["colspan", "rowspan"])("reads a long %s in no time", (name) => {
+    const table = `<table><tr><td>1</td></tr><tr><td ${name}=${" ".repeat(100_000)}>2</td></tr></table>`;
+    const from = performance.now();
+    expect(tableOf(table).rows).toHaveLength(2);
+    expect(performance.now() - from).toBeLessThan(1000);
+  });
+
   it("is null for a table with more columns than are shown", () => {
     const rows = (count) =>
       `<table><tr>${cells(count, "th")}</tr><tr>${cells(count)}</tr></table>`;
@@ -137,6 +144,17 @@ describe("the table in the HTML of a result", () => {
       [[2, 3]],
       [],
       [],
+      [[1, 1]],
+    ]);
+    // However the numbers are written.
+    const spans = tableOf(
+      `<table><tr><td colspan = " 2 " rowspan='2'>a<td COLSPAN=\n3>b<tr><td colspan="x">c</table>`,
+    ).rows.map((row) => row.map(({ span, down }) => [span, down]));
+    expect(spans).toEqual([
+      [
+        [2, 2],
+        [3, 1],
+      ],
       [[1, 1]],
     ]);
     // Rows that are left out can't be covered.
