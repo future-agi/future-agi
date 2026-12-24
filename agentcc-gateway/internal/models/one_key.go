@@ -54,7 +54,8 @@ type keyWalk struct {
 }
 
 // keyMember is a member of an object: data[start:end]. A body can have one
-// for every five of its bytes, so it is kept small.
+// for every five of its bytes, so it is kept small. Its offsets hold up to
+// 4 GiB, far above any limit for a request body.
 type keyMember struct {
 	start, end uint32
 	hash       uint32 // of its name, for a key that is no field
