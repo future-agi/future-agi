@@ -80,7 +80,11 @@ const answerWith = (limit) =>
     Promise.resolve({
       data: {
         result: String(url).includes("preview")
-          ? { estimated_charge_today_usd: 1, recurring_usd: 1 }
+          ? {
+              estimated_charge_today_usd: 1,
+              recurring_usd: 1,
+              preview_source: "stripe",
+            }
           : { action: "updated", spend_limit: limit },
       },
     }),
