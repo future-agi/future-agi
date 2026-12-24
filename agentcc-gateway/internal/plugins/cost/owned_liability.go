@@ -21,7 +21,7 @@ func OwnedLiability(a *models.Attempt, u *models.Usage, card models.PriceCard, m
 			hold = a.Pricing.InclusiveHoldMicros
 		}
 	}
-	dispatched := a.Outcome != models.OutcomeSkipped && a.Outcome != models.OutcomeCircuitOpen
+	dispatched := !a.NeverSent()
 	evidence := ownedBillingEvidence(a, u)
 	var reported *billing.Liability
 	var receipt *models.InclusiveAttempt

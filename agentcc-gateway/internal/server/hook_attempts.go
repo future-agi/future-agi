@@ -59,7 +59,6 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	if rc.Flags.AdmissionDryRun != nil {
 		return ctx, nil, models.ReasonPolicy
 	}
-	kind, reason = recordUnbuiltPrimary(rc, kind, reason)
 	if h.hookObserver != nil {
 		h.hookObserver(hookBeginAttempt, string(kind)+" "+providerID+" "+model, rc)
 	}
@@ -174,12 +173,13 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	}
 	orgCreds := orgCredentials(rc)
 	cred := h.attemptCredential(orgCreds, providerID, credType)
+	loggedKind, loggedReason := recordUnbuiltPrimary(rc, kind, reason)
 	a := rc.AddAttempt(models.Attempt{
 		FinancialID:       financialID,
 		InclusiveIdentity: rc.Billing.InclusiveIdentity,
 		UpstreamKeyID:     rc.Billing.UpstreamKeyID,
-		Kind:              kind,
-		Reason:            reason,
+		Kind:              loggedKind,
+		Reason:            loggedReason,
 		Provider:          providerID,
 		Model:             model,
 		CredentialType:    cred,
@@ -219,13 +219,13 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 				if release != nil {
 					defer release()
 				}
-				run := attemptRun{h: h, rc: rc, ctx: callCtx, id: id, kind: kind, reason: reason, started: started, providerID: providerID, model: model, orgCreds: orgCreds, cred: cred}
+				run := attemptRun{h: h, rc: rc, ctx: callCtx, id: id, kind: loggedKind, reason: loggedReason, started: started, providerID: providerID, model: model, orgCreds: orgCreds, cred: cred}
 				run.finish(resp, usage, err)
 			})
 		}, ""
 	}
 	return callCtx, func(resp any, usage *models.Usage, err error) {
-		run := attemptRun{h: h, rc: rc, ctx: callCtx, id: id, kind: kind, reason: reason, started: started,
+		run := attemptRun{h: h, rc: rc, ctx: callCtx, id: id, kind: loggedKind, reason: loggedReason, started: started,
 			providerID: providerID, model: model, stream: stream, orgCreds: orgCreds, cred: cred}
 		run.finish(resp, usage, err)
 		// After finish read the context's outcome. A stream runs on under
@@ -236,17 +236,21 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	}, ""
 }
 
-// recordUnbuiltPrimary returns the kind and reason of the attempt about to
-// start. When it is made in place of a provider the gateway could not set up
-// (rc.UnbuiltPrimary), it is the model fallback, and that provider goes on the
-// record ahead of it as the request's first attempt: the same two entries a
-// provider that refuses the connection leaves. Nothing was sent to it, so it
-// carries no latency and no charge and does not feed the model's health.
+// recordUnbuiltPrimary returns the kind and reason to record the request's
+// first attempt with. When it is made in place of a provider the gateway could
+// not set up (rc.UnbuiltPrimary), it is the model fallback, and that provider
+// goes on the record ahead of it: the same two entries a provider that refuses
+// the connection leaves. Nothing was sent to it (NotSent), so it carries no
+// latency and no charge and does not feed the model's health.
+//
+// Only the record is told so, right before the attempt is added to it. What
+// decides whether the attempt may be sent, and what is held for it, sees the
+// request's first attempt, as it does without a record of the provider.
 func recordUnbuiltPrimary(rc *models.RequestContext, kind models.AttemptKind, reason string) (models.AttemptKind, string) {
-	u := rc.UnbuiltPrimary
-	if u == nil || kind != models.AttemptPrimary {
+	if kind != models.AttemptPrimary || rc.UnbuiltPrimary == nil {
 		return kind, reason
 	}
+	u := rc.UnbuiltPrimary
 	rc.UnbuiltPrimary = nil
 	rc.AddAttempt(models.Attempt{
 		Kind:           models.AttemptPrimary,
@@ -259,6 +263,7 @@ func recordUnbuiltPrimary(rc *models.RequestContext, kind models.AttemptKind, re
 		ErrorOrigin:    u.Origin,
 		ErrorMessage:   routing.AttemptErrorMessage(u.Err),
 		StartedAt:      u.At,
+		NotSent:        true,
 	})
 	return fallbackKind(rc), u.Reason
 }
@@ -564,6 +569,7 @@ func (h *Handlers) logUnrecordable(rc *models.RequestContext, kind models.Attemp
 // not feed the model's health.
 func (h *Handlers) recordSkippedHop(rc *models.RequestContext, kind models.AttemptKind, reason, providerID, model string) {
 	class, origin := routing.ClassifyError(routing.SkipHop(nil, reason), 0)
+	kind, _ = recordUnbuiltPrimary(rc, kind, reason)
 	rc.AddAttempt(models.Attempt{
 		Kind:           kind,
 		Reason:         reason,
