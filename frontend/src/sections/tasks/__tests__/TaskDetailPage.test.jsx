@@ -104,6 +104,10 @@ vi.mock("../components/TaskConfigPanel", () => ({
               data-testid="test-start-date"
               {...control.register("startDate")}
             />
+            <input
+              data-testid="test-date-preset"
+              {...control.register("datePreset")}
+            />
             <input data-testid="test-name" {...control.register("name")} />
             <input
               data-testid="test-sampling-rate"
@@ -1201,5 +1205,113 @@ describe("TaskDetailPage", () => {
     });
     view.rerender(renderUi());
     expect(screen.getByTestId("test-name").value).toBe("Edited Name");
+  });
+
+  it("Save keeps the saved relative window when it was not edited", async () => {
+    const savedWindow = [
+      "2025-12-23T04:35:34.252Z",
+      "2026-12-24T00:00:00.000Z",
+    ];
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        run_type: "historical",
+        spans_limit: 10,
+        evals_applied: [{ id: "eval-1" }],
+        filters_applied: {
+          project_id: "project-1",
+          date_preset: "12m",
+          date_range: savedWindow,
+        },
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await screen.findByText("Update Task");
+
+    const { onConfirm } = confirmDialogMock.mock.calls.at(-1)[0];
+    await act(async () => {
+      onConfirm("edit_rerun");
+    });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+    const [, body] = axiosPatchMock.mock.calls[0];
+    expect(body.filters.date_range).toEqual(savedWindow);
+    expect(body.filters.date_preset).toBe("12m");
+  });
+
+  it("Save sends a new window after the user picks a preset", async () => {
+    const savedWindow = [
+      "2025-12-23T04:35:34.252Z",
+      "2026-12-24T00:00:00.000Z",
+    ];
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        run_type: "historical",
+        spans_limit: 10,
+        evals_applied: [{ id: "eval-1" }],
+        filters_applied: {
+          project_id: "project-1",
+          date_preset: "12m",
+          date_range: savedWindow,
+        },
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.change(screen.getByTestId("test-date-preset"), {
+      target: { value: "30D" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await screen.findByText("Update Task");
+
+    const { onConfirm } = confirmDialogMock.mock.calls.at(-1)[0];
+    await act(async () => {
+      onConfirm("edit_rerun");
+    });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+    const [, body] = axiosPatchMock.mock.calls[0];
+    expect(body.filters.date_range).not.toEqual(savedWindow);
+    expect(body.filters.date_preset).toBe("30d");
+  });
+
+  it("Re-run re-anchors a relative preset", async () => {
+    const savedWindow = [
+      "2025-12-23T04:35:34.252Z",
+      "2026-12-24T00:00:00.000Z",
+    ];
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        run_type: "historical",
+        spans_limit: 10,
+        evals_applied: [{ id: "eval-1" }],
+        filters_applied: {
+          project_id: "project-1",
+          date_preset: "12m",
+          date_range: savedWindow,
+        },
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.click(screen.getByRole("button", { name: /re-run/i }));
+    await screen.findByText("Re-run Task");
+
+    const { onConfirm } = confirmDialogMock.mock.calls.at(-1)[0];
+    await act(async () => {
+      onConfirm("edit_rerun");
+    });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+    const [, body] = axiosPatchMock.mock.calls[0];
+    expect(body.filters.date_range[0]).not.toBe(savedWindow[0]);
+    expect(body.filters.date_preset).toBe("12m");
   });
 });
