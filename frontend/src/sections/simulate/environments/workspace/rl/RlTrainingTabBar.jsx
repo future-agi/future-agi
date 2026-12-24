@@ -41,7 +41,14 @@ export default function RlTrainingTabBar({ envId }) {
       sx={{ flex: "1 1 0", minWidth: "min(360px, 100%)" }}
     >
       {access.isLoading ? (
-        <Box sx={{ height: 28, display: "flex", alignItems: "center" }}>
+        <Box
+          sx={{
+            height: 28,
+            minWidth: 0,
+            display: "flex",
+            alignItems: "center",
+          }}
+        >
           <Skeleton variant="text" width={340} sx={{ bgcolor: "divider" }} />
         </Box>
       ) : (
