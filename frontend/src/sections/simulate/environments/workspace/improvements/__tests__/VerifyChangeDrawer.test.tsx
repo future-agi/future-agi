@@ -174,6 +174,35 @@ describe("VerifyChangeDrawer & Flow D result surfaces", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("still opens the verification when a choice changes while it starts", async () => {
+    const user = userEvent.setup();
+    api.get.mockResolvedValue({ data: baseOptions() });
+    let answer: (value: unknown) => void = () => {};
+    api.post.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const onClose = vi.fn();
+    renderWithQuery(
+      <VerifyChangeDrawer open onClose={onClose} envId={ENV_ID} />,
+    );
+    await screen.findByText("52 scenarios · 20 held back · 34 must-pass");
+    await user.click(screen.getByTestId("verify-submit"));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+
+    await user.click(screen.getAllByRole("combobox")[0]);
+    const options = await screen.findAllByRole("option");
+    await user.click(options[options.length - 1]);
+    answer({ data: { id: NEW_VERIFY_ID, environment_id: ENV_ID } });
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(navigate).toHaveBeenCalledWith(
+      `/dashboard/simulate/environments/${ENV_ID}/improvements/${NEW_VERIFY_ID}`,
+      undefined,
+    );
+  });
+
   it("disables Verify and shows warning when backend reports a blocker", async () => {
     api.get.mockResolvedValue({
       data: baseOptions({

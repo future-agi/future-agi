@@ -157,6 +157,11 @@ function VerifyChangeContent({
     ? fixErrorOf(submit.error).message || "Could not start verification."
     : null;
 
+  // Resetting a start still on its way would drop its answer.
+  const clearSubmitError = () => {
+    if (!submit.isPending) submit.reset();
+  };
+
   const canVerify =
     Boolean(activeEnvId) &&
     Boolean(effectiveRunId) &&
@@ -255,7 +260,7 @@ function VerifyChangeContent({
                   setPickedEnvId(e.target.value);
                   setSelectedRunId(null);
                   setSelectedVersionId("");
-                  submit.reset();
+                  clearSubmitError();
                 }}
                 SelectProps={{
                   SelectDisplayProps: { "aria-label": "Environment" },
@@ -303,7 +308,7 @@ function VerifyChangeContent({
                 disabled={versions.length === 0}
                 onChange={(e) => {
                   setSelectedVersionId(e.target.value);
-                  submit.reset();
+                  clearSubmitError();
                 }}
                 SelectProps={{
                   displayEmpty: true,
@@ -336,7 +341,7 @@ function VerifyChangeContent({
                 disabled={baselines.length === 0}
                 onChange={(e) => {
                   setSelectedRunId(e.target.value || null);
-                  submit.reset();
+                  clearSubmitError();
                 }}
                 SelectProps={{
                   displayEmpty: true,

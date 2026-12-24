@@ -31,13 +31,14 @@ export default function AllowedSites({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   // What a save answered, shown until the environment is read again.
-  const [saved, setSaved] = useState<{
-    over: AllowedSitesProps["serverSites"];
-    sites: string[];
-  } | null>(null);
+  const [saved, setSaved] = useState<string[] | null>(null);
+  const [read, setRead] = useState(serverSites);
+  if (read !== serverSites) {
+    setRead(serverSites);
+    setSaved(null);
+  }
   const inFlightRef = useRef(false);
-  const current =
-    saved && saved.over === serverSites ? saved.sites : serverSites;
+  const current = saved ?? serverSites;
   const allowedSites = Array.isArray(current) ? current : [];
 
   const commitSites = async (nextSites: string[], fallbackError: string) => {
@@ -48,10 +49,7 @@ export default function AllowedSites({
     try {
       const result = await onSaveSites?.(nextSites);
       const returnedSites = result?.surface?.allowed_sites;
-      setSaved({
-        over: serverSites,
-        sites: Array.isArray(returnedSites) ? returnedSites : nextSites,
-      });
+      setSaved(Array.isArray(returnedSites) ? returnedSites : nextSites);
       return true;
     } catch (err) {
       setError(getApiErrorText(err) || fallbackError);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 
 interface AgentVersionOption {
@@ -19,5 +19,21 @@ export function useSelectedVersion(
   // Kept so a newer version from a teammate never replaces a form being edited.
   if (latest && !openedOn) setOpened({ agentDefinitionId, versionId: latest });
 
-  return [urlVersion || openedOn || latest, setUrlVersion];
+  const openAgent = useRef<string>();
+  useEffect(() => {
+    openAgent.current = agentDefinitionId;
+    return () => {
+      openAgent.current = undefined;
+    };
+  }, [agentDefinitionId]);
+
+  // A save can answer after the person went to another page or agent: it must not move them.
+  const openVersion = useCallback(
+    (versionId: string) => {
+      if (openAgent.current === agentDefinitionId) setUrlVersion(versionId);
+    },
+    [agentDefinitionId, setUrlVersion],
+  );
+
+  return [urlVersion || openedOn || latest, openVersion];
 }

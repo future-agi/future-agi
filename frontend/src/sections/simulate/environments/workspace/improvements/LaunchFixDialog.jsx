@@ -199,6 +199,7 @@ export function LaunchFixSetup({
   lead,
   idle,
   navigateState,
+  launch: heldLaunch,
 }) {
   const navigate = useNavigate();
   const go = (to) => {
@@ -210,7 +211,8 @@ export function LaunchFixSetup({
   const { options, error: optionsError } = useFixLaunchOptions(sourceRunId, {
     enabled: open,
   });
-  const launch = useLaunchFix(envId);
+  const ownLaunch = useLaunchFix(envId);
+  const launch = heldLaunch ?? ownLaunch;
   const { values, setValue } = useLaunchDraft({
     open: Boolean(open),
     options,
@@ -792,6 +794,8 @@ LaunchFixSetup.propTypes = {
   lead: PropTypes.node,
   idle: PropTypes.shape({ body: PropTypes.node, action: PropTypes.node }),
   navigateState: PropTypes.object,
+  // Passed by a drawer that can swap this form out while the start is on its way.
+  launch: PropTypes.object,
 };
 
 // Run Epoch from a run: the setup in its own drawer.

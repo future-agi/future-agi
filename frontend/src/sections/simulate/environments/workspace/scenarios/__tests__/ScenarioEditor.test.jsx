@@ -642,6 +642,89 @@ describe("ScenarioEditor test conditions", () => {
   });
 });
 
+describe("ScenarioEditor left while a save is on its way", () => {
+  const OTHER = scenarioFromApi({
+    ...ROW_API,
+    id: "s2",
+    scenario_key: "late_order",
+    name: "late_order",
+    tests: "says when the order arrives",
+  });
+  const saveButton = () => screen.getByRole("button", { name: /save/i });
+  const passesWhen = () => screen.getByLabelText("Passes when");
+
+  // Saves ROW, closes it and opens `next` before the save is answered.
+  const leaveWhileSaving = (next) => {
+    let answer;
+    const onSave = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const onClose = vi.fn();
+    const editor = (row) => (
+      <ScenarioEditor
+        open={!!row}
+        row={row}
+        env={ENV}
+        onClose={onClose}
+        onSave={onSave}
+        scenarioEditing={EDITING}
+      />
+    );
+    const { rerender } = render(editor(ROW));
+    fireEvent.change(passesWhen(), { target: { value: "refunds in full" } });
+    fireEvent.click(saveButton());
+    rerender(editor(null));
+    rerender(editor(next));
+    fireEvent.change(passesWhen(), { target: { value: "a second edit" } });
+    return {
+      onSave,
+      onClose,
+      answer: (value) => act(async () => answer(value)),
+    };
+  };
+
+  it("can't save the same scenario from its old text, and closes once it is saved", async () => {
+    const { onSave, onClose, answer } = leaveWhileSaving(ROW);
+    expect(saveButton()).toBeDisabled();
+    fireEvent.click(saveButton());
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    await answer({ refused: [], failed: false });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why the save was refused when the same scenario is open again", async () => {
+    const { onClose, answer } = leaveWhileSaving(ROW);
+
+    await answer({
+      refused: [{ field: "tests", why: "name the order", problems: [] }],
+      failed: false,
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("name the order");
+    expect(saveButton()).toBeEnabled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["saved", { refused: [], failed: false }],
+    ["failed", { refused: [], failed: true, error: "Could not save" }],
+  ])(
+    "keeps another scenario open with its edits once the save has %s",
+    async (_name, result) => {
+      const { onClose, answer } = leaveWhileSaving(OTHER);
+
+      await answer(result);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(passesWhen()).toHaveValue("a second edit");
+      expect(saveButton()).toBeEnabled();
+    },
+  );
+});
+
 describe("ScenarioEditor grading-only fields", () => {
   it("shows Grading only badge on Directly editable and omits duplicate read-only brief/sub-goals textareas", () => {
     render(
@@ -673,7 +756,9 @@ describe("ScenarioEditor save refusal surfacing", () => {
 
   it("renders the backend refusal message even when test conditions are hidden", async () => {
     const onSave = vi.fn(async () => ({
-      refused: [{ field: "sub_tasks", why: TASK_SUBGOAL_REFUSAL, problems: [] }],
+      refused: [
+        { field: "sub_tasks", why: TASK_SUBGOAL_REFUSAL, problems: [] },
+      ],
       failed: false,
     }));
     const onClose = vi.fn();

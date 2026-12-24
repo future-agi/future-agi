@@ -67,10 +67,13 @@ function serve(url: string) {
           configuration_snapshot: {
             agent_name: agent,
             agent_type: "text",
+            provider: null,
             languages: ["en"],
+            observability_enabled: false,
             description,
             inbound: true,
-            commit_message: "",
+            contact_number: "",
+            commit_message: "First version",
           },
         };
       }
@@ -93,6 +96,7 @@ function open(path: string) {
     <>
       <Link to={`${PAGE}/agent-a?version=a-v2`}>Open the second version</Link>
       <Link to={`${PAGE}/agent-b`}>Open agent B</Link>
+      <Link to={PAGE}>Open the agents list</Link>
       <Routes>
         <Route
           path={`${PAGE}/:agentDefinitionId`}
@@ -181,6 +185,58 @@ describe("the version an agent's page shows", () => {
 
     await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(3));
     expect(await prompt()).toHaveValue("My edit");
+  });
+});
+
+describe("a save that answers after its form was left", () => {
+  const saveThen = async (leave: () => Promise<void>) => {
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(axios.post).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    open("agent-a?version=a-v2");
+    await promptReads("a-v2");
+    fireEvent.change(await prompt(), { target: { value: "My edit" } });
+    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    await leave();
+    versions["agent-a"] = [
+      listed("a-v3", 3, true),
+      listed("a-v2", 2),
+      listed("a-v1", 1),
+    ];
+    await act(async () => answer({ data: { version: { id: "a-v3" } } }));
+  };
+
+  it("opens the saved version after a switch to another tab", async () => {
+    await saveThen(() =>
+      userEvent.click(screen.getByRole("tab", { name: "Chat Logs" })),
+    );
+
+    await waitFor(() =>
+      expect(window.location.search).toContain("version=a-v3"),
+    );
+  });
+
+  it("leaves the agent opened meanwhile on its own version", async () => {
+    await saveThen(async () => {
+      await userEvent.click(screen.getByText("Open agent B"));
+      await promptReads("b-v1");
+    });
+
+    expect(window.location.pathname).toBe(`${PAGE}/agent-b`);
+    expect(window.location.search).toBe("");
+  });
+
+  it("adds nothing to the address of a page opened meanwhile", async () => {
+    await saveThen(() =>
+      userEvent.click(screen.getByText("Open the agents list")),
+    );
+
+    expect(window.location.pathname).toBe(PAGE);
+    expect(window.location.search).toBe("");
   });
 });
 

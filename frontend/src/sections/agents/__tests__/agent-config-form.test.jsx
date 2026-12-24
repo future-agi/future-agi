@@ -203,7 +203,7 @@ describe("editing an agent version", () => {
       return { ...form, settle };
     };
 
-    it("announces the saved version but doesn't open it", async () => {
+    it("announces the saved version and names it to the page, which is still open on another tab", async () => {
       const { onVersionChange, settle } = await leaveWhileSaving();
 
       settle.resolve({ data: { version: { id: "v2" } } });
@@ -214,7 +214,8 @@ describe("editing an agent version", () => {
           { variant: "success" },
         ),
       );
-      expect(onVersionChange).not.toHaveBeenCalled();
+      expect(onVersionChange).toHaveBeenCalledWith("v2");
+      expect(onVersionChange).toHaveBeenCalledTimes(1);
     });
 
     it("says once that the save failed", async () => {

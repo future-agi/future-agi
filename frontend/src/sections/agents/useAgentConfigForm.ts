@@ -130,11 +130,15 @@ export const useAgentSubmit = ({
   } = useCreateAgentDefinitionVersion({
     agentDefinitionId,
     errorHandled: true,
-    onSuccess: (response: SaveResponse) =>
+    // Runs even when the form is gone, for example after a switch to another tab.
+    onSuccess: (response: SaveResponse) => {
       enqueueSnackbar(
         response.data?.message || "Version updated successfully!",
         { variant: "success" },
-      ),
+      );
+      const savedVersion = response.data?.version?.id;
+      if (savedVersion) setSelectedVersion?.(savedVersion);
+    },
   });
 
   // Resolves to whether the version was saved.
@@ -163,8 +167,6 @@ export const useAgentSubmit = ({
               ? false
               : Boolean(data.hasVapiPublicKey || data.vapiPublicKey?.trim()),
           });
-          const savedVersion = response.data?.version?.id;
-          if (savedVersion) setSelectedVersion?.(savedVersion);
           onClose?.(response);
         },
         onError: () => {

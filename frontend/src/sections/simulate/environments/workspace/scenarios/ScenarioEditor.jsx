@@ -61,10 +61,66 @@ const PERSONA_FIELD_SPECS = [
   ["Languages", "languages", "languages"],
 ];
 
-// Each scenario gets its own form, so a save still running for a closed scenario can't touch the one open now.
-export default function ScenarioEditor({ row, ...props }) {
+const NO_PROBLEMS = { message: "", faults: [] };
+
+// What a save's answer leaves to correct, or null when it was saved.
+const problemsOf = (answer, sentFaults) => {
+  if (answer.failed) return { message: answer.error || "", faults: [] };
+  if (!answer.refused.length) return null;
+  const faults = answer.refused.find((one) => one.field === "faults");
+  return {
+    message: answer.refused
+      .filter((one) => !(one === faults && one.problems?.length))
+      .map((one) => one.why)
+      .filter(Boolean)
+      .join(" "),
+    // Each names the fault (`index`) and its field.
+    faults: (faults?.problems ?? []).map((one) => ({
+      ...one,
+      fault: sentFaults[one.index],
+    })),
+  };
+};
+
+// Each scenario gets its own form, so one never shows what was typed in another. The save is kept
+// here: a scenario closed and opened again while it saves can't be saved from its old text.
+export default function ScenarioEditor({ row, onClose, onSave, ...props }) {
+  const [saving, setSaving] = useState(false);
+  const [problems, setProblems] = useState(NO_PROBLEMS);
+  const openId = useRef(null);
+  useEffect(() => {
+    openId.current = row?.id ?? null;
+    return () => {
+      openId.current = null;
+      setProblems(NO_PROBLEMS);
+    };
+  }, [row?.id]);
+
   if (!row) return null;
-  return <ScenarioEditorForm key={row.id} row={row} {...props} />;
+
+  const save = async ({ changes, rework, faults }) => {
+    setProblems(NO_PROBLEMS);
+    setSaving(true);
+    const answer = await onSave({ changes, rework });
+    setSaving(false);
+    if (openId.current !== row.id) return;
+    const left = problemsOf(answer, faults);
+    // A refusal or failed save keeps the editor open with the edits in it.
+    if (left) setProblems(left);
+    else onClose();
+  };
+
+  return (
+    <ScenarioEditorForm
+      key={row.id}
+      row={row}
+      onClose={onClose}
+      onSave={save}
+      saving={saving}
+      problems={problems}
+      {...props}
+    />
+  );
 }
 
 function ScenarioEditorForm({
@@ -72,6 +128,8 @@ function ScenarioEditorForm({
   onClose,
   row,
   onSave,
+  saving,
+  problems,
   scenarioEditing,
   noiseOptions = [],
   levelLabels = {},
@@ -79,17 +137,6 @@ function ScenarioEditorForm({
   privateFields = [],
 }) {
   const isPrivate = (field) => privateFields.includes(field);
-  const [saveError, setSaveError] = useState("");
-  // The server's problems with the test conditions, each naming the fault (`index`) and its field.
-  const [faultProblems, setFaultProblems] = useState([]);
-  const [saving, setSaving] = useState(false);
-  const unmounted = useRef(false);
-  useEffect(() => {
-    unmounted.current = false;
-    return () => {
-      unmounted.current = true;
-    };
-  }, []);
   const editableFields = useMemo(
     () => scenarioEditing?.editable_fields ?? [],
     [scenarioEditing],
@@ -278,34 +325,9 @@ function ScenarioEditorForm({
       persona: { ...(previous.persona || {}), [key]: value },
     }));
 
-  const save = async () => {
+  const save = () => {
     if (!changes.length || saving) return;
-    setSaveError("");
-    setFaultProblems([]);
-    setSaving(true);
-    // A refusal or failed save keeps the editor open with the edits in it.
-    const sent = draft.faults || [];
-    const answer = await onSave({ changes, rework });
-    if (unmounted.current) return;
-    setSaving(false);
-    if (answer.failed) {
-      if (answer.error) setSaveError(answer.error);
-      return;
-    }
-    if (answer.refused.length) {
-      const faults = answer.refused.find((one) => one.field === "faults");
-      if (faults?.problems?.length)
-        setFaultProblems(
-          faults.problems.map((one) => ({ ...one, fault: sent[one.index] })),
-        );
-      const said = answer.refused
-        .filter((one) => !(one === faults && one.problems?.length))
-        .map((one) => one.why)
-        .filter(Boolean);
-      if (said.length) setSaveError(said.join(" "));
-      return;
-    }
-    onClose();
+    onSave({ changes, rework, faults: draft.faults || [] });
   };
 
   const testsEditable = canEdit("tests");
@@ -605,7 +627,7 @@ function ScenarioEditorForm({
                 onChange={(next) => set("faults")(next)}
                 env={env}
                 disabled={!canEdit("faults")}
-                problems={faultProblems}
+                problems={problems.faults}
               />
             </>
           )}
@@ -703,9 +725,9 @@ function ScenarioEditorForm({
           />
         </Stack>
 
-        {saveError && (
+        {problems.message && (
           <Box sx={{ px: 3, pb: 1.5, flexShrink: 0 }}>
-            <Alert severity="error">{saveError}</Alert>
+            <Alert severity="error">{problems.message}</Alert>
           </Box>
         )}
 
@@ -775,6 +797,9 @@ function ScenarioEditorForm({
 
 ScenarioEditor.propTypes = {
   row: SCENARIO_SHAPE,
+  onClose: PropTypes.func,
+  // ({ changes, rework }) => Promise<{ refused, failed }>
+  onSave: PropTypes.func,
 };
 
 ScenarioEditorForm.propTypes = {
@@ -783,8 +808,13 @@ ScenarioEditorForm.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
   row: SCENARIO_SHAPE.isRequired,
-  // ({ changes, rework }) => Promise<{ refused, failed }>
+  // ({ changes, rework, faults }): `faults` as drafted, to place the server's problems with them.
   onSave: PropTypes.func,
+  saving: PropTypes.bool,
+  problems: PropTypes.shape({
+    message: PropTypes.string,
+    faults: PropTypes.array,
+  }),
   // The server's editability block; gates which fields are writable.
   scenarioEditing: PropTypes.shape({
     editable_fields: PropTypes.arrayOf(PropTypes.string),
