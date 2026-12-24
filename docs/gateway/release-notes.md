@@ -851,9 +851,12 @@ sooner than after 5 minutes still ends a test early.
   webhooks of other organizations. Before, one delivery run sent them one
   after another, and each such URL cost it up to 20 seconds.
 - Each webhook still gets its events one at a time, the oldest first.
-- One run has at most 12 requests open, at most 4 of them of one organization
-  and at most 6 to URLs that did not answer in time before. An event that becomes due while it waits for a slow URL is sent in the same
+- One run has at most 12 requests open, at most 4 of them of one organization.
+  An event that becomes due while it waits for a slow URL is sent in the same
   run, however many events wait for that URL.
+- A URL whose last request failed after 5 seconds or more is slow until it
+  answers in time or accepts an event. Slow URLs get at most 6 of the 12
+  requests, and at most 2 of the 4 of one organization.
 - One run sends at most 500 events of one webhook. Before, the 500 were for all
   webhooks together.
 - When the process is stopped or the database connection is lost in the middle
@@ -870,8 +873,11 @@ Proof: `test_webhooks_are_sent_side_by_side`,
 `test_a_busy_webhook_at_its_limit_leaves_the_run_to_the_others`,
 `test_a_stop_during_a_run_keeps_the_answers_and_starts_nothing_more`,
 `test_a_lost_database_connection_during_a_run_keeps_the_answers`,
-`test_silent_webhooks_leave_room_for_the_others`,
-`test_answers_are_stored_when_the_database_comes_back`
+`test_slow_webhooks_leave_room_for_the_others`,
+`test_slow_webhooks_leave_room_for_the_others_of_their_organization`,
+`test_a_webhook_that_answers_again_gets_its_places_back`,
+`test_answers_are_stored_when_the_database_comes_back`,
+`test_an_answer_that_cannot_be_stored_holds_back_no_other`
 in `agentcc/tests/test_webhook_delivery_claims.py`.
 
 **Who notices:** an organization with several webhooks on one server: up to 4

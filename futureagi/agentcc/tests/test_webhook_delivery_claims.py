@@ -20,6 +20,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from django.core.cache import cache
 from django.db import OperationalError, connection, connections
 from django.utils import timezone
 
@@ -58,7 +59,13 @@ def receiver():
     """A webhook endpoint: what it was sent, how it answers and how slowly, and
     the URLs that had a POST open whenever one arrived."""
     state = SimpleNamespace(
-        sent=[], status=200, seconds=0, on_post=None, down=set(), together=[]
+        sent=[],
+        status=200,
+        error=None,
+        seconds=0,
+        on_post=None,
+        down=set(),
+        together=[],
     )
     # For the URLs that differ from the others.
     state.seconds_of, state.on_post_of = {}, {}
@@ -78,6 +85,8 @@ def receiver():
                 if on_post:
                     on_post()
                 time.sleep(state.seconds_of.get(url, state.seconds))
+                if state.error:
+                    raise state.error
             finally:
                 open_now.remove(url)
             return SimpleNamespace(status_code=state.status, close=lambda: None)
@@ -451,32 +460,124 @@ def test_the_slow_webhooks_of_one_organization_leave_room_for_another(
     assert max(slow_ones) == 2
 
 
-def test_silent_webhooks_leave_room_for_the_others(
-    receiver, make_event, organization, monkeypatch
+@pytest.fixture
+def slow_webhooks(receiver, make_event, monkeypatch):
+    """Webhooks of ``organizations``, one each, whose first event failed after a
+    while. Their next event is due, and theirs are the only ones known as slow."""
+    monkeypatch.setattr(webhook_delivery, "SLOW_POST_SECONDS", 0.2)
+
+    def _make(organizations, fails):
+        hooks = []
+        for n, organization in enumerate(organizations):
+            url = f"https://slow{n}.example.com/x"
+            hooks.append(_webhook(organization, f"slow{n}", url))
+            make_event("before", webhook=hooks[n])
+            receiver.seconds_of[url] = 0.2
+        with patch.multiple(receiver, **fails):
+            assert deliver_webhook_events()["failed"] == len(hooks)
+        for hook in hooks:
+            make_event("slow", webhook=hook)
+        receiver.sent.clear()
+        receiver.together.clear()
+        return hooks
+
+    yield _make
+    cache.delete_many(
+        webhook_delivery._slow_key(pk)
+        for pk in AgentccWebhook.no_workspace_objects.values_list("pk", flat=True)
+    )
+
+
+def _organizations(count):
+    return [Organization.objects.create(name=f"Other {n}") for n in range(count)]
+
+
+def _most_slow_ones(receiver):
+    return max(sum("//slow" in url for url in urls) for urls in receiver.together)
+
+
+SLOW_FAILURES = [
+    pytest.param({"error": requests.Timeout}, id="no answer"),
+    pytest.param({"error": requests.ConnectionError}, id="connection closed"),
+    pytest.param({"status": 504}, id="HTTP 504"),
+]
+
+
+@pytest.mark.parametrize("fails", SLOW_FAILURES)
+def test_slow_webhooks_leave_room_for_the_others(
+    receiver, make_event, slow_webhooks, monkeypatch, fails
 ):
     monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS", 3)
-    monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS_TO_SILENT", 2)
-    timeout = webhook_delivery.fixed_webhook_error(requests.Timeout())
-    for n in range(6):
-        other = Organization.objects.create(name=f"Other {n}")
-        silent = _webhook(other, f"silent{n}", f"https://silent{n}.example.com/x")
-        # One event did not get an answer and is due again later.
-        make_event(
-            "before",
-            webhook=silent,
-            attempts=1,
-            last_error=timeout,
-            next_retry_at=timezone.now() + timedelta(minutes=1),
-        )
-        make_event("silent", webhook=silent)
-        receiver.on_post_of[silent.url] = _until_sent(receiver, "answered")
-        receiver.seconds_of[silent.url] = 0.2
+    monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS_TO_SLOW", 2)
+    for hook in slow_webhooks(_organizations(6), fails):
+        receiver.on_post_of[hook.url] = _until_sent(receiver, "answered")
     make_event("answered")
 
     assert deliver_webhook_events() == {"delivered": 7, "failed": 0}
 
-    silent_ones = [sum("//silent" in url for url in urls) for urls in receiver.together]
-    assert max(silent_ones) == 2
+    assert _most_slow_ones(receiver) == 2
+
+
+def test_slow_webhooks_leave_room_for_the_others_of_their_organization(
+    receiver, make_event, organization, slow_webhooks, monkeypatch
+):
+    monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS_PER_ORG", 3)
+    for hook in slow_webhooks([organization] * 6, {"status": 504}):
+        receiver.on_post_of[hook.url] = _until_sent(receiver, "answered")
+    make_event("answered")
+
+    assert deliver_webhook_events() == {"delivered": 7, "failed": 0}
+
+    assert _most_slow_ones(receiver) == 2
+
+
+def test_a_webhook_that_answers_again_gets_its_places_back(
+    receiver, make_event, slow_webhooks, monkeypatch
+):
+    monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS_TO_SLOW", 1)
+    hooks = slow_webhooks(_organizations(3), {"status": 504})
+    assert deliver_webhook_events() == {"delivered": 3, "failed": 0}
+    assert _most_slow_ones(receiver) == 1
+
+    # The first events are still due later.
+    for hook in hooks:
+        make_event("again", webhook=hook)
+    receiver.on_post = _at_the_same_time(3)
+
+    assert deliver_webhook_events() == {"delivered": 3, "failed": 0}
+
+
+def test_a_webhook_that_fails_at_once_keeps_its_places(
+    receiver, make_event, monkeypatch
+):
+    hooks = [
+        _webhook(organization, f"hook{n}", f"https://hook{n}.example.com/x")
+        for n, organization in enumerate(_organizations(3))
+    ]
+    monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS_TO_SLOW", 1)
+    for hook in hooks:
+        make_event("before", webhook=hook)
+    receiver.status = 503
+    assert deliver_webhook_events() == {"delivered": 0, "failed": 3}
+
+    for hook in hooks:
+        make_event("again", webhook=hook)
+    receiver.status = 200
+    receiver.on_post = _at_the_same_time(3)
+
+    assert deliver_webhook_events() == {"delivered": 3, "failed": 0}
+
+
+def test_events_are_sent_when_the_cache_is_away(receiver, slow_webhooks):
+    class _Away:
+        def __getattr__(self, name):
+            raise ConnectionError("the cache is away")
+
+    with patch.object(webhook_delivery, "cache", _Away()):
+        slow_webhooks(_organizations(3), {"status": 504})
+        receiver.on_post = _at_the_same_time(3)
+
+        assert deliver_webhook_events() == {"delivered": 3, "failed": 0}
 
 
 def test_an_event_that_becomes_due_during_a_slow_post_goes_out_in_the_same_run(
@@ -700,6 +801,51 @@ def test_answers_are_stored_when_the_database_comes_back(
     assert sorted(receiver.sent) == ['"h00"', '"h10"', '"h20"']
     delivered = three_webhooks.filter(status=AgentccWebhookEvent.DELIVERED)
     assert sorted(delivered.values_list("payload", flat=True)) == ["h00", "h10", "h20"]
+
+
+def test_an_answer_that_cannot_be_stored_holds_back_no_other(
+    receiver, three_webhooks, monkeypatch
+):
+    # The answers are tried again after one second, and the first one after two.
+    monkeypatch.setattr(webhook_delivery, "STORE_AGAIN_SECONDS", 1.5)
+    store = webhook_delivery._record_attempt
+    tries: Counter = Counter()
+
+    def refused(event, lease):
+        tries[event.payload] += 1
+        # So that a run without an end fails here and does not hang.
+        if tries.total() < 30 and (event.payload != "h20" or tries["h20"] == 1):
+            raise OperationalError("this one cannot be stored")
+        store(event, lease)
+
+    monkeypatch.setattr(webhook_delivery, "_record_attempt", refused)
+    receiver.on_post = _at_the_same_time(3)
+
+    with pytest.raises(OperationalError):
+        deliver_webhook_events()
+
+    delivered = three_webhooks.filter(status=AgentccWebhookEvent.DELIVERED)
+    assert list(delivered.values_list("payload", flat=True)) == ["h20"]
+
+
+def test_a_run_ends_when_the_database_stays_away(receiver, three_webhooks, monkeypatch):
+    monkeypatch.setattr(webhook_delivery, "STORE_AGAIN_SECONDS", 1)
+    tries: Counter = Counter()
+
+    def refused(event, lease):
+        tries[event.payload] += 1
+        # So that a run without an end fails here and does not hang.
+        if tries.total() < 30:
+            raise OperationalError("the database is away")
+
+    monkeypatch.setattr(webhook_delivery, "_record_attempt", refused)
+    receiver.on_post = _at_the_same_time(3)
+
+    with pytest.raises(OperationalError):
+        deliver_webhook_events()
+
+    assert set(tries) == {"h00", "h10", "h20"}
+    assert tries.total() < 30
 
 
 # --- One attempt --------------------------------------------------------------
