@@ -561,6 +561,25 @@ class BillingV2UpgradeView(BillingV2FixtureView):
         return Response({"result": {"plan": checkout["plan"], "status": "pending"}}, status=202)
 
 
+class BillingV2AddonPreviewView(BillingV2FixtureView):
+    """``addon/preview/``: what adding the Security Pack charges now. Nothing is recorded."""
+
+    def post(self, request, *args, **kwargs):
+        pack = BILLING_V2_SECURITY_PACK
+        if request.data.get("addon") != pack["key"]:
+            return _billing_v2_error("Unknown add-on.")
+        if self.state["plan"] not in pack["eligible_plans"]:
+            return _billing_v2_error("Your plan cannot add this add-on.")
+        return Response({"result": {
+            "addon": pack["key"],
+            "display_name": pack["display_name"],
+            "estimated_charge_today_usd": pack["monthly_usd"],
+            "recurring_usd": pack["monthly_usd"],
+            "billing_interval": "monthly",
+            "preview_source": "stripe",
+        }})
+
+
 class BillingV2AddonView(BillingV2FixtureView):
     """``add-addon/`` and ``remove-addon/`` for the Security Pack, charged to the card on file."""
 

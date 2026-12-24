@@ -65,6 +65,8 @@ import {
   findCatalogPlan,
   isSalesOnlyPlan,
 } from "./salesPlan";
+import ExactChargeSummary from "./ExactChargeSummary";
+import { useExactCharge } from "./exactCharge";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
@@ -112,6 +114,11 @@ function storageBillingNote(storage) {
 }
 
 // ── Pricing V2 catalog helpers ─────────────────────────────────────────────
+
+// Without a checkout page the saved payment method is charged at once, so
+// nothing may promise that the amount is shown later.
+const CHARGED_ON_CONFIRM =
+  "Your saved payment method is charged as soon as you confirm. The exact amount cannot be shown here right now.";
 
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
@@ -1324,6 +1331,18 @@ export default function PricingPage() {
     staleTime: 30_000,
   });
 
+  // The Security Pack is charged to the saved payment method at once, so its
+  // window shows the amount first and cannot be confirmed without it.
+  const isAddingSecurityPack =
+    addonDialog.open &&
+    addonDialog.action === "add" &&
+    addonDialog.plan === "security_pack";
+  const securityPackCharge = useExactCharge({
+    url: getBillingV2Endpoint("addonPreview"),
+    request: { addon: "security_pack" },
+    enabled: isAddingSecurityPack,
+  });
+
   const closeDialog = () => {
     setAddonDialog({ open: false, plan: null, action: null });
     setPreviewState({
@@ -1492,6 +1511,9 @@ export default function PricingPage() {
     !previewState.loading &&
     !previewState.error &&
     (Boolean(previewState.data) || previewState.unavailable);
+  const canConfirmAddon = isAddingSecurityPack
+    ? Boolean(securityPackCharge.charge)
+    : canConfirmPreview;
 
   const handleUpgradeConfirm = () => {
     if (!canConfirmPreview) return;
@@ -1511,9 +1533,9 @@ export default function PricingPage() {
     setDowngradeOpen(false);
   };
 
-  // Plan-preview only accepts subscription plans, not standalone V2 add-ons;
-  // show the static Stripe summary for V2 add-ons so Confirm stays enabled,
-  // and keep monthly preview for legacy tier add-ons.
+  // Plan-preview only accepts subscription plans, not standalone V2 add-ons.
+  // The Security Pack asks for its own amount (securityPackCharge); the other
+  // V2 add-ons have none, and legacy tier add-ons keep the monthly preview.
   const handleAddAddon = useCallback(
     (plan) => {
       setAddonDialog({ open: true, plan, action: "add" });
@@ -1540,14 +1562,14 @@ export default function PricingPage() {
   }, [reinstateMutation]);
 
   const handleDialogConfirm = useCallback(() => {
-    if (addonDialog.action === "add" && !canConfirmPreview) return;
+    if (addonDialog.action === "add" && !canConfirmAddon) return;
     const { plan, action } = addonDialog;
     if (action === "add") {
       addonMutation.mutate(plan);
     } else if (action === "remove") {
       removeMutation.mutate(plan);
     }
-  }, [addonDialog.plan, addonDialog.action, canConfirmPreview]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [addonDialog.plan, addonDialog.action, canConfirmAddon]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: customBilling } = useCustomBillingSummary(
     Boolean(!isLoading && !data?.custom_contract && !data?.scoped_credits),
@@ -2445,7 +2467,9 @@ export default function PricingPage() {
           ) : (
             <Alert severity="info" sx={{ my: 1 }}>
               {previewState.error ||
-                "The exact amount, including any proration, is shown by Stripe before you pay."}
+                (data?.has_payment_method
+                  ? CHARGED_ON_CONFIRM
+                  : "The exact amount, including any proration, is shown by Stripe before you pay.")}
             </Alert>
           )}
         </DialogContent>
@@ -2529,7 +2553,7 @@ export default function PricingPage() {
         }
         color={addonDialog.action === "remove" ? "error" : "primary"}
         onClickAction={handleDialogConfirm}
-        isData={addonDialog.action === "add" ? canConfirmPreview : true}
+        isData={addonDialog.action === "add" ? canConfirmAddon : true}
         loading={
           isDialogLoading ||
           (addonDialog.action === "add" && previewState.loading)
@@ -2567,17 +2591,28 @@ export default function PricingPage() {
                   );
                 }}
               />
-              <Box
-                sx={{
-                  borderRadius: 1,
-                  bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
-                  border: (theme) =>
-                    `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
-                  p: 1.5,
-                  my: 2,
-                }}
-              >
-                {previewState.data ? (
+              {isAddingSecurityPack && (
+                <Box my={2}>
+                  <ExactChargeSummary
+                    charge={securityPackCharge.charge}
+                    isLoading={securityPackCharge.isLoading}
+                    problem={securityPackCharge.problem}
+                    onAskAgain={securityPackCharge.askAgain}
+                    every="month"
+                  />
+                </Box>
+              )}
+              {!isAddingSecurityPack && previewState.data && (
+                <Box
+                  sx={{
+                    borderRadius: 1,
+                    bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
+                    border: (theme) =>
+                      `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
+                    p: 1.5,
+                    my: 2,
+                  }}
+                >
                   <Stack spacing={0.5} data-testid="addon-proration-preview">
                     <Typography variant="body2" fontWeight={600}>
                       Estimated charge today:{" "}
@@ -2592,13 +2627,17 @@ export default function PricingPage() {
                       </Typography>
                     )}
                   </Stack>
-                ) : (
-                  <Alert severity="info" data-testid="addon-preview-fallback">
-                    The exact amount, including any proration, is shown by
-                    Stripe before you pay.
-                  </Alert>
-                )}
-              </Box>
+                </Box>
+              )}
+              {!isAddingSecurityPack && !previewState.data && (
+                <Alert
+                  severity="info"
+                  data-testid="addon-preview-fallback"
+                  sx={{ my: 2 }}
+                >
+                  {previewState.error || CHARGED_ON_CONFIRM}
+                </Alert>
+              )}
             </>
           )}
           {addonDialog.action === "remove" && (

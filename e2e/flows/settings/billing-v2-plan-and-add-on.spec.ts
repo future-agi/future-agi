@@ -33,6 +33,7 @@ const TEST_CARD = { brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2030 
 const PLANS = '/usage/v2/plans-and-addons/';
 const UPGRADE = '/usage/v2/upgrade-to-payg/';
 const ADD_ADDON = '/usage/v2/add-addon/';
+const ADDON_PREVIEW = '/usage/v2/addon/preview/';
 // frontend/src/routes/paths.js (paths.dashboard.settings.*).
 const PRICING_PATH = /\/dashboard\/settings\/pricing$/;
 
@@ -174,7 +175,9 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
   await test.step('add the Security Pack', async () => {
     sent.length = 0;
     await packCard.getByRole('button', { name: 'Add Security Pack' }).click();
-    await expect(page.getByTestId('addon-preview-fallback')).toBeVisible({ timeout: UI_READY });
+    const charge = page.getByTestId('exact-charge');
+    await expect(charge).toBeVisible({ timeout: UI_READY });
+    await expect(charge.getByText('Charged now', { exact: true }).locator('..')).toContainText(PACK_MONTHLY);
     await expect(page.getByTestId('security-pack-contents')).toHaveText('Turns on SAML SSO and audit-log export.');
     const purchased = page.waitForResponse(
       r => new URL(r.url()).pathname === ADD_ADDON && r.request().method() === 'POST', { timeout: UI_READY });
@@ -183,6 +186,7 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
     await expect(packCard.getByText('Active', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(packCard.getByRole('button', { name: 'Remove add-on' })).toBeVisible();
     expect(sent).toEqual([
+      { method: 'POST', path: ADDON_PREVIEW, body: { addon: 'security_pack' } },
       { method: 'POST', path: ADD_ADDON, body: { plan: 'security_pack' } },
     ]);
     const plans = (await actor.api.get<{ result: PlansReply }>(PLANS)).result;
