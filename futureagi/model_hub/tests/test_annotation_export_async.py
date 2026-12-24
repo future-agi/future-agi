@@ -1101,7 +1101,7 @@ def test_csv_export_keeps_numeric_scores_unescaped(
     numeric_label = AnnotationsLabels.objects.create(
         name="score_num",
         type="numeric",
-        settings={"min": -10, "max": 10, "step_size": 1, "display_type": "slider"},
+        settings={"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
         organization=organization,
         workspace=workspace,
     )
