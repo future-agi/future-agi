@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Create the key files a self-hosted Omega needs, in one private folder:
+#
+#   host-events-secrets.json   shared by Future AGI, the Omega gateway and Omega EE
+#   issuer.pem                 the private key Future AGI signs people's sessions with
+#   issuer.jwks.json           its public half, which the gateway and Omega EE check
+#
+# Keeps every file that is already there, prints the .env lines that name them,
+# and never prints a secret. The Compose overlays copy each file only into the
+# containers that need it (deploy/README.md, "Omega gateway").
+#
+# Usage: ./services/omega-gateway/scripts/init-keys.sh [folder] [key-id]
+#   folder  default: .futureagi-omega in this checkout (ignored by git and by image builds)
+#   key-id  default: selfhost-1, the name the overlays look for; two more lines set another
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
+REPO_DIR="$(cd -- "${SCRIPT_DIR}/../../.." &>/dev/null && pwd)"
+KEYS_DIR="${1:-${REPO_DIR}/.futureagi-omega}"
+KEY_ID="${2:-selfhost-1}"
+
+fail() { printf 'Error: %s\n' "$1" >&2; exit "${2:-1}"; }
+
+case "$KEYS_DIR" in
+  /*) ;;
+  *) KEYS_DIR="$(pwd)/${KEYS_DIR}" ;;
+esac
+[[ "$KEY_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || fail 'key-id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}' 2
+command -v openssl >/dev/null 2>&1 || fail 'openssl is required to make the keys'
+
+umask 077
+mkdir -p "$KEYS_DIR"
+chmod 700 "$KEYS_DIR"
+
+# One run at a time: two at once could leave a private key and public keys that
+# do not belong together. A folder, because not every machine has `flock`.
+LOCK="${KEYS_DIR}/.lock"
+waited=0
+until mkdir "$LOCK" 2>/dev/null; do
+  (( waited < 60 )) || fail "another run has been making keys in ${KEYS_DIR} for a minute. If none is running, remove ${LOCK} and try again"
+  waited=$((waited + 1))
+  sleep 1
+done
+trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+HOST_EVENTS="${KEYS_DIR}/host-events-secrets.json"
+ISSUER_KEY="${KEYS_DIR}/issuer.pem"
+ISSUER_JWKS="${KEYS_DIR}/issuer.jwks.json"
+
+# An interrupted run can leave this file empty; nothing can use it.
+if [[ -f "$HOST_EVENTS" && ! -s "$HOST_EVENTS" ]]; then rm -f "$HOST_EVENTS"; fi
+"${SCRIPT_DIR}/init-selfhost.sh" "$HOST_EVENTS" "$KEY_ID" >/dev/null
+
+# Written next to its final name first, so an interrupted run leaves no half key.
+if [[ ! -s "$ISSUER_KEY" ]]; then
+  [[ ! -s "$ISSUER_JWKS" ]] || fail "${ISSUER_JWKS} exists without ${ISSUER_KEY}: put the private key back, or remove the JWKS file to make a new pair"
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "${ISSUER_KEY}.new" 2>/dev/null \
+    || fail 'openssl could not make an RSA key'
+  mv -f "${ISSUER_KEY}.new" "$ISSUER_KEY"
+fi
+
+if [[ ! -s "$ISSUER_JWKS" ]]; then
+  modulus="$(openssl rsa -in "$ISSUER_KEY" -noout -modulus 2>/dev/null)" || fail "${ISSUER_KEY} is not an RSA private key"
+  modulus="${modulus#Modulus=}"
+  [[ "$modulus" =~ ^([0-9A-Fa-f]{2})+$ ]] || fail "could not read the public half of ${ISSUER_KEY}"
+  # The modulus as base64url: hex to bytes, then base64 with the URL alphabet.
+  # shellcheck disable=SC2059
+  n="$(printf "$(printf '%s' "$modulus" | sed 's/../\\x&/g')" | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
+  printf '{"keys":[{"kty":"RSA","kid":"%s","alg":"RS256","use":"sig","e":"AQAB","n":"%s"}]}\n' "$KEY_ID" "$n" > "${ISSUER_JWKS}.new"
+  mv -f "${ISSUER_JWKS}.new" "$ISSUER_JWKS"
+fi
+
+cat <<LINES
+OMEGA_HOST_EVENTS_SECRETS_FILE=${HOST_EVENTS}
+OMEGA_ASSERTION_JWKS_FILE=${ISSUER_JWKS}
+OMEGA_ISSUER_PRIVATE_KEY_PATH=${ISSUER_KEY}
+OMEGA_GATEWAY_ROUTE_POLICY_FILE=${REPO_DIR}/services/omega-gateway/config/selfhost-route-policy.json
+LINES
+# The overlays look for keys named selfhost-1 unless .env names another.
+if [[ "$KEY_ID" != selfhost-1 ]]; then
+  printf "%s=%s\n" OMEGA_GATEWAY_HOST_EVENTS_KEY_ID "$KEY_ID" OMEGA_SQUAD_DELEGATION_KEY_ID "$KEY_ID"
+fi

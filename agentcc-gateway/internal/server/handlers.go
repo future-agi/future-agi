@@ -1029,17 +1029,10 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 	}
 
 	// Semantic caching is opt-in per org: default OFF unless the org explicitly
-	// enables cache.semantic.enabled so a different prompt is never answered
-	// with another prompt's cached reply by default.
-	const (
-		minOrgSemanticThreshold = 0.50
-		maxOrgSemanticThreshold = 1.00
-	)
+	// enables cache.semantic.enabled, so by default only an identical prompt
+	// is answered from the cache.
 	if cache.Semantic != nil && cache.Semantic.Enabled {
 		rc.Metadata["org_cache_semantic_enabled"] = "true"
-		if cache.Semantic.Threshold >= minOrgSemanticThreshold && cache.Semantic.Threshold <= maxOrgSemanticThreshold {
-			rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
-		}
 	} else {
 		rc.Metadata["org_cache_semantic_enabled"] = "false"
 	}
@@ -1472,7 +1465,7 @@ func (h *Handlers) resolveTimeoutFor(rc *models.RequestContext, r *http.Request,
 // answer that is the longest wait for its first words, and then for more of
 // them: a stream that still arrives goes on, up to server.max_request_timeout
 // (middleware.Timeout) or the time the caller set itself, which bounds the
-// whole answer.
+// whole answer, also in a handler that is called without that middleware.
 func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Duration, stream bool) (context.Context, context.CancelFunc) {
 	if !stream {
 		return context.WithTimeout(ctx, timeout)

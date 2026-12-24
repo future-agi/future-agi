@@ -43,6 +43,9 @@ type StoredResponse struct {
 	deleted bool
 	// bodyOnDisk is set when Body is empty here and in the store's folder.
 	bodyOnDisk bool
+	// recorded is set when the store's folder has the id and the binding of a
+	// streamed response, whose body follows once it is checked.
+	recorded bool
 	// ContinuationBinding is an opaque upstream namespace, never sent to callers.
 	// An empty binding permits retrieval only, not native continuation.
 	ContinuationBinding string
@@ -191,6 +194,9 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding string, body []byte, refres
 	if current != nil && current.deleted && !time.Now().After(current.ExpiresAt) || s.refused.Has(orgID) {
 		s.mu.Unlock()
 		return false, nil
+	}
+	if current := s.responses[key]; current != nil && current.recorded && current.ContinuationBinding == binding && !time.Now().After(current.ExpiresAt) {
+		rec.recorded = len(body) == 0 && refresh == nil
 	}
 	s.responses[key] = rec
 	s.mu.Unlock()
@@ -424,6 +430,11 @@ func (s *Store) cleanExpired(ctx context.Context) int {
 		removed++
 		if s.dir != nil {
 			s.removeExpired(k)
+		}
+	}
+	if s.dir != nil {
+		if err := s.dir.dir.RemoveSetAside(now.Add(-s.ttl)); err != nil {
+			slog.Warn("damaged responses cannot be removed from the disk", "error", err)
 		}
 	}
 	if s.dir != nil && removed > 0 {

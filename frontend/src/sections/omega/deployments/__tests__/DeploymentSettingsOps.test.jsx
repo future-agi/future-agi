@@ -239,6 +239,7 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     await waitFor(() => expect(api.createAlert).toHaveBeenCalledTimes(1));
 
     await userEvent.click(screen.getByTestId("alert-delete-al-1"));
+    await userEvent.click(await screen.findByTestId("alert-delete-al-1-dialog-submit"));
     await waitFor(() => expect(api.deleteAlert).toHaveBeenCalledWith(ID, "al-1"));
   });
 
