@@ -708,6 +708,8 @@ class HeaderStore(_TraceStore):
 
     def answer(self, sql, params):
         kind = self.kind(sql)
+        if kind == "setting_check":
+            return super().answer(sql, params)
         listed = {trace for _project, trace in params["ev_pairs"] if trace}
         if kind == self.statement:
             if self.evidence_error is not None:
@@ -932,6 +934,8 @@ def test_resource_mark_probe_cap_overrun_starts_the_read_on_the_trace_row_list(
     answer = header_store.answer
 
     def answer_with_probe_overrun(sql, params):
+        if header_store.kind(sql) == "setting_check":
+            return answer(sql, params)
         listed = {trace for _project, trace in params["ev_pairs"] if trace}
         if header_store.kind(sql) == "resource_mark" and header_store.overrun & listed:
             raise cap_overrun()

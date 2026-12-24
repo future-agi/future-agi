@@ -7,9 +7,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 
 import WebhookManagementSection from "../WebhookManagementSection";
-vi.mock("../../context/useGatewayContext", () => ({
-  useGatewayContext: () => ({ gatewayId: "" }),
-}));
 
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: 8 }),

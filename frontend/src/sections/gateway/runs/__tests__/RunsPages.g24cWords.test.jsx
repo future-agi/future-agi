@@ -11,6 +11,7 @@ import { typography } from "src/theme/typography";
 
 import RunsSection from "../RunsSection";
 import RunDetailSection from "../RunDetailSection";
+import { runsApi } from "../testing/runsApi";
 
 // Dates A13/X-3: the runs list's Last call and the run page's Started /
 // Earliest loaded call are ruled event times: absolute, in a <time> with the
@@ -21,12 +22,16 @@ vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: {
+    gateway: {
+      requestLogs: "/agentcc/request-logs/",
+      agentRuns: "/agentcc/agent-runs/",
+      agentRunSummary: "/agentcc/agent-runs/summary/",
+    },
+  },
 }));
+vi.mock("../RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../../context/useGatewayContext", () => ({
-  useGatewayContext: () => ({ gatewayId: "" }),
-}));
 vi.mock("../../shell/page-status", async (importOriginal) => ({
   ...(await importOriginal()),
   isGatewayPageHidden: () => false,
@@ -103,9 +108,7 @@ afterEach(() => vi.useRealTimers());
 
 describe("Runs words (g24c)", () => {
   it("run detail shows a rounded spend, a human duration and a non-wrapping offset", async () => {
-    mockGet.mockResolvedValue({
-      data: { count: 2, results: [RUN_ROWS[1], RUN_ROWS[0]] },
-    });
+    mockGet.mockImplementation(runsApi([RUN_ROWS[1], RUN_ROWS[0]]));
     renderAt("/dashboard/gateway/runs/run-1");
     const summary = within(
       await screen.findByRole("group", { name: "Summary" }),
@@ -117,14 +120,12 @@ describe("Runs words (g24c)", () => {
     const duration = summary.getByText("Duration").parentElement.textContent;
     expect(duration).toMatch(/\d+ h \d+ m/);
     expect(duration).not.toMatch(/\d{4,} s|\.\d\d s/);
-    const offset = screen.getByText(/^\+\d+ h \d+ m( \d+ s)?$/);
+    const offset = await screen.findByText(/^\+\d+ h \d+ m( \d+ s)?$/);
     expect(getComputedStyle(offset).whiteSpace).toBe("nowrap");
   });
 
   it("the runs list shows the duration in hours and minutes", async () => {
-    mockGet.mockResolvedValue({
-      data: { count: 2, results: RUN_ROWS },
-    });
+    mockGet.mockImplementation(runsApi(RUN_ROWS));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     const grid = screen.getByTestId("ag-grid");

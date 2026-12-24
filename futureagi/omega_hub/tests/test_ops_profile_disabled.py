@@ -51,6 +51,7 @@ def production_ops(hub_settings, monkeypatch):
             "omega_hub_checker_oldest_queued_age_seconds": 0,
             "omega_hub_checker_configured": float(bool(conf.checker_token())),
             "omega_hub_bundle_locks_overdue": 0,
+            "omega_hub_email_outbox_dead_1h": 0,
         }
     )
     report_filter = Mock()

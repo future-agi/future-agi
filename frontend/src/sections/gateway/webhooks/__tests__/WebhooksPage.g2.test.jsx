@@ -13,9 +13,6 @@ import WebhookManagementSection from "../WebhookManagementSection";
 // tile, the header copy hides), no greyed tabs, and ruled event times in a
 // <time> element. Harness copied from WebhooksPage.test.jsx.
 const org = vi.hoisted(() => ({ level: 8 }));
-vi.mock("../../context/useGatewayContext", () => ({
-  useGatewayContext: () => ({ gatewayId: "" }),
-}));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: org.level }),
 }));

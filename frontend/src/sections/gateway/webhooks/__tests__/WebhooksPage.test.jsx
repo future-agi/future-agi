@@ -25,10 +25,6 @@ import { handleError } from "src/utils/queryErrorHandler";
 
 import WebhookManagementSection from "../WebhookManagementSection";
 
-const gateway = vi.hoisted(() => ({ gatewayId: "" }));
-vi.mock("../../context/useGatewayContext", () => ({
-  useGatewayContext: () => gateway,
-}));
 // These cases act as an Admin: declaring, editing, deleting and test-sending
 // are Owner or Admin writes (useGatewayAdmin); ownerOrAdminWrites.test.jsx
 // covers the other roles.
@@ -242,7 +238,6 @@ const column = (props, id) =>
   props.columnDefs.find((col) => col.field === id || col.colId === id);
 
 beforeEach(() => {
-  gateway.gatewayId = "";
   grids.list = [];
   grids.renderActions = false;
   state.realDeliveryHooks = false;
@@ -261,30 +256,6 @@ beforeEach(() => {
   state.test = vi.fn();
   state.retry = vi.fn();
   enqueueSnackbar.mockClear();
-});
-
-describe("Webhooks: request logging", () => {
-  it.each([
-    ["/dashboard/gateway/webhooks", false, 1],
-    ["/dashboard/gateway/webhooks/delivery", false, 1],
-    ["/dashboard/gateway/webhooks", true, 0],
-  ])(
-    "at %s with logging set to %s, says %i times that request events aren't sent",
-    async (path, requestLogging, notes) => {
-      gateway.gatewayId = "default";
-      http.get.mockResolvedValue({
-        data: { result: { logging: { request_logging: requestLogging } } },
-      });
-      renderAt(path);
-      await waitFor(() => expect(http.get).toHaveBeenCalled());
-      await act(async () => {});
-      expect(
-        screen.queryAllByText(
-          /request, error, guardrail and budget events aren't sent/,
-        ),
-      ).toHaveLength(notes);
-    },
-  );
 });
 
 describe("Webhooks: endpoints", () => {

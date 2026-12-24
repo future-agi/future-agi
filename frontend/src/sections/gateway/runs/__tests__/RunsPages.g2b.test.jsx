@@ -11,6 +11,7 @@ import { typography } from "src/theme/typography";
 
 import RunsSection from "../RunsSection";
 import RunDetailSection from "../RunDetailSection";
+import { runsApi } from "../testing/runsApi";
 
 // Dates A13/X-3: the runs list's Last call and the run page's Started /
 // Earliest loaded call are ruled event times: absolute, in a <time> with the
@@ -21,12 +22,16 @@ vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: {
+    gateway: {
+      requestLogs: "/agentcc/request-logs/",
+      agentRuns: "/agentcc/agent-runs/",
+      agentRunSummary: "/agentcc/agent-runs/summary/",
+    },
+  },
 }));
+vi.mock("../RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../../context/useGatewayContext", () => ({
-  useGatewayContext: () => ({ gatewayId: "" }),
-}));
 vi.mock("../../shell/page-status", async (importOriginal) => ({
   ...(await importOriginal()),
   isGatewayPageHidden: () => false,
@@ -95,7 +100,7 @@ const timeFor = (scope, date) =>
 
 describe("Runs times (G2b)", () => {
   it("the runs list's Last call is a ruled <time>", async () => {
-    mockGet.mockResolvedValue({ data: { count: 2, results: RUN_ROWS } });
+    mockGet.mockImplementation(runsApi(RUN_ROWS));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     const grid = screen.getByTestId("ag-grid");
@@ -107,15 +112,12 @@ describe("Runs times (G2b)", () => {
   });
 
   it("Last call carries the year when the call is not from this year", async () => {
-    mockGet.mockResolvedValue({
-      data: {
-        count: 1,
-        results: [
-          row({ id: "o", started_at: OLD.toISOString() }),
-          row({ id: "p", started_at: OLD.toISOString() }),
-        ],
-      },
-    });
+    mockGet.mockImplementation(
+      runsApi([
+        row({ id: "o", started_at: OLD.toISOString() }),
+        row({ id: "p", started_at: OLD.toISOString() }),
+      ]),
+    );
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     const time = timeFor(screen.getByTestId("ag-grid"), OLD);
@@ -124,9 +126,7 @@ describe("Runs times (G2b)", () => {
   });
 
   it("the run page's Started is a ruled <time>", async () => {
-    mockGet.mockResolvedValue({
-      data: { count: 2, results: [RUN_ROWS[1], RUN_ROWS[0]] },
-    });
+    mockGet.mockImplementation(runsApi([RUN_ROWS[1], RUN_ROWS[0]]));
     renderAt("/dashboard/gateway/runs/run-1");
     const summary = within(
       await screen.findByRole("group", { name: "Summary" }),
@@ -137,17 +137,5 @@ describe("Runs times (G2b)", () => {
     expect(time.textContent).toBe("Nov 20, 10:00 AM");
     expect(time.getAttribute("title")).toMatch(/Nov 20, 2026, 10:00:12 AM/);
     expect(started.textContent).not.toMatch(/\bago\b|:12\.345/);
-  });
-
-  it("the partial run page's Earliest loaded call is a ruled <time>", async () => {
-    mockGet.mockResolvedValue({
-      data: { count: 700, results: [RUN_ROWS[1], RUN_ROWS[0]] },
-    });
-    renderAt("/dashboard/gateway/runs/run-1");
-    const summary = within(
-      await screen.findByRole("group", { name: "Summary" }),
-    );
-    const item = summary.getByText("Earliest loaded call").parentElement;
-    expect(timeFor(item, FIRST)).not.toBeNull();
   });
 });

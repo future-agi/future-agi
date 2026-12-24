@@ -228,6 +228,8 @@ func TestShouldAutoFallback(t *testing.T) {
 		{"client payload 400 messages", &models.APIError{Status: 400, ProviderStatus: 400, Code: "invalid_request_error", Message: "messages: field required"}, false},
 		{"content filter 400", &models.APIError{Status: 400, ProviderStatus: 400, Code: "content_filter", Message: "Blocked by content filter"}, false},
 		{"moderation block 403", &models.APIError{Status: 403, ProviderStatus: 403, Code: "moderation_blocked", Message: "Flagged by moderation"}, false},
+		{"403 that the provider marks as moderation", &models.APIError{Status: 403, ProviderStatus: 403, Code: "403", Message: "Your input was flagged", ContentModerated: true}, false},
+		{"the same 403 without the mark", &models.APIError{Status: 403, ProviderStatus: 403, Code: "403", Message: "Your input was flagged"}, true},
 		{"client canceled", context.Canceled, false},
 		{"gateway tool refusal", models.ErrToolRefusal("unsupported_tool_choice", "unsupported"), false},
 		{"gateway skipped credits", SkipHop(errors.New("prev"), models.ReasonSkippedInsufficientCredits), false},

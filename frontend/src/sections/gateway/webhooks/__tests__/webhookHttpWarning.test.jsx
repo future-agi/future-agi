@@ -18,9 +18,6 @@ const state = vi.hoisted(() => ({
   webhooks: [],
   events: [],
 }));
-vi.mock("../../context/useGatewayContext", () => ({
-  useGatewayContext: () => ({ gatewayId: "" }),
-}));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal()),

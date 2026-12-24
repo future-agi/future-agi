@@ -64,7 +64,7 @@ import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 // Constants
 // ---------------------------------------------------------------------------
 
-const DEFAULT_FAILOVER_CODES = [429, 500, 502, 503, 504];
+const DEFAULT_FAILOVER_CODES = [401, 402, 403, 404, 429, 500, 502, 503, 504];
 // The gateway's own defaults when a list is unset (routing.DefaultFailover-,
 // DefaultRetry- and DefaultCBStatusCodes), so an unset list shows what runs.
 const DEFAULT_RETRY_CODES = [429, 500, 502, 503, 504];
@@ -1038,7 +1038,8 @@ const FallbacksSection = () => {
             <Typography typography="s2" color="text.secondary">
               Until you turn this switch on or off, chains run whenever one
               exists. A request moves down its chain on the Provider failover
-              status codes (429, 500, 502, 503 and 504 when none are set).
+              status codes (401 to 404, 429, 500, 502, 503 and 504 when none are
+              set).
             </Typography>
 
             {/* Chains */}

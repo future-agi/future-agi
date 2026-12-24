@@ -60,8 +60,7 @@ import SecurityConfigTab from "./SecurityConfigTab";
 import AlertingConfigTab from "./AlertingConfigTab";
 import ModelDatabaseConfigTab from "./ModelDatabaseConfigTab";
 import ModelMapConfigTab from "./ModelMapConfigTab";
-import A2AConfigTab from "./A2AConfigTab";
-import AuditConfigTab from "./AuditConfigTab";
+import ReadOnlyOrgConfigTab from "./ReadOnlyOrgConfigTab";
 import {
   gatewayCacheEnabled as gatewayCacheOn,
   notEnforcedReason,
@@ -745,17 +744,8 @@ const ScopedOrgConfigEditor = ({
               sx={{ mb: 2 }}
             />
           )}
-          {shownTab === "a2a" && (
-            <A2AConfigTab
-              a2a={draft.a2a}
-              onChange={(a2a) => setDraft((d) => ({ ...d, a2a }))}
-            />
-          )}
-          {shownTab === "audit" && (
-            <AuditConfigTab
-              audit={draft.audit}
-              onChange={(audit) => setDraft((d) => ({ ...d, audit }))}
-            />
+          {(shownTab === "a2a" || shownTab === "audit") && (
+            <ReadOnlyOrgConfigTab section={shownTab} config={saved[shownTab]} />
           )}
           {shownTab === "providers" && <ProviderConfigTab />}
           {shownTab === "guardrails" &&

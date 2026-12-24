@@ -40,6 +40,7 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
     hidePathTabs,
     showFixWithFalcon,
     hideAnnotationTab,
+    hideStatusChip,
     leftPanelTabs,
     leftPanelTab,
     onLeftPanelTabChange,
@@ -56,6 +57,7 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
       data-hide-path-tabs={String(!!hidePathTabs)}
       data-show-fix-with-falcon={String(showFixWithFalcon)}
       data-hide-annotation-tab={String(!!hideAnnotationTab)}
+      data-hide-status-chip={String(!!hideStatusChip)}
       data-eval-statuses={JSON.stringify(
         Object.fromEntries(
           Object.entries(data?.eval_metrics ?? {}).map(([id, row]) => [
@@ -131,6 +133,7 @@ const { mapCallDetail } = await import(
 );
 const { mapCallRow } = await import("src/api/simulate-environments/runCalls");
 const { isVoiceCall } = await import("../callRouting");
+const { callRowOutcome } = await import("../trace/traceTable.constants");
 
 // Built through the REAL `mapCallDetail`, from a raw `call-executions/{id}/`
 // body shaped the way the backend actually sends it, rather than
@@ -754,6 +757,30 @@ describe("CallDrawer — voice branch", () => {
     expect(drawer).toHaveAttribute("data-status", "Not started");
     expect(drawer).toHaveTextContent("Not started · Not charged");
     expect(drawer).not.toHaveTextContent("Error");
+  });
+
+  it("heads an errored call with its outcome and hides the lifecycle Status chip", () => {
+    useCallExecutionV3Detail.mockReturnValue({
+      data: {
+        id: "voice-errored",
+        status: "completed",
+        outcome: "error",
+        transcript: [],
+      },
+      isPending: false,
+    });
+    const task = {
+      id: "voice-errored",
+      simulationCallType: "voice",
+      status: "error",
+      executionStatus: "completed",
+    };
+    render(<CallDrawer task={task} agentType="voice" onClose={() => {}} />);
+    const drawer = screen.getByTestId("voice-drawer");
+    expect(drawer).toHaveAttribute("data-hide-status-chip", "true");
+    expect(callRowOutcome(task).label).toBe("Error");
+    expect(drawer).toHaveTextContent(callRowOutcome(task).label);
+    expect(drawer).not.toHaveTextContent(/completed/i);
   });
 
   it("hands the voice drawer each unscored eval's status", () => {

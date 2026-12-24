@@ -9,9 +9,6 @@ import userEvent from "@testing-library/user-event";
 
 import WebhookManagementSection from "../WebhookManagementSection";
 
-vi.mock("../../context/useGatewayContext", () => ({
-  useGatewayContext: () => ({ gatewayId: "" }),
-}));
 // These cases act as an Admin: declaring, editing, deleting and test-sending
 // are Owner or Admin writes (useGatewayAdmin); ownerOrAdminWrites.test.jsx
 // covers the other roles.
