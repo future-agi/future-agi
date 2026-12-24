@@ -39,6 +39,15 @@ describe("normalizeGateway", () => {
     ).toBeUndefined();
   });
 
+  it("reads config_delivery as configDelivery, undefined when not sent", () => {
+    const delivery = { skipped: true, error: "left out" };
+    expect(
+      normalizeGateway({ id: "default", config_delivery: delivery })
+        .configDelivery,
+    ).toEqual(delivery);
+    expect(normalizeGateway({ id: "default" }).configDelivery).toBeUndefined();
+  });
+
   it("preserves existing camelCase values when both shapes are present", () => {
     const normalized = normalizeGateway({
       baseUrl: "https://ui.example/v1",

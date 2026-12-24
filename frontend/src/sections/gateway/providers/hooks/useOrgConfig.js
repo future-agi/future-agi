@@ -235,6 +235,9 @@ export function useCreateOrgConfig() {
       queryClient.invalidateQueries({
         queryKey: ["agentcc-org-config-history"],
       });
+      // The gateway read carries config_delivery, which the Overview's
+      // "did not apply" banner shows: re-read it for the new active version.
+      queryClient.invalidateQueries({ queryKey: ["agentcc-gateways"] });
       notifyOrgConfigResult(result, "Config saved and activated");
     },
     onError: (err) => {
@@ -269,6 +272,9 @@ export function useActivateOrgConfig() {
       queryClient.invalidateQueries({
         queryKey: ["agentcc-org-config-history"],
       });
+      // The gateway read carries config_delivery, which the Overview's
+      // "did not apply" banner shows: re-read it for the new active version.
+      queryClient.invalidateQueries({ queryKey: ["agentcc-gateways"] });
       notifyOrgConfigResult(result, "Rolled back to selected version");
     },
     onError: (err) => {

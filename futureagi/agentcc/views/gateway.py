@@ -170,6 +170,7 @@ from agentcc.services.config_push import (
     kept_extra_config_secrets,
     lock_org_payload,
     measure_org_payload,
+    org_config_delivery,
     provider_write_error,
     push_all_org_configs_activity,
     push_only_secret_paths,
@@ -1100,6 +1101,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             org = self._current_org(request)
             if org:
                 self._enrich_with_org_provider_counts(request, data, org)
+                # Whether the gateway skipped this org's active config, for
+                # the Overview's banner.
+                data["config_delivery"] = org_config_delivery(org.id)
             return self._gm.success_response([data])
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("gateway_list_error", e, READ_FAILED)
@@ -1127,6 +1131,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             org = self._current_org(request)
             if org:
                 self._enrich_with_org_provider_counts(request, data, org)
+                # Whether the gateway skipped this org's active config, for
+                # the Overview's banner.
+                data["config_delivery"] = org_config_delivery(org.id)
             return self._gm.success_response(data)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             log_failure(logger, "gateway_retrieve_error", e)

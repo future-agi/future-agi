@@ -505,6 +505,36 @@ describe("AI Gateway overview", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows a lasting banner with the reason while the gateway skips the active config", () => {
+    // R-LIT classified (API copy): config_push.CONFIG_LEFT_OUT_OF_SYNC.
+    const reason =
+      "The gateway's last sync left out this organization's active config, so the gateway is not running it.";
+    state.gateway = {
+      ...GATEWAY,
+      configDelivery: { skipped: true, error: reason },
+    };
+    const { rerender } = renderPage();
+    const banner = screen.getByTestId("config-not-applied-banner");
+    expect(banner).toHaveTextContent(reason);
+    expect(banner).toHaveTextContent(
+      "The gateway did not apply your active config",
+    );
+
+    // It is not a toast: it stays until a gateway read says the config was taken.
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    state.gateway = {
+      ...GATEWAY,
+      configDelivery: { skipped: false, error: null },
+    };
+    rerender(<GatewayOverviewPage />);
+    expect(screen.queryByTestId("config-not-applied-banner")).toBeNull();
+  });
+
+  it("shows no config banner when the gateway read does not say", () => {
+    renderPage();
+    expect(screen.queryByTestId("config-not-applied-banner")).toBeNull();
+  });
+
   it("is titled Overview, not the gateway record's name", () => {
     renderPage();
     expect(

@@ -2656,6 +2656,58 @@ def org_left_out_of_last_bulk(org_id: object) -> bool:
     return str(org_id) in record.unbuilt
 
 
+CONFIG_LEFT_OUT_OF_SYNC = (
+    "The gateway's last sync left out this organization's active config, so "
+    "the gateway is not running it."
+)
+
+
+def org_config_delivery(org_id: uuid.UUID | str) -> dict:
+    """Whether the gateway skipped the org's active config, and why.
+
+    The gateway pulls every org's config through the bulk sync, which leaves
+    out an org whose config it cannot build and only logs it
+    (``org_config_bulk_org_skipped``). The Gateway overview reads this to
+    show that to the org.
+
+    ``skipped`` comes from the last bulk sync's record only: True when that
+    sync left the org out, False when it served the org or no record is
+    known. ``validate_org_config`` is stricter than the sync (it refuses a
+    check named twice, which the sync merges and serves), so it never decides
+    ``skipped``; it runs only for a skipped org, to word ``error``. Never
+    raises.
+    """
+    if not org_left_out_of_last_bulk(org_id):
+        return {"skipped": False, "error": None}
+    return {"skipped": True, "error": _skipped_config_reason(org_id)}
+
+
+def _skipped_config_reason(org_id: uuid.UUID | str) -> str:
+    """Why the bulk sync left out ``org_id``'s active config, for the banner.
+
+    The validation message, worded from field paths only, or a fixed sentence
+    when validation finds nothing or cannot run.
+    """
+    try:
+        # Its own savepoint, so a database error here leaves the caller's
+        # transaction usable.
+        with transaction.atomic():
+            config = AgentccOrgConfig.no_workspace_objects.filter(
+                organization_id=org_id, is_active=True, deleted=False
+            ).first()
+            if config is not None:
+                validate_org_config(config)
+    except OrgConfigRejected as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001 - documented never to raise
+        logger.warning(
+            "org_config_delivery_check_failed",
+            org_id=str(org_id),
+            **error_log_fields(e),
+        )
+    return CONFIG_LEFT_OUT_OF_SYNC
+
+
 def last_bulk_served_sizes(
     *, log_errors: bool = True
 ) -> tuple[frozenset[str], dict[str, int]]:
