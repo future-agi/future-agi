@@ -3,7 +3,6 @@ import io
 import json
 import uuid
 from datetime import datetime
-from datetime import timezone as dt_timezone
 
 import requests
 import structlog
@@ -472,36 +471,6 @@ def _extract_common_call_fields(log: dict, eval_attributes: dict):
 
     # call_status (raw provider status)
     eval_attributes[CallAttributes.STATUS] = log.get("status")
-
-
-def _coerce_log_datetime(payload: dict) -> str | None:
-    """Convert Vapi log timestamp to ISO string. Tries time (ms), timestamp (ns), ts (ISO)."""
-    time_value = payload.get("time")
-    if isinstance(time_value, (int, float)):
-        try:
-            return datetime.fromtimestamp(
-                time_value / 1000, tz=dt_timezone.utc
-            ).isoformat()
-        except (OverflowError, OSError, ValueError):
-            pass
-
-    timestamp_value = payload.get("timestamp")
-    if isinstance(timestamp_value, (int, float)):
-        try:
-            return datetime.fromtimestamp(
-                timestamp_value / 1_000_000_000, tz=dt_timezone.utc
-            ).isoformat()
-        except (OverflowError, OSError, ValueError):
-            pass
-
-    iso_value = payload.get("ts")
-    if isinstance(iso_value, str):
-        try:
-            return datetime.fromisoformat(iso_value.replace("Z", "+00:00")).isoformat()
-        except ValueError:
-            pass
-
-    return None
 
 
 def _extract_call_logs(log: dict, eval_attributes: dict, *, api_key: str | None = None):

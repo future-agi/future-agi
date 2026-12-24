@@ -1,5 +1,6 @@
 """Tests for EE voice call-log ingestion."""
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -11,6 +12,7 @@ from simulate.models import AgentDefinition, CallLogEntry, Scenarios
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
+from tracer.utils.vapi_recording import VapiRecordingService
 
 
 @pytest.fixture
@@ -152,6 +154,42 @@ class TestIngestCallLogsHelper:
         call_execution.refresh_from_db()
         assert call_execution.customer_logs_summary["total_entries"] == 2
         assert call_execution.logs_ingested_at is not None
+
+    def test_logged_at_reads_time_ms_before_timestamp_ns(self, call_execution):
+        payload = _fake_log_payload("x", ts_ms=1_767_261_600_000)
+        # One day later than `time`: `time` must win.
+        payload["timestamp"] = 1_767_348_000_000_000_000
+        with patch("ee.voice.tasks.call_log_tasks.VoiceServiceManager") as MockVSM:
+            MockVSM.return_value.iter_call_logs.return_value = iter([payload])
+            _ingest_call_logs(
+                str(call_execution.id),
+                "https://example.com/log",
+                source=CallLogEntry.LogSource.AGENT,
+            )
+
+        row = CallLogEntry.objects.get(call_execution=call_execution)
+        assert row.logged_at == datetime(2026, 1, 1, 10, tzinfo=UTC)
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"time": 1_767_261_600_000, "timestamp": 1_767_348_000_000_000_000},
+            {"ts": "2026-01-01T10:00:00"},
+            {"time": True, "ts": "2026-01-01T10:00:00Z"},
+        ],
+    )
+    def test_logged_at_matches_observe_import(self, call_execution, payload):
+        with patch("ee.voice.tasks.call_log_tasks.VoiceServiceManager") as MockVSM:
+            MockVSM.return_value.iter_call_logs.return_value = iter([dict(payload)])
+            _ingest_call_logs(
+                str(call_execution.id),
+                "https://example.com/log",
+                source=CallLogEntry.LogSource.AGENT,
+            )
+
+        row = CallLogEntry.objects.get(call_execution=call_execution)
+        observe = VapiRecordingService._normalise_call_log_entry(dict(payload))
+        assert row.logged_at.isoformat() == observe["logged_at"]
 
     def test_customer_vs_agent_summary_field(self, call_execution):
         with patch("ee.voice.tasks.call_log_tasks.VoiceServiceManager") as MockVSM:
