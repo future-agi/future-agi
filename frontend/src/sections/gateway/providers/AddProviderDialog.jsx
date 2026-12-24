@@ -1383,7 +1383,10 @@ const AddProviderDialog = ({
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSave = ({ saveRefusedKey = false, keyWasAwaited = false } = {}) => {
+  const handleSave = ({
+    saveRefusedKey = false,
+    keyWasAwaited = false,
+  } = {}) => {
     if (
       updateProvider.isPending ||
       disabledExistingProvider ||

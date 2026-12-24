@@ -351,9 +351,9 @@ def _is_openrouter_host(base_url: str) -> bool:
 
 def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
     """Return True when the credential targets OpenRouter."""
-    return (
-        provider_name or ""
-    ).strip().lower() == "openrouter" or _is_openrouter_host(base_url)
+    if (provider_name or "").strip().lower() == "openrouter":
+        return True
+    return _is_openrouter_host(base_url)
 
 
 def _openrouter_key_url(base_url: str, api_path_prefix: str | None = None) -> str:

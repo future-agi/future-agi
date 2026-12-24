@@ -219,10 +219,7 @@ describe("AddProviderDialog with a key the provider refuses", () => {
     expect(
       await screen.findByRole("button", { name: "Checking the key..." }),
     ).toBeDisabled();
-    await waitFor(
-      () => expect(typedLookups()).toHaveLength(1),
-      DEBOUNCED,
-    );
+    await waitFor(() => expect(typedLookups()).toHaveLength(1), DEBOUNCED);
     expect(postsTo("/update-provider/")).toHaveLength(0);
 
     answer.reject(LOOKUP_REFUSED);
@@ -254,10 +251,7 @@ describe("AddProviderDialog with a key the provider refuses", () => {
     typeModel("gpt-4o-mini");
     await press("Save changes");
     await screen.findByRole("button", { name: "Checking the key..." });
-    await waitFor(
-      () => expect(typedLookups()).toHaveLength(1),
-      DEBOUNCED,
-    );
+    await waitFor(() => expect(typedLookups()).toHaveLength(1), DEBOUNCED);
 
     typeModel("gpt-4.1");
     expect(
@@ -303,9 +297,7 @@ describe("AddProviderDialog with a key the provider refuses", () => {
     typeModel("nova-3");
     await press("Save changes");
 
-    expect(
-      await screen.findByText(REPLACE_TITLE, {}, DEBOUNCED),
-    ).toBeVisible();
+    expect(await screen.findByText(REPLACE_TITLE, {}, DEBOUNCED)).toBeVisible();
     expect(postsTo("/update-provider/")).toHaveLength(0);
   });
 
