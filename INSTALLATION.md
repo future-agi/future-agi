@@ -893,16 +893,20 @@ them only after you registered the public half. Until then such a chat answers
 
    (macOS ships LibreSSL, which may not know `ed25519`: use OpenSSL 1.1.1 or newer.)
 
-2. In the Future AGI checkout, register the public key. Choose a deployment id
-   and a key id, up to 64 letters, digits, `.`, `_` or `-`. Use `app` for
-   Standalone and `backend` for Distributed:
+2. Copy `key.pub.pem` (never `key.pem`) to the Future AGI machine and register
+   it there, in the checkout. Choose a deployment id and a key id, each up to 64
+   letters, digits, `.`, `_` or `-`. The service in this command is `app` on
+   Standalone and `backend` on Distributed:
 
    ```bash
    docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
      -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_console_run_signer_keys \
      --add --deployment selfhost-1 --kid run-key-1 --operator you@example.com \
-     --public-key="$(cat ~/omega-run-key/key.pub.pem)"
+     --public-key="$(cat key.pub.pem)"
    ```
+
+   Keep one deployment id. When keys of two deployments are active, Future AGI
+   does not know which Omega EE it works with, and these chats stop for everyone.
 
 3. List the keys. This changes nothing and needs no extra settings:
 
@@ -910,8 +914,9 @@ them only after you registered the public half. Until then such a chat answers
    docker compose exec -T app python manage.py agentcc_console_run_signer_keys
    ```
 
-4. Set all five settings on Omega EE and restart it. With only some of them it
-   does not start and names the missing ones:
+4. Set all five settings on Omega EE and restart it. When the key path or the key
+   id is set and another one is missing, it does not start and names the missing
+   ones:
 
    | Setting on Omega EE | Set it to |
    | --- | --- |
@@ -919,14 +924,29 @@ them only after you registered the public half. Until then such a chat answers
    | `OMEGA_CONSOLE_RUN_SIGNER_KID` | the key id, `run-key-1` above |
    | `OMEGA_EE_DEPLOYMENT_ID` | the deployment id, `selfhost-1` above |
    | `OMEGA_FA_API_ORIGIN` | the address of the Future AGI API, without a path |
-   | `OMEGA_FA_GATEWAY_ORIGIN` | the address of the LLM gateway, without a path |
+   | `OMEGA_FA_GATEWAY_ORIGIN` | the address that leads to the LLM gateway's run route (below), without a path |
 
    Omega EE accepts `https://` addresses, and `http://` only for its own
-   machine (`localhost`). If Omega EE runs in a container, Future AGI therefore
-   needs [HTTPS](deploy/README.md#reverse-proxy--tls).
+   machine (`localhost`). So the API (port 8000) and the gateway's run route
+   each need a name with [HTTPS](deploy/README.md#reverse-proxy--tls), as in the
+   split-domain layout there. An API under `/api` of another address does not fit.
 
-To change a key, register the new one first (two may be active for a
-deployment), switch Omega EE over, then revoke the old one:
+   The published port of the LLM gateway does not serve the run route,
+   `/-/delegated/v1/chat/completions`. It is on the gateway's internal listener,
+   which an HTTPS proxy reaches when it runs on the Compose network:
+
+   - Distributed: `agentcc-gateway:8081`.
+   - Standalone: `app:8081`, after you set `AGENTCC_ADMIN_LISTEN_ADDR=:8081` in
+     `.env` and ran `docker compose up -d`.
+
+   Pass on this one path and nothing else, and do not publish port 8081: the
+   gateway's admin routes are there too.
+
+Such a model answers as a Quick answer, without the agent's tools.
+
+To change a key, register the new one first, under the same deployment id (two may
+be active for a deployment) and a new key id, switch Omega EE over, then revoke
+the old one. The id of a revoked key cannot be used again:
 
 ```bash
 docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
@@ -2109,9 +2129,9 @@ it off. If you change no setting, the upgrade does the following:
   `clickhouse-native-bootstrap` job reports `native:040_trajectory_store` as
   pending and boot waits until you apply it once by hand with
   `--phase native --apply`. Its `clickhouse-cdc-bootstrap` job also only
-  inspects, and this release adds three CDC upgrades (new `model_hub_dataset`,
-  `model_hub_score` and `simulate_agent_version` columns, `cdc_006`, `cdc_007`
-  and `cdc_008`), so after the native
+  inspects, and this release adds four CDC upgrades (new `model_hub_dataset`,
+  `model_hub_score` and `simulate_agent_version` columns, `cdc_006` to
+  `cdc_009`), so after the native
   apply also run `clickhouse-cdc-bootstrap --phase cdc --apply
 --wait-for-mirrors --timeout 900` once; until then that job reports
   `"derived_upgrade_required": true` and boot waits. See "Upgrading an

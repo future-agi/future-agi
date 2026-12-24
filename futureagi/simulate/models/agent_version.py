@@ -3,6 +3,7 @@ import uuid
 from django.conf import settings
 from django.db import models, transaction
 from django.db.models.expressions import CombinedExpression
+from django.utils import timezone
 
 from accounts.models import Organization
 from simulate.pydantic_schemas.agent_version import AgentConfigurationSnapshot
@@ -59,6 +60,12 @@ class AgentVersion(BaseModel):
         choices=StatusChoices.choices,
         default=StatusChoices.DRAFT,
         help_text="Current status of this version",
+    )
+
+    activated_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        help_text="Timestamp when this version was first activated",
     )
 
     # Performance metrics
@@ -160,6 +167,24 @@ class AgentVersion(BaseModel):
                 commit_message=self.commit_message
             )
 
+        update_fields = kwargs.get("update_fields")
+        # Record when a version first enters active status without mutating
+        # unrelated partial saves or deferred instances.
+        if (
+            self.status == self.StatusChoices.ACTIVE
+            and (
+                self._state.adding or update_fields is None or "status" in update_fields
+            )
+            and "activated_at" not in self.get_deferred_fields()
+            and self.activated_at is None
+        ):
+            self.activated_at = timezone.now()
+            if update_fields is not None:
+                fields = list(update_fields)
+                if "activated_at" not in fields:
+                    fields.append("activated_at")
+                    kwargs["update_fields"] = fields
+
         super().save(*args, **kwargs)
 
     @property
@@ -218,10 +243,11 @@ class AgentVersion(BaseModel):
             raise AgentVersion.DoesNotExist
         lock_source(agent, selected)
         versions.exclude(pk=selected.pk).update(status=self.StatusChoices.ARCHIVED)
-        # Save the status alone so the post_save activation receiver still runs
-        # (it gives back harness drafts this activation archived).
+        # Save status and activation time so the post_save activation receiver
+        # still runs (it gives back harness drafts this activation archived).
         self.status = self.StatusChoices.ACTIVE
-        self.save(update_fields=["status", "updated_at"])
+        self.activated_at = selected.activated_at or timezone.now()
+        self.save(update_fields=["status", "activated_at", "updated_at"])
 
     def create_snapshot(self, commit_message):
         """Create a snapshot of the current agent configuration"""

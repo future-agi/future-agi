@@ -1,4 +1,4 @@
-"""Qualify fresh and retained PeerDB landing shapes for cdc_008 against PG16 + CH25."""
+"""Qualify fresh and retained PeerDB landing shapes for cdc_009 against PG16 + CH25."""
 
 import os
 import uuid
@@ -16,7 +16,7 @@ from tracer.services.clickhouse.oss_outbox_cdc import landing_definitions
 
 AGENT_VERSION_TABLE = "simulate_agent_version"
 AGENT_VERSION_FIELDS = {"rule_change_kind": "Nullable(String)"}
-FILENAME = "cdc_008_agent_version_rule_change_kind.sql"
+FILENAME = "cdc_009_agent_version_rule_change_kind.sql"
 
 
 @pytest.mark.django_db

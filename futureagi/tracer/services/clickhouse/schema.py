@@ -1624,6 +1624,7 @@ CREATE TABLE IF NOT EXISTS simulate_agent_version (
     agent_definition_id UUID,
     organization_id UUID,
     workspace_id Nullable(UUID),
+    activated_at Nullable(DateTime64(6)),
     created_at DateTime64(3),
     updated_at DateTime64(3),
     deleted UInt8 DEFAULT 0,

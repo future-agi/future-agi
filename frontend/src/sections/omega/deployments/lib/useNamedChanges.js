@@ -9,8 +9,10 @@ import { isRateLimited, rateLimitDelay } from "./rateLimit";
 
 // Each read is one of the sign-ins a person has per minute for all Omega pages
 // (rateLimit.js): the pace of the list, a few rows each time, and no more tries
-// than this for a row whose change cannot be read.
+// than this for a row whose change cannot be read. One without an answer after
+// LIMIT_MS holds up the others no longer.
 const PACE_MS = 3_000;
+const LIMIT_MS = 6_000;
 const AT_ONCE = 3;
 const TRIES = 3;
 
@@ -25,29 +27,51 @@ const isUnnamed = (row) =>
   row.liveRevision >= row.revision &&
   (isBusy(row.status) || lastFailureOf(row) !== null);
 
-/** A running change keeps its name while it goes on, and when it has failed. */
-const fits = (name, row) =>
-  name.action && (isBusy(name.status) || name.status === row.status);
+/**
+ * Whether a name was read for the change the row speaks of now. A pause and the
+ * start after it are both "deploying", and any two failures are both "failed":
+ * the server's sentence tells them apart. Two changes can fail with the same
+ * sentence, so a row that failed must not have been written since either.
+ */
+const isSame = (name, row) =>
+  name?.status === row.status &&
+  name.message === row.message &&
+  (isBusy(row.status) || name.updatedAt === row.updatedAt);
 
 const isSettled = (name, row) =>
-  name?.status === row.status && (name.action || name.tries >= TRIES);
+  isSame(name, row) && (Boolean(name.action) || name.tries >= TRIES);
 
-const nextTries = (name, row) =>
-  name?.status === row.status ? name.tries + 1 : 1;
+const nextTries = (name, row) => (isSame(name, row) ? name.tries + 1 : 1);
+
+const answered = (reading) => {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("No answer")), LIMIT_MS);
+  });
+  return Promise.race([reading, late]).finally(() => clearTimeout(timer));
+};
 
 /** What is known of a row after one more read. */
 async function readName(api, row, name) {
-  let action = null;
+  let operation = null;
   try {
-    const { status, operation } = await api.get(row.id);
-    // Only the word is kept: a reply may carry more than a list may hold. An
-    // answer about another change than the row's is none.
-    if (isBusy(row.status) || status === row.status)
-      action = operation?.action ?? null;
+    const answer = await answered(api.get(row.id));
+    // An answer about another change than the row's is none.
+    if (isBusy(row.status) || answer.status === row.status)
+      operation = answer.operation;
   } catch (error) {
     if (isRateLimited(error)) throw error;
   }
-  return { status: row.status, action, tries: nextTries(name, row) };
+  const { status, message, updatedAt } = row;
+  return {
+    status,
+    message,
+    updatedAt,
+    // Only these two are kept: a reply may carry more than a list may hold.
+    action: operation?.action ?? null,
+    endedAt: operation?.endedAt,
+    tries: nextTries(name, row),
+  };
 }
 
 const pace = ({ state }) =>
@@ -57,8 +81,8 @@ const pace = ({ state }) =>
 
 /**
  * The answer of the list, where such a row comes with its change (`operation`),
- * read once from the deployment itself, and again when the status of the row
- * changes. So the list uses the same words as the page. Without that answer the
+ * read from the deployment itself, and again when the row speaks of another
+ * change. So the list uses the same words as the page. Without that answer the
  * row keeps its own, vaguer word.
  */
 export function useNamedChanges(list) {
@@ -81,13 +105,19 @@ export function useNamedChanges(list) {
         .filter(isDue)
         .sort((a, b) => nextTries(known(a.id), a) - nextTries(known(b.id), b))
         .slice(0, AT_ONCE);
-      const read = await Promise.all(
-        due.map(async (row) => [
-          row.id,
-          await readName(api, row, known(row.id)),
-        ]),
+      // Each answer is shown when it comes, whatever becomes of the others.
+      const reads = await Promise.allSettled(
+        due.map(async (row) => {
+          const name = await readName(api, row, known(row.id));
+          client.setQueryData(queryKey, (names) => ({
+            ...names,
+            [row.id]: name,
+          }));
+        }),
       );
-      return { ...client.getQueryData(queryKey), ...Object.fromEntries(read) };
+      const refused = reads.find(({ status }) => status === "rejected");
+      if (refused) throw refused.reason;
+      return client.getQueryData(queryKey) ?? {};
     },
     enabled: rows.some(isDue),
     refetchInterval: pace,
@@ -107,11 +137,12 @@ export function useNamedChanges(list) {
   const named = useMemo(() => {
     if (!names) return data;
     const open = new Set(rows);
-    return data?.map((row) =>
-      open.has(row) && names[row.id] && fits(names[row.id], row)
-        ? { ...row, operation: { action: names[row.id].action } }
-        : row,
-    );
+    return data?.map((row) => {
+      const name = names[row.id];
+      if (!open.has(row) || !isSame(name, row) || !name.action) return row;
+      const { action, endedAt } = name;
+      return { ...row, operation: { action, endedAt } };
+    });
   }, [data, rows, names]);
   return { ...list, data: named };
 }

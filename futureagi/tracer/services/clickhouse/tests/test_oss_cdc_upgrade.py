@@ -161,7 +161,8 @@ def test_exact_three_adds_have_a_unique_explicit_filename_outside_default_discov
         "cdc_005_eval_logger_retry_fields.sql",
         "cdc_006_datasets_experiments_v2_fields.sql",
         "cdc_007_dataset_status_and_failure_reason.sql",
-        "cdc_008_agent_version_rule_change_kind.sql",
+        "cdc_008_agent_version_activated_at.sql",
+        "cdc_009_agent_version_rule_change_kind.sql",
     }
     default_names = {
         sf.path.name for sf in apply_schema.discover_files(default_dir, None)

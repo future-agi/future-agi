@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0217_certification_campaigns"),
+        ("simulate", "0218_agentversion_activated_at"),
     ]
 
     operations = [

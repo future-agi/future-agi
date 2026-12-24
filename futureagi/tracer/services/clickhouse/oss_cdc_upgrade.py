@@ -132,7 +132,14 @@ MIGRATIONS = {
             "",
         ),
     },
-    "cdc_008_agent_version_rule_change_kind.sql": {
+    "cdc_008_agent_version_activated_at.sql": {
+        ("simulate_agent_version", "activated_at"): (
+            "Nullable(DateTime64(6))",
+            "",
+            "",
+        ),
+    },
+    "cdc_009_agent_version_rule_change_kind.sql": {
         ("simulate_agent_version", "rule_change_kind"): (
             "Nullable(String)",
             "",
