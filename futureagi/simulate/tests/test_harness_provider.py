@@ -178,6 +178,7 @@ def test_boxd_health_says_public_callbacks_are_unsupported(settings):
 def test_daytona_health_preserves_public_provider_name(settings):
     settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.DAYTONA_API_KEY = "configured"
+    settings.ALK_DAYTONA_DOCKERFILE = ""
     settings.ALK_DAYTONA_SNAPSHOT = "alk-hosted-v1"
     settings.ALK_DAYTONA_SNAPSHOT_DIGEST = "sha256:digest"
 

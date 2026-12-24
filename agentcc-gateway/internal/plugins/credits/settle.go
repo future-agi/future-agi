@@ -107,7 +107,7 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 	charged, mixed := false, false
 	for i := range attempts {
 		a := &attempts[i]
-		hold := attemptHold(a, i == latest, marked, b.AttemptHoldMicros)
+		hold := attemptHold(a, i == latest, marked, models.NewAttemptPricing(b).WithoutUsage())
 		if hold <= 0 {
 			mixed = mixed || (a.Billable && a.CostSource != models.CostSourceCatalogMax)
 			continue
@@ -121,6 +121,13 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 			x.BilledCostMicros, x.UpstreamCostMicros, x.LandedCostMicros = hold, upstream, upstream
 		})
 		charged = true
+		held := b.AttemptHoldMicros
+		if a.Pricing != nil && a.Pricing.HoldMicros > 0 {
+			held = a.Pricing.HoldMicros
+		}
+		slog.Info("managed credits: charged a call that got no answer",
+			"request_id", rc.RequestID, "attempt_id", a.AttemptID, "provider", a.Provider, "model", a.Model,
+			"hold_micros", held, "charged_micros", hold)
 	}
 	if !charged {
 		return false
@@ -145,7 +152,9 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 // request's latest attempt, latest, on a marked request), not rejected by the
 // provider, without reported usage. It is the hold snapshotted on a, or, for
 // the latest attempt without a snapshot, the request's latest hold
-// (latestHold).
+// (latestHold). A hold raised for a price that may not have applied, or for the
+// gateway's own output limit, is charged at its lower amount
+// (models.AttemptPricing.WithoutUsage).
 func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64 {
 	if !a.DispatchedWithoutUsage && !(latest && marked) {
 		return 0
@@ -154,7 +163,7 @@ func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64
 		return 0
 	}
 	if a.Pricing != nil && a.Pricing.HoldMicros > 0 {
-		return a.Pricing.HoldMicros
+		return a.Pricing.WithoutUsage()
 	}
 	if latest {
 		return latestHold
@@ -211,16 +220,25 @@ func (p *Plugin) settleRecord(rc *models.RequestContext, org string, rec billing
 	}
 }
 
-// void releases the request's hold and writes a void record, once.
+// void releases the request's hold and writes a void record, once. A void that
+// fails is sent again (pendingVoids).
 func (p *Plugin) void(rc *models.RequestContext, org, reason string) {
 	if rc.Billing.InclusiveDispatched {
 		p.settleInclusiveOnExit(rc, org)
 		return
 	}
 	rc.Billing.Reserved = false
-	res, err := p.orgLedger.Void(context.Background(), org, rc.RequestID, settlementOf(rc, org))
+	rec := settlementOf(rc, org)
+	res, err := p.orgLedger.Void(context.Background(), org, rc.RequestID, rec)
 	if err != nil {
-		slog.Error("managed credits: void failed; the hold expires on its own", "request_id", rc.RequestID,
+		q := p.voidQueue()
+		if rc.Billing.HoldUnconfirmed && q.PendingCount() >= maxWaitingVoids/2 {
+			slog.Error("managed credits: void of an unconfirmed hold failed and too many wait; the hold, if there is one, expires",
+				"request_id", rc.RequestID, "org_id", org, "error", err)
+			return
+		}
+		q.Enqueue(org, rc.RequestID, rec, err)
+		slog.Error("managed credits: void failed; it is sent again until the hold expires", "request_id", rc.RequestID,
 			"org_id", org, "reason", reason, "error", err)
 		return
 	}

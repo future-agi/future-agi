@@ -62,6 +62,8 @@ type ModelDB struct {
 	// so a lookup across several names can rank an operator's price above a
 	// bundled one (DecisionPricingAny).
 	priceOverridden map[string]bool
+	// own is this database without the managed providers' models (WithoutManaged).
+	own *ModelDB
 }
 
 var (
@@ -94,7 +96,28 @@ func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]Mod
 		}
 		zero = bundledZero
 	}
-	return newWithZero(withManaged(bundled, extra), overrides, zero)
+	return newManagedDB(bundled, extra, overrides, zero)
+}
+
+// newManagedDB is newWithZero with the managed providers' models over bundled,
+// and keeps the database without them.
+func newManagedDB(bundled, managed map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {
+	own := newWithZero(bundled, overrides, zero)
+	if len(managed) == 0 {
+		return own
+	}
+	db := newWithZero(withManaged(bundled, managed), overrides, zero)
+	db.own = own
+	return db
+}
+
+// WithoutManaged is db without the managed providers' models: the price table
+// and the overrides alone.
+func (db *ModelDB) WithoutManaged() *ModelDB {
+	if db == nil || db.own == nil {
+		return db
+	}
+	return db.own
 }
 
 func sameTable(a, b map[string]*ModelInfo) bool {

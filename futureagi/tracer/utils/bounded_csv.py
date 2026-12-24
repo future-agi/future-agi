@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import re
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime
 from typing import Any
@@ -8,6 +9,7 @@ from typing import Any
 from django.http import HttpResponse
 
 _CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
+_DISALLOWED_FILENAME_CHARS = re.compile(r'[\x00-\x1f\x7f"\\/;]+')
 # Keep synchronous trace CSV work to one already-qualified list hydration
 # chunk. Span and session exports have smaller cursor-bounded caps because
 # their filtered selectors may need several classify reads before hydration.
@@ -16,6 +18,12 @@ _CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
 BOUNDED_EXPORT_PAGE_SIZE = 100
 BOUNDED_SPAN_EXPORT_PAGE_SIZE = 20
 BOUNDED_SESSION_EXPORT_PAGE_SIZE = 20
+
+
+def sanitize_csv_filename(filename: str) -> str:
+    """Return a header-safe attachment filename for Content-Disposition."""
+    cleaned = _DISALLOWED_FILENAME_CHARS.sub("_", str(filename or "")).strip()
+    return cleaned or "export.csv"
 
 
 def escape_csv_formula(value: Any) -> Any:
@@ -107,5 +115,6 @@ def bounded_page_csv_response(
         )
 
     response = HttpResponse(buffer.getvalue(), content_type="text/csv")
-    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    safe_filename = sanitize_csv_filename(filename)
+    response["Content-Disposition"] = f'attachment; filename="{safe_filename}"'
     return response
