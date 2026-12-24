@@ -104,7 +104,7 @@ class TestNormalizeSpanAttributes:
         assert chain_span["attributes"]["fi.span.kind"] == "CHAIN"
         assert chain_span["attributes"]["input.value"] == "hi"
         gen_attrs = gen_span["attributes"]
-        assert gen_attrs["fi.span.kind"] == "LLM"
+        assert gen_attrs["gen_ai.span.kind"] == "LLM"
         assert (
             gen_attrs["llm.input_messages.0.message.tool_calls.0.tool_call.id"] == "c1"
         )
