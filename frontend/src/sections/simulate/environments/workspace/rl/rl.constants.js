@@ -660,6 +660,8 @@ export const RL_ATTEMPT_COPY = {
   noReason: "No reason was sent.",
   logStep: "Attempt log",
   truncated: "This log was cut short.",
+  toolCallsOnly: "This log lists tool calls.",
+  seeConversation: "See the conversation in",
   loadError: "Couldn't load this attempt",
 };
 

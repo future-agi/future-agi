@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -21,6 +21,7 @@ import SideDrawer from "../../components/SideDrawer";
 import ChatTranscriptPane from "../runs/detail/ChatTranscriptPane";
 import { RlLoadError } from "./RlHelpDrawer";
 import RlReplay from "./RlReplay";
+import { TextLink } from "./RlTrainingGuide";
 import { RlTabEmpty } from "./runView/RlTabStates";
 import { RL_ATTEMPT_COPY, RL_RESULT_COLOR, toolOutput } from "./rl.constants";
 
@@ -316,6 +317,7 @@ export function RlAttemptLog({
   enabled = true,
   compact = false,
   maxHeight = null,
+  footer = null,
 }) {
   const logQuery = useAttemptLog(envId, attemptId, { enabled });
   const log = useMemo(
@@ -344,6 +346,7 @@ export function RlAttemptLog({
           {COPY.truncated}
         </Typography>
       )}
+      {footer}
     </Stack>
   );
 }
@@ -353,6 +356,21 @@ RlAttemptLog.propTypes = {
   enabled: PropTypes.bool,
   compact: PropTypes.bool,
   maxHeight: PropTypes.number,
+  footer: PropTypes.node,
+};
+
+function ReplayPointer({ kind, onReplay }) {
+  return (
+    <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+      {kind === "outside_agent" && `${COPY.toolCallsOnly} `}
+      {COPY.seeConversation}{" "}
+      <TextLink onClick={onReplay}>{COPY.tabs.replay}</TextLink>.
+    </Typography>
+  );
+}
+ReplayPointer.propTypes = {
+  kind: PropTypes.string,
+  onReplay: PropTypes.func.isRequired,
 };
 
 // The replay in the run transcript's turn shape: a tool item names its call and shows its output.
@@ -412,6 +430,7 @@ ReplayBody.propTypes = { attempt: PropTypes.object.isRequired };
 export default function RlAttemptDrawer({ envId, attempt, open, onClose }) {
   // The tab belongs to the attempt it was picked on; another attempt opens on Replay.
   const [picked, setPicked] = useState({ id: null, tab: "replay" });
+  const replayTabRef = useRef(null);
   const query = useAttempt(envId, attempt?.id, { enabled: open });
   const data = query.data;
   // Shown only once the read says, never shown then taken away. Older attempts send
@@ -428,6 +447,12 @@ export default function RlAttemptDrawer({ envId, attempt, open, onClose }) {
         checkpoint: attempt.checkpoint ?? data?.checkpoint,
       })
     : "";
+
+  const pick = (next) => setPicked({ id: attempt?.id, tab: next });
+  const showReplay = () => {
+    pick("replay");
+    replayTabRef.current?.focus();
+  };
 
   let body;
   if (query.isError && !data) {
@@ -454,6 +479,7 @@ export default function RlAttemptDrawer({ envId, attempt, open, onClose }) {
           attemptId={attempt.id}
           enabled={open}
           compact
+          footer={<ReplayPointer kind={data.kind} onReplay={showReplay} />}
         />
       </Box>
     );
@@ -517,10 +543,10 @@ export default function RlAttemptDrawer({ envId, attempt, open, onClose }) {
         >
           <CustomTabs
             value={tab}
-            onChange={(_, next) => setPicked({ id: attempt?.id, tab: next })}
+            onChange={(_, next) => pick(next)}
             sx={{ boxShadow: "none" }}
           >
-            <Tab value="replay" label={COPY.tabs.replay} />
+            <Tab ref={replayTabRef} value="replay" label={COPY.tabs.replay} />
             {withLog && <Tab value="logs" label={COPY.tabs.logs} />}
           </CustomTabs>
         </Box>
