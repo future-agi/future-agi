@@ -4,8 +4,8 @@ All operations use existing ``AgentccWebhook`` and ``AgentccWebhookEvent``
 columns (zero schema migrations):
 - ``enforce_pending_cap`` bounds pending backlog per webhook by dead-lettering
   the oldest excess rows.
-- ``expire_stale_pending_events`` dead-letters pending events older than
-  ``AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS``.
+- ``expire_stale_pending_events`` dead-letters pending events that were last due
+  more than ``AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS`` ago.
 - ``cancel_orphaned_webhook_events`` dead-letters pending events belonging to
   inactive or soft-deleted webhooks.
 - ``purge_webhook_events`` deletes aged delivered, terminal, or deleted-webhook
@@ -31,6 +31,14 @@ logger = structlog.get_logger(__name__)
 DEFAULT_PENDING_MAX_AGE_HOURS = 24
 DEFAULT_MAX_PENDING_PER_WEBHOOK = 10_000
 DEFAULT_BATCH_SIZE = 500
+
+# How long a claimed event stays with the sender that claimed it: well above
+# webhook_delivery.TOTAL_POST_SECONDS. An event whose sender died is due again
+# when it ends.
+DELIVERY_LEASE = timedelta(seconds=60)
+# A claim made just after the clock was read here, or by a host whose clock is
+# ahead, ends later than DELIVERY_LEASE from now.
+CLAIM_MARGIN = timedelta(seconds=30)
 
 PENDING_EXPIRED_ERROR = "Pending webhook event expired before delivery."
 PENDING_CAP_EXCEEDED_ERROR = "Pending webhook queue limit exceeded."
@@ -65,15 +73,38 @@ def _events():
     return AgentccWebhookEvent.no_workspace_objects
 
 
+def may_be_in_a_send() -> Q:
+    """Matches the pending events that a sender may be posting right now. A claim
+    looks like a retry that is due soon, so such a retry matches too."""
+    now = timezone.now()
+    return Q(
+        status=AgentccWebhookEvent.PENDING,
+        next_retry_at__gt=now,
+        next_retry_at__lte=now + DELIVERY_LEASE + CLAIM_MARGIN,
+    )
+
+
 def _batched_update(queryset, *, batch_size: int = DEFAULT_BATCH_SIZE, **fields) -> int:
+    """Update the pending events of ``queryset`` in batches, but none that may be
+    in a send: its sender could not store the result."""
     updated_total = 0
     while True:
-        ids = list(queryset.values_list("id", flat=True)[:batch_size])
+        ids = list(
+            queryset.exclude(may_be_in_a_send()).values_list("id", flat=True)[
+                :batch_size
+            ]
+        )
         if not ids:
             break
-        updated = _events().filter(id__in=ids).update(**fields)
+        # A sender may have claimed or finished one since.
+        updated = (
+            _events()
+            .filter(id__in=ids, status=AgentccWebhookEvent.PENDING)
+            .exclude(may_be_in_a_send())
+            .update(**fields)
+        )
         updated_total += int(updated)
-        if len(ids) < batch_size:
+        if len(ids) < batch_size or not updated:
             break
     return updated_total
 
@@ -111,8 +142,8 @@ def enforce_pending_cap(
     """Keep at most ``max_pending`` pending events per webhook.
 
     Excess oldest pending rows are transitioned to ``DEAD_LETTER`` so a
-    stalled receiver cannot accumulate an unbounded queue. ``0`` disables the
-    cap.
+    stalled receiver cannot accumulate an unbounded queue. An event that may be
+    in a send is left for the next call. ``0`` disables the cap.
     """
     cap = max_pending_per_webhook() if max_pending is None else max(0, int(max_pending))
     if cap <= 0:
@@ -139,15 +170,16 @@ def enforce_pending_cap(
         while remaining > 0:
             chunk_size = min(remaining, batch_size)
             oldest_ids = list(
-                pending_qs.order_by("created_at", "id").values_list("id", flat=True)[
-                    :chunk_size
-                ]
+                pending_qs.exclude(may_be_in_a_send())
+                .order_by("created_at", "id")
+                .values_list("id", flat=True)[:chunk_size]
             )
             if not oldest_ids:
                 break
             updated = (
                 _events()
                 .filter(id__in=oldest_ids, status=AgentccWebhookEvent.PENDING)
+                .exclude(may_be_in_a_send())
                 .update(
                     status=AgentccWebhookEvent.DEAD_LETTER,
                     next_retry_at=None,
@@ -176,12 +208,15 @@ def expire_stale_pending_events(
     *,
     now: datetime | None = None,
     org_id: Any = None,
+    event_ids: Iterable[Any] | None = None,
     max_age_hours: int | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
 ) -> int:
-    """Dead-letter pending events older than the configured max age.
+    """Dead-letter pending events last due longer ago than the configured max age.
 
-    ``0`` disables expiry.
+    An event is due at its ``next_retry_at``, or from its creation when it has
+    none. Try again makes an old event due now, so it is sent and not expired
+    for its creation time. ``0`` disables expiry.
     """
     hours = (
         pending_max_age_hours() if max_age_hours is None else max(0, int(max_age_hours))
@@ -191,13 +226,21 @@ def expire_stale_pending_events(
 
     current_time = now or timezone.now()
     cutoff = current_time - timedelta(hours=hours)
-    qs = _events().filter(
-        status=AgentccWebhookEvent.PENDING,
-        deleted=False,
-        created_at__lt=cutoff,
+    qs = (
+        _events()
+        .filter(
+            status=AgentccWebhookEvent.PENDING,
+            deleted=False,
+        )
+        .filter(
+            Q(next_retry_at__isnull=True, created_at__lt=cutoff)
+            | Q(next_retry_at__lt=cutoff)
+        )
     )
     if org_id is not None:
         qs = qs.filter(organization_id=org_id)
+    if event_ids:
+        qs = qs.filter(id__in=event_ids)
 
     expired = _batched_update(
         qs,

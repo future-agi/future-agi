@@ -77,9 +77,9 @@ func TestCacheLogprobsUnrequestedRead(t *testing.T) {
 				raw := json.RawMessage(`{"tokens":["hello"],"token_logprobs":[-0.25],"top_logprobs":[{}],"text_offset":[0]}`)
 				response.Choices[0].Logprobs = &raw
 				if semantic {
-					fuzzy := cache.NewSemanticStore(0.8, 256, 10)
+					fuzzy := cache.NewSemanticStore(10)
 					p.SetSemanticStoreFromConcrete(fuzzy)
-					fuzzy.SetWithText(cache.NoOrgScope, key, "hello", cache.Vectorize("hello", 256), semanticPartition(cache.NoOrgScope, "default", rc.Request), response, time.Minute)
+					fuzzy.Set(cache.NoOrgScope, key, "hello", semanticPartition(cache.NoOrgScope, "default", rc.Request), response, time.Minute)
 				} else {
 					store.Set(key, response, time.Minute)
 				}
@@ -119,13 +119,13 @@ func TestCacheLogprobsSkipSemantic(t *testing.T) {
 	for _, native := range []bool{false, true} {
 		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
 			p, _ := newTestPlugin()
-			fuzzy := cache.NewSemanticStore(0.8, 256, 10)
+			fuzzy := cache.NewSemanticStore(10)
 			p.SetSemanticStoreFromConcrete(fuzzy)
 			count := 1
 			rc := logprobsRequest(t, native, &count)
 			// The answer sits in the partition this request looks up, so only
 			// the logprobs rule keeps the request from it.
-			fuzzy.SetWithText(cache.NoOrgScope, "prior", "hello", cache.Vectorize("hello", 256), semanticPartition(cache.NoOrgScope, "default", rc.Request), makeResp("wrong-shape"), time.Minute)
+			fuzzy.Set(cache.NoOrgScope, "prior", "hello", semanticPartition(cache.NoOrgScope, "default", rc.Request), makeResp("wrong-shape"), time.Minute)
 			result := p.ProcessRequest(context.Background(), rc)
 			if result.Action != pipeline.Continue || rc.Metadata["cache_status"] != "miss" {
 				t.Error("logprobs request consumed an unqualified semantic answer")

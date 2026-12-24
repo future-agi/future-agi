@@ -360,6 +360,7 @@ describe("generated drafts contract", () => {
     changes: { added: 1, removed: 0, changed: 0 },
     name: null,
     candidate_state: null,
+    hand_edits: [],
   };
 
   it("accepts a piece without a draft and an unnumbered draft", () => {

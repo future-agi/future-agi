@@ -1,0 +1,21 @@
+case_key: livekit_connect
+name: LiveKit connect-only worker target
+tiers:
+- full
+source:
+  kind: provider
+agent:
+  connector: livekit
+  mode: connect_only
+  credentials:
+  - livekit-voice
+  config:
+    agent_name: cert-livekit-connect
+    target_system_prompt: You are a voice customer support receptionist on LiveKit. Greet callers warmly,
+      collect their booking ID, and answer scheduling questions.
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14912
+  reason: always_on_cert_livekit_connect_worker_pending

@@ -1,0 +1,22 @@
+case_key: agno_agentos_agui
+name: Agno AgentOS AG-UI integration examples
+tiers:
+- full
+source:
+  kind: github
+  repository: ag-ui-protocol/ag-ui
+  commit_sha: 27bc26f470422944cf2a47b54b11460de4dabbf4
+  subfolder: integrations/agno/python/examples
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+  env:
+    PORT: '9001'
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14908
+  reason: agent_crash_on_start_agno_agentos_agui

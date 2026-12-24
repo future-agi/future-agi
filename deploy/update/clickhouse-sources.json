@@ -566,6 +566,16 @@
       "pattern": "tests/slots/test_provisioning.py",
       "reason": "Inspected unit test suite for local developer-slot provisioning: asserts generated SQL/command strings for futureagi_slot_NN targets in memory; never executes SQL or touches shipping ClickHouse or PostgreSQL schema.",
       "sha256": "e54461327923c7a16ca81cf9843fdb7805a7150bc4a7186b59da7a99e05dc9ca"
+    },
+    {
+      "pattern": "scripts/omega-hub/dev-up.sh",
+      "reason": "Inspected local Omega Hub dev-stack launcher: CREATE DATABASE runs only via psycopg against the disposable local PostgreSQL test stack on localhost:${PG_PORT:-15432} (dbname test_tfc), never ClickHouse or production.",
+      "sha256": "ef9ad7bd62c20338b27c24fda0e24b4cc181f8554c086b879dcebc1f83db7aaf"
+    },
+    {
+      "pattern": "scripts/omega-hub/dev-down.sh",
+      "reason": "Inspected local Omega Hub dev-stack teardown script: DROP DATABASE IF EXISTS ... WITH (FORCE) runs only via psycopg against the disposable local PostgreSQL test stack on localhost:${PG_PORT:-15432} (dbname test_tfc), never ClickHouse or production.",
+      "sha256": "851bf679aa37f0da7748e88beb08b6e8c201275f667d07846eb3bf0de979de78"
     }
   ]
 }

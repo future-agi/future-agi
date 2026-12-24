@@ -8,7 +8,10 @@ from omega_hub import conf
 def avatar_url(publisher) -> str | None:
     if not publisher.avatar_key:
         return None
-    return f"{conf.public_api_url()}/publishers/{publisher.handle}/avatar"
+    # The answer may be kept for some minutes. The version changes with every save of the
+    # publisher, so a new picture has a new address and shows at once.
+    version = int(publisher.updated_at.timestamp() * 1000)
+    return f"{conf.public_api_url()}/publishers/{publisher.handle}/avatar?v={version}"
 
 
 def profile(publisher, totals: dict | None = None) -> dict:

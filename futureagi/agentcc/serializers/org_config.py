@@ -9,6 +9,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
+from functools import lru_cache
 from typing import Any, NamedTuple, TypeVar
 
 from django.db.models import Q
@@ -49,6 +50,7 @@ from agentcc.org_config_defaults import (
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.services import guardrail_urls
 from agentcc.services.budget_validation import (
+    active_org_keys,
     budget_keys_validation_error,
     budget_limits_error,
     match_budget_keys,
@@ -997,6 +999,11 @@ def prepare_global_policy_eval_ids(
 
 
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # A list of versions reads the organization's keys once.
+        self._keys_of = lru_cache(maxsize=None)(active_org_keys)
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data["cost_tracking"] = normalize_cost_tracking_config(
@@ -1052,6 +1059,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["budget_key_matches"] = match_budget_keys(
             getattr(instance, "organization", None),
             data.get("budgets"),
+            self._keys_of,
         )
         return data
 
@@ -1094,6 +1102,42 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+
+ORG_CONFIG_LIST_MAX_PAGE_SIZE = 100
+
+
+class OrgConfigListQuerySerializer(serializers.Serializer):
+    limit = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=ORG_CONFIG_LIST_MAX_PAGE_SIZE,
+        help_text="Most versions to return in one page, newest first. Without "
+        "it, every version is returned in one answer.",
+    )
+    before_version = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        help_text="Return the versions older than this one: the "
+        "next_before_version of the page before. Needs limit.",
+    )
+
+    def validate(self, attrs):
+        if "before_version" in attrs and "limit" not in attrs:
+            raise serializers.ValidationError(
+                {"limit": "limit is required with before_version."}
+            )
+        return attrs
+
+
+class OrgConfigListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccOrgConfigSerializer(many=True)
+    next_before_version = serializers.IntegerField(
+        required=False,
+        help_text="The before_version of the next page. Sent only with limit, "
+        "while older versions remain.",
+    )
 
 
 class AgentccOrgConfigWriteSerializer(serializers.Serializer):
@@ -1424,8 +1468,6 @@ _MCP_PART_VALUES_MAX = 8
 CONNECTOR_PART_VALUES_LOCKED = "connector_part_values_locked"
 
 _MCP_VIRTUAL_SERVER_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-
-_MCP_VIRTUAL_SERVER_ID = re.compile(r"^vs_[0-9A-HJKMNP-TV-Z]{26}$")
 
 _MCP_MANAGED_GLOB = re.compile(
     r"^(fagi\.[a-z0-9*][a-z0-9_.*-]*|[a-z*][a-z0-9_.*]*)/[^/\s]+$"
@@ -2521,30 +2563,29 @@ def _validate_managed_tool_globs(managed_tools):
 def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
     """Every virtual server with its id: the stored one for an existing slug,
     a new one for a new slug. A client-set id is refused unless it is the
-    slug's stored id. ``issued`` are ids this request already assigned (the
-    writer's rerun of an id validate_mcp gave a new slug): such an id is kept
-    for a slug still new, and replaced by the stored one when a concurrent
-    write stored the slug first."""
+    slug's stored id. A stored slug or id that does not have today's form is
+    kept, so it does not block a write to another server. ``issued`` are ids
+    this request already assigned (the writer's rerun of an id validate_mcp
+    gave a new slug): such an id is kept for a slug still new, and replaced by
+    the stored one when a concurrent write stored the slug first."""
     if not isinstance(virtual_servers, dict):
         raise serializers.ValidationError("mcp.virtual_servers must be a JSON object")
     stored = stored if isinstance(stored, dict) else {}
     out = {}
     for slug, entry in virtual_servers.items():
         path = f"mcp.virtual_servers.{slug}"
-        if not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
+        if slug not in stored and not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
             raise serializers.ValidationError(
                 f"{path}: a virtual server slug must match "
                 f"{_MCP_VIRTUAL_SERVER_SLUG.pattern}"
             )
         stored_entry = stored.get(slug)
         stored_id = stored_entry.get("id") if isinstance(stored_entry, dict) else None
-        if not (
-            isinstance(stored_id, str) and _MCP_VIRTUAL_SERVER_ID.fullmatch(stored_id)
-        ):
+        if not isinstance(stored_id, str) or not stored_id:
             stored_id = None
         if not isinstance(entry, dict):
             raise serializers.ValidationError(f"{path} must be a JSON object")
-        sent_id = entry.get("id")
+        sent_id = entry.get("id") or None
         if sent_id is not None and sent_id in issued:
             sent_id = None if stored_id else sent_id
         if sent_id is not None and sent_id != stored_id and sent_id not in issued:
