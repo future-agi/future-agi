@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -42,9 +42,14 @@ const PICTURE = PropTypes.shape({
   ask: PropTypes.bool,
 });
 
-function DownloadPicture({ image, name }) {
+function DownloadPicture({ image, name, takesFocus = false }) {
+  const button = useRef(null);
+  useEffect(() => {
+    if (takesFocus) button.current?.focus({ preventScroll: true });
+  }, [takesFocus]);
   return (
     <Button
+      ref={button}
       component="a"
       href={image.src}
       download={`${name}.${image.extension}`}
@@ -62,6 +67,7 @@ function DownloadPicture({ image, name }) {
 DownloadPicture.propTypes = {
   image: PICTURE.isRequired,
   name: PropTypes.string.isRequired,
+  takesFocus: PropTypes.bool,
 };
 
 /** A long line of text wraps; the columns of a table stay in line. */
@@ -125,7 +131,8 @@ function ResultImage({ image, text, name }) {
           borderRadius: 0.5,
         }}
       />
-      <DownloadPicture image={image} name={name} />
+      {/* The button that asked for the picture is gone. */}
+      <DownloadPicture image={image} name={name} takesFocus={image.ask} />
     </Box>
   );
 }

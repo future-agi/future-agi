@@ -14,8 +14,9 @@ const NOT_SHOWN = new Set(["script", "style", "template", "title"]);
 const NEW_LINE = new Set(["br", "div", "li", "p"]);
 const GROUPS = new Set(["table", "thead", "tbody", "tfoot"]);
 const NAME = /[a-z][^\s/>]*/iy;
-const COLUMN_SPAN = /\scolspan\s*=\s*["']?\s*(\d{1,6})/i;
-const ROW_SPAN = /\srowspan\s*=\s*["']?\s*(\d{1,6})/i;
+// Space after a quote belongs to the quote, so it is gone through only once.
+const COLUMN_SPAN = /\scolspan\s*=\s*(?:["']\s*)?(\d{1,6})/i;
+const ROW_SPAN = /\srowspan\s*=\s*(?:["']\s*)?(\d{1,6})/i;
 // Stands between two texts while their character codes are resolved.
 const BETWEEN = "\u0001";
 

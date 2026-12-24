@@ -187,7 +187,8 @@ describe("the results of a Python cell", () => {
       "<Map of the shops>",
     );
     expect(screen.queryByText(/drawn when you ask for it/)).toBeNull();
-    expect(screen.getByTestId("code-cell-download")).toBeInTheDocument();
+    // The pressed button is gone; the keyboard goes on from the next one.
+    expect(screen.getByTestId("code-cell-download")).toHaveFocus();
   });
 
   it("asks before it draws a picture with very many pixels or of unknown size", async () => {
