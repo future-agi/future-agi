@@ -177,6 +177,7 @@ async function streamModelResponse({
   const startedAt = performance.now();
   let firstTokenAt = null;
   let content = "";
+  let thinking = "";
   let actualModel = modelId;
   let usage = null;
   const toolCallsMap = new Map();
@@ -214,6 +215,7 @@ async function streamModelResponse({
       streaming,
       model: actualModel,
       content,
+      thinking,
       toolCalls: [...toolCallsMap.entries()]
         .sort(([a], [b]) => a - b)
         .map(([, tc]) => tc),
@@ -300,6 +302,11 @@ async function streamModelResponse({
               ? data.delta
               : null;
         let touched = false;
+        if (typeof data?.reasoning === "string" && data.reasoning) {
+          if (!firstTokenAt) firstTokenAt = performance.now();
+          thinking += data.reasoning;
+          touched = true;
+        }
         if (piece) {
           if (!firstTokenAt) firstTokenAt = performance.now();
           content += piece;
@@ -438,6 +445,27 @@ TelemetryBar.propTypes = {
   outputPerM: PropTypes.number,
 };
 
+// The seconds show that a silent model is being waited for, not a stuck page.
+function WaitingText({ thinking }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <Typography
+      typography="s2"
+      color="text.secondary"
+      sx={{ fontVariantNumeric: "tabular-nums" }}
+    >
+      {thinking ? "The model is thinking" : "Waiting for the model"}… {seconds}{" "}
+      s
+    </Typography>
+  );
+}
+
+WaitingText.propTypes = { thinking: PropTypes.bool };
+
 function ResponsePane({
   modelId,
   modelName,
@@ -516,6 +544,14 @@ function ResponsePane({
         </Box>
       </Box>
 
+      {/* Above the scrolled text, so that a long answer does not hide it. What
+          arrived before the error stays. */}
+      {run?.error && (
+        <Alert severity="error" sx={{ mx: 2, mt: 2 }}>
+          {run.error}
+        </Alert>
+      )}
+
       {/* Body */}
       <Box sx={{ p: 2, flex: 1, overflowY: "auto", maxHeight: 420 }}>
         {!run ? (
@@ -534,10 +570,31 @@ function ResponsePane({
               live response.
             </Typography>
           </Box>
-        ) : run.error ? (
-          <Alert severity="error">{run.error}</Alert>
         ) : (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+            {run.thinking && (
+              <Box component="details" data-testid="try-thinking">
+                <Typography
+                  component="summary"
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ cursor: "pointer" }}
+                >
+                  Thinking
+                </Typography>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{
+                    mt: 0.75,
+                    whiteSpace: "pre-wrap",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {run.thinking}
+                </Typography>
+              </Box>
+            )}
             {run.content ? (
               <Typography
                 typography="s1"
@@ -563,9 +620,7 @@ function ResponsePane({
                 )}
               </Typography>
             ) : run.streaming ? (
-              <Typography typography="s2" color="text.secondary">
-                Connecting to Gateway & waiting for first token…
-              </Typography>
+              <WaitingText thinking={Boolean(run.thinking)} />
             ) : null}
 
             {Array.isArray(run.toolCalls) && run.toolCalls.length > 0 && (

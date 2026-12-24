@@ -287,11 +287,12 @@ describe("OME-1385: Omit null/undefined/unchanged gpu on resize and update", () 
     // CLI preview must not show `--gpu none`
     expect(screen.queryByText(/--gpu none/i)).toBeNull();
 
+    fireEvent.mouseDown(screen.getByLabelText("Memory"));
+    fireEvent.click(screen.getByRole("option", { name: "8 GiB" }));
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     await waitFor(() => expect(resize).toHaveBeenCalledTimes(1));
     expect(resize).toHaveBeenLastCalledWith("sbx_cpu_only", {
-      cpu: 2,
-      memoryMb: 4096,
+      memoryMb: 8192,
     });
     expect("gpu" in resize.mock.calls[0][1]).toBe(false);
 
@@ -302,8 +303,6 @@ describe("OME-1385: Omit null/undefined/unchanged gpu on resize and update", () 
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     await waitFor(() => expect(resize).toHaveBeenCalledTimes(2));
     expect(resize).toHaveBeenLastCalledWith("sbx_cpu_only", {
-      cpu: 2,
-      memoryMb: 4096,
       gpu: "A10G",
     });
   });
@@ -326,9 +325,13 @@ describe("OME-1385: Omit null/undefined/unchanged gpu on resize and update", () 
     expect(screen.queryByTestId("resize-gpu-select")).toBeNull();
     expect(screen.getByTestId("resize-gpu-unavailable")).toBeInTheDocument();
     expect(panel.textContent).not.toMatch(/100% intact|exact transition second|zero double-billing/i);
-    expect(panel.textContent).toContain("omega sandbox resize sbx_non_gpu");
 
     // Response with no server limits -> receipt does NOT fabricate requested limits or client billed rate
+    fireEvent.mouseDown(screen.getByLabelText("Memory"));
+    fireEvent.click(screen.getByRole("option", { name: "2 GiB" }));
+    expect(panel.textContent).toContain(
+      "omega sandbox resize sbx_non_gpu --memory 2048",
+    );
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     const ackReceipt = await screen.findByTestId("resize-receipt");
     expect(ackReceipt).toHaveTextContent(/acknowledged/i);
@@ -374,7 +377,7 @@ describe("OME-1385: Omit null/undefined/unchanged gpu on resize and update", () 
     });
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toEqual({ cpu: 2, memoryMb: 4096, gpu: null });
+    expect(bodies[0]).toEqual({ gpu: null });
 
     // Select H200 or B200 (both present) and hit 422 quota_exceeded
     fireEvent.change(screen.getByTestId("resize-gpu-select"), {
@@ -665,7 +668,7 @@ describe("OME-1383: Real SSE/JSON Code runner parsing & honest AuthProxy enforce
     statuses.forEach((s) => expect(s).toHaveTextContent("no exit status"));
   });
 
-  it("AuthProxyPanel displays honest in-memory warning and never falsely claims server-enforced unless enforced: true", async () => {
+  it("AuthProxyPanel says that saved rules are not applied and never falsely claims server-enforced unless enforced: true", async () => {
     const sandbox = sandboxView({ id: "sbx_proxy_1" });
     const api = {
       getAuthProxy: vi.fn().mockResolvedValue([
@@ -688,7 +691,7 @@ describe("OME-1383: Real SSE/JSON Code runner parsing & honest AuthProxy enforce
 
     const notice = await screen.findByTestId("auth-proxy-enforcement-status");
     expect(notice).toHaveTextContent(/not enforced on live container egress/i);
-    expect(notice).toHaveTextContent(/held in server memory only/i);
+    expect(notice).toHaveTextContent(/stay after a restart/i);
     expect(screen.getByTestId("sandbox-auth-proxy").textContent).not.toMatch(
       /server-enforced/i,
     );

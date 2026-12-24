@@ -9,7 +9,7 @@ A managed tool call (search, fetch, voice, ... served with FutureAGI's own vendo
 3. **Dispatch.** A call cancelled between the hold and the vendor never reached it and is voided. Once the vendor has been sent the call it is never voided for want of evidence.
 4. **Settle, once.** From the vendor's reported units or cost when it sent them; otherwise from the admitted estimate (`usage_estimated: 1`). An adapter panic, or a vendor that never answered, settles at the estimate (a `free_on_failure` SKU estimates $0). Only a vendor that answered with a failure it does not bill voids the hold.
 
-**Settle never exceeds the hold.** A vendor cost above the hold settles *at* the hold; the difference is written as `platform_loss_micros` on the record and is never billed to the org.
+**Settle never exceeds the hold.** A vendor cost above the hold settles _at_ the hold; the difference is written as `platform_loss_micros` on the record and is never billed to the org.
 
 ## The record
 
@@ -19,12 +19,12 @@ The request log's metadata carries `tool_capability`, `tool_vendor`, `tool_sku`,
 
 ## Configuration
 
-| Key | Default | Meaning |
-|---|---|---|
-| `managed.tool_markup_percent` | `0` | Markup on the card's vendor list price. `-1` inherits `managed.markup_percent`. |
-| `managed.tool_settlement_emit` | `true` | When `false`, a managed tool call is refused `503 managed_capability_unavailable` (`reason: settlement_emit_disabled`), never served unbilled. |
-| `tools.managed.enabled` | `false` | Managed tools stay off until an org opts in. |
-| `tools.capabilities.<capability>.enabled` | on when the capability has a priced card | Set `false` to turn a capability off (`capability_not_enabled`). A capability with no priced card stays off unless set `true`. |
+| Key                                       | Default                                  | Meaning                                                                                                                                                                                                                 |
+| ----------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `managed.tool_markup_percent`             | `0`                                      | Markup on the card's vendor list price. `-1` inherits `managed.markup_percent`.                                                                                                                                         |
+| `managed.tool_settlement_emit`            | `true`                                   | When `false`, a managed tool call is refused `503 managed_capability_unavailable` (`reason: settlement_emit_disabled`), never served unbilled.                                                                          |
+| `tools.managed.enabled`                   | `true`                                   | The org's switch for managed tools. Set `false` to turn them off. Do not set `tools.managed.workspaces` yet: with an override for any workspace, the gateway refuses managed tools for every normal API key of the org. |
+| `tools.capabilities.<capability>.enabled` | on when the capability has a priced card | Set `false` to turn a capability off (`capability_not_enabled`). A capability with no priced card stays off unless set `true`.                                                                                          |
 
 ## Redis requirement
 

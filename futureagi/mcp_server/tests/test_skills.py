@@ -370,10 +370,13 @@ def test_skills_openapi_has_all_routes_and_errors():
             legacy_paths[path]
         ) == allowed, path
     # Includes the by-hash file fetch, a REST read that no MCP tool exposes,
-    # and the version labels PUT.
-    assert len(legacy_paths) == 54
-    # 161 without the webhook routes, plus the 3 webhook paths.
-    assert len(paths) == 164
+    # the version labels PUT, and the POST library search endpoint.
+    assert {"get", "post", "put", "patch", "delete"}.intersection(
+        legacy_paths["/model-hub/skills/search/"]
+    ) == {"post"}
+    assert len(legacy_paths) == 55
+    # 162 without the webhook routes, plus the 3 webhook paths.
+    assert len(paths) == 165
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
@@ -386,7 +389,7 @@ def test_skills_openapi_has_all_routes_and_errors():
     assert sum(map(len, authoring_operations.values())) == 39
     assert sum(map(len, workflow_operations.values())) == 27
     assert sum(map(len, native_operations.values())) == 19
-    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 67
+    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 68
     assert (
         sum(len(methods.intersection(paths[path])) for path in foundation_paths) == 11
     )

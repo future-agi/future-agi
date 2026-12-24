@@ -24,6 +24,7 @@ import { KINDS, KIND_LABEL, TIERS, hubPaths } from "./constants";
 import { useHubMe, useReviewQueue } from "./api/queries";
 import { formatStamp } from "./lib/decision";
 import { timeAgo } from "./lib/format";
+import { openWorkText, useOpenWork } from "./lib/openWork";
 import { checkTone, statusMeta } from "./lib/status";
 import { StatusChip } from "./components/StatusTimeline";
 import { HubEmpty, HubError } from "./components/HubStates";
@@ -483,6 +484,7 @@ export default function HubReviewQueuePage() {
   );
   const queue = useReviewQueue(asked, Boolean(me.data?.isMaintainer));
   const rows = sortRows(queue.data?.results || [], sort, order);
+  const elsewhere = openWorkText(useOpenWork(Boolean(me.data?.isMaintainer)));
   const set = (key, value) => {
     const next = new URLSearchParams(search);
     if (value) next.set(key, value);
@@ -587,7 +589,11 @@ export default function HubReviewQueuePage() {
         ) : (
           <HubEmpty
             title="The queue is empty"
-            description="Every submission that passed its checks has a decision."
+            description={
+              elsewhere
+                ? `Every submission that passed its checks has a decision. Still open on the other tabs: ${elsewhere}.`
+                : "Every submission that passed its checks has a decision."
+            }
           />
         )
       ) : (

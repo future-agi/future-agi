@@ -62,6 +62,8 @@ type ModelDB struct {
 	// so a lookup across several names can rank an operator's price above a
 	// bundled one (DecisionPricingAny).
 	priceOverridden map[string]bool
+	// own is this database without the managed providers' models (WithoutManaged).
+	own *ModelDB
 }
 
 var (
@@ -74,14 +76,18 @@ func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *Mod
 	return NewWithExtra(bundled, nil, overrides)
 }
 
-// NewWithExtra is New with extra's entries over bundled's (WithExtra). A model
-// that BundledModels states is free stays so, unless its entry in extra has a
-// rate (statedPrice). New of a merged map would lose what is stated free.
+// NewWithExtra is New with the managed providers' models, extra (withManaged). A model
+// that BundledModels, or the table refreshed at runtime (BaseModels), states is
+// free stays so, unless its entry in extra has a rate (statedPrice). New of a
+// merged map would lose what is stated free.
 func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
 	// The legacy constructor also accepts an arbitrary replacement table. Do not
-	// attach bundled declarations to a different catalogue.
+	// attach another catalogue's declarations to it.
 	var zero priceDeclarations
-	if bundled != nil && reflect.ValueOf(bundled).Pointer() == reflect.ValueOf(BundledModels).Pointer() {
+	if base, declared := baseTable(); sameTable(bundled, base) {
+		zero = declared
+	}
+	if sameTable(bundled, BundledModels) {
 		if len(overrides) == 0 && len(extra) == 0 {
 			cachedBundledDBOnce.Do(func() {
 				cachedBundledDB = newWithZero(BundledModels, nil, bundledZero)
@@ -90,7 +96,32 @@ func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]Mod
 		}
 		zero = bundledZero
 	}
-	return newWithZero(WithExtra(bundled, extra), overrides, zero)
+	return newManagedDB(bundled, extra, overrides, zero)
+}
+
+// newManagedDB is newWithZero with the managed providers' models over bundled,
+// and keeps the database without them.
+func newManagedDB(bundled, managed map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {
+	own := newWithZero(bundled, overrides, zero)
+	if len(managed) == 0 {
+		return own
+	}
+	db := newWithZero(withManaged(bundled, managed), overrides, zero)
+	db.own = own
+	return db
+}
+
+// WithoutManaged is db without the managed providers' models: the price table
+// and the overrides alone.
+func (db *ModelDB) WithoutManaged() *ModelDB {
+	if db == nil || db.own == nil {
+		return db
+	}
+	return db.own
+}
+
+func sameTable(a, b map[string]*ModelInfo) bool {
+	return a != nil && reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }
 
 func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {
@@ -844,6 +875,23 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 			m.Capabilities.Reasoning = *c.Reasoning
 		}
 	}
+}
+
+// withManaged lays the managed providers' models over bundled. A model both
+// have keeps bundled's prices: a managed entry has no cache-write and no
+// long-prompt price, and a managed call is priced from the catalog, not from
+// here. Its limits and capabilities are the managed entry's, which a managed
+// call is held and checked by.
+func withManaged(bundled, managed map[string]*ModelInfo) map[string]*ModelInfo {
+	out := WithExtra(bundled, managed)
+	for id, m := range managed {
+		if listed := bundled[id]; listed != nil && listed.Pricing.InputPerToken > 0 {
+			own := *m
+			own.Pricing = listed.Pricing
+			out[id] = &own
+		}
+	}
+	return out
 }
 
 // WithExtra returns the bundled models plus extra, extra winning on a shared

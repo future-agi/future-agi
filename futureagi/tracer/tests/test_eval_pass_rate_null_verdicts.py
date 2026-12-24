@@ -165,7 +165,7 @@ def test_choice_percentages_count_completed_results_only(
     rows = analytics.execute_ch_query(query, params).data
 
     points = [(row["total_count"], row["choice_0"], row["choice_1"]) for row in rows]
-    assert points == [(10, 75.0, 25.0), (1, 0.0, 0.0)]
+    assert points == [(10, 75.0, 25.0), (1, None, None)]
 
 
 def test_no_rows_returns_null_gaps_instead_of_zero(eval_store, custom_eval_config):
