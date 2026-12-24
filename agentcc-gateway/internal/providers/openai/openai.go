@@ -518,7 +518,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			httpReq.Header.Set("Authorization", "Bearer "+credential)
 		}
 
-		resp, err := p.do(httpReq)
+		resp, err := p.doStream(httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("provider request timed out")
@@ -738,7 +738,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -922,7 +922,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -1280,7 +1280,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {

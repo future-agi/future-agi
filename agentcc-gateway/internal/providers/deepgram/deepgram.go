@@ -269,7 +269,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	httpReq.Header.Set("Content-Type", contentTypeJSON)
 	httpReq.Header.Set("Authorization", authScheme+p.apiKey)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {

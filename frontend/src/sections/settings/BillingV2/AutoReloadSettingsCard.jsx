@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -19,6 +19,7 @@ import LoadFailedState from "src/components/load-failed-state";
 import Section from "src/components/section";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import { reloadReasonText } from "./reloadReason";
 import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
 
@@ -54,8 +55,14 @@ const DEFAULT_CONSENT_VERSION = "auto-reload-v1";
 const DEFAULT_CONSENT_TERMS =
   "I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits.";
 
+const RELOAD_EDIT_REASON =
+  "Only an organization Owner or Admin can change automatic credit reload.";
+
 export default function AutoReloadSettingsCard() {
   const queryClient = useQueryClient();
+  const { canEdit } = useGatewayAdmin();
+  const reasonId = useId();
+  const describedBy = canEdit ? undefined : reasonId;
 
   const { data, isLoading, error, refetch, isRefetching } = useQuery({
     queryKey: ["v2-auto-reload"],
@@ -142,7 +149,7 @@ export default function AutoReloadSettingsCard() {
     ? ""
     : reloadReasonText(
         data.enabled ? data.idle_reason : data.last_failure_reason,
-        { enabled: data.enabled, canTurnOn: true },
+        { enabled: data.enabled, canTurnOn: canEdit },
       );
   const runningText =
     isAutoReloadUnavailable || !data.enabled || data.idle_reason
@@ -218,12 +225,17 @@ export default function AutoReloadSettingsCard() {
             sign-up + $10 card-verified credits on your first organization)
             applies across all platform usage.
           </Typography>
+          {!canEdit && (
+            <Typography id={reasonId} variant="caption" color="text.secondary">
+              {RELOAD_EDIT_REASON}
+            </Typography>
+          )}
         </Box>
         <FormControlLabel
           control={
             <Switch
               checked={enabled}
-              disabled={isAutoReloadUnavailable}
+              disabled={!canEdit || isAutoReloadUnavailable}
               onChange={(e) => {
                 setEnabled(e.target.checked);
                 setErrorMessage("");
@@ -232,6 +244,7 @@ export default function AutoReloadSettingsCard() {
                 "aria-label": isAutoReloadUnavailable
                   ? "Enable automatic credit reload (unavailable)"
                   : "Enable automatic credit reload",
+                "aria-describedby": describedBy,
               }}
             />
           }
@@ -271,7 +284,7 @@ export default function AutoReloadSettingsCard() {
         </Typography>
       )}
 
-      {!isAutoReloadUnavailable && enabled && chargesOtherCard(data) && (
+      {canEdit && !isAutoReloadUnavailable && enabled && chargesOtherCard(data) && (
         <Alert severity="info" sx={{ mb: 2 }}>
           This is not your default card. The next change you save moves
           automatic reload to your default card, so it needs the authorization
@@ -313,6 +326,7 @@ export default function AutoReloadSettingsCard() {
               fullWidth
               value={thresholdUsd}
               onChange={(e) => setThresholdUsd(e.target.value)}
+              disabled={!canEdit}
               inputProps={{ min: minThreshold, step: "1" }}
             />
             <TextField
@@ -322,6 +336,7 @@ export default function AutoReloadSettingsCard() {
               fullWidth
               value={amountUsd}
               onChange={(e) => setAmountUsd(e.target.value)}
+              disabled={!canEdit}
               inputProps={{ min: minAmount, step: "5" }}
             />
           </Stack>
@@ -331,6 +346,7 @@ export default function AutoReloadSettingsCard() {
               <Checkbox
                 checked={consentAccepted}
                 onChange={(e) => setConsentAccepted(e.target.checked)}
+                disabled={!canEdit}
                 inputProps={{ "aria-label": "Authorize automatic credit reload" }}
               />
             }
@@ -348,7 +364,9 @@ export default function AutoReloadSettingsCard() {
           variant="contained"
           size="small"
           onClick={handleSave}
+          aria-describedby={describedBy}
           disabled={
+            !canEdit ||
             isAutoReloadUnavailable ||
             saveMutation.isPending ||
             (enabled && !hasPaymentMethod)

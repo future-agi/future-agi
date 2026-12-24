@@ -16,6 +16,7 @@ from tfc.ee_gating import FeatureUnavailable
 SAVE_FAILED = "Could not save the gateway settings."
 READ_FAILED = "Could not read the gateway settings."
 GATEWAY_FAILED = "The gateway could not complete the request."
+GATEWAY_SILENT = "The model sent nothing for 5 minutes, so the test stopped."
 
 
 class SettingsRefused(ValueError):

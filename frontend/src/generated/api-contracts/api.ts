@@ -181,6 +181,8 @@ import type {
   AgentPromptOptimiserTrialEvaluationsResponseApi,
   AgentPromptOptimiserTrialPromptResponseApi,
   AgentPromptOptimiserTrialScenariosResponseApi,
+  AgentRunPageApi,
+  AgentRunSummaryResponseApi,
   AgentRunsResponseApi,
   AgentScanResponseApi,
   AgentScanStartedResponseApi,
@@ -208,6 +210,8 @@ import type {
   AgentccAPIKeyRotateSecretResponseApi,
   AgentccAccountPoolsAnalyticsListParams,
   AgentccAccountPoolsOauthCallbackListParams,
+  AgentccAgentRunsListParams,
+  AgentccAgentRunsSummaryParams,
   AgentccAnalyticsAttribution200,
   AgentccAnalyticsAttributionParams,
   AgentccAnalyticsCostBreakdown200,
@@ -15771,6 +15775,148 @@ export const agentccAgentKeysGrantsDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type agentccAgentRunsListResponse200 = {
+  data: AgentRunPageApi;
+  status: 200;
+};
+
+export type agentccAgentRunsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccAgentRunsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccAgentRunsListResponseSuccess =
+  agentccAgentRunsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentRunsListResponseError = (
+  | agentccAgentRunsListResponse400
+  | agentccAgentRunsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccAgentRunsListResponse =
+  | agentccAgentRunsListResponseSuccess
+  | agentccAgentRunsListResponseError;
+
+export const getAgentccAgentRunsListUrl = (
+  params?: AgentccAgentRunsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/agent-runs/?${stringifiedParams}`
+    : `/agentcc/agent-runs/`;
+};
+
+/**
+ * Runs with a request in the period, added up over that period.
+ */
+export const agentccAgentRunsList = async (
+  params?: AgentccAgentRunsListParams,
+  options?: RequestInit,
+): Promise<agentccAgentRunsListResponse> => {
+  return apiMutator<agentccAgentRunsListResponse>(
+    getAgentccAgentRunsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAgentRunsSummaryResponse200 = {
+  data: AgentRunSummaryResponseApi;
+  status: 200;
+};
+
+export type agentccAgentRunsSummaryResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccAgentRunsSummaryResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccAgentRunsSummaryResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type agentccAgentRunsSummaryResponseSuccess =
+  agentccAgentRunsSummaryResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentRunsSummaryResponseError = (
+  | agentccAgentRunsSummaryResponse400
+  | agentccAgentRunsSummaryResponse404
+  | agentccAgentRunsSummaryResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccAgentRunsSummaryResponse =
+  | agentccAgentRunsSummaryResponseSuccess
+  | agentccAgentRunsSummaryResponseError;
+
+export const getAgentccAgentRunsSummaryUrl = (
+  params: AgentccAgentRunsSummaryParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/agent-runs/summary/?${stringifiedParams}`
+    : `/agentcc/agent-runs/summary/`;
+};
+
+/**
+ * One run over all of its stored requests, by step and by model.
+ */
+export const agentccAgentRunsSummary = async (
+  params: AgentccAgentRunsSummaryParams,
+  options?: RequestInit,
+): Promise<agentccAgentRunsSummaryResponse> => {
+  return apiMutator<agentccAgentRunsSummaryResponse>(
+    getAgentccAgentRunsSummaryUrl(params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -109754,7 +109900,8 @@ export const getOmegaHubV1ReviewSubmissionsFilesReadUrl = (
 };
 
 /**
- * A submission file as plain text; never rendered as HTML (SPEC §5.2).
+ * A submission file: a picture with its own type, anything else as plain text; never
+rendered as HTML (SPEC §5.2).
  */
 export const omegaHubV1ReviewSubmissionsFilesRead = async (
   submissionId: string,

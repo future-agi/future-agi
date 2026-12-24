@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -9,26 +9,31 @@ import Typography from "@mui/material/Typography";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { statusColors } from "src/utils/runStatus";
+import { copyText } from "../code/clipboard";
+import { useCanManageDeployments } from "../code/manageRole";
 import { useDeploymentsApi } from "./api/DeploymentsApiContext";
 import { useDeployment, useDeploymentHealth } from "./api/queries";
+import AccessTokenNotice from "./components/AccessTokenNotice";
 import DeployIcon from "./components/DeployIcon";
 import DeploymentErrorState from "./components/DeploymentErrorState";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
+import StatePanel from "./components/StatePanel";
 import { QuietTag } from "./components/StatusChip";
 import { RedeployDialog, RollbackDialog } from "./detail/actions";
+import DeploymentOverview from "./detail/DeploymentOverview";
+import LogsTab from "./detail/LogsTab";
 import HoldNotice from "./detail/manage/HoldNotice";
 import ManageMenu from "./detail/manage/ManageMenu";
-import { canRollBackTo } from "./detail/RevisionsTab";
+import RevisionsTab, { canRollBackTo } from "./detail/RevisionsTab";
+import { TestAgentDialog, TestAgentPanel } from "./detail/TestAgent";
+import { useTestRun } from "./detail/useTestRun";
 import {
   DeploymentEnvSecretsPane,
-  DeploymentLiveLogs,
-  DeploymentOverviewMetrics,
-  DeploymentRevisionsPane,
   DeploymentTracesPane,
-  TestEndpointDialog,
 } from "./detail/DeploymentLiveWorkspace";
 import SettingsTab from "./detail/SettingsTab";
+import { forgetAccessToken } from "./lib/accessTokens";
 import {
   MISSING_ENDPOINT_URL_COPY,
   deriveDeploymentStatus,
@@ -41,10 +46,11 @@ import {
   deploymentPath,
   deploymentsPath,
 } from "./lib/links";
+import { isDeploymentGone } from "./lib/queryState";
 
 const TAB_LABELS = {
   overview: "Overview & Metrics",
-  logs: "Live Logs",
+  logs: "Logs",
   revisions: "Revisions",
   runs: "Traces & Runs",
   settings: "Settings & Scaling",
@@ -53,9 +59,17 @@ const TAB_LABELS = {
 const TAB_ORDER = ["overview", "logs", "revisions", "runs", "settings"];
 
 const BACK = { href: deploymentsPath(), label: "Deployments" };
+const COPY_URL_FAILED = "Couldn't copy. Select the address and copy it.";
 const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
 const pendingTitle = (id) => `Deployment · ${id}`;
+
+/** What a health answer is for: after another change, or once a replica woke, the page asks again. */
+function healthPhaseOf(deployment) {
+  const { liveRevision, operation, status, replicas } = deployment ?? {};
+  const states = Array.isArray(replicas) ? replicas.map((r) => r?.state) : [];
+  return [liveRevision, operation?.seq, status, ...states].join(":");
+}
 
 function DetailBody({ id, tab }) {
   const navigate = useNavigate();
@@ -70,13 +84,54 @@ function DetailBody({ id, tab }) {
         !holdOf(deployment) &&
         typeof api?.health === "function",
     ),
+    healthPhaseOf(deployment),
   );
   const current = DEPLOYMENT_TABS.includes(tab) ? tab : "overview";
+  // One for the window and the panel: closing either forgets nothing.
+  const testRun = useTestRun(id, deployment?.test);
+  const canManage = useCanManageDeployments();
 
   const [testOpen, setTestOpen] = useState(false);
   const [redeployOpen, setRedeployOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
-  const [copiedUrl, setCopiedUrl] = useState(false);
+  // null, "copied" or "failed": what really happened to the last copy.
+  const [urlCopy, setUrlCopy] = useState(null);
+
+  const leave = () => navigate(deploymentsPath());
+
+  // Somebody else deleted it while this page was open.
+  const gone = Boolean(deployment) && isDeploymentGone(query.error);
+  useEffect(() => {
+    if (gone) forgetAccessToken(id);
+  }, [gone, id]);
+
+  if (gone) {
+    return (
+      <DeploymentsFrame
+        title={deployment.name}
+        documentTitle={`${deployment.name} · Deployments`}
+        back={BACK}
+        testId="omega-tab-deployment-detail"
+      >
+        <StatePanel
+          testId="deployment-gone"
+          icon="trash"
+          title={`${deployment.name} is deleted`}
+          description="It is gone with its revisions, settings and stored runs. Programs that call it get an error."
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={leave}
+            >
+              All deployments
+            </Button>
+          }
+        />
+      </DeploymentsFrame>
+    );
+  }
 
   if (query.isLoading || !deployment) {
     return (
@@ -100,16 +155,16 @@ function DetailBody({ id, tab }) {
 
   const healthProbe = healthQuery.data ?? null;
   const statusInfo = deriveDeploymentStatus(deployment, healthProbe);
-  const { endpointUrl, canTest } = statusInfo;
+  const { endpointUrl, canTest, servingRevision } = statusInfo;
+  // Only a server that can pass a test call on says so (`test.available`).
+  // One that may still be running stays in sight, also when no other can start.
+  const offersTest = deployment.test?.available === true || testRun.isOpen;
   const replicaSummary = formatReplicaSummary(statusInfo.replicas);
 
-  const copyUrl = () => {
-    if (!endpointUrl) return;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(endpointUrl).catch(() => {});
-    }
-    setCopiedUrl(true);
-    setTimeout(() => setCopiedUrl(false), 1600);
+  const copyUrl = async () => {
+    const copied = await copyText(endpointUrl);
+    setUrlCopy(copied ? "copied" : "failed");
+    if (copied) setTimeout(() => setUrlCopy(null), 1600);
   };
 
   const canRedeploy =
@@ -128,17 +183,20 @@ function DetailBody({ id, tab }) {
       (r) => r.revision === deployment.liveRevision,
     ) ?? null;
 
-  const leave = () => navigate(deploymentsPath());
-
   const panels = {
     overview: (
-      <DeploymentOverviewMetrics
-        deployment={deployment}
-        healthProbe={healthProbe}
-      />
+      <DeploymentOverview deployment={deployment} healthProbe={healthProbe}>
+        {offersTest && (
+          <TestAgentPanel
+            deployment={deployment}
+            run={testRun}
+            healthProbe={healthProbe}
+          />
+        )}
+      </DeploymentOverview>
     ),
-    logs: <DeploymentLiveLogs deployment={deployment} />,
-    revisions: <DeploymentRevisionsPane deployment={deployment} />,
+    logs: <LogsTab deployment={deployment} />,
+    revisions: <RevisionsTab deployment={deployment} />,
     runs: <DeploymentTracesPane deployment={deployment} />,
     settings: (
       <>
@@ -185,9 +243,13 @@ function DetailBody({ id, tab }) {
             }}
           />
           {deployment.region ? <QuietTag>{deployment.region}</QuietTag> : null}
-          <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
+          {!statusInfo.hold && (
+            <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
+          )}
           <QuietTag testId="live-revision">
-            {deployment.liveRevision || deployment.revision || "—"}
+            {servingRevision === null
+              ? "No live revision"
+              : `Revision ${servingRevision}`}
           </QuietTag>
           <Box
             sx={{
@@ -220,24 +282,34 @@ function DetailBody({ id, tab }) {
               sx={{ minWidth: 0, py: 0, px: 0.5 }}
               data-testid="deployment-copy-url"
             >
-              {copiedUrl ? "Copied" : "Copy"}
+              {urlCopy === "copied" ? "Copied" : "Copy"}
             </Button>
+            <Typography
+              typography="s3"
+              color="status.danger.fg"
+              role="status"
+              data-testid="deployment-copy-error"
+            >
+              {urlCopy === "failed" ? COPY_URL_FAILED : ""}
+            </Typography>
           </Box>
         </>
       }
       action={
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            disabled={!canTest}
-            onClick={() => setTestOpen(true)}
-            startIcon={<DeployIcon name="rocket" size={15} />}
-            data-testid="deployment-test-endpoint-btn"
-          >
-            Test Endpoint
-          </Button>
+          {offersTest && canManage && (
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              disabled={!canTest && !testRun.isOpen}
+              onClick={() => setTestOpen(true)}
+              startIcon={<DeployIcon name="rocket" size={15} />}
+              data-testid="deployment-test-endpoint-btn"
+            >
+              {testRun.isGoing ? "Test running" : "Test"}
+            </Button>
+          )}
           <Button
             size="small"
             variant="outlined"
@@ -264,6 +336,9 @@ function DetailBody({ id, tab }) {
       }
     >
       <HoldNotice deployment={deployment} onDeleted={leave} />
+      <Box sx={{ mb: 2, "&:empty": { display: "none" } }}>
+        <AccessTokenNotice id={deployment.id} />
+      </Box>
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
           sx={{ boxShadow: "none" }}
@@ -294,12 +369,14 @@ function DetailBody({ id, tab }) {
         {panels[current]}
       </Box>
 
-      <TestEndpointDialog
-        open={testOpen}
-        onClose={() => setTestOpen(false)}
-        deployment={deployment}
-        healthProbe={healthProbe}
-      />
+      {offersTest && testOpen && (
+        <TestAgentDialog
+          deployment={deployment}
+          run={testRun}
+          healthProbe={healthProbe}
+          onClose={() => setTestOpen(false)}
+        />
+      )}
 
       {redeployOpen && (
         <RedeployDialog
