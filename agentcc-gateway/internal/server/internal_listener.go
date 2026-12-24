@@ -133,6 +133,7 @@ func (s *Server) serveListeners() error {
 		s.stopCertReload = cancel
 		go s.certs.Run(ctx)
 	}
+	s.startCleaningResponses()
 	s.lifecycle.Unlock()
 
 	results := make(chan error, len(lns))
@@ -201,16 +202,34 @@ func (s *Server) shutdownListeners(ctx context.Context) error {
 	if s.cancelRequests != nil {
 		s.cancelRequests(errServerShutdown)
 	}
+	// net/http does not wait for a WebSocket session. Its handler ends now, and
+	// records what the session used.
+	done := s.waitInFlight(s.cancelGraceTimeout())
 	if len(timedOut) > 0 {
-		s.waitInFlight(s.cancelGraceTimeout())
+		closeCtx, cancel := context.WithTimeout(context.Background(), shutdownCloseGrace)
+		defer cancel()
+		for _, srv := range timedOut {
+			// net/http sends a short answer only after its handler returns, so
+			// a close right away would drop it.
+			_ = srv.Shutdown(closeCtx)
+		}
 		for _, srv := range timedOut {
 			_ = srv.Close()
+		}
+		// A handler blocked on a client that stopped reading gets its write
+		// error only from the close. It still has its request to log and settle.
+		if !done {
+			s.waitInFlight(shutdownCloseGrace)
 		}
 	}
 	return errors.Join(errs...)
 }
 
 const defaultShutdownCancelGrace = 5 * time.Second
+
+// shutdownCloseGrace bounds the last step: sending the answers of the handlers
+// that ended, or ending the handlers whose connections were closed.
+const shutdownCloseGrace = time.Second
 
 func (s *Server) cancelGraceTimeout() time.Duration {
 	if s.shutdownCancelGrace > 0 {
@@ -247,10 +266,20 @@ func (s *Server) trackInFlight(next http.Handler) http.Handler {
 					cancel(nil)
 				}()
 			}
-			r = r.WithContext(ctx)
+			r = r.WithContext(context.WithValue(ctx, serverStopKey{}, s.reqBaseCtx))
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// serverStopKey holds the context that ends when the gateway cancels its
+// requests, for a handler that goes on after the time limit of its request: the
+// request's own context has ended by then and cannot tell it of a stop.
+type serverStopKey struct{}
+
+func serverStop(ctx context.Context) context.Context {
+	stop, _ := ctx.Value(serverStopKey{}).(context.Context)
+	return stop
 }
 
 func (s *Server) waitInFlight(grace time.Duration) bool {

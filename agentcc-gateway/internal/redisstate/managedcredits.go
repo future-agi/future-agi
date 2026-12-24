@@ -2,6 +2,7 @@ package redisstate
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -82,11 +83,14 @@ func validOrg(org string) error {
 // billing.ErrUnavailable, so managed billing fails closed.
 func (s *ManagedCreditStore) run(ctx context.Context, fn func(ctx context.Context, rdb redis.UniversalClient) error) error {
 	if s.client == nil || !s.client.Available() {
-		return billing.ErrUnavailable
+		return billing.ErrNotSent
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), managedOpTimeout)
 	defer cancel()
 	err := s.client.Do(func(rdb redis.UniversalClient) error { return fn(ctx, rdb) })
+	if errors.Is(err, ErrCircuitOpen) {
+		return billing.ErrNotSent
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %v", billing.ErrUnavailable, err)
 	}
@@ -100,10 +104,13 @@ func (s *ManagedCreditStore) Reserve(ctx context.Context, org, holdID string, mi
 	}
 	k := s.keys(org)
 	now := s.now()
+	// One id for each call, outside the closure: go-redis sends the script again
+	// when the connection breaks, and the hold must count once.
+	sent := k.holds + ":" + rand.Text()
 	var reply []any
 	err := s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
 		var err error
-		reply, err = reserveScript.Run(ctx, rdb, []string{k.acct, k.holds, k.holdexp, s.ownedKeys(org, holdID)[5]},
+		reply, err = reserveScript.Run(ctx, rdb, []string{k.acct, k.holds, k.holdexp, s.ownedKeys(org, holdID)[5], k.settled(holdID), sent},
 			holdID, max(micros, 0), now.Add(ttl).UnixMilli(), now.UnixMilli(), string(mode),
 			s.overdraftMicros, billing.SweepLimit).Slice()
 		return err
@@ -324,12 +331,16 @@ end
 // reserveScript is RESERVE: sweep up to ARGV[7] expired holds, then hold
 // ARGV[2] micros for hold id ARGV[1] until ARGV[3] (ms), unless the account
 // refuses. ARGV[4] is now (ms), ARGV[5] the mode (new or add), ARGV[6] the
-// allowed overdraft. A second RESERVE new for a held id adds nothing. The
-// decision is billing.decideReserve's.
+// allowed overdraft. A second RESERVE new for a held id adds nothing, and
+// neither does the same RESERVE add sent twice. An id that was settled or voided
+// is never held again: nothing would release it. The decision is
+// billing.decideReserve's.
 //
-// KEYS: acct, holds, holdexp.
+// KEYS: acct, holds, holdexp, owned request, settled marker, this call's id.
 var reserveScript = redis.NewScript(luaState + `
 if redis.call('EXISTS', KEYS[4]) == 1 then return redis.error_reply('owned hold requires attempt reservation') end
+if redis.call('EXISTS', KEYS[5]) == 1 then return redis.error_reply('hold already ended') end
+if redis.call('EXISTS', KEYS[6]) == 1 then return state('ok') end
 if redis.call('EXISTS', KEYS[1]) == 0 then return state('no_account') end
 local expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', ARGV[4], 'LIMIT', 0, tonumber(ARGV[7]))
 for _, id in ipairs(expired) do release(id) end
@@ -343,6 +354,7 @@ if left - held >= micros then
   redis.call('HINCRBY', KEYS[2], id, ARGV[2])
   redis.call('ZADD', KEYS[3], ARGV[3], id)
   redis.call('HINCRBY', KEYS[1], 'held', ARGV[2])
+  if ARGV[5] == 'add' then redis.call('SET', KEYS[6], '1', 'EX', 60) end
   return state('ok')
 end
 if left >= micros then return state('in_flight') end

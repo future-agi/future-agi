@@ -99,7 +99,7 @@ const OUTSIDE_HUB = {
 const YANK_REASON_HELP =
   "Shown publicly on the entry page and on downloads of this version, and emailed to the publisher.";
 const YANK_CONSEQUENCE =
-  "This version is marked as yanked and excluded from latest and new installs by default. It remains available by its exact version. Your reason is shown publicly and emailed to the publisher.";
+  "This version is marked as yanked and excluded from latest and new installs by default. It remains available by its exact version. Your reason is shown publicly and emailed to the publisher. A maintainer can undo it in More on this version's page; the same version number can never be uploaded again.";
 const isYankConsequence = (hit) =>
   hit.file === "hub/constants.js" &&
   hit.text.trim() === `"${YANK_CONSEQUENCE}",`;

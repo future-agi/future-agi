@@ -202,6 +202,12 @@ MUTATION_ALLOWLIST = {
         {_DELETE_FROM: 1},
         "PostgreSQL: DELETE ... USING on the eval answer table",
     ),
+    "scripts/omega-hub/dev-down.sh": (
+        {_DROP_TABLE: 1},
+        "PostgreSQL local dev only: drops the disposable local Hub dev "
+        "database via psycopg on localhost:${PG_PORT:-15432}; never touches "
+        "ClickHouse or production",
+    ),
     "futureagi/model_hub/migrations/0144_datasets_experiments_v2_triggers.py": (
         {_DELETE_FROM: 1},
         "Owner: Datasets/Model Hub (migration review signed off in PR #12971 "

@@ -75,6 +75,20 @@ _TEXT_CALL_NO_START_MARKER = "no-started-at"
 # via TEXT_CALL usage events for this call.
 TEXT_CALL_BILLED_TOKENS_KEY = "billed_text_tokens"
 
+# Key in CallExecution.call_metadata recording durable prompt-chat usage
+# receipts so a failed emit() can be replayed with the exact same event_id.
+TEXT_CALL_USAGE_RECEIPTS_KEY = "text_call_usage_receipts"
+
+_TEXT_CALL_RESERVED_METADATA_KEYS = frozenset(
+    {TEXT_CALL_BILLED_TOKENS_KEY, TEXT_CALL_USAGE_RECEIPTS_KEY}
+)
+
+# Optional receipt metadata (turns, outcome) threaded from emit_text_call_usage
+# into advance_text_call_billed_watermark without changing its 2-arg signature.
+_text_call_receipt_context: contextvars.ContextVar[dict[str, Any] | None] = (
+    contextvars.ContextVar("simulate_text_call_receipt_context", default=None)
+)
+
 # A run whose saved dataset rows are all gone is refused with this sentence.
 SAVED_ROWS_NONE_LEFT = (
     "None of the dataset rows saved for this test are available any more. "
@@ -137,6 +151,17 @@ def get_text_call_billed_watermark(call_execution) -> int:
     return value if value > 0 else 0
 
 
+def get_text_call_usage_receipts(call_execution) -> list[dict[str, Any]]:
+    """Return a copy of prompt-chat usage receipts stored in ``call_metadata``."""
+    metadata = getattr(call_execution, "call_metadata", None) or {}
+    if not isinstance(metadata, dict):
+        return []
+    raw = metadata.get(TEXT_CALL_USAGE_RECEIPTS_KEY)
+    if not isinstance(raw, list):
+        return []
+    return [dict(item) for item in raw if isinstance(item, dict)]
+
+
 def merge_call_metadata_preserving_watermark(
     call_execution,
     patch: dict[str, Any],
@@ -144,14 +169,17 @@ def merge_call_metadata_preserving_watermark(
     fence: dict[str, Any] | None = None,
     extra_fields: dict[str, Any] | None = None,
 ) -> int:
-    """Atomically merge non-watermark keys into ``CallExecution.call_metadata``.
+    """Atomically merge non-billing keys into ``CallExecution.call_metadata``.
 
-    Never writes or resets ``billed_text_tokens`` in the database, so a
-    concurrent or mid-chat metadata write (such as ``initiate_chat`` or
-    ``eval_started``) cannot move or reset the billing watermark.
+    Never writes or resets ``billed_text_tokens`` or ``text_call_usage_receipts``
+    in the database, so a concurrent or mid-chat metadata write (such as
+    ``initiate_chat`` or ``eval_started``) cannot move the billing watermark or
+    drop pending/emitted usage receipts.
     """
     safe_patch = {
-        k: v for k, v in (patch or {}).items() if k != TEXT_CALL_BILLED_TOKENS_KEY
+        k: v
+        for k, v in (patch or {}).items()
+        if k not in _TEXT_CALL_RESERVED_METADATA_KEYS
     }
     qs = CallExecution.objects.filter(id=call_execution.id)
     if fence is not None:
@@ -237,10 +265,47 @@ def advance_text_call_billed_watermark(
                 | Q(**{f"call_metadata__{TEXT_CALL_BILLED_TOKENS_KEY}": 0})
             )
 
+        receipt_ctx = _text_call_receipt_context.get() or {}
+        receipt_entry: dict[str, Any] = {
+            "event_id": text_call_usage_event_id(call_execution, watermark=current_w),
+            "watermark_from": current_w,
+            "watermark_to": new_total,
+            "amount": delta,
+            "turns": int(receipt_ctx.get("turns", 0)),
+            "outcome": str(receipt_ctx.get("outcome", "")),
+            "status": "pending",
+            "created_at": timezone.now().isoformat(),
+        }
+        receipt_array_json = json.dumps([receipt_entry])
+
         updated = qs.update(
             call_metadata=RawSQL(
-                "jsonb_set(COALESCE(call_metadata, '{}'::jsonb), ARRAY[%s]::text[], %s::jsonb, true)",
-                (TEXT_CALL_BILLED_TOKENS_KEY, json.dumps(new_total)),
+                """
+                jsonb_set(
+                    jsonb_set(
+                        COALESCE(call_metadata, '{}'::jsonb),
+                        ARRAY[%s]::text[],
+                        %s::jsonb,
+                        true
+                    ),
+                    ARRAY[%s]::text[],
+                    CASE
+                        WHEN jsonb_typeof(COALESCE(call_metadata, '{}'::jsonb) -> %s) = 'array'
+                        THEN (COALESCE(call_metadata, '{}'::jsonb) -> %s) || %s::jsonb
+                        ELSE %s::jsonb
+                    END,
+                    true
+                )
+                """,
+                (
+                    TEXT_CALL_BILLED_TOKENS_KEY,
+                    json.dumps(new_total),
+                    TEXT_CALL_USAGE_RECEIPTS_KEY,
+                    TEXT_CALL_USAGE_RECEIPTS_KEY,
+                    TEXT_CALL_USAGE_RECEIPTS_KEY,
+                    receipt_array_json,
+                    receipt_array_json,
+                ),
             )
         )
         if updated == 1:
@@ -250,6 +315,14 @@ def advance_text_call_billed_watermark(
                 else {}
             )
             in_mem[TEXT_CALL_BILLED_TOKENS_KEY] = new_total
+            existing_receipts = in_mem.get(TEXT_CALL_USAGE_RECEIPTS_KEY)
+            if isinstance(existing_receipts, list):
+                in_mem[TEXT_CALL_USAGE_RECEIPTS_KEY] = [
+                    *existing_receipts,
+                    receipt_entry,
+                ]
+            else:
+                in_mem[TEXT_CALL_USAGE_RECEIPTS_KEY] = [receipt_entry]
             call_execution.call_metadata = in_mem
             return current_w, delta
 
@@ -411,6 +484,157 @@ def text_call_usage_totals(
     return turns, total_tokens
 
 
+def _mark_text_call_usage_receipt_emitted(
+    call_execution, event_id: str, *, emitted_at: str | None = None
+) -> bool:
+    """Atomically mark a pending prompt-chat usage receipt as emitted."""
+    ts = emitted_at or timezone.now().isoformat()
+    patch_json = json.dumps({"status": "emitted", "emitted_at": ts})
+    updated = CallExecution.objects.filter(id=call_execution.id).update(
+        call_metadata=RawSQL(
+            """
+            jsonb_set(
+                COALESCE(call_metadata, '{}'::jsonb),
+                ARRAY[%s]::text[],
+                COALESCE(
+                    (
+                        SELECT jsonb_agg(
+                            CASE
+                                WHEN t.elem->>'event_id' = %s
+                                    AND t.elem->>'status' = 'pending'
+                                THEN t.elem || %s::jsonb
+                                ELSE t.elem
+                            END
+                            ORDER BY t.ord
+                        )
+                        FROM jsonb_array_elements(
+                            CASE
+                                WHEN jsonb_typeof(COALESCE(call_metadata, '{}'::jsonb) -> %s) = 'array'
+                                THEN COALESCE(call_metadata, '{}'::jsonb) -> %s
+                                ELSE '[]'::jsonb
+                            END
+                        ) WITH ORDINALITY AS t(elem, ord)
+                    ),
+                    '[]'::jsonb
+                ),
+                true
+            )
+            """,
+            (
+                TEXT_CALL_USAGE_RECEIPTS_KEY,
+                event_id,
+                patch_json,
+                TEXT_CALL_USAGE_RECEIPTS_KEY,
+                TEXT_CALL_USAGE_RECEIPTS_KEY,
+            ),
+        )
+    )
+    if updated and isinstance(call_execution.call_metadata, dict):
+        receipts = call_execution.call_metadata.get(TEXT_CALL_USAGE_RECEIPTS_KEY)
+        if isinstance(receipts, list):
+            in_mem = dict(call_execution.call_metadata)
+            in_mem[TEXT_CALL_USAGE_RECEIPTS_KEY] = [
+                (
+                    {**item, "status": "emitted", "emitted_at": ts}
+                    if isinstance(item, dict)
+                    and item.get("event_id") == event_id
+                    and item.get("status") == "pending"
+                    else item
+                )
+                for item in receipts
+            ]
+            call_execution.call_metadata = in_mem
+    return bool(updated)
+
+
+def replay_pending_text_call_usage_receipts(
+    call_execution,
+    *,
+    org_id: str,
+) -> int:
+    """Replay any pending prompt-chat usage receipts recorded on ``call_execution``.
+
+    Returns the number of pending receipts successfully emitted and confirmed.
+    """
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return 0
+
+    metadata = (
+        CallExecution.objects.filter(id=call_execution.id)
+        .values_list("call_metadata", flat=True)
+        .first()
+    )
+    if not isinstance(metadata, dict):
+        return 0
+    raw_receipts = metadata.get(TEXT_CALL_USAGE_RECEIPTS_KEY)
+    if not isinstance(raw_receipts, list):
+        return 0
+
+    replayed = 0
+    for entry in raw_receipts:
+        if not isinstance(entry, dict) or entry.get("status") != "pending":
+            continue
+        event_id = entry.get("event_id")
+        amount = entry.get("amount")
+        if (
+            not isinstance(event_id, str)
+            or not event_id
+            or isinstance(amount, bool)
+            or not isinstance(amount, int)
+            or amount <= 0
+        ):
+            continue
+        raw_from = entry.get("watermark_from", 0)
+        wm_from = (
+            raw_from
+            if isinstance(raw_from, int) and not isinstance(raw_from, bool)
+            else 0
+        )
+        raw_to = entry.get("watermark_to", wm_from + amount)
+        wm_to = (
+            raw_to
+            if isinstance(raw_to, int) and not isinstance(raw_to, bool)
+            else wm_from + amount
+        )
+        raw_turns = entry.get("turns", 0)
+        receipt_turns = (
+            raw_turns
+            if isinstance(raw_turns, int) and not isinstance(raw_turns, bool)
+            else 0
+        )
+        receipt_outcome = str(entry.get("outcome") or "")
+
+        emit(
+            UsageEvent(
+                event_id=event_id,
+                org_id=str(org_id),
+                event_type=BillingEventType.TEXT_CALL,
+                amount=amount,
+                properties={
+                    "source": "simulate",
+                    "source_id": str(call_execution.id),
+                    "unit": "tokens",
+                    "turns": receipt_turns,
+                    "total_tokens": amount,
+                    "cumulative_tokens": wm_to,
+                    "watermark_from": wm_from,
+                    "watermark_to": wm_to,
+                    "outcome": receipt_outcome,
+                },
+            )
+        )
+        _mark_text_call_usage_receipt_emitted(call_execution, event_id)
+        emitted = _text_call_emitted.get()
+        if emitted is not None:
+            emitted.add(str(call_execution.id))
+        replayed += 1
+    return replayed
+
+
 def emit_text_call_usage(
     call_execution,
     *,
@@ -423,14 +647,15 @@ def emit_text_call_usage(
 
     Compares ``total_tokens`` (the sum of all stored messages for the call)
     against ``call_metadata['billed_text_tokens']`` (``W``) via an atomic
-    conditional UPDATE. Only the single winner emits, with
-    ``event_id = text_call_usage_event_id(call_execution, watermark=W)``
-    and ``amount = total_tokens - W``.
+    conditional UPDATE that also appends a durable ``pending`` receipt in
+    ``call_metadata['text_call_usage_receipts']``. Only the single winner
+    emits, with ``event_id = text_call_usage_event_id(call_execution, watermark=W)``
+    and ``amount = total_tokens - W``, then confirms the receipt as ``emitted``.
+    If ``emit`` raises, the ``pending`` receipt remains durably journaled and
+    is replayed with the exact same ``event_id`` on the next retry.
 
-    No new tokens, no event: an amount of 0 is not usage, so nothing is sent
-    (False). Without the usage module nothing is sent either."""
-    if total_tokens <= 0:
-        return False
+    No new tokens and no pending receipts, no event (False). Without the usage
+    module nothing is sent either."""
     try:
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.schemas.events import UsageEvent
@@ -438,14 +663,28 @@ def emit_text_call_usage(
     except ImportError:
         return False
 
-    claimed = advance_text_call_billed_watermark(call_execution, total_tokens)
+    persisted_row = isinstance(call_execution, CallExecution)
+    replayed = (
+        replay_pending_text_call_usage_receipts(call_execution, org_id=org_id)
+        if persisted_row
+        else 0
+    )
+    if total_tokens <= 0:
+        return replayed > 0
+
+    ctx_token = _text_call_receipt_context.set({"turns": turns, "outcome": outcome})
+    try:
+        claimed = advance_text_call_billed_watermark(call_execution, total_tokens)
+    finally:
+        _text_call_receipt_context.reset(ctx_token)
     if claimed is None:
-        return False
+        return replayed > 0
     prev_watermark, delta = claimed
+    event_id = text_call_usage_event_id(call_execution, watermark=prev_watermark)
 
     emit(
         UsageEvent(
-            event_id=text_call_usage_event_id(call_execution, watermark=prev_watermark),
+            event_id=event_id,
             org_id=str(org_id),
             event_type=BillingEventType.TEXT_CALL,
             amount=delta,
@@ -462,6 +701,8 @@ def emit_text_call_usage(
             },
         )
     )
+    if persisted_row:
+        _mark_text_call_usage_receipt_emitted(call_execution, event_id)
     emitted = _text_call_emitted.get()
     if emitted is not None:
         emitted.add(str(call_execution.id))

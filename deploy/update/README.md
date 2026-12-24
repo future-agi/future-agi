@@ -29,6 +29,17 @@ keeps them on rollback (older releases ignore them). The empty value means
 every IPv4 and IPv6 interface; a port that was published on IPv4 only or IPv6
 only gets `0.0.0.0` or `::`. See `host_binds.py`.
 
+Another keeps the LLM gateway starting: from v1.68.0 it refuses an
+`AGENTCC_ADMIN_TOKEN` or `AGENTCC_INTERNAL_API_KEY` that is a `CHANGEME-`
+placeholder or contains a default published in this repository, and a
+Distributed install made before `./bin/install` generated them leaves both
+empty, so Compose hands the published defaults to the app and the gateway. A
+manual, non-production `apply` (not `--stage`, not an automatic update, which
+refuses with `required_env_missing`) writes a new 64-hex value for each such
+key, and for an empty one on Distributed, in its own env commit after the
+backup, as `./bin/install` does. Nothing but the env file keeps either value.
+See `gateway_tokens.py`.
+
 ## What an update does
 
 1. **Verify the release.** Each release publishes `future-agi-update-manifest.json`
@@ -343,6 +354,22 @@ Model Hub credentials again. Then run
 `./bin/update rollback --yes` (`./bin/update --production rollback --yes` for
 production). For Helm, see
 [UPGRADING.md](../helm/futureagi/UPGRADING.md#restoring-api-key-secrets-before-a-rollback).
+
+### Omega Hub search after a rollback
+
+Earlier releases (v1.68.1 and older) search Hub entries through an index that
+this release's migration `omega_hub.0003_entry_search_vector` drops. On the
+migrated database they answer correctly but slowly: seconds instead of
+milliseconds in a Hub with several thousand entries. An empty or small Hub needs
+nothing.
+
+To bring the old index back, stop the writers as in step 1 above and, before
+`./bin/update rollback --yes`, run the `seal_org_api_keys --reverse` command for
+your setup once more with `migrate omega_hub 0002_repair_pre_squash_schema` in
+place of `seal_org_api_keys --reverse`. It loses no entry and takes about half a
+minute with 50,000 entries. On Standalone it then waits one more minute and
+prints `Omega Hub storage NOT ready`, because the object store runs in the
+stopped `app`: that is expected. The next upgrade applies the migration again.
 
 ## When something fails
 
@@ -969,7 +996,7 @@ verified but not qualified for this particular installation.
 | `platform_not_rehearsed` | The exact transition was not rehearsed on this host's platform (for example arm64). |
 | `deployment_files_mismatch` | The checkout's Compose or bootstrap files differ from the authenticated retained deployment or the enrolled baseline. |
 | `unsupported_installation`, `ownership_unconfirmed` | The topology, profiles, restart policy, mount/volume layout or Docker-project ownership is outside the supported contract or cannot be proved. |
-| `required_env_missing` | The install's env file lacks a setting required by the candidate release, or `FI_API_SECRET_PEPPER` / `FI_API_SECRET_PEPPERS_RETIRED` is exported in the process environment or has unsafe `.env` syntax that cannot be safely decoded for rotation (an unset, empty, published-default or `CHANGEME-` pepper in a valid `.env` is rotated automatically during the update, retiring the previous value in `FI_API_SECRET_PEPPERS_RETIRED`). |
+| `required_env_missing` | The install's env file lacks a setting required by the candidate release, or `FI_API_SECRET_PEPPER` / `FI_API_SECRET_PEPPERS_RETIRED` is exported in the process environment or has unsafe `.env` syntax that cannot be safely decoded for rotation (an unset, empty, published-default or `CHANGEME-` pepper in a valid `.env` is rotated automatically during the update, retiring the previous value in `FI_API_SECRET_PEPPERS_RETIRED`), or `AGENTCC_ADMIN_TOKEN` / `AGENTCC_INTERNAL_API_KEY` holds a value the LLM gateway refuses (a `CHANGEME-` placeholder or one containing a default published in this repository). Automatic updates never replace those two: run `./bin/update apply` by hand once, which gives the install new ones before the rollout, as `./bin/install` does. |
 | `configuration_changed` | `.env`, the Compose configuration, the running images or the recorded setup changed since setup or the last automatic update. |
 | `image_digest_mismatch` | A running or prefetched image does not match the digest authenticated by the signed manifest. |
 | `running_versions_unknown`, `mixed_running_versions` | The updater cannot establish one coherent version for the running app images. |

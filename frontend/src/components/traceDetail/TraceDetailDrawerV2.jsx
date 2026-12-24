@@ -41,7 +41,6 @@ import { TraceCustomDisplayCard } from "src/sections/projects/LLMTracing/TraceCu
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
 import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
-import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
 import {
   useGetSavedViews,
   useCreateSavedView,
@@ -671,14 +670,21 @@ const TraceDetailDrawerV2 = ({
 
   // Display panel state — load defaults from localStorage
   const storageKey = `trace-view-default-${projectId}`;
-  const savedDefault = useMemo(() => {
+  const readSavedTraceDefault = useCallback((key) => {
     try {
-      const raw = localStorage.getItem(storageKey);
+      const raw = localStorage?.getItem(key);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
     }
-  }, [storageKey]);
+  }, []);
+  const savedDefault = useMemo(
+    () => readSavedTraceDefault(storageKey),
+    [readSavedTraceDefault, storageKey],
+  );
+  const traceViewStateRef = React.useRef(
+    savedDefault ? { key: storageKey, config: savedDefault } : null,
+  );
 
   const [displayAnchorEl, setDisplayAnchorEl] = useState(null);
   const [spanTypeFilter, setSpanTypeFilter] = useState(
@@ -769,8 +775,14 @@ const TraceDetailDrawerV2 = ({
     (tabId) => {
       setActiveDrawerTab(tabId);
       if (tabId === "trace") {
-        // Reset to user's default or hardcoded default
-        const def = savedDefault || DEFAULT_VIEW_CONFIG;
+        // Restore the latest saved Trace settings rather than the stale
+        // mount-time snapshot, falling back to in-memory state if storage fails.
+        const fallback =
+          traceViewStateRef.current?.key === storageKey
+            ? traceViewStateRef.current.config
+            : null;
+        const def =
+          readSavedTraceDefault(storageKey) || fallback || DEFAULT_VIEW_CONFIG;
         setViewMode(def.viewMode || "tree");
         setSpanTypeFilter(def.spanTypeFilter ?? null);
         setVisibleMetrics(
@@ -792,7 +804,7 @@ const TraceDetailDrawerV2 = ({
         setSpanFilters(tab.config.filters || []);
       }
     },
-    [drawerTabs, savedDefault],
+    [drawerTabs, readSavedTraceDefault, storageKey],
   );
 
   // Auto-save display settings when they change (debounced)
@@ -807,6 +819,7 @@ const TraceDetailDrawerV2 = ({
         showAgentGraph,
         filters: spanFilters,
       };
+      traceViewStateRef.current = { key: storageKey, config };
       try {
         localStorage?.setItem(storageKey, JSON.stringify(config));
       } catch {
@@ -846,13 +859,6 @@ const TraceDetailDrawerV2 = ({
     setVisibleMetrics(DEFAULT_VIEW_CONFIG.visibleMetrics);
     setShowAgentGraph(DEFAULT_VIEW_CONFIG.showAgentGraph);
   }, []);
-
-  // "Save as new view…" opens the personal save popover. Sharing stays a
-  // separate, explicit confirmation — nothing here publishes a view.
-  const handleSaveAsNewView = useCallback(() => {
-    if (readOnly) return;
-    useTabStore.getState().requestSaveAsNew();
-  }, [readOnly]);
 
   // Create new view from current config (called from "+" button or filter save)
   // Save View popover state
@@ -1533,7 +1539,6 @@ const TraceDetailDrawerV2 = ({
             showAgentGraph={showAgentGraph}
             onToggleAgentGraph={() => setShowAgentGraph((prev) => !prev)}
             onResetView={handleResetView}
-            onSaveAsNewView={handleSaveAsNewView}
             hideSetDefault={readOnly}
           />
         )}
@@ -1754,7 +1759,7 @@ const TraceDetailDrawerV2 = ({
             <ImagineTab
               traceId={traceId}
               projectId={projectId}
-              traceData={{ spans: rawSpans, summary, graph }}
+              traceData={{ trace: data?.trace, spans: rawSpans, summary, graph }}
               readOnly={activeDrawerTab !== "__new_imagine__"}
               savedViewId={
                 activeDrawerTab !== "__new_imagine__" ? activeDrawerTab : null
@@ -2144,6 +2149,7 @@ const TraceDetailDrawerV2 = ({
             onClose={() => setShareDialogOpen(false)}
             resourceType="trace"
             resourceId={traceId}
+            projectId={projectId}
           />
         )}
 
@@ -2255,6 +2261,9 @@ const TraceDetailDrawerV2 = ({
             anchorEl={tagsAnchorEl}
             open={Boolean(tagsAnchorEl)}
             onClose={() => setTagsAnchorEl(null)}
+            onSuccess={() => {
+              refreshParentGrid?.();
+            }}
             traceId={traceId}
             spanId={selectedSpanId}
             projectId={projectId}
