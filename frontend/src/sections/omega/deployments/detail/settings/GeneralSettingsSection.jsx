@@ -11,7 +11,9 @@ import Typography from "@mui/material/Typography";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
+import { HOLD_LABELS, servingRevision } from "../../lib/deploymentStatus";
 import { isBusy, liveRevisionOf } from "../../lib/format";
+import { holdOf } from "../../lib/holdState";
 import {
   CopyableValue,
   DangerButton,
@@ -263,6 +265,13 @@ function ServingCard({ deployment, canManage, onUpdated }) {
   }, [live?.revision, live?.studio]);
 
   const busy = isBusy(deployment.status);
+  // While it is held the server keeps the number and refuses a new revision.
+  const hold = holdOf(deployment)?.kind;
+  const kept = hold && hold !== "deleting" ? deployment.liveRevision : null;
+  let studioOff = "";
+  if (busy) studioOff = "Wait for the current change to finish.";
+  else if (hold === "stopped") studioOff = "Resume it first.";
+  else if (hold) studioOff = "Start it again first.";
 
   const handleSaveStudio = async (nextStudio) => {
     if (!live || typeof api?.updateRevisionEnv !== "function") return;
@@ -301,8 +310,9 @@ function ServingCard({ deployment, canManage, onUpdated }) {
         <Typography typography="s2" color="text.secondary">
           Live revision:{" "}
           <Box component="span" sx={{ fontFamily: MONO_FONT, color: "text.primary" }}>
-            {deployment.liveRevision ?? "None"}
+            {servingRevision(deployment) ?? "None"}
           </Box>
+          {hold ? ` (${HOLD_LABELS[hold]}${kept ? `, revision ${kept} is kept` : ""})` : ""}
         </Typography>
         {deployment.region ? (
           <Typography typography="s2" color="text.secondary">
@@ -327,13 +337,18 @@ function ServingCard({ deployment, canManage, onUpdated }) {
           control={
             <Switch
               checked={studio}
-              disabled={!canManage || busy || savingStudio}
+              disabled={!canManage || Boolean(studioOff) || savingStudio}
               onChange={(e) => handleSaveStudio(e.target.checked)}
               inputProps={{ "data-testid": "general-studio-toggle" }}
             />
           }
           label="Expose Studio UI on this deployment (deploys a new revision)"
         />
+      ) : null}
+      {live && canManage && studioOff ? (
+        <Typography typography="s2" color="text.secondary">
+          {studioOff}
+        </Typography>
       ) : null}
 
       <FeedbackBanners

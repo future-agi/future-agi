@@ -280,6 +280,11 @@ function EarlierTokenCard({ deployment, canManage }) {
   });
   const until = Date.parse(deployment.previousTokenExpiresAt);
   if (isHostOnly(deployment) || !(until > Date.now())) return null;
+  // Until the restart with the new token is live, this one is still the current
+  // one and the server refuses to stop it. Any other change is no hindrance.
+  const { operation } = deployment;
+  const restarting =
+    operation?.action === "token_rotation" && operation.status === "deploying";
 
   return (
     <SettingsCard
@@ -292,12 +297,18 @@ function EarlierTokenCard({ deployment, canManage }) {
           <DangerButton
             title="Stop the access token from before?"
             description={`Programs that still use it can no longer call ${name}. The current token goes on working.`}
-            disabled={stop.isPending}
+            disabled={restarting || stop.isPending}
             onConfirm={() => stop.mutate()}
             testId="earlier-token-stop"
           >
             Stop it now
           </DangerButton>
+          {restarting ? (
+            <Typography typography="s2" color="text.secondary" sx={{ mt: 1 }}>
+              The agent is restarting with the new token. You can stop this one
+              as soon as the new one works.
+            </Typography>
+          ) : null}
         </Box>
       )}
       <FeedbackBanners

@@ -104,7 +104,6 @@ function settingsFakeApi(overrides = {}) {
       secret: "omk_0123456789abcdefBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
     })),
     revokeAccessKey: vi.fn(async () => ({})),
-    rotateTokenWithOverlap: vi.fn(async () => detailView({ accessToken: "A".repeat(43) })),
     stopPreviousToken: vi.fn(async () => detail),
     getMetricsPush: vi.fn(async () => ({
       enabled: false,
@@ -311,6 +310,83 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     await userEvent.type(screen.getByTestId("metrics-push-token"), "secret-tok");
     await userEvent.click(screen.getByTestId("metrics-push-save"));
     await waitFor(() => expect(api.updateMetricsPush).toHaveBeenCalledTimes(1));
+  });
+
+  describe("the access token from before", () => {
+    const openWith = (operation) =>
+      renderDeployments(
+        <DeploymentEnvSecretsPane
+          deployment={detailView({
+            url: "https://agent.example.com",
+            urlReach: "network",
+            liveRevision: 2,
+            previousTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            operation,
+          })}
+        />,
+        {
+          api: settingsFakeApi(),
+          route: `/dashboard/deployments/${ID}/settings?section=access`,
+        },
+      );
+
+    it("cannot be stopped while the agent restarts with the new one", async () => {
+      openWith({ action: "token_rotation", status: "deploying", revision: 2 });
+      expect(await screen.findByTestId("earlier-token-stop")).toBeDisabled();
+      expect(screen.getByTestId("settings-earlier-token")).toHaveTextContent(
+        "The agent is restarting with the new token.",
+      );
+    });
+
+    it("can be stopped while another change runs", async () => {
+      openWith({ action: "deploy", status: "building", revision: 3 });
+      expect(await screen.findByTestId("earlier-token-stop")).toBeEnabled();
+    });
+  });
+
+  describe("what serves", () => {
+    const REVISIONS = [{ revision: 3, status: "live", studio: true }];
+    const openWith = (over) =>
+      renderDeployments(
+        <DeploymentEnvSecretsPane
+          deployment={detailView({
+            liveRevision: 3,
+            revisions: REVISIONS,
+            ...over,
+          })}
+        />,
+        {
+          api: settingsFakeApi(),
+          route: `/dashboard/deployments/${ID}/settings?section=general`,
+        },
+      );
+
+    it("names the live revision and lets Studio be switched", async () => {
+      openWith({});
+      expect(
+        await screen.findByTestId("settings-general-serving"),
+      ).toHaveTextContent("Live revision: 3");
+      expect(screen.getByTestId("general-studio-toggle")).toBeEnabled();
+    });
+
+    it("says that nothing is live while the agent is paused", async () => {
+      openWith({ suspended: { at: "2026-09-01T10:00:00Z" } });
+      const card = await screen.findByTestId("settings-general-serving");
+      expect(card).toHaveTextContent(
+        "Live revision: None (Paused, revision 3 is kept)",
+      );
+      expect(card).toHaveTextContent("Start it again first.");
+      expect(screen.getByTestId("general-studio-toggle")).toBeDisabled();
+    });
+
+    it("says how to go on while calls are held", async () => {
+      openWith({ stopped: { at: "2026-09-01T10:00:00Z" } });
+      const card = await screen.findByTestId("settings-general-serving");
+      expect(card).toHaveTextContent(
+        "Live revision: None (Stopped, revision 3 is kept)",
+      );
+      expect(card).toHaveTextContent("Resume it first.");
+    });
   });
 
   it("renders read-only notice and disables writes for Member role", async () => {
