@@ -1025,8 +1025,8 @@ agentccGateway:
   replicas: 1
   # -- Seconds each gateway pod waits before it stops (preStop, the kubelet's sleep action: Kubernetes 1.30 or newer, skipped on older clusters), so Services stop sending it requests first. 0: none.
   preStopSleepSeconds: 10
-  # -- Seconds a stopping gateway gets. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for in-flight streams) + 5 s (the gateway then sends its buffered request logs): 10 + 30 + 5 = 45. With `config.otel.exporter: otlp`, add up to 15 s for the exporter's last flush.
-  terminationGracePeriodSeconds: 45
+  # -- Seconds a stopping gateway gets, at most: the pod ends as soon as the gateway is done. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for open requests) + 45 s: 10 + 30 + 45 = 85. The 45 s are up to 7 s to end the requests that are still open, up to 28 s to settle credits and send logs and traces, and 10 s of room.
+  terminationGracePeriodSeconds: 85
   # -- Existing ConfigMap with the gateway configuration under the key `config.yaml`. Empty: rendered from `config`.
   existingConfigMap: ""
   tls:
@@ -1438,7 +1438,6 @@ priorityClassName: ""
 # -- Extra labels on every resource.
 commonLabels: {}
 
-
 # -----------------------------------------------------------------------------
 # Omega: the gateway (services/omega-gateway), the fail-closed edge between a
 # Future AGI browser session and Omega EE, and the session exchange on the API
@@ -1676,4 +1675,3 @@ omega:
     annotations: {}
     # -- Gateway API only: timeout of the `/omega/api` route (event streams stay open for minutes). Empty: the Gateway's default.
     timeout: 1h
-

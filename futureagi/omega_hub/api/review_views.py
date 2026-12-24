@@ -11,10 +11,10 @@ from omega_hub import rules
 from omega_hub.api.base import MaintainerView, body, bytes_response
 from omega_hub.api.lookups import submission as find_submission
 from omega_hub.api.serializers.cards import version_row
-from omega_hub.api.serializers.submissions import for_submitter, queue_row
+from omega_hub.api.serializers.submissions import for_submitter, queue_rows
 from omega_hub.errors import HubError
 from omega_hub.models import Entry, Report, Submission
-from omega_hub.services import bundles, review, storage
+from omega_hub.services import bundles, checker_presence, review, storage
 from omega_hub.services.checks import latest_job
 from omega_hub.services.publish import flag_ids, report_step
 
@@ -40,7 +40,7 @@ class ReviewQueueView(MaintainerView):
             rows = rows.filter(previous_version__isnull=False)
         if params.get("update") in ("0", "false"):
             rows = rows.filter(previous_version__isnull=True)
-        out = [queue_row(row) for row in rows]
+        out = queue_rows(rows)
         if params.get("kind"):
             out = [row for row in out if row["kind"] == params["kind"]]
         if params.get("flags") in ("1", "true"):
@@ -92,6 +92,8 @@ class ReviewSubmissionView(MaintainerView):
                 "job": {"id": str(job.pk), "status": job.status, "attempt": job.attempt}
                 if job
                 else None,
+                # False: `recheck` answers 503, so the page keeps its button off.
+                "checkerRunning": checker_presence.alive(),
                 "flags": flag_ids(job.report if job else None),
                 "observed": report_step(
                     job.report if job else None, "capabilities"
@@ -158,7 +160,7 @@ class ReviewStartView(MaintainerView):
         submission = review.start_review(
             request.user, find_submission(submission_id), take_over=self.take_over
         )
-        return Response(queue_row(submission))
+        return Response(queue_rows([submission])[0])
 
 
 class ReviewTakeOverView(ReviewStartView):

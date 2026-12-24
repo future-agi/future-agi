@@ -1,6 +1,7 @@
 /* global process */
 import { describe, expect, it } from "vitest";
 import { TracerTraceAgentGraphResponse } from "src/generated/api-contracts/api.zod";
+import { computeSankeyLayout } from "src/sections/projects/LLMTracing/GraphSection/agentPathUtils";
 import { buildObservedOrderEdges, buildTraceGraph } from "../buildTraceGraph";
 
 const entry = (id, name, start, end, children = [], attrs = {}) => ({
@@ -564,6 +565,51 @@ describe("buildTraceGraph recorded hierarchy", () => {
 
     expect(edgePairs(graph)).toContain("alpha->beta");
     expect(graph.path_edges).toEqual([]);
+  });
+
+  it("drops edges whose graph.node.parent_id references a missing node", () => {
+    const graph = buildTraceGraph([
+      entry("root", "agent", "2026-08-06T10:00:00.000Z", "2026-08-06T10:00:05.000Z", [
+        entry("child", "writer", "2026-08-06T10:00:01.000Z", "2026-08-06T10:00:02.000Z", [], {
+          "graph.node.id": "writer",
+          "graph.node.parent_id": "planner",
+        }),
+        entry("next", "reviewer", "2026-08-06T10:00:03.000Z", "2026-08-06T10:00:04.000Z", [], {
+          "graph.node.id": "reviewer",
+          "graph.node.parent_id": "writer",
+        }),
+      ]),
+    ]);
+
+    expect(graph.nodes.map((node) => node.id)).toEqual([
+      "__start__",
+      "writer",
+      "reviewer",
+      "__end__",
+    ]);
+    expect(edgePairs(graph)).toEqual(["writer->reviewer"]);
+    expect(() => computeSankeyLayout(graph)).not.toThrow();
+  });
+
+  it("normalizes numeric graph.node.id and graph.node.parent_id values to strings", () => {
+    const graph = buildTraceGraph([
+      entry("a", "first", "2026-08-06T10:00:00.000Z", "2026-08-06T10:00:01.000Z", [], {
+        "graph.node.id": 101,
+      }),
+      entry("b", "second", "2026-08-06T10:00:02.000Z", "2026-08-06T10:00:03.000Z", [], {
+        "graph.node.id": 202,
+        "graph.node.parent_id": 101,
+      }),
+    ]);
+
+    expect(graph.nodes.map((node) => node.id)).toEqual([
+      "__start__",
+      "101",
+      "202",
+      "__end__",
+    ]);
+    expect(edgePairs(graph)).toEqual(["101->202"]);
+    expect(() => computeSankeyLayout(graph)).not.toThrow();
   });
 
   it("emits the canonical graph fields without inventing camelCase aliases", () => {
