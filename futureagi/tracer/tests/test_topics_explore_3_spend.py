@@ -114,6 +114,15 @@ def test_shares_ratio_overspend_and_could_run_cheaper():
     assert out["title"] == "Where the money goes"
 
 
+def test_what_a_session_costs_is_over_those_with_a_cost():
+    """As the Topics list says it: 40 sessions cost $20, at 50 cents each,
+    beside 60 whose cost is not known."""
+    known = {**_row(100, 20.0, resolved=95), "cost_n": 40}
+    out = _shape({"track": known}, {**_row(1000, 100.0), "cost_n": 250}, TOPICS)
+    assert out["items"][0]["per_unit"] == pytest.approx(0.5)
+    assert out["extra"]["avg_per_unit"] == pytest.approx(0.4)
+
+
 def test_overspend_needs_two_percent_of_spend():
     totals = _row(1000, 10_000)
     out = _shape({"promo": _row(5, 150, resolved=5)}, totals, TOPICS)

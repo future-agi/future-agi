@@ -238,6 +238,18 @@ def _move(made, owner, sub):
     )
 
 
+def test_a_cheaper_model_is_known_by_thirty_costs(observe_project):
+    """What a unit costs on a model is over the units whose cost is known."""
+    live(observe_project)
+    status = topic(observe_project, "Order status", first_seen_at=OLD)
+    cost = [{"metrics": {"cost_usd": 0.04}}]
+    asked = (observe_project, "want", str(status.id), WINDOW, None, 1.0, 0.1)
+    sessions(status, 40, cost * 29, attrs={"model": "small"})
+    assert changes.cheaper_model(*asked) is None
+    sessions(status, 1, cost, attrs={"model": "small"})
+    assert changes.cheaper_model(*asked)["model"] == "small"
+
+
 # ── One rate for one topic ──────────────────────────────────────────────────
 @pytest.mark.parametrize("counted", [False, True], ids=["units", "hour counts"])
 @pytest.mark.parametrize(

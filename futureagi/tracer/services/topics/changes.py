@@ -424,8 +424,8 @@ class _WantReads:
 
 def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     """The cheapest model that already serves the topic at its resolution
-    (within 2 points) on 30+ units: {"model", "cost", "n", "resolution"}
-    (the units it served and how many it resolved), or None."""
+    (within 2 points) on 30+ units whose cost is known: {"model", "cost", "n",
+    "resolution"} (the units it served and how many it resolved), or None."""
     model = KeyTextTransform("model", "fact__attrs")
     rows = (
         _store()
@@ -445,7 +445,7 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     for row in rows:
         n = int(row["n"] or 0)
         cost_n = int(row["cost_n"] or 0)
-        if not row["model_name"] or n < MIN_N or not cost_n:
+        if not row["model_name"] or cost_n < MIN_N:
             continue
         per = float(row["cost_sum"] or 0) / cost_n
         rate = int(row["resolved"] or 0) / n
@@ -1217,7 +1217,8 @@ def _cards_body(
             resolution = share(tid, "o_resolved")
             cost = row.get("cost")
             if (
-                n_of(tid) < MIN_N
+                # The units whose cost is known: what one costs is over them.
+                int((now.get(tid) or {}).get("cost_n") or 0) < MIN_N
                 or resolution < COST_RESOLUTION
                 or (row["share"] or 0) < COST_SHARE
                 or not cost

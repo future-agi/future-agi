@@ -95,7 +95,11 @@ def shape_spend(
         "call_hours": total_spend / MS_PER_HOUR if voice else None,
         "row_lens": row_lens_id,
         "total": total_n,
-        "avg_per_unit": _share(total_spend, total_n) if total_n else None,
+        # A unit's spend is over those whose cost (or time) is known, as the
+        # Topics list's cost per session is.
+        "avg_per_unit": _share(total_spend, totals.get(spend_n_key))
+        if total_n
+        else None,
         "most_escalated": None,
         # The units in none of the rows' topics, and their share of the spend.
         "other": None,
@@ -147,7 +151,7 @@ def shape_spend(
                 "escalated": row.get("escalated") or 0,
                 "no_tool_rate": _share(row.get("no_tool"), n),
                 "handoff_expected": handoff,
-                "per_unit": _share(spend, n),
+                "per_unit": _share(spend, row.get(spend_n_key)),
             }
         )
     items.sort(

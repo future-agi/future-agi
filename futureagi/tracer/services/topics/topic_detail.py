@@ -2405,10 +2405,10 @@ def _route(ctx, row: dict) -> dict | None:
     """A cheaper route for a well-served, high-volume request, by the change
     cards' cost rule (F279): a topic of What users want, resolved 85% or
     more, with 10% or more of the units, whose cheapest model already
-    serving it does as well (within 2 points) on 30 or more units for at
-    least 20% less. ``{model, cost, routed_cost, saving, resolution,
-    model_units, model_resolution, guard}`` (costs a unit, in USD), or
-    None."""
+    serving it does as well (within 2 points) on 30 or more units with a
+    known cost for at least 20% less. ``{model, cost, routed_cost, saving,
+    resolution, model_units, model_resolution, guard}`` (costs a unit, in
+    USD), or None."""
     changes = _optional("changes")
     if changes is None or ctx.lens != WANT or ctx.n_now < MIN_N:
         return None
@@ -2416,7 +2416,7 @@ def _route(ctx, row: dict) -> dict | None:
     resolved = int((row.get("outcomes") or {}).get("resolved") or 0)
     cost = (row.get("cost") or {}).get("per_session_usd")
     share = row.get("share") or 0
-    if not n or not cost:
+    if not n or not cost or ctx.reading_now("cost_per_session")[1] < MIN_N:
         return None
     resolution = resolved / n
     if resolution < changes.COST_RESOLUTION or share < changes.COST_SHARE:
