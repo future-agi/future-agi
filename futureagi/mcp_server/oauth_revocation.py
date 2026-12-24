@@ -4,11 +4,7 @@ from __future__ import annotations
 
 import hmac
 import secrets
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import UTC, datetime
-from functools import partial
 from typing import Any
 
 import structlog
@@ -44,39 +40,6 @@ USER_ORG_REVOKED_BEFORE_PREFIX = "mcp_oauth_user_org_revoked_before:"
 PRINCIPAL_CUTOFF_TTL = 30 * 24 * 3600
 LEGACY_CODE_BINDING_PREFIX = "mcp_oauth_legacy_code:"
 LEGACY_CODE_TTL = 10 * 60
-
-_AT_COMMIT: ContextVar[bool] = ContextVar("mcp_cache_revocation_at_commit")
-
-
-@contextmanager
-def cache_revocation_at_commit() -> Iterator[None]:
-    """Inside this block a revocation changes the rows at once and the cache only
-    when the transaction commits.
-
-    The cache does not roll back, so an erase that is refused after its deletes
-    would end the sign-ins of people who stay. Nobody gets in meanwhile: a request
-    also needs the rows, which the commit removes."""
-    token = _AT_COMMIT.set(True)
-    try:
-        yield
-    finally:
-        _AT_COMMIT.reset(token)
-
-
-def _revoke_in_cache(revoke: Callable[[], int]) -> int:
-    """Run ``revoke`` and return its count, or 0 when it waits for the commit."""
-    if _AT_COMMIT.get(False):
-        transaction.on_commit(revoke, robust=True)
-        return 0
-    return revoke()
-
-
-def _sync_connections(generations: list[tuple[Any, int]], disabled_at: datetime) -> int:
-    for connection_id, generation in generations:
-        sync_connection_revocation_cache(
-            connection_id, str(generation), disabled_at=disabled_at
-        )
-    return len(generations)
 
 
 def _tokens_equal(left: str, right: str) -> bool:
@@ -454,10 +417,10 @@ def invalidate_connections_for_api_key(api_key_id: Any) -> None:
     from mcp_server.refresh_tokens import revoke_connection_refresh_families
 
     revoke_connection_refresh_families(conn_ids, reason="api_key_revoked", now=now)
-    generations = list(
+    for conn_id, generation in (
         _all_connections().filter(pk__in=conn_ids).values_list("pk", "oauth_generation")
-    )
-    _revoke_in_cache(partial(_sync_connections, generations, now))
+    ):
+        sync_connection_revocation_cache(conn_id, str(generation), disabled_at=now)
 
 
 def revoke_mcp_oauth_grants(
@@ -488,28 +451,24 @@ def revoke_mcp_oauth_grants(
         revoke_connection_refresh_families(
             conn_ids, reason="principal_revoked", now=now
         )
-        generations = list(
+        for conn_id, generation in (
             _all_connections()
             .filter(pk__in=conn_ids)
             .values_list("pk", "oauth_generation")
-        )
-        _revoke_in_cache(partial(_sync_connections, generations, now))
+        ):
+            sync_connection_revocation_cache(conn_id, str(generation), disabled_at=now)
 
-    return {
-        "connections_revoked": len(conn_ids),
-        "cache_grants_revoked": _revoke_in_cache(
-            partial(_revoke_cached_grants, user_id, organization_id)
-        ),
-    }
+    record_principal_revocation_cutoff(
+        user_id=user_id,
+        organization_id=organization_id,
+        revoked_at=now,
+    )
 
-
-def _revoke_cached_grants(user_id: Any, organization_id: Any) -> int:
-    """End the grants in the cache and refuse every token issued until now."""
     from mcp_server.oauth_provider import purge_indexed_oauth_grants
 
-    record_principal_revocation_cutoff(user_id=user_id, organization_id=organization_id)
+    cache_grants = 0
     try:
-        return purge_indexed_oauth_grants(
+        cache_grants = purge_indexed_oauth_grants(
             user_id=user_id, organization_id=organization_id
         )
     except _CACHE_ERRORS as exc:
@@ -521,7 +480,10 @@ def _revoke_cached_grants(user_id: Any, organization_id: Any) -> int:
             else None,
             error_type=type(exc).__name__,
         )
-        return 0
+    return {
+        "connections_revoked": len(conn_ids),
+        "cache_grants_revoked": cache_grants,
+    }
 
 
 def _all_connections() -> QuerySet[MCPConnection]:

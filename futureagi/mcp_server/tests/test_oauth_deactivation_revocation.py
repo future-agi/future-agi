@@ -2,23 +2,20 @@
 
 import time
 import uuid
-from unittest.mock import patch
 
-import httpx
 import pytest
 from asgiref.sync import async_to_sync
 from django.core.cache import cache
-from django.core.management import CommandError, call_command
+from django.core.management import call_command
 from mcp.server.auth.provider import TokenError
 from mcp.shared.auth import OAuthClientInformationFull
 from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import OrgApiKey, User
+from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from mcp_server import oauth_provider
-from mcp_server.mcp_app import _authenticate_via_oauth
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.oauth_provider import (
@@ -388,100 +385,3 @@ def test_user_and_membership_deactivation_succeed_when_cache_is_down(
     assert membership.is_active is False
     conn.refresh_from_db()
     assert conn.oauth_generation == initial_gen + 2
-
-
-@pytest.fixture
-def sign_ins_of_an_organization(mcp_user_setup):
-    """A provider and the tokens of two people, one with a connection that is
-    tied to an API key."""
-    fx = mcp_user_setup
-    provider = FutureAGIOAuthProvider(frontend_url="https://app.example.com")
-    async_to_sync(provider.register_client)(CLIENT)
-    keyed = User.objects.create_user(
-        email=f"mcp-{uuid.uuid4().hex[:8]}@example.com",
-        password="testpassword123",
-        is_active=True,
-        organization=fx["org"],
-    )
-    OrganizationMembership.no_workspace_objects.create(
-        user=keyed,
-        organization=fx["org"],
-        role=OrganizationRoles.ADMIN.value,
-        level=Level.ADMIN,
-        is_active=True,
-    )
-    conn = MCPConnection.no_workspace_objects.create(
-        user=keyed,
-        organization=fx["org"],
-        workspace=fx["ws"],
-        api_key=OrgApiKey.no_workspace_objects.create(
-            organization=fx["org"], workspace=fx["ws"], user=keyed, type="user"
-        ),
-        is_active=True,
-    )
-    tokens = [
-        _mint_sdk_tokens(provider, fx["user"], fx["org"], fx["ws"], fx["conn"]),
-        _mint_sdk_tokens(provider, keyed, fx["org"], fx["ws"], conn),
-    ]
-    return str(fx["org"].id), provider, tokens
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "answer",
-    [
-        httpx.ConnectError("refused"),
-        httpx.Response(503, json={"error": {"code": "stored_content_left"}}),
-    ],
-    ids=["at-once", "late"],
-)
-def test_a_refused_erase_leaves_the_sign_ins_of_the_organization(
-    sign_ins_of_an_organization, django_capture_on_commit_callbacks, answer
-):
-    org_id, provider, tokens = sign_ins_of_an_organization
-    with (
-        patch("httpx.Client.request", side_effect=[answer, httpx.Response(200)]),
-        django_capture_on_commit_callbacks(execute=True),
-        pytest.raises(CommandError, match="The organization is still there"),
-    ):
-        call_command("hard_erase_organization", organization_id=org_id)
-
-    for issued in tokens:
-        assert _authenticate_via_oauth(issued.access_token) is not None
-        refresh = async_to_sync(provider.load_refresh_token)(
-            CLIENT, issued.refresh_token
-        )
-        renewed = async_to_sync(provider.exchange_refresh_token)(
-            CLIENT, refresh, ["read"]
-        )
-        assert _authenticate_via_oauth(renewed.access_token) is not None
-
-
-@pytest.mark.django_db
-def test_an_erase_ends_the_sign_ins_of_the_organization(
-    sign_ins_of_an_organization, django_capture_on_commit_callbacks
-):
-    org_id, provider, tokens = sign_ins_of_an_organization
-    removed = {"org_id": org_id, "files": 0, "responses": 0}
-    with (
-        patch("httpx.Client.request", return_value=httpx.Response(200, json=removed)),
-        django_capture_on_commit_callbacks(execute=True),
-    ):
-        call_command("hard_erase_organization", organization_id=org_id)
-        # The rows alone refuse them, before the cache follows.
-        for issued in tokens:
-            assert _authenticate_via_oauth(issued.access_token) is None
-            refresh = async_to_sync(provider.load_refresh_token)(
-                CLIENT, issued.refresh_token
-            )
-            with pytest.raises(TokenError):
-                async_to_sync(provider.exchange_refresh_token)(
-                    CLIENT, refresh, ["read"]
-                )
-    for issued in tokens:
-        access = async_to_sync(provider.load_access_token)(issued.access_token)
-        assert access is None
-        refresh = async_to_sync(provider.load_refresh_token)(
-            CLIENT, issued.refresh_token
-        )
-        assert refresh is None
