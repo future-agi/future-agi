@@ -69,6 +69,7 @@ def logs(organization, workspace):
         agent_id="support-bot",
         agent_step="plan",
         agent_run_id="run-7",
+        generation_id="gen-agent",
         attempt_count=2,
         metadata={
             "application": "checkout",
@@ -176,3 +177,140 @@ def test_a_formula_in_a_custom_property_is_not_run_by_a_spreadsheet(
 
     assert row["metadata.team"] == "'=1+1"
     assert row["api_key_name"] == "'@key"
+
+
+def test_a_refused_tool_call_names_the_tool_and_who_refused_it(
+    auth_client, organization, workspace
+):
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        request_id="req-refused",
+        started_at=timezone.now(),
+        provider="mcp",
+        error_message="tool_not_allowed",
+        error_category="denied",
+        metadata={"mcp_tool": "shop__delete_order", "denied_by": "key"},
+    )
+    wanted = {
+        "error_category": "denied",
+        "mcp_tool": "shop__delete_order",
+        "denied_by": "key",
+    }
+
+    for (row,) in (_csv_rows(auth_client), _json_rows(auth_client)):
+        assert {name: row[name] for name in wanted} == wanted
+
+
+def _refused(client, organization, workspace, **fields):
+    """The three columns of one stored row, in the CSV and in the JSON file."""
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        request_id="req-refused",
+        started_at=timezone.now(),
+        **fields,
+    )
+    names = ("error_category", "mcp_tool", "denied_by")
+    return [
+        tuple(row[name] or None for name in names)
+        for (row,) in (_csv_rows(client), _json_rows(client))
+    ]
+
+
+@pytest.mark.parametrize(
+    "code,denied_by",
+    [
+        ("tool_call_blocked", "guardrail"),
+        ("tool_result_blocked", "guardrail"),
+        ("tool_denied", "policy"),
+    ],
+)
+def test_a_call_that_a_guardrail_blocked_is_not_put_on_the_policy(
+    auth_client, organization, workspace, code, denied_by
+):
+    """The gateway records "policy" for both."""
+    rows = _refused(
+        auth_client,
+        organization,
+        workspace,
+        error_code=code,
+        error_category="denied",
+        metadata={"mcp_tool": "shop__delete_order", "denied_by": "policy"},
+    )
+    assert rows == [("denied", "shop__delete_order", denied_by)] * 2
+
+
+def test_an_older_refused_call_has_its_category_from_the_metadata(
+    auth_client, organization, workspace
+):
+    rows = _refused(
+        auth_client,
+        organization,
+        workspace,
+        metadata={
+            "error_category": "denied",
+            "mcp_tool": "shop__delete_order",
+            "denied_by": "run_guard",
+        },
+    )
+    assert rows == [("denied", "shop__delete_order", "run_guard")] * 2
+
+
+def test_the_callers_own_metadata_does_not_read_as_a_refusal(
+    auth_client, organization, workspace
+):
+    rows = _refused(
+        auth_client,
+        organization,
+        workspace,
+        status_code=200,
+        metadata={"mcp_tool": "mine", "denied_by": "me"},
+    )
+    assert rows == [(None, None, None)] * 2
+
+
+def test_attempts_are_empty_where_none_were_recorded(auth_client, logs):
+    """The older row holds the column's default of 1, which counts nothing."""
+    assert [row["attempt_count"] for row in _csv_rows(auth_client)] == ["2", ""]
+    assert [row["attempt_count"] for row in _json_rows(auth_client)] == [2, None]
+
+
+@pytest.mark.parametrize(
+    "stored,written",
+    [
+        ("-5", "-5"),
+        ("-0.250", "-0.250"),
+        ("007", "007"),
+        (-5, "-5"),
+        ("-1e5", "-1e5"),
+        ("-1.5E-07", "-1.5E-07"),
+        ("-0.0000001", "-0.0000001"),
+        ("-.5", "-.5"),
+        ("-1e5+cmd", "'-1e5+cmd"),
+        ("-1e99999", "'-1e99999"),
+        ("-5+cmd", "'-5+cmd"),
+        ("=1+1", "'=1+1"),
+        ("-٥", "'-٥"),
+    ],
+)
+def test_a_negative_number_stays_a_number(
+    auth_client, organization, workspace, stored, written
+):
+    AgentccCustomPropertySchema.no_workspace_objects.create(
+        organization=organization,
+        name="balance",
+        property_type=AgentccCustomPropertySchema.TYPE_NUMBER,
+    )
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        request_id="req-number",
+        started_at=timezone.now(),
+        metadata={"balance": stored},
+    )
+
+    (row,) = _csv_rows(auth_client)
+    assert row["metadata.balance"] == written
+    (row,) = _json_rows(auth_client)
+    assert row["metadata"]["balance"] == stored
