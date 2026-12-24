@@ -317,7 +317,7 @@ class ADrainThatCannotRun(unittest.TestCase):
             {
                 "infra_commands": {
                     **{n: ["read-" + n] for n in fx.SETS["infra"]},
-                    "kafka_lag_error_feed_trace_available": "read",
+                    "kafka_lag_observed_attributes": "read",
                 }
             },
             {"timeout_seconds": True},

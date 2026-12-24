@@ -106,7 +106,7 @@ class TestDrainConfig(unittest.TestCase):
                 pg_container="scale-pg",
                 backend_container="scale-backend",
                 kafka_container="scale-kafka",
-                error_feed_kafka_group="bad;rm -rf /",
+                observed_attrs_kafka_group="bad;rm -rf /",
             )
         for bad_kw in (
             {"pg_container": "-evil"},
@@ -151,15 +151,15 @@ class TestDrainConfig(unittest.TestCase):
 
         kafka_sh = drain_config._kafka_lag_shell(
             "property-catalog-kafka:9092",
-            "error-feed-omega-consumer",
-            "error-feed.trace-available.v1",
+            "futureagi.observed-attributes.consumer.v1",
+            "futureagi.observed-attributes.v1",
         )
         awk_part = kafka_sh.split("awk ", 1)[1]
         proc_dash = subprocess.run(
             [
                 "sh",
                 "-c",
-                f"printf 'g error-feed.trace-available.v1 0 - - -\\n' | awk {awk_part}",
+                f"printf 'g futureagi.observed-attributes.v1 0 - - -\\n' | awk {awk_part}",
             ],
             capture_output=True,
             text=True,
@@ -170,7 +170,7 @@ class TestDrainConfig(unittest.TestCase):
             [
                 "sh",
                 "-c",
-                f"printf 'g error-feed.trace-available.v1 0 10 10 3\\n' | awk {awk_part}",
+                f"printf 'g futureagi.observed-attributes.v1 0 10 10 3\\n' | awk {awk_part}",
             ],
             capture_output=True,
             text=True,
@@ -3016,6 +3016,493 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertRegex(reqs, r"geventhttpclient==2\.3\.\d+")
+
+    def test_seed_adapter_bootstrap_works_from_tmp_and_requires_scale_stack_flag(
+        self,
+    ) -> None:
+        # seed_adapter copied to /tmp/<name>.py (only 2 parents) must not raise IndexError.
+        tmp_copy = pathlib.Path(f"/tmp/scale_seed_adapter_h1_{os.getpid()}.py")
+        tmp_copy.write_text(
+            (REPO_ROOT / "load" / "scale_runner" / "seed_adapter.py").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+        try:
+            with tempfile.TemporaryDirectory() as fake_pkg_dir:
+                (pathlib.Path(fake_pkg_dir) / "django.py").write_text(
+                    "called = False\ndef setup():\n    global called\n    called = True\n",
+                    encoding="utf-8",
+                )
+                probe_code = (
+                    "import importlib.util, sys\n"
+                    f"spec = importlib.util.spec_from_file_location('sa', {str(tmp_copy)!r})\n"
+                    "mod = importlib.util.module_from_spec(spec)\n"
+                    "spec.loader.exec_module(mod)\n"
+                    "mod._bootstrap_django()\n"
+                    "import django\n"
+                    "assert django.called is True\n"
+                )
+                proc = subprocess.run(
+                    [sys.executable, "-c", probe_code],
+                    env={
+                        "PATH": os.environ.get("PATH", ""),
+                        "PYTHONPATH": fake_pkg_dir,
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+        finally:
+            tmp_copy.unlink(missing_ok=True)
+
+        # reset_synthetic_orgs and seed_all refuse unless FUTURE_AGI_SCALE_STACK=1.
+        for bad_val in (None, "", "0", "true"):
+            env_patch = (
+                {"FUTURE_AGI_SCALE_STACK": bad_val} if bad_val is not None else {}
+            )
+            with mock.patch.dict(os.environ, env_patch, clear=True):
+                with self.assertRaises(RuntimeError):
+                    seed_adapter.reset_synthetic_orgs()
+                with self.assertRaises(RuntimeError):
+                    seed_adapter.seed_all(
+                        journey="smoke",
+                        num_orgs=1,
+                        seed=42,
+                        manifest_out=pathlib.Path("/tmp/unused-manifest.json"),
+                        storage_state_out=None,
+                        frontend_origin="http://frontend:8080",
+                    )
+
+    def test_preflight_clears_python_base_env_and_locust_dockerfile_blanks_it(
+        self,
+    ) -> None:
+        # Gateway egress preflight in locust image must blank GPG_KEY & PYTHON_GET_PIP_URL.
+        locust_df = (
+            REPO_ROOT / "load" / "scale_runner" / "Dockerfile.locust"
+        ).read_text(encoding="utf-8")
+        self.assertIn('GPG_KEY=""', locust_df)
+        self.assertIn('PYTHON_GET_PIP_URL=""', locust_df)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+            cfg = run_scale.RunnerConfig(
+                journey="smoke",
+                head=SAMPLE_HEAD,
+                out_dir=tmp_dir / "out",
+                lock_file=tmp_dir / "lock",
+                repo_root=repo,
+            )
+            seen_run_argvs: list[list[str]] = []
+
+            def fake_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
+                cmd = list(argv)
+                if "ps" in cmd and "-q" in cmd:
+                    return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
+                if cmd[:2] == ["docker", "inspect"]:
+                    return run_scale.CmdResult(
+                        0, json.dumps(["AGENTCC_INTERNAL_API_KEY=scale-internal-key"])
+                    )
+                if cmd[:2] == ["docker", "run"]:
+                    seen_run_argvs.append(cmd)
+                    return run_scale.CmdResult(0, '{"ok": true}\n')
+                return run_scale.CmdResult(0)
+
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=fake_exec,
+                sampler_factory=_StubSampler,
+                install_signals=False,
+            )
+            runner.compose_base = ["docker", "compose", "-p", "futureagi-scale-smoke"]
+            runner._run_preflights()
+            self.assertEqual(len(seen_run_argvs), 1)
+            gw_cmd = seen_run_argvs[0]
+            self.assertIn("GPG_KEY=", gw_cmd)
+            self.assertIn("PYTHON_GET_PIP_URL=", gw_cmd)
+
+    def test_compose_up_uses_1200s_timeout_and_saves_redacted_up_error(self) -> None:
+        # up --wait gets a 1200s wait timeout (+30s subprocess grace) and persists redacted output.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+            out_dir = tmp_dir / "out-up-fail"
+            cfg = run_scale.RunnerConfig(
+                journey="smoke",
+                head=SAMPLE_HEAD,
+                out_dir=out_dir,
+                lock_file=tmp_dir / "lock",
+                repo_root=repo,
+            )
+            seen_up_timeouts: list[float | None] = []
+            seen_up_cmds: list[list[str]] = []
+            synth_secret = "sk-" + "proj-" + ("Z" * 28)
+
+            def fail_up_exec(
+                argv: list[str], *, timeout: float | None = None, **_kw: Any
+            ) -> run_scale.CmdResult:
+                cmd = list(argv)
+                if "up" in cmd and "--wait" in cmd:
+                    seen_up_timeouts.append(timeout)
+                    seen_up_cmds.append(cmd)
+                    return run_scale.CmdResult(
+                        1,
+                        stdout="",
+                        stderr=(
+                            f"OPENAI_API_KEY={synth_secret}\n"
+                            "dependency failed to start: container backend is unhealthy\n"
+                        ),
+                    )
+                return run_scale.CmdResult(0, "")
+
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=fail_up_exec,
+                sampler_factory=_StubSampler,
+                install_signals=False,
+            )
+            self.assertEqual(runner.run(), 3)
+            self.assertEqual(seen_up_timeouts, [1230.0])
+            self.assertIn("--wait-timeout", seen_up_cmds[0])
+            self.assertIn("1200", seen_up_cmds[0])
+            up_err_file = out_dir / "diagnostics" / "compose-up-error.txt"
+            self.assertTrue(up_err_file.is_file())
+            up_err_text = up_err_file.read_text(encoding="utf-8")
+            self.assertIn("container backend is unhealthy", up_err_text)
+            self.assertNotIn(synth_secret, up_err_text)
+            reason_text = (out_dir / "diagnostics" / "reason.txt").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("container backend is unhealthy", reason_text)
+            self.assertNotIn(synth_secret, reason_text)
+
+    def test_refuses_remote_docker_context_and_sampler_uses_clean_env(self) -> None:
+        # Non-empty DOCKER_CONTEXT and remote active Docker context are refused,
+        # and resources._default_run_cmd uses a clean allowlisted environment.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+            calls: list[list[str]] = []
+            cfg_ctx_env = run_scale.RunnerConfig(
+                journey="smoke",
+                head=SAMPLE_HEAD,
+                out_dir=tmp_dir / "out-ctx-env",
+                lock_file=tmp_dir / "lock1",
+                repo_root=repo,
+            )
+            with mock.patch.dict(
+                os.environ, {"DOCKER_CONTEXT": "remote-prod"}, clear=False
+            ):
+                runner_env = run_scale.ScaleRunner(
+                    cfg_ctx_env,
+                    exec_fn=lambda argv, **_kw: (
+                        calls.append(list(argv)) or run_scale.CmdResult(0)
+                    ),
+                    sampler_factory=_StubSampler,
+                    install_signals=False,
+                )
+                self.assertEqual(runner_env.run(), 3)
+            self.assertEqual(calls, [])
+
+            calls.clear()
+            cfg_remote = run_scale.RunnerConfig(
+                journey="smoke",
+                head=SAMPLE_HEAD,
+                out_dir=tmp_dir / "out-ctx-remote",
+                lock_file=tmp_dir / "lock2",
+                repo_root=repo,
+            )
+
+            def remote_ctx_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
+                cmd = list(argv)
+                calls.append(cmd)
+                if cmd[:3] == ["docker", "context", "inspect"]:
+                    return run_scale.CmdResult(0, "ssh://prod-host\n")
+                return run_scale.CmdResult(0, "")
+
+            with mock.patch.dict(os.environ, {"DOCKER_CONTEXT": ""}, clear=False):
+                runner_remote = run_scale.ScaleRunner(
+                    cfg_remote,
+                    exec_fn=remote_ctx_exec,
+                    sampler_factory=_StubSampler,
+                    install_signals=False,
+                )
+                self.assertEqual(runner_remote.run(), 3)
+            self.assertFalse(any("up" in c for c in calls))
+
+        captured_env: dict[str, Any] = {}
+
+        def fake_subproc_run(
+            argv: list[str], **kwargs: Any
+        ) -> subprocess.CompletedProcess[str]:
+            captured_env["env"] = kwargs.get("env")
+            return subprocess.CompletedProcess(argv, 0, stdout="ok\n", stderr="")
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                {
+                    "PATH": "/usr/bin",
+                    "HOME": "/tmp",
+                    "DOCKER_CONTEXT": "remote-prod",
+                    "DOCKER_HOST": "tcp://remote:2376",
+                    "OPENAI_API_KEY": "sk-proj-secret",
+                },
+                clear=True,
+            ),
+            mock.patch.object(
+                resources.subprocess, "run", side_effect=fake_subproc_run
+            ),
+        ):
+            rc, out = resources._default_run_cmd(["docker", "ps"])
+            self.assertEqual((rc, out), (0, "ok\n"))
+        self.assertIsInstance(captured_env["env"], dict)
+        self.assertNotIn("DOCKER_CONTEXT", captured_env["env"])
+        self.assertNotIn("DOCKER_HOST", captured_env["env"])
+        self.assertNotIn("OPENAI_API_KEY", captured_env["env"])
+        self.assertEqual(captured_env["env"].get("PATH"), "/usr/bin")
+
+    def test_stopped_worker_fails_sampler_while_exited_init_job_passes(self) -> None:
+        # parse_docker_inspect_containers records status/exit_code; dead worker fails stop().
+        inspect_running = json.dumps(
+            [
+                {
+                    "Id": "cid-init",
+                    "Name": "/proj-scale-preflight-1",
+                    "Config": {
+                        "Labels": {"com.docker.compose.service": "scale-preflight"}
+                    },
+                    "State": {
+                        "Status": "exited",
+                        "Running": False,
+                        "ExitCode": 0,
+                        "OOMKilled": False,
+                        "Pid": 0,
+                    },
+                    "RestartCount": 0,
+                    "HostConfig": {"Memory": 0},
+                },
+                {
+                    "Id": "cid-worker",
+                    "Name": "/proj-worker-simulation-runner-1",
+                    "Config": {
+                        "Labels": {
+                            "com.docker.compose.service": "worker-simulation-runner"
+                        }
+                    },
+                    "State": {
+                        "Status": "running",
+                        "Running": True,
+                        "ExitCode": 0,
+                        "OOMKilled": False,
+                        "Pid": 0,
+                    },
+                    "RestartCount": 0,
+                    "HostConfig": {"Memory": 0},
+                },
+            ]
+        )
+        inspect_crashed = json.dumps(
+            [
+                {
+                    "Id": "cid-init",
+                    "Name": "/proj-scale-preflight-1",
+                    "Config": {
+                        "Labels": {"com.docker.compose.service": "scale-preflight"}
+                    },
+                    "State": {
+                        "Status": "exited",
+                        "Running": False,
+                        "ExitCode": 0,
+                        "OOMKilled": False,
+                        "Pid": 0,
+                    },
+                    "RestartCount": 0,
+                    "HostConfig": {"Memory": 0},
+                },
+                {
+                    "Id": "cid-worker",
+                    "Name": "/proj-worker-simulation-runner-1",
+                    "Config": {
+                        "Labels": {
+                            "com.docker.compose.service": "worker-simulation-runner"
+                        }
+                    },
+                    "State": {
+                        "Status": "exited",
+                        "Running": False,
+                        "ExitCode": 1,
+                        "OOMKilled": False,
+                        "Pid": 0,
+                    },
+                    "RestartCount": 0,
+                    "HostConfig": {"Memory": 0},
+                },
+            ]
+        )
+        parsed = resources.parse_docker_inspect_containers(inspect_crashed)
+        by_name = {c["name"]: c for c in parsed}
+        self.assertEqual(by_name["worker-simulation-runner"]["status"], "exited")
+        self.assertEqual(by_name["worker-simulation-runner"]["exit_code"], 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root = pathlib.Path(tmp) / "proc"
+            proc_root.mkdir()
+            (proc_root / "vmstat").write_text("oom_kill 0\n", encoding="utf-8")
+            (proc_root / "meminfo").write_text(
+                "MemTotal:       33554432 kB\nMemAvailable:   25165824 kB\n",
+                encoding="utf-8",
+            )
+            (proc_root / "stat").write_text(
+                "\n".join(f"cpu{i} 100 0 100 800 0 0 0 0" for i in range(6)) + "\n",
+                encoding="utf-8",
+            )
+
+            # Healthy run: one-off scale-preflight exited 0, long-running worker still running -> PASS.
+            def ok_runner(argv: list[str], _t: float) -> tuple[int, str]:
+                if argv[:2] == ["docker", "ps"]:
+                    return 0, "cid-init\ncid-worker\n"
+                if argv[:2] == ["docker", "inspect"]:
+                    return 0, inspect_running
+                if "psql" in argv:
+                    return 0, "5,1\n"
+                return 0, ""
+
+            ok_sampler = resources.ResourceSampler(
+                compose_project="futureagi-scale-smoke",
+                pg_container="pg",
+                runner=ok_runner,
+                proc_root=proc_root,
+                clock=lambda: 10.0,
+                final_read_retries=0,
+            )
+            ok_sampler.sample_once()
+            ok_doc = ok_sampler.stop(require_reads=True)
+            scale_inputs.validate_resources(ok_doc)
+
+            # Crashed worker (exit 1, restart_count=0, oom_killed=False) -> FAIL stop().
+            calls = [0]
+
+            def crash_runner(argv: list[str], _t: float) -> tuple[int, str]:
+                if argv[:2] == ["docker", "ps"]:
+                    return 0, "cid-init\ncid-worker\n"
+                if argv[:2] == ["docker", "inspect"]:
+                    calls[0] += 1
+                    return 0, (inspect_running if calls[0] == 1 else inspect_crashed)
+                if "psql" in argv:
+                    return 0, "5,1\n"
+                return 0, ""
+
+            crash_sampler = resources.ResourceSampler(
+                compose_project="futureagi-scale-smoke",
+                pg_container="pg",
+                runner=crash_runner,
+                proc_root=proc_root,
+                clock=lambda: 10.0,
+                final_read_retries=0,
+            )
+            crash_sampler.sample_once()
+            with self.assertRaises(resources.ResourceCoverageError) as ctx:
+                crash_sampler.stop(require_reads=True)
+            self.assertIn("worker-simulation-runner", str(ctx.exception))
+            c_map = {c["name"]: c for c in ctx.exception.resources["containers"]}
+            self.assertEqual(c_map["worker-simulation-runner"]["status"], "exited")
+            self.assertEqual(c_map["worker-simulation-runner"]["exit_code"], 1)
+
+    def test_fi_collector_lag_fails_on_dead_or_lost_rows_and_kafka_handles_empty_partition(
+        self,
+    ) -> None:
+        import http.server
+
+        # dead_lettered > 0 or lost > 0 must exit non-zero (never look like 0 lag).
+        tok = "scale-collector-token-test-dead-lost"
+        for body in (
+            (
+                b"fi_collector_writer_rows_accepted_total 10\n"
+                b"fi_collector_writer_rows_inserted_total 7\n"
+                b"fi_collector_writer_rows_dead_lettered_total 3\n"
+            ),
+            (
+                b"fi_collector_writer_rows_accepted_total 10\n"
+                b"fi_collector_writer_rows_inserted_total 8\n"
+                b"fi_collector_writer_rows_lost_total 2\n"
+            ),
+        ):
+            payload = body
+
+            class _DropHandler(http.server.BaseHTTPRequestHandler):
+                response_body: ClassVar[bytes] = payload
+
+                def do_GET(self) -> None:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(self.response_body)
+
+                def log_message(self, _fmt: str, *_args: Any) -> None:
+                    return
+
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _DropHandler)
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            try:
+                script = drain_config._fi_collector_lag_script(
+                    f"http://127.0.0.1:{srv.server_address[1]}"
+                )
+                proc = subprocess.run(
+                    [sys.executable, "-c", script],
+                    env={
+                        "PATH": os.environ.get("PATH", ""),
+                        "FI_COLLECTOR_ADMIN_TOKEN": tok,
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(proc.returncode, 0, payload.decode())
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+        # Nonexistent error-feed consumer check is absent; empty Kafka partition (- 0 -) reads 0
+        # while unread non-empty partition (- 5 -) still exits non-zero.
+        sets = drain_config.load_finished_sets()
+        self.assertNotIn("kafka_lag_error_feed_trace_available", sets["infra"])
+        self.assertEqual(
+            drain_config.required_infra_for_journey("j4", sets),
+            ["kafka_lag_observed_attributes"],
+        )
+        kafka_sh = drain_config._kafka_lag_shell(
+            "property-catalog-kafka:9092",
+            "futureagi.observed-attributes.consumer.v1",
+            "futureagi.observed-attributes.v1",
+        )
+        awk_part = kafka_sh.split("awk ", 1)[1]
+        proc_empty_part = subprocess.run(
+            [
+                "sh",
+                "-c",
+                f"printf 'g futureagi.observed-attributes.v1 0 - 0 -\\n' | awk {awk_part}",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc_empty_part.returncode, 0, proc_empty_part.stderr)
+        self.assertEqual(proc_empty_part.stdout.strip(), "0")
+
+        proc_unread_nonempty = subprocess.run(
+            [
+                "sh",
+                "-c",
+                f"printf 'g futureagi.observed-attributes.v1 0 - 5 -\\n' | awk {awk_part}",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(proc_unread_nonempty.returncode, 0)
 
 
 class TestEndToEndContractWithScaleCheck(unittest.TestCase):

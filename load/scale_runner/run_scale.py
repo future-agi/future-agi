@@ -52,6 +52,8 @@ EXIT_OK = 0
 EXIT_RUNNER_ERROR = 3
 EXIT_DRAIN_ERROR = 5
 EXIT_INTERRUPTED = 75
+COMPOSE_UP_WAIT_TIMEOUT_SECONDS = 1200
+COMPOSE_UP_TIMEOUT_SECONDS = float(COMPOSE_UP_WAIT_TIMEOUT_SECONDS + 30)
 
 DEFAULT_PUT_LOCK_FILE: pathlib.Path | None = None
 DEFAULT_SCALE_LOCK_FILE = (
@@ -736,6 +738,27 @@ class ScaleRunner:
                 pass
             self._lock_fd = None
 
+    def _check_local_docker_context(self) -> None:
+        res = self.exec_fn(
+            [
+                "docker",
+                "context",
+                "inspect",
+                "--format",
+                "{{.Endpoints.docker.Host}}",
+            ],
+            timeout=15.0,
+        )
+        if res.returncode != 0:
+            raise RunnerRefusedError(
+                f"could not inspect active Docker context: {redact_diagnostics_text(res.stderr.strip())}"
+            )
+        endpoint = res.stdout.strip()
+        if endpoint and not endpoint.startswith("unix://"):
+            raise RunnerRefusedError(
+                f"refusing non-local Docker context endpoint {endpoint!r}; scale stack must run on a local daemon"
+            )
+
     def _check_existing_project_containers(self) -> None:
         res = self.exec_fn(
             [
@@ -810,6 +833,10 @@ class ScaleRunner:
         if os.environ.get("DOCKER_HOST", "").strip():
             raise RunnerRefusedError(
                 "refusing scale run while DOCKER_HOST is set in the environment"
+            )
+        if os.environ.get("DOCKER_CONTEXT", "").strip():
+            raise RunnerRefusedError(
+                "refusing scale run while DOCKER_CONTEXT is set in the environment"
             )
         self.compose_base = build_compose_base_argv(
             repo_root=self.config.repo_root,
@@ -983,6 +1010,10 @@ class ScaleRunner:
                     f"container:{container}",
                     "--entrypoint",
                     "python3",
+                    "-e",
+                    "GPG_KEY=",
+                    "-e",
+                    "PYTHON_GET_PIP_URL=",
                     "-v",
                     f"{preflight_script.resolve()}:/srv/scale/preflight.py:ro",
                     self.config.locust_image,
@@ -1086,6 +1117,7 @@ class ScaleRunner:
         teardown_ok = True
 
         try:
+            self._check_local_docker_context()
             self._check_existing_project_containers()
             out_dir.mkdir(parents=True, exist_ok=True)
             work_tmp = tempfile.TemporaryDirectory(prefix="scale-runner-")
@@ -1113,12 +1145,39 @@ class ScaleRunner:
             self._check_preempted()
             stack_started = True
             up_res = self.exec_fn(
-                [*self.compose_base, "up", "-d", "--wait"],
+                [
+                    *self.compose_base,
+                    "up",
+                    "-d",
+                    "--wait",
+                    "--wait-timeout",
+                    str(COMPOSE_UP_WAIT_TIMEOUT_SECONDS),
+                ],
                 cwd=self.config.repo_root,
-                timeout=600.0,
+                timeout=COMPOSE_UP_TIMEOUT_SECONDS,
             )
             if up_res.returncode != 0:
-                diag_reason = f"docker compose up failed (rc={up_res.returncode})"
+                combined_up = "\n".join(
+                    part.strip()
+                    for part in (up_res.stdout, up_res.stderr)
+                    if part and part.strip()
+                )
+                redacted_up = redact_diagnostics_text(combined_up)
+                if redacted_up:
+                    diag_dir = out_dir / "diagnostics"
+                    diag_dir.mkdir(parents=True, exist_ok=True)
+                    (diag_dir / "compose-up-error.txt").write_text(
+                        redacted_up[-64_000:].rstrip() + "\n", encoding="utf-8"
+                    )
+                    last_line = [
+                        ln.strip() for ln in redacted_up.splitlines() if ln.strip()
+                    ][-1]
+                    diag_reason = (
+                        f"docker compose up failed (rc={up_res.returncode}): "
+                        f"{last_line[:300]}"
+                    )
+                else:
+                    diag_reason = f"docker compose up failed (rc={up_res.returncode})"
                 print(f"scale_runner: {diag_reason}", file=sys.stderr)
                 exit_code = EXIT_RUNNER_ERROR
                 return exit_code

@@ -167,8 +167,10 @@ def _fi_collector_lag_script(collector_admin_url: str) -> str:
         + "inserted = vals.get('fi_collector_writer_rows_inserted_total', 0.0)\n"
         + "dead = vals.get('fi_collector_writer_rows_dead_lettered_total', 0.0)\n"
         + "lost = vals.get('fi_collector_writer_rows_lost_total', 0.0)\n"
+        + "if dead > 0 or lost > 0:\n"
+        + "    raise SystemExit(f'collector dropped rows (dead_lettered={int(round(dead))}, lost={int(round(lost))})')\n"
         + "usage_q = vals.get('fi_collector_usage_queue_depth', 0.0)\n"
-        + "lag = max(0, int(round(accepted - inserted - dead - lost)) + int(round(usage_q)))\n"
+        + "lag = max(0, int(round(accepted - inserted)) + int(round(usage_q)))\n"
         + "print(lag)\n"
     )
 
@@ -226,7 +228,8 @@ def _kafka_lag_shell(bootstrap: str, group: str, topic: str) -> str:
     _validate_ident("kafka group", group)
     _validate_ident("kafka topic", topic)
     # Sums numeric LAG column (column 6) for the target topic, outputting one integer.
-    # Prints 0 only when the group does not exist yet; uncommitted '-' lag or broker errors exit non-zero.
+    # Empty unread partitions ($4 == "-" and $5 == "0" and $6 == "-") contribute 0;
+    # non-empty unread partitions or broker errors exit non-zero.
     return (
         "out=$(/opt/kafka/bin/kafka-consumer-groups.sh "
         f"--bootstrap-server '{bootstrap}' --describe --group '{group}' 2>&1); rc=$?; "
@@ -234,7 +237,9 @@ def _kafka_lag_shell(bootstrap: str, group: str, topic: str) -> str:
         "printf '%s\\n' \"$out\" | grep -qi 'does not exist' && { echo 0; exit 0; }; "
         'exit "$rc"; fi; '
         f"printf '%s\\n' \"$out\" | awk -v topic='{topic}' "
-        "'$2 == topic { if ($6 ~ /^[0-9]+$/) { s += $6 } else { bad = 1 } } "
+        "'$2 == topic { if ($6 ~ /^[0-9]+$/) { s += $6 } "
+        'else if ($4 == "-" && $5 == "0" && $6 == "-") { s += 0 } '
+        "else { bad = 1 } } "
         "END { if (bad) exit 1; print s + 0 }'"
     )
 
@@ -277,7 +282,6 @@ def build_drain_config(
     collector_admin_url: str = "http://fi-collector:9464",
     temporal_address: str = "temporal:7233",
     kafka_bootstrap: str = "property-catalog-kafka:9092",
-    error_feed_kafka_group: str = "error-feed-omega-consumer",
     observed_attrs_kafka_group: str = "futureagi.observed-attributes.consumer.v1",
     timeout_seconds: int = 300,
     sets: Mapping[str, Any] | None = None,
@@ -380,18 +384,8 @@ def build_drain_config(
             "-c",
             _temporal_open_type_script(temporal_address, "AddScenarioColumnsWorkflow"),
         ],
-        "kafka_lag_error_feed_trace_available": [
-            "docker",
-            "exec",
-            kafka_container,
-            "sh",
-            "-c",
-            _kafka_lag_shell(
-                kafka_bootstrap,
-                error_feed_kafka_group,
-                "error-feed.trace-available.v1",
-            ),
-        ],
+        # No Kafka consumer for error-feed.trace-available.v1 exists in this repo;
+        # J4 drains via Postgres TraceInvestigation* checks and observed-attributes Kafka lag.
         "kafka_lag_observed_attributes": [
             "docker",
             "exec",

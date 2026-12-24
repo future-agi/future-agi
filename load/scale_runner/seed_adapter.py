@@ -131,13 +131,32 @@ def write_json_atomic(path: pathlib.Path, payload: Mapping[str, Any]) -> None:
     tmp.replace(path)
 
 
+def _require_scale_stack_env() -> None:
+    if os.environ.get("FUTURE_AGI_SCALE_STACK", "").strip() != "1":
+        raise RuntimeError(
+            "refusing to seed or reset outside the scale stack "
+            "(FUTURE_AGI_SCALE_STACK must be '1')"
+        )
+
+
+def _resolve_django_backend_dir(
+    script_path: pathlib.Path | None = None,
+    container_backend: pathlib.Path = pathlib.Path("/app/backend"),
+) -> str | None:
+    if container_backend.is_dir():
+        return str(container_backend)
+    parents = (script_path or pathlib.Path(__file__)).resolve().parents
+    if len(parents) > 2:
+        repo_backend = parents[2] / "futureagi"
+        if repo_backend.is_dir():
+            return str(repo_backend)
+    return None
+
+
 def _bootstrap_django() -> None:
-    for candidate in (
-        "/app/backend",
-        str(pathlib.Path(__file__).resolve().parents[2] / "futureagi"),
-    ):
-        if pathlib.Path(candidate).is_dir() and candidate not in sys.path:
-            sys.path.insert(0, candidate)
+    backend_dir = _resolve_django_backend_dir()
+    if backend_dir and backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.e2e")
     import django
 
@@ -146,6 +165,7 @@ def _bootstrap_django() -> None:
 
 def reset_synthetic_orgs() -> int:
     """Remove synthetic scale organizations from prior runs and clear Django caches."""
+    _require_scale_stack_env()
     from accounts.models import Organization, User
     from django.core.cache import cache
     from tfc.middleware.workspace_context import set_workspace_context
@@ -562,6 +582,7 @@ def seed_all(
     frontend_origin: str,
     reset_first: bool = True,
 ) -> dict[str, Any]:
+    _require_scale_stack_env()
     _bootstrap_django()
     if reset_first:
         reset_synthetic_orgs()

@@ -121,7 +121,13 @@ def _seed(
 
 def test_seed_all_creates_valid_agent_j3_dataset_j4_debug_and_j7_rl_release(
     tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("FUTURE_AGI_SCALE_STACK", raising=False)
+    with pytest.raises(RuntimeError, match="FUTURE_AGI_SCALE_STACK"):
+        seed_adapter.reset_synthetic_orgs()
+
+    monkeypatch.setenv("FUTURE_AGI_SCALE_STACK", "1")
     # Unrelated org must survive synthetic reset.
     bystander_org = Organization.objects.create(name="bystander-real-org")
 

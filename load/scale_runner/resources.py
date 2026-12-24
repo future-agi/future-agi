@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -23,6 +24,68 @@ DEFAULT_CLICKHOUSE_LIMIT_BYTES = 3 * 1024**3
 DEFAULT_HOST_RAM_BYTES = 32 * 1024**3
 DEFAULT_FINAL_READ_RETRIES = 3
 DEFAULT_FINAL_READ_RETRY_SLEEP_SECONDS = 1.0
+
+_SAFE_DOCKER_ENV_KEYS = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "XDG_RUNTIME_DIR",
+        "DOCKER_CONFIG",
+    }
+)
+
+LONG_RUNNING_SERVICES = frozenset(
+    {
+        "agentcc-gateway",
+        "attachments-origin",
+        "attachments-s3",
+        "backend",
+        "clickhouse",
+        "code-executor",
+        "fi-collector",
+        "fi-property-catalog-consumer",
+        "frontend",
+        "link-canary",
+        "link-worker-canary",
+        "minio",
+        "mock-daytona",
+        "mock-google",
+        "mock-llm",
+        "mock-slack",
+        "peerdb-catalog",
+        "peerdb-flow-api",
+        "peerdb-flow-snapshot-worker",
+        "peerdb-flow-worker",
+        "peerdb-minio",
+        "peerdb-server",
+        "peerdb-temporal",
+        "pgbouncer",
+        "postgres",
+        "property-catalog-kafka",
+        "redis",
+        "scale-omega-investigator",
+        "skills-fakes",
+        "temporal",
+    }
+)
+
+
+def build_safe_docker_env(
+    source_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Return a minimal allowlisted environment for resource-sampling docker calls."""
+    src = os.environ if source_env is None else source_env
+    return {k: v for k, v in src.items() if k in _SAFE_DOCKER_ENV_KEYS}
+
+
+def _is_long_running_service(name: str) -> bool:
+    return name in LONG_RUNNING_SERVICES or name.startswith("worker-")
 
 
 class ResourceCoverageError(RuntimeError):
@@ -185,10 +248,28 @@ def parse_docker_inspect_containers(json_text: str) -> list[dict[str, Any]]:
         name = str(service_name or raw_name or item.get("Id", "")[:12])
         state = item.get("State") or {}
         host_cfg = item.get("HostConfig") or {}
+        raw_status = state.get("Status")
+        raw_running = state.get("Running")
+        if raw_status is not None and str(raw_status).strip():
+            status = str(raw_status).strip().lower()
+            running = (
+                bool(raw_running)
+                if isinstance(raw_running, bool)
+                else (status == "running")
+            )
+        elif isinstance(raw_running, bool):
+            running = raw_running
+            status = "running" if running else "exited"
+        else:
+            running = True
+            status = "running"
         out.append(
             {
                 "id": str(item.get("Id") or ""),
                 "name": name,
+                "status": status,
+                "running": running,
+                "exit_code": int(state.get("ExitCode", 0) or 0),
                 "oom_killed": bool(state.get("OOMKilled", False)),
                 "restart_count": max(0, int(item.get("RestartCount", 0) or 0)),
                 "pid": max(0, int(state.get("Pid", 0) or 0)),
@@ -230,6 +311,8 @@ class ContainerSample:
     cgroup_oom_kill: int = 0
     memory_peak_bytes: int = 0
     memory_limit_bytes: int = 0
+    status: str = "running"
+    exit_code: int = 0
 
 
 class ResourceTracker:
@@ -255,6 +338,7 @@ class ResourceTracker:
         self.ch_pool_wait_timeouts = 0
         self.pin_threshold_pct = float(pin_threshold_pct)
         self._containers: dict[str, dict[str, Any]] = {}
+        self._seen_running: set[str] = set()
         self._prev_cpu: dict[int, tuple[int, int]] | None = None
         self._prev_cpu_ts: float | None = None
         self._current_pin_streak: float = 0.0
@@ -285,15 +369,22 @@ class ResourceTracker:
             hold_active = self._in_hold if in_hold is None else bool(in_hold)
             for item in containers:
                 entry = self._containers.get(item.name)
+                status = str(item.status or "running").strip().lower()
                 if entry is None:
                     entry = {
                         "name": item.name,
+                        "status": status,
+                        "exit_code": int(item.exit_code),
                         "oom_killed": False,
                         "restart_count": 0,
                         "cgroup_oom_kill": 0,
                         "memory_peak_bytes": 0,
                     }
                     self._containers[item.name] = entry
+                if status == "running":
+                    self._seen_running.add(item.name)
+                entry["status"] = status
+                entry["exit_code"] = int(item.exit_code)
                 entry["oom_killed"] = bool(entry["oom_killed"] or item.oom_killed)
                 entry["restart_count"] = max(
                     entry["restart_count"], max(0, int(item.restart_count))
@@ -355,6 +446,24 @@ class ResourceTracker:
                 self._prev_cpu = dict(cpu_jiffies)
                 self._prev_cpu_ts = float(timestamp)
 
+    def stopped_long_running(self) -> list[dict[str, Any]]:
+        """Return containers that stopped unexpectedly during or before the run."""
+        with self._lock:
+            stopped: list[dict[str, Any]] = []
+            for name in sorted(self._containers):
+                entry = self._containers[name]
+                status = str(entry.get("status") or "running")
+                exit_code = int(entry.get("exit_code", 0) or 0)
+                if status == "running":
+                    continue
+                if (
+                    name in self._seen_running
+                    or exit_code != 0
+                    or _is_long_running_service(name)
+                ):
+                    stopped.append(dict(entry))
+            return stopped
+
     def to_resources_dict(self) -> dict[str, Any]:
         with self._lock:
             containers = [
@@ -390,6 +499,7 @@ def _default_run_cmd(argv: Sequence[str], timeout: float = 10.0) -> tuple[int, s
     try:
         proc = subprocess.run(
             list(argv),
+            env=build_safe_docker_env(),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -531,6 +641,8 @@ class ResourceSampler:
                     cgroup_oom_kill=cg_oom,
                     memory_peak_bytes=mem_peak,
                     memory_limit_bytes=item["memory_limit_bytes"],
+                    status=item["status"],
+                    exit_code=item["exit_code"],
                 )
             )
         return samples
@@ -799,6 +911,16 @@ class ResourceSampler:
                     raise ResourceCoverageError(
                         "resource sampler failed to read required sources: "
                         + ", ".join(missing),
+                        doc,
+                    )
+                stopped = self.tracker.stopped_long_running()
+                if stopped:
+                    detail = ", ".join(
+                        f"{c['name']}(status={c['status']}, exit_code={c['exit_code']})"
+                        for c in stopped
+                    )
+                    raise ResourceCoverageError(
+                        f"long-running service(s) stopped during run: {detail}",
                         doc,
                     )
             return doc
