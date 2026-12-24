@@ -102,7 +102,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -293,7 +293,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -471,7 +471,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -710,7 +710,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout and apply.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, true)
 	defer cancel()
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
@@ -734,7 +734,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -806,6 +806,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer audioStream.Close()
+	models.StreamStarted(ctx)
 
 	rc.ResolvedModel = rc.SpeechRequest.Model
 	rc.SetMetadata("input_characters", strconv.Itoa(utf8.RuneCountInString(rc.SpeechRequest.Input)))
@@ -857,12 +858,16 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 			}
 			// Headers are already sent, so a cut-off clip is reported in-band
 			// instead of being closed out as complete, and recorded as the
-			// upstream failure it is (502), not the read error's 200. The
-			// client gets a fixed message; the read error can name the URL
-			// the provider was called with, so only the operator log keeps
-			// it, with its credentials removed.
+			// upstream failure it is (502, or 504 for a provider that went
+			// silent), not the read error's 200. The client gets a fixed
+			// message; the read error can name the URL the provider was
+			// called with, so only the operator log keeps it, with its
+			// credentials removed.
 			slog.Warn("error reading audio stream", "request_id", rc.RequestID, "error", rc.LoggedError(readErr))
-			apiErr := models.ErrUpstreamProvider(0, "failed to read speech stream")
+			apiErr := common.ReadError(readErr, 0, "speech stream read")
+			if apiErr.Status != http.StatusGatewayTimeout {
+				apiErr = models.ErrUpstreamProvider(0, "failed to read speech stream")
+			}
 			rc.AddError(apiErr)
 			sse.WriteError(apiErr)
 			finalize(false)

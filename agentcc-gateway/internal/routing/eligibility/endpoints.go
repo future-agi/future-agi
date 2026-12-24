@@ -87,18 +87,31 @@ func (v *Verdict) EndpointSet(max int) []*catalog.Endpoint {
 	return set
 }
 
+// LowestLimits is the lowest maximum output and context length that set's
+// endpoints publish, 0 where none does: the upstream may serve a request from
+// any of them.
+func LowestLimits(set []*catalog.Endpoint) (maxOutput, context int) {
+	lower := func(have, n int) int {
+		if n > 0 && (have == 0 || n < have) {
+			return n
+		}
+		return have
+	}
+	for _, e := range set {
+		maxOutput, context = lower(maxOutput, e.MaxCompletion), lower(context, e.ContextLength)
+	}
+	return maxOutput, context
+}
+
 // PriceCard is e's price card, read from the catalog version snapshotID.
 func PriceCard(e *catalog.Endpoint, snapshotID string) models.PriceCard {
 	src := models.PriceSourceCatalog
 	if e.Source == catalog.SourcePriceCard {
 		src = models.PriceSourcePriceCard
 	}
-	p := e.Prices
-	return models.PriceCard{
-		Prompt: p.Prompt, Completion: p.Completion, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite,
-		Request: p.Request, Image: p.Image, WebSearch: p.WebSearch, Reasoning: p.Reasoning,
-		Source: src, SnapshotID: snapshotID,
-	}
+	card := e.Prices.Card(e.PriceTiers)
+	card.Source, card.SnapshotID = src, snapshotID
+	return card
 }
 
 // Source is one managed source of a canonical model: the provider that

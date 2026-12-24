@@ -9,10 +9,17 @@ import {
   within,
 } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
+import { handleError } from "src/utils/queryErrorHandler";
 import CustomPropertySection from "./CustomPropertySection";
 
 // Schema writes require Owner/Admin; metadata validation is also open to readers.
-const state = vi.hoisted(() => ({ orgLevel: 8, validate: vi.fn() }));
+const state = vi.hoisted(() => ({
+  orgLevel: 8,
+  validate: vi.fn(),
+  post: vi.fn(),
+}));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: state.orgLevel }),
 }));
@@ -25,7 +32,18 @@ vi.mock("ag-grid-react", () => ({
   }),
 }));
 
-vi.mock("./hooks/useCustomProperties", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
+
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, default: { ...actual.default, post: state.post } };
+});
+
+vi.mock("./hooks/useCustomProperties", async (importOriginal) => ({
+  useCreateCustomProperty: (await importOriginal()).useCreateCustomProperty,
   useCustomProperties: () => ({
     data: [
       {
@@ -42,7 +60,6 @@ vi.mock("./hooks/useCustomProperties", () => ({
     error: null,
     refetch: vi.fn(),
   }),
-  useCreateCustomProperty: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateCustomProperty: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteCustomProperty: () => ({ mutate: vi.fn(), isPending: false }),
   useValidateCustomProperties: () => ({
@@ -106,6 +123,66 @@ describe("CustomPropertySection", () => {
       expect(within(dialog).getByText(/Passed validation/)).toBeInTheDocument();
     },
   );
+
+  it("shows a refused name under Name, not in a toast, until it is changed", async () => {
+    const taken = "A property with this name already exists.";
+    state.post.mockRejectedValue({
+      statusCode: 400,
+      result: `name: ${taken}`,
+      details: { name: [taken] },
+    });
+    const user = userEvent.setup();
+    render(
+      <HelmetProvider>
+        <CustomPropertySection />
+      </HelmetProvider>,
+      {
+        queryClient: new QueryClient({
+          mutationCache: new MutationCache({ onError: handleError }),
+        }),
+      },
+    );
+    await user.click(screen.getByRole("button", { name: "Add property" }));
+    const name = screen.getByLabelText(/^Name/);
+    await user.type(name, "priority");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(name).toHaveAccessibleDescription(taken));
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    await user.type(name, "2");
+    expect(name).not.toHaveAccessibleDescription(taken);
+  });
+
+  it("says a name was refused in a toast when the form was closed before the answer", async () => {
+    let refuse;
+    state.post.mockReturnValue(
+      new Promise((_, reject) => {
+        refuse = reject;
+      }),
+    );
+    const user = userEvent.setup();
+    render(
+      <HelmetProvider>
+        <CustomPropertySection />
+      </HelmetProvider>,
+      {
+        queryClient: new QueryClient({
+          mutationCache: new MutationCache({ onError: handleError }),
+        }),
+      },
+    );
+    await user.click(screen.getByRole("button", { name: "Add property" }));
+    await user.type(screen.getByLabelText(/^Name/), "priority");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const taken = "A property with this name already exists.";
+    refuse({
+      statusCode: 400,
+      result: `name: ${taken}`,
+      details: { name: [taken] },
+    });
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalledTimes(1));
+    expect(enqueueSnackbar.mock.calls[0][0]).toContain(taken);
+  });
 
   it("uses all saved schemas despite a list filter and resets the draft when reopened", async () => {
     const user = userEvent.setup();

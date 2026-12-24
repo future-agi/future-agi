@@ -27,6 +27,7 @@ from agentcc.services.config_push import (
 )
 from agentcc.services.guardrail_sync import (
     ActiveVersionConflictError,
+    lock_org_config_writer,
     push_active_org_config,
     sync_guardrail_policies,
 )
@@ -352,6 +353,9 @@ class AgentccGuardrailPolicyViewSet(
         """Sync policies to gateway. Returns True on success, False on failure."""
         try:
             with transaction.atomic():
+                # Before the config row, in the order every other save uses.
+                lock_org_payload(org)
+                lock_org_config_writer(org)
                 candidates = AgentccOrgConfig.no_workspace_objects.filter(
                     organization=org, is_active=True, deleted=False
                 )

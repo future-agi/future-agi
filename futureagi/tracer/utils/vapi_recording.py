@@ -11,8 +11,7 @@ import os
 import uuid
 import zlib
 from contextlib import nullcontext
-from datetime import datetime
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime
 from typing import Any, Iterable, Optional
 from urllib.parse import urlparse
 
@@ -838,14 +837,22 @@ class VapiRecordingService:
 
     @staticmethod
     def _coerce_log_datetime(payload: dict[str, Any]) -> Optional[str]:
-        ts = payload.get("timestamp") or payload.get("time")
-        if isinstance(ts, (int, float)):
+        timestamp_value = payload.get("timestamp")
+        if isinstance(timestamp_value, (int, float)) and not isinstance(
+            timestamp_value, bool
+        ):
             try:
                 return datetime.fromtimestamp(
-                    ts / 1_000_000_000, tz=dt_timezone.utc
+                    timestamp_value / 1_000_000_000, tz=UTC
                 ).isoformat()
             except (OverflowError, OSError, ValueError):
-                return None
+                pass
+        time_value = payload.get("time")
+        if isinstance(time_value, (int, float)) and not isinstance(time_value, bool):
+            try:
+                return datetime.fromtimestamp(time_value / 1000, tz=UTC).isoformat()
+            except (OverflowError, OSError, ValueError):
+                pass
         iso_value = payload.get("ts")
         if isinstance(iso_value, str):
             try:

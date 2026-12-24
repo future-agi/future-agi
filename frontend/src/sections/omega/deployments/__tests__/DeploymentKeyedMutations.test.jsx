@@ -4,10 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
-import {
-  DeploymentEnvSecretsPane,
-  DeploymentRevisionsPane,
-} from "../detail/DeploymentLiveWorkspace";
+import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
+import RevisionsTab from "../detail/RevisionsTab";
 import {
   CONFLICT_COPY,
   SCALE_CONFLICT_COPY,
@@ -92,7 +90,7 @@ describe("Keyed deployment mutations and conflict handling", () => {
     expect(dialog).toHaveTextContent("Redeploy revision 2?");
     // The switch stops the serving container first, so the dialog says so.
     expect(within(dialog).getByTestId("switchover-note")).toHaveTextContent(
-      "The agent is without service for about 3 seconds while revision 2 starts",
+      "The agent gives no answers while revision 2 starts",
     );
 
     await userEvent.click(within(dialog).getByTestId("confirm-redeploy"));
@@ -200,8 +198,8 @@ describe("Keyed deployment mutations and conflict handling", () => {
       }),
     );
 
-    renderDeployments(<DeploymentRevisionsPane deployment={dep} />, { api });
-    await userEvent.click(screen.getByTestId("rollback-to-1"));
+    renderDeployments(<RevisionsTab deployment={dep} />, { api });
+    await userEvent.click(screen.getByTestId("rollback"));
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(within(dialog).getByTestId("confirm-rollback"));
 

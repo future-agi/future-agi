@@ -1,4 +1,4 @@
-import React, { useId } from "react";
+import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -8,6 +8,7 @@ import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useParams } from "react-router-dom";
 
+import { ConfirmDialog } from "src/components/custom-dialog";
 import { RouterLink } from "src/routes/components";
 
 import { hubPaths } from "./constants";
@@ -34,6 +35,7 @@ import {
   HubSkeletonPage,
   HubState,
 } from "./components/HubStates";
+import { NO_ANSWER, problemText } from "./components/PublisherSettings";
 import StatusTimeline, {
   StatusChip,
   StepTracker,
@@ -56,6 +58,10 @@ function title(row) {
     ? `${row.publisher}/… (manifest not read yet)`
     : `${row.publisher}/…`;
 }
+
+// What withdrawing costs. Nothing brings a withdrawn upload back.
+const withdrawText = (status) =>
+  `${status === "in_review" ? "It loses its place in the review queue. " : ""}This cannot be undone. To publish this version later, upload it again; the checks and the review then start from the beginning.`;
 
 // The ids the findings of a failed upload carry, so each failed check in
 // the Automated checks list links down to its own.
@@ -251,6 +257,7 @@ export default function HubSubmissionPage() {
   // My submissions, read as its page reads it, so the two share one answer.
   const mine = useMySubmissions(undefined, { live: uploads !== "unchecked" });
   const withdraw = useWithdraw(id);
+  const [withdrawing, setWithdrawing] = useState(false);
   const row = submission.data;
   const back = { href: hubPaths.submissions, label: "My submissions" };
 
@@ -498,20 +505,51 @@ export default function HubSubmissionPage() {
             color="inherit"
             size="small"
             variant="outlined"
-            disabled={withdraw.isPending}
-            onClick={() => withdraw.mutate()}
+            onClick={() => {
+              withdraw.reset();
+              setWithdrawing(true);
+            }}
             data-testid="hub-withdraw"
             sx={{ borderColor: "divider" }}
           >
             Withdraw this submission
           </Button>
-          {withdraw.isError && (
-            <Alert severity="error" sx={{ mt: 1 }}>
-              {withdraw.error.message}
-            </Alert>
-          )}
         </Box>
       )}
+      <ConfirmDialog
+        open={withdrawing}
+        title="Withdraw this submission?"
+        onClose={() => !withdraw.isPending && setWithdrawing(false)}
+        closeDisabled={withdraw.isPending}
+        content={
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+            <Typography typography="s2">{withdrawText(row.status)}</Typography>
+            {withdraw.isError && (
+              <Alert severity="error">
+                {problemText(
+                  withdraw.error,
+                  `The submission was not withdrawn. ${NO_ANSWER}`,
+                )}
+              </Alert>
+            )}
+          </Box>
+        }
+        action={
+          <Button
+            variant="contained"
+            color="error"
+            disabled={withdraw.isPending}
+            onClick={() =>
+              withdraw.mutate(undefined, {
+                onSuccess: () => setWithdrawing(false),
+              })
+            }
+            data-testid="hub-withdraw-confirm"
+          >
+            Withdraw
+          </Button>
+        }
+      />
     </HubFrame>
   );
 }

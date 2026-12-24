@@ -29,6 +29,8 @@ type CallEstimate struct {
 	// Model is the one the estimate is for: Attempt.Model, or the one the
 	// request names.
 	Model string
+	// LongPrompt reports that a price for long prompts raises USD.
+	LongPrompt bool
 }
 
 // strict reports whether the call is held to budgets.admission_estimate (admit):
@@ -120,7 +122,17 @@ func worstCaseMessage(level, key string, estimate, remaining float64) string {
 	if level != "org" {
 		name = fmt.Sprintf("%s '%s' budget", level, key)
 	}
-	return fmt.Sprintf("%s: this request's worst-case cost $%s exceeds the $%s left", name, usdAmount(estimate), usdAmount(remaining))
+	return name + ": this request's worst-case cost " + exceedsLeft(estimate, remaining)
+}
+
+// exceedsLeft compares an estimate with what is left, to the micro-dollar when
+// two decimals show the same amount.
+func exceedsLeft(estimate, left float64) string {
+	cost, rest := usdAmount(estimate), usdAmount(left)
+	if cost == rest {
+		cost, rest = fmt.Sprintf("%.6f", estimate), fmt.Sprintf("%.6f", left)
+	}
+	return "$" + cost + " exceeds the $" + rest + " left"
 }
 
 // ledgerUnreadableRefusal is the 503 of a blocking level whose shared ledger

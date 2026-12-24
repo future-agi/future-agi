@@ -215,7 +215,7 @@ if ($envIsLink) {
 }
 
 if (-not (Test-Path '.env')) {
-  # Written through Write-EnvLines (no inherited BOM, owner-only on Linux and macOS).
+  # Written through Write-EnvLines (no inherited BOM, owner-only permissions).
   Write-EnvLines ([System.IO.File]::ReadAllLines((Join-Path (Get-Location) '.env.example')))
   Ok "Created .env from .env.example"
 } else {

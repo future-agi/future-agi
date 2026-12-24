@@ -8,7 +8,7 @@
 
 import { OMEGA_STATE } from "src/sections/omega/shared/omegaStates";
 
-import { RESERVED_ENV_NAMES } from "./settingsForm";
+import { RESERVED_ENV_NAMES } from "./envNames";
 import { SECRET_NAME_PATTERN, reservedNameReason } from "./vaultNames";
 
 export const SECRET_KINDS = [
