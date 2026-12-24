@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -9,10 +9,7 @@ import Typography from "@mui/material/Typography";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import Section from "../components/Section";
-import {
-  HOSTED_SANDBOX_RATES,
-  SANDBOX_GPU_TIERS,
-} from "../lib/pricing";
+import { HOSTED_SANDBOX_RATES, SANDBOX_GPU_TIERS } from "../lib/pricing";
 
 const CPU_OPTIONS = [0.5, 1, 2, 4, 8, 16];
 const RAM_GIB_OPTIONS = [1, 2, 4, 8, 16, 32];
@@ -126,10 +123,29 @@ function formatAppliedMemory(memoryMb) {
   return `${Math.round(memoryMb)} MiB`;
 }
 
-function formatResizeError(err) {
+/**
+ * No answer, one that broke off (the browser's TypeError), or a gateway that
+ * gave up: the server may have done it all the same.
+ */
+const NO_ANSWER_CODES = new Set([
+  "network_error",
+  "malformed_response",
+  "omega_remote_timeout",
+  "omega_remote_unreachable",
+  "omega_gateway_failure",
+]);
+const isUnanswered = (err) =>
+  err?.name === "TypeError" ||
+  err?.status === 504 ||
+  (err?.status === 502 && !err.code) ||
+  NO_ANSWER_CODES.has(err?.code);
+
+function formatResizeError(err, hasPlan) {
   const status = err?.status;
   const code = String(err?.code || err?.error?.code || "").toLowerCase();
   const message = err?.message || "";
+  if (isUnanswered(err))
+    return "It is not known whether the size was changed. This page asks for the size again by itself, and this message goes once the new size is there.";
   const { field, max } = err?.detail ?? {};
   if (Number.isFinite(max) && (field === "cpu" || field === "memoryMb")) {
     const most = field === "cpu" ? `${max} vCPU` : formatAppliedMemory(max);
@@ -140,6 +156,7 @@ function formatResizeError(err) {
     code === "quota_exceeded" ||
     /quota[_\s-]*exceeded/i.test(message)
   ) {
+    if (!hasPlan) return message || "This size is not allowed here.";
     return message
       ? `Plan quota exceeded: ${message}`
       : "Plan quota exceeded for the requested CPU, memory, or GPU resources.";
@@ -149,6 +166,19 @@ function formatResizeError(err) {
   }
   return message || "Failed to apply live resize.";
 }
+
+/** The server compares with the size it really had; this page may be behind. */
+const DIRECTIONS = Object.freeze({
+  upscale: "Upscale",
+  downscale: "Downscale",
+  unchanged: "Unchanged",
+});
+
+/** What was picked, when it is still offered and not what it has now. */
+const change = (picked, current, offered) =>
+  picked !== null && picked !== current && offered.includes(picked)
+    ? picked
+    : null;
 
 /**
  * Live vertical resize control for CPU, memory, and host-supported GPU tiers.
@@ -167,19 +197,33 @@ export default function LiveResizePanel({
   const initialCpu = Number(sandbox?.limits?.cpus ?? 2);
   const initialGib = toGib(sandbox?.limits?.memoryMb ?? 4096);
   const initialGpu = sandbox?.gpu || "none";
-  // Only what was picked is kept: anything else is the size it has now.
   const [pickedCpu, setCpu] = useState(null);
   const [pickedGib, setRamGib] = useState(null);
-  const cpu = pickedCpu ?? initialCpu;
-  const ramGib = pickedGib ?? initialGib;
+  const [pickedGpu, setGpu] = useState(null);
+  // The server then refuses every other size, also its named ones.
+  const fixed = caps?.customLimits === false;
+  const asleep = Boolean(sandbox?.state) && sandbox.state !== "active";
+  // Nothing can be picked then, so the box shows the size the sandbox has.
+  const closed = fixed || asleep;
+  const canMakeAnother =
+    !caps?.createRefusal &&
+    (caps?.sizes ?? [{}]).some(
+      (size) =>
+        size.available !== false &&
+        (size.cpus !== initialCpu || size.memoryMb !== initialGib * 1024),
+    );
   const cpuChoices = choices(CPU_OPTIONS, initialCpu, caps?.limits?.max?.cpus);
   const ramChoices = choices(
     RAM_GIB_OPTIONS,
     initialGib,
     toGib(caps?.limits?.max?.memoryMb),
   );
-  const asleep = Boolean(sandbox?.state) && sandbox.state !== "active";
-  const [gpu, setGpu] = useState(initialGpu);
+  // Only what was picked is sent. The rest is left to the server: somebody else
+  // may have changed it since this page last looked.
+  const newCpu = closed ? null : change(pickedCpu, initialCpu, cpuChoices);
+  const newGib = closed ? null : change(pickedGib, initialGib, ramChoices);
+  const cpu = newCpu ?? initialCpu;
+  const ramGib = newGib ?? initialGib;
   const [receipt, setReceipt] = useState(null);
   const [resizeError, setResizeError] = useState(null);
   const [applying, setApplying] = useState(false);
@@ -189,15 +233,25 @@ export default function LiveResizePanel({
     [caps, initialGpu],
   );
   const canSelectGpu = offeredGpuTiers.length > 0;
-  const effectiveGpu = canSelectGpu ? gpu : "none";
+  const newGpu = closed
+    ? null
+    : change(
+        pickedGpu,
+        initialGpu,
+        offeredGpuTiers.map((tier) => tier.id),
+      );
+  const gpu = newGpu ?? initialGpu;
+  const gpuChanged = newGpu !== null;
+  const changed = newCpu !== null || newGib !== null || gpuChanged;
+  const locked = applying || closed;
 
   const initialGpuRate = useMemo(
     () => GPU_TIERS.find((g) => g.id === initialGpu)?.hourlyUsd ?? 0,
     [initialGpu],
   );
   const gpuRate = useMemo(
-    () => GPU_TIERS.find((g) => g.id === effectiveGpu)?.hourlyUsd ?? 0,
-    [effectiveGpu],
+    () => GPU_TIERS.find((g) => g.id === gpu)?.hourlyUsd ?? 0,
+    [gpu],
   );
   const nextHourly = cpu * RATE_VCPU + ramGib * RATE_GIB + gpuRate;
   const currentHourly =
@@ -206,16 +260,33 @@ export default function LiveResizePanel({
   const direction =
     delta > 0.0001 ? "Upscale" : delta < -0.0001 ? "Downscale" : "Unchanged";
 
+  // Once the sandbox has what was picked, whoever changed it, no choice is
+  // left. A message about a change was about the size before.
+  useEffect(() => {
+    const unlessItIs = (current) => (picked) =>
+      picked === current ? null : picked;
+    setCpu(unlessItIs(initialCpu));
+    setRamGib(unlessItIs(initialGib));
+    setGpu(unlessItIs(initialGpu));
+    setResizeError(null);
+  }, [initialCpu, initialGib, initialGpu]);
+  /** Picking the size it has is no choice, also when that size changes later. */
+  const pick = (set, current) => (value) => {
+    set(value === current ? null : value);
+    setResizeError(null);
+  };
+  const pickCpu = pick(setCpu, initialCpu);
+  const pickGib = pick(setRamGib, initialGib);
+  const pickGpu = pick(setGpu, initialGpu);
+
   const handleApply = async () => {
     setApplying(true);
     setResizeError(null);
-    const nextGpu = effectiveGpu === "none" ? null : effectiveGpu;
-    const currentGpu = initialGpu === "none" ? null : initialGpu;
-    const gpuChanged = nextGpu !== currentGpu;
-    const detachingGpu = gpuChanged && currentGpu !== null && nextGpu === null;
+    const nextGpu = gpu === "none" ? null : gpu;
+    const detachingGpu = gpuChanged && nextGpu === null;
     const payload = {
-      cpu,
-      memoryMb: Math.round(ramGib * 1024),
+      ...(newCpu === null ? {} : { cpu: newCpu }),
+      ...(newGib === null ? {} : { memoryMb: Math.round(newGib * 1024) }),
       ...(gpuChanged ? { gpu: nextGpu } : {}),
     };
     try {
@@ -227,9 +298,7 @@ export default function LiveResizePanel({
           ? await api.resize(sandbox.id, payload, { allowGpuDetach: true })
           : await api.resize(sandbox.id, payload);
       } else {
-        throw new Error(
-          "Live resize API is not available on this deployment.",
-        );
+        throw new Error("Live resize API is not available on this deployment.");
       }
       if (response && typeof response === "object" && response.error) {
         const err = new Error(
@@ -273,7 +342,7 @@ export default function LiveResizePanel({
         ].find((rate) => typeof rate === "number") ?? null;
 
       setReceipt({
-        direction,
+        direction: DIRECTIONS[response?.resize?.direction] ?? direction,
         hasServerLimits: serverCpu !== null || serverMemMb !== null,
         cpu: serverCpu,
         memoryMb: serverMemMb,
@@ -283,10 +352,12 @@ export default function LiveResizePanel({
       });
       setCpu(null);
       setRamGib(null);
+      setGpu(null);
       onResized?.(response?.sandbox ?? null);
     } catch (err) {
       setReceipt(null);
-      setResizeError(formatResizeError(err));
+      setResizeError(formatResizeError(err, showRate));
+      if (isUnanswered(err)) onResized?.(null);
     } finally {
       setApplying(false);
     }
@@ -320,7 +391,8 @@ export default function LiveResizePanel({
             size="small"
             label="vCPU"
             value={cpu}
-            onChange={(e) => setCpu(Number(e.target.value))}
+            disabled={locked}
+            onChange={(e) => pickCpu(Number(e.target.value))}
             inputProps={{ "data-testid": "resize-cpu-select" }}
           >
             {cpuChoices.map((v) => (
@@ -334,7 +406,8 @@ export default function LiveResizePanel({
             size="small"
             label="Memory"
             value={ramGib}
-            onChange={(e) => setRamGib(Number(e.target.value))}
+            disabled={locked}
+            onChange={(e) => pickGib(Number(e.target.value))}
             inputProps={{ "data-testid": "resize-ram-select" }}
           >
             {ramChoices.map((v) => (
@@ -349,7 +422,8 @@ export default function LiveResizePanel({
               size="small"
               label="GPU accelerator"
               value={gpu}
-              onChange={(e) => setGpu(e.target.value)}
+              disabled={locked}
+              onChange={(e) => pickGpu(e.target.value)}
               inputProps={{ "data-testid": "resize-gpu-select" }}
             >
               {offeredGpuTiers.map((tier) => (
@@ -370,7 +444,8 @@ export default function LiveResizePanel({
             color="text.secondary"
             data-testid="resize-gpu-unavailable"
           >
-            CPU-only host: GPU accelerators are not advertised on this deployment.
+            CPU-only host: GPU accelerators are not advertised on this
+            deployment.
           </Typography>
         )}
 
@@ -399,29 +474,34 @@ export default function LiveResizePanel({
                 Estimated rate: ${nextHourly.toFixed(3)}/h ({direction})
               </Typography>
             )}
-            <Typography
-              typography="s3"
-              color="text.secondary"
-              sx={{ fontFamily: "monospace" }}
-            >
-              omega sandbox resize {sandbox.id} --cpu {cpu} --memory{" "}
-              {Math.round(ramGib * 1024)}
-              {effectiveGpu !== "none" ? ` --gpu ${effectiveGpu}` : ""}
-            </Typography>
+            {changed && (
+              <Typography
+                typography="s3"
+                color="text.secondary"
+                sx={{ fontFamily: "monospace" }}
+              >
+                omega sandbox resize {sandbox.id}
+                {newCpu !== null ? ` --cpu ${cpu}` : ""}
+                {newGib !== null
+                  ? ` --memory ${Math.round(ramGib * 1024)}`
+                  : ""}
+                {gpuChanged ? ` --gpu ${gpu}` : ""}
+              </Typography>
+            )}
           </Box>
           <Button
             size="small"
             variant="contained"
             color="primary"
             onClick={handleApply}
-            disabled={applying || asleep}
+            disabled={locked || !changed}
             data-testid="resize-apply-button"
           >
             {applying ? "Applying..." : "Apply live resize"}
           </Button>
         </Box>
 
-        {asleep && (
+        {asleep && !fixed && (
           <Typography
             typography="s2"
             color="text.secondary"
@@ -431,8 +511,31 @@ export default function LiveResizePanel({
             first.
           </Typography>
         )}
+        {fixed && (
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="resize-fixed"
+          >
+            {canMakeAnother
+              ? "Only the named sizes are offered here, so a sandbox keeps the size it has now. To get another size, make a new sandbox."
+              : "The size of a sandbox can't be changed here. It keeps the size it has now."}
+          </Typography>
+        )}
+        {newGib !== null && newGib < initialGib && (
+          <Typography
+            typography="s2"
+            color="warning.main"
+            data-testid="resize-less-memory"
+          >
+            Programs in this sandbox that use more than{" "}
+            {formatAppliedMemory(Math.round(newGib * 1024))} now can be ended by
+            this.
+          </Typography>
+        )}
 
-        {resizeError && (
+        {/* Not when the sandbox got the size before the message came. */}
+        {resizeError && changed && (
           <Alert severity="error" data-testid="resize-error">
             {resizeError}
           </Alert>
@@ -443,7 +546,9 @@ export default function LiveResizePanel({
             {receipt.hasServerLimits ? (
               <>
                 {receipt.direction} applied at {receipt.at}:{" "}
-                {receipt.cpu !== null ? `${receipt.cpu} vCPU` : "vCPU unchanged"}
+                {receipt.cpu !== null
+                  ? `${receipt.cpu} vCPU`
+                  : "vCPU unchanged"}
                 {" / "}
                 {receipt.memoryMb !== null
                   ? formatAppliedMemory(receipt.memoryMb)

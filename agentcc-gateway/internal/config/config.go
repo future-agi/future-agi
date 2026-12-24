@@ -58,6 +58,7 @@ type Config struct {
 	Routing       RoutingConfig             `yaml:"routing" json:"routing"`
 	RBAC          RBACConfig                `yaml:"rbac" json:"rbac"`
 	Budgets       BudgetsConfig             `yaml:"budgets" json:"budgets"`
+	Batches       BatchesConfig             `yaml:"batches" json:"batches"`
 	Audit         AuditConfig               `yaml:"audit" json:"audit"`
 	OTel          OTelConfig                `yaml:"otel" json:"otel"`
 	Prometheus    PrometheusConfig          `yaml:"prometheus" json:"prometheus"`
@@ -77,6 +78,7 @@ type Config struct {
 	MCP           MCPConfig                 `yaml:"mcp" json:"mcp"`
 	A2A           A2AConfig                 `yaml:"a2a" json:"a2a"`
 	Redis         RedisStateConfig          `yaml:"redis" json:"redis"`
+	StateDir      StateDirConfig            `yaml:"state_dir" json:"state_dir"`
 	Managed       ManagedConfig             `yaml:"managed" json:"managed"`
 	Catalog       CatalogConfig             `yaml:"catalog" json:"catalog"`
 	Generations   GenerationsConfig         `yaml:"generations" json:"generations"`
@@ -1284,11 +1286,12 @@ type CacheConfig struct {
 	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
-// SemanticCacheConfig controls semantic similarity caching.
+// SemanticCacheConfig controls the text-match (L2) cache, which answers a
+// prompt from a stored one with the same words in the same order.
 type SemanticCacheConfig struct {
 	Enabled    bool           `yaml:"enabled" json:"enabled"`
 	Backend    string         `yaml:"backend" json:"backend"`     // "memory" (default), "qdrant", "weaviate", "pinecone"
-	Threshold  float64        `yaml:"threshold" json:"threshold"` // 0.0-1.0 cosine similarity
+	Threshold  float64        `yaml:"threshold" json:"threshold"` // accepted, has no effect
 	Dimensions int            `yaml:"dimensions" json:"dimensions"`
 	MaxEntries int            `yaml:"max_entries" json:"max_entries"`
 	Qdrant     QdrantConfig   `yaml:"qdrant" json:"qdrant"`
@@ -2771,10 +2774,12 @@ func loadFromEnv(cfg *Config) {
 		}
 	}
 
+	cfg.StateDir.loadEnv()
 	envInt("AGENTCC_CACHE_MAX_SIZE_BYTES", &cfg.Cache.MaxSizeBytes)
 	envInt("AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES", &cfg.Cache.Semantic.MaxSizeBytes)
 
 	loadCatalogueFamiliesEnv(cfg)
+	cfg.Batches.loadEnv()
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
 		cfg.Managed.UpstreamUserHashKey = v
 	}
@@ -2869,6 +2874,9 @@ func (c *Config) Validate() error {
 		slog.Warn("control-plane sync_interval clamped to 60s for revocation freshness")
 		c.ControlPlane.SyncInterval = time.Minute
 	}
+	if err := c.Batches.validate(); err != nil {
+		return err
+	}
 	if err := validateCatalogueFamilies(c.Managed.CatalogueFamilies); err != nil {
 		return err
 	}
@@ -2881,6 +2889,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.StateDir.validate(); err != nil {
 		return err
 	}
 	if err := c.validateAdmin(); err != nil {

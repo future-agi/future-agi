@@ -745,6 +745,36 @@ describe("A submission's page: the next action", () => {
     expect(screen.queryByTestId("hub-resubmit")).toBeNull();
   });
 
+  it("an upload whose checks could not run can be withdrawn", async () => {
+    const stuck = row("check_error", { id: "stuck-one" });
+    const path = `/omega-hub/v1/submissions/${stuck.id}`;
+    let status = "check_error";
+    respond([
+      ["get", "/api/capabilities/", capabilitiesAnswer({ parts: CHECKER })],
+      ["get", "/omega-hub/v1/me", meUser],
+      ["get", path, () => ({ ...stuck, status })],
+      [
+        "post",
+        `${path}/withdraw`,
+        () => {
+          status = "withdrawn";
+          return { ...stuck, status };
+        },
+      ],
+    ]);
+    openOne(stuck);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Withdraw this submission" }),
+    );
+    // Where the page asks before it withdraws, the box is confirmed.
+    const confirm = screen.queryByTestId("hub-withdraw-confirm");
+    if (confirm) fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(screen.queryByTestId("hub-withdraw")).toBeNull(),
+    );
+    expect(status).toBe("withdrawn");
+  });
+
   it("with no Hub checker on a self-hosted server, a received upload waits on an administrator", async () => {
     const received = row("received", { id: "received-one" });
     serveOne(received, NO_CHECKER);

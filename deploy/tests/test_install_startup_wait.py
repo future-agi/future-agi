@@ -151,10 +151,13 @@ startup_sleep() {
   mv -f "$FAKE_CLOCK.next" "$FAKE_CLOCK"
   sleep 0.01
 }
+omega_is_selected() { [[ -n "${WITH_OMEGA_HERE:-}" ]]; }
 @BOUNDED@
 build_flag=--build
+start_failed=""
 @MIGRATION@
 @START@
+if [[ -n "$start_failed" ]]; then printf 'to be looked at: %s\n' "$start_failed"; exit 0; fi
 printf 'stack started\n'
 """
 
@@ -400,6 +403,18 @@ class StartupWaitShellTests(StartupWaitCases, unittest.TestCase):
             ["bash", "-c", script], cwd=self.project, env=env,
             text=True, capture_output=True, timeout=TIMEOUT, check=False,
         )
+
+    def test_with_omega_a_failed_start_is_looked_at_before_the_run_ends(self):
+        # Compose waits for Omega's services in the same `up`; the installer has
+        # to see whether Future AGI itself runs before it gives up.
+        for omega, code, stream in ((1, 0, "stdout"), ("", 4, "stderr")):
+            with self.subTest(omega=omega):
+                result = self.start(WITH_OMEGA_HERE=omega, BOOT_CREATED=5, BOOT_START=10,
+                                    BOOT_END=60, UP_RETURNS_AT=90, UP_RC=1)
+                self.assertEqual(result.returncode, code, self.tail(result))
+                self.assertIn(squashed(GENERIC_FAILURE), squashed(getattr(result, stream)))
+                self.assertNotIn("stack started", result.stdout)
+                self.assert_one_up_and_none_left()
 
 
 @unittest.skipUnless(shutil.which("pwsh"), "pwsh is not installed")
