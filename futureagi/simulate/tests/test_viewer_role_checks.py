@@ -55,6 +55,16 @@ VIEWER_REFUSALS = [
     ("post", "/simulate/api/harness-environment-designs/", "create environment design"),
     (
         "post",
+        "/simulate/api/certification-campaigns/",
+        "start a certification campaign",
+    ),
+    (
+        "post",
+        f"/simulate/api/certification-campaigns/{ID}/cancel/",
+        "cancel a certification campaign",
+    ),
+    (
+        "post",
         "/simulate/api/harness-environment-designs/documents/",
         "upload environment design documents",
     ),
@@ -154,6 +164,12 @@ VIEWER_REFUSALS = [
     ("delete", f"{ENVIRONMENT}actors/caller/", "change actors"),
     ("post", f"{ENVIRONMENT}actor-validation/", "change actors"),
     ("put", f"{ENVIRONMENT}actor-limits/", "change actor limits"),
+    ("post", f"{ENVIRONMENT}drafts/hand-edits/", "edit the environment's contract"),
+    (
+        "post",
+        f"{ENVIRONMENT}drafts/hand-edits/{OTHER.hex}/undo/",
+        "edit the environment's contract",
+    ),
     ("post", f"{ENVIRONMENT}actor-unresolved/accept/", "change actors"),
     ("put", f"{ENVIRONMENT}observability/", "change observability"),
     ("put", f"{ENVIRONMENT}scenario-tags/scenarios/one/", "change scenario tags"),

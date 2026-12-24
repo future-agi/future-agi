@@ -24,51 +24,29 @@
     },
     "Tier": {
       "type": "string",
-      "enum": [
-        "simple",
-        "standard",
-        "complex"
-      ]
+      "enum": ["simple", "standard", "complex"]
     },
     "AutoPreference": {
       "type": "string",
-      "enum": [
-        "cost",
-        "balanced",
-        "quality",
-        "latency"
-      ]
+      "enum": ["cost", "balanced", "quality", "latency"]
     },
     "DataCollection": {
       "type": "string",
-      "enum": [
-        "allow",
-        "deny"
-      ]
+      "enum": ["allow", "deny"]
     },
     "ContentMode": {
       "type": "string",
       "description": "How much request content is kept. The most restrictive of org, key, request and global default wins.",
-      "enum": [
-        "full",
-        "metadata",
-        "none"
-      ]
+      "enum": ["full", "metadata", "none"]
     },
     "ProviderSortSpec": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "by"
-      ],
+      "required": ["by"],
       "properties": {
         "by": {
           "type": "string",
-          "enum": [
-            "price",
-            "throughput",
-            "latency"
-          ]
+          "enum": ["price", "throughput", "latency"]
         },
         "partition": {
           "type": "string"
@@ -165,11 +143,7 @@
           "oneOf": [
             {
               "type": "string",
-              "enum": [
-                "price",
-                "throughput",
-                "latency"
-              ]
+              "enum": ["price", "throughput", "latency"]
             },
             {
               "$ref": "#/$defs/ProviderSortSpec"
@@ -279,9 +253,7 @@
         },
         "configuration_error": {
           "type": "string",
-          "enum": [
-            "invalid_config"
-          ],
+          "enum": ["invalid_config"],
           "description": "Preserves a selected-key check whose malformed legacy configuration cannot fit this wire shape. It remains an unavailable check, not a valid empty default; omit after correction. No raw configuration or error details."
         },
         "config": {
@@ -337,19 +309,12 @@
         },
         "on_block": {
           "type": "string",
-          "enum": [
-            "error",
-            "strip"
-          ],
+          "enum": ["error", "strip"],
           "default": "error"
         },
         "apply_to": {
           "type": "string",
-          "enum": [
-            "all",
-            "managed",
-            "byok"
-          ],
+          "enum": ["all", "managed", "byok"],
           "default": "all"
         },
         "max_args_bytes": {
@@ -741,10 +706,7 @@
         },
         "mode": {
           "type": "string",
-          "enum": [
-            "observe",
-            "enforce"
-          ],
+          "enum": ["observe", "enforce"],
           "default": "observe"
         },
         "model": {
@@ -922,10 +884,7 @@
       "properties": {
         "action": {
           "type": "string",
-          "enum": [
-            "warn",
-            "stop"
-          ]
+          "enum": ["warn", "stop"]
         }
       }
     },
@@ -939,12 +898,7 @@
         },
         "on_breach": {
           "type": "string",
-          "enum": [
-            "warn",
-            "downgrade",
-            "pause",
-            "stop"
-          ]
+          "enum": ["warn", "downgrade", "pause", "stop"]
         },
         "soft_threshold": {
           "type": "number",
@@ -1004,10 +958,7 @@
         },
         "unpriced_under_cap": {
           "type": "string",
-          "enum": [
-            "reject",
-            "allow"
-          ],
+          "enum": ["reject", "allow"],
           "default": "reject"
         },
         "framework_aliases": {
@@ -1111,10 +1062,7 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": [
-            "off",
-            "auto"
-          ],
+          "enum": ["off", "auto"],
           "default": "off"
         }
       }
@@ -1247,12 +1195,7 @@
       "type": "object",
       "description": "Staged rollout of a candidate policy. The gateway buckets traffic deterministically by sticky_by.",
       "additionalProperties": false,
-      "required": [
-        "version",
-        "percent",
-        "sticky_by",
-        "routing"
-      ],
+      "required": ["version", "percent", "sticky_by", "routing"],
       "properties": {
         "version": {
           "type": "string"
@@ -1264,11 +1207,7 @@
         },
         "sticky_by": {
           "type": "string",
-          "enum": [
-            "session",
-            "key",
-            "request"
-          ]
+          "enum": ["session", "key", "request"]
         },
         "started_at": {
           "type": "string",
@@ -1803,11 +1742,7 @@
             "type": "number",
             "exclusiveMinimum": 0
           },
-          "default": [
-            0.5,
-            0.75,
-            1.0
-          ]
+          "default": [0.5, 0.75, 1.0]
         },
         "throttle_rpm": {
           "type": "integer",
@@ -1826,29 +1761,18 @@
       "type": "object",
       "additionalProperties": false,
       "description": "Value-free error.metadata for admission-cap refusals after a server-owned admission snapshot resolves, on every guarded route including stream start. Earlier policy, identity, binding, deadline or nonce validation errors may omit identity; an unactivated snapshot may report revision zero. Daily exhaustion answers HTTP 429, insufficient_quota and org_budget_exceeded without Retry-After; uncertain or unavailable admission state retains HTTP 503 and budget_state_unavailable. Unsupported execution retains call_cap_unenforceable. Only these typed admission refusals extend the Anthropic-shaped Messages envelope with code and metadata; run_budget_unenforceable (a Messages request under a run budget the endpoint cannot enforce, refused before dispatch) adds code only; other Messages errors retain type and message only. Never includes spend, limits, balances or monetary headers. A bucket-specific failure names that configured bucket; a ledger-wide failure names the first applicable daily bucket (agent before key), or the run policy if no daily bucket applies. Run-limit exhaustion is kind run only when the effective ceiling equals the administrative run limit (equal caller and policy ceilings enforce both); a tighter caller budget or persisted run ceiling and per-call caps keep their legacy errors, not admission identity. Run-state failures name the configured run policy, or the applicable daily policy when no run policy exists. Run-stop errors keep their legacy stop reason. Run policy identity is the administrative agent binding, falling back to the verified key ID, never the caller-supplied run ID.",
-      "required": [
-        "cap_scope",
-        "cap_ref",
-        "cap_kind",
-        "policy_revision"
-      ],
+      "required": ["cap_scope", "cap_ref", "cap_kind", "policy_revision"],
       "properties": {
         "cap_scope": {
           "type": "string",
-          "enum": [
-            "agent",
-            "key"
-          ]
+          "enum": ["agent", "key"]
         },
         "cap_ref": {
           "$ref": "#/$defs/AdmissionCapIdentity"
         },
         "cap_kind": {
           "type": "string",
-          "enum": [
-            "daily",
-            "run"
-          ]
+          "enum": ["daily", "run"]
         },
         "policy_revision": {
           "type": "integer",
@@ -1865,9 +1789,7 @@
     "AdmissionCapConfig": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "limit"
-      ],
+      "required": ["limit"],
       "properties": {
         "limit": {
           "$ref": "#/$defs/AdmissionCapUSD"
@@ -1878,9 +1800,7 @@
         },
         "period": {
           "type": "string",
-          "enum": [
-            "daily"
-          ],
+          "enum": ["daily"],
           "default": "daily"
         },
         "hard": {
@@ -1890,9 +1810,7 @@
         },
         "action": {
           "type": "string",
-          "enum": [
-            "block"
-          ],
+          "enum": ["block"],
           "default": "block"
         }
       }
@@ -1993,18 +1911,16 @@
         "fail_mode": {
           "type": "string",
           "description": "Budget holds when budget state is unreachable: closed (default) refuses with 503 budget_state_unavailable, open lets the request through unenforced.",
-          "enum": [
-            "closed",
-            "open"
-          ]
+          "enum": ["closed", "open"]
         },
         "no_max_tokens": {
           "type": "string",
           "description": "A request with no max_tokens: reserve_default (default) holds the estimate and records any overshoot, clamp forwards max_tokens equal to the estimate's output cap.",
-          "enum": [
-            "reserve_default",
-            "clamp"
-          ]
+          "enum": ["reserve_default", "clamp"]
+        },
+        "admission_estimate": {
+          "type": "boolean",
+          "description": "Strict budgets, off by default: a call whose worst-case cost is more than what is left of a blocking budget is refused before it is sent, a chat call with no price is refused with 400 budget_unenforceable, and a budget ledger that cannot be read refuses with 503 budget_state_unavailable."
         }
       }
     },
@@ -2087,11 +2003,7 @@
         },
         "severity": {
           "type": "string",
-          "enum": [
-            "info",
-            "warning",
-            "critical"
-          ],
+          "enum": ["info", "warning", "critical"],
           "description": "Sent with every alert the rule fires (webhook payload severity, Slack text). Empty: warning."
         },
         "filters": {
@@ -2136,11 +2048,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": [
-              "4xx",
-              "5xx",
-              "provider"
-            ]
+            "enum": ["4xx", "5xx", "provider"]
           },
           "description": "4xx (a gateway refusal), 5xx (a gateway failure) or provider (a provider's error, or a provider that answered badly or not at all). A request that did not fail has none."
         }
@@ -2230,11 +2138,7 @@
         },
         "gateway_log_storage_mode": {
           "type": "string",
-          "enum": [
-            "off",
-            "raw_050",
-            "observe_100"
-          ],
+          "enum": ["off", "raw_050", "observe_100"],
           "description": "Gateway log persistence mode from the organization's retention policy: off (ZDR passthrough, zero request logs emitted or stored), raw_050 ($0.50/GB), or observe_100 ($1.00/GB)."
         }
       }
@@ -2245,19 +2149,13 @@
       "additionalProperties": false,
       "properties": {
         "request_log_days": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": ["integer", "null"],
           "minimum": 1,
           "maximum": 36500,
           "default": null
         },
         "attempt_days": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": ["integer", "null"],
           "minimum": 1,
           "maximum": 36500,
           "default": null
@@ -2328,30 +2226,17 @@
     "MCPCredentialState": {
       "type": "string",
       "description": "A credential's state. The gateway keeps the mode and marks the state when a credential lapses.",
-      "enum": [
-        "active",
-        "revoked",
-        "expired",
-        "needs_reauth"
-      ]
+      "enum": ["active", "revoked", "expired", "needs_reauth"]
     },
     "MCPCredentialSecretPart": {
       "type": "object",
       "description": "PUSH-ONLY. One more secret part of a credential with more than one (MCPCredentialSecret.parts): its value and where it goes, by the rules of MCPCredentialSecret's own in and name.",
       "additionalProperties": false,
-      "required": [
-        "in",
-        "name",
-        "value"
-      ],
+      "required": ["in", "name", "value"],
       "properties": {
         "in": {
           "type": "string",
-          "enum": [
-            "header",
-            "query",
-            "url_variable"
-          ]
+          "enum": ["header", "query", "url_variable"]
         },
         "name": {
           "type": "string",
@@ -2369,10 +2254,7 @@
       "type": "object",
       "description": "PUSH-ONLY. A static upstream secret assembled at push time by config_push (assemble_for_push). It is never stored in an org config, returned by a GET or kept in config history. in and name say where the gateway places value; without them it goes in the header named by header (Authorization when unset), as before they existed. A credential with more than one secret part carries the others in parts.",
       "additionalProperties": false,
-      "required": [
-        "type",
-        "value"
-      ],
+      "required": ["type", "value"],
       "properties": {
         "type": {
           "type": "string",
@@ -2383,11 +2265,7 @@
         },
         "in": {
           "type": "string",
-          "enum": [
-            "header",
-            "query",
-            "url_variable"
-          ],
+          "enum": ["header", "query", "url_variable"],
           "description": "Where value goes (connector-manifest/v1 credentialIn). header: the header named by name; header carries the same name, so a gateway that reads in but does not yet apply it places it the same way. query: the query parameter named by name. url_variable: the {name} variable in the path or query of the server's url, which only the push fills, so a secret never sets the origin. Absent: the header named by header. The gateway places the secret with a credential template; a placement it cannot apply exactly as stated (a name that is not its header, a query or url_variable name outside its pattern, a variable the url does not hold, a reserved header, or for a server with catalog_ref parts that differ from the catalog provider's) is refused at push by Django and at the admin PUT (400 mcp_credential_placement_unsupported, param naming the field), never sent elsewhere or in part. A managed tool credential goes in a header only."
         },
         "name": {
@@ -2416,18 +2294,11 @@
       "type": "object",
       "description": "Where a vendor_end_user server receives the end user's identity.",
       "additionalProperties": false,
-      "required": [
-        "in",
-        "name"
-      ],
+      "required": ["in", "name"],
       "properties": {
         "in": {
           "type": "string",
-          "enum": [
-            "header",
-            "query",
-            "path"
-          ]
+          "enum": ["header", "query", "path"]
         },
         "name": {
           "type": "string",
@@ -2467,9 +2338,7 @@
         },
         "kind": {
           "type": "string",
-          "enum": [
-            "oauth"
-          ],
+          "enum": ["oauth"],
           "description": "shared only. oauth: the organization's one account is signed in over OAuth by an Owner or Admin, and the gateway fetches its token from the control plane when a call or a listing uses it (mcp-upstream-token-v1, the shared request), so no secret is pushed: a pushed secret on such a server is refused. credential_id and state name the signed-in account once there is one; until then the server has no tools. Absent: the credential the push carries."
         },
         "vendor": {
@@ -2512,11 +2381,7 @@
     "MCPToolLabel": {
       "type": "string",
       "description": "Information-flow label of a server or tool.",
-      "enum": [
-        "private_data",
-        "untrusted_input",
-        "egress"
-      ]
+      "enum": ["private_data", "untrusted_input", "egress"]
     },
     "MCPServerOrgConfig": {
       "type": "object",
@@ -2642,10 +2507,7 @@
         },
         "billing_mode": {
           "type": "string",
-          "enum": [
-            "managed",
-            "byok"
-          ],
+          "enum": ["managed", "byok"],
           "description": "Billing mode for this MCP server (managed or byok)."
         }
       }
@@ -2690,10 +2552,7 @@
       "properties": {
         "default": {
           "type": "string",
-          "enum": [
-            "deny",
-            "allow"
-          ]
+          "enum": ["deny", "allow"]
         }
       }
     },
@@ -2781,9 +2640,7 @@
     "MCPAccessRule": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "match"
-      ],
+      "required": ["match"],
       "properties": {
         "match": {
           "$ref": "#/$defs/MCPAccessRuleMatch"
@@ -2843,12 +2700,7 @@
       "properties": {
         "require": {
           "type": "string",
-          "enum": [
-            "none",
-            "write",
-            "destructive",
-            "listed"
-          ]
+          "enum": ["none", "write", "destructive", "listed"]
         },
         "tools": {
           "type": "array",
@@ -2858,11 +2710,7 @@
         },
         "validity": {
           "type": "string",
-          "enum": [
-            "once",
-            "ttl",
-            "step"
-          ]
+          "enum": ["once", "ttl", "step"]
         },
         "ttl_seconds": {
           "type": "integer",
@@ -2944,17 +2792,11 @@
         },
         "naming": {
           "type": "string",
-          "enum": [
-            "prefixed",
-            "flat"
-          ]
+          "enum": ["prefixed", "flat"]
         },
         "mode": {
           "type": "string",
-          "enum": [
-            "direct",
-            "search"
-          ]
+          "enum": ["direct", "search"]
         },
         "step_profiles": {
           "type": "object",
@@ -2976,9 +2818,7 @@
         },
         "cache_scope": {
           "type": "string",
-          "enum": [
-            "private"
-          ]
+          "enum": ["private"]
         }
       }
     },
@@ -2989,10 +2829,7 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": [
-            "shared",
-            "per_user"
-          ]
+          "enum": ["shared", "per_user"]
         },
         "credential_id": {
           "type": "string"
@@ -3036,10 +2873,7 @@
           }
         },
         "max_call_cost_usd": {
-          "type": [
-            "number",
-            "null"
-          ],
+          "type": ["number", "null"],
           "minimum": 0
         },
         "fallback_to_managed": {
@@ -3064,18 +2898,11 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": [
-            "off",
-            "warn",
-            "quarantine"
-          ]
+          "enum": ["off", "warn", "quarantine"]
         },
         "new_tools": {
           "type": "string",
-          "enum": [
-            "quarantine",
-            "allow"
-          ]
+          "enum": ["quarantine", "allow"]
         },
         "auto_baseline": {
           "type": "boolean",
@@ -3097,11 +2924,7 @@
       "properties": {
         "descriptions": {
           "type": "string",
-          "enum": [
-            "off",
-            "warn",
-            "block"
-          ]
+          "enum": ["off", "warn", "block"]
         },
         "arguments": {
           "type": "array",
@@ -3127,27 +2950,18 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": [
-            "off",
-            "shadow",
-            "enforce"
-          ]
+          "enum": ["off", "shadow", "enforce"]
         },
         "on_egress_after_taint": {
           "type": "string",
-          "enum": [
-            "approve",
-            "deny"
-          ]
+          "enum": ["approve", "deny"]
         }
       }
     },
     "MCPPolicyMatch": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "tools"
-      ],
+      "required": ["tools"],
       "properties": {
         "tools": {
           "type": "array",
@@ -3178,32 +2992,19 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": [
-              "prod",
-              "staging",
-              "dev"
-            ]
+            "enum": ["prod", "staging", "dev"]
           }
         }
       }
     },
     "MCPPolicyAction": {
       "type": "string",
-      "enum": [
-        "allow",
-        "approve",
-        "deny"
-      ]
+      "enum": ["allow", "approve", "deny"]
     },
     "MCPPolicyRule": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "match",
-        "action",
-        "reason"
-      ],
+      "required": ["id", "match", "action", "reason"],
       "properties": {
         "id": {
           "type": "string",
@@ -3230,12 +3031,7 @@
     "MCPPolicyCombo": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "sequence",
-        "within",
-        "action"
-      ],
+      "required": ["id", "sequence", "within", "action"],
       "properties": {
         "id": {
           "type": "string",
@@ -3251,16 +3047,11 @@
         },
         "within": {
           "type": "string",
-          "enum": [
-            "run"
-          ]
+          "enum": ["run"]
         },
         "action": {
           "type": "string",
-          "enum": [
-            "deny",
-            "approve"
-          ]
+          "enum": ["deny", "approve"]
         }
       }
     },
@@ -3394,11 +3185,7 @@
     "MCPAdminServerStatus": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "server_id",
-        "healthy",
-        "tool_count"
-      ],
+      "required": ["server_id", "healthy", "tool_count"],
       "properties": {
         "server_id": {
           "type": "string",
@@ -3418,16 +3205,10 @@
           "minimum": 0
         },
         "last_error": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "last_refreshed_at": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "format": "date-time"
         }
       }
@@ -3480,11 +3261,7 @@
       "type": "object",
       "description": "The published managed price of a tool call, markup included.",
       "additionalProperties": false,
-      "required": [
-        "sku",
-        "usd_per_unit_billed",
-        "markup_percent"
-      ],
+      "required": ["sku", "usd_per_unit_billed", "markup_percent"],
       "properties": {
         "sku": {
           "type": "string",
@@ -3504,19 +3281,11 @@
       "type": "object",
       "description": "Bounded display hint from the owning server's stored configuration, not vendor-asserted identity. Pipedream uses a single configured connection app; Composio uses a longest configured toolkit-prefix match, excluding meta/custom tools. Unknown, ambiguous or invalid configuration is other with empty slug/name and no source. No arbitrary upstream metadata is forwarded.",
       "additionalProperties": false,
-      "required": [
-        "platform",
-        "toolkit_slug",
-        "toolkit_name"
-      ],
+      "required": ["platform", "toolkit_slug", "toolkit_name"],
       "properties": {
         "platform": {
           "type": "string",
-          "enum": [
-            "composio",
-            "pipedream",
-            "other"
-          ]
+          "enum": ["composio", "pipedream", "other"]
         },
         "toolkit_slug": {
           "type": "string",
@@ -3528,21 +3297,14 @@
         },
         "source": {
           "type": "string",
-          "enum": [
-            "from server configuration"
-          ]
+          "enum": ["from server configuration"]
         }
       }
     },
     "MCPAdminTool": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "name",
-        "server_id",
-        "upstream_name",
-        "quarantined"
-      ],
+      "required": ["name", "server_id", "upstream_name", "quarantined"],
       "properties": {
         "name": {
           "type": "string",
@@ -3602,9 +3364,7 @@
       "type": "object",
       "description": "mcp-admin-tools-v1: GET /-/mcp/tools?org_id=&vs=.",
       "additionalProperties": false,
-      "required": [
-        "tools"
-      ],
+      "required": ["tools"],
       "properties": {
         "tools": {
           "type": "array",
@@ -3618,10 +3378,7 @@
       "type": "object",
       "description": "A typed secret used for one probe only; never stored or logged.",
       "additionalProperties": false,
-      "required": [
-        "type",
-        "value"
-      ],
+      "required": ["type", "value"],
       "properties": {
         "type": {
           "type": "string",
@@ -3632,9 +3389,7 @@
         },
         "in": {
           "type": "string",
-          "enum": [
-            "query"
-          ],
+          "enum": ["query"],
           "description": "query: value is an api_key the probe sends as the query parameter named by name on every request to the url's origin, as the gateway places a catalog key there, and never in a header; no header is sent with it, and a url that already sets that parameter is refused. Absent: value goes in the header named by header (Authorization, as a bearer, when unset)."
         },
         "name": {
@@ -3662,10 +3417,7 @@
       "type": "object",
       "description": "POST /-/mcp/probe. At most one of credential_id and auth. The gateway refuses credential_id (400 invalid_probe_request): Django's probe view resolves it from the MCP credential vault and sends the credential inline as auth, and only where the org's active config sends that credential: a shared credential while its server's entry (mcp.servers.<id>.credential, or managed_tools.credentials.<fagi.id>) references it with state active and the probe url is that server's configured url (scheme, host, port, path and query compared); a per-user credential, which no config references by id, only by its own user and only to its server's configured url. Otherwise Django answers 400 mcp_probe_url_mismatch and the gateway is not called; a fagi.* credential cannot be probed yet (no managed catalog URL in Django). A typed auth may probe any url.",
       "additionalProperties": false,
-      "required": [
-        "org_id",
-        "url"
-      ],
+      "required": ["org_id", "url"],
       "properties": {
         "org_id": {
           "type": "string",
@@ -3708,9 +3460,7 @@
     "MCPProbeServerInfo": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "name"
-      ],
+      "required": ["name"],
       "properties": {
         "name": {
           "type": "string"
@@ -3727,9 +3477,7 @@
       "type": "object",
       "description": "One tool of a probe's listing: its name, title and description as the upstream sent them (an empty string when one is not a string), and each of the upstream's four MCP behaviour hints (annotations.readOnlyHint, destructiveHint, idempotentHint and openWorldHint) that it sent as a JSON boolean; a hint it left out, or sent as anything else, is absent. Never the tool's input or output schema. name is reported as sent, so a caller checks it against MCP's tool name rule before using it. revision is the tool's revision for pinning: the hex sha256 of its canonical definition, the form tools_hash hashes the listing in, so an add pins each tool exactly as this listing saw it.",
       "additionalProperties": false,
-      "required": [
-        "name"
-      ],
+      "required": ["name"],
       "properties": {
         "name": {
           "type": "string"
@@ -3762,10 +3510,7 @@
       "type": "object",
       "description": "mcp-probe-v1. Nothing is stored. tools_hash is the hex sha256 of the canonical tool list defined by the gateway's mcp.ToolsHash (tool pinning reuses it): each tool projected onto those of name, title, description, inputSchema, outputSchema and annotations it carries, as the upstream sent them, a duplicated key keeping its last value at every depth; JSON with no whitespace and object keys sorted by UTF-8 bytes at every depth; number literals byte for byte as written; encoding/json string escaping with HTML escaping off (U+2028 and U+2029 escaped, invalid UTF-8 as U+FFFD); the projections sorted by name (then by their bytes) and joined with commas inside brackets. It is neither Python's json.dumps(sort_keys=True) nor RFC 8785. error names why ok is false, for example egress_refused or not_mcp. tools (added for add-from-catalog) is the same listing, one MCPProbeTool per tool in the order listed, present on every ok result (an empty array for no tools) and absent on a failed one; a gateway built before it sends no tools.",
       "additionalProperties": false,
-      "required": [
-        "ok",
-        "latency_ms"
-      ],
+      "required": ["ok", "latency_ms"],
       "properties": {
         "ok": {
           "type": "boolean"
@@ -3795,19 +3540,14 @@
           "minimum": 0
         },
         "error": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         }
       }
     },
     "MCPRevisionDiff": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "field"
-      ],
+      "required": ["field"],
       "properties": {
         "field": {
           "type": "string",
@@ -3869,11 +3609,7 @@
         },
         "reason": {
           "type": "string",
-          "enum": [
-            "changed",
-            "new",
-            "collision"
-          ]
+          "enum": ["changed", "new", "collision"]
         },
         "collides_with": {
           "type": "string"
@@ -3883,19 +3619,11 @@
     "MCPApprovalPrincipal": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "kind"
-      ],
+      "required": ["kind"],
       "properties": {
         "kind": {
           "type": "string",
-          "enum": [
-            "key",
-            "oauth",
-            "runtime",
-            "callback",
-            "admin"
-          ]
+          "enum": ["key", "oauth", "runtime", "callback", "admin"]
         },
         "key_id": {
           "type": "string"
@@ -3955,13 +3683,7 @@
         },
         "status": {
           "type": "string",
-          "enum": [
-            "pending",
-            "approved",
-            "denied",
-            "expired",
-            "used"
-          ]
+          "enum": ["pending", "approved", "denied", "expired", "used"]
         },
         "requested_at": {
           "type": "string",
@@ -3987,11 +3709,7 @@
       "type": "object",
       "description": "POST /-/mcp/approvals/{id}/decision. org_id must equal the org sealed in the approval id. An approve names args_hash, the fingerprint of the arguments shown, and is refused with 409 unless it is the approval's own (approval_args_stale) and the arguments it binds are listed whole by the console (approval_args_too_large, approval_args_not_shown). A deny needs no args_hash.",
       "additionalProperties": false,
-      "required": [
-        "org_id",
-        "decision",
-        "actor"
-      ],
+      "required": ["org_id", "decision", "actor"],
       "properties": {
         "org_id": {
           "type": "string",
@@ -3999,10 +3717,7 @@
         },
         "decision": {
           "type": "string",
-          "enum": [
-            "approve",
-            "deny"
-          ]
+          "enum": ["approve", "deny"]
         },
         "actor": {
           "type": "string",
@@ -4022,11 +3737,7 @@
       "type": "object",
       "description": "mcp-oauth-keys-push-v1: PUT /-/mcp/oauth/keys. Public verification keys (JWK) of Django's authorization server; never a private key.",
       "additionalProperties": false,
-      "required": [
-        "issuer",
-        "version",
-        "keys"
-      ],
+      "required": ["issuer", "version", "keys"],
       "properties": {
         "issuer": {
           "type": "string",
@@ -4041,31 +3752,20 @@
           "minItems": 1,
           "items": {
             "type": "object",
-            "required": [
-              "kty",
-              "kid"
-            ],
+            "required": ["kty", "kid"],
             "not": {
               "anyOf": [
                 {
-                  "required": [
-                    "d"
-                  ]
+                  "required": ["d"]
                 },
                 {
-                  "required": [
-                    "p"
-                  ]
+                  "required": ["p"]
                 },
                 {
-                  "required": [
-                    "q"
-                  ]
+                  "required": ["q"]
                 },
                 {
-                  "required": [
-                    "k"
-                  ]
+                  "required": ["k"]
                 }
               ]
             }
@@ -4296,10 +3996,7 @@
       "type": "object",
       "description": "A per-org managed upstream key. Push-only: never stored in an org config and never returned by a read.",
       "additionalProperties": false,
-      "required": [
-        "api_key",
-        "key_hash"
-      ],
+      "required": ["api_key", "key_hash"],
       "properties": {
         "api_key": {
           "type": "string"
@@ -4404,10 +4101,7 @@
           }
         },
         "max_call_cost_usd": {
-          "type": [
-            "number",
-            "null"
-          ],
+          "type": ["number", "null"],
           "minimum": 0,
           "default": null
         },
@@ -4428,9 +4122,7 @@
       "type": "object",
       "description": "Push-time metadata from AgentccOrgConfig. Never stored. The gateway's policy version is \"v\" + version.",
       "additionalProperties": false,
-      "required": [
-        "version"
-      ],
+      "required": ["version"],
       "properties": {
         "version": {
           "type": "integer",
@@ -4462,10 +4154,7 @@
           }
         },
         "max_cost_usd_per_call": {
-          "type": [
-            "number",
-            "null"
-          ],
+          "type": ["number", "null"],
           "minimum": 0
         },
         "defaults": {
@@ -4516,11 +4205,7 @@
         },
         "retention_override": {
           "type": "string",
-          "enum": [
-            "none",
-            "metadata",
-            "full"
-          ]
+          "enum": ["none", "metadata", "full"]
         }
       }
     },
@@ -4766,17 +4451,11 @@
     "CreateKeyRequest": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "name"
-      ],
+      "required": ["name"],
       "properties": {
         "metadata_enforcement": {
           "type": "string",
-          "enum": [
-            "off",
-            "log_only",
-            "reject"
-          ]
+          "enum": ["off", "log_only", "reject"]
         },
         "name": {
           "type": "string"
@@ -4819,11 +4498,7 @@
       "properties": {
         "metadata_enforcement": {
           "type": "string",
-          "enum": [
-            "off",
-            "log_only",
-            "reject"
-          ]
+          "enum": ["off", "log_only", "reject"]
         },
         "name": {
           "type": "string"
@@ -4941,10 +4616,7 @@
     "KeyBudgetReport": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "period",
-        "state"
-      ],
+      "required": ["period", "state"],
       "description": "A budgeted key's budget (GET /-/keys/{id} only). state is ok with spent_usd, unreadable when the spend store cannot be read, or invalid when the key's budget entries do not parse (then limit_usd is absent).",
       "properties": {
         "limit_usd": {
@@ -4958,11 +4630,7 @@
         },
         "state": {
           "type": "string",
-          "enum": [
-            "ok",
-            "unreadable",
-            "invalid"
-          ]
+          "enum": ["ok", "unreadable", "invalid"]
         }
       }
     },
@@ -4984,25 +4652,15 @@
     "SyncedKey": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "key_hash"
-      ],
+      "required": ["id", "key_hash"],
       "properties": {
         "key_type": {
           "type": "string",
-          "enum": [
-            "byok",
-            "internal"
-          ]
+          "enum": ["byok", "internal"]
         },
         "metadata_enforcement": {
           "type": "string",
-          "enum": [
-            "off",
-            "log_only",
-            "reject"
-          ]
+          "enum": ["off", "log_only", "reject"]
         },
         "id": {
           "type": "string"
@@ -5060,9 +4718,7 @@
     "ImportKeysRequest": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "keys"
-      ],
+      "required": ["keys"],
       "properties": {
         "keys": {
           "type": "array",
@@ -5075,10 +4731,7 @@
     "ImportKeysResponse": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "received",
-        "loaded"
-      ],
+      "required": ["received", "loaded"],
       "properties": {
         "received": {
           "type": "integer"
@@ -5127,10 +4780,7 @@
     "KeyGuardrailPolicy": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "key_ids"
-      ],
+      "required": ["id", "key_ids"],
       "properties": {
         "id": {
           "type": "string"
@@ -5161,23 +4811,14 @@
     "MetadataPropertySchema": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "name",
-        "property_type",
-        "required"
-      ],
+      "required": ["name", "property_type", "required"],
       "properties": {
         "name": {
           "type": "string"
         },
         "property_type": {
           "type": "string",
-          "enum": [
-            "string",
-            "number",
-            "boolean",
-            "enum"
-          ]
+          "enum": ["string", "number", "boolean", "enum"]
         },
         "required": {
           "type": "boolean"
@@ -5191,9 +4832,7 @@
     "MetadataSchema": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "properties"
-      ],
+      "required": ["properties"],
       "properties": {
         "properties": {
           "type": "array",

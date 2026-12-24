@@ -106,7 +106,7 @@ export default function TwoFactorBanner() {
   if (blocked && !has2faEnabled) {
     if (isOn2faSetupRoute) {
       return (
-        <Alert severity="error">
+        <Alert severity="error" sx={{ flexShrink: 0 }}>
           <Typography variant="body2">
             Your organization requires two-factor authentication. Set up an
             authenticator app or passkey below to restore full access.
@@ -186,15 +186,20 @@ export default function TwoFactorBanner() {
         severity="warning"
         onClose={handleDismiss}
         sx={{
+          flexShrink: 0,
           "& .MuiAlert-message": {
             width: "100%",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
+            // On a phone the button takes its own line under the words.
+            flexWrap: "wrap",
+            columnGap: 2,
+            rowGap: 1,
           },
         }}
       >
-        <Typography variant="body2">
+        <Typography variant="body2" sx={{ flex: "1 1 240px" }}>
           Your organization requires two-factor authentication. You have{" "}
           <strong>
             {daysRemaining} day{daysRemaining !== 1 ? "s" : ""}
@@ -207,7 +212,7 @@ export default function TwoFactorBanner() {
           variant="outlined"
           color="warning"
           onClick={() => navigate(paths.dashboard.settings.root)}
-          sx={{ ml: 2, whiteSpace: "nowrap" }}
+          sx={{ whiteSpace: "nowrap" }}
         >
           Set up 2FA now
         </Button>

@@ -227,7 +227,7 @@ def test_early_initial_database_ends_with_the_fresh_schema_and_keeps_its_rows():
         executor.migrate([INITIAL])
         repaired = _catalog()
         with CaptureQueriesContext(connection) as queries:
-            _migrate(leaf)
+            _migrate(REPAIR)
         assert _ddl(queries.captured_queries) == []
         assert _catalog() == repaired
     finally:
@@ -242,6 +242,7 @@ def test_fresh_database_runs_the_repair_without_ddl():
         with CaptureQueriesContext(connection) as queries:
             _migrate(REPAIR)
         assert _ddl(queries.captured_queries) == []
+        _migrate(_leaf())
         assert _catalog() == fresh
     finally:
         _restore()
@@ -256,8 +257,9 @@ def test_database_that_recorded_the_development_migrations_runs_the_repair_witho
         for name in DEVELOPMENT_NAMES:
             recorder.record_applied(APP, name)
         with CaptureQueriesContext(connection) as queries:
-            _migrate(_leaf())
+            _migrate(REPAIR)
         assert _ddl(queries.captured_queries) == []
+        _migrate(_leaf())
         assert _catalog() == fresh
     finally:
         _restore()

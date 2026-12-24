@@ -35,20 +35,23 @@ describe("buildModelQuickstartSnippets", () => {
     expect(snippets.typescript.code).toContain("max_tokens: 512");
   });
 
-  it("omits temperature and max_tokens when unset", () => {
-    const snippets = buildModelQuickstartSnippets({
-      modelId: "openai/gpt-4o-mini",
-      baseUrl: "https://gateway.example.test/v1",
-      temperature: null,
-      maxTokens: "",
-    });
+  it.each([undefined, null])(
+    "omits temperature %s and empty max_tokens",
+    (temperature) => {
+      const snippets = buildModelQuickstartSnippets({
+        modelId: "openai/gpt-4o-mini",
+        baseUrl: "https://gateway.example.test/v1",
+        temperature,
+        maxTokens: "",
+      });
 
-    for (const key of ["curl", "python", "typescript"]) {
-      expect(snippets[key].code, key).not.toContain("temperature");
-      expect(snippets[key].code, key).not.toContain("max_tokens");
-    }
-    expect(snippets.cli.code).not.toContain("--max-output-tokens");
-  });
+      for (const key of ["curl", "python", "typescript"]) {
+        expect(snippets[key].code, key).not.toContain("temperature");
+        expect(snippets[key].code, key).not.toContain("max_tokens");
+      }
+      expect(snippets.cli.code).not.toContain("--max-output-tokens");
+    },
+  );
 
   it("uses valid Omega CLI flags and single-quotes shell metacharacters in prompts", () => {
     const prompt = "Check `date` and $(whoami) in user's query";

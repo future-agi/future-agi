@@ -80,6 +80,14 @@ describe("Analytics request links", () => {
     });
   });
 
+  it("filters an own-key provider by its saved id, not its brand name", () => {
+    const link = buildLogsDrilldown({
+      ...range,
+      dimensions: { provider: "anthropic", billing_mode: "byok" },
+    });
+    expect(params(link).provider).toBe("anthropic");
+  });
+
   it.each(["Other", "Unknown", "unknown", "", null, "comma,value", " padded "])(
     "offers only the range for a group that cannot be filtered exactly: %s",
     (name) => {
