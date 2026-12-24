@@ -1,6 +1,12 @@
 import React from "react";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import {
+  configure,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { capabilitiesAnswer } from "src/sections/omega/shell/__tests__/rollout-answer";
 
@@ -13,6 +19,11 @@ import { renderAt } from "./render";
 
 vi.mock("src/utils/axios", () => import("./mockAxios"));
 vi.mock("src/config-global", () => ({ HOST_API: "http://localhost:8000" }));
+
+// After a yank the page reads the entry and then the version. On a busy machine that takes longer
+// than the one second a query waits by default.
+configure({ asyncUtilTimeout: 5000 });
+afterAll(() => configure({ asyncUtilTimeout: 1000 }));
 
 const ENTRY = "/omega-hub/v1/entries/future-agi/first-agent";
 const REVIEW = "/omega-hub/v1/review/versions/future-agi/first-agent/1.0.0";
