@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,5 +183,53 @@ func TestSecondListWithAnOutputImagePrice(t *testing.T) {
 		if rc.Metadata["cost"] != want {
 			t.Errorf("image %v: cost %q, want %q", strings.Contains(message, "image_url"), rc.Metadata["cost"], want)
 		}
+	}
+}
+
+// A model that only OpenRouter's list has, with prices beyond text, is not in
+// the first price list, so a call its card cannot price is priced from the
+// second one: a stream, whose answer may hold an image, and images made on the
+// image endpoint. A card with a price per image alone was always an answer.
+func TestSecondListHasAModelThatIsOnlyListed(t *testing.T) {
+	rate, image := 1e-6, 0.05
+	second := modeldb.New(nil, map[string]modeldb.ModelOverride{
+		"acme/draws": {Provider: "acme", Mode: "chat", Pricing: &modeldb.PricingOverride{InputPerToken: &rate, OutputPerToken: &rate}},
+		"draws":      {Provider: "acme", Mode: "image_generation", Pricing: &modeldb.PricingOverride{OutputPerImage: &image}},
+	})
+	listed := models.PriceCard{Prompt: 2e-6, Completion: 2e-6, Image: 2e-6, ImagePerToken: true, Source: models.PriceSourceCatalog}
+	beyondText := listed
+	beyondText.Audio = 2e-6
+	for name, tt := range map[string]struct {
+		card          models.PriceCard
+		stream, image string
+	}{
+		"price per audio token": {beyondText, "0.001100", "0.100000"},
+		"price per image alone": {listed, "", "0.100000"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var db atomic.Pointer[modeldb.ModelDB]
+			modeldb.NewCatalogue(&db, nil).SetManaged(map[string]*modeldb.ModelInfo{"acme/draws": {Provider: "acme", Mode: modeldb.ModeChat,
+				Pricing: modeldb.PricingInfo{InputPerToken: 2e-6, OutputPerToken: 2e-6, InputPerImage: 2e-6}}})
+			p := New(true, db.Load, nil, nil)
+			p.SetPricer(NewPricer(db.Load, fixedLookup(tt.card)))
+			p.SetFallbackModelDB(func() *modeldb.ModelDB { return second })
+
+			rc := imageLineRC(t, "acme", "draws", textAnswer, "")
+			rc.IsStream = true
+			rc.Response.Choices = nil // a stream leaves its usage alone
+			p.ProcessResponse(context.Background(), rc)
+			if rc.Metadata["cost"] != tt.stream {
+				t.Errorf("a stream cost %q from %s, want %q", rc.Metadata["cost"], rc.Metadata["cost_source"], tt.stream)
+			}
+
+			rc = modalityRC("image", "draws")
+			rc.Provider = "acme"
+			rc.ImageRequest = &models.ImageRequest{Model: "draws"}
+			rc.ImageResponse = &models.ImageResponse{Data: make([]models.ImageData, 2)}
+			p.ProcessResponse(context.Background(), rc)
+			if rc.Metadata["cost"] != tt.image {
+				t.Errorf("two images cost %q from %s, want %q", rc.Metadata["cost"], rc.Metadata["cost_source"], tt.image)
+			}
+		})
 	}
 }

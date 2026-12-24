@@ -153,6 +153,7 @@ from agentcc.serializers.provider_credential import (
     unencodable_text_error,
     validated_service_account_json,
 )
+from agentcc.services import mcp_admin
 from agentcc.services.alert_channels import (
     edit_alert_channel,
     send_stored_channel_test,
@@ -979,14 +980,16 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "remove_provider",
             "update_mcp_server",
             "remove_mcp_server",
+            "test_mcp_tool",
             "read_mcp_resource",
             "get_mcp_prompt",
         }
     )
 
-    # The gateway's own configuration: these writes also need an organization
-    # Owner or Admin. The health probe, the playground, batches and the MCP
-    # tool test stay with the role GatewaySettingsWritePermissionMixin asks for.
+    # The gateway's own configuration, and the calls that run as the
+    # organization's admin on the gateway: these writes also need an
+    # organization Owner or Admin. The health probe, the playground and batches
+    # stay with the role GatewaySettingsWritePermissionMixin asks for.
     _ADMIN_WRITE_ACTIONS = frozenset(
         {
             "reload",
@@ -1003,6 +1006,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "update_mcp_server",
             "remove_mcp_server",
             "update_mcp_guardrails",
+            "test_mcp_tool",
             "read_mcp_resource",
             "get_mcp_prompt",
         }
@@ -3844,18 +3848,37 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         request_serializer=GatewayMCPToolTestRequestSerializer,
         responses={
             200: GatewayMCPToolTestResponseSerializer,
-            **GATEWAY_BAD_REQUEST_RESPONSES,
+            **GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES,
+            403: AgentccErrorResponseSerializer,
+            409: AgentccErrorResponseSerializer,
+            503: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="test-mcp-tool")
     def test_mcp_tool(self, request, pk=None):
-        """Org-saved servers have no runtime connection for tool testing yet."""
-        # Never dispatch tenant-supplied names into the operator playground.
-        return self._gm.bad_request(
-            "Tool testing is unavailable: saving an organization MCP server "
-            "does not connect it to the gateway."
-        )
+        """Run one of the organization's MCP tools, once.
+
+        A run is a real call. A 4xx or 503 answer with a ``code`` means that
+        the tool did not run; a 200 means that it ran, or may have (see the
+        result's ``code``).
+        """
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can run MCP tools."
+            )
+        try:
+            result = mcp_admin.run_tool_test(
+                self._current_org(request),
+                request.user,
+                request.validated_data["name"],
+                request.validated_data["arguments"],
+            )
+        except mcp_admin.ToolRunRefused as e:
+            return self._gm.custom_error_response(e.status_code, e.message, code=e.code)
+        # No catch-all, unlike the reads next to this: a 400 for an unexpected
+        # error would say that the tool did not run.
+        return self._gm.success_response(result)
 
     @swagger_auto_schema(
         responses={
