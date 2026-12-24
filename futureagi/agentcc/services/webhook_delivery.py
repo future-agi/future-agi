@@ -1,7 +1,6 @@
 import hashlib
 import hmac
 import json
-import math
 import re
 import time
 from collections import Counter, deque
@@ -577,7 +576,7 @@ class _Senders:
     def finish_after_error(self):
         """Store the result of every POST that ended or is still open. An event
         without a stored result is sent again, though its receiver has it."""
-        self._store_what_can_be_stored()
+        self._store_what_can_be_stored(time.monotonic() + 1)
         for post in as_completed(list(self._open)):
             # The first error is the one that is passed on.
             with suppress(BaseException):
@@ -590,7 +589,7 @@ class _Senders:
         for event, _ in self._not_stored:
             logger.error("webhook_event_result_not_stored", event_id=str(event.id))
 
-    def _store_what_can_be_stored(self, until=math.inf):
+    def _store_what_can_be_stored(self, until):
         """Try once to store each answer, those that were refused before last.
         Past ``until`` the others wait for the next time."""
         self._ended.extend(self._not_stored)

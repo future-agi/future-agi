@@ -995,6 +995,30 @@ def test_an_answer_that_cannot_be_stored_holds_back_no_other(
     assert list(delivered.values_list("payload", flat=True)) == ["h20"]
 
 
+def test_a_run_does_not_wait_for_each_answer_when_the_database_hangs(
+    receiver, make_event, monkeypatch
+):
+    monkeypatch.setattr(webhook_delivery, "STORE_AGAIN_SECONDS", 1)
+    for n, organization in enumerate(_organizations(12)):
+        hook = _webhook(organization, f"h{n}", f"https://h{n}.example.com/x")
+        make_event(f"h{n}", webhook=hook)
+    tries = []
+
+    def hangs(event, lease):
+        tries.append(event.payload)
+        time.sleep(0.5)
+        raise OperationalError("no answer")
+
+    monkeypatch.setattr(webhook_delivery, "_record_attempt", hangs)
+    receiver.on_post = _at_the_same_time(12)
+
+    with pytest.raises(OperationalError):
+        deliver_webhook_events()
+
+    # The one that failed first, those of one second, and one more at the end.
+    assert len(tries) <= 6
+
+
 def test_a_run_ends_when_the_database_stays_away(receiver, three_webhooks, monkeypatch):
     monkeypatch.setattr(webhook_delivery, "STORE_AGAIN_SECONDS", 1)
     tries: Counter = Counter()
