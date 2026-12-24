@@ -224,8 +224,8 @@ gateway container and set `AGENTCC_STATE_DIR` to a folder on it.
 - A batch that is running when the gateway stops is `failed` with the code
   `owner_lost` after the restart, and has the results of the items that had
   finished. The gateway does not run the others again, but one of them may have
-  run, and have been charged, just before the stop. Before, such a batch
-  answered 404.
+  run, and have been charged, just before the stop. The answer says so in
+  `error`, and the console shows it. Before, such a batch answered 404.
 - While the gateway is stopping, a new batch answers 503. Before, it was
   accepted and lost.
 - Batches may take a tenth of `AGENTCC_STATE_DIR_MAX_MB`, and one organization's

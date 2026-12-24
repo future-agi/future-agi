@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/batch"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
@@ -163,6 +164,14 @@ func TestStateDirBatchStaysWithItsKeyInTheConfigFile(t *testing.T) {
 	}
 	if code, fresh := callerIdemSubmit(t, after, "next-token", callerIdemBody, "retry-1"); code != http.StatusAccepted || fresh == id {
 		t.Errorf("next-token under the same idempotency key: %d %s", code, fresh)
+	}
+}
+
+func TestABatchThatTheGatewayCutOffSaysSo(t *testing.T) {
+	for code, want := range map[string]any{batch.OwnerLost: batchOwnerLostText, "": nil} {
+		if got := batchGetResponse(&batch.Batch{Status: "failed", ErrorCode: code})["error"]; got != want {
+			t.Errorf("error code %q: %v, want %v", code, got, want)
+		}
 	}
 }
 

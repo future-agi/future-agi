@@ -2179,6 +2179,9 @@ func (s *Server) getBatchHandler(w http.ResponseWriter, r *http.Request) {
 	writeBatchJSON(w, batchGetResponse(b))
 }
 
+const batchOwnerLostText = "The gateway that ran this batch stopped before the batch had ended. " +
+	"An item without a result may have run all the same; it is not run again."
+
 // batchGetResponse is get's answer for the batch's own org: identity, state,
 // and once it has ended (completed, cancelled, or failed when its owner was
 // lost) its results and summary.
@@ -2195,6 +2198,9 @@ func batchGetResponse(b *batch.Batch) map[string]interface{} {
 	}
 	if snapshot.ErrorCode != "" {
 		resp["error_code"] = snapshot.ErrorCode
+	}
+	if snapshot.ErrorCode == batch.OwnerLost {
+		resp["error"] = batchOwnerLostText
 	}
 	if snapshot.CompletedAt != nil {
 		resp["completed_at"] = snapshot.CompletedAt
