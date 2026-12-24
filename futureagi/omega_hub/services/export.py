@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 
-from django.core.cache import cache
 from django.utils import timezone
 
 from omega_hub import conf, rules
@@ -174,19 +173,14 @@ def build() -> dict:
     }
 
 
+def _body_and_etag() -> tuple[bytes, str]:
+    document = build()
+    stable = {key: value for key, value in document.items() if key != "generatedAt"}
+    etag = hashlib.sha256(
+        json.dumps(stable, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:32]
+    return json.dumps(document, ensure_ascii=False).encode("utf-8"), f'"{etag}"'
+
+
 def body_and_etag() -> tuple[bytes, str]:
-    cached = cache.get(cache_keys.EXPORT)
-    if cached is None:
-        document = build()
-        stable = {key: value for key, value in document.items() if key != "generatedAt"}
-        etag = (
-            '"'
-            + hashlib.sha256(
-                json.dumps(stable, sort_keys=True, ensure_ascii=False).encode("utf-8")
-            ).hexdigest()[:32]
-            + '"'
-        )
-        body = json.dumps(document, ensure_ascii=False).encode("utf-8")
-        cached = (body, etag)
-        cache.set(cache_keys.EXPORT, cached, 300)
-    return (cached[0], cached[1])
+    return cache_keys.kept(cache_keys.EXPORT, _body_and_etag)
