@@ -63,12 +63,15 @@ const BASE_TEMPLATE_META = {
   },
 };
 
+// The image a page's own config names, then the one the server was started with
+// (docker-entrypoint.sh), then the build's.
 export function resolveCodingAgentImage(
   env = import.meta.env,
   runtimeConfig = globalThis.__OMEGA_SANDBOX_CONFIG__,
 ) {
   const candidates = [
     runtimeConfig?.codingAgentImage,
+    globalThis.__FUTURE_AGI_CONFIG__?.VITE_OMEGA_CODING_AGENT_IMAGE,
     env?.VITE_OMEGA_CODING_AGENT_IMAGE,
   ];
   for (const raw of candidates) {

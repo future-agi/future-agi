@@ -29,6 +29,7 @@ AGENTCC_INTERNAL_API_KEY=synthetic-gateway-key
 AGENTCC_ADMIN_TOKEN=synthetic-admin-token
 CH_PASSWORD=synthetic-clickhouse-password
 INTEGRATION_ENCRYPTION_KEY=synthetic-existing-encryption-key
+GATEWAY_POOL_MASTER_KEY=synthetic-existing-gateway-pool-key
 AGENTCC_WEBHOOK_SECRET=synthetic-webhook-secret
 CODE_EXECUTOR_API_TOKEN=synthetic-executor-token
 AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key

@@ -20,32 +20,94 @@ import {
   countSnapshots,
   deletedLine,
   deleteEach,
+  lateLine,
   selectOldSnapshots,
+  stillOld,
+  wrongNumber,
 } from "../lib/oldSnapshots";
+import useStartOnce from "./useStartOnce";
 
-function DeleteOldDialog({ sandbox, chosen, snapshots, onClose }) {
+const wasOrWere = (n) => (n === 1 ? "was" : "were");
+/** Each different reason once. */
+const reasons = (list) =>
+  [...new Set(list.map(({ error }) => sandboxErrorText(error)))].join(" ");
+
+/** Why some are still there, or may be. */
+function failedLine({ failed, unknown, late, left, stopped }) {
+  if (failed.length + unknown.length + late.length === 0)
+    return `${countSnapshots(left)} ${wasOrWere(left)} not tried: ${sandboxErrorText(stopped)}`;
+  const why = stopped ? sandboxErrorText(stopped) : "";
+  const isSaid = reasons([...failed, ...unknown]).includes(why);
+  return [
+    failed.length > 0 &&
+      `${countSnapshots(failed.length)} could not be deleted: ${reasons(failed)}`,
+    unknown.length > 0 &&
+      `It is not known whether ${countSnapshots(unknown.length)} ${wasOrWere(unknown.length)} deleted: ${reasons(unknown)}`,
+    late.length > 0 && lateLine(countSnapshots(late.length)),
+    left > 0 &&
+      `The other ${left} ${wasOrWere(left)} not tried${isSaid ? "." : `: ${why}`}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+const isUnfinished = (result) =>
+  Boolean(result) &&
+  result.failed.length +
+    result.unknown.length +
+    result.late.length +
+    result.left >
+    0;
+
+/** The list could not be read. `before`: what the earlier tries have done. */
+const unreadLine = ({ deleted, unknown }) => {
+  if (unknown) return "The list of snapshots could not be read.";
+  const more = deleted > 0 ? "more " : "";
+  return `The list of snapshots could not be read, so nothing ${more}was deleted.`;
+};
+
+function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
   const { enqueueSnackbar } = useSnackbar();
-  const [progress, setProgress] = useState({ at: 1, of: 1 });
-  // Only what was chosen, and of that only what is still there: a teammate may
-  // have deleted some since, and a new snapshot is never added.
-  const there = new Set(snapshots.map((snapshot) => snapshot.id));
-  const targets = chosen.filter((snapshot) => there.has(snapshot.id));
+  // Null while the list is read, before anything is deleted.
+  const [progress, setProgress] = useState(null);
+  const [before, setBefore] = useState({ deleted: 0, unknown: false });
+  // Never more than was chosen: a snapshot taken since is not added.
+  const { targets } = stillOld(chosen, snapshots, numbers);
   const remove = useSandboxMutation(
-    (api) =>
-      deleteEach(
-        targets,
-        (snapshot) => api.deleteSnapshot(sandbox.id, snapshot.id),
-        (index) => setProgress({ at: index + 1, of: targets.length }),
-      ),
+    async (api) => {
+      const list = () => api.snapshots(sandbox.id);
+      setProgress(null);
+      // The list on the page may be old, and this can't be undone.
+      const now = stillOld(targets, await list(), numbers);
+      // The oldest first, so that the newer ones are left when it stops.
+      const result = await deleteEach([...now.targets].reverse(), {
+        remove: (snapshot) => api.deleteSnapshot(sandbox.id, snapshot.id),
+        list,
+        onProgress: (index) =>
+          setProgress({ at: index + 1, of: now.targets.length }),
+      });
+      return { ...result, gone: result.gone + now.gone, kept: now.kept };
+    },
     {
+      // Without a connection it fails now, and doesn't start by itself later.
+      networkMode: "always",
       onSuccess: (result) => {
-        if (result.failed.length > 0) return;
-        enqueueSnackbar(deletedLine(result), { variant: "success" });
+        if (isUnfinished(result)) {
+          setBefore(({ deleted }) => ({
+            deleted: deleted + result.deleted,
+            unknown: result.unknown.length + result.late.length > 0,
+          }));
+          return;
+        }
+        enqueueSnackbar(deletedLine(result), {
+          variant: result.kept > 0 ? "info" : "success",
+        });
         onClose();
       },
     },
   );
-  const failed = remove.data?.failed ?? [];
+  const start = useStartOnce(remove);
+  const unfinished = isUnfinished(remove.data);
   const oldest = targets[targets.length - 1];
   const total = countSnapshots(targets.length);
   return (
@@ -72,31 +134,37 @@ function DeleteOldDialog({ sandbox, chosen, snapshots, onClose }) {
         )}
         {remove.isPending && (
           <Typography typography="s1" color="text.secondary" role="status">
-            Deleting {progress.at} of {progress.of}…
+            {progress
+              ? `Deleting ${progress.at} of ${progress.of}…`
+              : "Checking the list…"}
           </Typography>
         )}
-        {failed.length > 0 && !remove.isPending && (
+        {unfinished && !remove.isPending && (
           <Alert severity="error" data-testid="snapshot-prune-error">
-            {remove.data.deleted + remove.data.gone > 0 &&
-              `${deletedLine(remove.data)} `}
-            {countSnapshots(failed.length)} could not be deleted:{" "}
-            {sandboxErrorText(failed[0].error)}
+            {[deletedLine(remove.data), failedLine(remove.data)]
+              .filter(Boolean)
+              .join(" ")}
+          </Alert>
+        )}
+        {remove.error && (
+          <Alert severity="error" data-testid="snapshot-prune-error">
+            {unreadLine(before)} {sandboxErrorText(remove.error)}
           </Alert>
         )}
       </DialogContent>
       <DialogActions>
         <Button color="inherit" onClick={onClose} disabled={remove.isPending}>
-          {failed.length > 0 || targets.length === 0 ? "Close" : "Cancel"}
+          {unfinished || targets.length === 0 ? "Close" : "Cancel"}
         </Button>
         {targets.length > 0 && (
           <LoadingButton
             variant="contained"
             color="error"
             loading={remove.isPending}
-            onClick={() => remove.mutate()}
+            onClick={start}
             data-testid="snapshot-prune-confirm"
           >
-            {failed.length > 0 ? "Try again" : `Delete ${total}`}
+            {unfinished || remove.error ? "Try again" : `Delete ${total}`}
           </LoadingButton>
         )}
       </DialogActions>
@@ -107,6 +175,10 @@ function DeleteOldDialog({ sandbox, chosen, snapshots, onClose }) {
 DeleteOldDialog.propTypes = {
   sandbox: PropTypes.object.isRequired,
   chosen: PropTypes.array.isRequired,
+  numbers: PropTypes.shape({
+    olderThanDays: PropTypes.string,
+    keepNewest: PropTypes.string,
+  }).isRequired,
   snapshots: PropTypes.array.isRequired,
   onClose: PropTypes.func.isRequired,
 };
@@ -116,14 +188,19 @@ DeleteOldDialog.propTypes = {
  * taken afterwards stay until they expire or somebody deletes them.
  */
 export default function DeleteOldSnapshots({ sandbox, snapshots }) {
-  const [olderThanDays, setOlderThanDays] = useState("");
-  const [keepNewest, setKeepNewest] = useState("");
-  const [chosen, setChosen] = useState(null);
+  const [numbers, setNumbers] = useState({ olderThanDays: "", keepNewest: "" });
+  // What was chosen when the question was asked, and by which numbers.
+  const [asked, setAsked] = useState(null);
+  const wrong = wrongNumber(numbers);
   const old = useMemo(
-    () => selectOldSnapshots(snapshots, { olderThanDays, keepNewest }),
-    [snapshots, olderThanDays, keepNewest],
+    () => (wrong ? [] : selectOldSnapshots(snapshots, numbers)),
+    [snapshots, numbers, wrong],
   );
-  const asked = olderThanDays !== "" || keepNewest !== "";
+  const filled = numbers.olderThanDays !== "" || numbers.keepNewest !== "";
+  const write = (name) => (event) => {
+    const { value } = event.target;
+    setNumbers((before) => ({ ...before, [name]: value }));
+  };
   return (
     <Box
       data-testid="snapshot-retention-panel"
@@ -143,20 +220,24 @@ export default function DeleteOldSnapshots({ sandbox, snapshots }) {
       </Typography>
       <TextField
         size="small"
-        type="number"
         label="Older than (days)"
-        value={olderThanDays}
-        onChange={(event) => setOlderThanDays(event.target.value)}
-        inputProps={{ min: 1, "data-testid": "snapshot-retention-ttl" }}
+        value={numbers.olderThanDays}
+        onChange={write("olderThanDays")}
+        inputProps={{
+          inputMode: "decimal",
+          "data-testid": "snapshot-retention-ttl",
+        }}
         sx={{ width: 150 }}
       />
       <TextField
         size="small"
-        type="number"
         label="Always keep the newest"
-        value={keepNewest}
-        onChange={(event) => setKeepNewest(event.target.value)}
-        inputProps={{ min: 1, "data-testid": "snapshot-retention-keep" }}
+        value={numbers.keepNewest}
+        onChange={write("keepNewest")}
+        inputProps={{
+          inputMode: "numeric",
+          "data-testid": "snapshot-retention-keep",
+        }}
         sx={{ width: 180 }}
       />
       <Button
@@ -164,27 +245,29 @@ export default function DeleteOldSnapshots({ sandbox, snapshots }) {
         variant="outlined"
         color="warning"
         disabled={old.length === 0}
-        onClick={() => setChosen(old)}
+        onClick={() => setAsked({ chosen: old, numbers })}
         data-testid="snapshot-retention-apply"
       >
         {old.length > 0 ? `Delete ${countSnapshots(old.length)}` : "Delete"}
       </Button>
       <Typography
         typography="s2"
-        color="text.secondary"
+        color={wrong ? "error.main" : "text.secondary"}
         data-testid="snapshot-retention-note"
         sx={{ flexBasis: "100%" }}
       >
-        {asked && old.length === 0
-          ? "No snapshot matches this."
-          : "This happens once. Snapshots taken later are not deleted by it."}
+        {wrong ||
+          (filled && old.length === 0
+            ? "No snapshot matches this."
+            : "This happens once. Snapshots taken later are not deleted by it.")}
       </Typography>
-      {chosen && (
+      {asked && (
         <DeleteOldDialog
           sandbox={sandbox}
-          chosen={chosen}
+          chosen={asked.chosen}
+          numbers={asked.numbers}
           snapshots={snapshots}
-          onClose={() => setChosen(null)}
+          onClose={() => setAsked(null)}
         />
       )}
     </Box>

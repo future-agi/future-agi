@@ -370,8 +370,8 @@ class TestAuthBridgeUpdateKeyMetadata:
         # The gateway refuses a change to a key's person; the one it holds
         # from create stays.
         key = self._key(organization, workspace, other_organization)
-        key.user = user
-        key.save(update_fields=["user"])
+        AgentccAPIKey._base_manager.filter(pk=key.pk).update(user=user)
+        key.refresh_from_db()
 
         auth_bridge.update_key(
             key, metadata={"user_id": str(uuid.uuid4()), "env": "prod"}

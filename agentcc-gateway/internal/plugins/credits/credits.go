@@ -32,6 +32,11 @@ type Plugin struct {
 	keyHoldSeq  atomic.Uint64
 	keyHoldTTL  time.Duration
 
+	keyReplayEvery  time.Duration // how often queued key charges are sent again
+	keyReplayMu     sync.Mutex    // guards the two below
+	keyReplayCancel context.CancelFunc
+	keyReplayDone   chan struct{} // nil = not running
+
 	// orgLedger holds managed requests; requireOrgCredits off admits them
 	// without a hold (their spend is still settled).
 	orgLedger         *OrgLedger
@@ -46,16 +51,23 @@ type Plugin struct {
 	// model unpriced, its max output unknown and the org's
 	// default_max_tokens_estimate unset. Set them before the gateway serves.
 	prices       models.PriceLookup
+	ownKeyPrices models.PriceLookup // prices for a prepaid key's call on the org's own provider; nil reads prices
 	maxOutput    func(providerID, model string) int
 	orgMaxTokens func(orgID string) int
+	// contextLength is a model's context in tokens, for a request with no
+	// endpoint set; nil or 0 is unknown.
+	contextLength func(providerID, model string) int
+	// unknownMax is the models whose missing maximum output was logged.
+	unknownMax sync.Map
 }
 
 // New creates a new credits plugin.
 func New(enabled bool, keyStore *auth.KeyStore) *Plugin {
 	return &Plugin{
-		keyStore: keyStore,
-		enabled:  enabled,
-		settings: DefaultSettings(),
+		keyStore:       keyStore,
+		enabled:        enabled,
+		keyReplayEvery: time.Minute,
+		settings:       DefaultSettings(),
 	}
 }
 
@@ -112,18 +124,21 @@ func (p *Plugin) settlementQueue() *billing.SettlementRetryQueue {
 }
 
 // StartSettlementReplay loads any spooled org-ledger settlements and runs the
-// background replay loop until ctx is cancelled or StopSettlementReplay runs.
+// background replay loops, theirs and the prepaid keys', until ctx is cancelled
+// or StopSettlementReplay runs.
 func (p *Plugin) StartSettlementReplay(ctx context.Context) {
 	if q := p.settlementQueue(); q != nil {
 		q.Start(ctx)
 	}
+	p.startKeyReplay(ctx)
 }
 
-// StopSettlementReplay stops the background org-ledger settlement replay loop.
+// StopSettlementReplay stops the background settlement replay loops.
 func (p *Plugin) StopSettlementReplay() {
 	if q := p.settlementQueue(); q != nil {
 		q.Stop()
 	}
+	p.stopKeyReplay(context.Background())
 }
 
 // PendingSettlementCount reports how many failed org-ledger settlements are
@@ -151,8 +166,15 @@ func (p *Plugin) SetSettings(s Settings) { p.settings = s }
 // (the gateway's injected Handlers.Deps().Prices).
 func (p *Plugin) SetPrices(prices models.PriceLookup) { p.prices = prices }
 
+// SetOwnKeyPrices sets the price lookup a prepaid key's hold reads for a call
+// on the org's own provider, which the org's managed credit never pays for.
+func (p *Plugin) SetOwnKeyPrices(prices models.PriceLookup) { p.ownKeyPrices = prices }
+
 // SetMaxOutput sets the lookup of a model's max output tokens; 0 is unknown.
 func (p *Plugin) SetMaxOutput(fn func(providerID, model string) int) { p.maxOutput = fn }
+
+// SetContextLength sets the lookup of a model's context length; 0 is unknown.
+func (p *Plugin) SetContextLength(fn func(providerID, model string) int) { p.contextLength = fn }
 
 // SetOrgMaxTokens sets the lookup of an org's
 // managed_models.default_max_tokens_estimate; 0 is unset.

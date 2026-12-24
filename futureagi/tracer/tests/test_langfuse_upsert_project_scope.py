@@ -708,6 +708,57 @@ def test_other_traces_of_request_are_stored_when_an_id_is_refused(
     }
 
 
+def test_child_in_later_request_nests_under_stored_parent(observe_project):
+    _upsert(
+        observe_project,
+        {
+            "id": "nest-trace",
+            "observations": [_obs("parent-step", name="agent-step", text="p")],
+        },
+    )
+    _upsert(
+        observe_project,
+        {
+            "id": "nest-trace",
+            "observations": [
+                _obs("child-call", name="llm-call", text="c", parent="parent-step")
+            ],
+        },
+    )
+
+    parent = _span_row("parent-step")
+    child = _span_row("child-call")
+    assert parent["parent_span_id"] == "root-nest-trace"
+    assert child["parent_span_id"] == "parent-step"
+
+
+def test_child_of_parent_in_other_trace_is_attached_to_root(observe_project):
+    _upsert(
+        observe_project,
+        {
+            "id": "trace-one",
+            "observations": [_obs("parent-only-in-one", name="step-one", text="p")],
+        },
+    )
+    _upsert(
+        observe_project,
+        {
+            "id": "trace-two",
+            "observations": [
+                _obs(
+                    "child-in-two",
+                    name="step-two",
+                    text="c",
+                    parent="parent-only-in-one",
+                )
+            ],
+        },
+    )
+
+    child = _span_row("child-in-two")
+    assert child["parent_span_id"] == "root-trace-two"
+
+
 def test_event_for_deleted_trace_is_skipped(observe_project):
     from tracer.views.trace import _soft_delete_trace_tree
 

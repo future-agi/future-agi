@@ -82,11 +82,16 @@ describe("getDateRange", () => {
         ["6h", 6 * 60 * 60 * 1000],
         ["7D", 7 * DAY],
         ["30D", 30 * DAY],
+        ["3M", 90 * DAY],
+        ["6M", 180 * DAY],
+        ["12M", 365 * DAY],
       ])("keeps the full %s duration", (preset, duration) => {
         vi.stubEnv("TZ", "America/New_York");
         const end = new Date(instant);
         const start = new Date(end.getTime() - duration);
-        expect(start.getTimezoneOffset()).not.toBe(end.getTimezoneOffset());
+        if (duration <= 30 * DAY) {
+          expect(start.getTimezoneOffset()).not.toBe(end.getTimezoneOffset());
+        }
         expect(getDateRange(preset, end)).toEqual({
           start: start.toISOString(),
           end: end.toISOString(),
@@ -96,15 +101,33 @@ describe("getDateRange", () => {
   );
 
   it.each([
-    ["3M", 3],
-    ["6M", 6],
-    ["12M", 12],
-  ])("%s → N months before now, ending now", (preset, months) => {
-    const expStart = new Date(NOW);
-    expStart.setMonth(expStart.getMonth() - months);
-    expect(getDateRange(preset, NOW)).toEqual({
-      start: expStart.toISOString(),
-      end: NOW.toISOString(),
+    ["3M", 90],
+    ["6M", 180],
+    ["12M", 365],
+  ])("%s → exactly %i days before now, ending now", (preset, days) => {
+    const r = getDateRange(preset, NOW);
+    expect(r.end).toBe(NOW.toISOString());
+    expect(NOW.getTime() - new Date(r.start).getTime()).toBe(days * DAY);
+  });
+
+  it("3M/6M/12M use fixed day counts rather than variable calendar months", () => {
+    const dec23 = new Date("2026-12-23T12:00:00.000Z");
+    expect(getDateRange("3M", dec23)).toEqual({
+      start: "2026-09-24T12:00:00.000Z",
+      end: "2026-12-23T12:00:00.000Z",
+    });
+    expect(getDateRange("6M", dec23)).toEqual({
+      start: "2026-06-26T12:00:00.000Z",
+      end: "2026-12-23T12:00:00.000Z",
+    });
+    expect(getDateRange("12M", dec23)).toEqual({
+      start: "2025-12-23T12:00:00.000Z",
+      end: "2026-12-23T12:00:00.000Z",
+    });
+    const leapYearDec23 = new Date("2024-12-23T12:00:00.000Z");
+    expect(getDateRange("12M", leapYearDec23)).toEqual({
+      start: "2023-12-24T12:00:00.000Z",
+      end: "2024-12-23T12:00:00.000Z",
     });
   });
 

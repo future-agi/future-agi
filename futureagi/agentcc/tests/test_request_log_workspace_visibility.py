@@ -190,14 +190,7 @@ def _exported(client):
     if response.status_code == 400:
         return []
     assert response.status_code == 200, response.content
-    body = b"".join(response.streaming_content).decode()
-    rows = []
-    for line in body.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        parsed = json.loads(line)
-        rows.extend(parsed if isinstance(parsed, list) else [parsed])
+    rows = json.loads(b"".join(response.streaming_content))
     return sorted(row["request_id"] for row in rows)
 
 

@@ -75,18 +75,20 @@ func EndedByCallerWithin(ctx context.Context, gateway time.Duration) bool {
 	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 		<-ctx.Done()
 	}
+	cause := EndCause(ctx)
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return true
 	}
 	var own requestTimeLimit
-	return errors.As(context.Cause(ctx), &own) && (gateway <= 0 || own.limit < gateway)
+	return errors.As(cause, &own) && (gateway <= 0 || own.limit < gateway)
 }
 
-// CallEndedByCaller is EndedByCaller for a call that returned err. A 429 or 5xx
-// the provider answered before the caller's time ran out, in the wait before a
-// retry, is still the provider's.
+// CallEndedByCaller is EndedByCaller for a call that returned err, and says the
+// same of a stream that a limit on the whole call cut while it still arrived
+// (StreamCutWhileArriving). A 429 or 5xx the provider answered before the
+// caller's time ran out, in the wait before a retry, is still the provider's.
 func CallEndedByCaller(ctx context.Context, err error) bool {
-	if !EndedByCaller(ctx) {
+	if !EndedByCaller(ctx) && !StreamCutWhileArriving(ctx) {
 		return false
 	}
 	return errors.Is(ctx.Err(), context.Canceled) || !ProviderFailureAnswer(err)
@@ -105,4 +107,34 @@ func ProviderFailureAnswer(err error) bool {
 		status = apiErr.UpstreamStatus
 	}
 	return status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
+}
+
+// ErrServerShutdown is the cause of a request context that the gateway's own
+// shutdown deadline ended.
+var ErrServerShutdown = errors.New("server shutdown")
+
+// ShutdownError is the error of a provider call that returned err when the
+// gateway's shutdown cut it: the gateway's own 503, neither the client's
+// cancel nor the provider's failure. nil when the shutdown did not end ctx, or
+// when the provider had already answered with a failure of its own (a wait
+// before a retry).
+func ShutdownError(ctx context.Context, err error) *APIError {
+	if !errors.Is(EndCause(ctx), ErrServerShutdown) || ProviderFailureAnswer(err) {
+		return nil
+	}
+	return &APIError{
+		Status:  http.StatusServiceUnavailable,
+		Type:    ErrTypeServer,
+		Code:    "server_shutdown",
+		Message: "gateway is shutting down before the request finished",
+	}
+}
+
+// ErrEndedBeforeCall is the error of a request whose context ended before its
+// provider call: the gateway's shutdown (ShutdownError), else a timeout.
+func ErrEndedBeforeCall(ctx context.Context) *APIError {
+	if cut := ShutdownError(ctx, ctx.Err()); cut != nil {
+		return cut
+	}
+	return ErrRequestTimeout("request timed out before provider call")
 }

@@ -39,6 +39,10 @@ type BillingState struct {
 	EndpointID       string
 	UpstreamProvider string
 	EndpointSet      []EndpointRef
+	// EndpointMaxOutput and EndpointContext are the lowest maximum output and
+	// context length in the endpoint set, 0 when unknown.
+	EndpointMaxOutput int
+	EndpointContext   int
 	// ReservePrice is the card the hold was reserved at: the highest in the
 	// endpoint set.
 	ReservePrice *PriceCard
@@ -46,7 +50,14 @@ type BillingState struct {
 	ServedUpstreamProvider string
 
 	// AttemptHoldMicros is the most recent reservation, not the request sum.
-	AttemptHoldMicros   int64
+	AttemptHoldMicros int64
+	// UnansweredMicros is what that attempt is charged when it is sent and its
+	// usage is never known. nil when its hold is the charge.
+	UnansweredMicros *int64
+	// OutputLimit is the output limit the gateway chose for a request that
+	// sets none: the attempt's hold was taken for it, and the dispatch sends
+	// it. It is never written into rc.Request, whose limits are the caller's.
+	OutputLimit         int
 	OwnedRequest        bool
 	OwnedRequired       bool   // opt-in mixed catalogue: own even the first token hop
 	OwnedAttemptID      string // immutable financial id of the pending reservation
@@ -118,5 +129,6 @@ func (b BillingState) Clone() BillingState {
 	b.CallCapUSD = cloneFloat(b.CallCapUSD)
 	b.RunBudgetRemainingUSD = cloneFloat(b.RunBudgetRemainingUSD)
 	b.CreditsRemainingMicros = cloneInt64(b.CreditsRemainingMicros)
+	b.UnansweredMicros = cloneInt64(b.UnansweredMicros)
 	return b
 }
