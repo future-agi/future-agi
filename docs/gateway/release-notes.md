@@ -648,9 +648,12 @@ the text of `error.message`. **What to do:** match `upstream_status` instead.
   blocks then closed the session with `guardrail_unavailable` at the next text,
   and one that only logs noted a hit for each text, whatever it said. The checks
   now go on until the session ends.
-- A voice session that is open when the gateway stops is closed with
-  `server_shutdown`, after the time that other requests have to finish, and its
-  use is recorded.
+- A voice session that is open when the gateway stops is closed with code 1012
+  and the reason `server_shutdown`, after the time that other requests have to
+  finish, and its use is recorded. A gateway that is killed, or told to stop a
+  second time meanwhile, records none of it or only a part. A session on
+  `/v1/realtime` gets the same code; it was 1000, which many clients take for the
+  end.
 
 Proof: `TestSpeechRelayOrgBYOKRealtimeGuardrails`,
 `TestShutdownEndsAVoiceSessionAndRecordsItsUse`.
