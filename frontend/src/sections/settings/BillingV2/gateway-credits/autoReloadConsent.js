@@ -95,22 +95,33 @@ function usd(value) {
   return number;
 }
 
+// The low-balance email's fields. A level alone turns the email on, so only
+// the two choices without a level ("default", "off") name on or off.
+function lowBalanceFields(choice, levelUsd) {
+  if (choice === "own") return { low_balance_threshold_usd: levelUsd };
+  return {
+    low_balance_threshold_usd: null,
+    low_balance_alert_enabled: choice === "default",
+  };
+}
+
 /**
  * The managed-credits/settings/ body. An enabled body is built only with the
  * current version the person agreed to; a disabled body never carries one,
  * whatever is passed. USD values are JSON numbers, as the contract types them.
  */
 export function creditSettingsBody({
+  lowBalanceChoice = "own",
   lowBalance,
   enabled,
   threshold,
   amount,
   consentVersion,
 }) {
-  const lowBalanceUsd = usd(lowBalance);
+  const alert = lowBalanceFields(lowBalanceChoice, usd(lowBalance));
   if (enabled !== true) {
     return {
-      low_balance_threshold_usd: lowBalanceUsd,
+      ...alert,
       auto_reload: { enabled: false, threshold_usd: null, amount_usd: null },
     };
   }
@@ -118,7 +129,7 @@ export function creditSettingsBody({
     throw new Error("auto-reload consent not acknowledged");
   }
   return {
-    low_balance_threshold_usd: lowBalanceUsd,
+    ...alert,
     auto_reload: {
       enabled: true,
       consent_version: AUTO_RELOAD_CONSENT_VERSION,
