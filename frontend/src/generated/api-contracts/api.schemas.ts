@@ -5400,6 +5400,7 @@ export interface GatewayMCPFeaturesApi {
   catalog?: boolean;
   credential_vault?: boolean;
   client_oauth?: boolean;
+  siem_export?: boolean;
 }
 
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
@@ -38416,6 +38417,91 @@ export interface SkillsContextInboxApi {
 export interface SkillsInboxResponseApi {
   status: boolean;
   result: SkillsContextInboxApi;
+}
+
+export type SkillsHubSkillLibrarySearchRequestApiSort =
+  (typeof SkillsHubSkillLibrarySearchRequestApiSort)[keyof typeof SkillsHubSkillLibrarySearchRequestApiSort];
+
+export const SkillsHubSkillLibrarySearchRequestApiSort = {
+  updated: "updated",
+  name: "name",
+  created: "created",
+} as const;
+
+export type SkillsHubSkillLibrarySearchRequestApiOrder =
+  (typeof SkillsHubSkillLibrarySearchRequestApiOrder)[keyof typeof SkillsHubSkillLibrarySearchRequestApiOrder];
+
+export const SkillsHubSkillLibrarySearchRequestApiOrder = {
+  asc: "asc",
+  desc: "desc",
+} as const;
+
+/**
+ * How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
+ */
+export type SkillsHubSkillLibrarySearchRequestApiFrontmatterOp =
+  (typeof SkillsHubSkillLibrarySearchRequestApiFrontmatterOp)[keyof typeof SkillsHubSkillLibrarySearchRequestApiFrontmatterOp];
+
+export const SkillsHubSkillLibrarySearchRequestApiFrontmatterOp = {
+  equals: "equals",
+  contains: "contains",
+  starts_with: "starts_with",
+  ends_with: "ends_with",
+  is_set: "is_set",
+  not_equals: "not_equals",
+  not_contains: "not_contains",
+  is_not_set: "is_not_set",
+} as const;
+
+export interface SkillsHubSkillLibrarySearchRequestApi {
+  /** @minimum 1 */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  search?: string;
+  /**
+   * One tag or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  tag?: string[];
+  /**
+   * One label or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  label?: string[];
+  sort?: SkillsHubSkillLibrarySearchRequestApiSort;
+  order?: SkillsHubSkillLibrarySearchRequestApiOrder;
+  /**
+   * Literal text in eligible latest-version files. Narrow large searches with other filters.
+   * @minLength 3
+   * @maxLength 128
+   */
+  content_search?: string;
+  latest_test_failed?: boolean;
+  /**
+   * Recording-capable published skills with no verified load in the preceding N days.
+   * @minimum 1
+   * @maximum 30
+   */
+  no_runtime_load_days?: number;
+  regressed_after_last_label_move?: boolean;
+  used_by_agent_id?: string;
+  /**
+   * SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.
+   * @maxLength 128
+   * @pattern ^(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}(?:\.(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}){0,3}$
+   */
+  frontmatter_key?: string;
+  /** How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
+  frontmatter_op?: SkillsHubSkillLibrarySearchRequestApiFrontmatterOp;
+  /**
+   * Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
+   * @maxLength 200
+   */
+  frontmatter_value?: string;
 }
 
 export type SkillsContextSpendSummaryApiCommercialBasis =
@@ -72230,6 +72316,25 @@ export interface DashboardBreakdownApi {
   data_type?: DashboardBreakdownApiDataType;
 }
 
+export type DashboardGroupByApiType =
+  (typeof DashboardGroupByApiType)[keyof typeof DashboardGroupByApiType];
+
+export const DashboardGroupByApiType = {
+  attribute: "attribute",
+  tag: "tag",
+} as const;
+
+export interface DashboardGroupByApi {
+  type: DashboardGroupByApiType;
+  /** @minLength 1 */
+  key: string;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  limit?: number;
+}
+
 export interface DashboardQueryApi {
   workflow?: DashboardQueryApiWorkflow;
   project_ids?: string[];
@@ -72240,6 +72345,7 @@ export interface DashboardQueryApi {
   metrics: DashboardMetricApi[];
   filters?: DashboardQueryApiFiltersItem[];
   breakdowns?: DashboardBreakdownApi[];
+  group_by?: DashboardGroupByApi;
   /** Deprecated compatibility parameter; accepted but ignored. The response explicitly labels exact, rollup, or unavailable provenance. */
   allow_sampled?: boolean;
 }
@@ -90670,6 +90776,55 @@ export interface UserAlertMonitorGraphResponseApi {
   result: UserAlertMonitorGraphResponseApiResult;
 }
 
+export type UserAlertMonitorThresholdPreviewPointApiStatus =
+  (typeof UserAlertMonitorThresholdPreviewPointApiStatus)[keyof typeof UserAlertMonitorThresholdPreviewPointApiStatus];
+
+export const UserAlertMonitorThresholdPreviewPointApiStatus = {
+  healthy: "healthy",
+  warning: "warning",
+  critical: "critical",
+  insufficient_data: "insufficient_data",
+} as const;
+
+export interface UserAlertMonitorThresholdPreviewPointApi {
+  timestamp: string;
+  end_timestamp: string;
+  value: number;
+  critical_threshold: number;
+  warning_threshold: number;
+  status: UserAlertMonitorThresholdPreviewPointApiStatus;
+}
+
+export type UserAlertMonitorThresholdPreviewResultApiReason =
+  (typeof UserAlertMonitorThresholdPreviewResultApiReason)[keyof typeof UserAlertMonitorThresholdPreviewResultApiReason];
+
+export const UserAlertMonitorThresholdPreviewResultApiReason = {
+  anomaly_not_supported: "anomaly_not_supported",
+  interval_exceeds_window: "interval_exceeds_window",
+} as const;
+
+export interface UserAlertMonitorThresholdPreviewResultApi {
+  series: UserAlertMonitorThresholdPreviewPointApi[];
+  fired_buckets: UserAlertMonitorThresholdPreviewPointApi[];
+  /** @minimum 0 */
+  fire_count: number;
+  /** @minimum 0 */
+  bucket_count: number;
+  /** @minimum 0 */
+  evaluated_count: number;
+  window_start: string;
+  window_end: string;
+  window_limited: boolean;
+  /** @minimum 5 */
+  interval_minutes: number;
+  reason?: UserAlertMonitorThresholdPreviewResultApiReason;
+}
+
+export interface UserAlertMonitorThresholdPreviewResponseApi {
+  status: boolean;
+  result: UserAlertMonitorThresholdPreviewResultApi;
+}
+
 export interface UsersTableRowApi {
   /** @minLength 1 */
   user_id?: string;
@@ -105799,7 +105954,15 @@ export type TracerEvalTaskListEvalTasksParams = {
    * @maximum 100
    */
   page_size?: number;
+  source_type?: TracerEvalTaskListEvalTasksSourceType;
 };
+
+export type TracerEvalTaskListEvalTasksSourceType =
+  (typeof TracerEvalTaskListEvalTasksSourceType)[keyof typeof TracerEvalTaskListEvalTasksSourceType];
+
+export const TracerEvalTaskListEvalTasksSourceType = {
+  dataset: "dataset",
+} as const;
 
 export type TracerEvalTaskListEvalTasksWithProjectNameParams = {
   project_id?: string;

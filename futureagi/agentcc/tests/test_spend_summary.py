@@ -3,7 +3,7 @@ Tests for the spend-summary endpoint used by the gateway to seed
 budget counters on startup.
 """
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -17,6 +17,7 @@ from agentcc.models import (
     AgentccAPIKey,
     AgentccRequestLog,
     AgentccRequestMetricBucket,
+    AgentccSpendLedger,
 )
 
 ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
@@ -312,6 +313,7 @@ class TestSpendSummary:
         """A caller can read a period in pieces: each request is in one of them."""
         other = Organization.objects.create(name="Other")
         edges = [now - timedelta(days=days) for days in (400, 40, 2)]
+        edges[1] = edges[1].replace(hour=0, minute=0, second=0, microsecond=0)
         for org in (organization, other):
             for number, at in enumerate(
                 [edges[0] - timedelta(days=900), *edges]
@@ -335,6 +337,15 @@ class TestSpendSummary:
                     model=f"model-{number}",
                     request_count=1,
                     cost=Decimal(2 ** (number + 8)),
+                )
+                AgentccSpendLedger.no_workspace_objects.create(
+                    organization=org,
+                    spend_date=at.date(),
+                    key_name=f"key-{number % 3}",
+                    user_id="alice",
+                    model=f"model-{number}",
+                    request_count=1,
+                    cost=Decimal(2 ** (number + 16)),
                 )
 
         def read(**query):
@@ -372,7 +383,27 @@ class TestSpendSummary:
 
         whole = read()
         assert added == whole
-        assert whole[str(organization.id)]["total_spend"] == 2**16 - 1
+        assert whole[str(organization.id)]["total_spend"] == 2**24 - 1
+
+    def test_a_day_of_the_ledger_is_in_one_of_its_hours(
+        self, admin_client, organization
+    ):
+        day = datetime(2026, 1, 5, tzinfo=UTC)
+        AgentccSpendLedger.no_workspace_objects.create(
+            organization=organization, spend_date=day.date(), cost=Decimal("7")
+        )
+        spent = []
+        for hour in range(-1, 25):
+            window = {
+                "since": (day + timedelta(hours=hour)).isoformat(),
+                "until": (day + timedelta(hours=hour + 1)).isoformat(),
+            }
+            response = admin_client.get(
+                "/agentcc/spend-summary/", {"period": "total", **window}
+            )
+            if orgs := response.json()["result"]["orgs"]:
+                spent.append((hour, orgs[str(organization.id)]["total_spend"]))
+        assert spent == [(0, 7.0)]
 
     def test_a_window_does_not_widen_the_period(
         self, admin_client, organization, workspace, now

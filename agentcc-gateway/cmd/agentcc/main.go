@@ -151,6 +151,7 @@ func main() {
 
 	// Create tenant store (per-org config isolation).
 	tenantStore := tenant.NewStore()
+	tenantStore.SetOrgSyncMaxBytes(cfg.ControlPlane.EffectiveOrgSyncMaxBytes())
 
 	// Initialize shared Redis client for multi-replica state (rate limits,
 	// budgets, credits, run charges, batches, cluster) and run one durability
@@ -264,6 +265,7 @@ func main() {
 			"interval", cfg.ControlPlane.SyncInterval.String(),
 			"startup_sync", cfg.ControlPlane.SyncOnStartup,
 			"key_sync_grace", cfg.ControlPlane.EffectiveKeySyncGrace().String(),
+			"org_sync_max_bytes", cfg.ControlPlane.EffectiveOrgSyncMaxBytes(),
 		)
 	}
 

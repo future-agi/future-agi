@@ -388,7 +388,6 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 	clock := periodicClock
 	ticks, stopTicker := clock.NewTicker(interval)
 	defer stopTicker()
-	var orgsLoading atomic.Bool
 	var orgLoads sync.WaitGroup
 	defer orgLoads.Wait()
 
@@ -430,11 +429,11 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 			}
 			// Beside the loop, not in it: a load of many orgs can outlast the
 			// interval, and the key sync must keep its pace
-			// (config.KeySyncContractMaxMS). A tick that finds the last load
-			// still running starts no other.
-			if orgsLoading.CompareAndSwap(false, true) {
+			// (config.KeySyncContractMaxMS). A tick that finds a load still
+			// running, its own or the startup sync's, starts no other.
+			if loaded.orgLoad.TryLock() {
 				orgLoads.Go(func() {
-					defer orgsLoading.Store(false)
+					defer loaded.orgLoad.Unlock()
 					if err := SyncFromControlPlane(ctx, baseURL, adminToken, store); err != nil {
 						orgs.failed(ctx, "periodic sync failed", err)
 					} else {
@@ -465,9 +464,11 @@ func syncKeysOnce(ctx context.Context, baseURL, adminToken string, keyStore *aut
 
 // syncLoaded records which halves of the control plane sync have loaded. The
 // startup and periodic syncs share one, so a half the startup sync loaded
-// counts as loaded for the periodic sync too.
+// counts as loaded for the periodic sync too. orgLoad is held while one of them
+// loads the org configs.
 type syncLoaded struct {
 	orgs, keys atomic.Bool
+	orgLoad    sync.Mutex
 }
 
 // periodicFailures tracks one half of the periodic sync: whether it has

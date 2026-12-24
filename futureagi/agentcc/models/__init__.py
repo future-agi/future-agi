@@ -88,6 +88,7 @@ from agentcc.models.settled_entries import (
 from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.shadow_result import AgentccShadowResult
 from agentcc.models.siem import AgentccSIEMDelivery, AgentccSIEMDestination
+from agentcc.models.spend_ledger import AgentccSpendLedger
 from agentcc.models.used_assertion import AgentccUsedAssertion
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 
@@ -165,5 +166,6 @@ __all__ = [
     "AgentccSettledEntriesRecovery",
     "AgentccSettledEntryQuarantine",
     "AgentccSettledEntrySequence",
+    "AgentccSpendLedger",
     "AgentccUsedAssertion",
 ]

@@ -22,7 +22,7 @@ func EstimateTokens(messages []models.Message) int {
 
 		// Content tokens.
 		if msg.Content != nil {
-			total += estimateContentTokens(msg.Content)
+			total += estimateParsedContentTokens(msg.Content, msg.ParsedContent())
 		}
 
 		// Name field.
@@ -62,36 +62,35 @@ const maxNonImageMediaTokens = 200_000
 // and inline audio/file/document parts scale conservatively with payload size.
 // Content that is neither counts from its raw JSON length, as before.
 func estimateContentTokens(raw json.RawMessage) int {
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return estimateStringTokens(s)
-	}
-	var rawParts []json.RawMessage
-	if err := json.Unmarshal(raw, &rawParts); err != nil {
+	return estimateParsedContentTokens(raw, models.Message{Content: raw}.ParsedContent())
+}
+
+func estimateParsedContentTokens(raw json.RawMessage, parsed *models.ParsedMessageContent) int {
+	switch parsed.Kind {
+	case models.ContentKindString:
+		return estimateStringTokens(parsed.Text)
+	case models.ContentKindParts:
+		total := 0
+		for _, part := range parsed.Parts {
+			if !part.ValidObject {
+				total += MediaPartTokens
+				continue
+			}
+			if part.Type == "text" || part.Text != "" {
+				total += estimateStringTokens(part.Text)
+				continue
+			}
+			switch part.Type {
+			case "input_audio", "audio", "file", "document", "input_file":
+				total += MediaTokens(part.RawLen)
+			default:
+				total += MediaPartTokens
+			}
+		}
+		return total
+	default:
 		return estimateStringTokens(string(raw))
 	}
-	total := 0
-	for _, rawPart := range rawParts {
-		var part struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal(rawPart, &part); err != nil {
-			total += MediaPartTokens
-			continue
-		}
-		if part.Type == "text" || part.Text != "" {
-			total += estimateStringTokens(part.Text)
-			continue
-		}
-		switch part.Type {
-		case "input_audio", "audio", "file", "document", "input_file":
-			total += MediaTokens(len(rawPart))
-		default:
-			total += MediaPartTokens
-		}
-	}
-	return total
 }
 
 // estimateStringTokens estimates tokens from a string using the ~4 chars/token heuristic.
