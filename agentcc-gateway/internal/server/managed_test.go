@@ -348,6 +348,16 @@ func managedOptIn() *tenant.OrgConfig {
 	return &tenant.OrgConfig{ManagedModels: &tenant.ManagedModelsConfig{Enabled: true}}
 }
 
+func (g *managedTestGateway) post(t *testing.T, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+managedOrgKey)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	g.srv.httpServer.Handler.ServeHTTP(w, req)
+	return w
+}
+
 func (g *managedTestGateway) chat(t *testing.T, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(body))
@@ -984,7 +994,9 @@ func TestOrgDefaultMaxTokensEstimate(t *testing.T) {
 	fmt.Sscan(out[0]["hold_micros"], &held)
 	// "hi" is 8 input tokens: (8 × $2 + 2000 × $10) per million × 1.05 =
 	// 21,016.8 → 21,017 micros, the org's 2000 tokens under the model's 64,000.
-	if held != 21_017 {
-		t.Fatalf("held %d micros, want 21017 at the org's 2000-token estimate", held)
+	// The hold also covers the most tokens
+	// that so short a prompt can count as, up to 700.
+	if held < 21_017 || held > 21_017+1_500 {
+		t.Fatalf("held %d micros, want 21017 and at most 1500 more (the org's 2000-token estimate)", held)
 	}
 }

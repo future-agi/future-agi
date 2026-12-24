@@ -2732,9 +2732,9 @@ many times the hold and take the balance below zero.
   as before. While the call runs they can count less than it will cost; its real
   cost is counted when it ends.
 
-These calls still get no limit. They are held for 4,096 output tokens (or the
-organization's own estimate) as before, so a long answer can cost many times the
-hold:
+These calls still get no limit. They are held for the model's maximum output when
+the balance covers it (see the next section), and else for 4,096 output tokens or
+the organization's own estimate as before:
 
 - A long prompt. The gateway counts one and a half times its estimate of the
   prompt. When the context has room for less than 16,384 tokens beside that (or
@@ -2753,9 +2753,6 @@ hold:
 A provider can now refuse a call that is near the full context and has many
 large images, a document or large tool definitions, because the prompt is larger
 than the gateway's estimate. A `max_tokens` from the caller avoids this.
-
-For a call with a limit the hold still uses an estimate of the prompt, so such a
-call can cost a little more than its hold.
 
 **Who notices:** callers on Future AGI credits that set no `max_tokens` and get
 answers above the limit: the answer ends with `finish_reason: "length"`. Several
@@ -2823,6 +2820,49 @@ Proof: `TestOrgHoldWithALostAnswerEndsWithItsCall`,
 
 **Who notices:** organizations on Future AGI credits, after a Redis fault.
 **What to do:** nothing.
+
+### A credit hold covers the most that a call can cost
+
+The hold of a call on Future AGI credits was an estimate: four characters to a
+token, a fixed size for every image, a file or a video, and the plain input
+price. Dense text, a cache write, a large image or a PDF could cost many times
+that, and calls at the same time could take a balance far below zero.
+
+- The hold now counts text at the most tokens that we expect of the model's
+  tokenizer, a cache write at its own price, an image at the largest size that
+  its model's maker publishes, and output at the dearest kind of token. It is
+  never more than the model's context. Some inputs have no published size; the
+  gateway still estimates them, higher than before.
+- A PDF inside the request counts by its size, as 50 pages at most, and a text,
+  JSON or XML file as one token for each byte. Any other document, and one that is
+  sent as a link or a file id, counts as 50 pages. A file that is not known to be a
+  document counts at the model's audio price, when that is higher.
+- When the free balance does not cover that, the call is held for the same
+  estimate as before. So a balance that was enough for a request before is still
+  enough to start it. The gateway logs one line for each such call, with the model
+  and the amounts. The hold is a careful estimate, not a guarantee.
+- When a request goes on to another attempt, the attempt before it is held at
+  its estimate again. One that failed after it reported usage keeps its whole hold.
+  Then a small balance may give the next attempt a lower output limit, or not allow
+  it. In that case the caller gets the error of the attempt that failed.
+- What is held above the real cost comes back when the call ends. While it runs,
+  the free balance is lower than before.
+- A PDF or a video inside an `image_url` part now gets the limit of 16,384 output
+  tokens that other files get.
+- Budgets, run budgets, the spend guard, prepaid keys and models on
+  `managed.catalogue_families` keep their own estimates. The price of a call does
+  not change.
+- An answer more than 1% above the output limit it was sent with is logged. It is
+  charged in full, as before.
+
+**Who notices:** organizations on Future AGI credits with a small balance and
+several calls at the same time. Fewer of them fit: with $5, 12 KB of English and
+no output limit, `gpt-5.5` ran 19 together before and runs 15 now, and with a
+link to one file in each call 19 before and 6 now. The next call gets the 402 that
+asks it to try again shortly.
+**What to do:** add credits, or run fewer of these calls at the same time. When the
+answer is the larger part of the cost, `max_tokens` makes the hold smaller too. With
+a long text or a file it changes little.
 
 ### W4: your own MCP accounts
 

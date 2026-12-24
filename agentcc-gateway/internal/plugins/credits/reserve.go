@@ -88,11 +88,19 @@ func (p *Plugin) Void(rc *models.RequestContext, reason string) {
 // account returns the 503 account_state_missing and asks the drain to
 // re-push the account. err is the store's failure: managed billing fails
 // closed on it.
+//
+// An ended attempt needs no more than its estimate, unless it reported usage
+// (keepBilledHold). So an attempt's hold first uses what the earlier ones hold
+// above theirs (HoldExcessMicros). An owned hold does not: its ledger settles each
+// attempt at its own hold.
 func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Estimate, mode billing.ReserveMode) (refused *models.APIError, err error) {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
 	org, micros := orgIDOf(rc), est.Micros
+	if !rc.Billing.Reserved {
+		rc.Billing.HoldExcessMicros, rc.Billing.AttemptExcessMicros = 0, 0
+	}
 	// A changed price-card/source cannot bypass a previously quarantined listing.
 	// This check is also used for ordinary token-priced reservations. Inclusive
 	// reservations additionally confirm their provisional hold at the global fence.
@@ -132,6 +140,7 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Est
 			rc.Billing.OwnedAttemptID = attemptID
 		}
 	} else {
+		micros = max(micros-rc.Billing.HoldExcessMicros, 0)
 		res, err = p.orgLedger.Reserve(context.Background(), org, rc.RequestID, micros, p.settings.holdTTL(), mode)
 	}
 	if err != nil {
@@ -143,7 +152,7 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Est
 	}
 	switch res.Status {
 	case billing.ReserveOK:
-		p.held(rc, org, est, res.Account)
+		p.held(rc, org, est, micros, res.Account)
 		return nil, nil
 	case billing.ReserveNoAccount:
 		if err := p.orgLedger.MarkNeedsPush(context.Background(), org); err != nil {
@@ -151,16 +160,18 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Est
 		}
 		return errAccountMissing(p.settings.retryAfterSec()), nil
 	default:
-		return refusal(res.Status, micros, res.Account, p.settings.GrantOnlyCredits), nil
+		return refusal(res.Status, est.Micros, res.Account, p.settings.GrantOnlyCredits), nil
 	}
 }
 
-// held records a hold on rc. The request's first hold registers the
-// finalizer that voids it on any exit path nothing settled it on.
-func (p *Plugin) held(rc *models.RequestContext, org string, est admission.Estimate, acct billing.Account) {
+// held records est's hold on rc, for which the ledger added micros. The
+// request's first hold registers the finalizer that voids it on any exit path
+// nothing settled it on.
+func (p *Plugin) held(rc *models.RequestContext, org string, est admission.Estimate, micros int64, acct billing.Account) {
 	first := !rc.Billing.Reserved
 	rc.Billing.Reserved, rc.Billing.HoldUnconfirmed = true, false
-	rc.Billing.HoldMicros += est.Micros
+	rc.Billing.HoldMicros += micros
+	rc.Billing.HoldExcessMicros += micros - est.Micros
 	rc.Billing.AttemptHoldMicros, rc.Billing.UnansweredMicros = est.Micros, est.UnansweredMicros
 	available := acct.AvailableMicros()
 	rc.Billing.CreditsRemainingMicros = &available
