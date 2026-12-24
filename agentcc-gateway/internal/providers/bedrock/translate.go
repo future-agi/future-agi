@@ -334,11 +334,15 @@ func translateMessage(msg models.Message) bedrockMessage {
 			blocks = append(blocks, bedrockContentBlock{Type: "text", Text: text})
 		}
 		for _, tc := range msg.ToolCalls {
+			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+			if !json.Valid(input) || string(input) == "null" {
+				input = json.RawMessage("{}")
+			}
 			blocks = append(blocks, bedrockContentBlock{
 				Type:  "tool_use",
 				ID:    tc.ID,
 				Name:  tc.Function.Name,
-				Input: json.RawMessage(tc.Function.Arguments),
+				Input: input,
 			})
 		}
 		content, _ := json.Marshal(blocks)

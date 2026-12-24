@@ -847,11 +847,15 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 			if i == 0 && sig == "" {
 				sig = dummyThoughtSignature
 			}
+			args := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+			if !json.Valid(args) || string(args) == "null" {
+				args = json.RawMessage("{}")
+			}
 			gc.Parts = append(gc.Parts, geminiPart{
 				ThoughtSignature: sig,
 				FunctionCall: &geminiFunctionCall{
 					Name: tc.Function.Name,
-					Args: json.RawMessage(tc.Function.Arguments),
+					Args: args,
 				},
 			})
 		}
