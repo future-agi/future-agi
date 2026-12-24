@@ -3173,6 +3173,7 @@ export default function OverviewTab({
               >
                 {isVoice && !shared ? (
                   <VoiceEvalPanel
+                    key={trace.id}
                     trace={trace}
                     evalScore={trace?.eval_score}
                     successTraceId={currentError?.success_trace?.trace_id}
