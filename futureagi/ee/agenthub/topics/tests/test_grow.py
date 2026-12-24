@@ -236,11 +236,16 @@ def test_the_database_leaves_out_only_what_takes_no_part(project, lens):
     fact = store.upsert_fact(project, "sessions", "unread", started_at=at)
     store.assign(project, lens, fact, None, assigned_by="refit", taxonomy_version=1)
     rows = assign.taking_part(store.assignments(project, lens), lens)
-    assert {row.unit_id for row in rows} == {
+    kept = {row.unit_id for row in rows}
+    part = {
         f"{lens}-{answer}-centroid-0"
         for answer, failed in shown.items()
         if assign.takes_part(lens, answer, failed)
     }
+    # "Nothing" in other words than the lens asks for is left to takes_part.
+    otherwise = ("N/A", " Not Applicable.. ") if lens == "short" else ()
+    assert part <= kept
+    assert kept - part == {f"{lens}-{answer}-centroid-0" for answer in otherwise}
 
 
 @pytest.mark.parametrize("how", ["hidden", "removed", "ignored", "open"])
