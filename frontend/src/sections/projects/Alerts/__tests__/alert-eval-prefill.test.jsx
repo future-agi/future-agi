@@ -10,6 +10,14 @@ import {
   useAlertStore,
 } from "../store/useAlertStore";
 import Alerts from "src/sections/alerts/Alerts";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
+
+const snackMocks = vi.hoisted(() => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: snackMocks.enqueueSnackbar,
+}));
 
 vi.mock("react-helmet-async", () => ({
   Helmet: ({ children }) => <>{children}</>,
@@ -338,5 +346,91 @@ describe("Alerts main page URL prefill ordering", () => {
     expect(parsePrefillNotices(JSON.stringify(["ok", 123, null, ""]))).toEqual([
       "ok",
     ]);
+  });
+
+  describe("Viewer role gating on ?create=1 deep links", () => {
+    beforeEach(() => {
+      resetAlertStoreState();
+      snackMocks.enqueueSnackbar.mockClear();
+    });
+
+    it.each(["Viewer", "workspace_viewer"])(
+      "blocks ?create=1 prefill and notifies %s without opening project picker or drawer",
+      (role) => {
+        render(
+          <AuthContext.Provider value={{ role, authenticated: true }}>
+            <MemoryRouter
+              initialEntries={[
+                "/dashboard/alerts?create=1&metric_type=evaluation_metrics&metric=Tone+Check",
+              ]}
+            >
+              <Routes>
+                <Route path="/dashboard/alerts" element={<Alerts />} />
+              </Routes>
+            </MemoryRouter>
+          </AuthContext.Provider>,
+        );
+
+        const state = useAlertStore.getState();
+        expect(state.openSelectProjectModal).toBe(false);
+        expect(state.openCreateAlerts).toBe(false);
+        expect(state.prefillMetric).toBe("");
+        expect(
+          screen.queryByTestId("select-project-modal-stub"),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByTestId("create-alerts-drawer-stub"),
+        ).not.toBeInTheDocument();
+        expect(snackMocks.enqueueSnackbar).toHaveBeenCalledWith(
+          VIEWER_CANT_CREATE_ALERTS,
+          { variant: "info" },
+        );
+      },
+    );
+
+    it("blocks direct ?create=1&project=proj-1 drawer open for Viewer", () => {
+      render(
+        <AuthContext.Provider value={{ role: "Viewer", authenticated: true }}>
+          <MemoryRouter
+            initialEntries={[
+              "/dashboard/alerts?create=1&project=proj-1&metric_type=evaluation_metrics",
+            ]}
+          >
+            <Routes>
+              <Route path="/dashboard/alerts" element={<Alerts />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>,
+      );
+
+      expect(useAlertStore.getState().openCreateAlerts).toBe(false);
+      expect(
+        screen.queryByTestId("create-alerts-drawer-stub"),
+      ).not.toBeInTheDocument();
+      expect(snackMocks.enqueueSnackbar).toHaveBeenCalledWith(
+        VIEWER_CANT_CREATE_ALERTS,
+        { variant: "info" },
+      );
+    });
+
+    it("still allows ?create=1 prefill when role is not yet known", () => {
+      render(
+        <AuthContext.Provider value={{ role: undefined, authenticated: true }}>
+          <MemoryRouter
+            initialEntries={[
+              "/dashboard/alerts?create=1&metric_type=evaluation_metrics&metric=Tone+Check",
+            ]}
+          >
+            <Routes>
+              <Route path="/dashboard/alerts" element={<Alerts />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>,
+      );
+
+      expect(useAlertStore.getState().openSelectProjectModal).toBe(true);
+      expect(useAlertStore.getState().prefillMetric).toBe("Tone Check");
+      expect(snackMocks.enqueueSnackbar).not.toHaveBeenCalled();
+    });
   });
 });
