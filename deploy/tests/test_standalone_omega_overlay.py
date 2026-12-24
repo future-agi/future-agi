@@ -474,17 +474,22 @@ class InitKeysTests(unittest.TestCase):
     def test_a_lock_that_stays_is_named(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
         lock = self.folder / ".lock"
-        lock.mkdir()
+        lock.touch()
         shims = self.folder.parent / "shims"
         shims.mkdir()
         (shims / "sleep").write_text("#!/bin/sh\n")  # a minute that takes no time
-        (shims / "sleep").chmod(0o700)
+        # Ubuntu 26.04's can tell two callers at once that they made the folder.
+        (shims / "mkdir").write_text(
+            '#!/bin/sh\nfor last; do :; done\n/bin/mkdir "$@" 2>/dev/null || [ -e "$last" ]\n'
+        )
+        for shim in shims.iterdir():
+            shim.chmod(0o700)
         path = f"{shims}{os.pathsep}{os.environ['PATH']}"
         with unittest.mock.patch.dict(os.environ, PATH=path):
             result = self.run_script()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"remove {lock}", result.stderr)
-        self.assertTrue(lock.is_dir())
+        self.assertTrue(lock.is_file())
 
     def test_a_file_an_interrupted_run_left_empty_is_made_again(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
