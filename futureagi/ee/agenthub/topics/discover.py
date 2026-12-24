@@ -497,6 +497,10 @@ def _designed(
         if not drafts:
             return None
         chosen = _chosen(drafts, every, question, spend)
+    except InsightModelError:
+        logger.warning("topics_design_skipped", items=len(items))
+        return None
+    try:
         for _ in range(MORE_ROUNDS):
             left = [text for text in every if chosen.get(text) is None]
             if len(left) <= MORE_SHARE * len(every):
@@ -507,8 +511,9 @@ def _designed(
             drafts += more
             chosen.update(_chosen(drafts, left, question, spend))
     except InsightModelError:
-        logger.warning("topics_design_skipped", items=len(items))
-        return None
+        # What fits none of the topics found so far is in none; the nightly
+        # run looks at it again (``grow``).
+        logger.warning("topics_design_cut_short", items=len(items))
     held: dict[str | None, list[str]] = {}
     for text, key in chosen.items():
         held.setdefault(key, []).extend(by_text[text])

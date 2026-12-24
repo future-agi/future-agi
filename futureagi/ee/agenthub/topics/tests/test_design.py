@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ee.agenthub.insights import clustering
+from ee.agenthub.insights.llm import InsightModelError
 from ee.agenthub.insights.units import UnitText
 from ee.agenthub.topics import choose, design, discover, drain, summarise
 from ee.agenthub.topics.tests.test_discover import (
@@ -120,6 +121,22 @@ def test_answers_no_topic_covers_get_topics_of_their_own(world, monkeypatch):
         "Cancellations",
     }
     assert _ids(want) == SESSION_IDS[:500]
+
+
+def test_the_first_topics_stay_when_the_model_fails_on_the_rest(world, monkeypatch):
+    designer = designs(monkeypatch, [ORDERS, ACCOUNT])
+
+    def once(system, prompt, **kwargs):
+        if not designer.replies:
+            raise InsightModelError("Down", unavailable=True)
+        return designer(system, prompt, **kwargs)
+
+    monkeypatch.setattr(design, "chat_json", once)
+
+    want = _want()
+
+    assert {topic["name"] for topic in want} == {"Orders", "Account access"}
+    assert _ids(want) == [sid for i, sid in enumerate(SESSION_IDS[:500]) if i % 4 != 3]
 
 
 def test_a_small_rest_is_left_in_no_topic(world, monkeypatch):
