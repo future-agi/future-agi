@@ -70,6 +70,25 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### Batch jobs in the console say how long results are kept, and why a batch ended
+
+- An ended job on Gateway settings > Batch jobs says until when its results can
+  be read. The Batch API card there has "Results kept", the time the gateway
+  keeps ended batches.
+- "Storage" is a sentence for each place, not only for memory: for Redis the card
+  showed the bare word.
+- A batch that the gateway ended early says why, for example that the gateway
+  stopped while it ran. Before, it read "Batch failed." and nothing else.
+- `GET /agentcc/gateways/{id}/config/` has `batch.result_retention_s`, and the
+  API contract of `get-batch` names `expires_at` and `error_code`, which the
+  gateway already sent.
+
+Proof: `BatchJobsTab.kept.test.jsx`,
+`test_config_read_passes_through_gateway_batch_settings`.
+
+**Who notices:** everyone who reads batch jobs in the console. **What to do:**
+nothing.
+
 ### Finished batches say until when they are kept, and there is a setting
 
 - A finished batch has `expires_at`: at least until then it and its results can
