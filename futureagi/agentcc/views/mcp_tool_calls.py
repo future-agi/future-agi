@@ -137,6 +137,15 @@ class _MCPToolCallView(APIView):
                 raise ValueError("billing_mode must be byok or managed")
             queryset = queryset.filter(billing_mode=billing_mode)
 
+        if "scope" in params:
+            scope = params.get("scope", "").strip().lower()
+            if scope:
+                from agentcc.views.mcp_analytics import filter_tool_calls_by_scope
+
+                queryset = filter_tool_calls_by_scope(
+                    queryset, self._organization(request), scope
+                )
+
         for parameter, lookup in (
             ("min_latency_ms", "latency_ms__gte"),
             ("max_latency_ms", "latency_ms__lte"),

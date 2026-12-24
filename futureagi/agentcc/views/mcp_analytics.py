@@ -361,6 +361,49 @@ def _trim_text(expr) -> Trim:
     return Trim(Coalesce(src, _txt_val(""), output_field=TextField()))
 
 
+def _scope_case(personal_server_ids: set[str]):
+    scope_whens = [
+        When(_ev_scope_raw__in=_PERSONAL_SCOPE_HINTS, then=_txt_val("personal")),
+        When(_ev_scope_raw__in=_WORKSPACE_SCOPE_HINTS, then=_txt_val("workspace")),
+        When(_cred_src__in=_PERSONAL_SCOPE_HINTS, then=_txt_val("personal")),
+        When(_cred_src__in=_WORKSPACE_SCOPE_HINTS, then=_txt_val("workspace")),
+    ]
+    if personal_server_ids:
+        scope_whens.append(
+            When(
+                _server_trimmed__in=sorted(personal_server_ids),
+                then=_txt_val("personal"),
+            )
+        )
+    return Case(
+        *scope_whens,
+        default=_txt_val("workspace"),
+        output_field=TextField(),
+    )
+
+
+def filter_tool_calls_by_scope(queryset, org, scope: str):
+    """Filter an ``AgentccToolCall`` queryset using the MCP analytics scope rule."""
+    normalized = (scope or "").strip().lower()
+    if normalized not in {"all", "personal", "workspace"}:
+        raise ValueError("scope must be all, personal, or workspace")
+    if normalized == "all":
+        return queryset
+    _, personal_server_ids = (
+        _load_org_mcp_hints(org, "") if org is not None else (set(), set())
+    )
+    ev_scope_raw = Coalesce(
+        NullIf(Lower(_trim_text(KeyTextTransform("scope", "evidence"))), _txt_val("")),
+        Lower(_trim_text(KeyTextTransform("credential_scope", "evidence"))),
+        output_field=TextField(),
+    )
+    return queryset.annotate(
+        _ev_scope_raw=ev_scope_raw,
+        _cred_src=Lower(_trim_text("credential_source")),
+        _server_trimmed=_trim_text("server_id"),
+    ).annotate(eff_scope=_scope_case(personal_server_ids)).filter(eff_scope=normalized)
+
+
 def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
     """Annotate SQL expressions matching MCP analytics classification rules."""
     ev_scope_raw = Coalesce(

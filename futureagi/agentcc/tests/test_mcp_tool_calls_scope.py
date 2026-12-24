@@ -1,0 +1,83 @@
+"""Tests for MCP Call log scope filtering parity with MCP Analytics."""
+
+import pytest
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+from accounts.models import Organization, User
+from accounts.models.organization_membership import OrganizationMembership
+from agentcc.models import AgentccToolCall
+from agentcc.views.mcp_analytics import MCPAnalyticsView
+from agentcc.views.mcp_tool_calls import MCPToolCallExportView, MCPToolCallListView
+from tfc.constants.levels import Level
+
+pytestmark = pytest.mark.django_db
+
+
+def _seed_org_admin():
+    org = Organization.objects.create(name="Scope Org")
+    user = User.objects.create_user(
+        email="scope-admin@example.com",
+        password="test-password-123",
+        organization=org,
+    )
+    OrganizationMembership.objects.create(
+        organization=org, user=user, level=Level.ADMIN
+    )
+    return org, user
+
+
+def test_call_log_scope_matches_analytics_and_rejects_unknown(settings):
+    settings.AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED = True
+    org, admin = _seed_org_admin()
+
+    personal = AgentccToolCall.objects.create(
+        organization=org,
+        event_id="evt-scope-personal",
+        tool_call_id="tc-scope-personal",
+        server_id="srv-p",
+        tool="gmail.read",
+        outcome="success",
+        credential_source="personal",
+    )
+    workspace = AgentccToolCall.objects.create(
+        organization=org,
+        event_id="evt-scope-workspace",
+        tool_call_id="tc-scope-workspace",
+        server_id="srv-w",
+        tool="slack.post",
+        outcome="success",
+        credential_source="workspace",
+    )
+
+    factory = APIRequestFactory()
+    list_view = MCPToolCallListView.as_view()
+    export_view = MCPToolCallExportView.as_view()
+    analytics_view = MCPAnalyticsView.as_view()
+
+    for scope, expected_pk in (("personal", personal.pk), ("workspace", workspace.pk)):
+        list_req = factory.get("/agentcc/mcp/tool-calls/", {"scope": scope})
+        force_authenticate(list_req, user=admin)
+        list_resp = list_view(list_req)
+        assert list_resp.status_code == 200
+        assert [row["id"] for row in list_resp.data["results"]] == [expected_pk]
+
+        exp_req = factory.get(
+            "/agentcc/mcp/tool-calls/export/", {"scope": scope, "format": "json"}
+        )
+        force_authenticate(exp_req, user=admin)
+        exp_resp = export_view(exp_req)
+        assert exp_resp.status_code == 200
+
+        an_req = factory.get("/agentcc/mcp/analytics/", {"scope": scope})
+        force_authenticate(an_req, user=admin)
+        an_resp = analytics_view(an_req)
+        assert an_resp.status_code == 200
+        assert an_resp.data["result"]["summary"]["total_calls"] == len(
+            list_resp.data["results"]
+        )
+
+    bad_req = factory.get("/agentcc/mcp/tool-calls/", {"scope": "bogus"})
+    force_authenticate(bad_req, user=admin)
+    bad_resp = list_view(bad_req)
+    assert bad_resp.status_code == 400
+    assert "scope must be all, personal, or workspace" in str(bad_resp.data)
