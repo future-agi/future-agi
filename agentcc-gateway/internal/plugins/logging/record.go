@@ -247,6 +247,11 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 			rec.ErrorMessage = "client cancelled request"
 		}
 	}
+	if len(rc.Errors) == 0 && models.ShutdownCut(rc) {
+		rec.ErrorSource = errorSourceGateway
+		rec.ErrorCode = "server_shutdown"
+		rec.ErrorMessage = "gateway is shutting down before the stream finished"
+	}
 
 	// Copy timings.
 	if len(rc.Timings) > 0 {

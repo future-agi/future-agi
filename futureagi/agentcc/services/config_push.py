@@ -51,7 +51,6 @@ from agentcc.contracts.gateway_admin import PrivacyConfig as GatewayPrivacyConfi
 from agentcc.contracts.gateway_admin import ProviderConfig as GatewayProviderConfig
 from agentcc.contracts.gateway_admin import RolloutConfig as GatewayRolloutConfig
 from agentcc.contracts.gateway_admin import RoutingConfig as GatewayRoutingConfig
-from agentcc.contracts.gateway_admin import ToolsConfig as GatewayToolsConfig
 from agentcc.guardrail_collision_merge import merge_colliding_entries
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
@@ -2051,7 +2050,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False, with_upstream_key
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
-    tools_payload = _tools_payload(config, close_refused=with_upstream_keys)
+    tools_payload = _tools_payload(config)
     if tools_payload is not None:
         payload["tools"] = tools_payload
     managed_models = _managed_models_payload(
@@ -3131,49 +3130,19 @@ def _tool_policy_payload(tool_policy):
     return {k: v for k, v in tool_policy.items() if k != "managed"}
 
 
-def tools_with_managed_switch(config):
-    """Return a copy of ``config.tools``, carrying legacy ``tool_policy.managed``
-    forward when it holds no switch. A value that is not an object is returned
-    as stored, for the contract to refuse."""
-    tools = copy.deepcopy(getattr(config, "tools", None))
-    if tools is None:
-        tools = {}
-    if not isinstance(tools, dict):
-        return tools
+def _tools_payload(config):
+    """Return the ``tools`` section for the gateway payload, carrying legacy
+    ``tool_policy.managed`` forward when ``config.tools`` has no ``managed`` entry."""
+    stored_tools = getattr(config, "tools", None)
+    tools = copy.deepcopy(stored_tools) if isinstance(stored_tools, dict) else {}
     tool_policy = getattr(config, "tool_policy", None)
     if (
-        tools.get("managed") is None
+        "managed" not in tools
         and isinstance(tool_policy, dict)
-        and tool_policy.get("managed") is not None
+        and isinstance(tool_policy.get("managed"), dict)
     ):
         tools["managed"] = copy.deepcopy(tool_policy["managed"])
-    return tools
-
-
-def _tools_payload(config, *, close_refused=False):
-    """Return the ``tools`` section for the gateway payload, or None.
-
-    With ``close_refused`` (a push or sync, not a save) a stored section the
-    contract refuses is logged and sent as managed tools off, so the org's
-    other config still syncs. Left out, it would turn managed tools on: the
-    gateway's default is on."""
-    tools = tools_with_managed_switch(config)
-    if close_refused:
-        try:
-            GatewayToolsConfig.model_validate(tools)
-        except ValidationError as e:
-            logger.warning(
-                "tools_section_refused",
-                org_id=str(config.organization_id),
-                fields=sorted(
-                    {
-                        ".".join(("tools", *(str(part) for part in err["loc"])))
-                        for err in e.errors()
-                    }
-                ),
-            )
-            return {"managed": {"enabled": False}}
-    return None if tools == {} else tools
+    return tools or None
 
 
 def _managed_models_payload(org_id, config, *, with_upstream_keys=True):

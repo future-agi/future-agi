@@ -75,6 +75,9 @@ var cancelCensus = map[string]int{
 	// the Django control plane and never call provider record sites.
 	"server/routes_account_pools.go Server.initAccountPools time limit":                     1,
 	"server/routes_account_pools.go pushRefreshedOAuthCredentialsToControlPlane time limit": 1,
+	// The background removal of expired stored responses, stopped at the
+	// shutdown. It only deletes files of the state folder.
+	"server/state_dir.go Server.startCleaningResponses cancel": 1,
 	// The Assistants API proxy: one time limit per call, cancelled when the
 	// call returns; it records nothing about a provider.
 	"server/handlers_assistants.go Handlers.CancelRun time limit":          1,
@@ -136,6 +139,16 @@ var cancelCensus = map[string]int{
 	// Video start-up: the kill switch and the Redis policy read, bounded once
 	// before the gateway serves; no request runs under it.
 	"server/video_setup.go Server.configureVideo time limit": 1,
+	// Graceful-shutdown cancellation: reqBaseCtx is cancelled only once the
+	// server's shutdown drain deadline has elapsed (process exit), and
+	// trackInFlight's defer cancel runs only after next.ServeHTTP returns.
+	// Neither cancels a live request during normal serving, and aborting an
+	// in-flight call at process shutdown must not be recorded as a provider failure.
+	"server/internal_listener.go Server.trackInFlight cancel": 1,
+	"server/server.go NewWithStartupContext cancel":           1,
+	// The time limit of the close at the end of a shutdown: no request runs
+	// under it.
+	"server/internal_listener.go Server.shutdownListeners time limit": 1,
 }
 
 var cancelCtors = map[string]string{

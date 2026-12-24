@@ -16,7 +16,7 @@ import { useOrganizationSettingsLanding } from "../organization-settings-landing
 export default function UsageSummary() {
   const {
     isCloud,
-    credits,
+    wallet,
     creditsAvailable,
     creditsError,
     retryCredits,
@@ -51,7 +51,7 @@ export default function UsageSummary() {
         <title>{isCloud ? "Usage & Billing" : "Usage summary"}</title>
       </Helmet>
       {isCloud ? (
-        <UsageSummaryV2 credits={creditsAvailable ? credits : null} />
+        <UsageSummaryV2 credits={wallet} />
       ) : (
         <>
           <Typography variant="h5" component="h1" fontWeight={700} mb={0.5}>

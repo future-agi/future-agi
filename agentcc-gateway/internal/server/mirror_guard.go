@@ -40,7 +40,7 @@ import (
 //     rules already refuse every such copy; this one stays as a backstop.
 //
 // dispatchMirror applies the three, in that order, before the lookup, and then
-// holds the copy to the org's provider rules (mirrorOrgRefusal).
+// holds the copy to the org's provider rules (ownKeyPolicyRefusal).
 
 // Why the guard refused a mirror copy, as its log says.
 const (
@@ -75,18 +75,6 @@ func (h *Handlers) mirrorRefusal(ctx context.Context, rc *models.RequestContext,
 		return mirrorRefusedCrossMode
 	}
 	return ""
-}
-
-// mirrorOrgRefusal holds a mirror copy to the org's provider lock and data
-// policy (orgPolicyRefusal) on p, the instance on targetProvider that model is
-// sent to. A copy always goes out on a provider key, so it is judged as one
-// even when the request it copies was billed to credits.
-func (h *Handlers) mirrorOrgRefusal(rc *models.RequestContext, orgCfg *tenant.OrgConfig, targetProvider, model string, p providers.Provider) *models.APIError {
-	if mode := rc.Metadata["billing_mode"]; mode == billingManaged {
-		rc.Metadata["billing_mode"] = billingBYOK
-		defer func() { rc.Metadata["billing_mode"] = mode }()
-	}
-	return h.orgPolicyRefusal(rc, orgCfg, targetProvider, model, p)
 }
 
 // mirrorTargetCheck limits a mirrored request to the providers and models the
@@ -157,7 +145,7 @@ func (h *Handlers) dispatchChatMirror(ctx, reqCtx context.Context, rc *models.Re
 
 // dispatchMirror copies rc's served non-stream chat request to the target of
 // the mirror rule m picks for it, if any, unless mirrorRefusal or the org's
-// rules (mirrorOrgRefusal) refuse that target. A refusal is logged without
+// rules (ownKeyPolicyRefusal) refuse that target. A refusal is logged without
 // the request's content or credentials: at debug level for a customer's
 // request, which a node that mirrors its own traffic refuses on every sampled
 // request by design, and for an org's rule, else at info.
@@ -207,7 +195,7 @@ func (h *Handlers) dispatchMirrorRule(ctx context.Context, m *routing.Mirror, ru
 			model = rc.Request.Model
 		}
 		p, _ := h.registry.GetProvider(rule.TargetProvider)
-		if h.mirrorOrgRefusal(rc, orgCfg, rule.TargetProvider, model, p) != nil {
+		if h.ownKeyPolicyRefusal(rc, orgCfg, rule.TargetProvider, model, p) != nil {
 			slog.DebugContext(ctx, "traffic mirror refused",
 				"reason", mirrorRefusedOrgPolicy, "request_id", rc.RequestID,
 				"target_provider", rule.TargetProvider, "target_model", model,
@@ -225,7 +213,7 @@ func (h *Handlers) dispatchMirrorRule(ctx context.Context, m *routing.Mirror, ru
 // never on a Console run, never to a managed provider, never across billing
 // modes unless mixedBillingChains is enabled, customer keys resolve strictly
 // from orgCfg.Providers (never operator credentials), and every target must
-// pass provider ACL, hopPolicyRefusal and the org's rules (mirrorOrgRefusal).
+// pass provider ACL, hopPolicyRefusal and the org's rules (ownKeyPolicyRefusal).
 // Concurrency is bounded by the shared h.mirrorSlots pool.
 func (h *Handlers) dispatchRequestMirror(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, mirrorCfg *models.RequestMirrorConfig) {
 	if rc.Request == nil {
@@ -292,7 +280,7 @@ func (h *Handlers) dispatchRequestMirror(ctx context.Context, rc *models.Request
 				"source_model", rc.Model)
 			continue
 		}
-		if h.mirrorOrgRefusal(rc, orgCfg, targetProvider, targetModel, p) != nil {
+		if h.ownKeyPolicyRefusal(rc, orgCfg, targetProvider, targetModel, p) != nil {
 			slog.DebugContext(ctx, "traffic mirror refused",
 				"reason", mirrorRefusedOrgPolicy, "request_id", rc.RequestID,
 				"target_provider", targetProvider, "target_model", targetModel,
@@ -360,7 +348,7 @@ func (h *Handlers) resolveRequestMirrorTarget(ctx context.Context, rc *models.Re
 			}
 			return prov, rule.TargetProvider, orgModelFor(prov, m, host), m, ""
 		}
-		prov, pid, upstream, _, err := h.orgRouteFor(orgID, orgCfg, rule.TargetModel)
+		prov, pid, upstream, _, err := h.orgRouteFor(rc, orgID, orgCfg, rule.TargetModel)
 		if err != nil || prov == nil || pid == "" {
 			return nil, "", rule.TargetModel, "", mirrorRefusedCustomerKey
 		}

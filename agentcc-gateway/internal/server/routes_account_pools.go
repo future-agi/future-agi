@@ -27,6 +27,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -217,14 +218,14 @@ func (s *Server) matchesAdminHeaderToken(r *http.Request) bool {
 		return false
 	}
 	cfg := s.currentConfig()
-	if cfg == nil {
+	if cfg == nil || cfg.Admin.Token == "" {
 		return false
 	}
 	hdr := strings.TrimSpace(r.Header.Get("X-Gateway-Admin-Token"))
 	if hdr == "" {
 		return false
 	}
-	if cfg.Admin.Token != "" && subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.Token)) == 1 {
+	if subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.Token)) == 1 {
 		return true
 	}
 	if cfg.Admin.PreviousToken != "" && subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.PreviousToken)) == 1 {
@@ -449,6 +450,12 @@ func (h *Handlers) resolveAccountPoolProvider(ctx context.Context, rc *models.Re
 // disables FallbackToBYOK, it returns a 429 APIError so the caller does not silently fall
 // back to BYOK / Credits.
 func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *models.RequestContext, orgID, model string) (providers.Provider, string, bool, error) {
+	return h.resolveAccountPoolProviderExcluding(ctx, rc, orgID, model, nil)
+}
+
+// resolveAccountPoolProviderExcluding is resolveAccountPoolProviderWithErr
+// without the accounts in excludeIDs.
+func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *models.RequestContext, orgID, model string, excludeIDs map[string]bool) (providers.Provider, string, bool, error) {
 	if h.accountPoolMgr == nil || h.orgProviderCache == nil || model == "" {
 		return nil, "", false, nil
 	}
@@ -526,7 +533,7 @@ func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *mo
 		UserID:      userID,
 		KeyID:       id.KeyID,
 	}
-	return h.selectAccountPoolProvider(ctx, rc, caller, model, nil)
+	return h.selectAccountPoolProvider(ctx, rc, caller, model, excludeIDs)
 }
 
 func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.RequestContext, caller accountpool.Caller, model string, excludeIDs map[string]bool) (providers.Provider, string, bool, error) {
@@ -735,8 +742,9 @@ func isRetryableAccountPoolError(err error) (int, http.Header, bool) {
 }
 
 // failoverAccountPoolAttempt observes a retryable 429/529/503 on the failed
-// pooled account (setting cooldown and incrementing failover counters) and
-// selects the next healthy eligible pooled account for in-request failover.
+// pooled account (setting cooldown, unless the gateway itself refused the
+// call, and incrementing failover counters; neither for an account that was
+// not called) and selects the next healthy eligible pooled account for in-request failover.
 func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.RequestContext, orgID, model string, excludeIDs map[string]bool, failedErr error) (providers.Provider, bool) {
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return nil, false
@@ -749,13 +757,18 @@ func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.Re
 	if !retryable {
 		return nil, false
 	}
-	wsID := strings.TrimSpace(rc.Metadata["account_pool_workspace_id"])
-	h.accountPoolMgr.Quota().ObserveResponse(failedAcctID, status, hdrs)
-	h.accountPoolMgr.RecordFailover(wsID, failedAcctID)
+	// An attempt that was never sent comes back with the error of the account
+	// called before it, which says nothing about this one.
+	if own, known := accountPoolOutcomeOwner(rc, failedAcctID); own || !known {
+		if !h.isAccountPoolGatewayError(failedErr) {
+			h.accountPoolMgr.Quota().ObserveResponse(failedAcctID, status, hdrs)
+		}
+		h.accountPoolMgr.RecordFailover(strings.TrimSpace(rc.Metadata["account_pool_workspace_id"]), failedAcctID)
+	}
 	excludeIDs[failedAcctID] = true
 
-	// Re-resolve next eligible pooled account (with failedAcctID now cooling/excluded).
-	nextProv, _, ok, selErr := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model)
+	// Re-resolve next eligible pooled account (with failedAcctID now excluded).
+	nextProv, _, ok, selErr := h.resolveAccountPoolProviderExcluding(ctx, rc, orgID, model, excludeIDs)
 	if selErr != nil || !ok || nextProv == nil {
 		return nil, false
 	}
@@ -1046,15 +1059,31 @@ func (h *Handlers) markAccountPoolReauth(accountID string, own bool) {
 	h.accountPoolMgr.MarkReauthRequired(accountID, true)
 }
 
+// isAccountPoolGatewayError reports whether err is the gateway's own, not the
+// pooled account's: a rate limit, a busy or open-circuit provider, a budget or
+// a guardrail. The gateway's timeout for a call it sent is the account's.
+func (h *Handlers) isAccountPoolGatewayError(err error) bool {
+	if models.IsGatewayRateLimit(err) || h.isProviderRateLimitErr(err) || models.IsProviderBusy(err) ||
+		routing.DispatchRejection(err) != nil {
+		return true
+	}
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil || apiErr.ProviderStatus != 0 || apiErr.UpstreamStatus != 0 {
+		return false
+	}
+	return apiErr.IsLocalAdmission() || apiErr.Refusal != nil || models.IsGatewayCode(apiErr.Code) ||
+		apiErr.Type == models.ErrTypeGuardrail || apiErr.Code == models.CodeGuardrailUnavailable
+}
+
 // recordAccountPoolOutcome feeds real inference traffic outcomes (tokens used,
 // estimated/settled USD cost, and HTTP 429/5xx cooldowns) back into the
 // Connected Accounts QuotaTracker so daily_token_cap, monthly_usd_cap, and
 // 429/5xx cooldowns are actively enforced on live traffic (F3).
-func (h *Handlers) recordAccountPoolOutcome(rc *models.RequestContext, err error) {
-	h.recordAccountPoolStatusOutcome(rc, 0, err)
+func (h *Handlers) recordAccountPoolOutcome(ctx context.Context, rc *models.RequestContext, err error) {
+	h.recordAccountPoolStatusOutcome(ctx, rc, 0, err)
 }
 
-func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, explicitStatus int, err error) {
+func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *models.RequestContext, explicitStatus int, err error) {
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
@@ -1074,10 +1103,16 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 	if err == nil && len(rc.Errors) > 0 {
 		err = rc.Errors[len(rc.Errors)-1]
 	}
-	// Gateway-local rate-limit refusals happen before dispatching to the
-	// pooled upstream account and must never cool down or mark the pool recorded.
-	if err != nil && (models.IsGatewayRateLimit(err) || h.isProviderRateLimitErr(err)) {
-		return
+	// An error the account did not cause must never cool it down or mark the
+	// pool recorded: the gateway refused the call or withheld its answer, or
+	// the caller ended the request before the account answered.
+	if err != nil {
+		// The caller's deadline bounds each attempt's context, not ctx.
+		bounded, release := withRequestDeadline(ctx, rc)
+		defer release()
+		if models.NotDispatched(ctx) || h.isAccountPoolGatewayError(err) || models.CallEndedByCaller(bounded, err) {
+			return
+		}
 	}
 	rc.Metadata["account_pool_recorded"] = "true"
 

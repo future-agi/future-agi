@@ -134,6 +134,12 @@ func TestErrorMessageScrubbedAndCut(t *testing.T) {
 	if n := len([]rune(got)); n != MaxErrorMessage {
 		t.Fatalf("message is %d characters, want %d", n, MaxErrorMessage)
 	}
+	if !strings.HasSuffix(got, "é…") {
+		t.Fatalf("a cut message ends with %q, want the cut marked", got[len(got)-8:])
+	}
+	if full := strings.Repeat("é", MaxErrorMessage); ErrorMessage(full, nil) != full {
+		t.Fatal("a message of exactly the limit was changed")
+	}
 	if got := ErrorMessage("short", nil); got != "short" {
 		t.Fatalf("unscrubbed short message = %q", got)
 	}

@@ -724,10 +724,9 @@ class TestUnrelatedSavesKeepTheOptIn:
 
         active = _active_config(organization)
         assert active.version == 2
-        assert {name: getattr(active, name) for name in KEPT_SECTIONS} == {
-            **KEPT_SECTIONS,
-            "tools": {**KEPT_SECTIONS["tools"], "managed": {"enabled": True}},
-        }
+        assert active.managed_models == KEPT_SECTIONS["managed_models"]
+        assert active.identity == KEPT_SECTIONS["identity"]
+        assert active.tools == {**KEPT_SECTIONS["tools"], "managed": {"enabled": True}}
 
 
 def _call(*args):

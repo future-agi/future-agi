@@ -38,7 +38,6 @@ from agentcc.org_config_defaults import default_cost_tracking_config
 from agentcc.services.config_push import (
     lock_org_payload,
     push_org_config,
-    tools_with_managed_switch,
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import lock_org_config_writer
@@ -358,7 +357,7 @@ def _read_tools_section(config: AgentccOrgConfig | None) -> dict[str, object]:
     if config is None:
         return {}
     tools_attr = getattr(config, "tools", None)
-    if isinstance(tools_attr, dict) and tools_attr.get("managed") is not None:
+    if isinstance(tools_attr, dict) and "managed" in tools_attr:
         return tools_attr
     if isinstance(config.tool_policy, dict):
         return config.tool_policy
@@ -443,26 +442,23 @@ def apply_settings_change(
         ).aggregate(Max("version"))["version__max"]
         next_version = (latest or 0) + 1
 
-        stored_tools = tools_with_managed_switch(current)
-        base_tools = stored_tools if isinstance(stored_tools, dict) else {}
+        base_tools = (
+            copy.deepcopy(current.tools)
+            if current is not None and isinstance(current.tools, dict)
+            else {}
+        )
         base_tool_policy = (
             copy.deepcopy(current.tool_policy)
             if current is not None and isinstance(current.tool_policy, dict)
             else {}
         )
-        base_tool_policy.pop("managed", None)
-        stored_managed = (
-            stored_tools.get("managed")
-            if isinstance(stored_tools, dict)
-            else stored_tools
+        legacy_managed = base_tool_policy.pop("managed", None)
+        raw_managed = (
+            base_tools.get("managed")
+            if isinstance(base_tools.get("managed"), dict)
+            else legacy_managed
         )
-        if stored_managed is None:
-            managed = {}
-        elif isinstance(stored_managed, dict):
-            managed = dict(stored_managed)
-        else:
-            # The gateway has managed tools off for a value it refuses.
-            managed = {"enabled": False}
+        managed = dict(raw_managed) if isinstance(raw_managed, dict) else {}
         if "enabled" in change:
             managed["enabled"] = change["enabled"]
         if "workspace_override" in change:
