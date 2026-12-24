@@ -10,22 +10,10 @@ Prints one JSON line.
 
 from __future__ import annotations
 
-import gzip
-import io
+import hashlib
 import json
 import os
 import re
-import tarfile
-
-
-def _targz(files: dict[str, bytes]) -> bytes:
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w") as archive:
-        for name, body in sorted(files.items()):
-            info = tarfile.TarInfo(name)
-            info.size = len(body)
-            archive.addfile(info, io.BytesIO(body))
-    return gzip.compress(raw.getvalue(), mtime=0)
 
 
 def main() -> None:
@@ -33,8 +21,6 @@ def main() -> None:
     import django
 
     django.setup()
-
-    import hashlib
 
     from accounts.models import Organization
     from accounts.models.workspace import Workspace
@@ -44,6 +30,7 @@ def main() -> None:
         HostedHarnessJob,
     )
     from simulate.services import harness_releases
+    from simulate.services.harness_versioning import archives
 
     organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
     workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
@@ -63,11 +50,11 @@ def main() -> None:
         tools=[{"name": "get_order", "description": "Look up an order", "parameters": {}}],
         policy={},
     )
-    harness_releases.upload_release_archive(environment.object_key, _targz({}))
+    harness_releases.upload_release_archive(environment.object_key, archives.pack_archive({}))
     suite_key = f"harness-releases/{organization.id}/suite/e2e-extend-{slug}.tar.gz"
     harness_releases.upload_release_archive(
         suite_key,
-        _targz(
+        archives.pack_archive(
             {
                 f"scenarios/{key}/scenario.json": json.dumps(
                     {"name": key, "tests": f"tests {key}"}
