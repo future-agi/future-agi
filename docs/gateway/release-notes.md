@@ -147,6 +147,16 @@ one gateway with 2 CPUs and `max_in_flight: 1024`, while one organization sent
 1,100 slow calls at once: about 85% of the calls of the other organizations were
 refused, and about 0.3% with `max_in_flight_per_org: 512`.
 
+A sudden burst can bring 503 `budget_state_unavailable`, although Redis works:
+the quota check waits at most 200 ms for Redis. In our test it came with 768
+calls in progress and not with 512, and also in builds without this change. With
+the default limit, 768 is new. The call can be repeated after `Retry-After`. More
+connections to Redis helped: in a test with bursts of 1,200 calls,
+`AGENTCC_REDIS_POOL_SIZE=192` (`redis.pool_size`) had none of these errors in
+three runs. The default is now 16 for each CPU, and at least 64; the last release
+opened 10. Each replica can open that many connections, so keep replicas times
+this value below the connection limit of your Redis.
+
 Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestInFlightLimitsFromTheEnvironment`,
 `TestMaxInFlightSetByAnOperatorIsTheCeiling`,
@@ -228,6 +238,7 @@ each batch that has to run.
     -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
     app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
   ```
+
 - A file or a response that got damaged on the disk answers 410 with
   `file_damaged` or `response_damaged`, and the log names its record. After the
   next start of the gateway it answers 404. A damaged response is deleted 24

@@ -1204,7 +1204,7 @@ guardrails:
 #   address: "localhost:6379"
 #   password: "${REDIS_PASSWORD}"
 #   db: 0
-#   pool_size: 20
+#   pool_size: 64                    # connections for each replica; unset: 16 for each CPU, at least 64 (env: AGENTCC_REDIS_POOL_SIZE)
 #   timeout: 2s
 #   prefix: "agentcc:"
 #   file_ttl: 168h                   # shared Files API retention TTL (default 7d; env: AGENTCC_REDIS_FILE_TTL)
