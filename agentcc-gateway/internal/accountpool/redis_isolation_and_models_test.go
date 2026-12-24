@@ -372,8 +372,8 @@ func TestConnectedAccountsZeroAccountFastPathAndLatencyIsolation(t *testing.T) {
 			if _, err := mgr.Select(context.Background(), emptyCaller, SelectRequest{Model: "gpt-4o"}); !errors.Is(err, ErrNoEligibleAccount) {
 				t.Fatalf("Select empty org err = %v, want ErrNoEligibleAccount", err)
 			}
-			if mgr.HasMatchingAccount(emptyCaller, "gpt-4o") {
-				t.Fatal("HasMatchingAccount returned true for zero-account org")
+			if h := mgr.Hold(emptyCaller, "gpt-4o", func(string) bool { return true }); h.Reason != HoldNone {
+				t.Fatalf("Hold for zero-account org = %+v, want none", h)
 			}
 			if models, err := mgr.ListPoolModels(emptyCaller); err != nil || len(models) != 0 {
 				t.Fatalf("ListPoolModels empty org = %v, %v", models, err)

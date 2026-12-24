@@ -98,6 +98,9 @@ func (l *MemoryLedger) BeginInclusiveWithRecord(_ context.Context, org, req, att
 		copyBinding := binding
 		a.Binding = &copyBinding
 	}
+	if owed, ok := rec.UnansweredMicros[attempt]; ok {
+		a.UnansweredMicros = &owed
+	}
 	a.Dispatched = true
 	owned.Attempts[attempt] = a
 	owned.Dispatched = true
@@ -145,7 +148,7 @@ func (l *MemoryLedger) finishOwnedMemory(o *memOrg, org, req string, rec Settlem
 		var sum int64
 		for _, e := range rec.Dimensional.InclusiveAttempts {
 			a, ok := owned.Attempts[e.AttemptID]
-			if !ok || seen[e.AttemptID] || !a.Dispatched || a.TokenPriced || e.Model != a.Model || e.HoldMicros != a.Micros || e.BilledMicros < 0 || (e.Estimated && e.BilledMicros != a.Micros) {
+			if !ok || seen[e.AttemptID] || !a.Dispatched || a.TokenPriced || e.Model != a.Model || e.HoldMicros != a.Micros || e.BilledMicros < 0 || (e.Estimated && e.BilledMicros != a.withoutUsage()) {
 				return SettleResult{}, ErrOwnership
 			}
 			if a.Binding != nil && rec.InclusiveBindings[e.AttemptID] != *a.Binding {
