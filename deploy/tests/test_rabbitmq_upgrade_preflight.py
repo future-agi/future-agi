@@ -20,6 +20,11 @@ FLAGS = (
 
 
 def render(tmp_path: Path, extra_env: dict[str, str] | None = None):
+    staged_dir = tmp_path / "compose"
+    staged_dir.mkdir(exist_ok=True)
+    staged_compose = staged_dir / "docker-compose.yml"
+    staged_compose.write_bytes(COMPOSE_FILE.read_bytes())
+    (staged_dir / ".env").write_text("", encoding="utf-8")
     env_file = tmp_path / ".env.rabbitmq"
     values = {
         "RABBITMQ_USER": "test-user",
@@ -37,12 +42,12 @@ def render(tmp_path: Path, extra_env: dict[str, str] | None = None):
             "--env-file",
             str(env_file),
             "-f",
-            str(COMPOSE_FILE),
+            str(staged_compose),
             "config",
             "--format",
             "json",
         ],
-        cwd=str(ROOT / "futureagi"),
+        cwd=str(staged_dir),
         env=env,
         capture_output=True,
         text=True,
