@@ -524,6 +524,18 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         else:
             full_data = validated_data
 
+        # Switching to a metric type that takes no metric: clear the stored
+        # eval/derived values the request left out. Sent values are still
+        # validated below.
+        if self.instance and full_data.get("metric_type") not in (
+            MonitorMetricTypeChoices.EVALUATION_METRICS.value,
+            MonitorMetricTypeChoices.DERIVED_METRIC.value,
+        ):
+            for field in ("metric", "threshold_metric_value"):
+                if field not in data:
+                    full_data[field] = None
+                    validated_data[field] = None
+
         # Enabling a muted row can reuse a destination saved before validation.
         if self.instance and self.instance.is_mute and data.get("is_mute") is False:
             try:
