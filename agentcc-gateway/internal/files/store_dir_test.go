@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
@@ -202,5 +204,26 @@ func TestDirStore_AFailedWriteIsNoUpload(t *testing.T) {
 	}
 	if n := s.Count(); n != 0 {
 		t.Fatalf("%d files, want 0", n)
+	}
+}
+
+func TestDirStore_AnUploadThatTheRemovalOvertakesIsRefused(t *testing.T) {
+	s, _ := openDirStore(t, t.TempDir(), 1<<20)
+	f := &StoredFile{OrgID: "acme", Content: []byte("words"), Meta: models.FileObject{ID: "file-1"}}
+	s.mu.Lock() // the file is on the disk and not listed yet
+	uploaded := make(chan error, 1)
+	go func() { uploaded <- s.uploadToDir(f) }()
+	for s.dir.Size(statedir.Name("file-1")) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if removed, _, err := s.dir.RemoveOwner("acme"); removed != 1 || err != nil {
+		t.Fatalf("removed %d, %v; want the one file", removed, err)
+	}
+	s.mu.Unlock()
+	if err := <-uploaded; !errors.Is(err, statedir.ErrOwnerRemoved) {
+		t.Fatalf("the upload answered %v, want ErrOwnerRemoved", err)
+	}
+	if got := s.List("acme", ""); len(got) != 0 {
+		t.Fatalf("a file without content is listed: %v", got)
 	}
 }
