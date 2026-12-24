@@ -161,16 +161,16 @@ func TestDoStreamWaitsForTheFirstEvent(t *testing.T) {
 // Its bytes arrive split anywhere.
 func TestFirstEvent(t *testing.T) {
 	for raw, want := range map[string]bool{
-		": waiting\n\n:\r\n\r\n":                               false,
-		"event: ping\ndata: {\"a\":1}\n\n":                    false,
+		": waiting\n\n:\r\n\r\n":                             false,
+		"event: ping\ndata: {\"a\":1}\n\n":                   false,
 		"event: ping\n\ndata: {\"a\":1}\n\n":                 true, // the name is that of the event before
-		"data: {\"type\":\"keepalive\"}\r\n\r\n":              false,
+		"data: {\"type\":\"keepalive\"}\r\n\r\n":             false,
 		"event: heartbeat\r\ndata:\r\n\r\nid: 1\nretry: 9\n": false,
 		"data: {\"type\":\"message_start\"}\n\n":             true,
 		"event: message_start\ndata: {\"type\":\"ping\"}\n":  true,
 		": waiting\ndata: [DONE]\n\n":                        true,
 		"{\"error\":{}}\n":                                   true,
-		"data: " + strings.Repeat("a", maxKeepAliveLine):    true,
+		"data: " + strings.Repeat("a", maxKeepAliveLine):     true,
 	} {
 		for _, size := range []int{1, 2, 7, len(raw)} {
 			e, got := new(firstEvent), false

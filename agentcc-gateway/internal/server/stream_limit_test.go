@@ -317,8 +317,8 @@ func TestAModelMayThinkLongerThanTheTimeout(t *testing.T) {
 		"reasoning":         `{"reasoning":"so"}`,
 		"reasoning_details": `{"reasoning_details":[{"type":"reasoning.text","text":"so"}]}`,
 		"refusal":           `{"refusal":"no"}`,
-		"tool call":         `{"tool_calls":[{"index":0,"function":{"arguments":" "}}]}`,
-		"signature":         `{"tool_calls":[{"index":0,"extra_content":{"google":{"thought_signature":"c2ln"}}}]}`,
+		"tool call":         `{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"look","arguments":""}}]}`,
+		"signature":         `{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"look","arguments":""},"extra_content":{"google":{"thought_signature":"c2ln"}}}]}`,
 	} {
 		forms = append(forms, form{name, translated, openAI(`{"role":"assistant","content":""}`), openAI(delta), openAIAnswer, false})
 	}

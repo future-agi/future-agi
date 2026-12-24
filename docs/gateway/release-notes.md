@@ -1631,12 +1631,18 @@ status. **What to do:** try again on a 503.
 - What the provider sends to keep a connection open, such as a `ping` event or
   a comment, counts as a sign of life once the first words are there, and not
   before. When the provider's `default_timeout` ends such a wait, a fallback
-  model still gets its turn.
-- The first words are the first event of the provider's own stream on the
-  routes that pass it on (Messages, Responses, Gemini, Assistants runs), also
-  one that only names the answer. On chat and completions they are the first
-  output of the model. Its thinking counts, also when the caller gets nothing
-  of it: a Claude model that thinks for longer than the timeout is not cut.
+  model gets its turn on chat and Messages. On Responses, completions and Gemini
+  the stream ends with a timeout error.
+- For the provider's `default_timeout` the first words are the first event that
+  it sends for the answer, of any kind. For the request's timeout they are that
+  too on the routes that pass the provider's own stream on (Messages, Responses,
+  Gemini, Assistants runs), also an event that only names the answer. On chat,
+  on completions, and on Messages and Gemini for a model of another provider,
+  they are the first sign that the model works: text, a tool call, a refusal, or
+  its thinking, also when the caller gets nothing of it.
+- `routing.model_timeouts` still bounds the whole wait for the first output on
+  chat, and on Messages for a model of another provider: a model that has an
+  entry there and thinks for longer is cut.
 - Three limits still bound the whole answer: `server.max_request_timeout`
   (300 s by default), the caller's `x-agentcc-timeout` and, on chat, the
   caller's `x-agentcc-deadline-ms`.
@@ -1653,16 +1659,21 @@ Proof: `TestAStreamThatStillArrivesOutlivesTheTimeout`,
 `TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer`,
 `TestAStreamHasTheTimeoutForItsFirstWords`,
 `TestAFallbackAnswersForAProviderThatOnlyKeepsAlive`,
+`TestAFallbackThatOnlyKeepsAliveEndsAtItsOwnTimeout`,
 `TestAModelMayThinkLongerThanTheTimeout`, `TestStreamLimit`,
+`TestDoStreamWaitsForTheFirstEvent`,
 `TestDoStreamKeepsAnAnswerThatStillArrives`.
 
 **Who notices:** callers whose long answers ended after a minute. Operators: a
 long stream now holds its place among the provider's `max_concurrent` calls and
 the gateway's own calls in flight (all, and those of one organization), the size
 of its request, and its hold on a budget, for as long as it runs.
-**What to do:** nothing. For
-answers of more than 5 minutes, raise `server.max_request_timeout`. To end
-streams earlier, lower it, or send `x-agentcc-timeout`.
+**What to do:** when a provider sends only keep-alives for longer than its
+`default_timeout` before the first word, as one with a queue or a local model
+that has to load, raise that timeout: such a wait is now cut, also when the
+caller allows more time. For answers of more than 5 minutes, raise
+`server.max_request_timeout`. To end streams earlier, lower it, or send
+`x-agentcc-timeout`.
 
 ### A caller's time limit no longer takes a connected account out of use
 
