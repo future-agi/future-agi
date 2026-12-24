@@ -1,5 +1,6 @@
 import math
 from collections import defaultdict
+from collections.abc import Callable
 from functools import partial
 from typing import cast
 
@@ -130,7 +131,7 @@ def _metadata_matches_any(key, values):
 
 
 # Filters on the gateway's own facts about a request, by query parameter.
-_FACT_FILTERS = {
+_FACT_FILTERS: dict[str, Callable[..., Q]] = {
     "agent_id": partial(agent_q, "agent_id"),
     "step": partial(agent_q, "step"),
     "error_class": error_class_q,

@@ -265,6 +265,23 @@ func TestR7AutoOrgPricingPresetProviders(t *testing.T) {
 	}
 }
 
+// TestR7AutoOwnKeyModelWithoutAProviderPrice: a model the table lists no price
+// for under the org's own provider (OpenAI's newest on Azure, Claude on
+// OpenRouter) stays a candidate at its vendor's list price, the price the cost
+// plugin counts the call at.
+func TestR7AutoOwnKeyModelWithoutAProviderPrice(t *testing.T) {
+	for _, c := range []struct{ provider, model string }{
+		{"azure", "gpt-6.2-sol"},
+		{"openrouter", "anthropic/claude-sonnet-5.5"},
+	} {
+		t.Run(c.provider, func(t *testing.T) {
+			up := startR7omUpstream(t)
+			srv := r7omGateway(t, up, c.provider, []string{c.model}, &tenant.OrgConfig{})
+			wantAutoPick(t, r7omChat(t, srv, r7omHello, nil), up, c.model)
+		})
+	}
+}
+
 // TestR7AutoOrgPricingManagedUnchanged: an org's price for a managed model
 // never moves auto (a managed call is billed on FutureAGI's card): an
 // override that would make Claude the cheapest leaves cost preference on

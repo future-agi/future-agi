@@ -217,14 +217,13 @@ func (h *Handlers) judgeForComputerUseBindings(rc *models.RequestContext, orgCfg
 // the provider's type, never its gateway ID. An
 // org's own provider is judged by its own config when it names a base URL or
 // a service account, or no configured provider has its ID (as
-// OrgProviderCache builds it, at the vendor's known address when it names
-// none); otherwise the configured provider's host, set at wiring. "" when
-// unknown, so Lookup falls back to the model prefix.
+// OrgProviderCache builds it); otherwise the configured provider's host,
+// set at wiring. "" when unknown, so Lookup falls back to the model prefix.
 func (h *Handlers) deprecationHost(orgCfg *tenant.OrgConfig, providerID string) string {
 	host, configured := h.providerHosts[providerID]
 	if pc := orgProviderConfig(orgCfg, providerID); pc != nil && (!configured || pc.BaseURL != "" || pc.ServiceAccountJSON != "") {
 		format := providers.EffectiveAPIFormat(providerID, pc.APIFormat, pc.BaseURL)
-		return modeldb.DeprecationHost(format, providers.EffectiveBaseURL(providerID, pc.BaseURL))
+		return modeldb.DeprecationHost(format, pc.BaseURL)
 	}
 	return host
 }

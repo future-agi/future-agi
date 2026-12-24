@@ -270,6 +270,45 @@ def test_a_version_saved_by_the_writer_is_pushed_in_clear(
     _assert_clear(client.set_org_config.call_args.args[1])
 
 
+@pytest.mark.parametrize("stored", ["clear", "encrypted"])
+def test_while_an_older_release_may_run_the_writer_stores_what_it_can_push(
+    organization, clear_config, client, settings, stored
+):
+    if stored == "encrypted":
+        encrypt_stored_org_config_secrets()
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = False
+
+    write_config_version_with(organization, lambda cfg: None, ledger_status="unknown")
+
+    # v1.68.0 pushes the stored sections as they are.
+    assert _active(organization).version == 2
+    _assert_clear(_sections_of(_active(organization)))
+    _assert_clear(client.set_org_config.call_args.args[1])
+
+    # The next save after the setting is removed encrypts them.
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
+    write_config_version_with(organization, lambda cfg: None, ledger_status="unknown")
+
+    _assert_encrypted(_active(organization))
+    _assert_clear(client.set_org_config.call_args.args[1])
+
+
+def test_the_writer_leaves_a_secret_it_cannot_decrypt_as_it_is(
+    organization, clear_config, client, settings
+):
+    foreign = Fernet(Fernet.generate_key()).encrypt(json.dumps({"v": "x"}).encode())
+    unreadable = "enc::" + foreign.decode()
+    clear_config.cache["redis"]["password"] = unreadable
+    clear_config.save()
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = False
+
+    write_config_version_with(organization, lambda cfg: None, ledger_status="unknown")
+
+    cache = _active(organization).cache
+    assert cache["redis"]["password"] == unreadable
+    assert cache["s3"]["secret_access_key"] == "s3-clear-1"
+
+
 def test_validating_a_version_leaves_it_encrypted(encrypted_config):
     validate_org_config(encrypted_config)
     encrypted_config.save()

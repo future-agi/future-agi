@@ -3,7 +3,9 @@
 > **Status:** SIEM destinations can be managed through the API, and exports of
 > MCP tool calls are queued while `AGENTCC_SIEM_EXPORT_ENABLED` is on. **Nothing
 > sends them by itself yet:** an operator has to run
-> `python manage.py agentcc_siem_deliver` regularly.
+> `python manage.py agentcc_siem_deliver` regularly, as a one-off process with
+> `SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false`
+> in its environment. An ordinary backend process refuses the command.
 
 ## What is available today
 

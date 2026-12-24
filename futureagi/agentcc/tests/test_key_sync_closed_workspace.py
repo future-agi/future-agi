@@ -1,4 +1,9 @@
-"""Key sync revokes the keys of a deleted workspace and never pushes them back."""
+"""A gateway key left active in a deleted workspace goes on working.
+
+Deleting a workspace revokes its keys (accounts/tests/test_workspace.py). v1.68.0
+only switched the workspace off, and the services that use its keys kept working,
+so neither a Sync nor the gateway's key list ends such a key.
+"""
 
 from unittest.mock import MagicMock, patch
 
@@ -7,7 +12,6 @@ import pytest
 from accounts.models.workspace import Workspace
 from agentcc.models.api_key import AgentccAPIKey
 from agentcc.services import auth_bridge
-from agentcc.services.gateway_client import GatewayClientError
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -17,6 +21,17 @@ def gateway():
     client = MagicMock()
     with patch("agentcc.services.auth_bridge.get_gateway_client", return_value=client):
         yield client
+
+
+@pytest.fixture
+def closed(organization, user):
+    return Workspace.no_workspace_objects.create(
+        name="Deleted workspace",
+        organization=organization,
+        is_default=False,
+        is_active=False,
+        created_by=user,
+    )
 
 
 def _key(organization, workspace, gateway_key_id, **fields):
@@ -29,16 +44,23 @@ def _key(organization, workspace, gateway_key_id, **fields):
     )
 
 
-def test_sync_revokes_and_never_loads_a_deleted_workspace_s_keys(
-    gateway, organization, workspace, user
+def _held_by_gateway(organization, gateway_key_id, key_prefix):
+    return {
+        "data": [
+            {
+                "id": gateway_key_id,
+                "key_prefix": key_prefix,
+                "status": "active",
+                "source": "sync",
+                "metadata": {"org_id": str(organization.id)},
+            }
+        ]
+    }
+
+
+def test_sync_keeps_and_restores_an_active_key_of_a_deleted_workspace(
+    gateway, organization, closed
 ):
-    closed = Workspace.no_workspace_objects.create(
-        name="Deleted workspace",
-        organization=organization,
-        is_default=False,
-        is_active=False,
-        created_by=user,
-    )
     held = _key(
         organization,
         closed,
@@ -46,61 +68,44 @@ def test_sync_revokes_and_never_loads_a_deleted_workspace_s_keys(
         key_hash="6" * 64,
         key_prefix="sk-h...",
     )
-    _key(organization, closed, "key_lost_by_gateway", key_hash="7" * 64)
-    gateway.list_keys.return_value = {
-        "data": [
-            {
-                "id": "key_held_by_gateway",
-                "key_prefix": "sk-h...",
-                "status": "active",
-                "source": "sync",
-                "metadata": {"org_id": str(organization.id)},
-            }
-        ]
-    }
+    lost = _key(organization, closed, "key_lost_by_gateway", key_hash="7" * 64)
+    gateway.list_keys.return_value = _held_by_gateway(
+        organization, "key_held_by_gateway", "sk-h..."
+    )
+    gateway.import_keys.return_value = {"loaded": 1}
 
     auth_bridge.sync_keys(org=organization)
 
-    gateway.revoke_key.assert_called_once_with("key_held_by_gateway")
-    held.refresh_from_db()
-    assert held.status == AgentccAPIKey.REVOKED
-    # Neither key is pushed back to the gateway or offered to its startup pull.
-    gateway.import_keys.assert_not_called()
-    assert (
-        not auth_bridge.gateway_loadable_keys(organization)
-        .filter(workspace=closed)
-        .exists()
-    )
+    gateway.revoke_key.assert_not_called()
+    for key in (held, lost):
+        key.refresh_from_db()
+        assert key.status == AgentccAPIKey.ACTIVE
+        assert key.workspace_id == closed.id
+    (pushed,) = gateway.import_keys.call_args.args
+    assert [item["id"] for item in pushed] == ["key_lost_by_gateway"]
 
 
-def test_sync_keeps_a_deleted_workspace_s_key_until_the_revoke_is_confirmed(
-    gateway, organization, user
+def test_a_key_revoked_with_its_workspace_is_never_loaded_again(
+    gateway, organization, closed
 ):
-    closed = Workspace.no_workspace_objects.create(
-        name="Deleted workspace",
-        organization=organization,
-        is_default=False,
-        is_active=False,
-        created_by=user,
+    revoked = _key(
+        organization,
+        closed,
+        "key_revoked",
+        key_hash="8" * 64,
+        key_prefix="sk-r...",
+        status=AgentccAPIKey.REVOKED,
     )
-    held = _key(
-        organization, closed, "key_unconfirmed", key_hash="8" * 64, key_prefix="sk-u..."
+    # The gateway missed the revoke, so it still lists the key as active.
+    gateway.list_keys.return_value = _held_by_gateway(
+        organization, "key_revoked", "sk-r..."
     )
-    gateway.list_keys.return_value = {
-        "data": [
-            {
-                "id": "key_unconfirmed",
-                "key_prefix": "sk-u...",
-                "status": "active",
-                "source": "sync",
-                "metadata": {"org_id": str(organization.id)},
-            }
-        ]
-    }
-    gateway.revoke_key.side_effect = GatewayClientError("unavailable", status_code=503)
 
     auth_bridge.sync_keys(org=organization)
 
-    held.refresh_from_db()
-    assert held.status == AgentccAPIKey.ACTIVE
+    gateway.revoke_key.assert_called_once_with("key_revoked")
+    revoked.refresh_from_db()
+    assert revoked.status == AgentccAPIKey.REVOKED
     gateway.import_keys.assert_not_called()
+    loadable = auth_bridge.gateway_loadable_keys(organization)
+    assert not loadable.filter(workspace=closed).exists()

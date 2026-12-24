@@ -84,7 +84,8 @@ def _outlives_connectors(held: Any) -> bool:
 
 
 def _servers_by_kind(mcp: Mapping[str, Any]) -> tuple[list[str], list[str]]:
-    connectors, by_hand = [], []
+    connectors: list[str] = []
+    by_hand: list[str] = []
     for server_id, entry in sorted(_mapping(mcp.get("servers")).items()):
         if isinstance(entry, Mapping):
             (connectors if is_connector(entry) else by_hand).append(server_id)
@@ -385,7 +386,9 @@ def _with_rules(result, kept, policies) -> None:
         rules = _mapping(policy.get("access")).get("rules")
         for rule in rules if isinstance(rules, list) else []:
             rule = _mapping(rule)
-            scoped = {"match": copy.deepcopy(dict(_mapping(rule.get("match"))))}
+            scoped: dict[str, Any] = {
+                "match": copy.deepcopy(dict(_mapping(rule.get("match"))))
+            }
             deny = _refused(rule.get("deny"), member, policy)
             if rule.get("allow"):
                 # An allow list names all a caller may use, the other members'

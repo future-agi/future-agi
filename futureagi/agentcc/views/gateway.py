@@ -3361,9 +3361,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             organization=org, is_active=True, deleted=False
         ).first()
         mcp = cfg.mcp if cfg is not None else None
-        if not _mcp_servers(cfg) or mcp.get("enabled") is not True:
+        # _mcp_servers is empty unless mcp is a dict.
+        if not _mcp_servers(cfg) or mcp.get("enabled") is not True:  # type: ignore[union-attr]
             return {}
-        return mcp
+        return mcp  # type: ignore[return-value]
 
     def _mcp_inventory(self, request, kind, read):
         """What the gateway lists for the org's own servers: its ``kind``

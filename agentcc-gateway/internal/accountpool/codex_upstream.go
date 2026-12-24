@@ -56,9 +56,10 @@ type CodexReasoningConfig struct {
 
 // CodexResponsesRequest is the request payload sent to chatgpt.com/backend-api/codex/responses.
 //
-// There is no temperature field: the ChatGPT Codex backend does not accept
-// one, so TranslateChatToCodexResponses refuses a non-default temperature
-// instead of dropping it.
+// Chat Completions features the ChatGPT Codex backend does not accept
+// (temperature, audio input and output, file parts, unknown response formats)
+// have no field here: TranslateChatToCodexResponses leaves them out and still
+// sends the call. Many SDKs set a temperature on every request.
 type CodexResponsesRequest struct {
 	Model           string                `json:"model"`
 	Instructions    string                `json:"instructions"`
@@ -75,22 +76,6 @@ type CodexResponsesRequest struct {
 // codexMinOutputTokens is the smallest max_output_tokens the ChatGPT Codex
 // backend accepts; smaller limits are raised to it rather than refused.
 const codexMinOutputTokens = 16
-
-// codexUnsupported builds the 400 returned for a Chat Completions feature that
-// cannot be sent to a Codex subscription account.
-func codexUnsupported(code, param, what string) *models.APIError {
-	apiErr := &models.APIError{
-		Status:  http.StatusBadRequest,
-		Type:    "invalid_request_error",
-		Code:    code,
-		Message: what + " is not supported for Codex subscription accounts",
-	}
-	if param != "" {
-		p := param
-		apiErr.Param = &p
-	}
-	return apiErr
-}
 
 // CodexUpstreamProvider implements providers.Provider for OpenAI Codex OAuth accounts,
 // translating standard OpenAI Chat Completions requests/responses/SSE streams to and from
@@ -173,27 +158,12 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 			Message: "model is required for Codex requests",
 		}
 	}
-	if req.Audio != nil {
-		return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "audio", "audio output")
-	}
-	for _, m := range req.Modalities {
-		if strings.EqualFold(strings.TrimSpace(m), "audio") {
-			return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "modalities", "modalities=audio")
-		}
-	}
-	// 1 is the backend's own default, so dropping it changes nothing.
-	if req.Temperature != nil && *req.Temperature != 1 {
-		return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "temperature", "temperature")
-	}
 
 	var sysParts []string
 	input := make([]map[string]any, 0, len(req.Messages))
 
-	for i, msg := range req.Messages {
+	for _, msg := range req.Messages {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
-		if role != "user" && role != "" && contentHasAudioPart(msg.Content) {
-			return CodexResponsesRequest{}, codexUnsupported("unsupported_content_part", fmt.Sprintf("messages[%d].content", i), "audio input (input_audio)")
-		}
 		switch role {
 		case "system", "developer":
 			text := extractMessagePlainText(msg.Content)
@@ -296,7 +266,9 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 		if err != nil {
 			return CodexResponsesRequest{}, err
 		}
-		textCfg = &CodexTextConfig{Format: fmtCfg}
+		if fmtCfg != nil {
+			textCfg = &CodexTextConfig{Format: fmtCfg}
+		}
 	}
 
 	var reasoningCfg *CodexReasoningConfig
@@ -366,7 +338,14 @@ func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) 
 			}
 			out = append(out, item)
 		default:
-			return nil, codexUnsupported("unsupported_content_part", "", fmt.Sprintf("content part type %q", part.Type))
+			// Files, audio and other parts cannot be sent: keep any text they
+			// carry, as extractMessagePlainText does, and skip the rest.
+			if part.Text != "" {
+				out = append(out, map[string]any{
+					"type": "input_text",
+					"text": part.Text,
+				})
+			}
 		}
 	}
 	if len(out) == 0 {
@@ -375,6 +354,8 @@ func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) 
 	return out, nil
 }
 
+// translateResponseFormatToCodex maps response_format to text.format. It
+// returns nil for a type the Responses API does not have, which is left out.
 func translateResponseFormatToCodex(rf *models.ResponseFormat) (*CodexTextFormat, error) {
 	t := strings.ToLower(strings.TrimSpace(rf.Type))
 	switch t {
@@ -411,7 +392,7 @@ func translateResponseFormatToCodex(rf *models.ResponseFormat) (*CodexTextFormat
 			Strict: js.Strict,
 		}, nil
 	default:
-		return nil, codexUnsupported("unsupported_response_format", "response_format", fmt.Sprintf("response_format.type %q", rf.Type))
+		return nil, nil
 	}
 }
 
@@ -433,29 +414,6 @@ func parseCodexImageURL(raw json.RawMessage) (url, detail string) {
 		return "", ""
 	}
 	return strings.TrimSpace(obj.URL), strings.TrimSpace(obj.Detail)
-}
-
-// contentHasAudioPart reports whether a message's content array holds an
-// audio part. Non-user messages are sent as plain text, so without this check
-// an audio part there would be dropped without notice.
-func contentHasAudioPart(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '[' {
-		return false
-	}
-	var parts []struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return false
-	}
-	for _, part := range parts {
-		switch strings.ToLower(strings.TrimSpace(part.Type)) {
-		case "input_audio", "audio":
-			return true
-		}
-	}
-	return false
 }
 
 func extractReasoningEffort(extra map[string]json.RawMessage) string {

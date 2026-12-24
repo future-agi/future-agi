@@ -589,7 +589,7 @@ def pull_all() -> dict[str, int]:
             .first()
         )
         mcp = config.mcp if config is not None else None
-        if not isinstance(mcp, dict) or not _servers(mcp):
+        if config is None or not isinstance(mcp, dict) or not _servers(mcp):
             continue
         org_id = str(config.organization_id)
         try:

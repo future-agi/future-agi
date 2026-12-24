@@ -154,6 +154,8 @@ func TestOrgPriceWithoutAProviderPriceKeepsTheCacheDiscount(t *testing.T) {
 	p := New(true, func() *modeldb.ModelDB { return db }, store, nil)
 	rc := newRC("gpt-6.2-sol", 1000, 100)
 	rc.Provider = "azure"
+	raw := json.RawMessage(`{"cached_tokens":500}`)
+	rc.Response.Usage.PromptTokensDetails = &raw
 	rc.Response.Usage.PromptDetails.CachedTokens = 500
 	rc.Metadata[tenant.MetadataKeyOrgID] = "org-1"
 	p.ProcessResponse(context.Background(), rc)

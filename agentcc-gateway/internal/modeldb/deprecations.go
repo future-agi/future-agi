@@ -3,7 +3,6 @@ package modeldb
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 )
@@ -88,10 +87,7 @@ func (c *Deprecations) Len() int {
 // the Gemini adapter decides). It is never the provider's gateway ID, which
 // an operator or org names freely ("azure-eastus"). "google" is the
 // registry's other name for the Gemini adapter (providers.createProvider),
-// so it is read as "gemini". OpenRouter, Vercel, Azure and customers' own
-// proxies speak OpenAI's format too, so an OpenAI-format provider is "openai"
-// only at OpenAI's own address (or with none), "azure" on Azure OpenAI, and
-// "openai-compatible" anywhere else.
+// so it is read as "gemini".
 func DeprecationHost(apiFormat, baseURL string) string {
 	format := strings.ToLower(strings.TrimSpace(apiFormat))
 	if format == "google" {
@@ -100,20 +96,7 @@ func DeprecationHost(apiFormat, baseURL string) string {
 	if format == "gemini" && strings.Contains(baseURL, "aiplatform.googleapis.com") {
 		return "vertex"
 	}
-	if format != "openai" {
-		return format
-	}
-	u, err := url.Parse(strings.TrimSpace(baseURL))
-	if err != nil {
-		return "openai-compatible"
-	}
-	switch host := strings.ToLower(u.Hostname()); {
-	case host == "" || host == "openai.com" || strings.HasSuffix(host, ".openai.com"):
-		return "openai"
-	case strings.HasSuffix(host, ".openai.azure.com"):
-		return "azure"
-	}
-	return "openai-compatible"
+	return format
 }
 
 // Lookup returns model's scheduled shutdown as host serves it. host is the
@@ -124,8 +107,7 @@ func DeprecationHost(apiFormat, baseURL string) string {
 // stand in for it: in the gateway a model prefix names a provider ID or a
 // vendor, never the serving host's type, so with a known host it would match
 // another host's entry ("gemini/imagen-4.0-generate-001" on Vertex AI, which
-// still serves it). The prefix "openai" never stands in: every reseller writes
-// it before OpenAI's models, so it does not show that OpenAI is the host.
+// still serves it).
 func (c *Deprecations) Lookup(host, model string) (Deprecation, bool) {
 	if c == nil || model == "" {
 		return Deprecation{}, false
@@ -133,9 +115,6 @@ func (c *Deprecations) Lookup(host, model string) (Deprecation, bool) {
 	bare := model[strings.LastIndexByte(model, '/')+1:]
 	if host == "" {
 		host, _, _ = strings.Cut(model, "/") // the model's own prefix, if any
-		if host == "openai" {
-			host = ""
-		}
 	}
 	if d, ok := c.byHost[host][bare]; ok && host != model {
 		return d, true

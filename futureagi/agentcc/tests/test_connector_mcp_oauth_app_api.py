@@ -10,6 +10,8 @@ from unittest.mock import patch
 import pytest
 import urllib3
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
@@ -294,7 +296,13 @@ def test_agentcc_check_catalog_refs_command_reports_counts_and_non_catalog_write
     cfg.save()
 
     out = StringIO()
-    call_command("agentcc_check_catalog_refs", "--counts-only", stdout=out)
+    with CaptureQueriesContext(connection) as queries:
+        call_command("agentcc_check_catalog_refs", "--counts-only", stdout=out)
+    # It also runs before the migrations that add these columns.
+    sql = "\n".join(query["sql"] for query in queries)
+    assert '"agentcc_org_config"."mcp"' in sql
+    for column in ("identity", "managed_models", "tools"):
+        assert f'"{column}"' not in sql
     text = out.getvalue()
     assert "orgs_scanned=" in text
     assert "servers_with_catalog_ref=" in text

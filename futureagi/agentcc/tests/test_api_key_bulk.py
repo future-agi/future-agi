@@ -11,6 +11,7 @@ from rest_framework import status
 from rest_framework.test import APIClient, APIRequestFactory
 
 from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from agentcc.models import AgentccAPIKey
 from agentcc.serializers.contracts import (
     APIKeyBulkItemSerializer,
@@ -89,6 +90,29 @@ class TestAPIKeyBulkExpiresAt:
 
         assert "gw-expired" not in ids  # filtered at the query level
         assert "gw-live" in ids
+
+    def test_active_keys_of_a_deleted_workspace_are_still_shipped(
+        self, admin_client, organization, user
+    ):
+        # v1.68.0 deleted a workspace without revoking its keys. The gateway drops
+        # every key this list leaves out, so they stay on it.
+        closed = Workspace.no_workspace_objects.create(
+            name="Deleted workspace",
+            organization=organization,
+            is_default=False,
+            is_active=False,
+            created_by=user,
+        )
+        _make_key(organization, closed, "gw-in-use", "1" * 64, None)
+        revoked = _make_key(organization, closed, "gw-revoked", "2" * 64, None)
+        revoked.status = AgentccAPIKey.REVOKED
+        revoked.save(update_fields=["status"])
+
+        body = admin_client.get("/agentcc/api-keys/bulk/").json()
+
+        ids = {item["id"] for item in body["result"]}
+        assert "gw-in-use" in ids
+        assert "gw-revoked" not in ids
 
 
 class TestAPIKeyBulkPayload:

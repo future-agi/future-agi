@@ -142,10 +142,70 @@ func TestCodexUpstream_OutboundBodyMapsChatFields(t *testing.T) {
 			want: map[string]any{"reasoning.effort": "low"},
 		},
 		{
-			name:   "temperature 1 is the backend default and is not sent",
+			name:   "temperature 1 is not sent",
 			req:    `{"model":"gpt-5.3-codex","temperature":1,"messages":[{"role":"user","content":"hi"}]}`,
 			want:   map[string]any{"model": "gpt-5.3-codex"},
 			absent: []string{"temperature"},
+		},
+		{
+			name:   "temperature 0 is left out, not refused",
+			req:    `{"model":"gpt-5.3-codex","temperature":0,"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"temperature"},
+		},
+		{
+			name:   "temperature 0.7 is left out, not refused",
+			req:    `{"model":"gpt-5.3-codex","temperature":0.7,"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"temperature"},
+		},
+		{
+			name:   "audio output is left out",
+			req:    `{"model":"gpt-5.3-codex","modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"},"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"audio", "modalities"},
+		},
+		{
+			name: "file and audio parts are skipped, text and images are kept",
+			req:  `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":[{"type":"file","file":{"filename":"a.pdf","file_data":"AAAA"}},{"type":"text","text":"Summarize"},{"type":"input_audio","input_audio":{"data":"abc","format":"wav"}},{"type":"image_url","image_url":{"url":"https://example.com/pic.png"}}]}]}`,
+			want: map[string]any{
+				"input.0.content.0.type": "input_text",
+				"input.0.content.0.text": "Summarize",
+				"input.0.content.1.type": "input_image",
+			},
+			absent: []string{"input.0.content.2"},
+		},
+		{
+			name: "text of an unknown part type is kept",
+			req:  `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":[{"type":"output_text","text":"earlier answer"}]}]}`,
+			want: map[string]any{
+				"input.0.content.0.type": "input_text",
+				"input.0.content.0.text": "earlier answer",
+			},
+		},
+		{
+			name: "a message with only an audio part is sent with empty text",
+			req:  `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"abc","format":"wav"}}]}]}`,
+			want: map[string]any{
+				"input.0.content.0.type": "input_text",
+				"input.0.content.0.text": "",
+			},
+			absent: []string{"input.0.content.1"},
+		},
+		{
+			name: "audio part in an assistant message is skipped",
+			req:  `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"input_audio","input_audio":{"data":"abc","format":"wav"}},{"type":"text","text":"hello"}]}]}`,
+			want: map[string]any{
+				"input.1.role":           "assistant",
+				"input.1.content.0.text": "hello",
+			},
+			absent: []string{"input.1.content.1"},
+		},
+		{
+			name:   "unknown response_format type is left out",
+			req:    `{"model":"gpt-5.3-codex","response_format":{"type":"grammar"},"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"text", "response_format"},
 		},
 		{
 			name: "system prompt becomes instructions; provider prefix stripped",
@@ -197,49 +257,19 @@ func TestCodexUpstream_OutboundBodyMapsChatFields(t *testing.T) {
 	}
 }
 
-func TestCodexUpstream_RefusesUnmappableFieldsWithoutCallingUpstream(t *testing.T) {
+func TestCodexUpstream_RefusesMalformedRequestsWithoutCallingUpstream(t *testing.T) {
 	allowInsecureLoopbackForTest.Store(true)
 	defer allowInsecureLoopbackForTest.Store(false)
 
 	cases := []struct {
-		name      string
-		req       string
-		wantCode  string
-		wantParam string
+		name     string
+		req      string
+		wantCode string
 	}{
 		{
 			name:     "missing model",
 			req:      `{"model":"  ","messages":[{"role":"user","content":"hi"}]}`,
 			wantCode: "missing_model",
-		},
-		{
-			name:     "input_audio part in a user message",
-			req:      `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"abc","format":"wav"}}]}]}`,
-			wantCode: "unsupported_content_part",
-		},
-		{
-			name:      "input_audio part in an assistant message",
-			req:       `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"input_audio","input_audio":{"data":"abc","format":"wav"}}]}]}`,
-			wantCode:  "unsupported_content_part",
-			wantParam: "messages[1].content",
-		},
-		{
-			name:      "audio output",
-			req:       `{"model":"gpt-5.3-codex","audio":{"voice":"alloy","format":"wav"},"messages":[{"role":"user","content":"hi"}]}`,
-			wantCode:  "unsupported_parameter",
-			wantParam: "audio",
-		},
-		{
-			name:      "audio modality",
-			req:       `{"model":"gpt-5.3-codex","modalities":["text","audio"],"messages":[{"role":"user","content":"hi"}]}`,
-			wantCode:  "unsupported_parameter",
-			wantParam: "modalities",
-		},
-		{
-			name:      "non-default temperature",
-			req:       `{"model":"gpt-5.3-codex","temperature":0,"messages":[{"role":"user","content":"hi"}]}`,
-			wantCode:  "unsupported_parameter",
-			wantParam: "temperature",
 		},
 		{
 			name:     "json_schema without a schema",
@@ -268,14 +298,6 @@ func TestCodexUpstream_RefusesUnmappableFieldsWithoutCallingUpstream(t *testing.
 			}
 			if apiErr.Status != http.StatusBadRequest || apiErr.Code != tc.wantCode {
 				t.Fatalf("APIError = (%d, %q), want (400, %q)", apiErr.Status, apiErr.Code, tc.wantCode)
-			}
-			if tc.wantParam != "" && (apiErr.Param == nil || *apiErr.Param != tc.wantParam) {
-				t.Errorf("APIError.Param = %v, want %q", apiErr.Param, tc.wantParam)
-			}
-			if tc.wantCode == "unsupported_content_part" || tc.wantCode == "unsupported_parameter" {
-				if !strings.Contains(apiErr.Message, "not supported for Codex subscription accounts") {
-					t.Errorf("message = %q, want it to name Codex subscription accounts", apiErr.Message)
-				}
 			}
 			if calls.Load() != 0 {
 				t.Fatalf("upstream calls = %d, want 0 for a refused request", calls.Load())

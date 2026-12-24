@@ -120,7 +120,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 		BaseURL:   "https://api.openai.com/v1",
 		APIKey:    "sk-test-placeholder",
 		APIFormat: "openai",
-		Models:    []string{"gpt-5-mini", "gpt-4o"},
+		Models:    []string{"gpt-image-1-mini", "gpt-4o"},
 	}
 	reg, err := providers.NewRegistry(cfg)
 	if err != nil {
@@ -142,7 +142,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 				APIKey:    "sk-org-placeholder",
 				BaseURL:   "https://api.openai.com/v1",
 				APIFormat: "openai",
-				Models:    []string{"gpt-5-mini", "gpt-4o"},
+				Models:    []string{"gpt-image-1-mini", "gpt-4o"},
 			},
 		},
 	})
@@ -153,7 +153,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 				APIKey:    "az-org-placeholder",
 				BaseURL:   "https://acme.openai.azure.com",
 				APIFormat: "azure",
-				Models:    []string{"gpt-5-mini"},
+				Models:    []string{"gpt-image-1-mini"},
 			},
 		},
 	})
@@ -180,38 +180,38 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 		return out
 	}
 
-	t.Run("scoped org openai excludes shut-down gpt-5-mini", func(t *testing.T) {
+	t.Run("scoped org openai excludes shut-down gpt-image-1-mini", func(t *testing.T) {
 		ids := listIDs(byokRaw)
-		if ids["gpt-5-mini"] {
-			t.Fatalf("shut-down gpt-5-mini appeared in scoped GET /v1/models: %v", ids)
+		if ids["gpt-image-1-mini"] {
+			t.Fatalf("shut-down gpt-image-1-mini appeared in scoped GET /v1/models: %v", ids)
 		}
 		if !ids["gpt-4o"] {
 			t.Fatalf("active gpt-4o missing from scoped GET /v1/models: %v", ids)
 		}
-		w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/gpt-5-mini", byokRaw, nil)
+		w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/gpt-image-1-mini", byokRaw, nil)
 		if w.Code != http.StatusNotFound {
-			t.Fatalf("GET /v1/models/gpt-5-mini status = %d, want 404; body=%s", w.Code, w.Body.String())
+			t.Fatalf("GET /v1/models/gpt-image-1-mini status = %d, want 404; body=%s", w.Code, w.Body.String())
 		}
 	})
 
-	t.Run("scoped org azure keeps gpt-5-mini before Azure shutdown date", func(t *testing.T) {
+	t.Run("scoped org azure keeps gpt-image-1-mini before Azure shutdown date", func(t *testing.T) {
 		ids := listIDs(azureRaw)
-		if !ids["gpt-5-mini"] {
-			t.Fatalf("azure gpt-5-mini (shuts down 2027-02-09) was filtered out: %v", ids)
+		if !ids["gpt-image-1-mini"] {
+			t.Fatalf("azure gpt-image-1-mini (shuts down 2027-04-07) was filtered out: %v", ids)
 		}
 	})
 
-	t.Run("unscoped internal key excludes shut-down gpt-5-mini", func(t *testing.T) {
+	t.Run("unscoped internal key excludes shut-down gpt-image-1-mini", func(t *testing.T) {
 		ids := listIDs(internalRaw)
-		if ids["gpt-5-mini"] {
-			t.Fatalf("shut-down gpt-5-mini appeared in unscoped GET /v1/models: %v", ids)
+		if ids["gpt-image-1-mini"] {
+			t.Fatalf("shut-down gpt-image-1-mini appeared in unscoped GET /v1/models: %v", ids)
 		}
 		if !ids["gpt-4o"] {
 			t.Fatalf("active gpt-4o missing from unscoped GET /v1/models: %v", ids)
 		}
-		w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/gpt-5-mini", internalRaw, nil)
+		w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/gpt-image-1-mini", internalRaw, nil)
 		if w.Code != http.StatusNotFound {
-			t.Fatalf("unscoped GET /v1/models/gpt-5-mini status = %d, want 404; body=%s", w.Code, w.Body.String())
+			t.Fatalf("unscoped GET /v1/models/gpt-image-1-mini status = %d, want 404; body=%s", w.Code, w.Body.String())
 		}
 	})
 }

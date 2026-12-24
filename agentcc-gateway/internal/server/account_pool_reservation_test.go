@@ -269,6 +269,76 @@ func TestAccountPoolQuota_ReservationEstimateChatWithMaxTokensUnchanged(t *testi
 	}
 }
 
+// Without max_tokens the reserved output is the model's cap, at most the gateway's default hold.
+func TestAccountPoolQuota_ReservationEstimateWithoutMaxTokensIsBoundedByDefaultHold(t *testing.T) {
+	const model = "gpt-5.3-codex"
+	defaultHold := config.DefaultConfig().Managed.ReserveDefaultOutputTokens
+	msgs := []models.Message{{Role: "user", Content: json.RawMessage(`"Write a short summary of rate limiting."`)}}
+	wantPrompt := tokenizer.EstimateTokens(msgs)
+
+	for _, tc := range []struct {
+		name     string
+		modelCap int
+		wantOut  int
+	}{
+		{name: "model cap above the default hold", modelCap: 128000, wantOut: defaultHold},
+		{name: "model cap below the default hold", modelCap: 1024, wantOut: 1024},
+		{name: "model cap unknown", modelCap: 0, wantOut: defaultHold},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dbPtr, db := newReservationModelDB(model, tc.modelCap, 1.75e-6, 14e-6)
+			h := &Handlers{modelDB: dbPtr, reserveDefaultOutputTokens: defaultHold}
+			rc := &models.RequestContext{Request: &models.ChatCompletionRequest{Model: model, Messages: msgs}}
+			gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
+			if want := int64(wantPrompt + tc.wantOut); gotTokens != want {
+				t.Fatalf("estimate = %d, want %d (prompt=%d, out=%d)", gotTokens, want, wantPrompt, tc.wantOut)
+			}
+			wantUSD, _ := db.CalculateCost(model, wantPrompt, tc.wantOut, modeldb.CostOptions{})
+			if gotUSD != wantUSD || gotUSD <= 0 {
+				t.Fatalf("USD estimate = %v, want %v (> 0)", gotUSD, wantUSD)
+			}
+		})
+	}
+}
+
+// Parallel calls without max_tokens must not be refused while the account's caps are almost
+// unused, also on a model whose own output cap is a large part of the daily token cap.
+func TestAccountPoolQuota_ParallelCallsWithoutMaxTokensAreAdmitted(t *testing.T) {
+	const model = "gpt-5.3-codex"
+	srv := newKeyAuthRouteServer(t)
+	srv.handlers.modelDB, _ = newReservationModelDB(model, 128000, 1.75e-6, 14e-6)
+	admin := accountpool.Caller{WorkspaceID: "org-parallel", UserID: "admin", IsAdmin: true}
+	view, err := srv.accountPoolMgr.CreateAccount(admin, accountpool.CreateAccountRequest{
+		Provider:         "openai",
+		Label:            "Primary",
+		AuthType:         accountpool.AuthTypeOAuth2,
+		Scope:            accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "oa-parallel-secret",
+		Models:           []string{model},
+		DailyTokenCap:    500000,
+		MonthlyUSDCap:    5,
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+
+	caller := accountpool.Caller{WorkspaceID: "org-parallel", UserID: "alice", KeyID: "key-1"}
+	for i := 1; i <= 8; i++ {
+		// No call ends before the next one starts, so every reservation stays held.
+		rc := &models.RequestContext{Request: &models.ChatCompletionRequest{
+			Model:    model,
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		}}
+		_, _, ok, err := srv.handlers.selectAccountPoolProvider(t.Context(), rc, caller, model, nil)
+		if err != nil || !ok {
+			t.Fatalf("parallel call %d: ok=%v err=%v, want the connected account", i, ok, err)
+		}
+		if got := srv.accountPoolMgr.Quota().ReservationAccount(rc.Metadata[accountPoolReservationKey]); got != view.ID {
+			t.Fatalf("parallel call %d holds a reservation on %q, want %q", i, got, view.ID)
+		}
+	}
+}
+
 func TestAccountPoolQuota_ReservationEstimateNoOverflowAndNoOutputActions(t *testing.T) {
 	const model = "gemini-2.5-flash"
 	dbPtr, _ := newReservationModelDB(model, 8192, 1e-6, 4e-6)

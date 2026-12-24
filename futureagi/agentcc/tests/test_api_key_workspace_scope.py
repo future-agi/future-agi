@@ -232,6 +232,54 @@ class TestAgentccAPIKeyWorkspaceScope:
         assert response.status_code == status.HTTP_200_OK
         assert _gateway_ids(response) == {"gw-org", "gw-default"}
 
+    def test_active_keys_of_a_deleted_workspace_are_listed_everywhere(
+        self, organization, two_workspaces, scoped_keys
+    ):
+        workspace_a, workspace_b = two_workspaces
+        AgentccAPIKey.no_workspace_objects.create(
+            gateway_key_id="gw-ws-b-revoked",
+            name="ws-b-revoked-key",
+            organization=organization,
+            workspace=workspace_b,
+            status=AgentccAPIKey.REVOKED,
+        )
+        workspace_b.is_active = False
+        workspace_b.save(update_fields=["is_active"])
+        member = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
+        )
+        admin = _org_user(
+            organization, Level.ADMIN, OrganizationRoles.ADMIN, [workspace_a]
+        )
+        scope = {"organization": organization, "workspace": workspace_a}
+
+        for reader in (member, admin):
+            response = _call("get", "list", API_KEYS_URL, reader, **scope)
+
+            assert response.status_code == status.HTTP_200_OK
+            # The two keys of the deleted workspace B still work, so they show.
+            assert _gateway_ids(response) == {
+                "gw-org",
+                "gw-ws-a",
+                "gw-proj-a",
+                "gw-ws-b",
+                "gw-proj-b",
+            }
+
+        key = scoped_keys["key_b"]
+        path = f"{API_KEYS_URL}{key.id}/revoke/"
+        with patch("agentcc.services.auth_bridge.get_gateway_client") as gateway:
+            refused = _call("post", "revoke", path, member, pk=str(key.id), **scope)
+            assert refused.status_code == status.HTTP_403_FORBIDDEN
+            gateway.return_value.revoke_key.assert_not_called()
+
+            revoked = _call("post", "revoke", path, admin, pk=str(key.id), **scope)
+
+        assert revoked.status_code == status.HTTP_200_OK
+        gateway.return_value.revoke_key.assert_called_once_with("gw-ws-b")
+        key.refresh_from_db()
+        assert key.status == AgentccAPIKey.REVOKED
+
     @pytest.mark.parametrize(
         "hidden_key",
         ["key_b", "project_b_key", "default_key"],

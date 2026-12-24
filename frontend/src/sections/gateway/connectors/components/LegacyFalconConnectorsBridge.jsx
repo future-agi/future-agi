@@ -101,7 +101,7 @@ function LegacyFalconConnectorsBridgeContent({ canAdd }) {
           count === 1
             ? "1 legacy Falcon connector found"
             : `${count} legacy Falcon connectors found`,
-        body: `${nameSummary ? `${nameSummary}: ` : ""}These connectors exist only in legacy Falcon MCP settings and are not yet in the Gateway catalog. Open the legacy manager below to edit, authenticate, test, or remove them.`,
+        body: `${nameSummary ? `${nameSummary}: ` : ""}These connectors are saved in legacy Falcon MCP settings, separate from the Gateway catalog. Open the legacy manager below to edit, authenticate, test, or remove them.`,
       };
 
   return (

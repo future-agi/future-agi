@@ -100,10 +100,14 @@ class Command(BaseCommand):
                 .distinct()
             )
             for org_id in org_ids:
+                # Only these columns: the check also runs from the new image
+                # before its migrations add columns to this table.
                 configs = list(
                     AgentccOrgConfig._base_manager.filter(
                         organization_id=org_id, deleted=False
-                    ).order_by("version")
+                    )
+                    .only("version", "is_active", "mcp", "change_description")
+                    .order_by("version")
                 )
                 active = [c for c in configs if c.is_active]
                 if not active:

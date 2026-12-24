@@ -146,10 +146,10 @@ def error_fact_of(metadata: Any, field: str) -> str | None:
     """One of ERROR_FIELDS; a caller's own property of that name is not one."""
     value = read_facts(metadata).get(field)
     if value:
-        return value
+        return value  # type: ignore[no-any-return]  # stored as text
     metadata = _dict(metadata)
     if all(metadata.get(key) == wanted for key, wanted in _DENIED_TOOL_CALL.items()):
-        return metadata.get(field)
+        return metadata.get(field)  # type: ignore[no-any-return]  # stored as text
     return None
 
 

@@ -20,21 +20,28 @@ def scope_api_keys_for_request(
     A key with no workspace and no workspace-scoped project is organization-wide
     and readable from any workspace in the organization. A key tagged with a
     workspace, or linked to a workspace-scoped project, is readable only from
-    that workspace (including the default-workspace sibling rule). A request
-    marked with no workspace access reads none; a request without a workspace
-    reads the organization's keys only when ``no_workspace_read_allowed`` holds
-    (organization Admins and Owners).
+    that workspace (including the default-workspace sibling rule). When that
+    workspace was deleted, a key that is still active is readable from any
+    workspace too: it goes on working, so its organization must be able to find
+    and revoke it. A request marked with no workspace access reads none; a
+    request without a workspace reads the organization's keys only when
+    ``no_workspace_read_allowed`` holds (organization Admins and Owners).
     """
     if withholds_workspace_rows(request):
         return qs.none()
 
     workspace = getattr(request, "workspace", None)
     if workspace is not None:
-        workspace_scope = Q(workspace__isnull=True) | Q(workspace_id=workspace.id)
+        workspace_scope = (
+            Q(workspace__isnull=True)
+            | Q(workspace_id=workspace.id)
+            | Q(workspace__is_active=False, status=AgentccAPIKey.ACTIVE)
+        )
         project_scope = (
             Q(project__isnull=True)
             | Q(project__workspace__isnull=True)
             | Q(project__workspace_id=workspace.id)
+            | Q(project__workspace__is_active=False, status=AgentccAPIKey.ACTIVE)
         )
         if getattr(workspace, "is_default", False):
             workspace_scope |= Q(

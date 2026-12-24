@@ -793,7 +793,7 @@ the path prefix.
 
 ### 💾 Response cache
 
-The exact tier keys an entry by the request, as the checks on the request left it, and by the caller's organization. A self-hosted gateway can add a semantic tier in its config file (`cache.semantic`): it matches a new prompt to a stored one by the similarity of character n-gram vectors (no embedding model is called). Its backend, threshold and vector dimensions are gateway-wide settings, not settings an organization can change through its own `cache.semantic` subsection; that subsection is not applied.
+The exact tier keys an entry by the request, as the checks on the request left it, and by the caller's organization. A self-hosted gateway can add a semantic tier in its config file (`cache.semantic`): it matches a new prompt to a stored one by the similarity of character n-gram vectors (no embedding model is called). Its backend and vector dimensions are gateway-wide settings. Each organization must also switch the tier on for itself with `cache.semantic.enabled` in its org config; it is off by default. An organization's `cache.semantic.threshold` (0.50 to 1.00) can only make matching stricter than the gateway's threshold.
 
 An organization's `cache.enabled` and `cache.default_ttl` govern both tiers when the gateway's `cache.enabled` is on. Disabling the org cache bypasses exact and semantic reads and writes. The resolved TTL applies to entries in both tiers: a per-request TTL overrides the org's default TTL, which overrides the gateway's default. Semantic entries are partitioned by organization too.
 
@@ -1163,7 +1163,7 @@ cache:
   default_ttl: 5m
   redis:
     address: "redis:6379"
-  semantic: # self-hosted tier; each org's enabled/default_ttl still applies
+  semantic: # self-hosted tier; each org must also switch on its own cache.semantic.enabled
     enabled: true
     backend: qdrant
     threshold: 0.85

@@ -281,10 +281,8 @@ func (h *Handlers) baseModelInfo(providerID, model string) *modeldb.ModelInfo {
 		}
 		return m.ModelInfo(providerID+"/"+model, providerID)
 	}
-	if db := h.ModelDB(); db != nil {
-		if info, ok := db.ForProvider(providerID, model); ok {
-			return db.WithSourcedPricing(info, db.PriceKey(model, providerID, ""), model, providerID, "")
-		}
+	if info, ok := h.ModelDB().ForProvider(providerID, model); ok {
+		return info
 	}
 	return nil
 }
