@@ -10,9 +10,10 @@ import { createSandboxesApi } from "../api/sandboxesApi";
 import DetailActions from "../detail/DetailActions";
 import FileRowMenu from "../detail/FileRowMenu";
 import SnapshotsTab from "../detail/SnapshotsTab";
-import { NO_CONNECTION } from "../lib/notSent";
 import { renderSandboxes, sandboxView } from "./helpers";
 
+const NO_CONNECTION =
+  "Your browser has no connection, so nothing was sent. Try again when it is back.";
 const sandbox = sandboxView();
 const copy = sandboxView({ id: "sbx_00000000000000000000000c" });
 const snapshot = {
