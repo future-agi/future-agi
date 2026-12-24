@@ -163,6 +163,36 @@ func TestLargeBackgroundAnswer_DeletedDuringAReadIsGone(t *testing.T) {
 	}
 }
 
+func TestLargeBackgroundAnswer_ReadsAtTheSameTimeAgree(t *testing.T) {
+	g, logs := newLargeAnswer(t, 1)
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	g.upstream.finish(func() { arrived.Done(); arrived.Wait() })
+	var reads sync.WaitGroup
+	for _, s := range []*Server{g.a, g.b} {
+		reads.Go(func() {
+			if w := doReplicaHTTP(s, "GET", backgroundPath, g.keys[s], nil, nil); w.Body.String() != finishedBackgroundAnswer {
+				t.Errorf("GET: %d %s, want the whole answer", w.Code, w.Body)
+			}
+		})
+	}
+	reads.Wait()
+	if lines := logs.lines(); len(lines) != 1 {
+		t.Errorf("%d log lines, want 1: %q", len(lines), lines)
+	}
+}
+
+// The mark on the record cannot be written, and the caller still gets the answer.
+func TestLargeBackgroundAnswer_FullRedisStillReturnsIt(t *testing.T) {
+	t.Setenv("TEST_REDIS_ADDR", ownRedis(t))
+	g, _ := newLargeAnswer(t, 1)
+	fillRedis(t, g.redis)
+	g.want("GET of a large answer", g.b, "GET", backgroundPath, "", 200, "", "completed")
+	g.wantRecord("in a full Redis", "1", "", false)
+	g.b.handlers.responsesStore.SetMaxPayloadBytes(0)
+	g.want("GET of one that must be stored", g.b, "GET", backgroundPath, "", 503, "store_unavailable", "")
+}
+
 func TestLargeBackgroundAnswer_ProviderNoLongerHasIt(t *testing.T) {
 	g, _ := newLargeAnswer(t, 1)
 	g.want("the first GET", g.b, "GET", backgroundPath, "", 200, "", "completed")

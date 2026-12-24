@@ -417,11 +417,12 @@ script must follow `next_before_version`, or leave `limit` out.
   that made the response, also after the response was deleted. A deleted
   response can no longer be continued.
 - The provider is asked only with the provider settings that made the response.
-  After a change of the key, the URL or the headers, a `GET` of an unfinished
-  response answers 409 `response_provider_changed`.
-- A background answer over 4 MiB is not stored in Redis. Each `GET` asks the
-  provider for it and returns it whole, so it can be read only as long as the
-  provider keeps it. After that the `GET` returns the provider's own error.
+  After a change of the key, the URL or the headers, a `GET` of a response
+  whose final answer is not stored answers 409 `response_provider_changed`.
+- A final background answer over 4 MiB is not stored in Redis. Each `GET` asks
+  the provider for it again and returns it whole, up to 10 MiB; a larger one
+  answers 502. It can be read as long as the provider keeps it, and at most 24
+  hours after the request. The 409 above applies to it also after a first read.
 - Stored responses are kept in Redis only, not also in the memory of the
   gateway.
 - Responses stored before the update can still be read. An unfinished one stays

@@ -592,30 +592,47 @@ func TestStoredResponse_StreamDoesNotWaitForRedis(t *testing.T) {
 	}
 }
 
-// Redis at its memory cap refuses an answer, and the caller is told.
-func TestStoredResponse_FullRedisRefusesTheAnswer(t *testing.T) {
+// ownRedis starts a Redis of the test's own, for fillRedis.
+func ownRedis(t *testing.T) (addr string) {
+	t.Helper()
 	binary, err := exec.LookPath("redis-server")
 	if err != nil {
 		t.Skip("no redis-server: the test needs a Redis of its own to fill")
 	}
-	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
-	server := exec.Command(binary, "--bind", "127.0.0.1", "--port", addr[len("127.0.0.1:"):], "--save", "", "--maxmemory", "4mb", "--maxmemory-policy", "noeviction")
+	addr = fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	server := exec.Command(binary, "--bind", "127.0.0.1", "--port", addr[len("127.0.0.1:"):], "--save", "", "--maxmemory-policy", "noeviction")
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.Process.Signal(os.Interrupt); _ = server.Wait() })
-	var client *redisstate.Client
-	for deadline := time.Now().Add(20 * time.Second); client == nil; time.Sleep(50 * time.Millisecond) {
-		if client, err = redisstate.NewClient(redisstate.Config{Address: addr}); err != nil && time.Now().After(deadline) {
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		client, err := redisstate.NewClient(redisstate.Config{Address: addr})
+		if err == nil {
+			client.Close()
+			return addr
+		}
+		if time.Now().After(deadline) {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() { client.Close() })
-	for i := 0; client.Redis().Set(t.Context(), fmt.Sprint("fill:", i), strings.Repeat("x", 100<<10), 0).Err() == nil; i++ {
-		if i > 100 {
-			t.Fatal("Redis did not fill")
-		}
+}
+
+// fillRedis lowers the memory cap below what Redis uses, so it refuses writes.
+func fillRedis(t *testing.T, client redis.UniversalClient) {
+	t.Helper()
+	if err := client.ConfigSet(t.Context(), "maxmemory", "1").Err(); err != nil {
+		t.Fatal(err)
 	}
+}
+
+// Redis at its memory cap refuses an answer, and the caller is told.
+func TestStoredResponse_FullRedisRefusesTheAnswer(t *testing.T) {
+	client, err := redisstate.NewClient(redisstate.Config{Address: ownRedis(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	fillRedis(t, client.Redis())
 	before := client.Redis().DBSize(t.Context()).Val()
 	upstream := newStreamUpstream(t, "resp_s", "completed")
 	_, gateway := streamGateway(t, responses.NewRedisStore(client, "test:full:", time.Minute), upstream)

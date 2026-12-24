@@ -62,7 +62,7 @@ func (b *redisBackend) do(op string, fn func(rdb redis.UniversalClient) error) e
 }
 
 var (
-	// Sets every field a record has. HSET is the first write, so that Redis
+	// Sets every field a record has but finished. HSET is the first write, so that Redis
 	// refuses it at its maxmemory cap: it does not refuse a script's later
 	// writes. A record without a body never replaces another.
 	respPutScript = redis.NewScript(`
@@ -78,13 +78,16 @@ return 1
 `)
 	// Writes only over the snapshot that was polled, and keeps its expiry. An
 	// empty body stands for one over the size limit: it changes nothing, but a
-	// final one marks the record finished. Returns 1 when this call set the mark.
+	// final one marks the record finished. A Redis at its maxmemory cap refuses
+	// the mark, and the caller still gets the answer. Returns 1 when this call
+	// set the mark.
 	respUpdateScript = redis.NewScript(`
 local current = redis.call('HMGET', KEYS[1], 'created_ns', 'body')
 if current[1] ~= ARGV[1] or current[2] ~= ARGV[2] then return 0 end
 if ARGV[3] == '' then
   if ARGV[4] == '1' then return 0 end
-  return redis.call('HSETNX', KEYS[1], 'finished', '1')
+  local set = redis.pcall('HSETNX', KEYS[1], 'finished', '1')
+  return type(set) == 'table' and 0 or set
 end
 redis.call('HSET', KEYS[1], 'body', ARGV[3], 'pending', ARGV[4])
 return 0

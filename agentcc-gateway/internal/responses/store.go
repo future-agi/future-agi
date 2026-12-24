@@ -48,7 +48,7 @@ type StoredResponse struct {
 	// ProviderID is the provider that answered; with Redis, a pending response
 	// is refreshed through it.
 	ProviderID string
-	// Pending marks a background response whose final answer has not been read.
+	// Pending marks a background response whose final answer has not been stored.
 	Pending   bool
 	ID        string
 	OrgID     string
