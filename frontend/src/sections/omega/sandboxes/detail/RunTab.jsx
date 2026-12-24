@@ -1,4 +1,4 @@
-import React, { useCallback, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -7,7 +7,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 
-import { useSandboxList } from "../api/queries";
+import { useKeptCommands, useSandboxList } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import SandboxIcon from "../components/SandboxIcon";
 import StatePanel from "../components/StatePanel";
@@ -25,11 +25,13 @@ import {
   validateRunOptions,
   workdirLabel,
 } from "../lib/runOptions";
+import { isSandboxRouteEnabled } from "../lib/routeCapabilities";
 import { runningLimitOf } from "../lib/runningLimit";
 import CodeInterpreterPanel from "./CodeInterpreterPanel";
 import CommandLimit from "./CommandLimit";
 import DeletedPanel from "./DeletedPanel";
 import InteractiveTerminal from "./InteractiveTerminal";
+import KeptCommands from "./KeptCommands";
 import RunOptions from "./RunOptions";
 import RunOutput from "./RunOutput";
 import useExecStream from "./useExecStream";
@@ -98,9 +100,30 @@ export default function RunTab({ sandbox }) {
   const [showOptions, setShowOptions] = useState(false);
   const [ranWith, setRanWith] = useState(null);
   const panelId = useId();
-  const exec = useExecStream(sandbox.id);
+  const keeps = isSandboxRouteEnabled(caps, "backgroundCommands");
+  const exec = useExecStream(sandbox.id, { keeps });
   const live = isExecLive(exec.state);
   const api = useSandboxesApi();
+  const kept = useKeptCommands(sandbox.id, {
+    shown: exec.state.execId,
+    enabled: keeps && !sandbox.readOnly && sandbox.state !== "destroyed",
+  }).data;
+  const { watch } = exec;
+  const show = useCallback(
+    (one) => {
+      setRanWith({ cwd: one.cwd, timeoutSeconds: one.timeoutSeconds });
+      watch(one);
+    },
+    [watch],
+  );
+  // What still runs when the page opens is shown at once, with its output.
+  const [hasLooked, setHasLooked] = useState(false);
+  useEffect(() => {
+    if (hasLooked || !kept) return;
+    setHasLooked(true);
+    const running = kept.find(({ state }) => state === "running");
+    if (running && exec.state.status === "idle") show(running);
+  }, [hasLooked, kept, exec.state.status, show]);
   // The folder the last Run found missing. It is shown on the folder field but
   // never disables Run: the next Run looks again (the user may have made it).
   const [missing, setMissing] = useState(null);
@@ -346,6 +369,14 @@ export default function RunTab({ sandbox }) {
         </Typography>
       ) : (
         <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
+      )}
+      {kept && (
+        <KeptCommands
+          commands={kept}
+          shown={exec.state.execId}
+          canOpen={exec.canWatch}
+          onOpen={show}
+        />
       )}
       {!cellsFirst && <CodeInterpreterPanel sandbox={sandbox} caps={caps} />}
       </Box>

@@ -110,6 +110,7 @@ export default function InteractiveTerminal({
   const scope = currentWorkspaceId ?? "none";
 
   const ptyAllowedByCaps = isSandboxRouteEnabled(caps, "pty");
+  const keeps = isSandboxRouteEnabled(caps, "backgroundCommands");
   const [ptyRefused, setPtyRefused] = useState(false);
   const [transport, setTransport] = useState("sse");
   const [ptyStatus, setPtyStatus] = useState("idle");
@@ -124,6 +125,8 @@ export default function InteractiveTerminal({
   const limit = limits ? picked ?? limits.default : null;
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
+  // The running command goes on without this page.
+  const [isKept, setIsKept] = useState(false);
   const [history, setHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [lines, setLines] = useState(() => [
@@ -170,7 +173,7 @@ export default function InteractiveTerminal({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  useBeforeUnload(running);
+  useBeforeUnload(running && !isKept);
 
   useEffect(
     () => () => {
@@ -349,8 +352,15 @@ export default function InteractiveTerminal({
           handle.close();
         },
       };
-      const silence = silenceWatch(() => run.giveUp("silent"), limit);
+      let goesOn = false;
+      const silence = silenceWatch(() => {
+        if (goesOn) {
+          handle.again();
+          silence.heard();
+        } else run.giveUp("silent");
+      }, limit);
       setRunning(true);
+      setIsKept(false);
       activeExecIdRef.current = null;
       stopWantedRef.current = false;
       silence.asked();
@@ -362,6 +372,7 @@ export default function InteractiveTerminal({
           ...(limit ? { timeoutSeconds: limit } : {}),
         },
         {
+          keep: keeps,
           onAlive: silence.alive,
           onEvent: (event) => {
             if (!event) return;
@@ -370,6 +381,8 @@ export default function InteractiveTerminal({
             const text = payload.data ?? payload.chunk;
             if (event.event === "started" && payload.execId) {
               activeExecIdRef.current = payload.execId;
+              goesOn = Boolean(payload.isKept);
+              setIsKept(goesOn);
               if (stopWantedRef.current) cancelRunning();
             } else if (event.event === "stdout" && typeof text === "string") {
               appendOutput("stdout", text);
@@ -450,6 +463,7 @@ export default function InteractiveTerminal({
       sandbox.id,
       caps,
       cwd,
+      keeps,
       limit,
       running,
       appendLine,

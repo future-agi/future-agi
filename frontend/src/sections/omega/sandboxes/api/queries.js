@@ -108,6 +108,27 @@ export function pollIntervalUnlessGatewayRefused(intervalMs, enabled = true) {
   };
 }
 
+const COMMANDS_POLL_MS = 5_000;
+
+/**
+ * The commands that a sandbox keeps, on a server with backgroundCommands. They
+ * are read again until each of them has ended; `shown` is followed anyway.
+ */
+export function useKeptCommands(id, { shown, enabled }) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  return useQuery({
+    queryKey: sandboxKeys.sub(scope, id, "commands"),
+    queryFn: () => api.listCommands(id),
+    enabled,
+    retry,
+    refetchInterval: ({ state }) =>
+      (state.data ?? []).some(
+        (one) => one.state === "running" && one.execId !== shown,
+      ) && COMMANDS_POLL_MS,
+  });
+}
+
 export function useSandboxList({ recovery = false } = {}) {
   const api = useSandboxesApi();
   const scope = useScope();
