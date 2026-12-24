@@ -72,7 +72,9 @@ export default function ProjectCallsEmptyState({ projectId }: ProjectProps) {
   const { data: provider } = useProjectCallProvider(projectId);
   const fetched = FETCHED_VOICE_PROVIDERS.has(provider?.provider ?? "");
   const lastStatus = Number(provider?.last_fetch_error?.status_code);
-  const keyRejected = lastStatus === 401 || lastStatus === 403;
+  const syncErrorCode = provider?.sync_health?.last_error_code;
+  const keyRejected =
+    syncErrorCode === "auth_failed" || lastStatus === 401 || lastStatus === 403;
 
   return (
     <EmptyCalls

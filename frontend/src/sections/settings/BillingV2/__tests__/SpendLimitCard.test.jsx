@@ -75,6 +75,8 @@ describe("SpendLimitCard", () => {
     expect(saveBtn).toBeEnabled();
 
     fireEvent.click(saveBtn);
+    expect(mocks.put).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
 
     await waitFor(() => {
       expect(mocks.put).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
@@ -108,6 +110,8 @@ describe("SpendLimitCard", () => {
       name: /Remove limit/i,
     });
     fireEvent.click(removeBtn);
+    expect(mocks.put).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
 
     await waitFor(() => {
       expect(mocks.put).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
@@ -152,7 +156,7 @@ describe("SpendLimitCard", () => {
 
     await waitFor(() => {
       expect(mocks.put).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
-        hard_cap_usd: 750,
+        hard_cap_usd: "750",
       });
     });
     expect(invalidateSpy).toHaveBeenCalledWith({

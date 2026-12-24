@@ -196,6 +196,7 @@ export function keepAccessToken(detail, owner, session = sessionEpoch) {
       saved: false,
       hidden: false,
       doubtful: false,
+      asked: false,
       unused: false,
       ...NOT_REPLACED,
     }),
@@ -209,7 +210,8 @@ export function keepAccessToken(detail, owner, session = sessionEpoch) {
  * it, in the organization they made it in: the token, and whether it was
  * copied (`saved`), put away (`hidden`), may have been replaced (`doubtful`),
  * was replaced (`replaced`), works only until a time (`worksUntil`), or never
- * came into use (`unused`). Null for anyone else.
+ * came into use (`unused`); and whether the person asked for a new one here
+ * without getting it (`asked`). Null for anyone else.
  */
 export function accessTokenEntry(id, owner) {
   const entry = held.get(id);
@@ -245,9 +247,12 @@ export function hideSavedAccessToken(id) {
   if (held.get(id)?.saved) hideAccessToken(id);
 }
 
-/** A new token was asked for and no answer came: this one may be replaced. */
+/**
+ * A new token was asked for here and no answer came: this one may be replaced,
+ * and then most likely by the token that did not reach this page.
+ */
 export function doubtAccessToken(id) {
-  change(id, { doubtful: true });
+  change(id, { doubtful: true, asked: true });
 }
 
 export function forgetAccessToken(id) {

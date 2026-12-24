@@ -236,6 +236,7 @@ interface ObservabilityProvider {
   enabled?: boolean;
   provider?: string;
   last_fetch_error?: { status_code?: number | string } | null;
+  sync_health?: { last_error_code?: string | null } | null;
 }
 
 // The provider a project's calls are fetched from, or null when none is on.

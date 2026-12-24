@@ -282,14 +282,17 @@ export function useAgentDetail(agentId, { enabled = true } = {}) {
 }
 
 /**
- * The connection's last recorded setup problem (`configuration_health` on the
- * observability provider), or null when imports are healthy or the field is not
- * served.
+ * The connection's last recorded import problem (`sync_health` on the
+ * observability provider when `status === "error"`), or null when imports are
+ * healthy or the field is not served.
  *
  * @param {AgentId} providerId
  * @returns {import("@tanstack/react-query").UseQueryResult<{
  *   status?: string,
  *   reason_code?: string | null,
+ *   last_error_code?: string | null,
+ *   last_error_at?: string | null,
+ *   consecutive_failures?: number,
  *   first_failed_at?: string | null,
  *   last_failed_at?: string | null,
  *   failure_count?: number,
@@ -308,7 +311,16 @@ export function useProviderConfigurationHealth(providerId) {
           )
         ).data,
       ),
-    select: (d) => d?.configuration_health ?? null,
+    select: (d) => {
+      if (d?.sync_health?.status === "error") {
+        return {
+          ...d.sync_health,
+          reason_code: d.sync_health.last_error_code ?? null,
+        };
+      }
+      if (d?.configuration_health) return d.configuration_health;
+      return null;
+    },
     enabled: !!providerId,
     // A link to a deleted provider answers 400; the warning is optional, so
     // that is not worth an error toast on the agent page.

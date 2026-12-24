@@ -318,7 +318,13 @@ export default function HubEntryPage() {
       >
         <Tombstone tombstone={entry.error.tombstone} />
         {me.data?.isMaintainer && (
-          <RestoreButton publisher={publisher} name={name} />
+          <RestoreButton
+            publisher={publisher}
+            name={name}
+            forPublisher={
+              entry.error.tombstone.category === "publisher's request"
+            }
+          />
         )}
       </HubFrame>
     );

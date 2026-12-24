@@ -96,11 +96,10 @@ const RETELL_NO_KEY = {
 
 const NEXT_RETRY = "2099-01-01T15:30:00+00:00";
 const MISSING_KEY = {
-  status: "misconfigured",
-  reason_code: "missing_key",
-  first_failed_at: "2026-11-18T14:00:00+00:00",
-  last_failed_at: "2026-11-18T14:30:00+00:00",
-  failure_count: 2,
+  status: "error",
+  last_error_code: "missing_api_key",
+  last_error_at: "2026-11-18T14:30:00+00:00",
+  consecutive_failures: 3,
   next_retry_at: NEXT_RETRY,
 };
 
@@ -117,7 +116,7 @@ function serve({ health, providerId = "prov-1", enabled = true, gone }) {
     }
     if (url === PROVIDER_URL) {
       if (gone) throw { result: "Observability provider not found." };
-      return { data: { id: "prov-1", configuration_health: health } };
+      return { data: { id: "prov-1", sync_health: health } };
     }
     if (String(url).includes("/api/capabilities/")) {
       return { data: { voice_provider_import_enabled: true } };
@@ -152,7 +151,15 @@ describe("provider connection health on the agent page", () => {
   });
 
   it("shows nothing once the connection is healthy again", async () => {
-    serve({ health: null });
+    serve({
+      health: {
+        status: "ok",
+        last_error_code: null,
+        last_error_at: null,
+        consecutive_failures: 0,
+        next_retry_at: null,
+      },
+    });
     mount();
 
     await screen.findByText("Enable Observability");
@@ -207,15 +214,15 @@ describe("describeConfigurationHealth", () => {
   });
 
   it.each([
-    ["missing_key", "API key missing"],
-    ["missing_assistant_id", "assistant ID missing"],
-    ["missing_agent", "the connection is not linked to this agent"],
-    ["deleted_agent", "the connection is not linked to this agent"],
-    ["credential_unreadable", "the saved API key can't be read"],
-    ["something_new", "the connection is not set up"],
-  ])("explains %s", (reason_code, text) => {
+    ["missing_api_key", "API key missing"],
+    ["provider_mismatch", "the saved API key is for a different provider"],
+    ["auth_failed", "the provider rejected the API key"],
+    ["configuration_error", "the connection is not set up correctly"],
+    ["sync_failed", "the last import failed"],
+    ["something_new", "the last import failed"],
+  ])("explains %s", (last_error_code, text) => {
     expect(
-      describeConfigurationHealth({ ...MISSING_KEY, reason_code }),
+      describeConfigurationHealth({ ...MISSING_KEY, last_error_code }),
     ).toContain(text);
   });
 

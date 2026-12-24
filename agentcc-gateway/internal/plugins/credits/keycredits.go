@@ -666,8 +666,9 @@ type DrainSummary struct {
 }
 
 // Drain flushes buffered managed-key unrecorded deductions/refunds and pending
-// TTL hold releases/settlements to the Redis credit backend before process
-// shutdown, stopping promptly if ctx is cancelled.
+// TTL hold releases/settlements to the Redis credit backend, then the org
+// ledger's pending settlements and voids, before process shutdown, stopping
+// promptly if ctx is cancelled.
 func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 	var summary DrainSummary
 	if p == nil {
@@ -777,6 +778,9 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 				}
 			}
 		}
+	}
+	if summary.OrgSettlementsRemaining == 0 {
+		p.voidQueue().Flush(ctx) // after every charge: a void only ends a hold early
 	}
 	return summary
 }

@@ -110,9 +110,9 @@ describe("the P22 registry", () => {
 });
 
 describe("Switch-over sentence (DEPLOY_NO_DOWNTIME, P19)", () => {
-  it("off: about 3 seconds without service, naming the revision", () => {
+  it("off: no answers for up to a minute, naming the revision", () => {
     expect(switchoverSentence(false, 3)).toBe(
-      "The agent is without service for about 3 seconds while revision 3 starts and answers its health check.",
+      "The agent gives no answers while revision 3 starts and passes its health check, usually for less than a minute.",
     );
     expect(switchoverSentence(undefined)).toContain("the new revision");
     expect(switchoverSentence(false, 3)).not.toMatch(/keeps serving/);
@@ -123,7 +123,7 @@ describe("Switch-over sentence (DEPLOY_NO_DOWNTIME, P19)", () => {
     expect(on).toBe(
       "The revision serving now keeps serving until revision 4 answers its health check, and stays live if it never does.",
     );
-    expect(on).not.toMatch(/without service|seconds/);
+    expect(on).not.toMatch(/no answers|minute/);
   });
 });
 
