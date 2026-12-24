@@ -23,6 +23,7 @@ import {
   replicaCapOf,
   scalingProblems,
 } from "../lib/scalingTracing";
+import { noWayBack } from "../lib/lowerMaximum";
 
 function Card({ testId, children }) {
   return (
@@ -139,6 +140,7 @@ export default function ScalingControlsSection({
   const maximum = current.maxReplicas ?? scaling.maxReplicas;
   const lowered = maximum >= 1 && maximum < grandfatheredMaxReplicas;
   const filesNote = replicaFilesNote(maximum, replicaFiles);
+  const closed = noWayBack(replicaCap, grandfatheredMaxReplicas);
 
   const update = (patch) => {
     const next = { ...scaling, ...current, ...patch };
@@ -279,7 +281,8 @@ export default function ScalingControlsSection({
           data-testid="scaling-lower-note"
         >
           Replicas above {maximum} will be switched off. Conversations and runs
-          stored on them cannot be opened until the maximum is raised again.
+          stored on them cannot be opened while they are off.
+          {closed ? ` ${closed}.` : ""}
         </Typography>
       )}
       {filesNote && (
