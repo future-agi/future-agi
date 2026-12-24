@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 import structlog
@@ -19,8 +20,10 @@ from django.db.models import Q, QuerySet
 from common.utils.data_injection import effective_data_injection
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
+from simulate.constants.harness_environment import SYNTHETIC_MODALITIES
 from simulate.models import (
     HostedHarnessJob,
+    HostedHarnessScenario,
     RunTest,
     SimulateEvalConfig,
     TestExecution,
@@ -86,6 +89,148 @@ def offerable_eval_names() -> frozenset[str]:
 # dependency on the read model above it. A test asserts the two pairs match.
 AGENT_KIND_VOICE = "voice"
 AGENT_KIND_CHAT = "chat"
+_SYNTHETIC_MODALITIES = frozenset(SYNTHETIC_MODALITIES)
+
+
+def is_synthetic_modality(value: Any) -> bool:
+    """Whether ``value`` names a synthetic-modality environment (OCR, ASR, VQA, procedural)."""
+    return isinstance(value, str) and value.strip().lower() in _SYNTHETIC_MODALITIES
+
+
+def _mapping_signals_synthetic(scope: Any) -> bool:
+    if not isinstance(scope, Mapping):
+        return False
+    if (
+        bool(scope.get("materialized_suite"))
+        or bool(scope.get("materialized"))
+        or bool(scope.get("synthetic_modality"))
+        or bool(scope.get("is_synthetic_modality"))
+        or bool(scope.get("is_synthetic"))
+    ):
+        return True
+    for key in ("input_modality", "detected_input_modality", "modality", "channel"):
+        if is_synthetic_modality(scope.get(key)):
+            return True
+    for nested_key in (
+        "design",
+        "release",
+        "suite",
+        "adaptation",
+        "release_composition",
+        "run_manifest",
+        "metadata",
+    ):
+        nested = scope.get(nested_key)
+        if isinstance(nested, Mapping) and _mapping_signals_synthetic(nested):
+            return True
+    return False
+
+
+def is_synthetic_modality_job(
+    job: Any,
+    *,
+    payload: Mapping[str, Any] | None = None,
+    modality: str | None = None,
+) -> bool:
+    """Whether ``job`` is a synthetic-modality / materialized environment job.
+
+    Synthetic-modality environments (``ocr_document``, ``speech_asr``,
+    ``multimodal_vqa``, ``procedural_sim``) are graded by deterministic ALK
+    verifiers and sub-goal checks rather than conversational chat-transcript
+    LLM judges.
+    """
+    if is_synthetic_modality(modality):
+        return True
+    if isinstance(payload, Mapping):
+        if is_synthetic_modality(payload.get("modality")) or is_synthetic_modality(
+            payload.get("input_modality")
+        ):
+            return True
+        personas = payload.get("personas")
+        if isinstance(personas, list):
+            for persona in personas:
+                if not isinstance(persona, Mapping):
+                    continue
+                if (
+                    (
+                        isinstance(persona.get("materialization_spec"), Mapping)
+                        and bool(persona.get("materialization_spec"))
+                    )
+                    or (
+                        isinstance(persona.get("materialization"), Mapping)
+                        and bool(persona.get("materialization"))
+                    )
+                    or bool(str(persona.get("media_artifact_id") or "").strip())
+                    or bool(str(persona.get("media_path") or "").strip())
+                    or bool(str(persona.get("ground_truth_digest") or "").strip())
+                ):
+                    return True
+
+    if job is None:
+        return False
+
+    stage_outputs = getattr(job, "stage_outputs", None)
+    if isinstance(stage_outputs, list):
+        for output in stage_outputs:
+            if not isinstance(output, Mapping):
+                continue
+            kind = output.get("kind")
+            data = output.get("data")
+            if kind == "contract" and isinstance(data, Mapping):
+                if is_synthetic_modality(data.get("modality")) or is_synthetic_modality(
+                    data.get("input_modality")
+                ):
+                    return True
+            elif kind == "scenarios" and isinstance(data, list):
+                for scenario in data:
+                    if not isinstance(scenario, Mapping):
+                        continue
+                    if (
+                        isinstance(scenario.get("materialization_spec"), Mapping)
+                        and bool(scenario.get("materialization_spec"))
+                    ) or (
+                        isinstance(scenario.get("materialization"), Mapping)
+                        and bool(scenario.get("materialization"))
+                    ):
+                        return True
+
+    job_payload = getattr(job, "payload", None)
+    if isinstance(job_payload, Mapping):
+        if _mapping_signals_synthetic(job_payload.get("metadata")):
+            return True
+        agent = job_payload.get("agent")
+        if isinstance(agent, Mapping) and _mapping_signals_synthetic(
+            agent.get("config")
+        ):
+            return True
+
+    env_job = getattr(job, "environment", None) if getattr(job, "environment_id", None) else None
+    if env_job is not None:
+        env_payload = getattr(env_job, "payload", None)
+        if isinstance(env_payload, Mapping) and _mapping_signals_synthetic(
+            env_payload.get("metadata")
+        ):
+            return True
+
+    if isinstance(job, HostedHarnessJob) and getattr(job, "pk", None):
+        job_ids = [job.pk]
+        if getattr(job, "environment_id", None):
+            job_ids.append(job.environment_id)
+        if (
+            HostedHarnessScenario.no_workspace_objects.filter(
+                job_id__in=job_ids,
+                deleted=False,
+            )
+            .filter(
+                Q(materialization_spec__isnull=False)
+                | Q(ground_truth_digest__gt="")
+                | Q(media_kind__gt="")
+            )
+            .exists()
+        ):
+            return True
+
+    return False
 
 # A template is relevant to a kind of agent when it carries one of these
 # tags, matched case-insensitively on trimmed strings, the way the product's
@@ -534,6 +679,8 @@ def offered_templates(
     Sorted by name here rather than left to the database's collation, so the
     order is a property of this function.
     """
+    if is_synthetic_modality(modality):
+        return []
     offerable = offerable_eval_names()
     keeps_recordings = recordings_kept(artifact_level)
     candidates_by_name: dict[str, list[EvalTemplate]] = {}
@@ -714,6 +861,8 @@ def briefing_evals(
     exactly once — offering it twice, once per modality, made a guest reject
     its own correct choices.
     """
+    if is_synthetic_modality(modality):
+        return []
     if modality in ("voice", "text"):
         return [
             _briefing_entry(entry)
@@ -984,7 +1133,7 @@ def eligible_selections(
     was sent (see `_tenant_known_names`).
     """
     wanted = [str(name).strip() for name in (chosen or []) if str(name).strip()]
-    if not wanted:
+    if not wanted or is_synthetic_modality(modality):
         return []
     seen: set[str] = set()
     ordered = [name for name in wanted if not (name in seen or seen.add(name))]
@@ -1085,6 +1234,8 @@ def create_selected_eval_configs(
     artifact_level: str | None = None,
 ) -> list[SimulateEvalConfig]:
     """Bind the guest's chosen eval names to this run, at most ``MOST_SELECTED_EVALS``."""
+    if is_synthetic_modality(modality):
+        return []
     survivors = eligible_selections(
         run_test, chosen, modality, artifact_level=artifact_level
     )

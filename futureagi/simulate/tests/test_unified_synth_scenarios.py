@@ -1532,3 +1532,443 @@ def test_copy_modality_preserves_synthetic_modalities(modality: str) -> None:
 
     default_env = SimpleNamespace(manifest={"metadata": {}})
     assert harness_releases.copy_modality(default_env) == "chat"
+
+
+# ---------------------------------------------------------------------------
+# 6. Mode 2/3 Archive Media Indexing, pack_authoring_archive, & Synth Eval Skip
+# ---------------------------------------------------------------------------
+
+
+def _make_mode23_job(
+    organization: Organization,
+    *,
+    input_modality: str | None = None,
+    detected_input_modality: str | None = None,
+    extra_metadata: dict[str, Any] | None = None,
+) -> HostedHarnessJob:
+    metadata: dict[str, Any] = {"name": "Mode 2/3 Source Agent"}
+    if input_modality is not None:
+        metadata["input_modality"] = input_modality
+    if detected_input_modality is not None:
+        metadata["detected_input_modality"] = detected_input_modality
+    if extra_metadata:
+        metadata.update(extra_metadata)
+    payload: dict[str, Any] = {
+        "schema_version": "futureagi.harness-job.v1",
+        "execution": "hosted",
+        "source": {"kind": "archive", "archive_artifact_id": f"src-{uuid4().hex[:8]}"},
+        "agent": {"connector": "code_agent", "config": {}},
+        "scenario_count": 2,
+        "artifacts": {"level": "metadata_transcript_and_media"},
+        "runtime": {"max_duration_seconds": 1800},
+        "metadata": metadata,
+    }
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"mode23-{uuid4().hex[:10]}",
+    )
+    return job
+
+
+@pytest.mark.django_db
+def test_mode23_store_authoring_archive_indexes_scenario_media_and_preserves_on_repoll(
+    monkeypatch,
+) -> None:
+    from simulate.services import hosted_harness_gateway as gateway
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+
+    ocr_sha = _sha256_id(_PNG_BYTES)
+    asr_sha = _sha256_id(_WAV_BYTES)
+    scenarios_payload = [
+        {
+            "scenario_key": "invoice_void_stamp",
+            "name": "Invoice with VOID stamp",
+            "brief": "Extract GSTIN and mark CANCELLED.",
+            "instruction": "Extract all invoice fields as JSON.",
+            "use_case": "Stamps",
+            "split": "train",
+            "sub_goals": ["Detect VOID", "Extract GSTIN"],
+            "materialization_spec": {
+                "type": "document",
+                "spec": {"family": "invoice", "language": "en"},
+            },
+            "media_path": "scenarios/invoice_void_stamp/media/doc.png",
+            "media_artifact_id": ocr_sha,
+            "media_kind": "image",
+            "media_mime": "image/png",
+            "ground_truth_digest": "sha256:" + "a" * 64,
+        },
+        {
+            "scenario_key": "clinic_noisy_otp",
+            "name": "Noisy clinic OTP",
+            "brief": "Transcribe spoken OTP accurately over horn.",
+            "instruction": "Transcribe audio.",
+            "use_case": "Telephony",
+            "split": "test",
+            "sub_goals": ["OTP digits exact"],
+            "materialization_spec": {
+                "type": "utterance",
+                "spec": {"domain": "clinic", "written_form": "OTP 4829"},
+            },
+            "media_path": "scenarios/clinic_noisy_otp/media/clip.wav",
+            "media_kind": "audio",
+            "media_mime": "audio/wav",
+            "ground_truth_digest": "sha256:" + "b" * 64,
+        },
+    ]
+    archive_bytes = _make_tar_gz(
+        {
+            "./contract.json": json.dumps(
+                {
+                    "one_liner": "OCR + ASR extractor",
+                    "modality": "text",
+                    "input_modality": SYNTHETIC_MODALITY_OCR_DOCUMENT,
+                }
+            ).encode(),
+            "./scenarios.json": json.dumps(scenarios_payload).encode(),
+            "./scenarios/invoice_void_stamp/media/doc.png": _PNG_BYTES,
+            "./scenarios/clinic_noisy_otp/media/clip.wav": _WAV_BYTES,
+        }
+    )
+
+    uploaded_media: list[tuple[str, bytes, str]] = []
+    monkeypatch.setattr(gateway, "get_storage_client", lambda: object())
+    monkeypatch.setattr(gateway, "put_private_object", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        harness_releases,
+        "put_private",
+        lambda key, body, content_type: uploaded_media.append((key, body, content_type)),
+    )
+
+    gateway.store_authoring_archive(job, archive_bytes, advance_lifecycle=True)
+
+    # Both PNG and WAV uploaded and registered as HostedHarnessArtifact rows
+    assert len(uploaded_media) == 2
+    artifacts = {
+        art.sha256: art
+        for art in HostedHarnessArtifact.no_workspace_objects.filter(job=job)
+    }
+    png_hex = hashlib.sha256(_PNG_BYTES).hexdigest()
+    wav_hex = hashlib.sha256(_WAV_BYTES).hexdigest()
+    assert artifacts[png_hex].kind == "scenario_image"
+    assert artifacts[png_hex].content_type == "image/png"
+    assert artifacts[wav_hex].kind == "scenario_audio"
+    assert artifacts[wav_hex].content_type == "audio/wav"
+
+    rows = {
+        row.scenario_key: row
+        for row in HostedHarnessScenario.no_workspace_objects.filter(job=job)
+    }
+    assert rows["invoice_void_stamp"].media_artifact_id == ocr_sha
+    assert rows["invoice_void_stamp"].media_kind == "image"
+    assert rows["invoice_void_stamp"].instruction == "Extract GSTIN and mark CANCELLED."
+    assert rows["invoice_void_stamp"].split == "train"
+    assert rows["invoice_void_stamp"].sub_goals == ["Detect VOID", "Extract GSTIN"]
+    assert rows["clinic_noisy_otp"].media_artifact_id == asr_sha
+    assert rows["clinic_noisy_otp"].media_kind == "audio"
+    assert rows["clinic_noisy_otp"].split == "test"
+
+    # Presigned URLs resolve cleanly for Mode 2/3 scenarios
+    monkeypatch.setattr(
+        harness_scenarios,
+        "_presign_artifact_object_key",
+        lambda key: f"https://signed.example.test/{key}",
+    )
+    urls = harness_scenarios.scenario_media_preview_urls(job, rows.values())
+    assert ocr_sha in urls
+    assert asr_sha in urls
+    api_row = harness_scenarios.scenario_row(
+        rows["invoice_void_stamp"], **_NO_CAST, media_preview_urls=urls
+    )
+    assert api_row["media_preview_url"].startswith(
+        "https://signed.example.test/harness-trial-media/"
+    )
+
+    # Subsequent poll re-indexing scenarios.json WITHOUT media_artifact_id on the
+    # second scenario neither re-uploads nor wipes out media_artifact_id / media_kind!
+    uploaded_media.clear()
+    repoll_docs = [dict(doc) for doc in scenarios_payload]
+    repoll_docs[1].pop("media_artifact_id", None)
+    enriched = gateway._index_authoring_scenario_media(job, repoll_docs)
+    assert uploaded_media == []
+    assert enriched[1]["media_artifact_id"] == asr_sha
+    harness_scenarios.index_scenarios(job, repoll_docs)
+    rows["clinic_noisy_otp"].refresh_from_db()
+    assert rows["clinic_noisy_otp"].media_artifact_id == asr_sha
+    assert rows["clinic_noisy_otp"].media_kind == "audio"
+    assert rows["clinic_noisy_otp"].materialization_spec["type"] == "utterance"
+    assert rows["clinic_noisy_otp"].split == "test"
+
+
+@pytest.mark.django_db
+def test_mode23_live_poll_and_frozen_archive_fallback_index_scenario_media(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from simulate.services import hosted_harness_gateway as gateway
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+
+    doc = {
+        "scenario_key": "live_doc",
+        "name": "Live doc",
+        "brief": "Live poll scenario",
+        "media_path": "scenarios/live_doc/media/sample.png",
+        "media_kind": "image",
+        "media_mime": "image/png",
+        "materialization_spec": {"type": "document", "spec": {"family": "receipt"}},
+    }
+    uploaded: list[tuple[str, bytes, str]] = []
+    monkeypatch.setattr(
+        harness_releases,
+        "put_private",
+        lambda key, body, content_type: uploaded.append((key, body, content_type)),
+    )
+
+    # 1. Live poll reads missing media from sandbox /work/authoring/<media_path>
+    read_paths: list[str] = []
+
+    def _fake_read_head(_sandbox, path: str, _max_bytes: int, *, timeout: int) -> bytes:
+        read_paths.append(path)
+        assert path == "/work/authoring/scenarios/live_doc/media/sample.png"
+        return _PNG_BYTES
+
+    monkeypatch.setattr(gateway, "read_file_head", _fake_read_head)
+    enriched = gateway._index_authoring_scenario_media(job, [doc], sandbox=object())
+    assert len(read_paths) == 1
+    assert len(uploaded) == 1
+    assert enriched[0]["media_artifact_id"] == _sha256_id(_PNG_BYTES)
+    assert HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job, kind="scenario_image"
+    ).count() == 1
+
+    # 2. Frozen-archive fallback when job has authoring_object_key and artifact is absent
+    job2 = _make_mode23_job(
+        org,
+        input_modality=SYNTHETIC_MODALITY_SPEECH_ASR,
+    )
+    frozen_key = f"harness-authoring/{org.id}/{job2.id}/frozen.tar.gz"
+    job2.payload = {
+        **(job2.payload or {}),
+        "metadata": {
+            **((job2.payload or {}).get("metadata") or {}),
+            "authoring_object_key": frozen_key,
+        },
+    }
+    job2.save(update_fields=["payload", "updated_at"])
+
+    asr_doc = {
+        "scenario_key": "frozen_asr",
+        "name": "Frozen ASR",
+        "media_path": "scenarios/frozen_asr/media.wav",
+        "media_kind": "audio",
+        "media_mime": "audio/wav",
+    }
+    frozen_tar = _make_tar_gz({"./scenarios/frozen_asr/media.wav": _WAV_BYTES})
+    monkeypatch.setattr(
+        gateway, "_download_frozen_authoring_archive", lambda key: frozen_tar if key == frozen_key else None
+    )
+    uploaded.clear()
+    enriched2 = gateway._index_authoring_scenario_media(job2, [asr_doc])
+    assert len(uploaded) == 1
+    assert enriched2[0]["media_artifact_id"] == _sha256_id(_WAV_BYTES)
+    assert HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job2, kind="scenario_audio"
+    ).count() == 1
+
+    # 3. Bundle directory media indexing skips symlinks and uploads real files
+    job3 = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+    bundle_dir = tmp_path / "bundle"
+    (bundle_dir / "scenarios" / "bundle_doc").mkdir(parents=True)
+    (bundle_dir / "scenarios" / "bundle_doc" / "media.png").write_bytes(_PNG_BYTES)
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(_PNG_BYTES)
+    (bundle_dir / "scenarios" / "bundle_doc" / "link.png").symlink_to(outside)
+
+    uploaded.clear()
+    enriched3 = gateway._index_authoring_scenario_media(
+        job3,
+        [
+            {
+                "scenario_key": "bundle_doc",
+                "media_path": "scenarios/bundle_doc/media.png",
+                "media_mime": "image/png",
+            },
+            {
+                "scenario_key": "bundle_link",
+                "media_path": "scenarios/bundle_doc/link.png",
+                "media_mime": "image/png",
+            },
+        ],
+        bundle_dir=bundle_dir,
+    )
+    assert len(uploaded) == 1
+    assert enriched3[0]["media_artifact_id"] == _sha256_id(_PNG_BYTES)
+    assert not enriched3[1].get("media_artifact_id")
+
+
+def test_pack_authoring_archive_includes_materialization_and_private_and_skips_symlinks(
+    tmp_path: Path,
+) -> None:
+    from simulate.services.hosted_harness_gateway import pack_authoring_archive
+
+    root = tmp_path / "authoring"
+    (root / "scenarios" / "s1" / "media").mkdir(parents=True)
+    (root / "private" / "ground_truth").mkdir(parents=True)
+    (root / "private" / "checks").mkdir(parents=True)
+    (root / "contract.json").write_text('{"modality": "text"}', encoding="utf-8")
+    (root / "materialization_config.json").write_text(
+        '{"modality": "ocr_document"}', encoding="utf-8"
+    )
+    (root / "sub_goals.json").write_text('{"sub_goals": []}', encoding="utf-8")
+    (root / "scenarios.json").write_text("[]", encoding="utf-8")
+    (root / "proofs.json").write_text('{"gates": {}}', encoding="utf-8")
+    (root / "scenarios" / "s1" / "scenario.json").write_text("{}", encoding="utf-8")
+    (root / "scenarios" / "s1" / "media" / "doc.png").write_bytes(_PNG_BYTES)
+    (root / "private" / "ground_truth" / "s1.json").write_text(
+        '{"vendor_gstin": "07AABCT1234L1ZP"}', encoding="utf-8"
+    )
+    (root / "private" / "checks" / "s1.py").write_text(
+        "def verify(output, gt): return True\n", encoding="utf-8"
+    )
+
+    # Symlink inside private/ must be excluded
+    secret_outside = tmp_path / "secret.txt"
+    secret_outside.write_text("do-not-pack", encoding="utf-8")
+    (root / "private" / "ground_truth" / "leak.txt").symlink_to(secret_outside)
+
+    packed = pack_authoring_archive(root)
+    with tarfile.open(fileobj=io.BytesIO(packed), mode="r:gz") as tar:
+        names = set(tar.getnames())
+
+    for expected in (
+        "contract.json",
+        "materialization_config.json",
+        "sub_goals.json",
+        "scenarios.json",
+        "proofs.json",
+        "scenarios/s1/scenario.json",
+        "scenarios/s1/media/doc.png",
+        "private/ground_truth/s1.json",
+        "private/checks/s1.py",
+    ):
+        assert expected in names, f"missing {expected} from pack_authoring_archive"
+    assert "private/ground_truth/leak.txt" not in names
+
+
+@pytest.mark.django_db
+def test_mode23_synthetic_modality_skips_conversational_evals_while_chat_voice_unchanged() -> None:
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import SimulateEvalConfig
+    from simulate.services import (
+        harness_evals,
+        hosted_harness,
+    )
+    from simulate.services import hosted_harness_gateway as gateway
+    from simulate.services.alk_simulate_ingestion import provision_alk_sim_run_test
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    for eval_name, req_keys in (
+        ("customer_agent_prompt_conformance", ["system_prompt", "conversation"]),
+        ("intake_field_accuracy", ["conversation"]),
+        ("customer_agent_task_completion", ["agent_prompt", "conversation"]),
+    ):
+        EvalTemplate.objects.get_or_create(
+            name=eval_name,
+            owner="system",
+            defaults={
+                "description": eval_name,
+                "config": {"required_keys": req_keys},
+                "eval_tags": ["Conversation", "Agents"],
+                "eval_type": "agent",
+                "visible_ui": True,
+            },
+        )
+
+    # 1. briefing_evals & offered_evals return [] for synthetic modalities, non-empty for text/voice
+    for synth_mod in SYNTHETIC_MODALITIES:
+        assert harness_evals.offered_evals(org, None, synth_mod) == []
+        assert harness_evals.briefing_evals(org, None, synth_mod) == []
+    assert harness_evals.briefing_evals(org, None, "text")
+    assert harness_evals.briefing_evals(org, None, "voice")
+
+    # 2. _offered_eval_catalogue skips synthetic Mode 2/3 jobs (metadata, contract, or materialized scenarios)
+    for synth_mod in SYNTHETIC_MODALITIES:
+        job_meta = _make_mode23_job(org, input_modality=synth_mod)
+        assert gateway._offered_eval_catalogue(job_meta) == []
+        assert gateway._offered_eval_catalogue(job_meta, seeded=True) == []
+
+    job_detected = _make_mode23_job(
+        org, detected_input_modality=SYNTHETIC_MODALITY_SPEECH_ASR
+    )
+    assert gateway._offered_eval_catalogue(job_detected) == []
+
+    job_contract_synth = _make_mode23_job(org)
+    job_contract_synth.stage_outputs = [
+        {
+            "kind": "contract",
+            "data": {"modality": "text", "input_modality": "multimodal_vqa"},
+        }
+    ]
+    job_contract_synth.save(update_fields=["stage_outputs", "updated_at"])
+    assert gateway._offered_eval_catalogue(job_contract_synth) == []
+
+    job_materialized_only = _make_mode23_job(org)
+    HostedHarnessScenario.no_workspace_objects.create(
+        job=job_materialized_only,
+        scenario_key="mat_case_1",
+        materialization_spec={"type": "document", "spec": {"family": "invoice"}},
+    )
+    assert gateway._offered_eval_catalogue(job_materialized_only) == []
+
+    # Plain chat Mode 2/3 job STILL gets conversational eval catalogue!
+    job_chat = _make_mode23_job(org)
+    assert gateway._offered_eval_catalogue(job_chat)
+
+    # 3. _select_platform_evals skips binding conversational LLM evals on synthetic Mode 2/3 jobs
+    chosen = [
+        "customer_agent_prompt_conformance",
+        "intake_field_accuracy",
+        "customer_agent_task_completion",
+    ]
+    synth_run_test, _, _ = provision_alk_sim_run_test(
+        org,
+        name="Synthetic Mode 2/3 Run",
+        personas=[{"name": "Case 1", "situation": "Extract invoice", "outcome": "JSON"}],
+        modality="text",
+    )
+    hosted_harness._select_platform_evals(
+        job_materialized_only,
+        synth_run_test,
+        {"chosen_evals": chosen, "modality": "text"},
+        "text",
+    )
+    assert (
+        SimulateEvalConfig.objects.filter(
+            run_test=synth_run_test, deleted=False
+        ).count()
+        == 0
+    )
+
+    # Non-synthetic chat job STILL binds chosen conversational evals as before!
+    chat_run_test, _, _ = provision_alk_sim_run_test(
+        org,
+        name="Chat Mode 2/3 Run",
+        personas=[{"name": "Caller", "situation": "Refund", "outcome": "Resolved"}],
+        modality="text",
+    )
+    hosted_harness._select_platform_evals(
+        job_chat,
+        chat_run_test,
+        {"chosen_evals": chosen, "modality": "text"},
+        "text",
+    )
+    bound_names = set(
+        SimulateEvalConfig.objects.filter(
+            run_test=chat_run_test, deleted=False
+        ).values_list("name", flat=True)
+    )
+    assert bound_names == set(chosen)

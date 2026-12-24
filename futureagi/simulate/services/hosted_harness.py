@@ -6575,10 +6575,19 @@ def _select_platform_evals(
     from simulate.services.harness_evals import (
         UnknownEvalSelection,
         create_selected_eval_configs,
+        is_synthetic_modality_job,
     )
 
     chosen = payload.get("chosen_evals") or []
     if not chosen:
+        return
+    if is_synthetic_modality_job(job, payload=payload, modality=modality):
+        logger.info(
+            "harness_eval_selection_skipped_synthetic",
+            job_id=str(job.id),
+            modality=modality,
+            chosen_count=len(chosen),
+        )
         return
     try:
         if getattr(settings, "HARNESS_EVAL_SUGGESTIONS_ENABLED", False):

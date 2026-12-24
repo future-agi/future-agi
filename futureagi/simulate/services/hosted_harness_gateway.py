@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO, Any, NamedTuple, NoReturn, cast
 from urllib.parse import quote, unquote, urlparse
 from xml.etree.ElementTree import ParseError
@@ -8030,8 +8030,17 @@ def _persist_bundle_stage_outputs(
         if scenario_docs:
             from simulate.services.harness_scenarios import index_scenarios
 
+            base = getattr(settings, "ALK_HOSTED_BUNDLE_DIR", "")
+            source = (job.payload or {}).get("source") or {}
+            repo = source.get("repository") or ""
+            bundle_dir = Path(base) / repo.replace("/", "__") if base and repo else None
             indexed_bundle_scenarios = False
             try:
+                scenario_docs = _index_authoring_scenario_media(
+                    job,
+                    scenario_docs,
+                    bundle_dir=bundle_dir,
+                )
                 with transaction.atomic():
                     index_scenarios(job, scenario_docs)
                 indexed_bundle_scenarios = True
@@ -13263,7 +13272,10 @@ class HostedHarnessGateway:
                 from simulate.services.harness_scenarios import index_scenarios
 
                 try:
-                    index_scenarios(job, scenarios, prune=False)
+                    scenarios_to_index = _index_authoring_scenario_media(
+                        job, scenarios, sandbox=sandbox
+                    )
+                    index_scenarios(job, scenarios_to_index, prune=False)
                     changed = True
                 except Exception:  # noqa: BLE001 - indexing must never stop a run
                     logger.exception(
@@ -13493,6 +13505,7 @@ class HostedHarnessGateway:
                 or bool(metadata.get(_AUTHORING_UNCERTIFIED_KEY))
             )
         )
+        frozen_body: bytes | None = None
         if (
             authoring_complete
             and (
@@ -13516,6 +13529,7 @@ class HostedHarnessGateway:
                 body = read_archive_bytes(
                     sandbox, "/tmp/authoring-rerun.tar.gz", timeout=300
                 )
+                frozen_body = body
                 freeze_authoring_archive(
                     job,
                     body,
@@ -13548,15 +13562,21 @@ class HostedHarnessGateway:
             from simulate.services.harness_scenarios import index_scenarios
 
             try:
+                scenarios_to_index = _index_authoring_scenario_media(
+                    job,
+                    scenarios,
+                    archive_body=frozen_body,
+                    sandbox=sandbox,
+                )
                 with transaction.atomic():
                     index_scenarios(
                         job,
-                        scenarios,
+                        scenarios_to_index,
                         prune=authoring_complete
                         or isinstance(invariants, dict)
                         or isinstance(certified, dict),
                     )
-                indexed_scenarios = scenarios
+                indexed_scenarios = scenarios_to_index
             except Exception:  # noqa: BLE001 - indexing must never stop a run
                 logger.exception("could not index authored scenarios job=%s", job.id)
         if isinstance(procedural_coverage, Mapping) and (
@@ -16748,6 +16768,10 @@ def pack_authoring_archive(authoring_root: Path) -> bytes:
         "simulator_prompt.md",
         "runtime-validation.json",
         "build.json",
+        "materialization_config.json",
+        "sub_goals.json",
+        "scenarios.json",
+        "proofs.json",
     ):
         path = authoring_root / name
         if path.is_file() and not path.is_symlink():
@@ -16757,6 +16781,7 @@ def pack_authoring_archive(authoring_root: Path) -> bytes:
         "handlers",
         "generic-harness",
         "environment-bundle",
+        "private",
     ):
         directory = authoring_root / directory_name
         if directory.is_dir() and not directory.is_symlink():
@@ -17238,9 +17263,14 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
     reading the authored modality off `stage_outputs`, and never failing a
     launch over a catalogue.
     """
-    from simulate.services.harness_evals import briefing_evals
+    from simulate.services.harness_evals import (
+        briefing_evals,
+        is_synthetic_modality_job,
+    )
 
     try:
+        if is_synthetic_modality_job(job):
+            return []
         return briefing_evals(
             job.organization,
             job.workspace,
@@ -19114,9 +19144,261 @@ def _note_freeze_failure(job: HostedHarnessJob, attempt_number: int) -> None:
         logger.exception("could not count a freeze failure job=%s", job.id)
 
 
+_SCENARIO_MEDIA_MAX_BYTES = 50 * 1024 * 1024
+
+
+def _scenario_media_candidate_paths(doc: Mapping[str, Any]) -> list[str]:
+    """Candidate normalized archive-relative paths for one scenario doc's ``media_path``."""
+    from simulate.services.harness_releases import _normalize_archive_relative_path
+
+    clean_media_path = _normalize_archive_relative_path(doc.get("media_path"))
+    if not clean_media_path:
+        return []
+    candidates = [clean_media_path]
+    folder = _normalize_archive_relative_path(doc.get("folder"))
+    if folder:
+        prefixed = f"{folder}/{clean_media_path}"
+        if prefixed not in candidates:
+            candidates.append(prefixed)
+    clean_key = _normalize_archive_relative_path(
+        doc.get("scenario_key") or doc.get("key")
+    )
+    if clean_key:
+        by_key = f"scenarios/{clean_key}/{clean_media_path}"
+        if by_key not in candidates:
+            candidates.append(by_key)
+    return candidates
+
+
+def _extract_archive_files_for_paths(
+    body: bytes, needed_paths: set[str]
+) -> dict[str, bytes]:
+    """Extract only requested regular (non-symlink) files from a tar.gz authoring archive."""
+    from simulate.services.harness_releases import _normalize_archive_relative_path
+
+    if not needed_paths:
+        return {}
+    extracted: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+        for member in archive.getmembers():
+            if not member.isfile() or member.size > _SCENARIO_MEDIA_MAX_BYTES:
+                continue
+            clean_name = _normalize_archive_relative_path(member.name)
+            if not clean_name or clean_name not in needed_paths:
+                continue
+            source = archive.extractfile(member)
+            if source is not None:
+                extracted[clean_name] = source.read()
+    return extracted
+
+
+def _read_bundle_media_files(
+    bundle_dir: Path, needed_paths: set[str]
+) -> dict[str, bytes]:
+    """Safely read requested media files from a local bundle directory without following symlinks."""
+    if not needed_paths or not bundle_dir.is_dir():
+        return {}
+    try:
+        root = bundle_dir.resolve()
+    except OSError:
+        return {}
+    extracted: dict[str, bytes] = {}
+    for rel in sorted(needed_paths):
+        cursor = bundle_dir
+        has_symlink = False
+        for part in PurePosixPath(rel).parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                has_symlink = True
+                break
+        if has_symlink or not cursor.is_file():
+            continue
+        try:
+            resolved = cursor.resolve()
+            if not resolved.is_relative_to(root):
+                continue
+            if resolved.stat().st_size > _SCENARIO_MEDIA_MAX_BYTES:
+                continue
+            extracted[rel] = resolved.read_bytes()
+        except OSError:
+            continue
+    return extracted
+
+
+def _download_frozen_authoring_archive(object_key: str) -> bytes | None:
+    response = None
+    try:
+        response = get_private_object(object_key, client=get_storage_client())
+        return response.read()
+    except Exception:  # noqa: BLE001 - best-effort fallback when reading frozen archive
+        logger.warning(
+            "could not download frozen authoring archive for scenario media key=%s",
+            object_key,
+            exc_info=True,
+        )
+        return None
+    finally:
+        if response is not None:
+            response.close()
+            response.release_conn()
+
+
+def _index_authoring_scenario_media(
+    job: HostedHarnessJob,
+    docs: list[dict[str, Any]],
+    *,
+    archive_body: bytes | None = None,
+    sandbox: Any = None,
+    bundle_dir: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Index scenario media artifacts for Mode 2/3 authoring docs using the shared
+    ``harness_releases._index_scenario_media_artifacts_from_files`` pipeline.
+
+    Uses ``archive_body`` when available (just frozen or stored), ``bundle_dir`` for
+    pre-authored local bundles, or falls back to the job's frozen authoring archive /
+    live ``sandbox`` only for scenarios whose ``HostedHarnessArtifact`` is not yet stored.
+    """
+    from simulate.models import HostedHarnessArtifact
+    from simulate.services.harness_releases import (
+        _SCENARIO_MEDIA_ARTIFACT_ID_RE,
+        _index_scenario_media_artifacts_from_files,
+        _normalize_archive_relative_path,
+    )
+    from simulate.services.harness_versioning.archives import (
+        AUTHORING_KEY_ROOTS,
+        own_key,
+    )
+
+    if not any(
+        isinstance(doc, Mapping) and str(doc.get("media_path") or "").strip()
+        for doc in docs
+    ):
+        return docs
+
+    if archive_body is not None:
+        needed_paths: set[str] = set()
+        for doc in docs:
+            if isinstance(doc, Mapping):
+                needed_paths.update(_scenario_media_candidate_paths(doc))
+        media_files = _extract_archive_files_for_paths(archive_body, needed_paths)
+        return _index_scenario_media_artifacts_from_files(job, docs, media_files)
+
+    if bundle_dir is not None:
+        needed_paths = set()
+        for doc in docs:
+            if isinstance(doc, Mapping):
+                needed_paths.update(_scenario_media_candidate_paths(doc))
+        media_files = _read_bundle_media_files(bundle_dir, needed_paths)
+        return _index_scenario_media_artifacts_from_files(job, docs, media_files)
+
+    # Live poll or post-freeze poll without an in-memory archive: only fetch media
+    # for scenarios whose HostedHarnessArtifact has not yet been registered on `job`.
+    existing_rows = list(
+        HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job,
+            kind__in=("scenario_image", "scenario_audio"),
+        ).values("sha256", "scenario_key", "kind", "content_type")
+    )
+    existing_by_sha = {
+        str(row["sha256"]).lower(): row for row in existing_rows if row.get("sha256")
+    }
+    existing_by_key = {
+        str(row["scenario_key"]): row
+        for row in existing_rows
+        if row.get("scenario_key")
+    }
+
+    docs_with_existing: list[dict[str, Any]] = []
+    missing_docs_candidates: list[list[str]] = []
+    for doc in docs:
+        if not isinstance(doc, Mapping):
+            docs_with_existing.append(doc)
+            continue
+        raw_media_path = doc.get("media_path")
+        if not (isinstance(raw_media_path, str) and raw_media_path.strip()):
+            docs_with_existing.append(dict(doc))
+            continue
+        if _normalize_archive_relative_path(raw_media_path) is None:
+            # Let the shared validator enforce invalid-path rejection.
+            missing_docs_candidates.append([])
+            docs_with_existing.append(dict(doc))
+            continue
+        declared_id = str(doc.get("media_artifact_id") or "").strip()
+        match = (
+            _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(declared_id) if declared_id else None
+        )
+        declared_hex = match.group(1).lower() if match else ""
+        scenario_key = str(doc.get("scenario_key") or doc.get("key") or "").strip()
+        if declared_hex and declared_hex in existing_by_sha:
+            docs_with_existing.append(dict(doc))
+            continue
+        if not declared_id and scenario_key and scenario_key in existing_by_key:
+            art = existing_by_key[scenario_key]
+            enriched = dict(doc)
+            enriched["media_artifact_id"] = f"sha256:{str(art['sha256']).lower()}"
+            if not enriched.get("media_kind"):
+                enriched["media_kind"] = (
+                    "audio" if art.get("kind") == "scenario_audio" else "image"
+                )
+            if not enriched.get("media_mime") and art.get("content_type"):
+                enriched["media_mime"] = art["content_type"]
+            docs_with_existing.append(enriched)
+            continue
+        missing_docs_candidates.append(_scenario_media_candidate_paths(doc))
+        docs_with_existing.append(dict(doc))
+
+    if not missing_docs_candidates:
+        return docs_with_existing
+
+    missing_paths = {path for group in missing_docs_candidates for path in group}
+    media_files: dict[str, bytes] = {}
+    metadata = (job.payload or {}).get("metadata") or {}
+    frozen_key = own_key(job, metadata.get("authoring_object_key"), AUTHORING_KEY_ROOTS)
+    if frozen_key and missing_paths:
+        frozen_archive = _download_frozen_authoring_archive(frozen_key)
+        if frozen_archive is not None:
+            media_files.update(
+                _extract_archive_files_for_paths(frozen_archive, missing_paths)
+            )
+    if sandbox is not None:
+        for group in missing_docs_candidates:
+            if any(path in media_files for path in group):
+                continue
+            for candidate in group:
+                try:
+                    media_files[candidate] = read_file_head(
+                        sandbox,
+                        f"/work/authoring/{candidate}",
+                        _SCENARIO_MEDIA_MAX_BYTES,
+                        timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+                    )
+                    break
+                except (
+                    SandboxNotFoundError,
+                    SandboxFileNotFoundError,
+                    FileNotFoundError,
+                ):
+                    continue
+                except Exception:  # noqa: BLE001 - retry on next poll or freeze
+                    logger.warning(
+                        "could not read scenario media from sandbox job=%s path=%s",
+                        job.id,
+                        candidate,
+                        exc_info=True,
+                    )
+                    continue
+    if not media_files and missing_paths:
+        return docs_with_existing
+    return _index_scenario_media_artifacts_from_files(
+        job, docs_with_existing, media_files
+    )
+
+
 def _index_stage_output_scenarios(
     job: HostedHarnessJob,
     stage_outputs: list[dict[str, Any]],
+    *,
+    archive_body: bytes | None = None,
 ) -> list[dict[str, Any]]:
     """Register scenario documents before saving stage outputs, omitting on error."""
     from simulate.services.harness_scenarios import index_scenarios
@@ -19131,12 +19413,15 @@ def _index_stage_output_scenarios(
             gated.append(item)
             continue
         try:
+            docs_to_index = _index_authoring_scenario_media(
+                job, docs, archive_body=archive_body
+            )
             with transaction.atomic():
-                index_scenarios(job, docs)
+                index_scenarios(job, docs_to_index)
         except Exception:  # noqa: BLE001 - indexing must not block archive storage
             logger.exception("could not index archive scenarios job=%s", job.id)
             continue
-        gated.append(item)
+        gated.append({**item, "data": docs_to_index})
     return gated
 
 
@@ -19183,7 +19468,9 @@ def store_authoring_archive(
         locked.content_updated_at = timezone.now()
         update_fields = ["payload", "content_updated_at", "updated_at"]
         if advance_lifecycle and stage_outputs is not None:
-            locked.stage_outputs = _index_stage_output_scenarios(locked, stage_outputs)
+            locked.stage_outputs = _index_stage_output_scenarios(
+                locked, stage_outputs, archive_body=body
+            )
             locked.current_stage = "validating_scenarios"
             locked.state = HostedHarnessJob.State.ADMITTED
             update_fields.extend(["stage_outputs", "current_stage", "state"])

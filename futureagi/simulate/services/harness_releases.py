@@ -3503,8 +3503,12 @@ _SCENARIO_MEDIA_ARTIFACT_ID_RE = re.compile(r"^sha256:([0-9a-f]{64})$", re.IGNOR
 def _normalize_archive_relative_path(raw_path: Any) -> str | None:
     if not isinstance(raw_path, str):
         return None
-    cleaned = raw_path.strip().lstrip("./")
-    if not cleaned or "\\" in cleaned or "\x00" in cleaned:
+    cleaned = raw_path.strip()
+    if not cleaned or "\\" in cleaned or "\x00" in cleaned or cleaned.startswith("/"):
+        return None
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    if not cleaned or cleaned.startswith("/"):
         return None
     posix = PurePosixPath(cleaned)
     if posix.is_absolute() or ".." in posix.parts:
@@ -3530,14 +3534,17 @@ def _resolve_scenario_media_mime(
     return None
 
 
-def _index_scenario_media_artifacts(
+def _index_scenario_media_artifacts_from_files(
     job: HostedHarnessJob,
-    suite: HarnessSuiteRelease,
     docs: list[dict[str, Any]],
-    files: dict[str, bytes] | None,
+    files: Mapping[str, bytes],
 ) -> list[dict[str, Any]]:
-    """Upload materialized scenario media files from ``suite`` to private storage and
-    register/link ``HostedHarnessArtifact`` rows for immediate presigned previews."""
+    """Upload materialized scenario media files from ``files`` to private storage and
+    register/link ``HostedHarnessArtifact`` rows for immediate presigned previews.
+
+    Single source of truth shared by Mode 1 (sealed suite releases) and Mode 2/3
+    (authoring archives, bundle directories, and live sandbox polls).
+    """
     needs_files = any(
         isinstance(doc, Mapping) and str(doc.get("media_path") or "").strip()
         for doc in docs
@@ -3545,12 +3552,8 @@ def _index_scenario_media_artifacts(
     if not needs_files:
         return docs
 
-    archive_map = files
-    if archive_map is None:
-        archive_map = archive_files(_download(suite.object_key))
-
     normalized_archive: dict[str, bytes] = {}
-    for member_name, body in archive_map.items():
+    for member_name, body in files.items():
         clean_name = _normalize_archive_relative_path(member_name)
         if clean_name:
             normalized_archive[clean_name] = body
@@ -3576,6 +3579,13 @@ def _index_scenario_media_artifacts(
             folder = _normalize_archive_relative_path(doc.get("folder"))
             if folder:
                 media_bytes = normalized_archive.get(f"{folder}/{clean_media_path}")
+        if media_bytes is None:
+            raw_key = doc.get("scenario_key") or doc.get("key")
+            clean_key = _normalize_archive_relative_path(raw_key)
+            if clean_key:
+                media_bytes = normalized_archive.get(
+                    f"scenarios/{clean_key}/{clean_media_path}"
+                )
         if media_bytes is None:
             enriched_docs.append(dict(doc))
             continue
@@ -3627,6 +3637,27 @@ def _index_scenario_media_artifacts(
         updated_doc["media_mime"] = media_mime
         enriched_docs.append(updated_doc)
     return enriched_docs
+
+
+def _index_scenario_media_artifacts(
+    job: HostedHarnessJob,
+    suite: HarnessSuiteRelease,
+    docs: list[dict[str, Any]],
+    files: dict[str, bytes] | None,
+) -> list[dict[str, Any]]:
+    """Upload materialized scenario media files from ``suite`` to private storage and
+    register/link ``HostedHarnessArtifact`` rows for immediate presigned previews."""
+    needs_files = any(
+        isinstance(doc, Mapping) and str(doc.get("media_path") or "").strip()
+        for doc in docs
+    )
+    if not needs_files:
+        return docs
+
+    archive_map = files
+    if archive_map is None:
+        archive_map = archive_files(_download(suite.object_key))
+    return _index_scenario_media_artifacts_from_files(job, docs, archive_map)
 
 
 def _sync_indexed_scenario_extras(

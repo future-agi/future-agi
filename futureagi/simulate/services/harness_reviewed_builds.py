@@ -578,7 +578,15 @@ def _publish(job, body):
         body, scenario_limit=job.scenario_count
     )
     job.save(update_fields=["stage_outputs"])
-    pairs = pair_scenarios(job, json.loads(files["scenarios.json"]), prune=True)
+    from simulate.services.harness_releases import (
+        _index_scenario_media_artifacts_from_files,
+    )
+
+    raw_scenarios = json.loads(files["scenarios.json"])
+    enriched_scenarios = _index_scenario_media_artifacts_from_files(
+        job, raw_scenarios, files
+    )
+    pairs = pair_scenarios(job, enriched_scenarios, prune=True)
     contract = authored_contract_data(job)
     provision_job_scenarios(
         job,

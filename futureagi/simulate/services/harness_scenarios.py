@@ -1398,6 +1398,24 @@ def pair_scenarios(
                 job=job, scenario_key=planned.key, **fields
             )
         else:
+            # Preserve already-indexed media linkage if a subsequent poll re-indexes
+            # scenarios.json where media_path/materialization_spec is present without
+            # media_artifact_id populated yet.
+            if (
+                not fields["media_artifact_id"]
+                and row.media_artifact_id
+                and (
+                    str(planned.doc.get("media_path") or "").strip()
+                    or fields["materialization_spec"] is not None
+                )
+            ):
+                fields["media_artifact_id"] = row.media_artifact_id
+            if (
+                not fields["media_kind"]
+                and row.media_kind
+                and fields["media_artifact_id"]
+            ):
+                fields["media_kind"] = row.media_kind
             fields.update(deleted=False, deleted_at=None)
             for field, value in fields.items():
                 setattr(row, field, value)
