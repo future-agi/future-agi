@@ -201,7 +201,7 @@ export function fakeApi(overrides = {}) {
 export function realApi(answer) {
   const fetchImpl = vi.fn(async (url, init) => {
     const route = String(url).slice(DEFAULT_OMEGA_API_BASE.length);
-    const [status, body] = answer(route, init);
+    const [status, body] = await answer(route, init);
     return new Response(JSON.stringify(body), {
       status,
       headers: { "content-type": "application/json" },

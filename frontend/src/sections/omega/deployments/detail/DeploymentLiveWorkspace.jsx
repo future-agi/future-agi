@@ -29,7 +29,11 @@ import ScalingControlsSection from "../components/ScalingControlsSection";
 import DeploymentSettingsSections from "./settings/DeploymentSettingsSections";
 import { deploymentPath } from "../lib/links";
 import { TRACING, tracingStateOf } from "../lib/observeState";
-import { normalizeScaling, readScaleContract } from "../lib/scalingTracing";
+import {
+  normalizeScaling,
+  planMaxReplicasFor,
+  readScaleContract,
+} from "../lib/scalingTracing";
 import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import { SCALE_CONFLICT_COPY, isConflict } from "./actions/actionCopy";
 import TracingCard from "./TracingCard";
@@ -226,12 +230,14 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     [scaleContract],
   );
 
-  // Only a server that calls the number its own limit is taken at its word:
-  // nothing above it can be saved. Without that word the number may be the
-  // plan's, so the server decides when the change is sent.
+  // A server that says whose limit it is names exactly what it takes for this
+  // deployment: nothing above it can be saved. An older one can mean another
+  // number than it takes, and the plan the page reads can be another one than
+  // the server counts with, so there the server decides when the change is sent.
   const { limits } = effectiveDeployment;
-  const isServerLimit =
-    limits?.limitedBy === "server" || limits?.maxReplicas === null;
+  const isLimitKnown =
+    ["server", "plan"].includes(limits?.limitedBy) ||
+    limits?.maxReplicas === null;
   // The answer to a change does not repeat the limits.
   const withLimits = (updated) => ({ ...(limits && { limits }), ...updated });
 
@@ -245,10 +251,15 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     setScalingDraft(savedScaling);
   }, [savedScaling]);
 
-  // The server's words about a number go with that number.
-  useEffect(() => {
-    setScalingError((error) => (isRefusedNumber(error) ? null : error));
-  }, [scalingDraft]);
+  // The server's words about a number go with that number: another one can be
+  // typed after the answer, or while it is still on its way.
+  const [sentScaling, setSentScaling] = useState(null);
+  const refusal =
+    isRefusedNumber(scalingError) &&
+    sentScaling?.min === scalingDraft.minReplicas &&
+    sentScaling?.max === scalingDraft.maxReplicas
+      ? scalingError.message
+      : "";
 
   const scalingDirty =
     Boolean(scaleContract) &&
@@ -269,6 +280,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
         key: newIdempotencyKey("scaling"),
       };
     }
+    setSentScaling(payload);
     setScalingSaving(true);
     setScalingError(null);
     setScalingNotice("");
@@ -377,8 +389,12 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       >
         <ScalingControlsSection
           value={scalingDraft}
-          plan={isServerLimit ? null : workspacePlan}
-          limit={isServerLimit ? limits.maxReplicas : undefined}
+          plan={null}
+          limit={isLimitKnown ? limits.maxReplicas : undefined}
+          limitedBy={limits?.limitedBy}
+          usualMaxReplicas={
+            workspacePlan ? planMaxReplicasFor(workspacePlan) : undefined
+          }
           grandfatheredMaxReplicas={
             scaleContract ? savedScaling.maxReplicas : undefined
           }
@@ -393,7 +409,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
           scaleMissing={!scaleContract}
           savedNotice={scalingNotice}
           saveConflict={isConflict(scalingError, "scaling")}
-          refusal={isRefusedNumber(scalingError) ? scalingError.message : ""}
+          refusal={refusal}
           saveError={
             scalingError && !isRefusedNumber(scalingError)
               ? isConflict(scalingError, "scaling")
