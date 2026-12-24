@@ -53,6 +53,7 @@ describe("denialReason", () => {
     ["tool_budget_exhausted", "The tool budget for this period is used up."],
     ["tool_rate_limited", "This tool's rate limit was reached."],
     ["tool_call_blocked", "A guardrail blocked this call."],
+    ["tool_result_blocked", "A guardrail blocked the result of this call."],
   ])("reads code %s as %j", (code, sentence) => {
     expect(denialReason({ error_code: code })).toBe(sentence);
   });

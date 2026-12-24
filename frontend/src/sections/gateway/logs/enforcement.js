@@ -65,7 +65,11 @@ const CODE_REASONS = {
   tool_budget_exhausted: "The tool budget for this period is used up.",
   tool_rate_limited: "This tool's rate limit was reached.",
   tool_call_blocked: "A guardrail blocked this call.",
+  tool_result_blocked: "A guardrail blocked the result of this call.",
 };
+
+// denied_by cannot tell: the gateway records "policy" for a guardrail too.
+const GUARDRAIL_BLOCK_CODES = ["tool_call_blocked", "tool_result_blocked"];
 
 const LAYER_REASONS = {
   policy: "A gateway policy refused this call.",
@@ -98,12 +102,12 @@ export function deniedByLabel(deniedBy) {
 
 /**
  * The layer that refused a denied row, in words: a guardrail when the denial's
- * code is tool_call_blocked, else the layer the gateway recorded (denied_by);
- * "" when the row names neither. The Logs Status column, the phone card and
+ * code says that one blocked the call or its result, else the layer the gateway
+ * recorded (denied_by); "" when the row names neither. The Logs Status column, the phone card and
  * the drawer all read it from here.
  */
 export function deniedLayerOf(log) {
-  if (log?.error_code === "tool_call_blocked") return "Guardrail";
+  if (GUARDRAIL_BLOCK_CODES.includes(log?.error_code)) return "Guardrail";
   return deniedByLabel(log?.metadata?.denied_by);
 }
 
