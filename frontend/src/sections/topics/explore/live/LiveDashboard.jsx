@@ -299,15 +299,16 @@ function panelCount(filtered, pending, totals, words) {
 const sampled = (config) => config.coverage_rate < 1;
 
 // How many of the sessions that began in the last 7 days Topics has not read
-// (the newest wait for the next pass; one it could not read stays out), or 0
-// when it has read them all, the total is not known, or the project reads a
-// share by choice: those left out are not waiting to be read.
+// (the newest wait for the next pass; one it could not read stays out): 0 when
+// it has read them all or the project reads a share by choice (those left out
+// are not waiting to be read), null when the total is not known.
 function unreadCount(config) {
   const { sessions_sorted: sorted, sessions_total: total } =
     config.coverage ?? {};
-  return !sampled(config) && Number.isFinite(sorted) && Number.isFinite(total)
+  if (sampled(config)) return 0;
+  return Number.isFinite(sorted) && Number.isFinite(total)
     ? Math.max(0, total - sorted)
-    : 0;
+    : null;
 }
 
 // What the status counts: the sessions of the period the page read, the
@@ -350,15 +351,16 @@ function backfillLine(config) {
 }
 
 // The message when the first sort finishes: how many of the last 7 days'
-// sessions it read. Not that they are in topics: those like none are in Other.
+// sessions it read, "All" only when none is known to be left. Not that they
+// are in topics: those like none are in Other.
 function finishedLine(config) {
   const words = unitWords(config);
   const sorted = config.coverage?.sessions_sorted;
   if (!Number.isFinite(sorted)) return "Sorting finished.";
   const unread = unreadCount(config);
-  let read = `All ${asNumber(sorted)}`;
-  if (unread) read = `${asNumber(sorted)} of ${asNumber(sorted + unread)}`;
-  else if (sampled(config)) read = asNumber(sorted);
+  let read = asNumber(sorted);
+  if (unread) read = `${read} of ${asNumber(sorted + unread)}`;
+  else if (unread === 0 && !sampled(config)) read = `All ${read}`;
   return `Sorting finished. ${read} ${words.many} this week are read.`;
 }
 
@@ -425,13 +427,14 @@ function statusDetail(config, view) {
       : config.status === "backfilling" || resorting
         ? "Sorting"
         : "Live";
-  // Every one is counted only when the sorting reads every unit it found,
-  // and none is being sorted again.
+  // Every one is counted only when the sorting reads every unit it found, how
+  // many there are is known, and none is being sorted again.
   const everyOne =
     !resorting &&
     Number.isFinite(sorted) &&
     !(config.coverage_rate < 1) &&
-    (!Number.isFinite(total) || sorted >= total);
+    Number.isFinite(total) &&
+    sorted >= total;
   const counted = !Number.isFinite(sorted)
     ? "Coverage pending."
     : everyOne

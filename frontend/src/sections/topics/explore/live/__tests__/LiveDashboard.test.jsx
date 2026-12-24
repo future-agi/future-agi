@@ -753,6 +753,25 @@ describe("the status line", () => {
     );
   });
 
+  it.each([
+    [null, "1,024 sessions this week counted."],
+    [1024, "all 1,024 sessions this week, every one counted."],
+  ])(
+    "calls every one counted only of a known total (%s)",
+    async (total, counted) => {
+      const week = overviewOf([REFUNDS], { sessions: 1024 });
+      serve({ overview: () => ok(week) });
+      setup({
+        config: { coverage: { sessions_sorted: 1024, sessions_total: total } },
+      });
+      await table();
+      expect(status()).toHaveTextContent(/^1k sessions$/);
+      expect(status()).toHaveAccessibleDescription(
+        expect.stringMatching(`^Live: ${counted.replaceAll(".", "\\.")} `),
+      );
+    },
+  );
+
   // Read by choice: the rest are not waiting to be read.
   it("does not call the sessions a chosen share leaves out unread", async () => {
     const week = overviewOf([REFUNDS], { sessions: 1024 });
@@ -2024,6 +2043,23 @@ describe("the first sort", () => {
     view.rerender(page({ client, config: share }));
     expect(enqueueSnackbar).toHaveBeenCalledWith(
       "Sorting finished. 508 sessions this week are read.",
+      { variant: "success" },
+    );
+  });
+
+  // The count of a week's sessions can take too long to be told.
+  it.each([
+    [null, "508 sessions"],
+    [508, "All 508 sessions"],
+  ])("says all are read only of a known total (%s)", (total, read) => {
+    enqueueSnackbar.mockClear();
+    const client = newClient();
+    const coverage = { sessions_sorted: 508, sessions_total: total };
+    const sorting = { status: "backfilling", backfill: { done: 8, total: 50 } };
+    const view = setup({ client, config: { coverage, ...sorting } });
+    view.rerender(page({ client, config: { coverage } }));
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      `Sorting finished. ${read} this week are read.`,
       { variant: "success" },
     );
   });
