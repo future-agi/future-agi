@@ -32,6 +32,7 @@ import TraceFilterPanel, {
   mergeCatalogSearchProperties,
   mergeTraceFilterProperties,
   mergeRetainedAttributeProperties,
+  mergeSchemaAiAnswer,
   normalizeFilterRowOperator,
   PropertyPickerPaginationControl,
   shouldUseRetainedAttributePages,
@@ -1624,6 +1625,62 @@ describe("TraceFilterPanel AI apply (#577)", () => {
 
     document.body.removeChild(anchorEl);
   });
+
+  it.each([
+    ["status", "string", "is_not", "OK", "not_in"],
+    ["latency", "number", "not_equal_to", 0, "not_equals"],
+  ])(
+    "applies a negated smart answer on %s as %s %s → %s",
+    async (field, type, operator, value, expected) => {
+      parseQueryMock.mockResolvedValue([{ field, operator, value }]);
+      const { anchorEl, onApply } = renderPanel({
+        properties: [{ id: field, name: field, category: "system", type }],
+      });
+      try {
+        const aiInput = screen.getByPlaceholderText(/Ask AI/i);
+        fireEvent.change(aiInput, { target: { value: "not this" } });
+        fireEvent.keyDown(aiInput, { key: "Enter" });
+        await waitFor(() => expect(onApply).toHaveBeenCalled());
+        expect(onApply.mock.calls.at(-1)[0]).toEqual([
+          expect.objectContaining({
+            field,
+            operator: expected,
+            value: [value],
+          }),
+        ]);
+      } finally {
+        anchorEl.remove();
+      }
+    },
+  );
+
+  it.each([
+    ["trace_id", "not_contains", undefined],
+    ["span_kind", "is_not", ["in"]],
+  ])(
+    "leaves out a negated smart answer %s %s with no negation to take it",
+    async (field, operator, operators) => {
+      parseQueryMock.mockResolvedValue([{ field, operator, value: "abc" }]);
+      const { anchorEl, onApply } = renderPanel({
+        properties: [
+          { id: field, name: field, category: "system", type: "string" },
+        ].map((p) => (operators ? { ...p, operators } : p)),
+      });
+      try {
+        const aiInput = screen.getByPlaceholderText(/Ask AI/i);
+        fireEvent.change(aiInput, { target: { value: "not this" } });
+        fireEvent.keyDown(aiInput, { key: "Enter" });
+        await waitFor(() =>
+          expect(
+            screen.getByText(/Could not derive filters from that query/i),
+          ).toBeInTheDocument(),
+        );
+        expect(onApply).not.toHaveBeenCalled();
+      } finally {
+        anchorEl.remove();
+      }
+    },
+  );
 });
 
 describe("TraceFilterPanel AI apply: additive, empty, single-call", () => {
@@ -10092,6 +10149,155 @@ describe("normalizeFilterRowOperator", () => {
         value: ["user-a", "user-b"],
       }).operator,
     ).toBe("equals");
+  });
+
+  it.each([
+    ["string", "is_not", "not_in"],
+    ["categorical", "is_not", "not_equals"],
+    ["number", "not_equal_to", "not_equals"],
+    ["number", "equal_to", "equals"],
+    ["string", "is", "in"],
+    ["string", "not_equals", "not_in"],
+    ["array", "is_not", "not_contains"],
+    ["array", "is", "contains"],
+  ])("maps %s %s to %s", (fieldType, operator, expected) => {
+    expect(
+      normalizeFilterRowOperator({ field: "f", fieldType, operator }).operator,
+    ).toBe(expected);
+  });
+
+  it.each([
+    ["string", "status"],
+    ["text", "input"],
+    ["number", "latency"],
+    ["date", "start_time"],
+    ["boolean", "is_root"],
+    ["categorical", "status"],
+    ["thumbs", "liked"],
+    ["annotator", "annotator"],
+    ["array", "tags"],
+    ["map", "metadata"],
+    ["string", "trace_id"],
+  ])("never turns a negated operator positive (%s %s)", (fieldType, field) => {
+    for (const operator of ["is_not", "not_equal_to"]) {
+      expect(
+        normalizeFilterRowOperator({ field, fieldType, operator }).operator,
+      ).toMatch(/^not_/);
+    }
+  });
+
+  it.each(["trace_id", "span_id", "session"])(
+    "drops not_contains on native %s instead of turning it positive",
+    (field) => {
+      expect(
+        normalizeFilterRowOperator({
+          field,
+          fieldType: "string",
+          operator: "not_contains",
+        }),
+      ).toBeNull();
+    },
+  );
+
+  it.each([
+    ["not_in", true],
+    ["not_contains", false],
+  ])(
+    "saved trace_id %s row is kept when the field can negate it (%s)",
+    (operator, kept) => {
+      const { anchorEl } = renderPanel({
+        currentFilters: [
+          {
+            field: "trace_id",
+            fieldType: "string",
+            operator,
+            value: ["native-a"],
+          },
+        ],
+        properties: [
+          {
+            id: "trace_id",
+            name: "trace_id",
+            category: "system",
+            type: "string",
+            apiColType: "SYSTEM_METRIC",
+            choices: ["native-a", "native-b"],
+          },
+        ],
+      });
+      try {
+        expect(
+          Boolean(
+            document.querySelector('[data-filter-value-trigger="trace_id"]'),
+          ),
+        ).toBe(kept);
+      } finally {
+        anchorEl.remove();
+      }
+    },
+  );
+
+  it("a dropped saved trace_id not_contains row leaves the default row and is never applied as a positive", async () => {
+    const saved = [
+      {
+        field: "trace_id",
+        fieldType: "string",
+        operator: "not_contains",
+        value: ["native-a"],
+      },
+    ];
+    const { anchorEl, onApply, rerenderPanel } = renderPanel({
+      currentFilters: saved,
+      properties: [
+        {
+          id: "trace_id",
+          name: "trace_id",
+          category: "system",
+          type: "string",
+          apiColType: "SYSTEM_METRIC",
+          choices: ["native-a", "native-b"],
+        },
+      ],
+    });
+    try {
+      expect(screen.getByText("Select property first")).toBeInTheDocument();
+      // Closing flushes the panel's rows through auto-apply.
+      rerenderPanel({ open: false, currentFilters: saved });
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      for (const [filters] of onApply.mock.calls) {
+        expect(
+          (filters || []).filter((f) => f.field === "trace_id"),
+        ).toEqual([]);
+      }
+    } finally {
+      anchorEl.remove();
+    }
+  });
+
+  it("schema and smart Ask AI agree on array is_not", () => {
+    const property = {
+      id: "tags",
+      name: "Tags",
+      category: "system",
+      type: "array",
+    };
+    const { rows } = mergeSchemaAiAnswer({
+      answer: [{ field: "tags", operator: "is_not", value: "x" }],
+      properties: [property],
+      schemaProperties: [property],
+    });
+    expect(rows).toEqual([
+      expect.objectContaining({ field: "tags", operator: "not_contains" }),
+    ]);
+    expect(
+      normalizeFilterRowOperator({
+        field: "tags",
+        fieldType: "array",
+        operator: "is_not",
+      }).operator,
+    ).toBe("not_contains");
   });
 
   it("preserves no-value operators for eval and annotation filter rows", () => {
