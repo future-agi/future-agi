@@ -2246,6 +2246,8 @@ now run one of your organization's own tools through the gateway.
   tool limits do not apply. Your organization's access rules, approvals and
   guardrails do. A tool of a catalog connector runs through that connector's
   own virtual server.
+- **A run does not count against a virtual server's tool call limits.** A limit
+  of 0 still refuses it, and each run is in the call log.
 - **Only organization Owners and Admins can run a tool.** Each run is in the
   audit log as `mcp_tool.run_started`, with the user, the server and the tool.
   The entry never holds the arguments or the result.
@@ -2255,8 +2257,9 @@ now run one of your organization's own tools through the gateway.
 - **An older gateway may not support this.** When the gateway cannot run a tool
   for one organization, the page says to update it, and no tool runs.
 
-Proof: `futureagi/agentcc/tests/test_mcp_tool_test_api.py` and
-`frontend/src/sections/gateway/mcp/playground/toolRun.test.tsx`.
+Proof: `futureagi/agentcc/tests/test_mcp_tool_test_api.py`,
+`frontend/src/sections/gateway/mcp/playground/toolRun.test.tsx` and, for the
+limits, `TestTryAToolRunsBesideToolLimits`.
 
 **Who notices:** an Owner or Admin who uses Try a tool, and a script that calls
 `POST /agentcc/gateways/{id}/test-mcp-tool/`: it had 400 for each call, and a

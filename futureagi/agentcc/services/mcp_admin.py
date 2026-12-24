@@ -323,6 +323,7 @@ def run_tool_test(
             arguments=arguments,
             vs=vs,
             timeout=TOOL_RUN_TIMEOUT,
+            test_run=True,
         )
     except GatewayClientError as e:
         logger.warning(
