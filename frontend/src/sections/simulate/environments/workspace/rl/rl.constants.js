@@ -111,6 +111,7 @@ export const SNIPPETS = {
       '  -H "Content-Type: application/json" \\',
       "  -d '{",
       `    "env_name": "${modelEnvName}",`,
+      '    "training_run": "<run name>",',
       '    "checkpoint_id": "<ckpt-12>",',
       '    "mode": "policy_only",',
       '    "trials": 3,',
