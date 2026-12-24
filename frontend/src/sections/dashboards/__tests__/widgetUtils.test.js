@@ -10,6 +10,7 @@ import {
   buildHorizontalBarRows,
   describeUnscoredEvaluations,
   formatDistributionBucketLabel,
+  formatUtcBucketTimestamp,
   fromAxisConfigPayload,
   getAggColumnLabel,
   getDistributionConfigError,
@@ -2418,5 +2419,36 @@ describe("buildHorizontalBarRows", () => {
     expect(rows[0].total).toBe(1000);
     expect(rows[0].segments).toHaveLength(2);
     expect(maxVal).toBe(1000);
+  });
+});
+
+describe("formatUtcBucketTimestamp", () => {
+  const utcMidnight = Date.UTC(2026, 11, 15, 0, 0, 0);
+
+  it("formats UTC bucket timestamps without local-timezone date drift", () => {
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM d")).toBe("Dec 15");
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM dd, yyyy")).toBe(
+      "Dec 15, 2026",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "yyyy-MM-dd")).toBe(
+      "2026-12-15",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM yyyy")).toBe("Dec 2026");
+    expect(formatUtcBucketTimestamp(utcMidnight, "HH:mm")).toBe("00:00");
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM d, HH:mm")).toBe(
+      "Dec 15, 00:00",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "'W'w MMM d")).toBe(
+      "W51 Dec 15",
+    );
+  });
+
+  it("accepts ISO strings and returns empty string for invalid values", () => {
+    expect(
+      formatUtcBucketTimestamp("2026-12-15T00:00:00+00:00", "MMM dd, yyyy"),
+    ).toBe("Dec 15, 2026");
+    expect(formatUtcBucketTimestamp(null, "MMM d")).toBe("");
+    expect(formatUtcBucketTimestamp("", "MMM d")).toBe("");
+    expect(formatUtcBucketTimestamp("not-a-date", "MMM d")).toBe("");
   });
 });

@@ -1436,3 +1436,66 @@ export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {
   );
   return { rows, maxVal };
 }
+
+const UTC_MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function padTwo(n) {
+  return String(n).padStart(2, "0");
+}
+
+/**
+ * Format a UTC time-bucket timestamp (epoch ms, ISO string, or Date) using UTC
+ * calendar components so chart tooltips, tables, and exports match the
+ * backend's UTC bucket boundaries in every browser timezone.
+ */
+export function formatUtcBucketTimestamp(value, pattern) {
+  if (value == null || value === "") return "";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const year = date.getUTCFullYear();
+  const monthIdx = date.getUTCMonth();
+  const monthName = UTC_MONTH_NAMES[monthIdx];
+  const day = date.getUTCDate();
+  const hours = padTwo(date.getUTCHours());
+  const minutes = padTwo(date.getUTCMinutes());
+
+  switch (pattern) {
+    case "HH:mm":
+      return `${hours}:${minutes}`;
+    case "MMM d, HH:mm":
+      return `${monthName} ${day}, ${hours}:${minutes}`;
+    case "MMM yyyy":
+      return `${monthName} ${year}`;
+    case "MMM d":
+      return `${monthName} ${day}`;
+    case "MMM dd, yyyy":
+      return `${monthName} ${padTwo(day)}, ${year}`;
+    case "yyyy-MM-dd":
+      return `${year}-${padTwo(monthIdx + 1)}-${padTwo(day)}`;
+    case "'W'w MMM d": {
+      const jan1 = Date.UTC(year, 0, 1);
+      const jan1Day = new Date(jan1).getUTCDay();
+      const dayOfYear = Math.floor(
+        (Date.UTC(year, monthIdx, day) - jan1) / 86400000,
+      );
+      const week = Math.floor((dayOfYear + jan1Day) / 7) + 1;
+      return `W${week} ${monthName} ${day}`;
+    }
+    default:
+      return `${monthName} ${day}`;
+  }
+}
