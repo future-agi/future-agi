@@ -13,7 +13,7 @@ import (
 func TestCheckHop_HoldsFallbackModelPerModelBudgetConcurrently(t *testing.T) {
 	tr := budgetpkg.NewTracker(config.BudgetsConfig{
 		Enabled: true,
-		Keys: map[string]config.BudgetLimitConfig{
+		Keys: map[string]config.BudgetLevelConfig{
 			"k1": {
 				Limit:    100.0,
 				Period:   "monthly",
@@ -66,7 +66,7 @@ func TestCheckHop_HoldsFallbackModelPerModelBudgetConcurrently(t *testing.T) {
 func TestProcessRequest_ScheduledReplayHoldsFallbackModelBudget(t *testing.T) {
 	tr := budgetpkg.NewTracker(config.BudgetsConfig{
 		Enabled: true,
-		Keys: map[string]config.BudgetLimitConfig{
+		Keys: map[string]config.BudgetLevelConfig{
 			"k1": {
 				Limit:    100.0,
 				Period:   "monthly",
