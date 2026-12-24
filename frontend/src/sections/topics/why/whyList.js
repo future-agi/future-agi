@@ -322,23 +322,66 @@ export function groupExplanations(rows, since = null, snapshots = null) {
     } else if (snapshot && !readMove(snapshot)) {
       groups[GROUP.UNFINISHED].push(row);
     } else {
-      const cause = causeName(snapshot);
-      moved.push({
-        row,
-        key: numberKey(row, snapshot),
-        day: moveDay(at),
-        cause,
-        rank: (row.saved_at ? 2 : 0) + (cause || row.family ? 1 : 0),
-      });
+      moved.push(moveRun(row, snapshot, at));
     }
   });
   groups[GROUP.NOISE] = oneNoiseCard(groups[GROUP.NOISE], snapshots);
-  // One card a move: runs of one number whose onsets are a day apart or
-  // less, or that name the same change as the cause, read the same move.
-  // The card shows the saved run, else one that named a cause (a newer
-  // "Not sure yet" does not hide it), else the first (newest) one.
+  const shown = shownRows(moved);
+  groups[GROUP.MOVED] = moved
+    .map(({ row }) => row)
+    .filter((row) => shown.has(row));
+  return groups;
+}
+
+/**
+ * The ids of the runs whose move is shown by another run's card
+ * (groupExplanations): what one of them named as moving the number stands no
+ * longer, as the page shows a newer answer, or the saved one, for that move
+ * (eventRoles). The runs of a move from before `since` are read alike. The
+ * server's changes summary leaves out the same runs (`_behind`).
+ */
+export function hiddenRuns(rows, since = null, snapshots = null) {
+  const from = timeOf(since);
+  const moved = [];
+  const earlier = [];
+  (Array.isArray(rows) ? rows : []).filter(hasId).forEach((row) => {
+    if (row.status !== "completed" || row.family === "noise") return;
+    const snapshot = snapshots?.get?.(String(row.id));
+    if (snapshot && !readMove(snapshot)) return;
+    const at = movedAt(row, snapshot);
+    const before = from !== null && at !== null && at < from;
+    (before ? earlier : moved).push(moveRun(row, snapshot, at));
+  });
+  return new Set(
+    [moved, earlier].flatMap((runs) => {
+      const shown = shownRows(runs);
+      return runs
+        .filter(({ row }) => !shown.has(row))
+        .map(({ row }) => String(row.id));
+    }),
+  );
+}
+
+// What a completed run says of the move it read, to put the runs of one move
+// on one card (shownRows).
+function moveRun(row, snapshot, at) {
+  const cause = causeName(snapshot);
+  return {
+    row,
+    key: numberKey(row, snapshot),
+    day: moveDay(at),
+    cause,
+    rank: (row.saved_at ? 2 : 0) + (cause || row.family ? 1 : 0),
+  };
+}
+
+// One card a move: runs of one number whose onsets are a day apart or less,
+// or that name the same change as the cause, read the same move. The rows
+// their cards show: of each move the saved run, else one that named a cause
+// (a newer "Not sure yet" does not hide it), else the first (newest) one.
+function shownRows(runs) {
   const cards = new Map();
-  moved.forEach(({ row, key, day, cause, rank }, index) => {
+  runs.forEach(({ row, key, day, cause, rank }, index) => {
     const held = cards.get(key) ?? [];
     const near = (one) =>
       (cause !== null && one.causes.has(cause)) ||
@@ -366,13 +409,9 @@ export function groupExplanations(rows, since = null, snapshots = null) {
     });
     cards.set(key, [...held.filter((one) => !joined.includes(one)), card]);
   });
-  const shown = new Set(
+  return new Set(
     [...cards.values()].flatMap((held) => held.map((card) => card.row)),
   );
-  groups[GROUP.MOVED] = moved
-    .map(({ row }) => row)
-    .filter((row) => shown.has(row));
-  return groups;
 }
 
 // The change a run named as its cause, by its kind and name ("prompt ·

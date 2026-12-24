@@ -487,24 +487,28 @@ const stronger = (a, b) =>
   rankOf(a.role.state) - rankOf(b.role.state) || a.order - b.order;
 
 /**
- * The role of a change several runs name (`[{ role, order, number, day }]`).
- * One that names it as a cause or a part stands, as its card does ("Moved
- * your numbers" keeps the run that named a cause). Otherwise the newest run
- * of each move says what was found of it, so a number asked about again takes
- * back what an earlier run said of the same move. Of what is left, the
- * strongest, then the newest: ruled out only when nothing else is left.
+ * The role of a change several runs name (`[{ role, order, shown, number,
+ * day }]`), or null when what they said of it stands no longer. A run that
+ * names it as a cause or a part stands when its card shows ("Moved your
+ * numbers" keeps the run that named a cause), and never when the page shows
+ * another run for the same move. Otherwise the newest run of each move says
+ * what was found of it, so a number asked about again takes back what an
+ * earlier run said of the same move. Of what is left, the strongest, then
+ * the newest: ruled out only when nothing else is left.
  */
 function decided(named) {
-  const leads = named.filter(({ role }) => LEAD_STATES.has(role.state));
+  const isLead = ({ role }) => LEAD_STATES.has(role.state);
+  const leads = named.filter((one) => one.shown && isLead(one));
   const said = leads.length
     ? leads
     : named.filter(
         (one) =>
+          !isLead(one) &&
           !named.some(
             (newer) => newer.order < one.order && sameMove(newer, one),
           ),
       );
-  return [...said].sort(stronger)[0].role;
+  return said.length ? [...said].sort(stronger)[0].role : null;
 }
 
 /**
@@ -512,8 +516,10 @@ function decided(named) {
  * first. Keyed by the change's id: `{ state, word, explanationId }`, with
  * `lane` for a release named as the change it was folded into. Where
  * more than one explanation names a change, `decided` says which stands.
+ * `hidden` holds the ids of the runs whose move the page shows by another
+ * run's card (hiddenRuns).
  */
-export function eventRoles(snapshots) {
+export function eventRoles(snapshots, hidden = null) {
   const ids = new Map();
   const occurrences = new Map();
   const refs = new Map();
@@ -523,7 +529,11 @@ export function eventRoles(snapshots) {
   listOf(snapshots).forEach((explanation, position) => {
     if (!hasId(explanation)) return;
     const result = explanation.result;
-    const move = moveOf(explanation);
+    const said = {
+      order: position,
+      shown: !hidden?.has(String(explanation.id)),
+      ...moveOf(explanation),
+    };
     const from = timeOf(explanation.request?.window?.start);
     const to = timeOf(explanation.request?.window?.end);
     namedChanges(result).forEach(({ id, state, lane }) => {
@@ -534,21 +544,19 @@ export function eventRoles(snapshots) {
         // A folded release shows in the lane of the change it is.
         ...(lane ? { lane } : {}),
       };
-      add(ids, id, { role, order: position, ...move });
+      add(ids, id, { role, ...said });
       // Matched by what it names only over the days the explanation read.
       if (from === null || to === null) return;
       const occurrence = occurrenceOf(id);
-      add(occurrences, occurrence, {
-        role,
-        from,
-        to,
-        order: position,
-        ...move,
-      });
+      add(occurrences, occurrence, { role, from, to, ...said });
       add(refs, refKey(eventById(result, id)), { occurrence, from, to });
     });
   });
-  const roles = new Map([...ids].map(([id, named]) => [id, decided(named)]));
+  const roles = new Map(
+    [...ids]
+      .map(([id, named]) => [id, decided(named)])
+      .filter(([, role]) => role !== null),
+  );
   MATCHES.set(roles, { ids, occurrences, refs });
   return roles;
 }
@@ -602,8 +610,9 @@ export function noEffectChanges(events, roles, since) {
 /**
  * How many of the changes a saved explanation names as a cause or a part
  * of one, or null until every snapshot was read (one not read could name
- * any of them). The server's changes summary counts the same ones for the
- * Reports badge and the Topics pill (`_changes_that_moved`).
+ * any of them). Of several runs of one move only the one its card shows
+ * counts (eventRoles). The server's changes summary counts the same ones
+ * for the Reports badge and the Topics pill (`_changes_that_moved`).
  */
 export function movedCount(events, roles, settled) {
   if (!settled) return null;

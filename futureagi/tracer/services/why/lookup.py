@@ -34,6 +34,7 @@ import re
 import uuid
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
+from itertools import chain
 from typing import Any, NamedTuple
 
 import structlog
@@ -1127,15 +1128,21 @@ def _move_day(at: datetime) -> date:
 
 
 def count_moves(found: list[tuple[str, datetime | None, str | None]]) -> int:
-    """How many moves ``(number key, onset, cause event id)`` runs hold, as
-    What changed shows one card a move: one number's runs whose
+    """How many moves ``(number key, onset, cause)`` runs hold (``_moves``)."""
+    return len(_moves(found))
+
+
+def _moves(found: list[tuple[str, datetime | None, str | None]]) -> list[list[int]]:
+    """The moves ``(number key, onset, cause)`` runs hold, each as the places
+    of its runs in ``found``, in order. As What changed shows one card a move:
+    one number's runs whose
     onsets are SAME_MOVE_DAYS or fewer days apart (by nearest midnight), or
     that name the same change as the cause, are one move, so one drop found
     at Dec 13 by one run and at Dec 14 by another counts once. A run that
     joins two moves (one by its day, one by its cause) makes them one. A run
     with no time joins only by its cause."""
-    moves: dict[str, list[tuple[set[date], set[str]]]] = {}
-    for key, at, cause in found:
+    moves: dict[str, list[tuple[set[date], set[str], list[int]]]] = {}
+    for place, (key, at, cause) in enumerate(found):
         day = _move_day(at) if at is not None else None
         held = moves.get(key, [])
         joined = [
@@ -1149,11 +1156,14 @@ def count_moves(found: list[tuple[str, datetime | None, str | None]]) -> int:
         ]
         days = {day} if day is not None else set()
         causes = {cause} if cause else set()
-        for move_days, move_causes in joined:
+        places = [place]
+        for move_days, move_causes, move_places in joined:
             days |= move_days
             causes |= move_causes
-        moves[key] = [move for move in held if move not in joined] + [(days, causes)]
-    return sum(len(held) for held in moves.values())
+            places += move_places
+        rest = [move for move in held if move not in joined]
+        moves[key] = [*rest, (days, causes, sorted(places))]
+    return [places for held in moves.values() for _, _, places in held]
 
 
 def _finished_runs(project, since: datetime) -> list[dict]:
@@ -1172,6 +1182,7 @@ def _finished_runs(project, since: datetime) -> list[dict]:
         "request__window__end",
         "request__metric",
         "request__scope",
+        "saved_at",
     )
     return list(
         WhyExplanation.no_workspace_objects.filter(
@@ -1198,7 +1209,19 @@ def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
 
 def _numbers_moved(rows: list[dict], since: datetime) -> int:
     """``moved_numbers`` over runs already read (``_finished_runs``)."""
-    found: list[tuple[str, datetime | None, str | None]] = []
+    return len(_cards(rows, since)[0])
+
+
+def _cards(
+    rows: list[dict], since: datetime
+) -> tuple[list[list[dict]], list[list[dict]]]:
+    """``(moved, earlier)``: the runs of each move What changed has a card
+    for, newest first, the moves from ``since`` on and the ones before it,
+    which the page keeps apart as saved history. A run of normal ups and
+    downs, or that read no number moving, has none."""
+    moved: list[dict] = []
+    earlier: list[dict] = []
+    found: dict[str, tuple[str, datetime | None, str | None]] = {}
     for row in rows:
         change = row.get("result__change")
         if row.get("result__family") == explain.NOISE:
@@ -1210,13 +1233,38 @@ def _numbers_moved(rows: list[dict], since: datetime) -> int:
         onset = change.get("onset") if isinstance(change, dict) else None
         onset = onset if isinstance(onset, dict) else {}
         at = _utc(onset.get("t")) or _utc(row.get("request__window__end"))
-        if at is not None and at < since:
-            continue
-        cause = row.get("result__cause_event_id")
+        (earlier if at is not None and at < since else moved).append(row)
+        cause = str(row.get("result__cause_event_id") or "")
         # A run with no time is a card, and a move, of its own.
         key = _number_key(row) if at is not None else f"run:{row['id']}"
-        found.append((key, at, str(cause) if cause else None))
-    return count_moves(found)
+        # The change itself, as the page joins two runs by the cause's name:
+        # its id also says at what minute each of them saw it.
+        found[str(row["id"])] = (key, at, _occurrence(cause) or cause or None)
+
+    def cards(runs: list[dict]) -> list[list[dict]]:
+        places = _moves([found[str(row["id"])] for row in runs])
+        return [[runs[place] for place in move] for move in places]
+
+    return cards(moved), cards(earlier)
+
+
+def _behind(rows: list[dict], since: datetime) -> set[str]:
+    """The ids of the runs whose move What changed shows by another run's
+    card (``hiddenRuns`` on the page): of one move's runs the card is the one
+    saved to the project's changes if any, else the newest that named a cause
+    or a part of one, else the newest. What a run behind it named stands no
+    longer: the newer answer for that move says what moved the number."""
+
+    def rank(row: dict) -> int:
+        named = row.get("result__cause_event_id") or row.get("result__family")
+        return (2 if row.get("saved_at") else 0) + (1 if named else 0)
+
+    behind: set[str] = set()
+    for card in chain(*_cards(rows, since)):
+        # Of equals the first, and a card's runs are newest first.
+        shown = max(card, key=rank)
+        behind |= {str(row["id"]) for row in card if row is not shown}
+    return behind
 
 
 # An event id ends in the minute the change was seen; the rest names the
@@ -1293,7 +1341,8 @@ def changes_summary(
     events}`` for the change events in ``[start, end)``.
 
     ``changes`` counts only those that moved a number: a saved explanation
-    names each as the cause or a part cause (``_changes_that_moved``).
+    names each as the cause or a part cause (``_changes_that_moved``), and of
+    several of one move only the one What changed shows (``_behind``).
     ``new_since_last_visit`` counts, of those, the ones after ``seen_at``, and
     all of them without it. So a badge never announces a change that moved
     nothing. ``events`` are all the changes detected (newest first, at most
@@ -1334,7 +1383,9 @@ def changes_summary(
     listed, unchecked = week["events"], week["unchecked"]
     # Read apart from the cached events, so a run that just finished counts.
     runs = _finished_runs(project, start)
-    counted = _changes_that_moved(runs, listed)
+    behind = _behind(runs, start)
+    standing = [row for row in runs if str(row["id"]) not in behind]
+    counted = _changes_that_moved(standing, listed)
     changes = len(counted)
     # The numbers that moved in the same days.
     moved_count = _numbers_moved(runs, start)

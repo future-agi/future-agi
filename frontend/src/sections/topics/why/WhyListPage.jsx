@@ -69,6 +69,7 @@ import {
   UNSURE_WORD,
   familyWord,
   groupExplanations,
+  hiddenRuns,
   noChangesTitle,
   rowChip,
   rowLine,
@@ -1245,8 +1246,12 @@ export default function WhyListPage() {
   if (query.isPending && !query.data) return frame(loading);
 
   // Each change's role, from the snapshots read; until every one is read,
-  // none is said to be named by no explanation.
-  const roles = eventRoles(snapshots.list);
+  // none is said to be named by no explanation. A run whose move another
+  // run's card shows names no change as what moved the number.
+  const roles = eventRoles(
+    snapshots.list,
+    hiddenRuns(query.data, movedSince, snapshots.byId),
+  );
   const capped = cached && query.data.length >= LIST_CAP;
   // An older explanation missing from a capped or stale list could still
   // name one of these changes.

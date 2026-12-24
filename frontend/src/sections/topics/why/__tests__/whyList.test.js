@@ -6,6 +6,7 @@ import {
   LIST_POLL_MS,
   familyWord,
   groupExplanations,
+  hiddenRuns,
   listPollInterval,
   readMove,
   rowChip,
@@ -18,6 +19,7 @@ import {
   subjectHint,
   truthNote,
 } from "../whyList";
+import { changeRow, eventRoles, movedCount } from "../whatChanged";
 import { snapshotNotes, windowText } from "../whyApi";
 import { explanation } from "./whyFixtures";
 
@@ -539,6 +541,121 @@ describe("readMove and the moved group", () => {
     ]);
     expect(ids(groups[GROUP.UNFINISHED])).toEqual(["unread"]);
     expect(ids(groups[GROUP.NOISE])).toEqual(["noise"]);
+  });
+});
+
+describe("a number asked about twice", () => {
+  const SINCE = "2026-12-08T00:00:00Z";
+  const [PROMPT, MODEL, KB] = [
+    "prompt:v24:20261212T0900",
+    "model:mini:20261212T1000",
+    "kb:faq:20261212T1100",
+  ];
+  const lane = (state, id) => ({
+    source: id.split(":")[0],
+    state,
+    event_id: id,
+  });
+  const run = (id, day, result, saved = false) => ({
+    ...row({ id, family: result.family, saved_at: saved ? SINCE : null }),
+    request: {
+      metric: { type: "system_metric", id: "error_rate" },
+      window: { start: SINCE, end: "2026-12-20T00:00:00Z" },
+    },
+    result: {
+      change: {
+        onset: { t: `2026-12-${day}T00:00:00Z`, delta: -31 },
+        segments: [{ mean: 92 }, { mean: 61 }],
+      },
+      ...result,
+    },
+  });
+  const older = (saved) =>
+    run(
+      "older",
+      "12",
+      {
+        family: "agent",
+        cause_event_id: PROMPT,
+        sources: [lane("cause", PROMPT), lane("partly", KB)],
+      },
+      saved,
+    );
+  const namesTheModel = {
+    family: "agent",
+    cause_event_id: MODEL,
+    sources: [lane("not_it", PROMPT), lane("cause", MODEL)],
+  };
+  const couldNotTell = { family: null, sources: [lane("not_tested", PROMPT)] };
+  const listed = [
+    { id: PROMPT, kind: "prompt", at: "2026-12-12T09:00:00Z" },
+    { id: MODEL, kind: "model", at: "2026-12-12T10:00:00Z" },
+    { id: KB, kind: "kb", at: "2026-12-12T11:00:00Z" },
+  ];
+  const read = (...runs) => {
+    const snapshots = new Map(runs.map((one) => [one.id, one]));
+    const hidden = hiddenRuns(runs, SINCE, snapshots);
+    const groups = groupExplanations(runs, SINCE, snapshots);
+    const roles = eventRoles(runs, hidden);
+    return {
+      cards: ids(groups[GROUP.MOVED]),
+      hidden: [...hidden],
+      count: movedCount(listed, roles, true),
+      labels: listed.map((event) => {
+        const { role, explanationId } = changeRow(event, roles, true);
+        return [role, explanationId];
+      }),
+    };
+  };
+
+  // The server's
+  // test_the_badge_leaves_out_what_an_answer_the_page_no_longer_shows_named
+  // reads the same runs and counts the same.
+  it.each([
+    ["the newer names another change", namesTheModel, "12", false, 1, "newer"],
+    ["the older one is saved", namesTheModel, "12", true, 2, "older"],
+    ["the newer could not tell", couldNotTell, "12", false, 2, "older"],
+  ])(
+    "counts only what the run its card shows named: %s",
+    (_, newer, day, saved, count, card) => {
+      const found = read(run("newer", day, newer), older(saved));
+      expect(found.cards).toEqual([card]);
+      expect(found.hidden).toEqual([card === "newer" ? "older" : "newer"]);
+      expect(found.count).toBe(count);
+    },
+  );
+
+  it("counts what each run named when they read two moves", () => {
+    const found = read(run("newer", "16", namesTheModel), older(false));
+    expect(found.cards).toEqual(["newer", "older"]);
+    expect(found.hidden).toEqual([]);
+    expect(found.count).toBe(3);
+  });
+
+  it("labels each change by the run that still says something of it", () => {
+    const { labels } = read(run("newer", "12", namesTheModel), older(false));
+    expect(labels).toEqual([
+      ["No effect found", "newer"],
+      ["Cause", "newer"],
+      // Named only by the answer the newer one replaced.
+      ["Not explained", null],
+    ]);
+  });
+
+  it("reads saved history alike", () => {
+    // Both moved before the days the page covers.
+    const early = [
+      run("newer", "05", namesTheModel),
+      run("older", "05", couldNotTell),
+    ];
+    expect(read(...early).hidden).toEqual(["older"]);
+    // Moves of two days, one on each side of the first day covered: a card
+    // and a line of saved history, so neither is behind the other.
+    const apart = [
+      run("newer", "08", namesTheModel),
+      run("older", "07", couldNotTell),
+    ];
+    expect(read(...apart).hidden).toEqual([]);
   });
 });
 
