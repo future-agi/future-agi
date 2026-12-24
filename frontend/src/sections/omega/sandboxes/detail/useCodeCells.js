@@ -71,6 +71,9 @@ const newCellId = () => {
 /** The live runs, by cell. They outlive the tab, so they are not kept in it. */
 const runs = new Map();
 
+/** Output that comes within this time is drawn in one go. */
+const DRAW_MS = 100;
+
 /** How long Stop waits for a sandbox that has not said it started the cell. */
 const STOP_WAIT_MS = 30_000;
 
@@ -136,11 +139,13 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
       try {
         await api.cancelExec(id, execId);
       } catch (error) {
+        // It has ended meanwhile: there is nothing left to stop.
+        if (!isCellLive(cellNow(cellId))) return;
         setStopError(error.message);
         patchCell(cellId, (one) => ({ ...one, stopAsked: false }));
       }
     },
-    [api, id, patchCell],
+    [api, cellNow, id, patchCell],
   );
   /** Only the sandbox can say that a cell has stopped, so its answer is awaited. */
   const stop = useCallback(() => {
@@ -183,21 +188,46 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
       });
       const controller = new AbortController();
       runs.set(cell.id, controller);
+      setStopError(null);
       update(({ cells }) => ({
         problem: null,
         restarted: false,
         cells: [cell, ...cells].slice(0, CELLS_KEPT),
       }));
       const patch = (change) => patchCell(cell.id, change);
-      const onEvent = (name, payload) => {
-        patch((one) => applyCodeEvent(one, name, payload));
-        const one = cellNow(cell.id);
-        if (name === "started" && one?.stopAsked && one.execId) cancel(one);
+      // Drawn one by one, many small events would leave no time for a click.
+      let waiting = [];
+      let timer = null;
+      const draw = () => {
+        clearTimeout(timer);
+        timer = null;
+        const events = waiting;
+        waiting = [];
+        if (events.length > 0)
+          patch((one) =>
+            events.reduce(
+              (now, [name, payload]) => applyCodeEvent(now, name, payload),
+              one,
+            ),
+          );
       };
-      const finish = (answer) =>
+      const onEvent = (name, payload) => {
+        waiting.push([name, payload]);
+        if (name !== "started") {
+          timer ??= setTimeout(draw, DRAW_MS);
+          return;
+        }
+        // Stop needs the name of the run, so this one doesn't wait.
+        draw();
+        const one = cellNow(cell.id);
+        if (one?.stopAsked && one.execId) cancel(one);
+      };
+      const finish = (answer) => {
+        draw();
         patch((one) =>
           finishCell(one, answer, Math.round(performance.now() - started)),
         );
+      };
       const timeout = limit ? { timeoutSeconds: limit } : {};
       const options = { signal: controller.signal, onEvent };
       // A cell that never ran is not kept: its text is still in the editor.
@@ -264,6 +294,7 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
           };
         finish(answer);
       } catch (error) {
+        draw();
         const one = cellNow(cell.id);
         // Once it runs, or may run, a cell stays with all that it has shown.
         // Offering it again could do its work twice.
@@ -292,6 +323,8 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
     ],
   );
 
+  const change = useCallback((patch) => update(() => patch), [update]);
+
   const [restarting, setRestarting] = useState(false);
   /** Python starts anew; whatever still runs in it stops. */
   const restart = useCallback(async () => {
@@ -315,7 +348,7 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
     stop,
     stopping: Boolean(running?.stopAsked),
     stopError: running !== null ? stopError : null,
-    change: (patch) => update(() => patch),
+    change,
     clear: () => update(({ cells }) => ({ cells: cells.filter(isCellLive) })),
   };
 }

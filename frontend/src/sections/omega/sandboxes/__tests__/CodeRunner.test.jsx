@@ -22,13 +22,18 @@ const refusal = (code, message, detail, status = 409) =>
   });
 
 /** The page follows a moment after each step, as it does in the browser. */
-const step = (run) =>
+const step = (run, ms = 10) =>
   act(async () => {
     run();
     await new Promise((resolve) => {
-      setTimeout(resolve, 10);
+      setTimeout(resolve, ms);
     });
   });
+/** What a cell prints is drawn a moment later, several events in one go. */
+const print = async (run) => {
+  await step(run, 110);
+  await step(() => {});
+};
 
 /**
  * A sandbox whose Python runs until the test says how each cell goes on. Like
@@ -62,8 +67,8 @@ function python(overrides = {}) {
             step(() =>
               tell("started", { execId: `exec_${cells.length}`, ...extra }),
             ),
-          print: (data) => step(() => tell("stdout", { data })),
-          say: (name, payload) => step(() => tell(name, payload)),
+          print: (data) => print(() => tell("stdout", { data })),
+          say: (name, payload) => print(() => tell(name, payload)),
           end: (extra = {}) => step(() => resolve({ ...answer, ...extra })),
           refuse: (error) => step(() => reject(error)),
         });
@@ -283,9 +288,9 @@ describe("a running cell", () => {
     expect(api.cancelExec).not.toHaveBeenCalled();
     await last().start();
     expect(api.cancelExec.mock.calls).toEqual([[sandbox.id, "exec_1"]]);
-    expect(status()).toHaveTextContent("Running…");
+    await waitFor(() => expect(status()).toHaveTextContent("Running…"));
     await last().end({ exitCode: null, cancelled: true, executionCount: 3 });
-    expect(status()).toHaveTextContent("stopped");
+    await waitFor(() => expect(status()).toHaveTextContent("stopped"));
     expect(screen.getByText("You stopped this cell.")).toBeVisible();
   });
 
@@ -346,7 +351,7 @@ describe("a running cell", () => {
     await runCell("train()");
     await last().start();
     await last().print("epoch 1\n");
-    const box = screen.getByTestId("code-cell-stdout");
+    const box = screen.getByTestId("code-cell-printed");
     Object.defineProperty(box, "scrollHeight", { value: 900 });
     Object.defineProperty(box, "clientHeight", { value: 420 });
     await last().print("epoch 2\n");
@@ -581,4 +586,139 @@ describe("variables between cells", () => {
     );
     expect(api.exec).not.toHaveBeenCalled();
   });
+});
+
+/** A Bash cell whose events the test sends as fast as it likes. */
+function bash(overrides = {}) {
+  const run = {};
+  const exec = vi.fn((_id, _input, { onEvent }) => {
+    run.tell = (event, json) => onEvent({ event, json });
+    return {
+      done: new Promise((resolve) => {
+        run.end = (json) =>
+          step(() => {
+            if (json) run.tell("exit", { exitCode: 0, durationMs: 5, ...json });
+            resolve({ ok: true, ended: true });
+          });
+      }),
+    };
+  });
+  const { api } = python({ exec, ...overrides });
+  const start = async (code) => {
+    fireEvent.mouseDown(screen.getByLabelText("Runtime"));
+    fireEvent.click(await screen.findByRole("option", { name: "Bash" }));
+    await runCell(code);
+    await step(() => run.tell("started", { execId: `exec_${code}` }));
+  };
+  return { api, run, start };
+}
+
+describe("a cell that prints to both outputs in turn", () => {
+  const both = (run, from, to) => {
+    for (let i = from; i <= to; i += 1) {
+      run.tell("stderr", { data: `+ copy ${i}\n` });
+      run.tell("stdout", { data: `copied ${i}\n` });
+    }
+  };
+
+  it("stays quick over some thousand turns, and Stop is sent meanwhile", async () => {
+    const { api, run, start } = bash();
+    show(api);
+    await start("copy");
+    for (let from = 1; from <= 3000; from += 200)
+      await print(() => both(run, from, from + 199));
+    fireEvent.click(screen.getByTestId("code-cell-stop"));
+    expect(api.cancelExec.mock.calls).toEqual([[sandbox.id, "exec_copy"]]);
+    await print(() => both(run, 3001, 3400));
+    await run.end({ exitCode: null, cancelled: true });
+
+    await waitFor(() => expect(status()).toHaveTextContent("stopped"));
+    // One box for all of it, with the newest 2,000 pieces.
+    const box = screen.getByTestId("code-cell-printed");
+    expect(box.children).toHaveLength(2000);
+    expect(box.lastChild).toHaveTextContent("copied 3400");
+    expect(box.firstChild).toHaveTextContent("+ copy 2401");
+    expect(screen.getByTestId("code-cell-cut")).toHaveTextContent(
+      "Earlier output is not shown here.",
+    );
+  });
+
+  it("keeps all of it, in its order, while there is not too much", async () => {
+    const { api, run, start } = bash();
+    show(api);
+    await start("copy");
+    await print(() => both(run, 1, 500));
+    await run.end({});
+    const box = screen.getByTestId("code-cell-printed");
+    expect(box.children).toHaveLength(1000);
+    expect(box.textContent.slice(0, 26)).toBe("+ copy 1\ncopied 1\n+ copy 2");
+    expect(screen.queryByTestId("code-cell-cut")).toBeNull();
+  });
+
+  it("draws events that come close together in one go", async () => {
+    const { api, run, start } = bash();
+    const { queryClient } = show(api);
+    await start("copy");
+    let drawn = 0;
+    const end = queryClient.getQueryCache().subscribe(({ type, query }) => {
+      if (type === "updated" && query.queryKey[0] === "omega-sandbox-code")
+        drawn += 1;
+    });
+    await print(() => both(run, 1, 400));
+    end();
+    expect(drawn).toBe(1);
+    expect(screen.getByTestId("code-cell-printed")).toHaveTextContent(
+      "copied 400",
+    );
+  });
+});
+
+describe("the end of a cell", () => {
+  it("shows the sandbox's own reason when the way to it broke", async () => {
+    const { api, run, start } = bash();
+    show(api);
+    await start("copy");
+    await print(() => run.tell("stdout", { data: "copied 1\n" }));
+    await run.end({
+      exitCode: null,
+      error: "Persistent exec channel closed",
+      interrupted: true,
+    });
+    await waitFor(() => expect(status()).toHaveTextContent("no exit status"));
+    expect(screen.getByTestId("code-cell-note")).toHaveTextContent(
+      "The end of this cell is not known: Persistent exec channel closed. It may have run in part, or not at all.",
+    );
+    expect(screen.queryByText(/stopped from outside this page/)).toBeNull();
+    expect(screen.getByTestId("code-cell-stdout")).toHaveTextContent(
+      "copied 1",
+    );
+  });
+
+  it.each(["before the cell ends", "after it"])(
+    "a Stop that is refused %s says nothing above the next cell",
+    async (when) => {
+      let refuse;
+      const cancelExec = vi.fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            refuse = () =>
+              step(() =>
+                reject(refusal("not_found", "No running command.", {}, 404)),
+              );
+          }),
+      );
+      const { api, run, start } = bash({ cancelExec });
+      show(api);
+      await start("first");
+      await step(() => fireEvent.click(screen.getByTestId("code-cell-stop")));
+      if (when === "after it") await run.end({});
+      await refuse();
+      if (when !== "after it") await run.end({});
+      await waitFor(() => expect(status()).toHaveTextContent("exit 0"));
+      await runCell("second");
+      await step(() => run.tell("started", { execId: "exec_second" }));
+      await waitFor(() => expect(status()).toHaveTextContent("Running…"));
+      expect(screen.queryByText(/could not be stopped/)).toBeNull();
+    },
+  );
 });

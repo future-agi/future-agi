@@ -5,7 +5,7 @@ import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
 import SandboxIcon from "../components/SandboxIcon";
-import { cellNotes, cellStatus, isCellLive } from "../lib/codeCells";
+import { boxesOf, cellNotes, cellStatus, isCellLive } from "../lib/codeCells";
 import { formatMs } from "../lib/format";
 import { formatSeconds } from "../lib/runOptions";
 import CodeResult, { CodeText } from "./CodeResult";
@@ -23,8 +23,33 @@ function Elapsed({ since, limit }) {
   return `${formatSeconds(seconds)}${limit ? ` of ${formatSeconds(limit)}` : ""}`;
 }
 
-/** One run: its code, what it printed, drew and returned, and how it ended. */
-export default function CodeCell({ cell, stopping, onStop, onEdit }) {
+const LONG_SOURCE = { maxHeight: 148 };
+const WRAPS = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
+const PRINTED = {
+  ...WRAPS,
+  "& > span": { display: "block" },
+  "& > .stderr": { color: "error.main" },
+};
+
+/** Text of one stream. It is drawn again only when it grows. */
+const Printed = React.memo(function Printed({ kind, text }) {
+  return (
+    <span className={kind} data-testid={`code-cell-${kind}`}>
+      {text}
+    </span>
+  );
+});
+
+Printed.propTypes = {
+  kind: PropTypes.string.isRequired,
+  text: PropTypes.string.isRequired,
+};
+
+/**
+ * One run: its code, what it printed, drew and returned, and how it ended. It is
+ * drawn again only when it changes, not at every key press in the editor.
+ */
+function CodeCell({ cell, stopping, onStop, onEdit }) {
   const live = isCellLive(cell);
   const status = cellStatus(cell);
   const tone =
@@ -34,6 +59,7 @@ export default function CodeCell({ cell, stopping, onStop, onEdit }) {
         ? "success.main"
         : "error.main";
   const lines = cell.code.split("\n").length;
+  const boxes = boxesOf(cell.outputs);
   return (
     <Box
       data-testid="code-interpreter-cell"
@@ -88,7 +114,7 @@ export default function CodeCell({ cell, stopping, onStop, onEdit }) {
             key="edit"
             size="small"
             color="inherit"
-            onClick={onEdit}
+            onClick={() => onEdit(cell)}
             aria-label="Put this code back in the editor"
             data-testid="code-cell-edit"
           >
@@ -99,7 +125,7 @@ export default function CodeCell({ cell, stopping, onStop, onEdit }) {
       <CodeText
         testId="code-cell-source"
         color="text.secondary"
-        sx={{ maxHeight: lines > 8 ? 148 : undefined }}
+        sx={lines > 8 ? LONG_SOURCE : undefined}
       >
         {cell.code}
       </CodeText>
@@ -113,26 +139,49 @@ export default function CodeCell({ cell, stopping, onStop, onEdit }) {
           gone. Run the cells that set them once more.
         </Typography>
       )}
-      {cell.outputs.map((output, index) => {
-        // Outputs are only ever added at the end.
-        const key = `${cell.id}-${index}`;
-        if (output.kind === "result")
+      {cell.cut && (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="code-cell-cut"
+        >
+          Earlier output is not shown here. To keep all of it, send it to a file
+          in the sandbox.
+        </Typography>
+      )}
+      {boxes.map((box, index) => {
+        const [first] = box;
+        const follow = live && index === boxes.length - 1;
+        if (first.kind === "result")
           return (
             <CodeResult
-              key={key}
-              result={output.result}
-              name={`chart-${cell.executionCount ?? "new"}-${index + 1}`}
+              key={first.n}
+              result={first.result}
+              name={`chart-${cell.executionCount ?? "new"}-${first.n + 1}`}
             />
+          );
+        if (first.kind === "error")
+          return (
+            <CodeText
+              key={first.n}
+              testId="code-cell-error"
+              color="error.main"
+              follow={follow}
+              sx={WRAPS}
+            >
+              {first.text}
+            </CodeText>
           );
         return (
           <CodeText
-            key={key}
-            testId={`code-cell-${output.kind}`}
-            color={output.kind === "stdout" ? "text.primary" : "error.main"}
-            follow={live && index === cell.outputs.length - 1}
-            sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+            key={first.box}
+            testId="code-cell-printed"
+            follow={follow}
+            sx={PRINTED}
           >
-            {output.text}
+            {box.map(({ n, kind, text }) => (
+              <Printed key={n} kind={kind} text={text} />
+            ))}
           </CodeText>
         );
       })}
@@ -161,3 +210,5 @@ CodeCell.propTypes = {
   onStop: PropTypes.func.isRequired,
   onEdit: PropTypes.func.isRequired,
 };
+
+export default React.memo(CodeCell);
