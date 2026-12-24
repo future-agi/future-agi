@@ -354,7 +354,7 @@ def test_a_lens_changed_while_it_was_planned_takes_the_new_model_the_same_night(
     want = night.run_refit_lens(pid, "want")
     night.run_refit_lens(pid, "short")
 
-    assert want == {"version": 2, "drifted": True, "topics": 2}
+    assert want == {"version": 2, "drifted": True, "topics": 2, "grown": 0}
     assert new_model_night.plans == 2
     assert _models(observe_project, "want") == ["m2", "m2"]
     assert _models(observe_project, "short") == ["m2"]
@@ -364,11 +364,17 @@ def test_a_lens_changed_while_it_was_planned_takes_the_new_model_the_same_night(
         observe_project,
         "sessions",
         "s1",
+        lens_readings={
+            lens: {"label": "", "answer": "A late refund"} for lens in ("want", "short")
+        },
+        failure_present=True,
         embeddings={"want": [1.0, 0.0], "short": [1.0, 0.0]},
         embed_model=config.embed_model,
     )
     placed = assign.assign_fact(observe_project, fact, ["want", "short"])
-    assert set(placed) == {"want", "short"} and all(placed.values())
+    # A lens left on the old model would be passed over. The two topics of
+    # "want" are as near as each other, so the unit is in neither.
+    assert set(placed) == {"want", "short"} and placed["short"]
 
 
 @pytest.mark.django_db
