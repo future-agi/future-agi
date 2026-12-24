@@ -1842,9 +1842,11 @@ def _soft_delete_trace_tree(traces, *, session_aliases=None):
             ).update(deleted=True, deleted_at=now)
             span_writer.retire_trace_spans_on_commit(project_id, project_trace_ids)
 
+            # Deleted ones too: an Ask run that read these traces has just been
+            # ended (retire_analysis_sources), and its results go with them.
             task_ids = [
                 str(task_id)
-                for task_id in EvalTask.no_workspace_objects.filter(
+                for task_id in EvalTask._base_manager.filter(
                     project_id=project_id
                 ).values_list("id", flat=True)
             ]
