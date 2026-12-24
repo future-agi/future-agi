@@ -38,6 +38,10 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 15 }),
+}));
+
 vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn(),
 }));

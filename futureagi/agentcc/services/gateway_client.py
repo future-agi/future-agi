@@ -135,8 +135,10 @@ class GatewayClient:
         extra_headers=None,
         timeout=DEFAULT_TIMEOUT,
         repeatable=True,
+        expected_status=None,
     ):
-        """``repeatable`` is False for a call that does something new each time
+        """``expected_status`` makes every other status an error, also one below
+        400. ``repeatable`` is False for a call that does something new each time
         it is sent. When the connection breaks during the answer, the call may
         have made, run or sent something, and a caller may read
         GatewayClientError as "nothing happened" and tell the user so. Such a
@@ -152,7 +154,10 @@ class GatewayClient:
                     params=params,
                     json=json_body,
                 )
-            if resp.status_code >= 400:
+            if resp.status_code >= 400 or expected_status not in (
+                None,
+                resp.status_code,
+            ):
                 error_code = None
                 plain_error_code = None
                 try:
