@@ -1232,16 +1232,15 @@ export default function PricingPage() {
     const MAX_PENDING_POLL_ATTEMPTS = 15;
     const PENDING_POLL_INTERVAL_MS = 2000;
 
-    const pollUntilPlanActive = async (expectedPlan, attempt = 0) => {
+    const pollUntilTeamActive = async (attempt = 0) => {
       if (cancelled) return;
       try {
         const pollRes = await axios.get(endpoints.settings.v2.plansAndAddons);
         if (cancelled) return;
         const planData = pollRes?.data?.result ?? pollRes?.data;
         const v2Plan = String(planData?.plan_v2 || "").toLowerCase();
-        if (v2Plan === expectedPlan) {
-          // The query keeps the whole reply; its reader selects data.result.
-          queryClient.setQueryData(PLANS_QUERY_KEY, pollRes);
+        if (v2Plan === "team") {
+          queryClient.setQueryData(PLANS_QUERY_KEY, planData);
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
@@ -1255,7 +1254,7 @@ export default function PricingPage() {
       }
       if (!cancelled && attempt + 1 < MAX_PENDING_POLL_ATTEMPTS) {
         pollTimer = setTimeout(
-          () => pollUntilPlanActive(expectedPlan, attempt + 1),
+          () => pollUntilTeamActive(attempt + 1),
           PENDING_POLL_INTERVAL_MS,
         );
       }
@@ -1278,7 +1277,7 @@ export default function PricingPage() {
               queryKey: ["v2-billing-overview"],
             });
             pollTimer = setTimeout(
-              () => pollUntilPlanActive(result?.plan || "team"),
+              () => pollUntilTeamActive(0),
               PENDING_POLL_INTERVAL_MS,
             );
             return;

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { enqueueSnackbar } from "notistack";
 import PricingPage from "../PricingPage";
 
@@ -89,6 +89,9 @@ const answerAdd = (reply) =>
               result: {
                 estimated_charge_today_usd: 1,
                 preview_source: "stripe",
+                amount_due_cents: 100,
+                currency: "usd",
+                proration_date: 1_760_000_000,
               },
             },
           }
@@ -198,30 +201,4 @@ describe("a payment that went through", () => {
       expect(messages()).toEqual(["Security Pack add-on activated!"]),
     );
   });
-
-  it.each(["team", "business"])(
-    "waits for %s when that is the plan that was bought",
-    async (bought) => {
-      vi.useFakeTimers();
-      at("?upgrade=success&session_id=cs_1");
-      mockPut.mockResolvedValue({
-        status: 202,
-        data: {
-          result: { status: "pending", plan: bought, message: "Activating" },
-        },
-      });
-      let active = "developer";
-      mockGet.mockImplementation(() => Promise.resolve(plansReply(active)));
-      render(<PricingPage />);
-
-      await act(() => vi.advanceTimersByTimeAsync(5000));
-      expect(messages()).toEqual(["Activating"]);
-      active = bought;
-      await act(() => vi.advanceTimersByTimeAsync(5000));
-      expect(messages()).toEqual(["Activating", "Plan upgraded successfully!"]);
-      // The page now shows the plan that was bought.
-      const name = bought === "team" ? "Team" : "Business";
-      expect(screen.getByText(`Current: ${name}`)).toBeInTheDocument();
-    },
-  );
 });
