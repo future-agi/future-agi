@@ -71,19 +71,13 @@ def test_more_entries_need_no_more_queries(world):
     assert len(document["entries"]) == 5 and after == before
 
 
-def test_old_versions_with_one_sort_key_come_in_the_order_of_their_approval(world):
+def test_versions_with_one_sort_key_come_in_the_order_of_their_approval(world):
     _publish(world, "one", "1.0.3")
     _publish(world, "one", "1.0.4")
     rows = Version.objects.filter(entry__name="one")
-    key = rows.get(version="1.0.3").semver_key
-    with connection.cursor() as cursor:
-        # The table refuses a new row like this; those from before the rule are still there.
-        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
-        cursor.execute(
-            "ALTER TABLE omega_hub_version DROP CONSTRAINT omega_hub_version_strict_semver"
-        )
-    rows.filter(version="1.0.4").update(version="1.0.03", semver_key=key)
-    for newest, other in (("1.0.3", "1.0.03"), ("1.0.03", "1.0.3")):
+    # Rows from before strict versions can share a key, as 1.0.3 and 1.0.03 did.
+    rows.update(semver_key=rows.get(version="1.0.3").semver_key)
+    for newest, other in (("1.0.3", "1.0.4"), ("1.0.4", "1.0.3")):
         rows.filter(version=newest).update(approved_at=timezone.now())
         versions = _build()[0]["entries"][0]["versions"]
         assert [row["version"] for row in versions] == [newest, other]
