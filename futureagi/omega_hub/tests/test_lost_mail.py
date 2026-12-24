@@ -43,7 +43,7 @@ def _ids(**kwargs) -> list[str]:
 def test_an_email_that_is_given_up_pages_the_maintainers(world):
     cache.clear()
     assert metrics.snapshot()["omega_hub_email_outbox_dead"] == 0
-    row = _give_up(world)
+    _give_up(world)
     assert metrics.snapshot()["omega_hub_email_outbox_dead"] == 1
     alert = next(a for a in ops.alerts() if a["id"] == "omega_hub_email_dead")
     assert (alert["sinceLastPage"], alert["waitingForReplay"]) == (1, 1)
