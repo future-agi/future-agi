@@ -17,7 +17,9 @@ const {
   traceGridSetState,
   spanGridSetState,
   drawerStore,
+  annotationColumnsMock,
 } = vi.hoisted(() => ({
+  annotationColumnsMock: vi.fn(() => []),
   getMock: vi.fn(),
   gridState: { api: null, props: null },
   resetMetricIds: vi.fn(),
@@ -121,7 +123,8 @@ vi.mock("../common", () => ({
   SPAN_DEFAULT_COLUMNS: [],
   TRACE_DEFAULT_COLUMNS: [],
   applyQuickFilters: () => vi.fn(),
-  generateAnnotationColumnsForTracing: () => [],
+  generateAnnotationColumnsForTracing: (...args) =>
+    annotationColumnsMock(...args),
   getTraceListColumnDefs: (column) => ({ field: column.id }),
   mergeCellStyle: () => ({}),
   normalizeConfigKeys: (config) => config || [],
@@ -549,5 +552,28 @@ describe("span list auto refresh after 503 responses", () => {
       );
     });
     expect(api.refreshServerSide.mock.calls.length).toBe(before);
+  });
+});
+
+// Span-list rows hold one bare value per annotation label, so the grid asks
+// for the span-list column layout (the layout itself is covered in
+// annotation-columns.test.js).
+describe("span list annotation columns", () => {
+  it("builds annotation columns in the span-list layout", async () => {
+    annotationColumnsMock.mockClear();
+    api = makeApi();
+    await mountGrid();
+    const label = {
+      id: "label-text",
+      name: "Reviewer note",
+      groupBy: "Annotation Metrics",
+      annotationLabelType: "text",
+    };
+
+    rerenderGrid({ columns: [label] });
+
+    expect(annotationColumnsMock).toHaveBeenLastCalledWith([label], [], {
+      perAnnotator: false,
+    });
   });
 });
