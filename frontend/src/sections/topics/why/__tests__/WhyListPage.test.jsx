@@ -527,12 +527,12 @@ describe("The list of change explanations", () => {
     expect(screen.queryByText("Moved your numbers")).toBeNull();
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-        /^0 changes · .* · 0 moved your numbers$/,
+        /^0 changes · .* · 0 moved a number$/,
       ),
     );
   });
 
-  it("counts a number that moved ten days ago under Moved your numbers, as the line does", async () => {
+  it("lists a number that moved ten days ago under Moved your numbers, and says no change moved it", async () => {
     const earlier = row({ id: "earlier", window: NOV_18 });
     listed([earlier]);
     // Before the last seven days, inside the two weeks the line names.
@@ -552,9 +552,11 @@ describe("The list of change explanations", () => {
       within(groupOf("Moved your numbers")).getByTestId("why-list-row"),
     ).toBe(card);
     expect(screen.queryByRole("region", { name: HISTORY })).toBeNull();
+    // No change is named as moving it, so the line claims none, and does not
+    // say "0" above a number that moved either.
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-        /^\d+ changes? · .* · 1 moved your numbers$/,
+        /^\d+ changes? · [^·]*$/,
       ),
     );
   });
@@ -952,7 +954,7 @@ describe("What changed", () => {
     const span = windowText(allChangesWindow());
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-        new RegExp(`^4 changes · ${span} · 2 moved your numbers$`),
+        new RegExp(`^4 changes · ${span} · 2 moved a number$`),
       ),
     );
     // The count opens every change, as All changes does.
@@ -1978,11 +1980,11 @@ describe("Word caps", () => {
     await screen.findByRole("region", { name: UNEXPLAINED });
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-        /^4 changes · .* · 2 moved your numbers$/,
+        /^4 changes · .* · 2 moved a number$/,
       ),
     );
-    // The design's line: "11 changes · Nov 18 – Dec 1 · 3 moved your
-    // numbers".
+    // As short as the design's line: "11 changes · Nov 18 – Dec 1 · 3 moved
+    // your numbers".
     expect(
       countWords(screen.getByTestId("why-list-count").textContent),
     ).toBeLessThanOrEqual(10);

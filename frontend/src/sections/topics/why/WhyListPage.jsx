@@ -88,6 +88,7 @@ import {
   daysLine,
   eventRoles,
   looseChanges,
+  movedCount,
   noEffectChanges,
   sparkModel,
   useRecentChanges,
@@ -96,12 +97,14 @@ import {
 
 // /dashboard/insights/:observeId/reports/why, "What changed": a project's
 // saved explanations and the changes of its last two weeks. Under the title,
-// the count line ("11 changes · Nov 18 – Dec 1 · 3 moved your numbers"),
-// whose count opens every change of the two weeks. Each change card shows
-// the number it explains with its change, its line and its cause. Every
-// change counted that no card names is on the page too: the ones the
-// explanations ruled out under "No effect found", the rest under "Not tied
-// to a number"; noise is grey. The header's "⋯" holds All
+// the count line ("11 changes · Nov 18 – Dec 1 · 3 moved a number"),
+// whose count opens every change of the two weeks and whose last part is the
+// Reports badge's own count. Each change card shows the number it explains
+// with its change, its line and its cause. The changes that moved nothing are
+// on the page too, once every saved explanation is read: the ones they ruled
+// out under "No effect found", the rest under "Not tied to a number". With
+// more explanations saved than the list holds, or one that cannot be read,
+// only All changes names them. Noise is grey. The header's "⋯" holds All
 // changes, Explain a number (which starts a new explanation) and Mark a
 // change. With nothing listed, the empty state's own button starts an
 // explanation.
@@ -1137,9 +1140,8 @@ export default function WhyListPage() {
   // The days alone until their changes are read; then the design's line, its
   // count opening those changes.
   let line = daysLine(recent.range);
-  // A number moved when the line says: one that moved in the days the line
-  // names is under Moved your numbers, as the line's "M moved" and the
-  // Reports pill count it; one that moved before them is saved history.
+  // One that moved in the days the line names is under Moved your numbers;
+  // one that moved before them is saved history.
   const movedSince = recent.range.start;
   const projectName = workspace?.project?.name;
   const open = () => setSaving(true);
@@ -1277,13 +1279,15 @@ export default function WhyListPage() {
   };
   const groups = groupExplanations(query.data, movedSince, snapshots.byId);
   if (changes) {
-    // How many numbers moved: the cards under "Moved your numbers", once
-    // every snapshot is read (one not read may have read no number), as
-    // the server's changes summary counts them for the pill.
+    // How many of the changes moved a number, as the server's changes
+    // summary counts them for the Reports badge and the pill. With none
+    // named and a number that did move, its card says what is known of it:
+    // the line says nothing.
+    const named = movedCount(recent.events, roles, complete);
     const parts = changesLine(
       recent.events,
       recent.range,
-      complete ? groups[GROUP.MOVED].length : null,
+      named === 0 && groups[GROUP.MOVED].length > 0 ? null : named,
     );
     line = (
       <>

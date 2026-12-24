@@ -693,10 +693,72 @@ describe("No effect found, and the count line", () => {
     expect(movedCount(events, roles, false)).toBeNull();
   });
 
+  // The server's test_the_badge_counts_the_changes_the_page_counts reads the
+  // same runs and changes.
+  it("counts the changes the server's changes summary counts", () => {
+    const run = (id, from, to, result) => ({
+      id,
+      status: "completed",
+      request: {
+        metric: { type: "system_metric", id },
+        window: { start: `2026-12-${from}`, end: `2026-12-${to}` },
+      },
+      result,
+    });
+    const found = eventRoles([
+      run("error_rate", "08T00:00:00Z", "15T00:00:00Z", {
+        cause_event_id: "prompt:v24:20261212T0900",
+        sources: [
+          {
+            source: "model",
+            state: "partly",
+            event_id: "model:mini:20261212T0800",
+          },
+          { source: "kb", state: "not_it", event_id: "kb:faq:20261212T1100" },
+          {
+            source: "eval",
+            state: "not_tested",
+            event_id: "eval:tone:20261212T1200",
+          },
+        ],
+      }),
+      run("latency_p95", "08T00:00:00Z", "15T00:00:00Z", {
+        sources: [],
+        waterfall: [
+          {
+            kind: "joint",
+            d: 300,
+            event_ids: [
+              "tool:search:20261213T0100",
+              "gateway:eu:20261213T0130",
+            ],
+          },
+        ],
+      }),
+      // Read other days than the ones the change it names landed in.
+      run("cost", "01T00:00:00Z", "05T00:00:00Z", {
+        cause_event_id: "model:large:20261202T0000",
+      }),
+    ]);
+    const at = {
+      "prompt:v24:20261212T0900": "12T09:00:00Z",
+      "model:mini:20261212T1000": "12T10:00:00Z",
+      "kb:faq:20261212T1100": "12T11:00:00Z",
+      "eval:tone:20261212T1200": "12T12:00:00Z",
+      "tool:search:20261213T0100": "13T01:00:00Z",
+      "model:large:20261220T0000": "20T00:00:00Z",
+      "agent:unasked:20261214T0000": "14T00:00:00Z",
+    };
+    const listed = Object.entries(at).map(([id, time]) =>
+      event(id, id.split(":")[0], `2026-12-${time}`),
+    );
+    expect(movedCount(listed, found, true)).toBe(3);
+  });
+
   it("reads as the design's line over the same days as All changes", () => {
     expect(changesLine(events, RANGE, 2)).toEqual({
       count: "5 changes",
-      tail: ` · ${windowText(RANGE)} · 2 moved your numbers`,
+      tail: ` · ${windowText(RANGE)} · 2 moved a number`,
     });
     expect(changesLine([events[0]], RANGE, null)).toEqual({
       count: "1 change",

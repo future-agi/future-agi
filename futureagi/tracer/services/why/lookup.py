@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import uuid
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -88,8 +89,8 @@ ONSET_SLACK = timedelta(days=1)
 MAX_EVENTS_LISTED = 50
 # What changed lists, under "Moved your numbers", the numbers that
 # moved in the days its line names (the last two weeks, as All changes
-# reads them); "M moved your numbers" counts those cards. Without a window
-# the count reads this far back.
+# reads them); ``moved`` counts those cards. Without a window the count reads
+# this far back.
 MOVED_SINCE = timedelta(days=14)
 # How far past the moment it starts a run's days may end (the explain
 # view's LATEST_END_AHEAD).
@@ -1148,6 +1149,32 @@ def count_moves(found: list[tuple[str, datetime | None, str | None]]) -> int:
     return sum(len(held) for held in moves.values())
 
 
+def _finished_runs(project, since: datetime) -> list[dict]:
+    """The few fields the counts read of the project's completed
+    explanations, newest first, in one read. A run's days may end up to
+    END_AHEAD past when it was made, so runs made that much before ``since``
+    are read too."""
+    fields = (
+        "id",
+        "result__family",
+        "result__change",
+        "result__cause_event_id",
+        "result__sources",
+        "result__waterfall",
+        "request__window__start",
+        "request__window__end",
+        "request__metric",
+        "request__scope",
+    )
+    return list(
+        WhyExplanation.no_workspace_objects.filter(
+            project=project, status=COMPLETED, created_at__gte=since - END_AHEAD
+        )
+        .order_by("-created_at")
+        .values(*fields)[:SAVED_LIMIT]
+    )
+
+
 def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
     """How many numbers moved in the window, as What changed's
     "Moved your numbers" counts its cards (``groupExplanations`` in the
@@ -1157,27 +1184,13 @@ def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
     it read, that is not normal ups and downs and that read a number moving
     (a change with a size and a level before it) or named a cause, each
     number's move once however many runs explained it (``count_moves``). A
-    run with no time is a move of its own. A run's days may end up to
-    END_AHEAD past when it was made, so runs made that much before ``since``
-    are read too. One read of those few fields."""
+    run with no time is a move of its own."""
     since = since if since is not None else now - MOVED_SINCE
-    fields = (
-        "id",
-        "result__family",
-        "result__change",
-        "result__cause_event_id",
-        "result__sources",
-        "request__window__end",
-        "request__metric",
-        "request__scope",
-    )
-    rows = (
-        WhyExplanation.no_workspace_objects.filter(
-            project=project, status=COMPLETED, created_at__gte=since - END_AHEAD
-        )
-        .order_by("-created_at")
-        .values(*fields)[:SAVED_LIMIT]
-    )
+    return _numbers_moved(_finished_runs(project, since), since)
+
+
+def _numbers_moved(rows: list[dict], since: datetime) -> int:
+    """``moved_numbers`` over runs already read (``_finished_runs``)."""
     found: list[tuple[str, datetime | None, str | None]] = []
     for row in rows:
         change = row.get("result__change")
@@ -1199,6 +1212,67 @@ def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
     return count_moves(found)
 
 
+# An event id ends in the minute the change was seen; the rest names the
+# change itself, so the same one read over other days keeps that name.
+SEEN_AT = re.compile(r"(.+:.+):\d{8}T\d{4}")
+
+
+def _occurrence(event_id: str) -> str:
+    """The change an event id names, whatever minute it was seen at; "" when
+    the id does not say (What changed's ``occurrenceOf``)."""
+    found = SEEN_AT.fullmatch(event_id)
+    return found.group(1) if found else ""
+
+
+def _moving(row: dict) -> set[str]:
+    """The ids of the changes a run named as the cause of its number's move,
+    or as a part of it: its cause, the lanes' rows and the measured parts."""
+    named = {row.get("result__cause_event_id")}
+    sources = row.get("result__sources")
+    for source in sources if isinstance(sources, list) else []:
+        if isinstance(source, dict) and source.get("state") in NAMING_STATES:
+            named.add(source.get("event_id"))
+    parts = row.get("result__waterfall")
+    for part in parts if isinstance(parts, list) else []:
+        if not isinstance(part, dict) or not _number(part.get("d")):
+            continue
+        if part.get("kind") == "step":
+            named.add(part.get("event_id"))
+        elif part.get("kind") == "joint":
+            named.update(part.get("event_ids") or [])
+    return {str(event_id) for event_id in named if event_id}
+
+
+def _changes_that_moved(rows: list[dict], listed: list[dict]) -> list[dict]:
+    """The changes ``listed`` that moved a number: named as the cause or a
+    part cause by a run in ``rows``, by the change's own id, or by the change
+    the id names when the run read the day it landed (What changed's
+    ``movedCount``). A change that only came near a move, was ruled out, or
+    that nobody asked about, moved none."""
+    ids: set[str] = set()
+    seen: dict[str, list[tuple[datetime, datetime]]] = {}
+    for row in rows:
+        if row.get("result__family") == explain.NOISE:
+            continue
+        named = _moving(row)
+        ids |= named
+        first = _utc(row.get("request__window__start"))
+        last = _utc(row.get("request__window__end"))
+        if first is None or last is None:
+            continue
+        for occurrence in {_occurrence(event_id) for event_id in named} - {""}:
+            seen.setdefault(occurrence, []).append((first, last))
+
+    def moved(event: dict) -> bool:
+        if event["id"] in ids:
+            return True
+        at = _utc(event["at"])
+        days = seen.get(_occurrence(event["id"]), [])
+        return at is not None and any(first <= at < last for first, last in days)
+
+    return [event for event in listed if moved(event)]
+
+
 def changes_summary(
     project,
     start,
@@ -1209,18 +1283,22 @@ def changes_summary(
     now: datetime | None = None,
 ) -> dict:
     """``{changes, moved, new_since_last_visit, text, tooltip, unchecked,
-    events}`` for the change events in ``[start, end)``: ``events`` are the
-    changes counted (newest first, at most MAX_EVENTS_LISTED), each with
-    ``moved`` and ``explanation_id`` too with ``include_events``. Without
-    ``seen_at`` every change is new.
-    ``unchecked`` names the parts of a lane the count leaves out, and the
-    tooltip says so.
+    events}`` for the change events in ``[start, end)``.
 
-    ``moved`` is the count What changed shows beside the changes:
-    the numbers that moved in those days (``moved_numbers``), the cards its
-    "Moved your numbers" group holds, so the pill, the list's line and that
-    group say one number. Each listed event's ``moved`` says whether an
-    explanation named it, or it fits the overall move by timing.
+    ``changes`` counts only those that moved a number: a saved explanation
+    names each as the cause or a part cause (``_changes_that_moved``).
+    ``new_since_last_visit`` counts, of those, the ones after ``seen_at``, and
+    all of them without it. So a badge never announces a change that moved
+    nothing. ``events`` are all the changes detected (newest first, at most
+    MAX_EVENTS_LISTED), for the charts that mark a model's switch, each with
+    ``moved`` and ``explanation_id`` too with ``include_events``.
+    ``unchecked`` names the parts of a lane they leave out, and the tooltip
+    says so.
+
+    ``moved`` is how many numbers moved in those days (``moved_numbers``),
+    the cards What changed's "Moved your numbers" group holds. Each listed
+    event's ``moved`` says whether an explanation named it, or it fits the
+    overall move by timing.
 
     The events read is cached by the window's hours for SUMMARY_CACHE_S, or
     for less when it left a part of a lane unchecked (``_kept_s``);
@@ -1247,20 +1325,22 @@ def changes_summary(
         left_out = _Read(tuple(week["unchecked"]), (), end - start)
         cache.set(key, week, _kept_s(project, left_out, SUMMARY_CACHE_S, now))
     listed, unchecked = week["events"], week["unchecked"]
-    changes = len(listed)
     # Read apart from the cached events, so a run that just finished counts.
-    # The numbers that moved in the same days as the changes counted.
-    moved_count = moved_numbers(project, now, since=start)
+    runs = _finished_runs(project, start)
+    counted = _changes_that_moved(runs, listed)
+    changes = len(counted)
+    # The numbers that moved in the same days.
+    moved_count = _numbers_moved(runs, start)
     seen = _utc(seen_at)
     fresh = changes
     if seen is not None:
         fresh = 0
-        for event in listed:
+        for event in counted:
             at = _utc(event["at"])
             if at is not None and at > seen:
                 fresh += 1
     text = f"{changes} change" if changes == 1 else f"{changes} changes"
-    tooltip = f"{text} detected · {moved_count} moved your numbers"
+    tooltip = f"{text} moved a number · {len(listed)} detected"
     if unchecked:
         tooltip += f" · {' and '.join(unchecked)} changes not checked"
     summary: dict = {
@@ -1271,8 +1351,8 @@ def changes_summary(
         "tooltip": tooltip,
         "unchecked": unchecked,
     }
-    # The changes counted, from the same kept read: a count is never of
-    # something the caller can't name.
+    # Every change detected, from the same kept read, the ones counted among
+    # them.
     newest = sorted(listed, key=lambda event: event["at"], reverse=True)
     summary["events"] = newest[:MAX_EVENTS_LISTED]
     if include_events:

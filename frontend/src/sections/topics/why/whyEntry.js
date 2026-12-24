@@ -422,8 +422,9 @@ export function useChangesSeen(projectId) {
 
 /**
  * The two weeks' changes as the server counts them: `{ changes, moved,
- * text, tooltip }` (GET /tracer/why/changes-summary/), the same fourteen
- * days What changed lists. The path is resolved inside the read,
+ * text, tooltip, events }` (GET /tracer/why/changes-summary/), the same
+ * fourteen days What changed lists. `changes` are the ones that moved a
+ * number, `events` every one detected. The path is resolved inside the read,
  * so a path missing from the generated contract fails the read instead of
  * the render.
  */
@@ -471,8 +472,8 @@ export function useChangesSummary(projectId) {
   const changes = Number(data?.changes);
   if (!data || !Number.isFinite(changes)) return { summary: null };
   const moved = Number(data.moved);
-  // New since this browser last opened the changes; every change when it
-  // never did, or the server did not say.
+  // New since this browser last opened the changes; every one counted when
+  // it never did, or the server did not say.
   const fresh = Number(data.new_since_last_visit);
   const summary = {
     changes,
@@ -480,13 +481,17 @@ export function useChangesSummary(projectId) {
     fresh: Number.isFinite(fresh) ? Math.min(fresh, changes) : changes,
     seen,
     tooltip: isText(data.tooltip) ? data.tooltip.trim() : "",
-    // The changes counted, for the charts that mark one (modelSwitches).
+    // Every change detected, counted or not, for the charts that mark one
+    // (modelSwitches).
     events: Array.isArray(data.events) ? data.events : NO_EVENTS,
   };
   return { summary };
 }
 
-/** The pill's words: "4 changes", or "" with none. */
+/**
+ * The badge's and the pill's words: "2 changes", or "" when none moved a
+ * number.
+ */
 export function pillText(summary) {
   const n = summary?.changes;
   if (!Number.isFinite(n) || n <= 0) return "";
@@ -494,15 +499,12 @@ export function pillText(summary) {
 }
 
 /**
- * The pill's tooltip: "4 changes detected · 1 moved your numbers. Opens
- * What changed." The server's words when it gives them.
+ * The pill's tooltip: "2 changes moved a number · 7 detected. Opens What
+ * changed." The server's words when it gives them.
  */
 export function pillTip(summary) {
   const text = pillText(summary);
   if (!text) return "";
-  const moved = Number.isFinite(summary.moved)
-    ? ` · ${summary.moved} moved your numbers`
-    : "";
-  const head = summary.tooltip || `${text} detected${moved}`;
+  const head = summary.tooltip || `${text} moved a number`;
   return `${head}. Opens ${CHANGES_TITLE}.`;
 }

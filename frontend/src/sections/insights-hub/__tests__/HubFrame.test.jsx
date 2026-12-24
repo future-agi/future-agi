@@ -179,7 +179,7 @@ describe("the Reports tab's change badge", () => {
     );
     fireEvent.mouseOver(badge());
     expect(
-      await screen.findByText("7 changes in the last 14 days"),
+      await screen.findByText("7 changes moved a number in the last 14 days"),
     ).toBeInTheDocument();
   });
 
@@ -189,7 +189,7 @@ describe("the Reports tab's change badge", () => {
     expect(badge()).toHaveTextContent("1 new");
     fireEvent.mouseOver(badge());
     expect(
-      await screen.findByText("1 change in the last 14 days"),
+      await screen.findByText("1 change moved a number in the last 14 days"),
     ).toBeInTheDocument();
   });
 
@@ -200,7 +200,8 @@ describe("the Reports tab's change badge", () => {
     renderFrame();
     expect(badge()).toHaveTextContent(/^2 new$/);
     fireEvent.mouseOver(badge());
-    const words = "7 changes in the last 14 days · 2 new since you last looked";
+    const words =
+      "7 changes moved a number in the last 14 days · 2 new since you last looked";
     expect(await screen.findByText(words)).toBeInTheDocument();
   });
 
@@ -214,12 +215,12 @@ describe("the Reports tab's change badge", () => {
     expect(badge()).toHaveTextContent(/^7 changes$/);
     fireEvent.mouseOver(badge());
     expect(
-      await screen.findByText("7 changes in the last 14 days"),
+      await screen.findByText("7 changes moved a number in the last 14 days"),
     ).toBeInTheDocument();
   });
 
   it.each([
-    ["zero", 0],
+    ["zero, as when no change detected moved a number", 0],
     ["not known, while loading or when the read fails", null],
   ])("is hidden when the count is %s", (_label, count) => {
     state.count = count;

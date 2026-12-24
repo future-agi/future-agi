@@ -209,7 +209,7 @@ describe("the changes pill", () => {
     state.summary = {
       changes: 4,
       moved: 1,
-      tooltip: "4 changes detected · 1 moved your numbers",
+      tooltip: "4 changes moved a number · 7 detected",
     };
     renderPill();
     const pill = screen.getByTestId("why-changes-pill");
@@ -217,7 +217,7 @@ describe("the changes pill", () => {
     // The tooltip's words, on the pill while the tooltip is closed.
     expect(pill).toHaveAttribute(
       "title",
-      "4 changes detected · 1 moved your numbers. Opens What changed.",
+      "4 changes moved a number · 7 detected. Opens What changed.",
     );
     fireEvent.click(pill);
     expect(screen.getByTestId("landed")).toHaveTextContent(
@@ -225,8 +225,13 @@ describe("the changes pill", () => {
     );
   });
 
-  it("shows nothing with no changes or while the count is not known", () => {
-    state.summary = { changes: 0, moved: 0, tooltip: "" };
+  it("shows nothing when no change moved a number or the count is not known", () => {
+    state.summary = {
+      changes: 0,
+      moved: 1,
+      tooltip: "0 changes moved a number · 3 detected",
+      events: [{ id: "tool:a" }, { id: "kb:b" }, { id: "model:c" }],
+    };
     renderPill();
     expect(screen.queryByTestId("why-changes-pill")).toBeNull();
     state.summary = null;
@@ -237,7 +242,7 @@ describe("the changes pill", () => {
   it("words the pill and its tooltip without the server's text too", () => {
     expect(pillText({ changes: 1 })).toBe("1 change");
     expect(pillTip({ changes: 2, moved: 0, tooltip: "" })).toBe(
-      "2 changes detected · 0 moved your numbers. Opens What changed.",
+      "2 changes moved a number. Opens What changed.",
     );
     expect(pillTip({ changes: 0 })).toBe("");
   });

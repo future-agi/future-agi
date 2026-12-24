@@ -177,15 +177,19 @@ class WhyChangeEventSerializer(serializers.Serializer):
 
 
 class WhyChangesSummarySerializer(serializers.Serializer):
+    # The changes a saved explanation names as what moved a number.
     changes = serializers.IntegerField(min_value=0)
+    # The numbers that moved.
     moved = serializers.IntegerField(min_value=0)
+    # Of ``changes``, the ones after ``seen_at``.
     new_since_last_visit = serializers.IntegerField(min_value=0)
-    # "4 changes"
+    # "2 changes"
     text = serializers.CharField()
-    # "4 changes detected · 2 moved your numbers", and "· speech changes not
+    # "2 changes moved a number · 7 detected", and "· speech changes not
     # checked" when the count leaves them out.
     tooltip = serializers.CharField()
     unchecked = UncheckedPartsField()
+    # Every change detected, the ones that moved nothing too.
     events = WhyChangeEventSerializer(many=True, required=False)
 
 

@@ -25,7 +25,7 @@ import PageHeader from "src/components/page-header";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { paths } from "src/routes/paths";
 import { LAST_DAYS } from "src/sections/topics/why/whatChanged";
-import { useChangesSummary } from "src/sections/topics/why/whyEntry";
+import { pillText, useChangesSummary } from "src/sections/topics/why/whyEntry";
 import { useWhyExplainerFlag } from "src/sections/topics/why/whyExplainerFlag";
 import Iconify from "src/components/iconify";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
@@ -837,20 +837,21 @@ InertDatePill.propTypes = {
 };
 
 // Keep the change link separate from Reports so each is independently
-// focusable. "N new" counts the changes since this browser last opened What
-// changed, every one when it never did; with none new it reads "N changes",
-// and stays on every Insights screen of the project (the design's
-// changesBadge). Its tooltip says how many there are, over which days. It
-// shows only with at least one change: nothing while the count loads, cannot
-// be read, or is zero. It reads the changes summary the Topics pill reads,
-// and What changed names each change it counts.
+// focusable. It counts the changes a saved explanation names as what moved a
+// number, never one that moved nothing. "N new" are those since this browser
+// last opened What changed, every one when it never did; with none new it
+// reads "N changes", and stays on every Insights screen of the project (the
+// design's changesBadge). Its tooltip says how many there are, over which
+// days. It shows only with at least one: nothing while the count loads,
+// cannot be read, or is zero. It reads the changes summary the Topics pill
+// reads, and What changed's line says the same count beside every change
+// detected.
 function ChangeBadge({ projectId }) {
   const { summary } = useChangesSummary(projectId);
-  const count = summary?.changes;
-  if (!(count > 0)) return null;
-  const changes = `${count} ${count === 1 ? "change" : "changes"}`;
-  const fresh = summary.fresh;
-  const inDays = `${changes} in the ${LAST_DAYS}`;
+  const changes = pillText(summary);
+  if (!changes) return null;
+  const { changes: count, fresh } = summary;
+  const inDays = `${changes} moved a number in the ${LAST_DAYS}`;
   const tip =
     summary.seen && fresh > 0 && fresh < count
       ? `${inDays} · ${fresh} new since you last looked`

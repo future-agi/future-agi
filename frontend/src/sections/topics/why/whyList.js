@@ -296,8 +296,7 @@ export function readMove(snapshot) {
  * day apart or less, or that name the same cause, show once, the one saved
  * to the project's changes if any, else one that named a cause, else the
  * newest.
- * The line's "M moved your numbers" is the size of that group, as the
- * server's changes summary counts it for the pill.
+ * The size of that group is the server's changes summary's `moved`.
  */
 export function groupExplanations(rows, since = null, snapshots = null) {
   const from = timeOf(since);

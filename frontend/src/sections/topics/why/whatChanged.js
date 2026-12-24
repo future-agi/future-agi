@@ -525,7 +525,8 @@ export function noEffectChanges(events, roles, since) {
 /**
  * How many of the changes a saved explanation names as a cause or a part
  * of one, or null until every snapshot was read (one not read could name
- * any of them).
+ * any of them). The server's changes summary counts the same ones for the
+ * Reports badge and the Topics pill (`_changes_that_moved`).
  */
 export function movedCount(events, roles, settled) {
   if (!settled) return null;
@@ -537,15 +538,15 @@ export function movedCount(events, roles, settled) {
 
 /**
  * The count line's parts: `{ count, tail }`, "11 changes" (the button that
- * opens every change) and " · Nov 18 – Dec 1 · 3 moved your numbers", the
- * same fourteen days All changes lists. `tail` names how many moved only
- * once that is known.
+ * opens every change) and " · Nov 18 – Dec 1 · 3 moved a number", the
+ * same fourteen days All changes lists. `tail` says how many of them moved a
+ * number (movedCount), as the Reports badge does, only once that is known.
  */
 export function changesLine(events, range, moved) {
   const n = listOf(events).length;
   const parts = [
     windowText(range),
-    Number.isFinite(moved) ? `${moved} moved your numbers` : "",
+    Number.isFinite(moved) ? `${moved} moved a number` : "",
   ].filter(Boolean);
   return {
     count: `${n} change${n === 1 ? "" : "s"}`,
