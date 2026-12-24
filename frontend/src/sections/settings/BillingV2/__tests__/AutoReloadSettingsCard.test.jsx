@@ -105,8 +105,9 @@ describe("AutoReloadSettingsCard", () => {
     );
     expect(screen.queryAllByText(reason)).toHaveLength(level === 3 ? 1 : 0);
     if (level !== 3) return;
-    expect(toggle).toHaveAccessibleDescription(reason);
-    expect(save).toHaveAccessibleDescription(reason);
+    for (const control of controls) {
+      expect(control).toHaveAccessibleDescription(reason);
+    }
   });
 
   it("blocks saving enabled auto-reload until consent is checked, then persists via PUT", async () => {

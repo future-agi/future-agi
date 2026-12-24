@@ -7,6 +7,28 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A wrong provider key is noticed in more cases
+
+- Hugging Face lists its models for any key. The gateway's backend now asks
+  Hugging Face about the key itself, when a new key is typed on the Providers
+  page and in the connection test. Before, a wrong key read "Connected".
+- xAI answers a wrong key with status 400. It is now reported as a refused key,
+  like the 401 of the other providers. A refused Deepgram key is reported so too.
+- When a saved key is replaced on the Providers page, Save waits up to 10 seconds
+  for the provider's answer about the new one.
+- A provider that is only named `openrouter`, with an address of its own, is no
+  longer asked about a new key at OpenRouter's path.
+
+Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
+`test_the_connection_test_asks_hugging_face_about_the_key`,
+`test_a_400_of_xai_is_a_refusal_only_when_it_names_the_key`,
+`test_an_own_address_named_openrouter_is_not_asked_about_the_key`,
+`AddProviderDialog.refusedKey.test.jsx`.
+
+**Who notices:** admins who add or replace a provider key. **What to do:** where
+the backend may only reach listed hosts, allow `huggingface.co` beside
+`router.huggingface.co`, or the key is saved without this check.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
@@ -1652,6 +1674,27 @@ Proof: `TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure`,
 `TestAccountPoolFailoverPastTheDeadlineCoolsOnlyTheCalledAccount`,
 `TestCallerDeadlineOnRequestStoresDoesNotOpenTheSharedBreaker`,
 `TestHungRedisOpensTheBreakerForRequestStores`.
+
+### Streams on `/v1/completions` that end early are counted as on chat
+
+- A stream on `/v1/completions` that ends before the provider has sent its usage
+  is now included in usage, spend and limits, as one on chat is: on an estimate
+  of the prompt and of the text that had arrived. The request log marks it
+  `usage_estimated`. A stream that ends before its first words is not estimated.
+- The same holds for a provider that sends no usage at all. The stream then ends
+  with the estimate: on the usage piece for a caller that asked for usage, and
+  on the last piece of the answer for one that did not.
+
+Proof: `TestStreamCutShortIsPricedFromItsOutput`,
+`TestStreamItsCallerLeavesIsPricedFromItsOutput`,
+`TestStreamWithoutUsageIsPricedFromItsOutput`,
+`TestScopedKeyBudgetCountsABYOKChatStreamWithNoUsage`,
+`TestScopedKeyBudgetDoesNotCountAStreamThatBroughtNothing`.
+
+**Who notices:** organizations whose clients stream from `/v1/completions` and
+often stop early: their usage and spend may rise, and these calls count toward
+budgets and toward limits on tokens per minute.
+**What to do:** nothing. Review the limits of such clients if needed.
 
 ### Provider failures name their cause class
 
@@ -4260,8 +4303,8 @@ asked. The `agentcc` 1.0.0 and `@agentcc/client` 1.0.0 SDKs never set
 `usage` stream event carry it. Two limits: a provider stream that never
 sends a `finish_reason` gives a client that did not ask no usage, because no
 chunk can carry it; and on `/v1/completions` a client that did not ask gets
-the usage when the provider sends it. Before, every chat stream ended with
-two chunks with
+the usage, or the gateway's estimate when the provider sends none. Before,
+every chat stream ended with two chunks with
 empty `choices` (the provider's usage chunk and the gateway's own final
 chunk), whatever the request asked, and the OpenAI SDK loop raised
 `IndexError` in Python or `TypeError` in TypeScript at the end of every

@@ -290,7 +290,11 @@ export default function AutoReloadSettingsCard() {
               value={thresholdUsd}
               onChange={(e) => setThresholdUsd(e.target.value)}
               disabled={!canEdit}
-              inputProps={{ min: minThreshold, step: "1" }}
+              inputProps={{
+                min: minThreshold,
+                step: "1",
+                "aria-describedby": describedBy,
+              }}
             />
             <TextField
               label="Auto-reload amount (USD)"
@@ -300,7 +304,11 @@ export default function AutoReloadSettingsCard() {
               value={amountUsd}
               onChange={(e) => setAmountUsd(e.target.value)}
               disabled={!canEdit}
-              inputProps={{ min: minAmount, step: "5" }}
+              inputProps={{
+                min: minAmount,
+                step: "5",
+                "aria-describedby": describedBy,
+              }}
             />
           </Stack>
 
@@ -310,7 +318,10 @@ export default function AutoReloadSettingsCard() {
                 checked={consentAccepted}
                 onChange={(e) => setConsentAccepted(e.target.checked)}
                 disabled={!canEdit}
-                inputProps={{ "aria-label": "Authorize automatic credit reload" }}
+                inputProps={{
+                  "aria-label": "Authorize automatic credit reload",
+                  "aria-describedby": describedBy,
+                }}
               />
             }
             label={
