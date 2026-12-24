@@ -189,6 +189,7 @@ from agentcc.services.gateway_admin import mcp as gateway_mcp_admin
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
     GatewayClientError,
+    GatewaySilentError,
     get_gateway_client,
 )
 from agentcc.services.gateway_runtime import (
@@ -210,6 +211,7 @@ from agentcc.services.managed_connector_catalog import (
     mcp_managed_server_entry_error,
     mcp_managed_servers_write_error,
 )
+from agentcc.services.managed_tool_usage import tool_policy_switch_error
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     contains_plaintext_guardrail_secret,
@@ -240,6 +242,7 @@ from agentcc.services.provider_key_hint import (
 from agentcc.services.provider_label import MANAGED
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
+    GATEWAY_SILENT,
     READ_FAILED,
     SAVE_FAILED,
     SettingsRefused,
@@ -721,6 +724,11 @@ HEALTH_CHECK_TIMED_OUT = "The gateway did not respond before the health-check ti
 HEALTH_CHECK_UNEXPECTED = (
     "The health check could not be completed because of a server error."
 )
+
+
+def _test_failure(error):
+    """What the person reads when a test request got no answer."""
+    return GATEWAY_SILENT if isinstance(error, GatewaySilentError) else GATEWAY_FAILED
 
 
 def _health_check_failure_message(error):
@@ -1700,6 +1708,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = privacy_patterns_error(value)
                     elif field == "ip_acl":
                         reason = ip_acl_error(value)
+                    elif field == "tool_policy":
+                        reason = tool_policy_switch_error(value, existing)
                     elif field == "mcp":
                         reason = (
                             mcp_server_id_error(value, stored_mcp=existing)
@@ -2825,7 +2835,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 }
             )
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
-            return self._failed("test_playground_error", e, GATEWAY_FAILED)
+            return self._failed("test_playground_error", e, _test_failure(e))
         finally:
             if client is not None:
                 self._revoke_playground_key(client, playground_key_id)
@@ -2881,7 +2891,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     yield from relay_chat_stream(upstream_response, model)
             except Exception as e:  # noqa: BLE001 - SSE boundary: fixed message, logged by class
                 log_failure(logger, "test_playground_stream_error", e)
-                yield sse("error", {"message": GATEWAY_FAILED})
+                yield sse("error", {"message": _test_failure(e)})
             finally:
                 _revoke_once()
 

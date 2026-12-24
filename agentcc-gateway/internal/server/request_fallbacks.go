@@ -86,6 +86,7 @@ func requestFallbackDecision(rc *models.RequestContext, orgCfg *tenant.OrgConfig
 	if err == nil {
 		return false, true
 	}
+	err = noRoomAs429(rc, err)
 	if p.StatusCodesSet && routing.MatchesFailoverStatus(p.OnStatusCodes, err) {
 		return true, true
 	}
