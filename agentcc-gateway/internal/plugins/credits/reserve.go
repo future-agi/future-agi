@@ -27,11 +27,11 @@ func (p *Plugin) reserve(rc *models.RequestContext) *models.APIError {
 	if !p.requireOrgCredits {
 		return nil
 	}
-	micros, priced := p.primaryEstimate(rc)
-	if !priced {
+	est := p.primaryEstimate(rc)
+	if !est.Priced {
 		return models.ErrForbidden("model pricing is not available for Future AGI credits")
 	}
-	refused, err := p.holdOutput(rc, rc.Provider, modelOf(rc), micros, billing.ReserveNew)
+	refused, err := p.holdOutput(rc, rc.Provider, modelOf(rc), est, billing.ReserveNew)
 	if err != nil {
 		return ErrBillingUnavailable()
 	}
@@ -60,11 +60,11 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 		return true, nil
 	}
 	// Routing replaces the admitted card and endpoint set for each hop.
-	micros, priced := p.admittedEstimate(rc, providerID, model)
-	if !priced {
+	est := p.admittedEstimate(rc, providerID, model)
+	if !est.Priced {
 		return false, nil
 	}
-	refused, err := p.holdOutput(rc, providerID, model, micros, billing.ReserveAdd)
+	refused, err := p.holdOutput(rc, providerID, model, est, billing.ReserveAdd)
 	if err != nil {
 		return false, err
 	}
@@ -81,17 +81,17 @@ func (p *Plugin) Void(rc *models.RequestContext, reason string) {
 	}
 }
 
-// hold runs RESERVE for micros on rc's hold. On ok it records the hold on
+// hold runs RESERVE for est on rc's hold. On ok it records the hold on
 // rc.Billing and, for the request's first hold, registers the finalizer, and
 // returns nil, nil. A hold that does not fit returns its 402; a missing
 // account returns the 503 account_state_missing and asks the drain to
 // re-push the account. err is the store's failure: managed billing fails
 // closed on it.
-func (p *Plugin) hold(rc *models.RequestContext, model string, micros int64, mode billing.ReserveMode) (refused *models.APIError, err error) {
+func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Estimate, mode billing.ReserveMode) (refused *models.APIError, err error) {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
-	org := orgIDOf(rc)
+	org, micros := orgIDOf(rc), est.Micros
 	// A changed price-card/source cannot bypass a previously quarantined listing.
 	// This check is also used for ordinary token-priced reservations. Inclusive
 	// reservations additionally confirm their provisional hold at the global fence.
@@ -139,7 +139,7 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, micros int64, mod
 	}
 	switch res.Status {
 	case billing.ReserveOK:
-		p.held(rc, org, micros, res.Account)
+		p.held(rc, org, est, res.Account)
 		return nil, nil
 	case billing.ReserveNoAccount:
 		if err := p.orgLedger.MarkNeedsPush(context.Background(), org); err != nil {
@@ -153,11 +153,11 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, micros int64, mod
 
 // held records a hold on rc. The request's first hold registers the
 // finalizer that voids it on any exit path nothing settled it on.
-func (p *Plugin) held(rc *models.RequestContext, org string, micros int64, acct billing.Account) {
+func (p *Plugin) held(rc *models.RequestContext, org string, est admission.Estimate, acct billing.Account) {
 	first := !rc.Billing.Reserved
 	rc.Billing.Reserved = true
-	rc.Billing.HoldMicros += micros
-	rc.Billing.AttemptHoldMicros = micros
+	rc.Billing.HoldMicros += est.Micros
+	rc.Billing.AttemptHoldMicros, rc.Billing.UnansweredMicros = est.Micros, est.UnansweredMicros
 	available := acct.AvailableMicros()
 	rc.Billing.CreditsRemainingMicros = &available
 	if first {
@@ -168,22 +168,28 @@ func (p *Plugin) held(rc *models.RequestContext, org string, micros int64, acct 
 // primaryEstimate is the request's hold: the highest card in its endpoint
 // set when routing filled one (stored as rc.Billing.ReservePrice), else its
 // model's card on its provider.
-func (p *Plugin) primaryEstimate(rc *models.RequestContext) (int64, bool) {
+func (p *Plugin) primaryEstimate(rc *models.RequestContext) admission.Estimate {
 	return p.admittedEstimate(rc, rc.Provider, modelOf(rc))
 }
 
-func (p *Plugin) admittedEstimate(rc *models.RequestContext, providerID, model string) (int64, bool) {
+func (p *Plugin) admittedEstimate(rc *models.RequestContext, providerID, model string) admission.Estimate {
+	return p.estimateAt(rc, providerID, model, p.prices)
+}
+
+// estimateAt is admittedEstimate at prices.
+func (p *Plugin) estimateAt(rc *models.RequestContext, providerID, model string, prices models.PriceLookup) admission.Estimate {
 	if capbudget.NativeCapsRequired(rc) {
 		if providerID != rc.Provider || model != rc.Model || rc.AttemptCount() != 0 {
-			return 0, false
+			return admission.Estimate{}
 		}
 		q, ok := capbudget.NativeQuoteFor(rc)
 		if !ok {
-			return 0, false
+			return admission.Estimate{}
 		}
 		// The sealed native quote already pins the exact price snapshot and
 		// managed bound. Never reprice nil chat or take another money path.
-		return q.ManagedHoldMicros()
+		micros, priced := q.ManagedHoldMicros()
+		return admission.Estimate{Micros: micros, Priced: priced}
 	}
 	// Capture caller extensions before the first upstream rewrite. Later copies
 	// retain them, even if a token hop stripped/overwrote them. Only the gateway's
@@ -195,7 +201,7 @@ func (p *Plugin) admittedEstimate(rc *models.RequestContext, providerID, model s
 			rc.Billing.AdmissionExtra[k] = append(json.RawMessage(nil), v...)
 		}
 	}
-	est := admission.WorstCase(rc, providerID, model, p.prices, p.settings.markupBps(), p.defaultMaxOut(rc, providerID, model))
+	est := admission.WorstCase(rc, providerID, model, prices, p.settings.markupBps(), p.defaultMaxOut(rc, providerID, model))
 	rc.Billing.InclusiveHoldMicros = 0
 	if est.Inclusive {
 		rc.Billing.InclusiveHoldMicros = est.Micros
@@ -206,7 +212,7 @@ func (p *Plugin) admittedEstimate(rc *models.RequestContext, providerID, model s
 	if est.Unpriced {
 		rc.Metadata[metaBillingAlert] = "unpriced"
 	}
-	return est.Micros, est.Priced
+	return est
 }
 
 // defaultMaxOut is the least output a request with no max_tokens is held for:

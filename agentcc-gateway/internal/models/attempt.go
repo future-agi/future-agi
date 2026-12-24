@@ -201,9 +201,8 @@ type Attempt struct {
 	// upstream that ended without an answer or usage (the caller left, a
 	// gateway timeout cut it, the connection was lost after the send). The
 	// provider was asked and may have charged for it, so the credits plugin
-	// charges it at its own hold (Pricing.HoldMicros, or the lower
-	// Pricing.UnansweredMicros), whatever later
-	// attempts did.
+	// charges it at its own hold, or less (Pricing.WithoutUsage), whatever
+	// later attempts did.
 	DispatchedWithoutUsage bool `json:"-"`
 }
 
@@ -211,29 +210,41 @@ type Attempt struct {
 // behind a pointer also keeps Attempt a comparable value for pool hygiene.
 type AttemptPricing struct {
 	HoldMicros          int64
-	UnansweredMicros    int64 // BillingState.UnansweredMicros, 0 when the hold is the charge
+	UnansweredMicros    *int64 // BillingState.UnansweredMicros
 	ReservePrice        *PriceCard
 	EndpointSet         []EndpointRef
 	InclusiveHoldMicros int64
 }
 
-// WithoutUsage is what the attempt is charged when its usage is unknown: its
-// hold, or the smaller UnansweredMicros. 0 when nothing was held.
+// WithoutUsage is what the attempt is charged when its usage is not known: its
+// hold, or UnansweredMicros when that is set. 0 when nothing was held.
 func (p *AttemptPricing) WithoutUsage() int64 {
 	if p == nil {
 		return 0
 	}
-	if p.UnansweredMicros > 0 {
-		return p.UnansweredMicros
+	return p.withoutUsage(p.HoldMicros)
+}
+
+// InclusiveWithoutUsage is WithoutUsage for an attempt on an inclusive card.
+func (p *AttemptPricing) InclusiveWithoutUsage() int64 {
+	if p == nil {
+		return 0
 	}
-	return p.HoldMicros
+	return p.withoutUsage(p.InclusiveHoldMicros)
+}
+
+func (p *AttemptPricing) withoutUsage(hold int64) int64 {
+	if p.UnansweredMicros != nil {
+		return min(*p.UnansweredMicros, hold)
+	}
+	return hold
 }
 
 // NewAttemptPricing snapshots b's admitted cards for one attempt. It copies
 // them, so no later change to b, in place or by a new hop, reaches an attempt
 // already made.
 func NewAttemptPricing(b *BillingState) *AttemptPricing {
-	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros, UnansweredMicros: b.UnansweredMicros}
+	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros, UnansweredMicros: cloneInt64(b.UnansweredMicros)}
 	if b.ReservePrice != nil {
 		card := b.ReservePrice.Clone()
 		p.ReservePrice = &card

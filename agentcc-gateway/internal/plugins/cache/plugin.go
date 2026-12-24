@@ -5,21 +5,24 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"math"
+	"fmt"
+	"maps"
+	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
+	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/servertools"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // Plugin is a pipeline plugin that caches non-streaming chat completion responses.
-// Supports dual-layer: L1 exact match + L2 semantic similarity.
+// Supports dual-layer: L1 exact match + L2 text match (named "semantic").
 // Supports pluggable backends via cache.Backend and cache.SemanticBackend interfaces.
 type Plugin struct {
 	store                cache.Backend
@@ -157,19 +160,30 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	rc.Metadata[keyPoliciesMetadata] = fp
 	scope := orgScope(rc)
 	namespace := namespaceWithKeyPolicies(cacheNamespace(rc), fp)
+	routedNamespace := namespaceWithRouting(namespace, rc)
 	var key string
 	if controls.key != "" {
 		key = buildCustomCacheKey(scope, namespace, controls.key)
 	} else {
-		key = BuildCacheKey(scope, namespace, rc.Request)
+		key = BuildCacheKey(scope, routedNamespace, rc.Request)
+		if key == "" {
+			setStatus(rc, "skip")
+			return pipeline.ResultContinue()
+		}
 	}
 	key = qualifyLogprobsKey(key, rc)
 	rc.Metadata["cache_key"] = key
 	rc.Metadata[cacheInitializedMetadata] = "true"
+	rc.Metadata[outputLimitsMetadata] = outputLimits(rc.Request)
+	if controls.key != "" && capbudget.RequestAdmission(rc) != nil {
+		// A strict budget has set its limit already, and a caller's own key does
+		// not hold it. No limits spell this, so it counts as a changed limit.
+		rc.Metadata[outputLimitsMetadata] = "strict budget"
+	}
 	if p.semanticStore != nil && fp == "" && orgSemanticEnabled(rc) {
 		// Fixed now so ProcessResponse stores under it even on force-refresh or
 		// after later plugins rewrite rc.Request.
-		rc.Metadata["cache_semantic_partition"] = semanticPartition(scope, namespace, rc.Request)
+		rc.Metadata["cache_semantic_partition"] = semanticPartition(scope, routedNamespace, rc.Request)
 	}
 
 	// Force-refresh: skip cache read (including conditional hits) but still write later.
@@ -233,32 +247,27 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// L2: Check semantic cache, which agent traffic, caller-chosen keys,
 	// and orgs without semantic opt-in never use.
 	if p.semanticStore != nil && fp == "" && fuzzyAllowed(rc, controls) && orgSemanticEnabled(rc) {
-		// Fail closed: never fall back to unguarded Search on a backend that
-		// cannot verify prompt text / distinctive identifier agreement.
-		if textAware, ok := p.semanticStore.(cache.TextAwareSemanticBackend); ok {
-			text := extractLastUserMessage(rc.Request)
-			if text != "" {
-				vec := cache.Vectorize(text, p.semanticStore.Dims())
-				result := textAware.SearchWithText(scope, text, vec, rc.Metadata["cache_semantic_partition"])
-				if result != nil && meetsOrgSemanticThreshold(rc, result.Similarity) {
-					servedModel, servedProvider := extractServedOrigin(result.Response)
-					if p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
-						resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, result.Response)))
-						rc.Response = resp
-						rc.Flags.CacheHit = true
-						setStatus(rc, "hit_semantic")
-						rc.Metadata["cost"] = "0.000000"
-						rc.Metadata["cost_source"] = "cache_hit"
-						rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
+		if text := extractLastUserMessage(rc.Request); cache.HasWords(text) {
+			if stored := p.semanticStore.Search(scope, text, rc.Metadata["cache_semantic_partition"]); stored != nil {
+				servedModel, servedProvider := extractServedOrigin(stored)
+				if p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
+					resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, stored)))
+					rc.Response = resp
+					rc.Flags.CacheHit = true
+					setStatus(rc, "hit_semantic")
+					rc.Metadata["cost"] = "0.000000"
+					rc.Metadata["cost_source"] = "cache_hit"
+					// Only the same text matches. The trace attribute and the
+					// request log keep the value.
+					rc.Metadata["cache_similarity"] = "1.0000"
 
-						// No ETag: this entry was stored under another request's key,
-						// so it must not be revalidated against this request's key.
-						if p.edgeHandler != nil {
-							p.edgeHandler.SetHeaders(rc, "HIT", nil)
-						}
-
-						return pipeline.ResultShortCircuit(resp)
+					// No ETag: this entry was stored under another request's key,
+					// so it must not be revalidated against this request's key.
+					if p.edgeHandler != nil {
+						p.edgeHandler.SetHeaders(rc, "HIT", nil)
 					}
+
+					return pipeline.ResultShortCircuit(resp)
 				}
 			}
 		}
@@ -324,6 +333,16 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
+	// A cost cap, a run budget or the org's limit for the model can set or lower
+	// the call's output limit after the key was made. The key is that of the
+	// request as sent, so a call without that limit would get an answer that it
+	// cut. On Messages a cost cap lowers the limit before the key is made, but a
+	// caller's own key does not hold it: only the header tells.
+	limited := costCapLowered(rc) || outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata]
+	if limited && !endedOnItsOwn(rc.Response) {
+		return pipeline.ResultContinue()
+	}
+
 	key, ok := rc.Metadata["cache_key"]
 	if !ok || key == "" {
 		return pipeline.ResultContinue()
@@ -338,18 +357,11 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// Also store in semantic cache (L2), except for agent traffic,
 	// caller-chosen keys, and orgs without semantic opt-in.
 	if p.semanticStore != nil && currentFP == "" && rc.Request != nil && fuzzyAllowed(rc, controls) && orgSemanticEnabled(rc) {
-		if textAware, ok := p.semanticStore.(cache.TextAwareSemanticBackend); ok {
-			text := extractLastUserMessage(rc.Request)
-			if text != "" {
-				vec := cache.Vectorize(text, p.semanticStore.Dims())
-				// Store under the partition the lookup used: later plugins (PII
-				// remediation, fallback model rewrites) may have changed rc.Request.
-				partition := rc.Metadata["cache_semantic_partition"]
-				if partition == "" {
-					partition = semanticPartition(orgScope(rc), namespaceWithKeyPolicies(cacheNamespace(rc), currentFP), rc.Request)
-				}
-				textAware.SetWithText(orgScope(rc), key, text, vec, partition, resp, ttl)
-			}
+		// Store under the partition the lookup used: later plugins (PII
+		// remediation, fallback model rewrites) may have changed rc.Request.
+		partition := rc.Metadata["cache_semantic_partition"]
+		if text := extractLastUserMessage(rc.Request); cache.HasWords(text) && partition != "" {
+			p.semanticStore.Set(orgScope(rc), key, text, partition, resp, ttl)
 		}
 	}
 
@@ -360,6 +372,30 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// costCapLowered reports whether a cost cap lowered the call's output limit.
+func costCapLowered(rc *models.RequestContext) bool {
+	return slices.ContainsFunc(rc.ResponseHeaders(), func(h models.ResponseHeader) bool {
+		return strings.EqualFold(h.Name, agentbudget.HeaderMaxTokensClamped)
+	})
+}
+
+// outputLimits spells the output limits of req, "" when it has none.
+func outputLimits(req *models.ChatCompletionRequest) string {
+	if req == nil || req.MaxTokens == nil && req.MaxCompletionTokens == nil {
+		return ""
+	}
+	limits, _ := json.Marshal([]*int{req.MaxTokens, req.MaxCompletionTokens})
+	return string(limits)
+}
+
+// endedOnItsOwn reports whether no output limit cut resp. Only "stop" says so:
+// the Gemini adapter reports "tool_calls" for a cut answer with a tool call.
+func endedOnItsOwn(resp *models.ChatCompletionResponse) bool {
+	return len(resp.Choices) > 0 && !slices.ContainsFunc(resp.Choices, func(c models.Choice) bool {
+		return c.FinishReason != "stop"
+	})
 }
 
 // orgScope returns the cache partition for the request's org (and workspace
@@ -395,7 +431,7 @@ func (p *Plugin) resolveTTL(rc *models.RequestContext, controls requestControls)
 	return p.defaultTTL
 }
 
-// extractLastUserMessage gets the last user message text for semantic vectorization.
+// extractLastUserMessage gets the last user message text for the text match.
 func extractLastUserMessage(req *models.ChatCompletionRequest) string {
 	if req == nil || len(req.Messages) == 0 {
 		return ""
@@ -442,6 +478,9 @@ func cacheNamespace(rc *models.RequestContext) string {
 		// a NUL byte, so no client-chosen namespace can name it.
 		ns += "\x00completion_suffix"
 	}
+	if rc.Metadata[completionDefaultLimitMetadata] != "" {
+		ns += "\x00completion_default_limit"
+	}
 	return ns
 }
 
@@ -449,6 +488,11 @@ func cacheNamespace(rc *models.RequestContext) string {
 // suffix (set by the handler; the HTTP metadata parser reserves the cache_
 // prefix, so callers cannot forge it).
 const completionSuffixMetadata = "cache_native_suffix"
+
+// completionDefaultLimitMetadata marks, in the same way, a native
+// /v1/completions request without max_tokens. The provider's default for that
+// endpoint can be a few tokens, where chat has none.
+const completionDefaultLimitMetadata = "cache_native_default_limit"
 
 // keyPoliciesMetadata holds the key-policy fingerprint the request's cache key
 // was built with.
@@ -464,6 +508,10 @@ const cacheInitializedMetadata = "cache_request_initialized"
 // for, so a response served by another one is not stored under that key.
 const cacheFallbackMetadata = "cache_fallback_model"
 
+// outputLimitsMetadata holds the output limits the request had when its key was
+// built.
+const outputLimitsMetadata = "cache_output_limits"
+
 func clearEdgeCacheMetadata(rc *models.RequestContext) {
 	for _, key := range []string{
 		"edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
@@ -475,7 +523,7 @@ func clearEdgeCacheMetadata(rc *models.RequestContext) {
 func clearCacheMetadata(rc *models.RequestContext) {
 	for _, key := range []string{
 		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata, cacheFallbackMetadata,
-		"cache_semantic_partition", "cache_similarity", "cache_status",
+		"cache_semantic_partition", "cache_similarity", "cache_status", outputLimitsMetadata,
 	} {
 		delete(rc.Metadata, key)
 	}
@@ -531,15 +579,72 @@ func namespaceWithKeyPolicies(ns, fp string) string {
 	return ns + "\x00key_policies=" + fp
 }
 
+// routing is what decides who answers a request, and how, without being in the
+// request body: the gateway takes the caller's routing fields out of it
+// (reqopts.Parse) and the provider out of the model name, and a lock, a rule and
+// the fallback policy never were in it.
+// TestCacheKeyDecidesEveryRoutingOption says why the other options are left out.
+type routing struct {
+	// The model as the caller named it, when the provider gets another name:
+	// "a/m" and "b/m" are both sent as m, to different providers.
+	NamedModel     string
+	LockedProvider string
+	// Chosen by a conditional route, which can match on a label, or by the
+	// header that names the provider of a key sent with the request.
+	ChosenProvider string
+	Provider       *models.ProviderPrefs
+	Models         []string
+	FallbackPolicy *models.RequestFallbackPolicy
+	// OpenRouter gets these three on the caller's own key (openai.EmitBYOK).
+	Route      string
+	Plugins    json.RawMessage
+	Transforms json.RawMessage
+}
+
+// namespaceWithRouting partitions the namespace by the request's routing. A
+// request without any keeps the plain namespace. The provider is in it only
+// when the caller or a rule chose it: load balancing between providers must not
+// cost a hit.
+func namespaceWithRouting(ns string, rc *models.RequestContext) string {
+	r := routing{
+		Provider:       rc.Routing.Provider,
+		Models:         append([]string(nil), rc.Routing.Models...),
+		FallbackPolicy: rc.Routing.FallbackPolicy,
+		Route:          rc.Routing.Route,
+		Plugins:        rc.Routing.Plugins,
+		Transforms:     rc.Routing.Transforms,
+	}
+	// From the metadata, which callers cannot set: a queued job that another
+	// replica runs has the lock only there.
+	if rc.Metadata["provider_locked"] == "true" {
+		r.LockedProvider = rc.Metadata["provider_lock_target"]
+	}
+	sentKey := rc.Metadata["key_auth_platform_byok"] == "true" && rc.Metadata["org_provider"] == "true"
+	if rc.Metadata["routing_rule"] != "" || sentKey {
+		r.ChosenProvider = rc.Provider
+	}
+	if rc.Request != nil && rc.Model != rc.Request.Model {
+		r.NamedModel = rc.Model
+	}
+	if r.Provider != nil && reflect.ValueOf(*r.Provider).IsZero() {
+		r.Provider = nil // "provider": {} asks for nothing
+	}
+	if reflect.ValueOf(r).IsZero() {
+		return ns
+	}
+	fields, _ := json.Marshal(r) // strings, booleans, numbers and JSON that parsed
+	// As in namespaceWithKeyPolicies, no client-chosen namespace holds a NUL.
+	return ns + "\x00routing=" + string(fields)
+}
+
 // semanticPartition scopes semantic cache entries. Only the last user
-// message's text is compared by similarity, so everything else must match
+// message's text is compared by cache.TextToken; everything else must match
 // exactly. The partition is the exact-match cache key (namespace, model, every
-// message, and the options that key covers) of the request with that compared
-// text replaced by a placeholder: other instructions, earlier turns, further
-// content parts (images, extra text), where the text sits among them, the
-// speaker name, tools or response_format that differ never share an entry,
-// however similar the question. scope is the org partition, as in
-// BuildCacheKey, and the store partitions by it too.
+// message and every option) of the request with that compared text replaced by
+// a placeholder: other instructions, earlier turns, further content parts
+// (images, extra text), where the text sits among them, the speaker name,
+// tools or any setting that differs never share an entry. scope is the org
+// partition, as in BuildCacheKey, and the store partitions by it too.
 func semanticPartition(scope, namespace string, req *models.ChatCompletionRequest) string {
 	ctx := *req
 	ctx.Messages = append([]models.Message(nil), req.Messages...)
@@ -553,7 +658,7 @@ func semanticPartition(scope, namespace string, req *models.ChatCompletionReques
 }
 
 // withoutComparedText replaces in a user message's content the text that
-// extractLastUserMessage vectorizes with a placeholder, keeping every other
+// extractLastUserMessage returns with a placeholder, keeping every other
 // part and the position of that text among them. It picks the same branch
 // (string, parts, raw) as extractLastUserMessage.
 func withoutComparedText(content json.RawMessage) json.RawMessage {
@@ -583,115 +688,69 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 			return b
 		}
 	}
-	// extractLastUserMessage vectorizes the raw content: keep all of it.
+	// extractLastUserMessage returns the raw content: keep all of it.
 	return content
 }
 
-// BuildCacheKey generates the route-neutral base key from the canonical chat
-// request. Without logprobs, a legacy completion whose prompt maps to the same
-// user message can reuse a chat entry in the same org and namespace. Each handler
-// renders its own wire format. ProcessRequest qualifies this base (or a custom
-// key) with a versioned route/option partition when logprobs are requested;
-// unrequested logprobs are stripped at the cache boundary. Ordinary requests
-// retain the existing v2 key space and need no cache migration.
+// labelFields are the request fields left out of the cache key. They say how
+// the answer is sent (stream, stream_options) or name the caller or the call
+// (the others). None changes the answer of a given provider. A conditional
+// route can choose the provider by them; the provider it chose is in the key
+// (namespaceWithRouting). Every other field is in the key, one the gateway does
+// not know included: a needless miss costs one provider call, a needless hit
+// gives a caller the answer to another request.
+var labelFields = [...]string{
+	"stream", "stream_options", "user", "metadata", "safety_identifier", "prompt_cache_key",
+}
+
+// BuildCacheKey generates the route-neutral base key: a hash of the canonical
+// chat request less labelFields. Without logprobs, a legacy completion whose
+// prompt maps to the same user message can reuse a chat entry in the same org
+// and namespace. Each handler renders its own wire format. ProcessRequest
+// qualifies this base (or a custom key) with a versioned route/option partition
+// when logprobs are requested; unrequested logprobs are stripped at the cache
+// boundary.
+//
+// It returns "" for a request that does not marshal, which must not be cached:
+// all such requests would share a key.
 //
 // scope is the tenant partition from cache.OrgScope and is hashed first. Its
-// tokens are fixed-format and contain no separator, so no namespace, model or
-// message content can make one org's key equal another's.
+// tokens are fixed-format and contain no separator, and the namespace carries
+// its length, so no namespace, model or message content can make one org's key
+// equal another's.
 //
 // The hash is SHA-256 truncated to 128 bits, rendered as 32 hex digits (the
 // shape vector stores such as Qdrant accept as a point id). It used to be
 // FNV-1a, which is fast but not collision-resistant against a caller who
 // chooses the input; with the key as the tenant boundary that matters.
 func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) string {
+	// The type drops MarshalJSON, which would decode and encode the whole
+	// request again to merge Extra: Extra is hashed on its own below.
+	type typedFields models.ChatCompletionRequest
+	typed := typedFields(*req)
+	typed.Stream, typed.StreamOptions, typed.User = false, nil, ""
+	fields, err := json.Marshal(&typed)
+	if err != nil {
+		return ""
+	}
+
 	h := sha256.New()
-	// v3 keys carry the response-shape settings; older keys do not.
-	version := "v3|"
-	for _, tool := range req.Tools {
-		if tool.IsFunction() && tool.Function.Strict != nil && *tool.Function.Strict {
-			// Older translations could populate the cache without enforcing
-			// strict, so strict requests keep their own version.
-			version = "v4-strict|"
-			break
+	// v5 keys cover the whole request; v4 and older ones only a list of fields.
+	fmt.Fprintf(h, "v5|%s|%d|%s|", scope, len(namespace), namespace)
+	h.Write(fields)
+
+	extra := maps.Clone(req.Extra)
+	for _, name := range labelFields {
+		delete(extra, name)
+	}
+	if len(extra) > 0 {
+		// A map marshals in key order.
+		raw, err := json.Marshal(extra)
+		if err != nil {
+			return ""
 		}
+		h.Write(raw)
 	}
-	h.Write([]byte(version))
-	h.Write([]byte(scope))
-	h.Write([]byte("|"))
-	h.Write([]byte(namespace))
-	h.Write([]byte("|"))
-	h.Write([]byte(req.Model))
-	h.Write([]byte("|"))
-
-	// Messages: serialize deterministically.
-	msgBytes, _ := json.Marshal(req.Messages)
-	h.Write(msgBytes)
-
-	// Include parameters that affect output — direct byte writes, no fmt.Fprintf.
-	// Content-only settings the Responses route omits (stop, penalties,
-	// logit_bias) stay out of the key by design (see route_drops.go); the
-	// settings below decide which fields the response body has at all.
-	if req.Temperature != nil {
-		h.Write([]byte("|t="))
-		h.Write([]byte(strconv.FormatFloat(float64(*req.Temperature), 'g', -1, 32)))
-	}
-	if req.TopP != nil {
-		h.Write([]byte("|p="))
-		h.Write([]byte(strconv.FormatFloat(float64(*req.TopP), 'g', -1, 32)))
-	}
-	if req.N != nil {
-		h.Write([]byte("|n="))
-		h.Write([]byte(strconv.Itoa(*req.N)))
-	}
-	if req.MaxTokens != nil {
-		h.Write([]byte("|m="))
-		h.Write([]byte(strconv.Itoa(*req.MaxTokens)))
-	}
-	if req.MaxCompletionTokens != nil {
-		h.Write([]byte("|mc="))
-		h.Write([]byte(strconv.Itoa(*req.MaxCompletionTokens)))
-	}
-	if len(req.Tools) > 0 {
-		toolBytes, _ := json.Marshal(req.Tools)
-		h.Write([]byte("|tools="))
-		h.Write(toolBytes)
-	}
-	if req.ToolChoice != nil {
-		h.Write([]byte("|tool_choice="))
-		h.Write(req.ToolChoice)
-	}
-	if req.ParallelToolCalls != nil {
-		h.Write([]byte("|parallel_tool_calls="))
-		h.Write([]byte(strconv.FormatBool(*req.ParallelToolCalls)))
-	}
-	if req.ResponseFormat != nil {
-		responseFormatBytes, _ := json.Marshal(req.ResponseFormat)
-		h.Write([]byte("|response_format="))
-		h.Write(responseFormatBytes)
-	}
-	if req.Seed != nil {
-		h.Write([]byte("|seed="))
-		h.Write([]byte(strconv.Itoa(*req.Seed)))
-	}
-	if req.Logprobs != nil {
-		h.Write([]byte("|logprobs="))
-		h.Write([]byte(strconv.FormatBool(*req.Logprobs)))
-	}
-	if req.TopLogprobs != nil {
-		h.Write([]byte("|top_logprobs="))
-		h.Write([]byte(strconv.Itoa(*req.TopLogprobs)))
-	}
-	if len(req.Modalities) > 0 {
-		modalitiesBytes, _ := json.Marshal(req.Modalities)
-		h.Write([]byte("|modalities="))
-		h.Write(modalitiesBytes)
-	}
-	if req.Audio != nil {
-		audioBytes, _ := json.Marshal(req.Audio)
-		h.Write([]byte("|audio="))
-		h.Write(audioBytes)
-	}
-
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
@@ -706,24 +765,4 @@ func orgSemanticEnabled(rc *models.RequestContext) bool {
 		return v == "true"
 	}
 	return true
-}
-
-const (
-	minOrgSemanticThreshold = 0.50
-	maxOrgSemanticThreshold = 1.00
-)
-
-func meetsOrgSemanticThreshold(rc *models.RequestContext, similarity float64) bool {
-	if rc == nil {
-		return true
-	}
-	raw := rc.Metadata["org_cache_semantic_threshold"]
-	if raw == "" {
-		return true
-	}
-	thresh, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.IsNaN(thresh) || math.IsInf(thresh, 0) || thresh < minOrgSemanticThreshold || thresh > maxOrgSemanticThreshold {
-		return false
-	}
-	return similarity >= thresh
 }

@@ -869,7 +869,7 @@ OSS_AVAILABLE_MODELS = [
         ],
         "cutoff": "11-2026",
         "context_window": 1050000,
-        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
+        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 40.0},
         "notes": "OpenAI GPT-6.2 Astra flagship model; 1.05M context window.",
     },
     {
@@ -2879,7 +2879,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 80,
-        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 1.5},
+        "pricing": {"input_per_1M_tokens": 0.7, "output_per_1M_tokens": 2.1},
     },
     {
         "model_name": "mistral/mistral-large-2407",

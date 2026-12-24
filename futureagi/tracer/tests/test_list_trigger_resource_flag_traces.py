@@ -244,6 +244,9 @@ def test_trace_list_view_hands_the_flag_of_a_row_to_the_evidence_read(
         result = content(query, params, **kwargs)
         for row in result.data:
             row["has_resource_mark"] = 1
+            # A row strict mode leaves as it is needs no verdict and starts
+            # no read: this one holds a URL, so its trace is decided.
+            row["output"] = "heard https://recordings.example.test/a.wav"
         return result
 
     monkeypatch.setattr(list_views, "_trace_list_content", flagged_content)

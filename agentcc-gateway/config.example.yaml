@@ -11,6 +11,8 @@ server:
   shutdown_timeout: 30s
   max_request_body_size: 10485760 # 10MB
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
+  # For a streamed answer, the longest wait for its first words and then for
+  # more of them, as a model timeout and a provider's default_timeout are.
   default_request_timeout: 60s
   # The one ceiling on a request, over any x-agentcc-timeout header or
   # per-model timeout. It may be longer than write_timeout, which then applies
@@ -602,7 +604,7 @@ routing:
   #   failover:
   #     enabled: true                    # Auto-failover to next provider on error (default: true)
   #     max_attempts: 3                  # Max providers to try (default: 3)
-  #     on_status_codes: [429, 500, 502, 503, 504]  # HTTP codes that trigger failover
+  #     on_status_codes: [401, 402, 403, 404, 429, 500, 502, 503, 504]  # HTTP codes that trigger failover
   #     on_timeout: true                 # Failover on timeout errors (default: true)
   circuit_breaker:
     enabled: false # Turn on explicitly to use breakers
@@ -741,8 +743,7 @@ routing:
 # not speak that API; its native pass-through path bypasses the cache.
 # Streams (both tiers), embeddings and the Responses API are never cached.
 # Native pass-through /v1/messages and generateContent requests report
-# x-agentcc-cache: skip. A /v1/completions cache hit through an
-# OpenAI-compatible provider is answered 500 (README, Response cache).
+# x-agentcc-cache: skip.
 # Pre-stage guardrails run before it. A cache hit is not charged and has no
 # x-agentcc-cost header (not 0). Organizations opt in with their own
 # cache.enabled, on every deployment: off, or a request with no org config
@@ -900,6 +901,12 @@ guardrails:
 #       models: ["gpt-4o", "claude-sonnet-4-20250514"]
 #       members:
 #         alice@example.com: {}
+
+# How long a finished batch and its results can be read. Its expires_at says
+# until when. In memory (no Redis), a longer time takes more of the gateway's
+# memory. A change needs a restart of the gateway.
+# batches:
+#   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis, 1h in memory
 
 # Spend caps per org / team / user / key / tag. Requires cost_tracking enabled.
 # These are the node's own budgets; an org's budgets apply without this switch
@@ -1187,7 +1194,7 @@ guardrails:
 # At startup the gateway runs one durability probe using INFO memory and INFO
 # persistence (with CONFIG GET fallback), logs the classification once naming
 # each dependent store, publishes agentcc_state_store_durable{store,reason},
-# and exposes the result under /readyz (state_store). RDB-only snapshots warn
+# and shows the result on the admin's /-/health (state_store). RDB-only snapshots warn
 # as snapshot_only because writes since the last save can be lost on restart.
 # Set require_durable: true (or AGENTCC_REDIS_REQUIRE_DURABLE=true /
 # --require-durable-state-store) to fail closed at startup unless Redis reports
@@ -1202,6 +1209,14 @@ guardrails:
 #   prefix: "agentcc:"
 #   file_ttl: 168h                   # shared Files API retention TTL (default 7d; env: AGENTCC_REDIS_FILE_TTL)
 #   require_durable: false
+
+# Without Redis: the folder that keeps uploaded files and stored responses over
+# a restart. Use a volume that outlives the gateway, and one folder for each
+# gateway. Without it they are kept in memory. Files in it do not expire; a move
+# to Redis does not take them along (README, "State without Redis").
+# state_dir:
+#   path: "/var/lib/agentcc-gateway/state"   # env: AGENTCC_STATE_DIR
+#   max_mb: 4096                             # the most the folder may take (env: AGENTCC_STATE_DIR_MAX_MB)
 
 # Edge / region-aware routing.
 # After upgrading the gateway, regenerate the edge worker script from
@@ -1224,7 +1239,8 @@ guardrails:
 # Pull API keys and org configs from a Django control plane.
 # Env: AGENTCC_CONTROL_PLANE_URL, AGENTCC_CONTROL_PLANE_TOKEN (defaults to the
 # admin token), AGENTCC_WEBHOOK_SECRET, AGENTCC_SYNC_ON_STARTUP,
-# AGENTCC_SYNC_INTERVAL, AGENTCC_KEY_SYNC_GRACE. A URL always enables periodic
+# AGENTCC_SYNC_INTERVAL, AGENTCC_KEY_SYNC_GRACE, AGENTCC_ORG_SYNC_MAX_BYTES.
+# A URL always enables periodic
 # key sync, at an interval no greater than 60s. Enable sync_on_startup to restore
 # keys immediately on boot instead of waiting for the first periodic pull.
 # Control-plane config keys must be internal with no org_id or user_id; they
@@ -1235,6 +1251,10 @@ guardrails:
 # after the gateway answers, so a sync in between misses it). It covers that
 # store latency only and does not depend on sync_interval; raise it only if
 # the app's key-create request can take longer. Default 30s.
+# org_sync_max_bytes: the most bytes of org configs in one load, all orgs
+# together. Above it the load fails with an ERROR line: the gateway keeps the
+# configs it has, and one that has just started does not get ready. A warning
+# comes at 100 MiB. Raise it together with the gateway's memory. Default 500 MiB.
 # control_plane:
 #   url: "http://localhost:8000"
 #   logs_webhook_url: ""               # optional dedicated request-log backend (env AGENTCC_LOGS_WEBHOOK_URL); empty = url
@@ -1249,6 +1269,7 @@ guardrails:
 #   sync_on_startup: true
 #   sync_interval: 60s                 # with a URL: (0,60s]; otherwise clamped to 60s
 #   key_sync_grace: 30s                # 0 = default (30s)
+#   org_sync_max_bytes: 524288000      # 0 = default (500 MiB)
 
 # Providers orgs add through the control plane (Gateway > Providers).
 # org_providers:

@@ -252,6 +252,11 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 			rec.ErrorMessage = "client cancelled request"
 		}
 	}
+	if len(rc.Errors) == 0 && models.ShutdownCut(rc) {
+		rec.ErrorSource = errorSourceGateway
+		rec.ErrorCode = "server_shutdown"
+		rec.ErrorMessage = "gateway is shutting down before the stream finished"
+	}
 
 	// Copy timings.
 	if len(rc.Timings) > 0 {
@@ -385,13 +390,14 @@ func redactMessage(m models.Message, r *privacy.Redactor, mode string) models.Me
 		}
 		m.Audio = &audio
 	}
-	if len(m.ToolCalls) > 0 {
-		m.ToolCalls = append([]models.ToolCall(nil), m.ToolCalls...)
+	if m.HasCalls() {
+		m.CloneCalls()
 		for i := range m.ToolCalls {
-			tc := &m.ToolCalls[i]
-			tc.ID = r.RedactForMode(tc.ID, mode)
-			tc.Function.Name = r.RedactForMode(tc.Function.Name, mode)
-			tc.Function.Arguments = redactToolArguments(tc.Function.Arguments, r, mode)
+			m.ToolCalls[i].ID = r.RedactForMode(m.ToolCalls[i].ID, mode)
+		}
+		for _, call := range m.FunctionCalls() {
+			call.Name = r.RedactForMode(call.Name, mode)
+			call.Arguments = redactToolArguments(call.Arguments, r, mode)
 		}
 	}
 	return m

@@ -107,7 +107,7 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 	charged, mixed := false, false
 	for i := range attempts {
 		a := &attempts[i]
-		hold := attemptHold(a, i == latest, marked, b.AttemptHoldMicros)
+		hold := attemptHold(a, i == latest, marked, models.NewAttemptPricing(b).WithoutUsage())
 		if hold <= 0 {
 			mixed = mixed || (a.Billable && a.CostSource != models.CostSourceCatalogMax)
 			continue
@@ -152,9 +152,9 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 // request's latest attempt, latest, on a marked request), not rejected by the
 // provider, without reported usage. It is the hold snapshotted on a, or, for
 // the latest attempt without a snapshot, the request's latest hold
-// (latestHold). An attempt held for the gateway's own output limit is charged
-// at its smallest hold (UnansweredMicros): the larger default never makes a
-// call with no answer cost more.
+// (latestHold). A hold raised for a price that may not have applied, or for the
+// gateway's own output limit, is charged at its lower amount
+// (models.AttemptPricing.WithoutUsage).
 func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64 {
 	if !a.DispatchedWithoutUsage && !(latest && marked) {
 		return 0
@@ -162,8 +162,8 @@ func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64
 	if a.CredentialType != models.CredentialManaged || a.ProviderRejected || reportedUsage(a.Usage) {
 		return 0
 	}
-	if n := a.Pricing.WithoutUsage(); n > 0 {
-		return n
+	if a.Pricing != nil && a.Pricing.HoldMicros > 0 {
+		return a.Pricing.WithoutUsage()
 	}
 	if latest {
 		return latestHold

@@ -179,7 +179,7 @@ func TestUnansweredAttemptSettlesBelowItsHoldOnBothLedgers(t *testing.T) {
 			if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
 				t.Fatal(res.Error)
 			}
-			held, charge := rc.Billing.HoldMicros, rc.Billing.UnansweredMicros
+			held, charge := rc.Billing.HoldMicros, models.NewAttemptPricing(&rc.Billing).WithoutUsage()
 			if rc.Billing.OutputLimit != 65_536 || charge <= 0 || charge >= held {
 				t.Fatalf("limit %d, hold %d, charge without an answer %d", rc.Billing.OutputLimit, held, charge)
 			}

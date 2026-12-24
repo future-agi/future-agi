@@ -412,9 +412,10 @@ func TestAStatedCostIsBookedAndNotHeld(t *testing.T) {
 	}
 }
 
-// The price list has a price for an image this model makes, so a call for text
-// has a token price before it is sent and none after it. A budget counts it at
-// the estimate, and closes.
+// The answer holds no content that the gateway can read, so the model's price
+// per output image stays open and the call, which had a token price before it
+// was sent, is recorded with no cost. A budget counts it at the estimate, and
+// closes.
 func TestAListedModelRecordedWithNoCostClosesTheBudget(t *testing.T) {
 	db := modeldb.New(modeldb.BundledModels, nil)
 	getDB := func() *modeldb.ModelDB { return db }
@@ -464,5 +465,38 @@ func TestStrictBudgetCountsACreditCallWithoutALimitAt4096(t *testing.T) {
 		if got := realEstimatorReserving(org, smallest)(context.Background(), rc, strict); got != want || got.USD <= 0 {
 			t.Errorf("%s: %+v, want %+v as for max_tokens 4096", name, got, want)
 		}
+	}
+}
+
+// Future AGI credits charge nothing for a call recorded with no cost, so a
+// budget counts nothing for it and stays open.
+func TestACallOnCreditsRecordedWithNoCostAddsNothingToTheBudget(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	getDB := func() *modeldb.ModelDB { return db }
+	prices := server.ModelDBPriceLookup(getDB)
+	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
+	cost.SetPricer(costplugin.NewPricer(getDB, func() models.PriceLookup { return prices }))
+	p := burstPlugin(0.02, false) // less than two calls of 1,000 output tokens at $15 a million
+	held := false
+	estimate := orgAdmissionEstimator(prices, cost.AdmissionPrice, nil, 0, 4096)
+	p.SetAdmissionEstimator(func(ctx context.Context, rc *models.RequestContext, a budgetplugin.Attempt) budgetplugin.CallEstimate {
+		e := estimate(ctx, rc, a)
+		held = held || e.State == budgetplugin.Estimated && e.USD > 0.01
+		return e
+	})
+	for i := range 10 {
+		rc := estimateRC("xai/grok-vision-beta", "xai", models.BillingModeManaged, "chat")
+		if burst(t, p, 1, func() *models.RequestContext { return rc }) == 0 {
+			t.Fatalf("call %d was refused, want none", i+1)
+		}
+		rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 100, CompletionTokens: 50}}
+		cost.ProcessResponse(context.Background(), rc)
+		p.ProcessResponse(context.Background(), rc)
+		if rc.Metadata["cost"] != "" || rc.Metadata["cost_source"] != string(models.CostSourceUnpriced) {
+			t.Fatalf("recorded with cost %q, source %q; this test needs a call recorded with none", rc.Metadata["cost"], rc.Metadata["cost_source"])
+		}
+	}
+	if !held {
+		t.Error("no call had an estimate; this test needs one that a budget could count")
 	}
 }

@@ -37,11 +37,17 @@ const (
 // The smallest limit needs only its own hold, base, so the larger ones refuse
 // no call that base admits. A request that gets no limit from the gateway
 // (outputLimits) is held at base.
-func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string, base int64, mode billing.ReserveMode) (*models.APIError, error) {
+func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string, base admission.Estimate, mode billing.ReserveMode) (*models.APIError, error) {
 	clearOutputLimit(rc)
 	limits, full := p.outputLimits(rc, providerID, model)
 	if len(limits) == 0 {
 		return p.hold(rc, model, base, mode)
+	}
+	// A call with no answer costs what base charges for one: a larger limit
+	// raises the hold, not that charge.
+	owed := base.Micros
+	if base.UnansweredMicros != nil {
+		owed = *base.UnansweredMicros
 	}
 	var free int64
 	if len(limits) > 1 {
@@ -62,7 +68,8 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 		if !last && est.Micros > free/balanceShare {
 			continue
 		}
-		refused, err := p.hold(rc, model, est.Micros, mode)
+		est.UnansweredMicros = &owed
+		refused, err := p.hold(rc, model, est, mode)
 		if err != nil || (refused != nil && last) {
 			return refused, err
 		}
@@ -73,7 +80,6 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 			rc.Billing.ReservePrice = est.Card
 		}
 		rc.Billing.OutputLimit = limit
-		rc.Billing.UnansweredMicros = min(base, est.Micros)
 		if limit < full {
 			rc.SetResponseHeader(agentbudget.HeaderMaxTokensClamped, strconv.Itoa(limit))
 		}
@@ -88,7 +94,7 @@ func clearOutputLimit(rc *models.RequestContext) {
 	if rc.Billing.OutputLimit > 0 {
 		rc.DeleteResponseHeader(agentbudget.HeaderMaxTokensClamped)
 	}
-	rc.Billing.OutputLimit, rc.Billing.UnansweredMicros = 0, 0
+	rc.Billing.OutputLimit = 0
 }
 
 // outputLimits is the limits a request may be held for and sent with, the

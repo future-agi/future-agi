@@ -150,10 +150,14 @@ func BuildModelDB(overrides map[string]modeldb.ModelOverride, cat *catalog.Store
 }
 
 // RefreshModelDB rebuilds the model database after a catalog refresh, keeping
-// the overrides of the config last loaded.
+// the last fetched price list and the overrides of the config last loaded.
 func (s *Server) RefreshModelDB() {
 	h := s.handlers
 	if h.modelDB == nil {
+		return
+	}
+	if h.catalogue != nil {
+		h.catalogue.SetManaged(h.catalog.Load().ModelInfos())
 		return
 	}
 	var overrides map[string]modeldb.ModelOverride

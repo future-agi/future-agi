@@ -4,8 +4,7 @@ import "github.com/futureagi/agentcc-gateway/internal/models"
 
 // Incomplete native metering cannot release a credit-funded call's admitted
 // estimate for a partial/zero spend. Keep pricing the evidence first, then use
-// this attempt's charge without usage (its reservation, or less when the gateway
-// chose the output limit) as a monetary floor. Never cap measured
+// this attempt's charge without usage as a monetary floor. Never cap measured
 // evidence at the hold, change a reported charge/explicit zero, or charge a
 // failed pre-output attempt merely because its input-only report is partial.
 func (p *Plugin) nativeHoldFloor(a *models.Attempt, usage *models.Usage, serving, modality bool, c *attemptCost) {

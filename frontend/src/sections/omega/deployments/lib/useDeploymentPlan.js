@@ -27,11 +27,11 @@ export function extractWorkspacePlan(data) {
 }
 
 /**
- * Resolve the active workspace plan tier for deployment scaling limits.
- * An explicit plan override wins without issuing a network request; otherwise
- * shares the cached plans-and-addons query and fails safe to `"developer"`
- * when the plan is loading, unavailable, or unrecognized (matching server-side
- * replica cap enforcement instead of silently assuming `"team"`).
+ * The workspace's plan tier, for the replica limit, or null when there is no
+ * answer: a self-hosted server has no plans, and a request can fail. No plan
+ * is no reason to show the smallest plan's limit as the customer's own; the
+ * server still applies its limits and says so. An unknown plan name counts as
+ * the smallest plan. An explicit override wins without a network request.
  */
 export function useDeploymentPlan(overridePlan = null) {
   const endpoint = endpoints?.settings?.v2?.plansAndAddons;
@@ -47,5 +47,7 @@ export function useDeploymentPlan(overridePlan = null) {
     meta: { errorHandled: true },
   });
   const rawPlan = trimmedOverride || extractWorkspacePlan(data);
-  return normalizeDeploymentPlan(rawPlan, DEFAULT_UNKNOWN_DEPLOYMENT_PLAN);
+  return rawPlan
+    ? normalizeDeploymentPlan(rawPlan, DEFAULT_UNKNOWN_DEPLOYMENT_PLAN)
+    : null;
 }

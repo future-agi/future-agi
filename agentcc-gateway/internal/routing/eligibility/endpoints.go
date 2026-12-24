@@ -109,12 +109,9 @@ func PriceCard(e *catalog.Endpoint, snapshotID string) models.PriceCard {
 	if e.Source == catalog.SourcePriceCard {
 		src = models.PriceSourcePriceCard
 	}
-	p := e.Prices
-	return models.PriceCard{
-		Prompt: p.Prompt, Completion: p.Completion, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite,
-		Request: p.Request, Image: p.Image, WebSearch: p.WebSearch, Reasoning: p.Reasoning,
-		Source: src, SnapshotID: snapshotID,
-	}
+	card := e.Prices.Card(e.PriceTiers)
+	card.Source, card.SnapshotID = src, snapshotID
+	return card
 }
 
 // Source is one managed source of a canonical model: the provider that

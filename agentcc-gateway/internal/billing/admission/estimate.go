@@ -14,12 +14,15 @@ import (
 // Estimate carries the estimate and the bookkeeping only credits may apply.
 // Card is the selected reserve card, not a write to rc.Billing.ReservePrice.
 // Unpriced distinguishes a missing model price from a refused admission shape.
+// UnansweredMicros is billing.UnansweredMicros, or the same for an inclusive
+// card; nil when Micros is the charge.
 type Estimate struct {
-	Micros    int64
-	Priced    bool
-	Card      *models.PriceCard
-	Inclusive bool
-	Unpriced  bool
+	Micros           int64
+	UnansweredMicros *int64
+	Priced           bool
+	Card             *models.PriceCard
+	Inclusive        bool
+	Unpriced         bool
 }
 
 // WorstCase estimates the exact hop using its pinned inclusive card, its
@@ -46,17 +49,27 @@ func WorstCaseOf(rc *models.RequestContext, req *models.ChatCompletionRequest, p
 			if !ok {
 				return Estimate{}
 			}
-			return Estimate{Micros: micros, Priced: true, Card: &card}
+			return Estimate{Micros: micros, Priced: true, Card: &card,
+				UnansweredMicros: billing.UnansweredMicros(set, req, micros, markupBps, defaultMaxOut)}
 		}
 		var best Estimate
+		var owed int64
 		for i, ref := range set {
 			e := cardEstimate(rc, req, model, &ref.Price, markupBps, defaultMaxOut)
 			if !e.Priced {
 				return Estimate{}
 			}
+			if e.UnansweredMicros == nil {
+				owed = max(owed, e.Micros)
+			} else {
+				owed = max(owed, *e.UnansweredMicros)
+			}
 			if i == 0 || e.Micros > best.Micros {
 				best = e
 			}
+		}
+		if best.UnansweredMicros = nil; owed < best.Micros {
+			best.UnansweredMicros = &owed
 		}
 		return best
 	}
@@ -80,7 +93,9 @@ func cardEstimate(rc *models.RequestContext, req *models.ChatCompletionRequest, 
 	if card.Inclusive != nil {
 		return inclusiveEstimate(rc, req, model, card)
 	}
-	return Estimate{Micros: billing.EstimateWorstCaseMicros(req, *card, markupBps, defaultMaxOut), Priced: card.Billable(), Card: card}
+	micros := billing.EstimateWorstCaseMicros(req, *card, markupBps, defaultMaxOut)
+	return Estimate{Micros: micros, Priced: card.Billable(), Card: card,
+		UnansweredMicros: billing.UnansweredMicros([]models.EndpointRef{{Price: *card}}, req, micros, markupBps, defaultMaxOut)}
 }
 
 func inclusiveEstimate(rc *models.RequestContext, req *models.ChatCompletionRequest, model string, card *models.PriceCard) Estimate {
@@ -114,5 +129,12 @@ func inclusiveEstimate(rc *models.RequestContext, req *models.ChatCompletionRequ
 	}
 	micros, err := inclusive.Bound(&hop, card.Inclusive)
 	e.Micros, e.Priced = micros, err == nil
+	// As billing.UnansweredMicros: the quote without its steps and image output.
+	if base := *card.Inclusive; e.Priced && (base.StepInput != "" || base.ImageOutRate != "") {
+		base.StepInput, base.ImageOutRate = "", ""
+		if owed, err := inclusive.Bound(&hop, &base); err == nil && owed < micros {
+			e.UnansweredMicros = &owed
+		}
+	}
 	return e
 }
