@@ -4,11 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constants";
-import axios from "src/utils/axios";
 
+import DeploymentDetailPage from "../DeploymentDetailPage";
 import DeploymentNewPage from "../DeploymentNewPage";
 import ObserveTracingSection from "../components/ObserveTracingSection";
-import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
 import { normalizeTracing } from "../lib/scalingTracing";
 import { detailView, fakeApi, realApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
@@ -212,103 +211,54 @@ describe("normalizeTracing captureContent preservation", () => {
     }
   });
 
-  it("preserves observeFallback captureContent=false across detail reload and sample-rate PUT", async () => {
-    vi.spyOn(axios, "get").mockResolvedValue({
-      data: {
-        status: true,
-        result: {
-          projects: [
-            {
-              id: "proj-existing",
-              name: "deploy/greeter",
-              project_type: "observe",
-            },
-          ],
-        },
-      },
-    });
-
-    const reloadedDeployment = detailView({
-      tracing: {
-        enabled: true,
-        projectId: "proj-existing",
-        projectName: "deploy/greeter",
-        sampleRate: 1,
-      },
+  it("keeps stored captureContent=false when tracing is turned off and on again across detail reloads", async () => {
+    let current = detailView({
       observe: {
         link: "linked",
         projectId: "proj-existing",
         projectName: "deploy/greeter",
         enabled: true,
         captureContent: false,
+        appliesFromRevision: null,
       },
     });
-
+    const route = `/workspace/deployments/${current.id}/observe`;
     const puts = [];
-    let currentDeployment = reloadedDeployment;
-    const { api } = realApi((route, init) => {
-      if (
-        init?.method === "PUT" &&
-        route === `/workspace/deployments/${reloadedDeployment.id}/observe`
-      ) {
-        const body = JSON.parse(init.body);
-        puts.push({ route, method: init.method, body });
-        currentDeployment = {
-          ...currentDeployment,
-          tracing: {
-            enabled: body.enabled,
-            projectId: body.projectId,
-            projectName: body.projectName,
-            sampleRate: body.sampleRate,
-          },
-          observe: {
-            ...currentDeployment.observe,
-            captureContent: body.captureContent,
-          },
-        };
-        return [200, { deployment: currentDeployment }];
-      }
-      return [200, currentDeployment];
+    const { api } = realApi((path, init) => {
+      if (init?.method !== "PUT" || path !== route) return [200, current];
+      const { enabled, captureContent } = JSON.parse(init.body);
+      puts.push(JSON.parse(init.body));
+      current = {
+        ...current,
+        observe: { ...current.observe, enabled, captureContent },
+      };
+      return [200, current];
+    });
+    renderDeployments(<DeploymentDetailPage />, {
+      api,
+      route: `/dashboard/deployments/${current.id}/settings`,
     });
 
-    renderDeployments(
-      <DeploymentEnvSecretsPane deployment={reloadedDeployment} />,
-      { api },
-    );
-
-    await userEvent.click(screen.getByTestId("tracing-sample-10%"));
-    const saveBtn = screen.getByTestId("tracing-save-btn");
-    await waitFor(() => expect(saveBtn).toBeEnabled());
-    await userEvent.click(saveBtn);
-
-    await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0]).toEqual({
-      route: `/workspace/deployments/${reloadedDeployment.id}/observe`,
-      method: "PUT",
-      body: {
-        enabled: true,
-        projectId: "proj-existing",
-        projectName: "deploy/greeter",
-        sampleRate: 0.1,
-        captureContent: false,
-      },
-    });
-
-    // After the PUT reloads state (with tracing omitting captureContent and
-    // observe carrying captureContent: false), a second sample-rate edit still
-    // preserves the opt-out.
-    await userEvent.click(screen.getByTestId("tracing-sample-1%"));
-    await waitFor(() => expect(saveBtn).toBeEnabled());
-    await userEvent.click(saveBtn);
-
-    await waitFor(() => expect(puts).toHaveLength(2));
-    expect(puts[1].body).toEqual({
-      enabled: true,
-      projectId: "proj-existing",
-      projectName: "deploy/greeter",
-      sampleRate: 0.01,
+    const setting = (enabled) => ({
+      enabled,
       captureContent: false,
+      expectedRevision: current.liveRevision,
     });
+    const traceRuns = await screen.findByRole("checkbox", {
+      name: "Trace runs",
+    });
+    for (const enabled of [false, true]) {
+      await userEvent.click(traceRuns);
+      await waitFor(() =>
+        expect(screen.getByTestId("tracing-save")).toBeEnabled(),
+      );
+      await userEvent.click(screen.getByTestId("tracing-save"));
+      await waitFor(() => expect(puts.at(-1)).toEqual(setting(enabled)));
+      await waitFor(() =>
+        expect(screen.getByTestId("tracing-save")).toBeDisabled(),
+      );
+    }
+    expect(puts).toHaveLength(2);
   });
 });
 
@@ -351,7 +301,7 @@ describe("New deployment wizard Source step controls honesty", () => {
 
     await userEvent.click(screen.getByTestId("wizard-continue"));
     expect(screen.getByTestId("deploy-review")).toHaveTextContent(
-      "Off ($0 zero-retention)",
+      "Observe tracingOff",
     );
   });
 

@@ -1,6 +1,7 @@
 """Tests for per-org Epoch quotas, monthly spend cap, and hourly start rate limits."""
 
 import ast
+import re
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -25,6 +26,7 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
 from simulate.selectors.agent_fix import (
     ENGINE_SLOT_Q,
+    PLATFORM_FAILURE_CODES,
     org_epoch_quota_usage,
 )
 from simulate.services import harness_usage
@@ -367,6 +369,107 @@ def test_org_epoch_quota_usage_excludes_verify_recheck_platform_faults_and_prior
         ).count()
         == 11
     )
+
+
+def test_org_epoch_quota_usage_excludes_sandbox_and_operator_failure_codes(
+    user, workspace
+):
+    from simulate.selectors.agent_fix_outside import _org_epoch_quota_usage_fast
+
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    prev_month = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+    base_version = _agent_version(_definition(user, workspace))
+
+    def make_failed(code: str, message: str, *, request=None):
+        env_i = _new_org_env(user, workspace)
+        run = AgentFixRun.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            environment=env_i,
+            base_agent_version=base_version,
+            state=AgentFixRun.State.FAILED,
+            request=request or _req(budget_usd=5.0),
+            failure={"code": code, "message": message},
+        )
+        AgentFixRun.no_workspace_objects.filter(id=run.id).update(created_at=now)
+        return run
+
+    # Control: a realistic user-owned engine failure still counts against the monthly quota.
+    make_failed("fix_agent_crashed", "the agent exited on start")
+
+    # Sandbox launch and operator config failures on plain Epoch runs are excluded.
+    make_failed("fix_sandbox_failed", "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set")
+    make_failed(
+        "fix_sandbox_unavailable", "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set"
+    )
+    make_failed("public_base_url_missing", "HARNESS_PUBLIC_BASE_URL is required")
+
+    # Verify-change and recheck workflow outages on their real run shapes are excluded.
+    make_failed(
+        "fix_verify_unavailable",
+        "Verification could not be advanced after repeated errors.",
+        request=_req(
+            budget_usd=1.0,
+            verify_change=VerifyChangeSpec(
+                candidate_agent_version_id=base_version.id,
+                candidate_version_number=1,
+                number=1,
+            ),
+        ),
+    )
+    recheck_source = AgentFixRun.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        environment=_new_org_env(user, workspace),
+        base_agent_version=base_version,
+        state=AgentFixRun.State.READY,
+        request=_req(budget_usd=5.0),
+    )
+    AgentFixRun.no_workspace_objects.filter(id=recheck_source.id).update(
+        created_at=prev_month
+    )
+    make_failed(
+        "fix_recheck_prepare_failed",
+        "Could not prepare the saved change on the current agent version.",
+        request=_req(
+            budget_usd=1.5,
+            recheck=RecheckSpec(
+                source_fix_run_id=recheck_source.id,
+                source_candidate_id=uuid.uuid4(),
+                target_agent_version_id=base_version.id,
+                target_version_number=1,
+            ),
+        ),
+    )
+
+    usage = org_epoch_quota_usage(user.organization_id, now=now)
+    fast_usage = _org_epoch_quota_usage_fast(user.organization_id, now=now)
+    assert usage.monthly_runs_used == 1
+    assert fast_usage.monthly_runs_used == 1
+
+
+def test_platform_failure_codes_matches_frontend_our_failures():
+    """Guard against drift between backend PLATFORM_FAILURE_CODES and frontend OUR_FAILURES."""
+    fix_runs_js = (
+        Path(__file__).resolve().parents[3]
+        / "frontend/src/api/simulate-environments/fixRuns.js"
+    )
+    text = fix_runs_js.read_text(encoding="utf-8")
+    match = re.search(
+        r"export\s+const\s+OUR_FAILURES\s*=\s*new\s+Set\(\[(.*?)\]\)",
+        text,
+        re.DOTALL,
+    )
+    assert match is not None, "OUR_FAILURES set not found in fixRuns.js"
+    our_failures = frozenset(re.findall(r'"([^"]+)"', match.group(1)))
+    assert our_failures, "OUR_FAILURES set parsed empty"
+
+    # Frontend special-cases fix_queue_timeout with its own queue-full wording;
+    # null/empty failure codes are handled separately by each side's existing contract.
+    backend_only = frozenset({"fix_queue_timeout"})
+    assert backend_only <= PLATFORM_FAILURE_CODES
+    assert not (backend_only & our_failures)
+    assert PLATFORM_FAILURE_CODES - backend_only == our_failures
 
 
 def test_launch_options_returns_quotas_and_peek_blocks_without_consuming_rate(

@@ -1,13 +1,29 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
+
+// keepsAlive reports whether an upstream sent ev only to keep the connection
+// open: comments, or a ping event. A relayed stream has not begun with it.
+func keepsAlive(ev streaming.Event) bool {
+	if ev.Name == "ping" || ev.Name == "keepalive" {
+		return true
+	}
+	for line := range bytes.Lines(ev.Raw) {
+		if line = bytes.TrimRight(line, "\r\n"); len(line) > 0 && line[0] != ':' {
+			return false
+		}
+	}
+	return true
+}
 
 // errServerShutdown is the cancellation cause applied to active request
 // contexts when graceful shutdown reaches its deadline, so streaming handlers
@@ -18,7 +34,7 @@ var errServerShutdown = models.ErrServerShutdown
 // isServerShutdown reports whether ctx was canceled because the gateway
 // reached its shutdown deadline.
 func isServerShutdown(ctx context.Context) bool {
-	return ctx != nil && errors.Is(context.Cause(ctx), errServerShutdown)
+	return ctx != nil && errors.Is(models.EndCause(ctx), errServerShutdown)
 }
 
 // errServerShutdownAPI is the gateway-owned 503 error event sent when a stream
