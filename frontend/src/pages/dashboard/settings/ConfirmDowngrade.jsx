@@ -17,21 +17,6 @@ import { useGatewayCreditSummary } from "src/sections/settings/BillingV2/gateway
 import { formatBalance } from "src/sections/settings/BillingV2/gateway-credits/format";
 import { fCurrency } from "src/utils/format-number";
 
-// The credit balance belongs to the organization, not to the plan.
-const CreditsKept = () => {
-  const { data } = useGatewayCreditSummary();
-  if (!(Number(data?.available_usd) > 0)) return null;
-  return (
-    <Typography
-      variant="caption"
-      color="text.secondary"
-      data-testid="downgrade-credits-kept"
-    >
-      {`Credits left: ${formatBalance(data.available_usd)}. You keep them on Developer.`}
-    </Typography>
-  );
-};
-
 const ConfirmDowngrade = ({
   open,
   onClose,
@@ -43,6 +28,7 @@ const ConfirmDowngrade = ({
   previewUnavailable = false,
 }) => {
   const targetLabel = preview?.target_plan_display_name || "Developer";
+  const { data: credits } = useGatewayCreditSummary({ enabled: Boolean(open) });
   const removedAddons = Array.isArray(preview?.removed_addons)
     ? preview.removed_addons
     : [];
@@ -124,7 +110,17 @@ const ConfirmDowngrade = ({
                 {preview.proration_note}
               </Typography>
             )}
-            <CreditsKept />
+            {/* Credits belong to the organization, not to the plan. The usage
+                of the running month is still paid from them. */}
+            {Number(credits?.available_usd) > 0 && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                data-testid="downgrade-credits-kept"
+              >
+                {`Credits left today: ${formatBalance(credits.available_usd)}. Usage until your plan ends can still use them. What is left then stays yours on Developer.`}
+              </Typography>
+            )}
             {removedAddons.length > 0 && (
               <Alert severity="warning" data-testid="downgrade-removed-addons">
                 <Typography variant="subtitle2" fontWeight={600} mb={0.5}>

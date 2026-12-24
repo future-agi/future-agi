@@ -17,12 +17,13 @@ const TO_DEVELOPER = {
   next_renewal_date: null,
 };
 
-const renderWindow = (preview = TO_DEVELOPER) =>
+const renderWindow = (preview = TO_DEVELOPER, props = {}) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ConfirmDowngrade
         open
         preview={preview}
+        {...props}
         onClose={vi.fn()}
         onConfirm={vi.fn()}
       />
@@ -34,6 +35,7 @@ const creditsAre = (available_usd) =>
 
 describe("ConfirmDowngrade", () => {
   beforeEach(() => {
+    axios.get.mockReset();
     creditsAre("0");
   });
 
@@ -55,12 +57,24 @@ describe("ConfirmDowngrade", () => {
     expect(details).not.toHaveTextContent("Current plan ends");
   });
 
-  it("says that credits are kept, with the amount", async () => {
+  it("says what happens to the credits, without promising today's amount", async () => {
     creditsAre("12.5");
     renderWindow();
     expect(
       await screen.findByTestId("downgrade-credits-kept"),
-    ).toHaveTextContent("Credits left: $12.50. You keep them on Developer.");
+    ).toHaveTextContent(
+      "Credits left today: $12.50. Usage until your plan ends can still use them. What is left then stays yours on Developer.",
+    );
+  });
+
+  it("asks for the credits when the window opens, not after the preview", async () => {
+    renderWindow(null, { previewLoading: true });
+    await vi.waitFor(() => expect(axios.get).toHaveBeenCalled());
+  });
+
+  it("asks for nothing while the window is closed", () => {
+    renderWindow(null, { open: false });
+    expect(axios.get).not.toHaveBeenCalled();
   });
 
   it.each([
