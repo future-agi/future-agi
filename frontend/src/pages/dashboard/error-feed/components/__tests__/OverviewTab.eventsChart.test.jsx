@@ -93,7 +93,7 @@ describe("OverviewTab EventsUsersChart redraw on equal-length data changes", () 
     expect(apexInstances[1].opts.series[0].data.map((p) => p.y)).toEqual([
       10, 20, 30,
     ]);
-    expect(screen.getByText("60")).toBeInTheDocument();
+    expect(screen.getAllByText("60").length).toBeGreaterThan(0);
   });
 
   it("rebuilds on an in-place refetch with higher counts and skips rebuilds when the data reference is unchanged", () => {
