@@ -34,9 +34,6 @@ os.environ.setdefault("FUTURE_AGI_TELEMETRY_URL", "http://127.0.0.1:9")
 # AGI's hosted license service. Keep them on a closed loopback port, like
 # telemetry, unless the run chooses a license server explicitly.
 os.environ.setdefault("FUTURE_AGI_LICENSE_URL", "http://127.0.0.1:9")
-# Prevent LiteLLM from fetching its remote model cost map over the network
-# when imported during local or offline test runs.
-os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 from .settings import *  # noqa: F403,E402
 from .settings import INSTALLED_APPS  # noqa: E402
