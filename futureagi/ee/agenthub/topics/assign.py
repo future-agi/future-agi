@@ -189,6 +189,31 @@ def takes_part(lens_id: str, answer: str, failure_present: bool) -> bool:
     )
 
 
+def taking_part(rows, lens_id: str):
+    """``rows``, assignments of the lens, without those whose session the
+    database can tell is left out (``takes_part``). In a lens most sessions
+    have no answer for, a read cut to a number of rows would else hold next to
+    none. What is left is still put to ``takes_part``, which knows more ways
+    to say so."""
+    from django.db.models import Func, TextField, Value
+    from django.db.models.fields.json import KeyTextTransform, KeyTransform
+    from django.db.models.functions import Coalesce, Lower, Trim
+
+    lens = summarise.BUILT_IN.get(lens_id, "custom")
+    if lens == "failures":
+        rows = rows.filter(fact__failure_present=True)
+    answer = KeyTextTransform("answer", KeyTransform(lens_id, "fact__lens_readings"))
+    said = Func(
+        Lower(Trim(Coalesce(answer, Value(""), output_field=TextField()))),
+        Value("."),
+        function="RTRIM",
+        output_field=TextField(),
+    )
+    return rows.alias(lens_said=said).exclude(
+        lens_said__in=["", *facets.lens_for(lens).exclude]
+    )
+
+
 def topic_choices(project, lens_id: str) -> list[choose.Choice]:
     """The lens's topics an answer may go to, as ``choose`` offers them: each
     open topic after its subtopics, in a fixed order. Leftover topics, and

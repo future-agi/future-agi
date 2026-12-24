@@ -198,6 +198,48 @@ def test_a_lens_that_began_without_topics_gets_its_first(project, monkeypatch):
     assert store.active_centroids(project, "short")[0] == 2
 
 
+@pytest.mark.parametrize(
+    ("lens", "said"), [("short", "None"), ("policy", " Not applicable. ")]
+)
+def test_a_lens_that_few_sessions_have_an_answer_for_grows_too(
+    project, monkeypatch, lens, said
+):
+    """An agent that rarely falls short, or a question about something rare:
+    a step's rows are answers, not the many sessions without one."""
+    monkeypatch.setattr(grow, "MAX_UNITS", 60)
+    TopicConfig.objects.filter(project=project).update(
+        lenses=[{"id": "policy", "question": "Which policy came up?", "mode": "auto"}]
+    )
+    add(project, 400, said, E1, lens=lens, alike=True)
+    add(project, 20, "", E1, lens=lens, alike=True)
+    shown = {"lens": lens, "failure_present": True}
+    add(project, 60, "Wrong date", E2, **shown)
+    prompts = models(monkeypatch, {"date": "Wrong dates"}, [{"name": "Wrong dates"}])
+
+    assert grow.grow(project.pk, lens) == 1
+
+    assert "60 statements" in prompts[0]
+    places = Counter(top for top, _ in where(project, lens).values())
+    assert places == {"Wrong dates": 60, None: 420}
+
+
+@pytest.mark.parametrize("lens", ["want", "short", "feel", "policy"])
+def test_the_database_leaves_out_only_what_takes_no_part(project, lens):
+    answers = ["", " ", ".", "none", "None.", "N/A", " Not Applicable.. ", "None of it"]
+    shown = {**dict.fromkeys(answers, True), "Agent was slow": False}
+    for answer, failed in shown.items():
+        add(project, 1, answer, E1, lens=lens, alike=True, failure_present=failed)
+    at = timezone.now()
+    fact = store.upsert_fact(project, "sessions", "unread", started_at=at)
+    store.assign(project, lens, fact, None, assigned_by="refit", taxonomy_version=1)
+    rows = assign.taking_part(store.assignments(project, lens), lens)
+    assert {row.unit_id for row in rows} == {
+        f"{lens}-{answer}-centroid-0"
+        for answer, failed in shown.items()
+        if assign.takes_part(lens, answer, failed)
+    }
+
+
 @pytest.mark.parametrize("how", ["hidden", "removed", "ignored", "open"])
 def test_a_theme_a_person_turned_away_never_comes_back(
     project, refunds, monkeypatch, how
@@ -456,5 +498,9 @@ def test_sessions_without_a_shortfall_are_not_unsorted(project, monkeypatch):
     shown = add(project, 4, "Agent was wrong", E3, lens="short", failure_present=True)
     pool, scale = emerging._pool(project, "short", week, "hash-v1")
     assert {fact.pk for fact, _ in pool} == {fact.pk for fact in shown}
-    # The counts stand for every unsorted unit read, not only those kept.
+    # The counts stand for every unsorted shortfall, read or not, and for no
+    # session without one.
     assert scale == 1.0
+    monkeypatch.setattr(emerging, "MAX_POOL", 2)
+    pool, scale = emerging._pool(project, "short", week, "hash-v1")
+    assert len(pool) == 2 and scale == 2.0

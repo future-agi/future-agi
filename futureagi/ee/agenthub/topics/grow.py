@@ -100,17 +100,19 @@ class _Pool:
 
 
 def _unsorted(project, lens_id: str, window, after: str = "") -> _Pool:
-    """The next MAX_UNITS unsorted rows of the lens behind ``after``."""
+    """The next MAX_UNITS unsorted answers of the lens behind ``after``.
+    Sessions without an answer to its question are neither read nor counted,
+    however many there are."""
     from django.db.models.functions import MD5
 
     rows = store.assignments(project, lens_id, window=window).exclude(
         assigned_by=store.HUMAN
     )
-    total = rows.count()
-    left = rows.filter(topic__isnull=True)
+    left = assign.taking_part(rows.filter(topic__isnull=True), lens_id)
     count = left.count()
     if count < MIN_UNITS and not after:
         return _Pool([])
+    in_topics = rows.filter(topic__isnull=False).count()
     ordered = left.select_related("fact").annotate(order_hash=MD5("unit_id"))
     if after:
         ordered = ordered.filter(order_hash__gt=after)
@@ -127,7 +129,7 @@ def _unsorted(project, lens_id: str, window, after: str = "") -> _Pool:
         if assign.takes_part(lens_id, answer, bool(fact.failure_present)):
             facts.append(fact)
     without = count * len(facts) / max(1, seen)
-    share = without / max(1.0, total - count + without)
+    share = without / max(1.0, in_topics + without)
     return _Pool(facts, without, share, last if seen == MAX_UNITS else "")
 
 
