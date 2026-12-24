@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -230,8 +230,19 @@ export default function HubPublishersReviewPage() {
     { verification: filter, q: words, limit: shown + 1 },
     Boolean(me.data?.isMaintainer),
   );
-  const found = publishers.data || [];
+  // A longer list that did not arrive leaves the rows on the page, and with
+  // them a note somebody is writing in one.
+  const list = `${filter} ${words}`;
+  const last = useRef({});
+  if (publishers.data && !publishers.isPlaceholderData)
+    last.current = { list, rows: publishers.data };
+  const kept = last.current.list === list ? last.current.rows : [];
+  const found = publishers.data || kept;
   const rows = found.slice(0, shown);
+  // The empty answer to the words before says nothing about these.
+  const waiting =
+    publishers.isLoading ||
+    (publishers.isPlaceholderData && rows.length === 0);
   return (
     <MaintainerGate
       title="Publishers"
@@ -259,14 +270,9 @@ export default function HubPublishersReviewPage() {
           sx={{ maxWidth: 360 }}
         />
       )}
-      {publishers.isLoading ? (
+      {waiting ? (
         <HubSkeletonCards count={2} />
-      ) : publishers.isError ? (
-        <HubError
-          error={publishers.error}
-          onRetry={() => publishers.refetch()}
-        />
-      ) : rows.length === 0 ? (
+      ) : publishers.isError && rows.length === 0 ? null : rows.length === 0 ? (
         <HubEmpty
           title={
             words
@@ -298,6 +304,12 @@ export default function HubPublishersReviewPage() {
             <Actions publisher={p} />
           </HubSection>
         ))
+      )}
+      {publishers.isError && (
+        <HubError
+          error={publishers.error}
+          onRetry={() => publishers.refetch()}
+        />
       )}
       {found.length > shown && (
         <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>

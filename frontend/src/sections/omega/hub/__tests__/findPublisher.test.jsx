@@ -27,6 +27,13 @@ const answer = ({ config }) => {
   return limit ? found.slice(0, limit) : found;
 };
 
+const refuse = () => {
+  throw Object.assign(new Error("refused"), {
+    error: { code: "TEST_REFUSED", message: "Not now" },
+    statusCode: 400,
+  });
+};
+
 async function openAll(publishers = answer) {
   respond([
     ["get", "/omega-hub/v1/me", me],
@@ -65,6 +72,45 @@ describe("the maintainers' list of publishers", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Verification requests" }));
     await waitFor(() => expect(rows()).toHaveLength(20));
     expect(screen.queryByTestId("hub-find-publisher")).toBeNull();
+  });
+
+  it("does not say that nobody matches before the answer is there", async () => {
+    let arrive;
+    await openAll((request) =>
+      request.config?.params?.q === "maker-04"
+        ? new Promise((resolve) => {
+            arrive = () => resolve(answer(request));
+          })
+        : answer(request),
+    );
+    const field = screen.getByRole("searchbox", { name: "Find a publisher" });
+    fireEvent.change(field, { target: { value: "nobody" } });
+    await screen.findByText('No publisher matches "nobody"');
+    fireEvent.change(field, { target: { value: "maker-04" } });
+    await waitFor(() => expect(arrive).toBeTypeOf("function"));
+    expect(screen.queryByText(/No publisher matches/)).toBeNull();
+    arrive();
+    await waitFor(() => expect(rows()).toHaveLength(5));
+  });
+
+  it("keeps the rows and a note when more of them do not arrive", async () => {
+    let fail = true;
+    await openAll((request) =>
+      fail && request.config?.params?.limit > 21
+        ? refuse()
+        : answer(request),
+    );
+    const note = () => screen.getAllByRole("textbox")[0];
+    fireEvent.change(note(), { target: { value: "Looks fine" } });
+    fireEvent.click(screen.getByText("Show 20 more"));
+    const again = await screen.findByText("Try again");
+    expect(rows().length).toBeGreaterThanOrEqual(20);
+    expect(note()).toHaveValue("Looks fine");
+    fail = false;
+    fireEvent.click(again);
+    await waitFor(() => expect(rows()).toHaveLength(40));
+    expect(note()).toHaveValue("Looks fine");
+    expect(screen.queryByText("Try again")).toBeNull();
   });
 
   it("draws no more than twenty of an answer that holds everything", async () => {
