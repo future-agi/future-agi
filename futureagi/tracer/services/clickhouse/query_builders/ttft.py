@@ -2,9 +2,9 @@
 
 traceAI and the gateway send gen_ai.server.time_to_first_token in
 milliseconds. A span that carries it in seconds is marked by traceAI with
-traceai.timing.server_ttft.unit = "s", and is read times 1000. The dashboard,
-the trace and span list filters and the graph filters read the value from
-here, so a filter compares the value the dashboard shows.
+traceai.timing.server_ttft.unit = "s", and is read times 1000. The dashboard
+query builders (query_builders/dashboard.py and v2/query_builders/dashboard.py)
+read it from here.
 """
 
 TTFT_ATTRIBUTE = "gen_ai.server.time_to_first_token"
