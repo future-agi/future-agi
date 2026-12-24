@@ -70,6 +70,10 @@ export function rollbackRecorded(markers, release) {
  */
 export function rollbackReleaseAction(result, { worse = null } = {}) {
   if (result?.verdict?.kind !== "cause" || worse !== true) return null;
+  // A better release that the later of two periods ran less of: going back to
+  // the one before it is what made the number worse.
+  const shares = result.comparisons?.[result.cause_event_id]?.shares;
+  if (shares?.after < shares?.before) return null;
   const release = rollbackRelease(result);
   if (!release) return null;
   const without = comparisonFor(result, result.cause_event_id)?.withoutValue;

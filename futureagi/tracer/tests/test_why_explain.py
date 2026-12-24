@@ -1613,6 +1613,71 @@ def test_a_change_the_later_week_ran_less_of_does_not_explain_a_drop():
     assert result["cause_event_id"] is None
 
 
+def test_a_better_version_the_later_week_ran_less_of_explains_a_drop():
+    """Prompt v2 reads 30 points better and went from 80% of the sessions to
+    30%, back to the version before it: 15 of the 16 points, and the page
+    says it is its going that moved the number."""
+    result = across([EARLY], {EARLY["id"]: ran(0.8, 0.3, effect=30.0)})
+    assert result["cause_event_id"] == EARLY["id"]
+    assert result["verdict"] == {
+        "kind": explain.CAUSE,
+        "headline": "Prompt v2 ran less · 15 of 16 points",
+        "sentence": (
+            "Prompt v2 ran less in the later period (80% of sessions before, 30% "
+            "after), which caused almost all of the drop: sessions that had it "
+            "differ from sessions on the same days that did not."
+        ),
+    }
+    step = result["waterfall"][1]
+    assert (step["label"], step["d"]) == ("Prompt v2 ran less", pytest.approx(-15.0))
+    assert adds_up(result)
+    row = next(row for row in result["sources"] if row["source"] == "prompt")
+    assert row["reason"] == (
+        "Ran less in the later period: 80% of sessions before, 30% after"
+    )
+    # A part of it says so too, and a gap by chance alone stays ruled out.
+    part = across([EARLY], {EARLY["id"]: ran(0.8, 0.6, effect=30.0)})
+    assert part["verdict"]["kind"] == explain.PARTIAL
+    assert part["verdict"]["sentence"].endswith(
+        " Prompt v2 ran less in the later period (80% of sessions before, 60% after)."
+    )
+    chance = across([EARLY], {EARLY["id"]: ran(0.8, 0.3, effect=1.0, p=0.6)})
+    assert states(chance)["prompt"] == explain.NOT_IT
+
+
+def test_a_version_and_the_one_it_replaced_are_one_switch():
+    """v3 took the place of the better v2: the drop is v3's, once, not half
+    v3's and half v2's going."""
+    later = event("prompt", ONSET + DAY, "Prompt v3")
+    better = {EARLY["id"]: ran(0.8, 0.3, effect=30.0)}
+    result = across([EARLY, later], {**better, later["id"]: ran(0.0, 0.5)})
+    assert result["cause_event_id"] == later["id"]
+    assert [step["d"] for step in result["waterfall"][1:-1]] == pytest.approx([-15, -1])
+
+    # Of the sessions v2 lost, v3 took a fifth: the rest went back to v1.
+    small = {later["id"]: ran(0.0, 0.1, effect=-5.0)}
+    result = across([EARLY, later], {**better, **small})
+    assert result["cause_event_id"] == EARLY["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(30.0 * -0.4)
+
+    # A version of another template takes no session from this one.
+    own = {**EARLY, "prompt_label": "support v2"}
+    other = {**later, "prompt_label": "billing v3"}
+    result = across([own, other], {**better, later["id"]: ran(0.0, 0.5, effect=30.0)})
+    assert result["cause_event_id"] == EARLY["id"]
+
+    # When neither moved the number that way, the older one says who took it.
+    result = across(
+        [EARLY, later],
+        {EARLY["id"]: ran(0.8, 0.3), later["id"]: ran(0.0, 0.5, effect=30.0)},
+    )
+    row = next(row for row in result["sources"] if row["source"] == "prompt")
+    assert (row["state"], row["reason"]) == (
+        explain.NOT_IT,
+        "Made way for Prompt v3: 80% of sessions before, 30% after",
+    )
+
+
 def test_a_change_with_no_share_of_each_week_stays_not_tested():
     result = across([EARLY], {EARLY["id"]: compared(-30.0, share=0.8)})
     assert states(result)["prompt"] == explain.NOT_TESTED

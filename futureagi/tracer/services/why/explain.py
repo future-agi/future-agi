@@ -224,17 +224,20 @@ def _clip(label: str, words: int) -> str:
     return " ".join(kept)
 
 
-def _named(leads: list[dict], points: str) -> str:
+def _named(leads: list[dict], points: str, less=()) -> str:
     """The cause or part causes and their points in at most ten words: the
     labels are cut word by word until the headline fits. The full labels stay
-    in the sentence, the source rows and the waterfall."""
+    in the sentence, the source rows and the waterfall. A change in ``less``,
+    which the later period ran less, says so after its name."""
     names = _names(leads)
+    ends = {str(event["label"]): LESS for event in leads if event["id"] in less}
     tail = f" · {points}"
     if len(names) > 2:
         names, tail = names[:1], f" and {len(names) - 1} more{tail}"
     words = max([len(name.split()) for name in names] + [1])
     while True:
-        headline = " + ".join(_clip(name, words) for name in names) + tail
+        cut = [_clip(name, words) + ends.get(name, "") for name in names]
+        headline = " + ".join(cut) + tail
         if words <= 1 or len(headline.split()) <= HEADLINE_WORDS:
             return headline
         words -= 1
@@ -407,6 +410,86 @@ def _alike(cmp: dict, units: str) -> dict:
     return {"reason": f"Ran in {before} of {units} before and {after} after"}
 
 
+def ran_less(cmp: dict | None) -> bool:
+    """Whether the second of two stretches of days ran a change less than the
+    first: one that then explains the gap between them does so by going away,
+    so going back to what came before it would only add to the gap."""
+    found = _shares(cmp)
+    return found is not None and found[1] < found[0] and not _in_both(cmp)
+
+
+# How a change that the later of two stretches ran less is named, and why it
+# is what moved the number, or was ruled out.
+LESS = " ran less"
+RAN_LESS = "Ran less in the later period"
+
+
+def _less(cmp: dict, units: str) -> str:
+    """How much less of a change the second stretch ran: "80% of sessions
+    before, 20% after"."""
+    before, after = (_in_unit(100 * share, "%") for share in _shares(cmp) or (0, 0))
+    return f"{before} of {units} before, {after} after"
+
+
+def _line(event: dict) -> tuple[str, str]:
+    """What a session runs one of at a time: a model, a release, or a version
+    of one prompt template (its name comes before the version's own)."""
+    name = str(event.get("prompt_label") or "") if event["kind"] == "prompt" else ""
+    return event["kind"], name.rpartition(" ")[0]
+
+
+def _made_way(fits: list[dict], comparisons: dict) -> dict[str, tuple[float, str]]:
+    """``{event id: (share, label)}`` for each change the second of two
+    stretches ran less whose place others of its own line took: how much of
+    the sessions it lost they did not take, and the one that took the most.
+    A version that came in and the one it replaced are two sides of one
+    switch, which counts once, for the one that came in. A version rolled
+    back to one from before both stretches has no such change beside it."""
+    ran: dict[tuple[str, str, str], tuple[dict, float]] = {}
+    for event in fits:
+        shares = _shares(comparisons.get(event["id"]))
+        if shares is not None:
+            key = (*_line(event), str(event.get("ref") or event["id"]))
+            ran[key] = (event, shares[1] - shares[0])
+    found: dict[str, tuple[float, str]] = {}
+    for key, (event, more) in ran.items():
+        took = [
+            (gained, str(other["label"]))
+            for line, (other, gained) in ran.items()
+            if gained > 0 and line[:2] == key[:2]
+        ]
+        if more < 0 and took:
+            left = max(0.0, -more - sum(gained for gained, _ in took))
+            found[event["id"]] = (left, max(took)[1])
+    return found
+
+
+def _between(
+    cmp: dict | None, delta: float, made_way: tuple[float, str] | None = None
+) -> tuple[str, float]:
+    """``_read`` for a change between two stretches of days, with its part of
+    what sets them apart: its gap times how much more of the sessions ran it
+    in the second (``_shares``). A version that does better and was then run
+    less brings the number down as a worse one run more does, so the sign
+    read is that of the part, not of the gap. Of sessions it lost to another
+    change, only the rest is its own (``_made_way``). One that both ran
+    alike, or neither ran, is ruled out; one whose shares were not read stays
+    not tested."""
+    ran, gap = _shares(cmp), _gap(cmp)
+    if _in_both(cmp):
+        return NOT_IT, 0.0
+    if cmp is None or ran is None or gap is None:
+        return NOT_TESTED, 0.0
+    more = ran[1] - ran[0]
+    if made_way is not None:
+        left = made_way[0]
+        more = -left if left > SAME_SHARE * abs(more) else 0.0
+    if not more:
+        return NOT_IT, 0.0
+    role = _read(cmp, math.copysign(delta, delta * more), most=abs(more))
+    return role, gap * more if role == PARTLY else 0.0
+
+
 def _at_most(cmp: dict, event: dict | None = None) -> float:
     """The most of the metric a change can hold, for ruling it out: what
     ``_weight`` gives it, or the share it went on to hold where that is more,
@@ -416,10 +499,10 @@ def _at_most(cmp: dict, event: dict | None = None) -> float:
     return max(_weight(cmp, event), 1.0 if later is None else later)
 
 
-def _leaves_room(cmp: dict, gap: float, delta: float, event=None) -> bool:
+def _leaves_room(cmp: dict, gap: float, delta: float, most: float) -> bool:
     """Whether the gap read may still hide one as large as a cause's: taken
     the way the metric moved, with the two sides' own ranges (``ci``) on top,
-    times the most of the metric the change can hold (``_at_most``), it
+    times the most of the metric the change can hold (``most``), it
     reaches CAUSE_SHARE of the move. A few sessions side by side, as on
     the day one model took over from another, can read no gap, or a small one
     the other way, by chance alone, so they say too little to rule it out.
@@ -428,20 +511,27 @@ def _leaves_room(cmp: dict, gap: float, delta: float, event=None) -> bool:
     if not delta or len(halves) < len(SIDES):
         return False
     widest = math.copysign(1.0, delta) * gap + math.hypot(*halves)
-    return widest * _at_most(cmp, event) >= CAUSE_SHARE * abs(delta)
+    return widest * most >= CAUSE_SHARE * abs(delta)
 
 
-def _read(cmp: dict | None, delta: float, event: dict | None = None) -> str:
+def _read(
+    cmp: dict | None,
+    delta: float,
+    event: dict | None = None,
+    most: float | None = None,
+) -> str:
     """PARTLY when the comparison separates the groups the way the metric
     moved, NOT_IT when it rules the change (``event``) out, otherwise
-    NOT_TESTED."""
+    NOT_TESTED. ``most`` is the most of the metric the change can hold, where
+    the caller knows it (``_at_most`` otherwise)."""
     gap = _gap(cmp)
     if cmp is None or gap is None:
         return NOT_TESTED
     same_way, p = gap * delta > 0, float(cmp["p"])
     if same_way and p < SAME_DAYS_ALPHA:
         return PARTLY
-    if (same_way and p < RULE_OUT_ALPHA) or _leaves_room(cmp, gap, delta, event):
+    held = _at_most(cmp, event) if most is None else most
+    if (same_way and p < RULE_OUT_ALPHA) or _leaves_room(cmp, gap, delta, held):
         return NOT_TESTED
     return NOT_IT
 
@@ -572,32 +662,31 @@ def _decide(
 
     Between two stretches of days (``stretch``) a change may have run in both,
     so its part is the gap times how much more of the sessions ran it in the
-    second (``_shares``). One both ran alike, or whose part points the other
-    way, is ruled out; one whose shares were not read stays not tested."""
+    second (``_between``): a better version that was run less can be what
+    brought the number down. One both ran alike, or whose part points the
+    other way, is ruled out; one whose shares were not read stays not
+    tested."""
     roles: dict[str, str] = {}
     parts: dict[str, float] = {}
     # In time, then lane, order, so parts that tie go to the first of them
     # however the events came in.
+    made_way = _made_way(fits, comparisons) if stretch else {}
     for event in sorted(fits, key=_order):
         cmp = comparisons.get(event["id"])
+        if stretch:
+            role, part = _between(cmp, delta, made_way.get(event["id"]))
+            roles[event["id"]] = role
+            if role == PARTLY:
+                parts[event["id"]] = part
+            continue
         roles[event["id"]] = _read(cmp, delta, event)
         gap = _gap(cmp)
-        if stretch and _in_both(cmp):
-            roles[event["id"]] = NOT_IT
-            continue
         if roles[event["id"]] == PARTLY and cmp is not None and gap is not None:
             # The gap between the groups times the with group's share of the
             # metric. A gap is only set when both sides have sessions, so the
             # fallback never divides by zero.
-            weight = _weight(cmp, event)
-            if stretch:
-                ran = _shares(cmp)
-                if ran is None:
-                    roles[event["id"]] = NOT_TESTED
-                    continue
-                weight = ran[1] - ran[0]
-            part = gap * weight
-            if part * delta > 0:
+            part = gap * _weight(cmp, event)
+            if part:
                 parts[event["id"]] = part
             else:
                 # A change that holds none of the metric explains none of it,
@@ -1104,14 +1193,18 @@ def _verdict(
     bucket="hour",
     stretch=None,
     both=frozenset(),
+    less=None,
 ) -> dict:
     """A headline of at most ten words with the numbers, and one sentence.
     Changes that landed together are named run by run. ``idle`` holds the
     changes ruled out because they hold none of the metric, ``both`` those
-    ruled out because two compared stretches ran them alike; ``quiet`` is the
+    ruled out because two compared stretches ran them alike; ``less`` says of
+    each part of the change that the later stretch ran less how much less
+    (``_less``); ``quiet`` is the
     sentence when no change fits by timing. Normal ups and downs inside a
     range the run read name the day and the range (``band_method`` says how
     it was read, ``unit`` writes its limits)."""
+    less = less or {}
     move = "drop" if delta < 0 else "rise"
     started = f"{metric} started to {move}"
     # A cause verdict counts only the cause; a partial one every part.
@@ -1132,7 +1225,7 @@ def _verdict(
     elif kind == CAUSE:
         # Only the cause is named; part causes show on the strip.
         name, landed = leads[0]["label"], _landed(leads[0], at)
-        headline = _named(leads[:1], points)
+        headline = _named(leads[:1], points, less)
         # Read from the numbers the headline prints, so "31 of 31 points"
         # never sits next to "almost all".
         whole = shown_part == shown_change
@@ -1143,8 +1236,15 @@ def _verdict(
             f"landed {_when(landed)}, {where}, and sessions that had it differ "
             "from sessions on the same days that did not."
         )
+        if leads[0]["id"] in less:
+            # It came in earlier: what moved the number is that it went away.
+            sentence = (
+                f"{name} ran less in the later period ({less[leads[0]['id']]}), "
+                f"which caused {share} the {move}: sessions that had it differ "
+                "from sessions on the same days that did not."
+            )
     elif kind == PARTIAL:
-        headline = _named(leads, points)
+        headline = _named(leads, points, less)
         sentence = f"Sessions that had {_labels(leads)} differ from sessions on "
         # Read from the numbers the headline prints, so a headline that shows
         # the whole change never sits next to "only part".
@@ -1155,6 +1255,10 @@ def _verdict(
             they = "it explains" if len(leads) == 1 else "they explain"
             sentence += f"the same days that did not, but {they} only part of "
             sentence += f"the {move}."
+        for event in leads:
+            if event["id"] in less:
+                sentence += f" {event['label']} ran less in the later period "
+                sentence += f"({less[event['id']]})."
     elif kind == OVERLAP:
         headline = f"Can't separate yet: {len(leads)} changes landed together"
         first, *others = _together(leads)
@@ -1205,14 +1309,14 @@ def _verdict(
     return {"kind": kind, "headline": headline, "sentence": sentence}
 
 
-def _waterfall(change, kind, delta, leads, parts, rows) -> list[dict]:
+def _waterfall(change, kind, delta, leads, parts, rows, less=()) -> list[dict]:
     """Before, one step per measured part, the rest not explained, after.
     Changes that landed together share one step until a replay splits them."""
     before = float(change["segments"][0]["mean"])
     steps: list[dict] = [
         {
             "kind": "step",
-            "label": event["label"],
+            "label": event["label"] + (LESS if event["id"] in less else ""),
             "d": parts[event["id"]],
             "event_id": event["id"],
             "source": event["kind"],
@@ -1508,11 +1612,30 @@ def explain(
     if not noise and delta and lead is not None and lead_cmp is not None:
         if lead["kind"] in HELD_BY:
             reasons = _held_tools(fits, roles, comparisons, lead, lead_cmp, delta)
-    # Changes both of two compared stretches ran, about as much.
+    # Changes ruled out for holding none of the metric, though their groups
+    # differ the way it moved.
+    ruled = [e["id"] for e in fits if roles[e["id"]] == NOT_IT]
+    idle = {key for key in ruled if _read(comparisons.get(key), delta) == PARTLY}
+    # Changes both of two compared stretches ran, about as much, and the parts
+    # of the change that come from one the later stretch ran less.
     both: set[str] = set()
+    less: dict[str, str] = {}
     if stretch and not noise:
         both = {e["id"] for e in fits if _in_both(comparisons.get(e["id"]))}
         reasons.update({key: _alike(comparisons[key], units) for key in both})
+        away = {
+            e["id"]: _less(comparisons[e["id"]], units)
+            for e in fits
+            if ran_less(comparisons.get(e["id"]))
+        }
+        less = {key: away[key] for key in parts if key in away}
+        shown = {key: away[key] for key in [*less, *idle] if key in away}
+        reasons.update({key: {"reason": f"{RAN_LESS}: {shown[key]}"} for key in shown})
+        made_way = _made_way(fits, comparisons)
+        for key in ruled:
+            if key in made_way and key in away:
+                words = f"Made way for {made_way[key][1]}: {away[key]}"
+                reasons[key] = {"reason": words}
     strong = bool(lead_cmp and (lead_cmp.get("balance") or {}).get("balanced"))
     if kind == NOISE:
         # A last point outside the band is not ordinary ups and downs, so no
@@ -1539,11 +1662,7 @@ def explain(
     if users is not None and isinstance(mix, dict):
         waterfall = _users_waterfall(users, mix)
     elif kind != NOISE:
-        waterfall = _waterfall(change, kind, delta, leads, parts, rows)
-    # Changes ruled out for holding none of the metric, though their groups
-    # differ the way it moved.
-    ruled = (e["id"] for e in fits if roles[e["id"]] == NOT_IT)
-    idle = {key for key in ruled if _read(comparisons.get(key), delta) == PARTLY}
+        waterfall = _waterfall(change, kind, delta, leads, parts, rows, less)
     unread = [
         lane
         for lane in unchecked
@@ -1572,6 +1691,7 @@ def explain(
         bucket=bucket,
         stretch=stretch,
         both=both,
+        less=less,
     )
     if users is not None and isinstance(mix, dict):
         verdict = _users_verdict(users, mix, leads, unit)

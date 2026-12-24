@@ -248,9 +248,12 @@ def cause_word(result: dict) -> str | None:
     if family == explain.USERS:
         return NEW_REQUEST if NEW_REQUEST.lower() in headline.lower() else USERS_WORD
     if kind in (explain.CAUSE, explain.PARTIAL):
-        word = _event_label(result, result.get("cause_event_id"))
+        cause = str(result.get("cause_event_id") or "")
+        word = _event_label(result, cause)
         if not word:
             word = headline.split(" · ")[0].strip()
+        elif explain.ran_less((result.get("comparisons") or {}).get(cause)):
+            word = f"{word}{explain.LESS}"
         return _clip(word) or None
     return None
 

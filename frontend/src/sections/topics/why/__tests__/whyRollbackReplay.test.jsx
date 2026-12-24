@@ -142,6 +142,19 @@ describe("rollbackReleaseAction", () => {
     }
   });
 
+  it("does not undo a better release that the later period ran less of", () => {
+    const { result } = releaseExplanation();
+    const read = result.comparisons[PROMPT_EVENT];
+    const ran = (before, after) => ({
+      ...result,
+      comparisons: { [PROMPT_EVENT]: { ...read, shares: { before, after } } },
+    });
+    expect(rollbackReleaseAction(ran(0.8, 0.2), { worse: true })).toBeNull();
+    expect(rollbackReleaseAction(ran(0.2, 0.8), { worse: true })).toMatchObject(
+      { id: ROLLBACK_RELEASE },
+    );
+  });
+
   it("offers nothing for a prompt cause or a verdict that is not a cause", () => {
     expect(
       rollbackReleaseAction(explanation().result, { worse: true }),
