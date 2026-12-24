@@ -112,9 +112,13 @@ func newBudgetedKeyServer(t *testing.T, upstreamURL, budgetUSD string) (*Server,
 // release's pricing.
 const unbudgetedStreamKey = "sk-agentcc-budget-stream-key-0000000000003"
 
+// unscopedBudgetKey is a fourth key of the same org (cfg_4), with the budget
+// but no scopes: /v1/completions is outside "mcp,models".
+const unscopedBudgetKey = "sk-agentcc-budget-stream-key-0000000000004"
+
 // newBudgetedKeyServerProbed is newBudgetedKeyServer with unbudgetedStreamKey
-// added, and a probe (responses_stream_pricing_test.go's costProbe) of each
-// call's cost, usage and usage_estimated after the cost plugin priced it.
+// and unscopedBudgetKey added, and a probe
+// (responses_stream_pricing_test.go's costProbe) of each call's cost, usage and usage_estimated after the cost plugin priced it.
 func newBudgetedKeyServerProbed(t *testing.T, upstreamURL, budgetUSD string) (*Server, *ks.Spend, *costProbe) {
 	t.Helper()
 	meta := func() map[string]string {
@@ -129,6 +133,8 @@ func newBudgetedKeyServerProbed(t *testing.T, upstreamURL, budgetUSD string) (*S
 		{Name: "two", Key: budgetStreamKey2, KeyType: "internal", Metadata: meta()},
 		{Name: "three", Key: unbudgetedStreamKey, KeyType: "internal",
 			Metadata: map[string]string{"org_id": budgetStreamOrg, "scopes": "mcp,models"}},
+		{Name: "four", Key: unscopedBudgetKey, KeyType: "internal", Metadata: map[string]string{
+			"org_id": budgetStreamOrg, "budget_limit_usd": budgetUSD, "budget_period": "monthly"}},
 	}
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: upstreamURL, APIKey: "dummy", APIFormat: "openai", Models: []string{"gpt-4o"}}
 	registry, err := providers.NewRegistry(cfg)
@@ -240,13 +246,13 @@ func TestScopedKeyBudgetCountsABYOKChatStreamWithNoUsage(t *testing.T) {
 			t.Cleanup(mock.Close)
 			srv, spend := newBudgetedKeyServer(t, mock.URL, "0.000001")
 
-			if w := postAs(srv, budgetStreamKey, path, body); w.Code != http.StatusOK {
+			if w := postAs(srv, unscopedBudgetKey, path, body); w.Code != http.StatusOK {
 				t.Fatalf("first stream: %d %.200s", w.Code, w.Body.String())
 			}
-			if spent := keySpent(spend, "cfg_1", "0.000001"); spent <= 0 {
+			if spent := keySpent(spend, "cfg_4", "0.000001"); spent <= 0 {
 				t.Fatalf("a BYOK stream with no usage chunk spent %d micros", spent)
 			}
-			if w := postAs(srv, budgetStreamKey, path, body); w.Code != http.StatusPaymentRequired {
+			if w := postAs(srv, unscopedBudgetKey, path, body); w.Code != http.StatusPaymentRequired {
 				t.Fatalf("the next stream: %d %.200s, want 402", w.Code, w.Body.String())
 			}
 		})
@@ -280,12 +286,12 @@ func TestScopedKeyBudgetDoesNotCountAStreamThatBroughtNothing(t *testing.T) {
 				t.Cleanup(upstream.Close)
 				srv, spend, probe := newBudgetedKeyServerProbed(t, upstream.URL, "0.000001")
 				for call := range int32(2) {
-					w := postAs(srv, budgetStreamKey, path, body, "x-agentcc-timeout", "300ms")
+					w := postAs(srv, unscopedBudgetKey, path, body, "x-agentcc-timeout", "300ms")
 					if w.Code == http.StatusPaymentRequired || calls.Load() != call+1 {
 						t.Fatalf("call %d: %d %.200s, want it sent to the provider", call+1, w.Code, w.Body.String())
 					}
 				}
-				if spent := keySpent(spend, "cfg_1", "0.000001"); spent != 0 {
+				if spent := keySpent(spend, "cfg_4", "0.000001"); spent != 0 {
 					t.Errorf("the key spent %d micros, want 0", spent)
 				}
 				if run := probe.last(t, 2); run.usage != nil || run.cost != "" || run.usageEstimated != "" {
