@@ -24,13 +24,19 @@ def _note(note) -> str:
 @transaction.atomic
 def move_entry(user, entry: Entry, *, to_publisher=None, to_name=None, note) -> Entry:
     note = _note(note)
-    entry = locked_entry(entry)
-    target_publisher = entry.publisher
+    target_publisher = None
     if to_publisher not in (None, "", entry.publisher.handle):
-        found_publisher = Publisher.objects.filter(handle=to_publisher).first()
-        if found_publisher is None:
+        # Locked before the entry, the way a suspension takes them, so neither waits for the other.
+        handles = Publisher.objects.select_for_update(no_key=True)
+        target_publisher = handles.filter(handle=to_publisher).first()
+        if target_publisher is None:
             raise HubError("OMEGA_HUB_NOT_FOUND", 404, f"no publisher {to_publisher}")
-        target_publisher = found_publisher
+        if target_publisher.suspended_at is not None:
+            raise HubError(
+                "OMEGA_HUB_PUBLISHER_SUSPENDED", 409, "unsuspend the publisher first"
+            )
+    entry = locked_entry(entry)
+    target_publisher = target_publisher or entry.publisher
     name = to_name or entry.name
     if not reserved.NAME.match(name):
         raise HubError(

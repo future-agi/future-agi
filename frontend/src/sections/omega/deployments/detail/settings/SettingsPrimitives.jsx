@@ -354,6 +354,7 @@ export function DangerButton({
   description,
   color = "error",
   disabled = false,
+  describedBy,
   onConfirm,
   testId,
 }) {
@@ -372,6 +373,7 @@ export function DangerButton({
         variant="outlined"
         color={color}
         disabled={disabled}
+        aria-describedby={describedBy}
         onClick={() => ask(true)}
         data-testid={testId}
       >
@@ -401,6 +403,8 @@ DangerButton.propTypes = {
   description: PropTypes.string.isRequired,
   color: PropTypes.string,
   disabled: PropTypes.bool,
+  /** The ID of the text that says why it cannot be pressed. */
+  describedBy: PropTypes.string,
   onConfirm: PropTypes.func.isRequired,
   testId: PropTypes.string,
 };

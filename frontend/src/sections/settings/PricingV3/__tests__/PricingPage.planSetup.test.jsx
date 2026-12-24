@@ -310,7 +310,7 @@ describe("Plans page after the card page", () => {
     await openPage("");
     expect(notice()).toBeInTheDocument();
 
-    confirmation.reject({ statusCode: 503, result: "Try again later." });
+    confirmation.reject({ statusCode: 409, result: "It is over." });
     await tick(2000);
     expect(notice()).not.toBeInTheDocument();
     expect(upgradeTo("Team")).toBeEnabled();
@@ -662,6 +662,33 @@ describe("Plans page after the card page", () => {
       expect(yearlySwitch()).not.toBeChecked();
     });
 
+    it("leaves the yearly switch off when it was moved while the plan is set up", async () => {
+      plans = plansWithYearlyPrices;
+      await buy("Team", { yearly: true });
+      const { unmount } = await comeBackFromTheCardPage();
+      expect(yearlySwitch()).toBeChecked();
+      fireEvent.click(yearlySwitch());
+      confirmation.resolve(stillPending("team"));
+      await tick();
+      unmount();
+
+      await openPage("");
+      expect(yearlySwitch()).not.toBeChecked();
+    });
+
+    it("keeps the billing period when the bank asks in the first answer", async () => {
+      plans = plansWithYearlyPrices;
+      await buy("Team", { yearly: true });
+      const { unmount } = await comeBackFromTheCardPage();
+      confirmation.resolve(bankAsks);
+      await tick();
+      unmount();
+
+      await openPage("");
+      expect(notice()).not.toBeInTheDocument();
+      expect(yearlySwitch()).toBeChecked();
+    });
+
     // The browser keeps the page that is left and shows it again as it was.
     it.each(["Team", "Business"])(
       "offers the plans again after going back from the card page or the bank for %s",
@@ -939,14 +966,51 @@ describe("Plans page after the card page", () => {
   it("gives the buttons back at once when the purchase failed", async () => {
     await comeBackFromTheCardPage();
     plans = () => new Promise(() => {});
-    confirmation.reject({ statusCode: 503, result: "Try again later." });
+    confirmation.reject({ statusCode: 409, result: "It is over." });
     await tick();
 
     expect(notice()).not.toBeInTheDocument();
     expect(upgradeTo("Team")).toBeEnabled();
-    expect(enqueueSnackbar).toHaveBeenCalledWith(expect.any(String), {
+    expect(enqueueSnackbar).toHaveBeenCalledWith("It is over.", {
       variant: "error",
     });
+  });
+
+  it.each([
+    ["the connection breaks", new Error("Network Error")],
+    ["the server fails", { statusCode: 502 }],
+  ])(
+    "goes on waiting when %s, because the plan can still come",
+    async (_name, fault) => {
+      await buy("Team");
+      const { unmount } = await comeBackFromTheCardPage();
+      confirmation.reject(fault);
+      await tick(1000);
+      expect(messages()).toEqual([]);
+      expect(notice()).toHaveTextContent("We are setting up your plan");
+      expect(upgradeTo("Team")).toBeEnabled();
+
+      unmount();
+      await openPage("");
+      expect(notice()).toBeInTheDocument();
+      plans = () => Promise.resolve(plansOn("team"));
+      await tick(2000);
+      expect(screen.getByText("Current: Team")).toBeInTheDocument();
+      expect(notice()).not.toBeInTheDocument();
+      expect(successMessages()).toHaveLength(1);
+      expect(mockPut).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("does not confirm a purchase again after the page has found the plan", async () => {
+    await buy("Team");
+    const { unmount } = await comeBackFromTheCardPage();
+    plans = () => Promise.resolve(plansOn("team"));
+    await tick(61_000);
+    expect(screen.getByText("Current: Team")).toBeInTheDocument();
+
+    expect(window.location.search).toBe("");
+    unmount();
   });
 
   it.each([
