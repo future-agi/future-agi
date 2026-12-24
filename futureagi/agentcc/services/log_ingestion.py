@@ -1243,7 +1243,12 @@ def _is_platform_funded_entry(entry: Any) -> bool:
 
 
 def emit_gateway_log_bytes(
-    *, org_id: str, stored_bytes: int, storage_mode: str, rows: int
+    *,
+    org_id: str,
+    stored_bytes: int,
+    storage_mode: str,
+    rows: int,
+    event_id: str | None = None,
 ) -> Any:
     """Unified ``gateway_logs_gb`` producer for stored gateway request log bytes."""
     if stored_bytes <= 0 or storage_mode not in STORED_LOG_MODES:
@@ -1252,6 +1257,7 @@ def emit_gateway_log_bytes(
     from ee.usage.schemas.events import UsageEvent
     from ee.usage.services.emitter import emit
 
+    own_id: dict[str, Any] = {"event_id": event_id} if event_id else {}
     event = UsageEvent(
         org_id=str(org_id),
         event_type=BillingEventType.GATEWAY_LOG_BYTES,
@@ -1261,6 +1267,7 @@ def emit_gateway_log_bytes(
             "rows": int(rows),
             "bytes": int(stored_bytes),
         },
+        **own_id,
     )
     emit(event)
     return event
@@ -1598,7 +1605,12 @@ def _refused_by_usage_limit(entry) -> bool:
 
 
 def _meter_requests(org, *, entries, stored_bytes, storage_mode):
-    """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes."""
+    """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes.
+
+    The entries were not seen before, by request id. Their events get an id of
+    their own, so they are kept while Redis is away (see ``emit``). An entry
+    without a request id can come again, and nothing tells.
+    """
     if not entries and stored_bytes <= 0:
         return
     try:
@@ -1613,6 +1625,10 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.schemas.events import UsageEvent
         from ee.usage.services.emitter import emit
+
+        def own_id() -> dict[str, Any]:
+            named = all(str(e.get("request_id") or "").strip() for e in entries)
+            return {"event_id": str(uuid.uuid4())} if named else {}
 
         semantic_hits = sum(1 for e in entries if _is_semantic_cache_hit(e))
         exact_or_cond_hits = sum(
@@ -1640,6 +1656,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
                     event_type=BillingEventType.GATEWAY_REQUEST,
                     amount=regular_requests,
                     properties=props,
+                    **own_id(),
                 )
             )
         if semantic_hits > 0:
@@ -1649,6 +1666,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
                     event_type=BillingEventType.GATEWAY_CACHE_HIT,
                     amount=semantic_hits,
                     properties={"cache_status": "hit_semantic"},
+                    **own_id(),
                 )
             )
         emit_gateway_log_bytes(
@@ -1656,6 +1674,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
             stored_bytes=stored_bytes,
             storage_mode=storage_mode,
             rows=len(entries),
+            **own_id(),
         )
         if any(_refused_by_usage_limit(e) for e in entries):
             # The gateway reads limits that expire after an hour, and only

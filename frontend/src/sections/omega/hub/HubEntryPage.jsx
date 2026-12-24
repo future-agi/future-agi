@@ -673,6 +673,7 @@ export default function HubEntryPage() {
       nav={<HubNav />}
     >
       <EntryHeader
+        key={data.ref}
         entry={data}
         version={version}
         signedIn={signedIn}

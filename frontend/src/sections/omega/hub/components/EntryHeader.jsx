@@ -1,4 +1,4 @@
-import React, { useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Breadcrumbs from "@mui/material/Breadcrumbs";
@@ -222,10 +222,19 @@ function MoreMenu({
   const buttonId = useId();
   const menuId = useId();
   const [, setSearch] = useSearchParams();
+  // The answer to a yank can come late: whoever has left the page by then is
+  // not pulled back, and whoever went to another tab stays there.
+  const follow = useRef(null);
+  useEffect(() => {
+    follow.current = setSearch;
+    return () => {
+      follow.current = null;
+    };
+  }, [setSearch]);
   // The page stays on the version that was taken back, which says so and gives
   // the reason. The latest one left would offer the same step again.
   const onYanked = (taken) =>
-    setSearch(
+    follow.current?.(
       (search) => {
         const next = new URLSearchParams(search);
         next.set("version", taken);
