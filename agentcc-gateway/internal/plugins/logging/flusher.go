@@ -2022,7 +2022,11 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logs
 		err := lease.Drop(ctx, st.ID)
 		if err == nil {
 			f.countSpooledDrop(logspool.ReasonMAC, st.Batch)
-			slog.Error("log flusher: a spooled batch failed its integrity check and was dropped")
+			logs := 0
+			if st.Batch != nil {
+				logs = len(st.Batch.Entries)
+			}
+			slog.Error("log flusher: a spooled batch failed its integrity check and was dropped; it is damaged, or the key of the spool is another one than before", "logs", logs)
 		}
 		return onUnless(err)
 	case st.Delivered:
