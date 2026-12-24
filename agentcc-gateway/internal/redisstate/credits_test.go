@@ -451,6 +451,18 @@ func TestCreditStore_Redis_DeadHoldsDoNotPileUp(t *testing.T) {
 			t.Errorf("%d holds listed, want none", n)
 		}
 	})
+	t.Run("a refused call gives them back too", func(t *testing.T) {
+		cs, pass, _ := deadHolds(t)
+		for i := range 200 {
+			cs.ReserveKeyHold("key1", fmt.Sprint("dead-", i), 5_000, 5*time.Minute)
+		}
+		pass(6 * time.Minute)
+		for try, want := range []int64{-1, -1, 60_000} { // -1 is a refusal
+			if bal, _ := cs.ReserveKeyHold("key1", "next", 900_000, 5*time.Minute); bal != want {
+				t.Errorf("try %d: hold = %d, want %d", try+1, bal, want)
+			}
+		}
+	})
 	t.Run("one with each call", func(t *testing.T) {
 		cs, pass, listed := deadHolds(t)
 		most := int64(0)
@@ -471,40 +483,63 @@ func TestCreditStore_Redis_DeadHoldsDoNotPileUp(t *testing.T) {
 	})
 }
 
-// When Redis lost only the balance, an old hold does not make a new one out of
-// its own amount: the balance stays absent until it is seeded.
-func TestCreditStore_Redis_DeadHoldMakesNoBalance(t *testing.T) {
-	cs, pass, listed := deadHolds(t)
-	cs.ReserveKeyHold("key1", "dead", 400_000, 5*time.Minute)
-	cs.client.Redis().Del(context.Background(), cs.prefix+"key1")
-	pass(6 * time.Minute)
-	if bal, exists, err := cs.LookupBalance("key1"); exists || err != nil {
-		t.Errorf("LookupBalance = (%d, %v, %v), want an absent balance", bal, exists, err)
-	}
-	if n := listed(); n != 0 {
-		t.Errorf("%d holds listed, want none", n)
-	}
-	cs.SeedBalance("key1", 1_000_000)
-	pass(6 * time.Minute)
-	if bal, _ := cs.GetBalance("key1"); bal != 1_000_000 {
-		t.Errorf("balance after the seed = %d, want 1000000", bal)
+// Redis lost only the balance. An old hold makes no balance out of its own
+// amount, and adds nothing to the balance that is seeded later.
+func TestCreditStore_Redis_DeadHoldOfALostBalance(t *testing.T) {
+	for _, after := range []time.Duration{time.Minute, 7 * time.Minute, 24 * time.Hour} {
+		for _, read := range []bool{false, true} {
+			t.Run(fmt.Sprintf("seeded after %v, read before %v", after, read), func(t *testing.T) {
+				cs, pass, listed := deadHolds(t)
+				cs.ReserveKeyHold("key1", "dead", 400_000, 5*time.Minute)
+				cs.client.Redis().Del(context.Background(), cs.prefix+"key1")
+				pass(after)
+				if read {
+					if bal, exists, err := cs.LookupBalance("key1"); exists || err != nil {
+						t.Errorf("LookupBalance = (%d, %v, %v), want an absent balance", bal, exists, err)
+					}
+				}
+				if !cs.SeedBalance("key1", 1_000_000) {
+					t.Error("no balance seeded")
+				}
+				pass(6 * time.Minute)
+				if bal, _ := cs.GetBalance("key1"); bal != 1_000_000 || listed() != 0 {
+					t.Errorf("balance %d and %d holds listed, want 1000000 and none", bal, listed())
+				}
+			})
+		}
 	}
 }
 
-// A seeded balance has no hold deducted. So a hold taken from the balance that
-// Redis lost adds nothing to it. A seed that changes nothing keeps the holds.
-func TestCreditStore_Redis_SeedForgetsOnlyTheLostBalancesHolds(t *testing.T) {
-	cs, pass, listed := deadHolds(t)
-	cs.ReserveKeyHold("key1", "dead", 400_000, 5*time.Minute)
-	if cs.SeedBalance("key1", 5_000_000) || listed() != 1 {
-		t.Fatalf("a seed beside a balance changed it, or %d holds listed, want 1", listed())
-	}
-	cs.client.Redis().Del(context.Background(), cs.prefix+"key1")
-	if !cs.SeedBalance("key1", 1_000_000) {
-		t.Fatal("no balance seeded")
-	}
-	pass(6 * time.Minute)
-	if bal, _ := cs.GetBalance("key1"); bal != 1_000_000 {
-		t.Errorf("balance after the old hold ended = %d, want 1000000", bal)
-	}
+// Each gateway seeds at its start, while calls of the others run.
+func TestCreditStore_Redis_SeedDuringACall(t *testing.T) {
+	t.Run("the balance is there", func(t *testing.T) {
+		cs, _, _ := deadHolds(t)
+		cs.ReserveKeyHold("key1", "running", 400_000, 5*time.Minute)
+		if cs.SeedBalance("key1", 5_000_000) {
+			t.Error("the seed changed a balance that is there")
+		}
+		if bal, _ := cs.ReleaseKeyHold("key1", "running"); bal != 1_000_000 {
+			t.Errorf("balance after the release = %d, want 1000000", bal)
+		}
+	})
+	// The new balance does not have the hold deducted, so the call pays in full.
+	t.Run("the balance was lost", func(t *testing.T) {
+		cs, _, _ := deadHolds(t)
+		cs.ReserveKeyHold("key1", "running", 400_000, 5*time.Minute)
+		cs.client.Redis().Del(context.Background(), cs.prefix+"key1")
+		if !NewCreditStore(cs.client, cs.prefix).SeedBalance("key1", 1_000_000) {
+			t.Fatal("no balance seeded")
+		}
+		if bal, _ := cs.ReleaseKeyHold("key1", "running"); bal != 1_000_000 {
+			t.Errorf("balance after a release = %d, want 1000000", bal)
+		}
+		for range 2 {
+			if bal, _ := cs.SettleKeyHold("key1", "running", 300_000); bal != 700_000 {
+				t.Errorf("balance after the charge = %d, want 700000", bal)
+			}
+		}
+		if bal, _ := cs.ReleaseKeyHold("key1", "running"); bal != 700_000 {
+			t.Errorf("balance after a late release = %d, want 700000", bal)
+		}
+	})
 }
