@@ -7,6 +7,32 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Analytics counts requests without a stored log in every tab
+
+- While request logging is off, the gateway counts a request and stores no log.
+  The header, Usage and the overview counted those requests already. Cost,
+  Latency, Errors and Models read the stored logs only, so they showed less than
+  the header above them. They now count all requests.
+- The gateway counts by model, provider and key. In any other grouping, requests
+  without a stored log are in the group "unknown", and a line says how many.
+- Percentiles still need stored logs. The Latency tab says how many requests
+  they are from. Where no log is stored, they read "—" and not 0 ms.
+
+In the API, `cost-breakdown` has the new field `unstored_requests`,
+`error-breakdown` has `unstored_errors`, `latency-stats` has
+`summary.stored_requests`, and each row of `model-comparison` has
+`stored_requests`. In `latency-stats`, the minimum, the maximum and the
+percentiles are `null` for a period with requests and no stored log, and so is
+`guardrail_trigger_rate` for such a model in `model-comparison`.
+
+Proof: `test_every_tab_agrees_with_the_overview`,
+`test_the_average_counts_all_and_the_percentiles_the_stored`,
+`unstoredNote.test.jsx`, GW-E2E-089.
+
+**Who notices:** organizations that turned request logging off, for a part of
+the period or all of it. **What to do:** nothing. API callers that calculate
+with the latency fields should expect `null`.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
