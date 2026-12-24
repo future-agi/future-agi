@@ -36,6 +36,7 @@ SHIPPED = 7 * 24 + 6
 GONE = 9 * 24 + 18
 OLD, NEW = "gpt-4o", "gpt-5.1"
 VERSIONS = ("v1", "v2", "v3")
+RELEASES = ("Agent 1.8", "Agent 1.9")
 # What a session keeps each lane's value under.
 KEYS = {"prompt": "prompt_version", "agent": "service_version", "model": "model"}
 
@@ -147,6 +148,29 @@ def _shipped(lane, refs, version, hour):
     return lanes.event(lane, name, at, version, agent_lane.FROM_SPANS, version)
 
 
+def _rolled_back(project, sent, shipped, gone):
+    """The release markers of the second of RELEASES and of going back to the
+    first: the page's own (``sent`` "from the page") says it is a rollback, a
+    deploy's does not."""
+    old, new = RELEASES
+    rollback = {"kind_note": "rollback", "previous": new, "current": old}
+    by_page = sent == "from the page"
+    for name, hour, source, notes in (
+        (new, shipped, "api", {"previous": old, "current": new}),
+        (old, gone, "ui" if by_page else "api", rollback if by_page else {}),
+    ):
+        ChangeMarker.no_workspace_objects.create(
+            project=project,
+            organization_id=project.organization_id,
+            workspace_id=project.workspace_id,
+            kind="release",
+            name=name,
+            at=_hour(hour),
+            source=source,
+            metadata=notes,
+        )
+
+
 def _asked(project, metric, lane, found, days, bucket="day", **asked):
     """The question asked at the end of ``days``, read, compared and decided."""
     end = _hour(days * 24)
@@ -219,24 +243,10 @@ def test_a_release_rolled_back_is_named_once_the_rollback_is_recorded(
     """The team goes back to Agent 1.8 after two and a half days of 1.9, and
     the release marker of the rollback is named for 1.8: the page's own says
     it is a rollback, one that a pipeline sends for each deploy does not."""
-    old, new = "Agent 1.8", "Agent 1.9"
+    old, new = RELEASES
     ran = _one_after_another((0, old), (SHIPPED, new), (GONE, old))
     metric = _topic(observe_project, "service_version", ran, {old: 18, new: 12})
-    rollback = {"kind_note": "rollback", "previous": new, "current": old}
-    for name, hour, notes in (
-        (new, SHIPPED, {"previous": old, "current": new}),
-        (old, GONE, rollback if sent == "from the page" else {}),
-    ):
-        ChangeMarker.no_workspace_objects.create(
-            project=observe_project,
-            organization_id=observe_project.organization_id,
-            workspace_id=observe_project.workspace_id,
-            kind="release",
-            name=name,
-            at=_hour(hour),
-            source="ui" if name == old and notes else "api",
-            metadata=notes,
-        )
+    _rolled_back(observe_project, sent, SHIPPED, GONE)
     told = {}
     for days in range(10, 15):
         _, found = agent_lane.collect(observe_project, START, _hour(days * 24), None)
@@ -251,6 +261,34 @@ def test_a_release_rolled_back_is_named_once_the_rollback_is_recorded(
     assert {named for named, _, _ in told.values()} == {True}, told
     assert min(part for _, part, _ in told.values()) >= 0.9, told
     assert {gap for _, _, gap in told.values()} == {-30}, told
+
+
+@pytest.mark.parametrize("sent", ["from the page", "by a deploy"])
+def test_a_release_rolled_back_within_hours_is_not_all_of_a_worse_week(
+    observe_project, sent
+):
+    """Agent 1.9 ran for four hours of the Monday before the team went back to
+    1.8, and a tool fails from that evening on. Read by the day the drop
+    starts on the Monday, and 1.9 held 4 of the week's 168 hours: the time of
+    the rollback cuts the week no shorter, however it was recorded."""
+    old, new = RELEASES
+    shipped, gone = 7 * 24 + 10, 7 * 24 + 14
+    ran = _one_after_another((0, old), (shipped, new), (gone, old))
+    metric = _topic(
+        observe_project,
+        "service_version",
+        ran,
+        {old: 18, new: 12},
+        lost=lambda hour: 3 if hour >= 7 * 24 + 17 else 0,
+    )
+    _rolled_back(observe_project, sent, shipped, gone)
+    _, found = agent_lane.collect(observe_project, START, _hour(14 * 24), None)
+    result = _asked(observe_project, metric, "agent", found, 14)
+    assert result["change"]["onset"]["t"] == _hour(7 * 24).isoformat()
+    held = result["comparisons"][found[0]["id"]]["later_share"]
+    assert held == pytest.approx(4 / 168)
+    assert result["cause_event_id"] is None
+    assert 0 < _explained(result, found[0]) < 0.1
 
 
 def test_a_model_gone_back_to_through_another_provider_keeps_the_comparison(
