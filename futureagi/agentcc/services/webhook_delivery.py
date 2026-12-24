@@ -71,9 +71,10 @@ MAX_OPEN_POSTS_PER_ORG = 4
 # for up to TOTAL_POST_SECONDS and brought nothing.
 SLOW_POST_SECONDS = 5
 # The most POSTs that are open to the webhooks with this many slow failures in a
-# row or more, and to those of one organization. One since SLOW_LATELY_SECONDS or
-# less counts as one in a row, whatever came after it. So URLs that never answer
-# leave room for those that fail now and then, and both leave room for the others.
+# row or more, and to those of one organization. Among all of them, one since
+# SLOW_LATELY_SECONDS or less counts as one in a row, whatever came after it. So URLs
+# that never answer leave room for those that fail now and then, and both leave room
+# for the others. An organization keeps its places for its own that work again.
 SLOW_LIMITS = (
     # in a row, open, open for one organization
     (1, 9, 3),
@@ -355,6 +356,9 @@ class _SlowFailures:
         self._changed: set[Any] = set()
         self._cache_is_away = False
 
+    def in_a_row(self, webhook_id):
+        return self._known.get(webhook_id, (0, 0))[0]
+
     def of(self, webhook_id):
         """Those in a row, and at least one for a while after the last."""
         in_a_row, last = self._known.get(webhook_id, (0, 0))
@@ -495,17 +499,18 @@ class _Senders:
         of_org = [event for event in open_events if event.organization_id == org_id]
         if len(of_org) >= MAX_OPEN_POSTS_PER_ORG:
             return False
-        slow_failures = self._slow_failures.of(webhook_id)
-        return all(
-            self._slow_among(open_events, at_least) < limit
-            and self._slow_among(of_org, at_least) < limit_of_org
-            for at_least, limit, limit_of_org in SLOW_LIMITS
-            if slow_failures >= at_least
-        )
+        of, in_a_row = self._slow_failures.of, self._slow_failures.in_a_row
 
-    def _slow_among(self, events, at_least):
-        return sum(
-            self._slow_failures.of(event.webhook_id) >= at_least for event in events
+        def room(events, slow_failures, at_least, limit):
+            if slow_failures(webhook_id) < at_least:
+                return True
+            slow = [slow_failures(event.webhook_id) >= at_least for event in events]
+            return sum(slow) < limit
+
+        return all(
+            room(open_events, of, at_least, limit)
+            and room(of_org, in_a_row, at_least, limit_of_org)
+            for at_least, limit, limit_of_org in SLOW_LIMITS
         )
 
     def _open_post(self, event):

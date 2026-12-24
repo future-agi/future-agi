@@ -641,6 +641,18 @@ def test_a_webhook_with_many_slow_failures_in_a_row_gets_fewer_places(
     assert max(len(many & set(urls)) for urls in receiver.together) == many_together
 
 
+def test_webhooks_that_answer_only_some_requests_have_all_places_of_their_organization(
+    receiver, make_event, slow_failures, organization
+):
+    for n in range(6):
+        slow = _webhook(organization, f"slow{n}", f"https://slow{n}.example.com/x")
+        slow_failures.add(slow, 1, answered_since=True)
+        make_event("slow", webhook=slow)
+    receiver.on_post = _until(lambda: max(map(len, receiver.together)) >= 4)
+
+    assert deliver_webhook_events() == {"delivered": 6, "failed": 0}
+
+
 def test_slow_failures_in_a_row_are_counted_over_the_runs(
     receiver, make_event, slow_failures, organization, monkeypatch
 ):

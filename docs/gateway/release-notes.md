@@ -1092,11 +1092,12 @@ sooner than after 5 minutes still ends a test early.
   An event that becomes due while it waits for a slow URL is sent in the same
   run, however many events wait for that URL.
 - URLs of which a request failed after 5 seconds or more get at most 9 of the
-  12 requests, and at most 3 of the 4 of one organization, until 10 minutes
-  after the last such request, also when they accepted events in between. Those
-  whose last 5 requests all failed so get at most 6 and 2, until they accept an
-  event or fail in less than 5 seconds. So a URL that never answers leaves room
-  for one that fails now and then, and both leave room for the others.
+  12 requests until 10 minutes after the last such request, also when they
+  accepted events in between. Those whose last 5 requests all failed so get at
+  most 6, until they accept an event or fail in less than 5 seconds. So a URL that
+  never answers leaves room for one that fails now and then, and both leave room
+  for the others. In one organization, URLs whose last request failed so get at
+  most 3 of its 4 requests, and those whose last 5 did at most 2.
 - Many URLs that accept events, but only after some seconds, can still hold up
   others: they are not counted as failing.
 - One run sends at most 500 events of one webhook. Before, the 500 were for all
