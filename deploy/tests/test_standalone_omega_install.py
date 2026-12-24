@@ -62,10 +62,12 @@ elif args[:1] == ["pull"]:
     if args[-1] not in os.environ.get("FAKE_REGISTRY", "").split():
         sys.stderr.write("pull access denied\\n")
         sys.exit(1)
+elif args[:2] == ["volume", "inspect"]:
+    sys.exit(0 if args[-1] in os.environ.get("FAKE_VOLUMES", "").split() else 1)
 elif args[:1] == ["ps"] or args[:2] == ["volume", "ls"] or "down" in args:
     pass
 else:
-    # A project with no volumes, no containers and no configuration to print.
+    # A project with no containers and no configuration to print.
     sys.exit(1)
 """
 
@@ -117,6 +119,7 @@ class WithOmegaTests(unittest.TestCase):
         images: tuple[str, ...] = (),
         registry: str = "",
         old: str = "",
+        volumes: str = "",
         shell: dict[str, str] | None = None,
     ):
         self.calls_file.write_text("")
@@ -131,6 +134,7 @@ class WithOmegaTests(unittest.TestCase):
             FAKE_IMAGES=" ".join(images),
             FAKE_REGISTRY=registry,
             FAKE_OLD_RELEASES=old,
+            FAKE_VOLUMES=volumes,
             FAKE_DOCKER_CALLS=str(self.calls_file),
             **(shell or {}),
         )
@@ -217,8 +221,17 @@ class WithOmegaTests(unittest.TestCase):
             ("OMEGA_ALLOWED_ORIGINS=http://localhost:3100,https://ai.example.com", ""),
             ("OMEGA_REMOTE_BASE_URL=https://omega.example.com:8443", ""),
             ("OMEGA_ALLOWED_ORIGINS=http://[::1]:3000", ""),
+            ("OMEGA_ALLOWED_ORIGINS=https://ai.example.com/", ""),
+            ("OMEGA_ALLOWED_ORIGINS=https://ai.example.com/app", "without a path"),
+            ("OMEGA_REMOTE_BASE_URL=https://omega.example.com/base", ""),
             (
                 f"OMEGA_ALLOWED_ORIGINS={lan}\nOMEGA_GATEWAY_LOCAL_HOSTS=a, 192.0.2.10",
+                "",
+            ),
+            # Listed as the gateway reads it.
+            (f"OMEGA_ALLOWED_ORIGINS={lan}\nOMEGA_GATEWAY_LOCAL_HOSTS=a 192.0.2.10", ""),
+            (
+                "OMEGA_ALLOWED_ORIGINS=http://Box:3000\nOMEGA_GATEWAY_LOCAL_HOSTS=BOX",
                 "",
             ),
         ):
@@ -295,7 +308,7 @@ class WithOmegaTests(unittest.TestCase):
             # Quoted, with a note behind it.
             ('"./secrets.json" # mine', ""),
             ("./not-there.json", "names a file that is missing"),
-            # Compose takes this one for the name of a volume.
+            # Compose takes this one for the name of a volume, unlike `.keys/...`.
             ("secrets.json", "has to be an absolute path"),
         ):
             with self.subTest(value=value):
@@ -303,6 +316,54 @@ class WithOmegaTests(unittest.TestCase):
                 result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
                 self.assertEqual(result.returncode != 0, bool(said), self.output)
                 self.assertIn(said, self.output)
+
+    def test_a_setting_compose_accepts_does_not_stop_an_update(self) -> None:
+        home = self.checkout.parent / "home"
+        (home / "console").mkdir(parents=True)
+        (home / "console/console.html").write_text("<!doctype html>")
+        # With a Console build of its own, so that setting is read as well.
+        self.env_file.write_text(f"OMEGA_CONSOLE_STATIC_DIR={home}/console\n")
+        result = self.install("--no-up", images=(EE_IMAGE,))
+        self.assertEqual(result.returncode, 0, self.output)
+        installed = self.env_file.read_text()
+        self.assertIn("COMPOSE_PROFILES=omega,omega-ee\n", installed)
+        for line in (
+            "OMEGA_HOST_EVENTS_SECRETS_FILE=.futureagi-omega/host-events-secrets.json",
+            "OMEGA_CONSOLE_STATIC_DIR=~/console",
+            "OMEGA_CONSOLE_STATIC_DIR=${HOME}/console",
+            "OMEGA_EE_IMAGE=${MY_REGISTRY}/omega-ee:local",
+            "OMEGA_ASSERTION_ISSUER=${MY_ISSUER}",
+            "OMEGA_ALLOWED_ORIGINS=http://${MY_LAN}:3000",
+        ):
+            with self.subTest(line=line):
+                # The last line for a setting is the one that counts.
+                self.env_file.write_text(f"{installed}\n{line}\n")
+                result = self.run_script(
+                    "./bin/install",
+                    "-y",
+                    "--no-up",
+                    images=(EE_IMAGE,),
+                    shell={"HOME": str(home)},
+                )
+                self.assertEqual(result.returncode, 0, self.output)
+                self.assertIn("Omega can be added", self.output)
+
+    def test_what_a_setting_holds_is_not_printed(self) -> None:
+        # The output is kept in the install log.
+        secret = os.urandom(32).hex()
+        for name in (
+            "OMEGA_HOST_EVENTS_SECRETS_FILE",
+            "OMEGA_CONSOLE_STATIC_DIR",
+            "OMEGA_ALLOWED_ORIGINS",
+            "OMEGA_REMOTE_BASE_URL",
+            "OMEGA_ASSERTION_ISSUER",
+        ):
+            with self.subTest(setting=name):
+                self.env_file.write_text(f"{name}={secret}\n")
+                result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{name} has to ", self.output)
+                self.assertFalse(secret in self.output, "the value is in the output")
 
     def test_force_goes_on_and_does_not_say_that_nothing_changed(self) -> None:
         self.env_file.write_text("OMEGA_ASSERTION_ISSUER=http://localhost/omega\n")
@@ -432,6 +493,78 @@ class WithOmegaTests(unittest.TestCase):
             self.settings()["COMPOSE_FILE"],
             f"docker-compose.yml:{STANDALONE_OVERLAY}:docker-compose.override.yml",
         )
+
+    def test_without_omega_an_override_file_goes_along_as_well(self) -> None:
+        # COMPOSE_FILE in the shell is gone in the next one: .env has to have it.
+        override = self.checkout / "docker-compose.override.yml"
+        distributed = "docker-compose.distributed.yml"
+        # What marks an older Distributed install that recorded no COMPOSE_FILE.
+        volume = "futureagi_minio-data"
+        for has_override in (True, False):
+            override.unlink(missing_ok=True)
+            if has_override:
+                override.write_text("services: {}\n")
+            both = f"{distributed}:docker-compose.override.yml"
+            shells = (None, both, f"{distributed}:./docker-compose.override.yml")
+            for shell in shells if has_override else (None, distributed):
+                for update in (False, True):
+                    with self.subTest(
+                        has_override=has_override, shell=shell, update=update
+                    ):
+                        if not update:
+                            self.env_file.unlink(missing_ok=True)
+                        else:
+                            lines = self.env_file.read_text().splitlines(keepends=True)
+                            self.env_file.write_text(
+                                "".join(
+                                    line
+                                    for line in lines
+                                    if not line.startswith("COMPOSE_FILE=")
+                                )
+                            )
+                        result = self.run_script(
+                            "./bin/install",
+                            *(() if update else ("--distributed",)),
+                            "-y",
+                            "--no-up",
+                            volumes=volume if update else "",
+                            shell={"COMPOSE_FILE": shell} if shell else {},
+                        )
+                        self.assertEqual(result.returncode, 0, self.output)
+                        self.assertEqual(
+                            self.settings()["COMPOSE_FILE"],
+                            both if has_override else distributed,
+                        )
+                        self.assertNotIn("is NOT used", self.output)
+
+    def test_an_override_file_in_the_shell_goes_along_with_omega(self) -> None:
+        (self.checkout / "docker-compose.override.yml").write_text("services: {}\n")
+        files = f"docker-compose.yml:{STANDALONE_OVERLAY}:docker-compose.override.yml"
+        result = self.install(
+            "--no-up",
+            images=(EE_IMAGE, CONSOLE_IMAGE),
+            shell={"COMPOSE_FILE": files},
+        )
+        self.assertEqual(result.returncode, 0, self.output)
+        self.assertEqual(self.settings()["COMPOSE_FILE"], files)
+
+    def test_a_list_with_another_separator_is_read(self) -> None:
+        (self.checkout / "docker-compose.override.yml").write_text("services: {}\n")
+        for listed, said in (
+            ("docker-compose.yml,docker-compose.override.yml", ""),
+            (
+                "docker-compose.yml",
+                "set COMPOSE_FILE=docker-compose.yml,docker-compose.override.yml in",
+            ),
+        ):
+            with self.subTest(listed=listed):
+                self.env_file.write_text(
+                    f"COMPOSE_PATH_SEPARATOR=,\nCOMPOSE_FILE={listed}\n"
+                )
+                result = self.run_script("./bin/install", "-y", "--no-up")
+                self.assertEqual(result.returncode, 0, self.output)
+                self.assertEqual("is NOT used" in self.output, bool(said))
+                self.assertIn(said, self.output)
 
     def test_an_override_file_added_later_is_named_as_not_used(self) -> None:
         images = (EE_IMAGE, CONSOLE_IMAGE)
@@ -565,7 +698,8 @@ class OmegaReadinessTests(unittest.TestCase):
 
     def test_the_reason_a_service_gave_is_shown(self) -> None:
         refusal = (
-            "The file in OMEGA_HOST_EVENTS_SECRETS_FILE has no key named omega-1."
+            "The file in OMEGA_HOST_EVENTS_SECRETS_FILE has 1 key, and "
+            "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID (default: selfhost-1) names none of them."
         )
         output = self.wait(KEYS="id|exited|1|0|none|now", LOG=refusal)
         self.assertIn(f"exit code 1). It says: {refusal}", output)

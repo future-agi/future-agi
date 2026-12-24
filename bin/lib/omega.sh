@@ -21,7 +21,31 @@ OMEGA_PROBLEM=""
 # The service whose log says why, when one of them stops.
 OMEGA_SERVICE=""
 
+# A line of the check names the setting, not what it holds, except an image, a
+# path or a host: this output is kept in the install log.
 omega_lacks() { OMEGA_MISSING+=("$1"); }
+
+# Sets OMEGA_VALUE to VAR as Compose reads it, or to DEFAULT when it is empty.
+# Fails, after a line that says so, when VAR is made of another variable: the
+# installer cannot tell what Compose makes of it.
+omega_read() { # VAR [DEFAULT]
+  OMEGA_VALUE=""
+  if ! compose_env_interpolated "$1"; then
+    warn "  $1 is made of another variable, so the installer cannot check it"
+    return 1
+  fi
+  OMEGA_VALUE="${_ENV_RESOLVED:-${2:-}}"
+}
+
+# Sets OMEGA_PATH to the host path Compose mounts for VALUE. Fails for a value
+# Compose reads as the name of one of its volumes.
+omega_path() { # VALUE
+  case "$1" in
+    /*|.*) OMEGA_PATH="$1" ;;
+    "~/"*) OMEGA_PATH="$HOME/${1#"~/"}" ;;
+    *) return 1 ;;
+  esac
+}
 
 # Succeeds when PROFILE is in the comma-separated COMPOSE_PROFILES Compose uses.
 omega_profile_is_on() { # PROFILE
@@ -67,7 +91,8 @@ omega_builds_gateway() {
 # option of the installer builds these two: they come from Omega EE.
 omega_check_image() { # VAR DEFAULT WHAT BUILD_COMMAND
   local image
-  image=$(compose_env_value "$1" "$2")
+  if ! omega_read "$1" "$2"; then return 0; fi
+  image=$OMEGA_VALUE
   if docker image inspect "$image" >/dev/null 2>&1; then
     ok "  $3: $image"
   elif [[ "$image" == *:local ]]; then
@@ -138,18 +163,12 @@ omega_check_app() {
 # installer makes that file.
 omega_check_file() { # VAR
   local file
-  if ! compose_env_interpolated "$1"; then
-    warn "  $1 is made of another variable, so the installer cannot check the file it names"
+  if ! omega_read "$1" || [[ -z "$OMEGA_VALUE" ]]; then return 0; fi
+  if ! omega_path "$OMEGA_VALUE"; then
+    omega_lacks "$1 has to be an absolute path, or one that starts with ./"
     return 0
   fi
-  file=$_ENV_RESOLVED
-  case "$file" in
-    "") return 0 ;;
-    /*|./*|../*) ;;
-    "~/"*) file="$HOME/${file#"~/"}" ;;
-    # Compose reads such a name as one of its volumes.
-    *) omega_lacks "$1 has to be an absolute path, or one that starts with ./, and is $file"; return 0 ;;
-  esac
+  file=$OMEGA_PATH
   if [[ -d "$file" ]]; then
     omega_lacks "$1 names a folder: $file. Docker makes an empty one when a file it mounts is missing: remove it, then put the file there"
   elif [[ ! -s "$file" ]]; then
@@ -157,19 +176,31 @@ omega_check_file() { # VAR
   fi
 }
 
-# Addresses the gateway does not start with: one without http(s)://, or plain
-# http to another machine nobody listed.
+# TEXT as the gateway reads a list of names: in small letters, commas as spaces.
+omega_words() { # TEXT
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr ',\t' '  '
+}
+
+# Addresses the gateway does not start with: one without http(s)://, one with a
+# path where an origin belongs, or plain http to another machine nobody listed.
 omega_check_address() { # VAR
-  local address host listed
-  listed=",localhost,127.0.0.1,host.docker.internal,omega-ee,$(compose_env_value OMEGA_GATEWAY_LOCAL_HOSTS ""),"
-  for address in $(compose_env_value "$1" "" | tr ',' ' '); do
-    if [[ "$address" == http://\[::1\]* ]]; then continue; fi
+  local address host listed=" localhost 127.0.0.1 host.docker.internal omega-ee "
+  if ! omega_read OMEGA_GATEWAY_LOCAL_HOSTS; then return 0; fi
+  listed+="$(omega_words "$OMEGA_VALUE") "
+  if ! omega_read "$1"; then return 0; fi
+  for address in $(omega_words "$OMEGA_VALUE"); do
     host=${address#*://}
-    host=${host%%[/:]*}
+    host=${host%%[/?#]*}
     if [[ "$address" != http://?* && "$address" != https://?* ]]; then
-      omega_lacks "$1 has to be an address such as https://futureagi.example.com, and is $address"
-    elif [[ "$address" == http://* && "${listed// /}" != *",$host,"* ]]; then
-      omega_lacks "$1=$address is plain http to another machine. Use https, or add $host to OMEGA_GATEWAY_LOCAL_HOSTS in .env"
+      omega_lacks "$1 has to be an address such as https://futureagi.example.com"
+      continue
+    fi
+    if [[ "$1" == OMEGA_ALLOWED_ORIGINS && "${address#*://}" != "$host" && "${address#*://}" != "$host/" ]]; then
+      omega_lacks "$1 has to be an address without a path, such as https://futureagi.example.com"
+    fi
+    host=${host##*@}
+    if [[ "$address" == http://* && "$host" != \[::1\]* && "$listed" != *" ${host%%:*} "* ]]; then
+      omega_lacks "$1 has plain http to another machine. Use https, or add ${host%%:*} to OMEGA_GATEWAY_LOCAL_HOSTS in .env"
     fi
   done
 }
@@ -184,7 +215,7 @@ omega_keys_have_to_be_made() {
 
 # Everything Omega needs, checked in one go and before .env changes.
 omega_check() {
-  local dir issuer url var item public private
+  local var item public private
   step "Checking what Omega needs"
   OMEGA_MISSING=()
 
@@ -192,20 +223,20 @@ omega_check() {
     omega_check_image OMEGA_EE_IMAGE futureagi/omega-ee:local "Omega EE server" \
       "docker build -f deploy/Dockerfile -t futureagi/omega-ee:local ."
   else
-    url=$(compose_env_value OMEGA_REMOTE_BASE_URL "")
-    ok "  Omega EE server: yours at $url (OMEGA_REMOTE_BASE_URL)"
+    ok "  Omega EE server: your own (OMEGA_REMOTE_BASE_URL)"
   fi
   if omega_runs_console_bundle; then
     omega_check_image OMEGA_CONSOLE_STATIC_IMAGE futureagi/omega-console-static:local "Omega Console files" \
       "docker build --target console-static -f deploy/Dockerfile -t futureagi/omega-console-static:local ."
-  else
-    dir=$(compose_env_value OMEGA_CONSOLE_STATIC_DIR "")
-    if [[ -z "$dir" ]]; then
+  elif omega_read OMEGA_CONSOLE_STATIC_DIR; then
+    if [[ -z "$OMEGA_VALUE" ]]; then
       warn "  Omega Console files: neither the omega-console-bundle profile nor OMEGA_CONSOLE_STATIC_DIR is set, so the Console page stays empty"
-    elif [[ -s "$dir/console.html" || -s "$dir/index.html" ]]; then
-      ok "  Omega Console files: $dir"
+    elif ! omega_path "$OMEGA_VALUE"; then
+      omega_lacks "OMEGA_CONSOLE_STATIC_DIR has to be an absolute path, or one that starts with ./"
+    elif [[ -s "$OMEGA_PATH/console.html" || -s "$OMEGA_PATH/index.html" ]]; then
+      ok "  Omega Console files: $OMEGA_PATH"
     else
-      omega_lacks "OMEGA_CONSOLE_STATIC_DIR names a folder without the Console's console.html: $dir"
+      omega_lacks "OMEGA_CONSOLE_STATIC_DIR names a folder without the Console's console.html: $OMEGA_PATH"
     fi
   fi
 
@@ -223,9 +254,8 @@ omega_check() {
   fi
   omega_check_address OMEGA_ALLOWED_ORIGINS
   omega_check_address OMEGA_REMOTE_BASE_URL
-  issuer=$(compose_env_value OMEGA_ASSERTION_ISSUER "https://localhost/omega")
-  if [[ "$issuer" != https://?* ]]; then
-    omega_lacks "OMEGA_ASSERTION_ISSUER has to start with https://, and is $issuer"
+  if omega_read OMEGA_ASSERTION_ISSUER https://localhost/omega && [[ "$OMEGA_VALUE" != https://?* ]]; then
+    omega_lacks "OMEGA_ASSERTION_ISSUER has to start with https://"
   fi
   if omega_keys_have_to_be_made && ! command -v openssl >/dev/null 2>&1; then
     omega_lacks "openssl, which makes the key files, is not installed"
