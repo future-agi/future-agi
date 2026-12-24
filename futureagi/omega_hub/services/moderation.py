@@ -62,6 +62,8 @@ def _locked(version: Version) -> Version:
 def yank_version(user, version: Version, reason, *, by_maintainer: bool) -> Version:
     reason = text(reason, "reason", 4, 500)
     version = _locked(version)
+    if version.status == Version.Status.YANKED:
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, "This version is already yanked.")
     if version.status != Version.Status.APPROVED:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, f"version is {version.status}")
     version.status = Version.Status.YANKED
@@ -299,10 +301,11 @@ def suspend_publisher(user, publisher: Publisher, note) -> Publisher:
         publisher=publisher,
         data={"handle": publisher.handle},
     )
-    for entry in Entry.objects.filter(publisher=publisher).exclude(
-        status=Entry.Status.REMOVED
-    ):
-        remove_entry(user, entry, SUSPENSION_CATEGORY, note, suspended=publisher)
+    # All of them locked first: whoever changes one finishes, and what they did is seen here.
+    entries = Entry.objects.select_for_update().filter(publisher=publisher)
+    for entry in entries.order_by("pk"):
+        if entry.status != Entry.Status.REMOVED:
+            remove_entry(user, entry, SUSPENSION_CATEGORY, note, suspended=publisher)
     tokens.revoke_all_for_publisher(publisher, user)
     notify.moderation(
         "publisher suspended",
