@@ -2,7 +2,6 @@ import PropTypes from "prop-types";
 import { useSearchParams } from "react-router-dom";
 import { Skeleton, Stack, Typography } from "@mui/material";
 import { useRlAccess } from "src/api/rl-training/rlAccess";
-import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { TextLink } from "./RlTrainingGuide";
 import {
   RL_COMPARE_PARAM,
@@ -44,14 +43,11 @@ export default function RlTrainingTabBar({ envId }) {
       {access.isLoading ? (
         <Skeleton variant="text" width={340} sx={{ bgcolor: "divider" }} />
       ) : (
-        <OverflowTooltip title={line}>
-          <Typography
-            noWrap
-            sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
-          >
-            {line}
-          </Typography>
-        </OverflowTooltip>
+        <Typography
+          sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
+        >
+          {line}
+        </Typography>
       )}
       <TextLink onClick={openGrading}>{RL_HELP_COPY.grading.link}</TextLink>
     </Stack>
