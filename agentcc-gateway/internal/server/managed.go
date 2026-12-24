@@ -101,8 +101,11 @@ var (
 // refreshed or bundled), the managed providers' catalogs, and config.yaml's
 // overrides on top.
 func BuildModelDB(overrides map[string]modeldb.ModelOverride, cat *catalog.Store) *modeldb.ModelDB {
+	return buildModelDB(overrides, cat.Load())
+}
+
+func buildModelDB(overrides map[string]modeldb.ModelOverride, c *catalog.Catalog) *modeldb.ModelDB {
 	bundled := modeldb.BaseModels()
-	c := cat.Load()
 	if c == nil {
 		return modeldb.New(bundled, overrides)
 	}
@@ -142,17 +145,29 @@ func BuildModelDB(overrides map[string]modeldb.ModelOverride, cat *catalog.Store
 }
 
 // RefreshModelDB rebuilds the model database after a catalog refresh, keeping
-// the overrides of the config last loaded.
+// the last fetched price list and the overrides of the config last loaded.
 func (s *Server) RefreshModelDB() {
-	h := s.handlers
+	s.handlers.refreshModelDB(s.handlers.catalog.Load)
+}
+
+// refreshModelDB is RefreshModelDB with the managed catalog that load returns.
+// It calls load with modelDBMu held: a catalog that it read before another
+// refresh published must not be published after that one.
+func (h *Handlers) refreshModelDB(load func() *catalog.Catalog) {
 	if h.modelDB == nil {
+		return
+	}
+	h.modelDBMu.Lock()
+	defer h.modelDBMu.Unlock()
+	if h.catalogue != nil {
+		h.catalogue.SetManaged(load().ModelInfos())
 		return
 	}
 	var overrides map[string]modeldb.ModelOverride
 	if ov := h.modelOverrides.Load(); ov != nil {
 		overrides = *ov
 	}
-	h.modelDB.Store(BuildModelDB(overrides, h.catalog))
+	h.modelDB.Store(buildModelDB(overrides, load()))
 }
 
 // errDeferredRunUnavailable refuses a deferred run (async, scheduled) to a key

@@ -2,6 +2,7 @@ package meter
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -154,7 +155,7 @@ func ErrorMessageForMode(mode models.ContentMode, msg string, scrub func(string)
 
 // ErrorMessage is msg as a record keeps it: trimmed, scrubbed by scrub
 // (credentials, then the org's redactor), then cut to MaxErrorMessage
-// characters with NUL replaced (Column).
+// characters with NUL replaced (Column). A cut message ends with "…".
 func ErrorMessage(msg string, scrub func(string) string) string {
 	msg = strings.TrimSpace(msg)
 	if msg == "" {
@@ -162,6 +163,9 @@ func ErrorMessage(msg string, scrub func(string) string) string {
 	}
 	if scrub != nil {
 		msg = scrub(msg)
+	}
+	if utf8.RuneCountInString(msg) > MaxErrorMessage {
+		return Column(msg, MaxErrorMessage-1) + "…"
 	}
 	return Column(msg, MaxErrorMessage)
 }

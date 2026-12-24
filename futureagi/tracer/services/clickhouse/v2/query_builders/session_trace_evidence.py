@@ -67,6 +67,9 @@ from tracer.services.simulation_recordings import (
     TraceEvidence,
     TraceEvidenceUnavailable,
     TraceKey,
+    _require_row_settings_safe,
+    _statement_setting_columns_sql,
+    _statement_setting_scalar_columns_sql,
     evidence_aggregates_sql,
     evidence_row_elements,
     evidence_row_select_sql,
@@ -200,7 +203,7 @@ def _run(
     """The rows of one statement, or ``None`` where it overran a per-query
     cap (``is_cap_overrun``). Any other failure is raised."""
     try:
-        return execute(sql, params, settings, deadline.remaining_ms())
+        rows = execute(sql, params, settings, deadline.remaining_ms())
     except Exception as exc:  # noqa: BLE001 - only a cap overrun is kept
         if not is_cap_overrun(exc):
             raise
@@ -210,6 +213,9 @@ def _run(
             error_type=type(exc).__name__,
         )
         return None
+    for row in rows:
+        _require_row_settings_safe(row)
+    return rows
 
 
 def _inlined_bytes(value: Any) -> int:
@@ -367,7 +373,8 @@ class SessionTraceEvidenceQuery:
             ev_keys.ev_bucket AS ev_bucket,
             sum(ev_counts.ev_rows) AS ev_cell_rows,
             max(ev_counts.ev_rows) AS ev_cell_max_rows,
-            count() AS ev_cell_traces
+            count() AS ev_cell_traces,
+            {_statement_setting_columns_sql()}
         FROM ev_session_keys AS ev_keys
         INNER JOIN (
             SELECT project_id, trace_id, count() AS ev_rows
@@ -428,7 +435,8 @@ class SessionTraceEvidenceQuery:
             ev_read.evidence_rows AS evidence_rows,
             ev_read.evidence AS evidence,
             ev_named.ev_cell_bucket AS ev_bucket,
-            ev_named.ev_cell_sessions AS ev_sessions
+            ev_named.ev_cell_sessions AS ev_sessions,
+            {_statement_setting_scalar_columns_sql()}
         FROM (
             SELECT
                 project_id,
@@ -457,7 +465,8 @@ class SessionTraceEvidenceQuery:
             ev_counts.ev_trace_id AS ev_trace_id,
             ev_counts.ev_rows AS ev_rows,
             ev_named.ev_cell_bucket AS ev_bucket,
-            ev_named.ev_cell_sessions AS ev_sessions
+            ev_named.ev_cell_sessions AS ev_sessions,
+            {_statement_setting_scalar_columns_sql()}
         FROM (
             SELECT
                 project_id,

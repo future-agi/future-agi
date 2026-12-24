@@ -128,7 +128,7 @@ describe("Custom properties", () => {
     renderPage();
     expect(
       screen.getByText(
-        /checked when you test metadata.*does not enforce them on requests/,
+        /checked when you test metadata.*depends on the gateway key/,
       ),
     ).toBeInTheDocument();
   });

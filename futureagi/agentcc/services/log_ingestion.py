@@ -18,6 +18,7 @@ from agentcc.models import (
     AgentccRequestOutcome,
     AgentccSession,
 )
+from agentcc.services.cost_pricing import is_unpriced
 from agentcc.services.key_metadata import (
     KEY_BILLING_METADATA,
     PLATFORM_FUNDED_BILLING,
@@ -370,6 +371,19 @@ class _EntryKeys:
         return key_id, self._names.get(key_id, "")
 
 
+def _event_cost(entry):
+    """The cost a webhook reports: the one of the stored request log, or None
+    when nothing priced the request, so that a receiver cannot read it as free."""
+    if entry.get("cache_hit"):
+        return 0.0
+    metadata = entry.get("metadata")
+    source = entry.get("cost_source") or (
+        metadata.get("cost_source") if isinstance(metadata, dict) else None
+    )
+    cost = _compute_cost(entry)
+    return None if is_unpriced(source, cost) else float(cost)
+
+
 def _dispatch_webhook_events(org, logs, keys=None):
     from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
     from agentcc.services.notification_filters import matches, route_fields
@@ -427,9 +441,7 @@ def _dispatch_webhook_events(org, logs, keys=None):
             # says separately whether the match was Monitor-only.
             "guardrail_triggered": bool(entry.get("guardrail_triggered", False)),
             "guardrail_monitored": _monitor_only(entry),
-            "cost": 0.0
-            if bool(entry.get("cache_hit", False))
-            else float(entry.get("cost", 0) or 0),
+            "cost": _event_cost(entry),
         }
 
         for event_type in _event_types(entry):
@@ -1440,6 +1452,25 @@ def _ingest_unstored_logs(org, logs):
     return 0
 
 
+# The codes the gateway refuses a request with when the plan's own request
+# allowance is used up or a usage budget has paused requests
+# (plugins/quota/quota.go). It checks both before it calls a provider.
+_USAGE_REFUSAL_CODES = frozenset({"quota_exceeded", "usage_paused"})
+
+
+def _refused_by_usage_limit(entry) -> bool:
+    """The gateway refused the request because usage had reached a limit.
+
+    A provider can answer with the same words, and that request was made, so
+    the error has to be the gateway's own.
+    """
+    return (
+        _text(entry.get("error_code")) in _USAGE_REFUSAL_CODES
+        and _error_source(entry) == "gateway"
+        and _error_category(entry) != "provider"
+    )
+
+
 def _meter_requests(org, *, entries, stored_bytes, storage_mode):
     """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes."""
     if not entries and stored_bytes <= 0:
@@ -1463,7 +1494,13 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
             for e in entries
             if _classify_cache_hit(e) in ("hit_exact", "hit_conditional")
         )
-        regular_requests = len(entries) - semantic_hits
+        # A refused try is not a use. Counted, it would push the usage further
+        # over the very limit that refused it.
+        regular_requests = sum(
+            1
+            for e in entries
+            if not _is_semantic_cache_hit(e) and not _refused_by_usage_limit(e)
+        )
 
         if regular_requests > 0:
             props: dict[str, Any] = {"batch_size": len(entries)}
@@ -1494,6 +1531,12 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
             storage_mode=storage_mode,
             rows=len(entries),
         )
+        if any(_refused_by_usage_limit(e) for e in entries):
+            # The gateway reads limits that expire after an hour, and only
+            # counted usage renews them. An organization that is refused has none.
+            from ee.usage.services.metering import publish_quotas_for_org
+
+            publish_quotas_for_org(str(org.id))
     except Exception:  # noqa: BLE001 - metering failure must not break log ingestion
         logger.warning(
             "gateway_usage_metering_failed",
