@@ -2737,11 +2737,13 @@ test("both workflows record and upload each shard's pulled images under one name
     report.includes("`stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`"),
   );
   assert.ok(report.includes("checkStackImages(images, attempts);"));
-  // Every image a build tags is marked built in the record. E2E CI builds
-  // its five from e2e/stack/docker-bake.hcl and wraps two of them.
+  // Every image a build tags is marked built in the record, whatever its name:
+  // one left out differs on every shard and refuses every re-run of failed jobs.
+  // E2E CI builds its five from e2e/stack/docker-bake.hcl, wraps two of them
+  // and builds the attachment byte store itself.
   for (const [file, count] of [
-    ["e2e-ci.yml", 2],
-    ["e2e-stack-profile.yml", 5],
+    ["e2e-ci.yml", 3],
+    ["e2e-stack-profile.yml", 6],
     ["../../e2e/stack/docker-bake.hcl", 5],
   ]) {
     const text = readFileSync(
@@ -2751,7 +2753,7 @@ test("both workflows record and upload each shard's pulled images under one name
     const tagged = new Set(
       [
         ...text.matchAll(
-          /(?:tags: |-t "|tags\s*=\s*\[")(futureagi\/[a-z-]+):(?:\$\{\{ env\.IMAGE_TAG \}\}|\$IMAGE_TAG|\$\{IMAGE_TAG\})/g,
+          /(?:tags: |-t "|tags\s*=\s*\[")([a-z0-9][a-z0-9._\/-]*):(?:\$\{\{ env\.IMAGE_TAG \}\}|\$IMAGE_TAG|\$\{IMAGE_TAG\})/g,
         ),
       ].map((m) => m[1]),
     );

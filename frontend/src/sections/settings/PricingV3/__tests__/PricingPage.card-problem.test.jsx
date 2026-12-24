@@ -174,8 +174,8 @@ describe("a payment that does not go through", () => {
   });
 
   it("gives any other reason once, without sending people to their card", async () => {
-    const reason = "Another plan change is in progress.";
-    answerWith(() => Promise.reject(refusal(409, reason)));
+    const reason = "Your plan already has the Security Pack.";
+    answerWith(() => Promise.reject(refusal(400, reason)));
     await renderPlans("business");
     await addSecurityPack();
 

@@ -17,13 +17,13 @@ type Liability struct {
 // Not dispatched                         -> release reservation
 // Definitive provider rejection, no bill -> release attempt
 // Complete reported usage/cost            -> reported exact charge
-// Anything else                          -> full admitted hold
-func ResolveLiability(dispatched, providerRejected, billingEvidence bool, reported *Liability, hold int64) Liability {
+// Anything else                          -> withoutUsage, never above the hold
+func ResolveLiability(dispatched, providerRejected, billingEvidence bool, reported *Liability, withoutUsage int64) Liability {
 	if !dispatched || (providerRejected && !billingEvidence) {
 		return Liability{Released: true}
 	}
 	if reported != nil {
 		return *reported
 	}
-	return Liability{UpstreamMicros: hold, BilledMicros: hold, Estimated: true}
+	return Liability{UpstreamMicros: withoutUsage, BilledMicros: withoutUsage, Estimated: true}
 }

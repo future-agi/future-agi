@@ -36,10 +36,12 @@ from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.request_log import AgentccRequestLog
 from agentcc.org_config_defaults import default_cost_tracking_config
 from agentcc.services.config_push import (
+    lock_org_payload,
     push_org_config,
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import lock_org_config_writer
+from agentcc.services.org_config_writer import lock_org
 from tfc.utils.audit import log_audit
 
 if TYPE_CHECKING:
@@ -413,17 +415,37 @@ def parse_settings_change(body: Mapping[str, object]) -> ManagedToolSettingsChan
     return change
 
 
+def tool_policy_switch_error(tool_policy: object, stored: object) -> str | None:
+    """Why a save may not set ``tool_policy.managed``, or None.
+
+    The gateway reads the switch from ``tools.managed``. A value the active
+    version still holds may be sent back unchanged."""
+    sent = tool_policy.get("managed") if isinstance(tool_policy, Mapping) else None
+    kept = stored.get("managed") if isinstance(stored, Mapping) else None
+    if sent is None or sent == kept:
+        return None
+    return (
+        "tool_policy.managed cannot be set here. Turn managed tools on or off with "
+        "PUT /agentcc/managed-tools/settings/?workspace=<workspace id>."
+    )
+
+
 def apply_settings_change(
     org: Organization | None,
     workspace: Workspace | None,
     change: ManagedToolSettingsChange,
     actor: User | None,
 ) -> AgentccOrgConfig:
-    """Persist ``change`` as a new active ``AgentccOrgConfig`` version and audit it."""
+    """Persist ``change`` as a new active ``AgentccOrgConfig`` version and audit it.
+
+    Raises ``OrgConfigRejected`` when the gateway cannot accept the result."""
     if org is None or workspace is None or workspace.organization_id != org.pk:
         raise UsageQueryError("workspace", "Workspace not found in organization.")
 
     with transaction.atomic():
+        # Every config writer takes one of these, and some take two, in this order.
+        lock_org(org.pk)
+        lock_org_payload(org.pk)
         lock_org_config_writer(org)
         current = (
             AgentccOrgConfig.no_workspace_objects.select_for_update()
