@@ -510,12 +510,39 @@ class TestAssignFact:
         assert assign.assign_fact(project, fact, short) == {"short": None}
         assert _row(fact, "short").topic_id is None
 
-    def test_what_is_read_for_the_map_alone_is_never_sorted(self, project, topics):
-        """It has no topics and never will: no row for each session."""
+    def test_what_is_read_for_the_map_is_sorted_only_where_it_has_topics(
+        self, project, topics
+    ):
         did = summarise.resolve_lenses(["did"])
-        fact = _fact(project, "s1", E1)
+        fact = store.upsert_fact(
+            project,
+            "sessions",
+            "s1",
+            started_at=timezone.now(),
+            lens_readings={"did": {"answer": "Looked up the order"}},
+            embeddings={"did": E1},
+            embed_model="hash-v1",
+        )
+        # Set up with the map off, it has none, and no session gets a row.
         assert assign.assign_fact(project, fact, did) == {}
         assert not TopicAssignment.objects.filter(fact=fact).exists()
+        # Set up with the map on, it has some, and each new session goes there:
+        # by its vector, or where the model said.
+        looked, wrote = (
+            Topic.objects.create(project=project, lens="did", name=name)
+            for name in ("Looked up an order", "Wrote a text")
+        )
+        rows = [
+            {"topic_id": str(looked.pk), "vector": E1},
+            {"topic_id": str(wrote.pk), "vector": E2},
+        ]
+        store.write_centroids(project, "did", 1, rows, "hash-v1")
+        assert assign.assign_fact(project, fact, did) == {"did": str(looked.pk)}
+        said = {"did": {"s1": (str(wrote.pk), None)}}
+        assert assign.assign_fact(project, fact, did, chosen=said) == {
+            "did": str(wrote.pk)
+        }
+        assert _row(fact, "did").topic_id == wrote.pk
 
     def test_a_hidden_topic_takes_nothing(self, project, topics):
         refund, _ = topics
