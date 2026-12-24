@@ -104,7 +104,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), timeout)
+	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, timeout, isStream)
 	defer cancel()
 
 	// An accepted native-only restriction binds before selection. Unrestricted
@@ -847,6 +847,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		usage.Write(ev.Raw)
 		output.Write(ev.Raw)
 		if readErr != nil && readErr != io.EOF {

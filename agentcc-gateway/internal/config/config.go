@@ -1286,11 +1286,12 @@ type CacheConfig struct {
 	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
-// SemanticCacheConfig controls semantic similarity caching.
+// SemanticCacheConfig controls the text-match (L2) cache, which answers a
+// prompt from a stored one with the same words in the same order.
 type SemanticCacheConfig struct {
 	Enabled    bool           `yaml:"enabled" json:"enabled"`
 	Backend    string         `yaml:"backend" json:"backend"`     // "memory" (default), "qdrant", "weaviate", "pinecone"
-	Threshold  float64        `yaml:"threshold" json:"threshold"` // 0.0-1.0 cosine similarity
+	Threshold  float64        `yaml:"threshold" json:"threshold"` // accepted, has no effect
 	Dimensions int            `yaml:"dimensions" json:"dimensions"`
 	MaxEntries int            `yaml:"max_entries" json:"max_entries"`
 	Qdrant     QdrantConfig   `yaml:"qdrant" json:"qdrant"`
