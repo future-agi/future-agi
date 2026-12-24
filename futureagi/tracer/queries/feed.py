@@ -4846,7 +4846,9 @@ def get_deep_analysis(
         .order_by("-analysis_date")
         .first()
     )
-    status = deep_analysis_state.status(str(trace_id), has_analysis=bool(analysis))
+    status = deep_analysis_state.status(
+        str(trace_id), project_id=project_id, has_analysis=bool(analysis)
+    )
 
     if not analysis or status != "done":
         return DeepAnalysisResponse(
@@ -4936,7 +4938,7 @@ def dispatch_deep_analysis(
     # Atomic claim (cache.add): a second click while a run is in flight gets
     # False and returns ``running`` without re-dispatching. ``force`` re-runs
     # even mid-flight (the marker is already set, so the guard is skipped).
-    claimed = deep_analysis_state.set_running(str(trace_id))
+    claimed = deep_analysis_state.set_running(str(trace_id), project_id=project_id)
     if not claimed and not force:
         return DeepAnalysisDispatchResponse(status="running", trace_id=str(trace_id))
 
