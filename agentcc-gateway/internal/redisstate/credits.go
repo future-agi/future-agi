@@ -146,6 +146,8 @@ return new_bal
 
 // keyReleaseHoldScript idempotently releases an active hold, refunding its
 // reserved microdollars back to bal_key if not already expired or settled.
+// It returns {1, balance}, or {0, 0} for a balance that Redis lost: the hold
+// went with it, and a refund would make a balance that holds nothing else.
 var keyReleaseHoldScript = redis.NewScript(`
 local bal_key = KEYS[1]
 local holds_key = KEYS[2]
@@ -154,20 +156,26 @@ local hold_id = ARGV[1]
 local now_ms = tonumber(ARGV[2])
 ` + keyHoldSweepLua + `
 local held = tonumber(redis.call('HGET', holds_key, hold_id))
-if not held then
-    return tonumber(redis.call('GET', bal_key) or '0')
+if held then
+    redis.call('HDEL', holds_key, hold_id)
+    redis.call('ZREM', holdexp_key, hold_id)
 end
-redis.call('HDEL', holds_key, hold_id)
-redis.call('ZREM', holdexp_key, hold_id)
-if held > 0 then
-    return redis.call('INCRBY', bal_key, held)
+local raw = redis.call('GET', bal_key)
+if not raw then
+    return {0, 0}
 end
-return tonumber(redis.call('GET', bal_key) or '0')
+if held and held > 0 then
+    return {1, redis.call('INCRBY', bal_key, held)}
+end
+return {1, tonumber(raw) or 0}
 `)
 
 // keySettleHoldScript idempotently settles a hold against actual spend.
 // If the hold already expired and was reclaimed, delta = actual (no double
 // refund or lost charge). Repeated retries with the same hold_id are no-ops.
+// It returns {1, balance}, or {0, 0} for a balance that Redis lost. The charge
+// is not booked then, so that the caller can send it again; its hold is
+// forgotten, because the next balance does not have it deducted.
 var keySettleHoldScript = redis.NewScript(`
 local bal_key = KEYS[1]
 local holds_key = KEYS[2]
@@ -181,8 +189,14 @@ if not actual or actual < 0 then
     actual = 0
 end
 ` + keyHoldSweepLua + `
+local raw = redis.call('GET', bal_key)
+if not raw then
+    redis.call('HDEL', holds_key, hold_id)
+    redis.call('ZREM', holdexp_key, hold_id)
+    return {0, 0}
+end
 if redis.call('HEXISTS', settled_key, hold_id) == 1 then
-    return tonumber(redis.call('GET', bal_key) or '0')
+    return {1, tonumber(raw) or 0}
 end
 local held = tonumber(redis.call('HGET', holds_key, hold_id) or '0')
 redis.call('HDEL', holds_key, hold_id)
@@ -193,12 +207,24 @@ if settled_ttl > 0 then
 end
 local delta = actual - held
 if delta > 0 then
-    return redis.call('DECRBY', bal_key, delta)
+    return {1, redis.call('DECRBY', bal_key, delta)}
 elseif delta < 0 then
-    return redis.call('INCRBY', bal_key, -delta)
+    return {1, redis.call('INCRBY', bal_key, -delta)}
 end
-return tonumber(redis.call('GET', bal_key) or '0')
+return {1, tonumber(raw) or 0}
 `)
+
+// balanceReply reads a script's {exists, balance}.
+func balanceReply(cmd *redis.Cmd) (balance int64, exists bool, err error) {
+	res, err := cmd.Int64Slice()
+	if err != nil {
+		return 0, false, err
+	}
+	if len(res) != 2 {
+		return 0, false, fmt.Errorf("unexpected balance reply length: %d", len(res))
+	}
+	return res[1], res[0] != 0, nil
+}
 
 // LookupBalance atomically sweeps expired managed-key holds and reads the
 // balance key, distinguishing a missing key from an explicit zero balance:
@@ -214,20 +240,12 @@ func (s *CreditStore) LookupBalance(keyID string) (balance int64, exists bool, e
 	defer cancel()
 
 	balKey, holdsKey, holdExpKey, _ := s.holdKeys(keyID)
-	err = s.client.Do(func(rdb redis.UniversalClient) error {
-		res, runErr := keyGetBalanceSweepScript.Run(ctx, rdb,
+	err = s.client.Do(func(rdb redis.UniversalClient) (err error) {
+		balance, exists, err = balanceReply(keyGetBalanceSweepScript.Run(ctx, rdb,
 			[]string{balKey, holdsKey, holdExpKey},
 			s.nowTime().UnixMilli(),
-		).Int64Slice()
-		if runErr != nil {
-			return runErr
-		}
-		if len(res) != 2 {
-			return fmt.Errorf("unexpected balance sweep reply length: %d", len(res))
-		}
-		exists = res[0] != 0
-		balance = res[1]
-		return nil
+		))
+		return err
 	})
 	if err != nil {
 		return -1, false, err
@@ -415,18 +433,19 @@ func (s *CreditStore) SetBalance(keyID string, micros int64) bool {
 }
 
 // SeedBalance sets the credit balance only if the key does not already exist
-// in Redis (SETNX). Used at startup to populate Redis from Postgres without
-// overwriting balances that real traffic may have modified.
-// Returns true if the value was set (key was new), false otherwise.
-func (s *CreditStore) SeedBalance(keyID string, micros int64) bool {
+// in Redis (SETNX), so never over one that real traffic may have modified. The
+// gateway sends a key's credit_balance from its config file, at its start or,
+// when Redis did not answer then, later.
+// seeded is true if the value was set (key was new). answered is false when
+// Redis did not say whether the key has a balance.
+func (s *CreditStore) SeedBalance(keyID string, micros int64) (seeded, answered bool) {
 	if s.client == nil || !s.client.Available() {
-		return false
+		return false, false
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	var seeded bool
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
 		balKey, holdsKey, holdExpKey, _ := s.holdKeys(keyID)
 		n, err := keySeedScript.Run(ctx, rdb, []string{balKey, holdsKey, holdExpKey}, micros).Int()
@@ -439,9 +458,9 @@ func (s *CreditStore) SeedBalance(keyID string, micros int64) bool {
 
 	if err != nil {
 		slog.Debug("redis credit seed failed", "key", keyID, "error", err)
-		return false
+		return false, false
 	}
-	return seeded
+	return seeded, true
 }
 
 // ReserveKeyHold atomically sweeps expired holds, verifies balance >= amount,
@@ -480,63 +499,55 @@ func (s *CreditStore) ReserveKeyHold(keyID, holdID string, amount int64, ttl tim
 }
 
 // ReleaseKeyHold idempotently releases an active TTL hold and refunds its
-// reserved microdollars if it has not already expired or been settled.
-func (s *CreditStore) ReleaseKeyHold(keyID, holdID string) (int64, bool) {
+// reserved microdollars if it has not already expired or been settled. exists
+// is false when Redis has no balance for the key; nothing is refunded then.
+func (s *CreditStore) ReleaseKeyHold(keyID, holdID string) (balance int64, exists, ok bool) {
 	if s.client == nil || !s.client.Available() || holdID == "" {
-		return -1, false
+		return -1, false, false
 	}
-	var result int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
 	balKey, holdsKey, holdExpKey, _ := s.holdKeys(keyID)
-	err := s.client.Do(func(rdb redis.UniversalClient) error {
-		res, err := keyReleaseHoldScript.Run(ctx, rdb,
+	err := s.client.Do(func(rdb redis.UniversalClient) (err error) {
+		balance, exists, err = balanceReply(keyReleaseHoldScript.Run(ctx, rdb,
 			[]string{balKey, holdsKey, holdExpKey},
 			holdID, s.nowTime().UnixMilli(),
-		).Int64()
-		if err != nil {
-			return err
-		}
-		result = res
-		return nil
+		))
+		return err
 	})
 	if err != nil {
 		slog.Debug("redis credit release-hold failed", "key", keyID, "error", err)
-		return -1, false
+		return -1, false, false
 	}
-	return result, true
+	return balance, exists, true
 }
 
-// SettleKeyHold idempotently settles a TTL hold against actualMicros.
-func (s *CreditStore) SettleKeyHold(keyID, holdID string, actualMicros int64) (int64, bool) {
+// SettleKeyHold idempotently settles a TTL hold against actualMicros. exists is
+// false when Redis has no balance for the key; the charge is not booked then.
+func (s *CreditStore) SettleKeyHold(keyID, holdID string, actualMicros int64) (balance int64, exists, ok bool) {
 	if s.client == nil || !s.client.Available() || holdID == "" {
-		return -1, false
+		return -1, false, false
 	}
 	if actualMicros < 0 {
 		actualMicros = 0
 	}
-	var result int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
 	balKey, holdsKey, holdExpKey, settledKey := s.holdKeys(keyID)
-	err := s.client.Do(func(rdb redis.UniversalClient) error {
-		res, err := keySettleHoldScript.Run(ctx, rdb,
+	err := s.client.Do(func(rdb redis.UniversalClient) (err error) {
+		balance, exists, err = balanceReply(keySettleHoldScript.Run(ctx, rdb,
 			[]string{balKey, holdsKey, holdExpKey, settledKey},
 			holdID, actualMicros, s.nowTime().UnixMilli(), int64(3600),
-		).Int64()
-		if err != nil {
-			return err
-		}
-		result = res
-		return nil
+		))
+		return err
 	})
 	if err != nil {
 		slog.Debug("redis credit settle-hold failed", "key", keyID, "error", err)
-		return -1, false
+		return -1, false, false
 	}
-	return result, true
+	return balance, exists, true
 }
 
 // HasBalance reports whether a balance is stored for keyID at all. Callers
