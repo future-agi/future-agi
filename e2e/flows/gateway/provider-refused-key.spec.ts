@@ -19,8 +19,8 @@ test('GW-E2E-082: A provider key that the provider refuses does not silently rep
     userGoal: 'A platform engineer who pastes a wrong provider key is told so and keeps the working key',
     steps: [
       'create a provider with a saved key and open its Edit dialog',
-      'choose Update key and type a key that the provider refuses',
-      'press Save changes, then Go back',
+      'choose Update key, type a key that the provider refuses and press Save changes before its answer',
+      'read the answer of the provider, then press Go back',
       'press Save changes again and choose Save this key anyway',
     ],
     backendChecks: [
@@ -29,7 +29,7 @@ test('GW-E2E-082: A provider key that the provider refuses does not silently rep
     ],
     browserChecks: [
       'the API key field says that the provider refused the key and that the saved key stays in use',
-      'Save changes asks before anything is sent',
+      'Save changes waits for the answer about the key and asks before anything is sent',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
@@ -55,10 +55,13 @@ test('GW-E2E-082: A provider key that the provider refuses does not silently rep
   // The stack has no provider that can refuse a key, so the browser gets the answer the API
   // gives for one (AgentccProviderCredentialViewSet.fetch_models). Every other call is real.
   let lookups = 0;
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
   await page.route(`**${FETCH_MODELS}`, async (route: Route) => {
     const body = route.request().postDataJSON() as { api_key?: string };
     if (body.api_key !== refusedKey) return route.fallback();
     lookups += 1;
+    await answered;
     const message = 'Provider denied model lookup. Check the API key and permissions.';
     return route.fulfill({
       status: 502,
@@ -76,16 +79,21 @@ test('GW-E2E-082: A provider key that the provider refuses does not silently rep
   await expect(dialog.locator('.MuiAutocomplete-tag')).toHaveText([model], { timeout: UI_READY });
   await dialog.getByRole('button', { name: 'Update key' }).click();
   await dialog.getByLabel(/^API key/).fill(refusedKey);
-  await expect(dialog.getByText('The provider refused this key.')).toContainText(
-    'The saved key stays in use until you save a new one.', { timeout: UI_READY });
-  expect(lookups).toBeGreaterThan(0);
 
+  // Saved before the provider has answered: Save waits for the answer.
   const save = dialog.getByRole('button', { name: 'Save changes', exact: true });
   const question = page.getByRole('dialog').filter({ hasText: 'Replace the saved key with a refused one?' });
   await save.click();
+  await expect(dialog.getByRole('button', { name: 'Checking the key...', exact: true })).toBeVisible();
+  await expect.poll(() => lookups).toBeGreaterThan(0);
+  await expect(question).toBeHidden();
+  expect(updates).toBe(0);
+  answer();
   await expect(question).toBeVisible();
   await question.getByRole('button', { name: 'Go back', exact: true }).click();
   await expect(question).toBeHidden();
+  await expect(dialog.getByText('The provider refused this key.')).toContainText(
+    'The saved key stays in use until you save a new one.', { timeout: UI_READY });
   expect(updates).toBe(0);
   expect((await saved()).key_hint?.fragment).toMatch(/1111$/);
 
