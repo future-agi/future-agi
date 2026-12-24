@@ -2057,12 +2057,25 @@ def test_simulator_speech_models_unset_tts_provider_routes_model_by_family_and_c
         authoring_archive=voice_archive,
         seed_contract=text_seed,
     )
-    assert _launch_may_use_speech({"agent": {"connector": "auto"}}, {}, contract=contract_from_archive) is True
+    assert (
+        _launch_may_use_speech(
+            {"agent": {"connector": "auto"}}, {}, contract=contract_from_archive
+        )
+        is True
+    )
 
     contract_from_seed = _resolve_launch_contract(seed_contract=text_seed)
-    assert _launch_may_use_speech({"agent": {"connector": "auto"}}, {}, contract=contract_from_seed) is False
-    assert _launch_may_use_speech(
-        {"agent": {"connector": "auto"}},
-        {},
-        contract=_resolve_launch_contract(seed_contract="not-json"),
-    ) is True
+    assert (
+        _launch_may_use_speech(
+            {"agent": {"connector": "auto"}}, {}, contract=contract_from_seed
+        )
+        is False
+    )
+    assert (
+        _launch_may_use_speech(
+            {"agent": {"connector": "auto"}},
+            {},
+            contract=_resolve_launch_contract(seed_contract="not-json"),
+        )
+        is True
+    )

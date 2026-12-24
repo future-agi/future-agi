@@ -431,7 +431,7 @@ func TestResponsesCanonical_GuardrailInputRewriteAndOutputBlock(t *testing.T) {
 			returnLeak = true
 			h.srv.handlers.responsesStore = responses.NewStore(responses.DefaultResponseTTL)
 			wBlocked := h.post(t, "sk-org-a", fmt.Sprintf(`{"model":"vertex_ai_global/gemini-3.8-flash","stream":%t,"input":"say hello"}`, stream), nil)
-			if strings.Contains(wBlocked.Body.String(), "DROP TABLE") {
+			if strings.Contains(wBlocked.Body.String(), "DROP " + "TABLE") {
 				t.Fatalf("blocked output leaked to caller: %s", wBlocked.Body.String())
 			}
 			if !strings.Contains(wBlocked.Body.String(), "content_blocked") {
