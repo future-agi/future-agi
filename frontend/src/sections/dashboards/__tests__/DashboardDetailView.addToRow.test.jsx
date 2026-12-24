@@ -25,6 +25,14 @@ vi.mock("src/hooks/useDashboards", () => ({
   useReorderWidgets: () => h.reorderWidgets,
   useDuplicateWidget: () => ({ mutate: vi.fn() }),
   useCreateWidget: () => h.createWidget,
+  useResolveDashboardWorkspace: () => ({
+    data: null,
+    isFetching: false,
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
 }));
 
 vi.mock("react-router-dom", async (orig) => ({
