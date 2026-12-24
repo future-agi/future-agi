@@ -109,11 +109,6 @@ type LogFlusher struct {
 	// unanswered is set, under mu, when a send of buffered records got no
 	// answer, until all of them were sent again: the webhook may have some.
 	unanswered bool
-	// sure is set when no spooled batch is left that the webhook may have
-	// (SendUnsure).
-	sure atomic.Bool
-	// sending is set while a spooled batch is on its way.
-	sending atomic.Bool
 	// delivering is held by the one that delivers spooled batches, and with it
 	// refusals: those the webhook refused, by id.
 	delivering chan struct{}
@@ -1733,9 +1728,6 @@ func (f *LogFlusher) spoolBatch(entries, events []json.RawMessage) error {
 	f.mu.Lock()
 	batch.Unsure = f.unanswered
 	f.mu.Unlock()
-	if batch.Unsure {
-		defer f.sure.Store(false)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), spoolWriteTimeout)
 	defer cancel()
 	evictedBatches, evictedRecords, err := f.spool.Put(ctx, batch)
@@ -1950,15 +1942,13 @@ func (f *LogFlusher) drain(ctx context.Context) {
 	}
 }
 
-// Unsure reports whether the webhook may have a spooled batch although it waits
-// (SendUnsure).
-func (f *LogFlusher) Unsure() bool { return f.spool != nil && (!f.sure.Load() || f.sending.Load()) }
-
 // SendUnsure delivers, under the caller's lease, the spooled batches that the
-// webhook may have although they wait: the recorded spend can have them already,
-// so nobody may add the spend of the waiting logs to it before. The control plane
-// keeps one log for each request, so a second send does no harm. It reports
-// whether the webhook answered for all of them.
+// webhook may have although they wait (logspool.Batch.Unsure): the recorded spend
+// can have them already, so nobody may add the spend of the waiting logs to it
+// before. The control plane keeps one log for each request, so a second send does
+// no harm. It reports whether none of them is left. One that the webhook refuses is
+// left, unless it takes other logs (drainOne): with a wrong secret, for one, it
+// refuses them all and does not say which it has.
 func (f *LogFlusher) SendUnsure(ctx context.Context, lease logspool.Lease) bool {
 	ctx, cancel := context.WithTimeout(ctx, unsureTimeout)
 	defer cancel()
@@ -1968,20 +1958,17 @@ func (f *LogFlusher) SendUnsure(ctx context.Context, lease logspool.Lease) bool 
 	case <-ctx.Done():
 		return false
 	}
-	refused := 0
-	for pass := 0; f.Unsure(); pass++ {
-		batches, err := f.spool.Unsure(ctx, unsureBatches, func(id string) bool { return f.refusals[id].waits() })
+	for refused := 0; ; {
+		ids, err := f.spool.Unsure(ctx)
 		if err != nil {
 			return false
 		}
-		if pass > 0 {
-			// The oldest that was never sent has got its answer.
-			batches = slices.DeleteFunc(batches, func(st logspool.Stored) bool {
-				return st.Batch != nil && st.Batch.Attempts == 0 && !st.Batch.Unsure
-			})
+		if len(ids) == 0 {
+			return true
 		}
-		if len(batches) == 0 {
-			f.sure.Store(true)
+		batches, err := f.spool.Read(ctx, ids[:min(len(ids), unsureBatches)])
+		if err != nil || len(batches) == 0 {
+			return false
 		}
 		for _, st := range batches {
 			if !lease.Renew(ctx) {
@@ -1992,12 +1979,11 @@ func (f *LogFlusher) SendUnsure(ctx context.Context, lease logspool.Lease) bool 
 				return false
 			case drainSkip:
 				if refused++; refused == drainSkips {
-					return true // that is an answer, for the rest too
+					return false
 				}
 			}
 		}
 	}
-	return true
 }
 
 // What drain does after a batch.
@@ -2047,8 +2033,9 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logs
 	for _, raw := range st.Batch.Events {
 		items = append(items, spooledItem{raw: raw, event: true})
 	}
-	f.sending.Store(true)
-	defer f.sending.Store(false)
+	if err := lease.Sending(ctx, st.ID); err != nil {
+		return drainStop
+	}
 	refused, again := f.refusals[st.ID]
 	sent := sentItems{takesOthers: again && f.accepted.Load() > refused.at.UnixNano()}
 	f.sendItems(ctx, items, &sent)
@@ -2066,18 +2053,12 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logs
 	left := append(sent.left, sent.refused...)
 	if len(left) == 0 {
 		delete(f.refusals, st.ID)
-		err := lease.Delivered(ctx, st.ID)
-		if err != nil {
-			f.sure.Store(false) // the webhook has it, and it waits
-		}
-		return onUnless(err)
+		return onUnless(lease.Delivered(ctx, st.ID))
 	}
 	entries, events := entriesAndEvents(left)
 	st.Batch.Attempts++
-	if sent.unsure {
-		st.Batch.Unsure = true
-		f.sure.Store(false)
-	}
+	// The webhook does not have what it refuses while it takes others.
+	st.Batch.Unsure = sent.unsure || st.Batch.Unsure && (sent.failed || !sent.takesOthers)
 	st.Batch.Fill(f.spoolKey, entries, events)
 	if err := lease.Update(ctx, st.Batch); err != nil || sent.failed {
 		return drainStop

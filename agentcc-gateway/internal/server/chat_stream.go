@@ -155,7 +155,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) {
 			// The request's deadline-ms bounds the upstream call's context, not ctx.
 			callCtx := ctx
-			if errors.Is(context.Cause(opened.ctx), models.ErrRequestTimeLimit) {
+			if errors.Is(models.EndCause(opened.ctx), models.ErrRequestTimeLimit) {
 				callCtx = opened.ctx
 			}
 			opened.lease.Complete(callCtx, upstreamErr)

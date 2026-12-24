@@ -541,22 +541,22 @@ func TestTheFolderHasOneLease(t *testing.T) {
 	}
 }
 
-// Which batches the webhook may have, in the folder also after a restart.
+// Which batches the webhook may have. After a restart these are also the one that the
+// gateway before may have been sending; in Redis its mark says so.
 func TestUnsureBatches(t *testing.T) {
-	open := map[string]func(t *testing.T) (s Spool, restart func() Spool, marks bool){
-		"folder": func(t *testing.T) (Spool, func() Spool, bool) {
+	for name, open := range map[string]func(t *testing.T) (s Spool, restart func() Spool){
+		"folder": func(t *testing.T) (Spool, func() Spool) {
 			s, restart := openSpool(t, t.TempDir(), 1<<20)
-			return s, func() Spool { return restart() }, true
+			return s, func() Spool { return restart() }
 		},
-		"Redis": func(t *testing.T) (Spool, func() Spool, bool) {
+		"Redis": func(t *testing.T) (Spool, func() Spool) {
 			s, _ := testStore(t, "daily", DefaultMaxBytes)
-			return s, func() Spool { return s }, false
+			return s, func() Spool { return s }
 		},
-	}
-	for name, open := range open {
+	} {
 		t.Run(name, func(t *testing.T) {
-			s, restart, marks := open(t)
-			ids := map[string]string{}
+			s, restart := open(t)
+			ctx, batches, names := context.Background(), map[string]*Batch{}, map[string]string{}
 			for i, name := range []string{"sent in vain", "oldest never sent", "waits", "unanswered", "newest"} {
 				b, _, err := NewBatch(testKey, time.Now().Add(time.Duration(i)*time.Second), []json.RawMessage{entry("org-a", name, 1, time.Now())}, nil)
 				if err != nil {
@@ -568,35 +568,82 @@ func TestUnsureBatches(t *testing.T) {
 				b.Unsure = name == "unanswered"
 				b.Seal(testKey)
 				putBatch(t, s, b)
-				ids[b.ID] = name
+				batches[name], names[b.ID] = b, name
 			}
-			names := func(s Spool, n int, skip string) (got []string) {
+			unsure := func(when string, want ...string) {
 				t.Helper()
-				batches, err := s.Unsure(context.Background(), n, func(id string) bool { return ids[id] == skip })
+				ids, err := s.Unsure(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, st := range batches {
-					if !st.Batch.Verify(testKey) {
-						t.Errorf("%q fails its check", ids[st.ID])
+				read, err := s.Read(ctx, ids)
+				if err != nil || len(read) != len(ids) {
+					t.Fatalf("%s: %d of %d batches read, %v", when, len(read), len(ids), err)
+				}
+				var got []string
+				for i, st := range read {
+					if st.ID != ids[i] || st.Batch == nil || !st.Batch.Verify(testKey) || !st.Batch.Unsure {
+						t.Errorf("%s: %q reads as %+v", when, names[ids[i]], st)
 					}
-					got = append(got, ids[st.ID])
+					got = append(got, names[st.ID])
 				}
-				return got
+				if !slices.Equal(got, want) {
+					t.Errorf("%s: the webhook may have %q, want %q", when, got, want)
+				}
+				raw, err := s.Snapshot(ctx, nil, testKey)
+				if err != nil || raw.Unsure != (len(want) > 0) {
+					t.Errorf("%s: the snapshot says %v, %v", when, raw.Unsure, err)
+				}
 			}
-			want := []string{"sent in vain", "oldest never sent", "unanswered"}
-			if !marks {
-				want = want[:2]
+			unsure("no answer came for one", "unanswered")
+
+			l := lease(t, s)
+			sending := func(name string) {
+				t.Helper()
+				if err := l.Sending(ctx, batches[name].ID); err != nil {
+					t.Fatal(err)
+				}
 			}
-			for _, s := range []Spool{s, restart()} {
-				if got := names(s, 10, ""); !slices.Equal(got, want) {
-					t.Errorf("unsure are %q, want %q", got, want)
+			update := func(name string, unsure bool) {
+				t.Helper()
+				b := batches[name]
+				b.Attempts, b.Unsure = b.Attempts+1, unsure
+				b.Seal(testKey)
+				if err := l.Update(ctx, b); err != nil {
+					t.Fatal(err)
 				}
-				if got := names(s, 10, "sent in vain"); !slices.Equal(got, want[1:]) {
-					t.Errorf("without the first: %q, want %q", got, want[1:])
+			}
+			sending("newest")
+			unsure("one is on its way", "unanswered", "newest")
+			update("newest", false)
+			unsure("the webhook did not get it", "unanswered")
+			sending("newest")
+			update("newest", true)
+			unsure("the webhook may have got it", "unanswered", "newest")
+			if err := l.Delivered(ctx, batches["newest"].ID); err != nil {
+				t.Fatal(err)
+			}
+			unsure("the webhook took it", "unanswered")
+			sending("oldest never sent")
+			l.Release(ctx)
+			s = restart()
+			if name == "folder" {
+				unsure("the gateway was killed", "sent in vain", "oldest never sent", "unanswered")
+			} else {
+				unsure("the gateway was killed", "oldest never sent", "unanswered")
+			}
+			l = lease(t, s)
+			for _, st := range names {
+				if st != "newest" {
+					if err := l.Evict(ctx, batches[st].ID); err != nil {
+						t.Fatal(err)
+					}
 				}
-				if got := names(s, 1, ""); !slices.Equal(got, want[:1]) {
-					t.Errorf("the first one: %q", got)
+			}
+			unsure("all were dropped")
+			if store, ok := s.(*Store); ok {
+				if n, err := store.client.Redis().Exists(ctx, store.uKey()).Result(); err != nil || n != 0 {
+					t.Errorf("the marks stay in Redis: %d, %v", n, err)
 				}
 			}
 		})

@@ -67,6 +67,10 @@ RUN_SEND_SECONDS = 90
 # are for one organization, so its slow receivers leave room for the others.
 MAX_OPEN_POSTS = 12
 MAX_OPEN_POSTS_PER_ORG = 4
+# At most this many of the 12 are for webhooks whose last answer did not come in
+# time. Each of those takes its place for up to TOTAL_POST_SECONDS, in every run,
+# so many of them would leave no place for the others.
+MAX_OPEN_POSTS_TO_SILENT = 6
 # While a POST is open, the run looks for newly due events this often: the next
 # scheduled run only starts when this one has ended.
 LOOK_AGAIN_SECONDS = 5
@@ -74,6 +78,10 @@ LOOK_AGAIN_SECONDS = 5
 # run looks at a webhook again when it has sent them.
 MAX_EVENTS_PER_LOOK = 500
 MAX_EVENTS_PER_LOOK_AND_WEBHOOK = 20
+# After an error a run tries this long to store the answers it has.
+STORE_AGAIN_SECONDS = 10
+
+REQUEST_TIMEOUT_ERROR = "webhook_request_timeout"
 
 
 def fixed_webhook_error(exc: Exception) -> str:
@@ -83,7 +91,7 @@ def fixed_webhook_error(exc: Exception) -> str:
     string, credentials, or upstream response details.
     """
     if isinstance(exc, (http_requests.Timeout, TimeoutError)):
-        return "webhook_request_timeout"
+        return REQUEST_TIMEOUT_ERROR
     if isinstance(exc, http_requests.exceptions.SSLError):
         return "webhook_tls_error"
     if isinstance(exc, http_requests.TooManyRedirects):
@@ -334,6 +342,8 @@ class _Senders:
         # Webhooks whose URL did not answer, did not resolve or was refused in
         # this call: their other events wait for the next one.
         self._unreachable: set[Any] = set()
+        # Webhooks with an event that waits because no answer came in time.
+        self._silent: set[Any] = set()
         self.delivered = 0
         self.failed = 0
 
@@ -370,6 +380,12 @@ class _Senders:
                 self._read(due.filter(webhook_id__in=sent_all))
         if look_at_all or not (self._open or self._waiting):
             self._looked_at = now
+            self._silent = set(
+                _pending_events()
+                .filter(last_error=REQUEST_TIMEOUT_ERROR)
+                .values_list("webhook_id", flat=True)
+                .distinct()
+            )
             self._read(due.exclude(webhook_id__in=self._busy()))
         return bool(self._waiting)
 
@@ -401,8 +417,11 @@ class _Senders:
         org_id = self._waiting[webhook_id][0].organization_id
         open_events = [event for event, _ in self._open.values()]
         of_org = sum(event.organization_id == org_id for event in open_events)
-        return of_org < MAX_OPEN_POSTS_PER_ORG and all(
-            event.webhook_id != webhook_id for event in open_events
+        silent = sum(event.webhook_id in self._silent for event in open_events)
+        return (
+            of_org < MAX_OPEN_POSTS_PER_ORG
+            and (webhook_id not in self._silent or silent < MAX_OPEN_POSTS_TO_SILENT)
+            and all(event.webhook_id != webhook_id for event in open_events)
         )
 
     def _open_post(self, event):
@@ -469,19 +488,27 @@ class _Senders:
             with suppress(BaseException):
                 self._end(post)
             self._store_what_can_be_stored()
+        give_up = time.monotonic() + STORE_AGAIN_SECONDS
+        while self._ended and time.monotonic() < give_up:
+            time.sleep(1)
+            self._store_what_can_be_stored()
+        for event, _ in self._ended:
+            logger.error("webhook_event_result_not_stored", event_id=str(event.id))
 
     def _store_what_can_be_stored(self):
+        """Store the results in turn, up to one that cannot be stored: it is
+        the last one the next time, so it holds back no other."""
         while self._ended:
-            event, lease = self._ended.popleft()
             try:
                 # The error may have been the end of the database connection.
                 if not connection.in_atomic_block:
                     close_old_connections()
-                self._store(event, lease)
-            except Exception:  # noqa: BLE001 - the first error is passed on
-                logger.exception(
-                    "webhook_event_result_not_stored", event_id=str(event.id)
-                )
+                self._store(*self._ended[0])
+            except Exception as exc:  # noqa: BLE001 - the first error is passed on
+                logger.warning("webhook_event_result_waits", error=str(exc))
+                self._ended.rotate(-1)
+                return
+            self._ended.popleft()
 
 
 def deliver_webhook_events(event_ids=None, org_id=None, limit=100, max_seconds=None):
@@ -546,7 +573,7 @@ WEBHOOK_TLS_FAILED = "Could not make a secure (TLS) connection to the webhook UR
 # The words for each code that fixed_webhook_error saves; every other code of
 # it reads as WEBHOOK_FAILED.
 _CODE_MESSAGES = {
-    "webhook_request_timeout": WEBHOOK_TIMEOUT,
+    REQUEST_TIMEOUT_ERROR: WEBHOOK_TIMEOUT,
     "webhook_connection_error": WEBHOOK_UNREACHABLE,
     "webhook_tls_error": WEBHOOK_TLS_FAILED,
     "webhook_too_many_redirects": WEBHOOK_REDIRECTED,

@@ -451,6 +451,34 @@ def test_the_slow_webhooks_of_one_organization_leave_room_for_another(
     assert max(slow_ones) == 2
 
 
+def test_silent_webhooks_leave_room_for_the_others(
+    receiver, make_event, organization, monkeypatch
+):
+    monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS", 3)
+    monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS_TO_SILENT", 2)
+    timeout = webhook_delivery.fixed_webhook_error(requests.Timeout())
+    for n in range(6):
+        other = Organization.objects.create(name=f"Other {n}")
+        silent = _webhook(other, f"silent{n}", f"https://silent{n}.example.com/x")
+        # One event did not get an answer and is due again later.
+        make_event(
+            "before",
+            webhook=silent,
+            attempts=1,
+            last_error=timeout,
+            next_retry_at=timezone.now() + timedelta(minutes=1),
+        )
+        make_event("silent", webhook=silent)
+        receiver.on_post_of[silent.url] = _until_sent(receiver, "answered")
+        receiver.seconds_of[silent.url] = 0.2
+    make_event("answered")
+
+    assert deliver_webhook_events() == {"delivered": 7, "failed": 0}
+
+    silent_ones = [sum("//silent" in url for url in urls) for urls in receiver.together]
+    assert max(silent_ones) == 2
+
+
 def test_an_event_that_becomes_due_during_a_slow_post_goes_out_in_the_same_run(
     receiver, make_event, organization, monkeypatch
 ):
@@ -644,6 +672,30 @@ def test_a_lost_database_connection_during_a_run_keeps_the_answers(
         deliver_webhook_events()
     # A new one for the test and its clean-up, whatever the run left behind.
     connection.close()
+
+    assert sorted(receiver.sent) == ['"h00"', '"h10"', '"h20"']
+    delivered = three_webhooks.filter(status=AgentccWebhookEvent.DELIVERED)
+    assert sorted(delivered.values_list("payload", flat=True)) == ["h00", "h10", "h20"]
+
+
+def test_answers_are_stored_when_the_database_comes_back(
+    receiver, three_webhooks, monkeypatch
+):
+    refusals = 5
+    store = webhook_delivery._record_attempt
+
+    def refused_at_first(event, lease):
+        nonlocal refusals
+        if refusals:
+            refusals -= 1
+            raise OperationalError("the database is away")
+        store(event, lease)
+
+    monkeypatch.setattr(webhook_delivery, "_record_attempt", refused_at_first)
+    receiver.on_post = _at_the_same_time(3)
+
+    with pytest.raises(OperationalError):
+        deliver_webhook_events()
 
     assert sorted(receiver.sent) == ['"h00"', '"h10"', '"h20"']
     delivered = three_webhooks.filter(status=AgentccWebhookEvent.DELIVERED)

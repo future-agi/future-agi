@@ -21,6 +21,13 @@ func folderSpool(t *testing.T) *logspool.DirStore {
 
 func folderSpoolIn(t *testing.T, path string) *logspool.DirStore {
 	t.Helper()
+	store, _ := openFolderSpool(t, path)
+	return store
+}
+
+// openFolderSpool is folderSpoolIn, with what ends it before the next one opens.
+func openFolderSpool(t *testing.T, path string) (*logspool.DirStore, *statedir.Root) {
+	t.Helper()
 	root, err := statedir.Open(path, 64<<20)
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +41,35 @@ func folderSpoolIn(t *testing.T, path string) *logspool.DirStore {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return logspool.NewDirStore(dir, refused, "monthly")
+	return logspool.NewDirStore(dir, refused, "monthly"), root
+}
+
+// bothSpools runs test with a spool in a folder and with one in Redis.
+func bothSpools(t *testing.T, test func(t *testing.T, store logspool.Spool)) {
+	t.Run("folder", func(t *testing.T) { test(t, folderSpool(t)) })
+	t.Run("Redis", func(t *testing.T) { test(t, spoolForTest(t)) })
+}
+
+// uncertain is how many batches the webhook may have although they wait.
+func uncertain(t *testing.T, store logspool.Spool) int {
+	t.Helper()
+	ids, err := store.Unsure(context.Background())
+	if err != nil {
+		t.Error(err)
+	}
+	return len(ids)
+}
+
+// sendUnsure is one SendUnsure of f under the lease of store.
+func sendUnsure(t *testing.T, f *LogFlusher, store logspool.Spool) bool {
+	t.Helper()
+	ctx := context.Background()
+	lease, err := store.Acquire(ctx)
+	if err != nil || lease == nil {
+		t.Fatalf("no lease: %v", err)
+	}
+	defer lease.Release(ctx)
+	return f.SendUnsure(ctx, lease)
 }
 
 func openJournal(t *testing.T, path string) *logspool.Journal {

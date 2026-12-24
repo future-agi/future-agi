@@ -465,14 +465,17 @@ func TestLogsTheSpoolCannotTakeAreSentWithTheNextOnes(t *testing.T) {
 }
 
 func TestLogsTheWebhookMayHaveAreSentAlone(t *testing.T) {
-	store, ctx := folderSpool(t), context.Background()
+	folder, ctx := t.TempDir(), context.Background()
+	store, root := openFolderSpool(t, folder)
 	killed := spooledFlusher(t, "http://127.0.0.1:1", store, 100)
 	for _, id := range []string{"oldest", "second", "third"} {
 		spoolLogs(t, killed, id)
 	}
+	root.Close()
+	store = folderSpoolIn(t, folder)
 	path := t.TempDir()
 	want := []string{"oldest"}
-	for i := range 2 * unsureBatches * logspool.MaxBatchEntries / 1000 {
+	for i := range 2 * unsureBatches {
 		want = append(want, fmt.Sprint("recovered-", i))
 	}
 	for _, id := range want[1:] {
@@ -485,100 +488,147 @@ func TestLogsTheWebhookMayHaveAreSentAlone(t *testing.T) {
 
 	wh := newPickyWebhook(t, func([]string, int) (int, string) { return http.StatusServiceUnavailable, "" })
 	f := spooledFlusher(t, wh.URL, store, 100)
-	send := func() bool {
-		t.Helper()
-		lease, err := store.Acquire(ctx)
-		if err != nil || lease == nil {
-			t.Fatalf("no lease: %v", err)
-		}
-		defer lease.Release(ctx)
-		return f.SendUnsure(ctx, lease)
-	}
-	if send() || !f.Unsure() {
+	if sendUnsure(t, f, store) || uncertain(t, store) != len(want) {
 		t.Fatal("the webhook took nothing")
 	}
 	wh.setRefuse(takeAll)
-	// The oldest was sent in vain, so a gateway may have been killed while it sent
-	// the second.
-	want = append(want, "second")
 	for range 2 {
-		if !send() || f.Unsure() {
+		if !sendUnsure(t, f, store) || uncertain(t, store) != 0 {
 			t.Fatal("the webhook took everything it was sent")
 		}
 		if _, taken := wh.got(); !slices.Equal(taken, want) {
 			t.Fatalf("the webhook took %v, want what it may have had and no more: %v", taken, want)
 		}
 	}
-	if got := pending(t, store); got != 1 {
-		t.Errorf("%d batches wait, want the third", got)
+	if got := pending(t, store); got != 2 {
+		t.Errorf("%d batches wait, want the second and the third", got)
 	}
 }
 
-// A refusal is an answer: the webhook does not have that log.
+// What the webhook refuses while it takes others, it does not have.
 func TestARefusedLogIsNotUncertain(t *testing.T) {
-	store, ctx := folderSpool(t), context.Background()
-	wh := newPickyWebhook(t, func(ids []string, _ int) (int, string) {
-		if slices.Contains(ids, "bad") {
-			return http.StatusBadRequest, "refused"
+	bothSpools(t, func(t *testing.T, store logspool.Spool) {
+		wh := newPickyWebhook(t, func(ids []string, _ int) (int, string) {
+			if slices.Contains(ids, "bad") {
+				return http.StatusBadRequest, "refused"
+			}
+			return 0, ""
+		})
+		f := spooledFlusher(t, wh.URL, store, 100)
+		spoolLogs(t, f, "good", "bad")
+		// Also when a send before that had no answer.
+		batches, err := store.Oldest(context.Background(), 1)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return 0, ""
+		lease, err := store.Acquire(context.Background())
+		if err != nil || lease == nil {
+			t.Fatalf("no lease: %v", err)
+		}
+		if err := lease.Sending(context.Background(), batches[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		lease.Release(context.Background())
+		if uncertain(t, store) != 1 {
+			t.Fatal("the batch is not uncertain")
+		}
+		f.drain(context.Background())
+		before, taken := wh.got()
+		if !slices.Equal(taken, []string{"good"}) {
+			t.Fatalf("the webhook took %v", taken)
+		}
+		if !sendUnsure(t, f, store) || uncertain(t, store) != 0 {
+			t.Error("the refused log counts as uncertain")
+		}
+		if after, _ := wh.got(); after != before {
+			t.Errorf("it was sent %d times more", after-before)
+		}
 	})
-	f := spooledFlusher(t, wh.URL, store, 100)
-	spoolLogs(t, f, "good", "bad")
-	f.drain(ctx)
-	before, taken := wh.got()
-	if !slices.Equal(taken, []string{"good"}) {
-		t.Fatalf("the webhook took %v", taken)
-	}
-	lease, err := store.Acquire(ctx)
-	if err != nil || lease == nil {
-		t.Fatalf("no lease: %v", err)
-	}
-	defer lease.Release(ctx)
-	if !f.SendUnsure(ctx, lease) || f.Unsure() {
-		t.Error("the refused log counts as uncertain")
-	}
-	if after, _ := wh.got(); after != before {
-		t.Errorf("it was sent %d times more", after-before)
+}
+
+// A webhook that refuses every log does not say which ones it has: it does so when
+// the gateway has the wrong secret.
+func TestARefusalOfAllLogsLeavesThemUncertain(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge} {
+		bothSpools(t, func(t *testing.T, store logspool.Spool) {
+			wh := newPickyWebhook(t, func([]string, int) (int, string) { return status, "" })
+			f := spooledFlusher(t, wh.URL, store, 100)
+			for i := range drainSkips + 2 {
+				spoolLogs(t, f, fmt.Sprint("never sent ", i))
+			}
+			spoolLogs(t, f, "newest")
+			batches, err := store.Oldest(context.Background(), 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Batches of the same moment have no order between them.
+			newest := batches[slices.IndexFunc(batches, func(st logspool.Stored) bool {
+				return st.Batch.Spend[0].RequestID == "newest"
+			})].Batch
+			lease, err := store.Acquire(context.Background())
+			if err != nil || lease == nil {
+				t.Fatalf("no lease: %v", err)
+			}
+			newest.Unsure = true
+			if err := lease.Update(context.Background(), newest); err != nil {
+				t.Fatal(err)
+			}
+			lease.Release(context.Background())
+
+			if sendUnsure(t, f, store) || uncertain(t, store) != 1 {
+				t.Errorf("%d: %d batches are uncertain, want the one that got no answer", status, uncertain(t, store))
+			}
+			if sends, _ := wh.got(); sends != drainSkips {
+				t.Errorf("%d: %d sends, want %d", status, sends, drainSkips)
+			}
+			f.drain(context.Background())
+			if n := uncertain(t, store); n != 1 {
+				t.Errorf("%d: %d batches are uncertain after the others were refused", status, n)
+			}
+			wh.setRefuse(takeAll)
+			if !sendUnsure(t, f, store) || uncertain(t, store) != 0 {
+				t.Errorf("%d: the webhook took it", status)
+			}
+			if _, taken := wh.got(); !slices.Equal(taken, []string{"newest"}) {
+				t.Errorf("%d: the webhook took %v", status, taken)
+			}
+		})
 	}
 }
 
 // The webhook can have a batch before its answer is there.
 func TestABatchOnItsWayIsUncertain(t *testing.T) {
-	store, during := folderSpool(t), false
-	var f *LogFlusher
-	wh := newPickyWebhook(t, func([]string, int) (int, string) { during = f.Unsure(); return 0, "" })
-	f = spooledFlusher(t, wh.URL, store, 100)
-	lease, err := store.Acquire(context.Background())
-	if err != nil || lease == nil {
-		t.Fatalf("no lease: %v", err)
-	}
-	if !f.SendUnsure(context.Background(), lease) || f.Unsure() {
-		t.Fatal("no log waits")
-	}
-	lease.Release(context.Background())
-	spoolLogs(t, f, "one")
-	f.drain(context.Background())
-	if sends, _ := wh.got(); sends != 1 || !during || f.Unsure() {
-		t.Errorf("%d sends, uncertain during it: %v, after it: %v; want 1, true, false", sends, during, f.Unsure())
-	}
-}
-
-// The mark is what a gateway knows of the send after a restart.
-func TestASpooledBatchKeepsThatItsSendGotNoAnswer(t *testing.T) {
-	for status, want := range map[int]bool{http.StatusBadGateway: true, http.StatusServiceUnavailable: false} {
-		store := folderSpool(t)
-		wh := newPickyWebhook(t, func([]string, int) (int, string) { return status, "" })
+	bothSpools(t, func(t *testing.T, store logspool.Spool) {
+		during := 0
+		wh := newPickyWebhook(t, func([]string, int) (int, string) { during = uncertain(t, store); return 0, "" })
 		f := spooledFlusher(t, wh.URL, store, 100)
 		spoolLogs(t, f, "one")
+		if n := uncertain(t, store); n != 0 {
+			t.Fatalf("%d batches are uncertain that were never sent", n)
+		}
 		f.drain(context.Background())
-		batches, err := store.Oldest(context.Background(), 1)
-		if err != nil || len(batches) != 1 || batches[0].Batch == nil {
-			t.Fatalf("%+v, %v", batches, err)
+		if sends, _ := wh.got(); sends != 1 || during != 1 || uncertain(t, store) != 0 {
+			t.Errorf("%d sends, uncertain during it: %d, after it: %d; want 1, 1, 0", sends, during, uncertain(t, store))
 		}
-		if b := batches[0].Batch; b.Attempts != 1 || b.Unsure != want {
-			t.Errorf("after a %d: %d sends, uncertain %v, want 1 and %v", status, b.Attempts, b.Unsure, want)
-		}
+	})
+}
+
+// The mark is what a gateway knows of a send, also of another one's.
+func TestASpooledBatchKeepsThatItsSendGotNoAnswer(t *testing.T) {
+	for status, want := range map[int]bool{http.StatusBadGateway: true, http.StatusServiceUnavailable: false} {
+		bothSpools(t, func(t *testing.T, store logspool.Spool) {
+			wh := newPickyWebhook(t, func([]string, int) (int, string) { return status, "" })
+			f := spooledFlusher(t, wh.URL, store, 100)
+			spoolLogs(t, f, "one")
+			f.drain(context.Background())
+			batches, err := store.Oldest(context.Background(), 1)
+			if err != nil || len(batches) != 1 || batches[0].Batch == nil {
+				t.Fatalf("%+v, %v", batches, err)
+			}
+			if b := batches[0].Batch; b.Attempts != 1 || b.Unsure != want {
+				t.Errorf("after a %d: %d sends, uncertain %v, want 1 and %v", status, b.Attempts, b.Unsure, want)
+			}
+		})
 	}
 }
 
@@ -603,21 +653,20 @@ func TestWhichSpooledLogsTheWebhookMayHave(t *testing.T) {
 				t.Cleanup(srv.Close)
 				url = srv.URL
 			}
-			store := folderSpool(t)
-			f := spooledFlusher(t, url, store, 100)
-			f.sure.Store(true)
-			spoolLogs(t, f, "never sent")
-			f.Enqueue(spoolRecord("sent"))
-			for range maxFlushRetries + 1 {
-				f.flush()
-			}
-			batches, err := store.Unsure(context.Background(), 10, func(string) bool { return false })
-			if err != nil || pending(t, store) != 2 {
-				t.Fatalf("%d batches wait, %v", pending(t, store), err)
-			}
-			if may := len(batches) == 2; may != tc.may || f.sure.Load() == tc.may {
-				t.Errorf("the webhook may have it: %v, want %v", may, tc.may)
-			}
+			bothSpools(t, func(t *testing.T, store logspool.Spool) {
+				f := spooledFlusher(t, url, store, 100)
+				spoolLogs(t, f, "never sent")
+				f.Enqueue(spoolRecord("sent"))
+				for range maxFlushRetries + 1 {
+					f.flush()
+				}
+				if n := pending(t, store); n != 2 {
+					t.Fatalf("%d batches wait", n)
+				}
+				if may := uncertain(t, store) == 1; may != tc.may {
+					t.Errorf("the webhook may have it: %v, want %v", may, tc.may)
+				}
+			})
 		})
 	}
 }

@@ -93,6 +93,7 @@ import type {
   AddRunPromptColumnResponseApi,
   AdditionalOrganizationCreateResponseApi,
   AddonPostResponseApi,
+  AddonPreviewV2RequestApi,
   AddonV2RequestApi,
   AdminCustomPlanRequestApi,
   AdminCustomPlanResponseApi,
@@ -184262,6 +184263,52 @@ export const usageV2AddonDelete = async (
     ...options,
     method: "DELETE",
   });
+};
+
+export type usageV2AddonPreviewCreateResponse201 = {
+  data: AddonPreviewV2RequestApi;
+  status: 201;
+};
+
+export type usageV2AddonPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2AddonPreviewCreateResponseSuccess =
+  usageV2AddonPreviewCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2AddonPreviewCreateResponseError =
+  usageV2AddonPreviewCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2AddonPreviewCreateResponse =
+  | usageV2AddonPreviewCreateResponseSuccess
+  | usageV2AddonPreviewCreateResponseError;
+
+export const getUsageV2AddonPreviewCreateUrl = () => {
+  return `/usage/v2/addon/preview/`;
+};
+
+/**
+ * POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the
+Security Pack now, for the person to agree to before it is added. Reads
+ */
+export const usageV2AddonPreviewCreate = async (
+  addonPreviewV2RequestApi: AddonPreviewV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2AddonPreviewCreateResponse> => {
+  return apiMutator<usageV2AddonPreviewCreateResponse>(
+    getUsageV2AddonPreviewCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(addonPreviewV2RequestApi),
+    },
+  );
 };
 
 export type usageV2AutoReloadListResponse200 = {

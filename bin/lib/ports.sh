@@ -101,6 +101,10 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
       AGENTCC_GATEWAY_PORT:8090 \
       MINIO_API_PORT:9005
   fi
+  # Published by the Omega overlay's gateway.
+  if [[ "$profiles" == *,omega,* ]]; then
+    printf '%s\n' OMEGA_GATEWAY_PORT:8088 OMEGA_CONSOLE_PORT:8089
+  fi
 }
 
 # Whether a running container of compose project $2 publishes host port $1.
@@ -131,7 +135,7 @@ held_by_project() { # port, project
 # compose retries 3× on what's actually a structural conflict. A taken port
 # gets a free one in .env, asked for unless non-interactive; the run stops
 # while any stays taken.
-check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
+check_host_ports() { # distributed (0|1), project, non_interactive (0|1), COMPOSE_PROFILES
   local distributed="$1" project="$2" non_interactive="$3"
   local entry i j var port holder suggestion apply answer host_api c
   local -a port_vars=() port_values=() unresolved=() moved=()
@@ -140,7 +144,7 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
   while IFS= read -r entry; do
     port_vars+=("${entry%%:*}")
     port_values+=("$(env_value "${entry%%:*}" "${entry##*:}")")
-  done < <(stack_ports "$distributed" "$(env_value COMPOSE_PROFILES "")")
+  done < <(stack_ports "$distributed" "$4")
   RESERVED_PORTS=("${port_values[@]}")
 
   for i in "${!port_vars[@]}"; do

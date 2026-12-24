@@ -240,23 +240,32 @@ func TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce(t *testing.T) {
 
 // sender stands in for the flusher.
 type sender struct {
-	unsure bool
-	sends  int
-	send   func(lease logspool.Lease) bool
+	sends int
+	send  func(lease logspool.Lease) bool
 }
 
-func (s *sender) Unsure() bool { return s.unsure }
 func (s *sender) SendUnsure(_ context.Context, lease logspool.Lease) bool {
 	s.sends++
-	s.unsure = !s.send(lease)
-	return !s.unsure
+	return s.send(lease)
 }
 
-// waitingBatch puts one log into spool.
+// waitingBatch puts one log into spool. unsureBatch puts one that the control plane
+// may have.
 func waitingBatch(t *testing.T, spool logspool.Spool, key []byte, id string, cost float64) (batch string) {
+	t.Helper()
+	return putLog(t, spool, key, id, cost, false)
+}
+
+func unsureBatch(t *testing.T, spool logspool.Spool, key []byte, id string, cost float64) (batch string) {
+	t.Helper()
+	return putLog(t, spool, key, id, cost, true)
+}
+
+func putLog(t *testing.T, spool logspool.Spool, key []byte, id string, cost float64, unsure bool) (batch string) {
 	t.Helper()
 	b, _, err := logspool.NewBatch(key, time.Now(), []json.RawMessage{paidEntry(id, cost)}, nil)
 	if err == nil {
+		b.Unsure = unsure
 		_, _, err = spool.Put(context.Background(), b)
 	}
 	if err != nil {
@@ -288,8 +297,7 @@ func TestALogSentInVainDuringTheReadCountsOnce(t *testing.T) {
 	waiting.sender = s
 	got := recordedSpend(t, waiting, func() float64 {
 		if reads++; reads == 1 {
-			id = waitingBatch(t, spool, key, "req-1", 4)
-			s.unsure = true
+			id = unsureBatch(t, spool, key, "req-1", 4)
 		}
 		return 4
 	})
@@ -302,9 +310,9 @@ func TestALogSentInVainDuringTheReadCountsOnce(t *testing.T) {
 // and each org's own one does not try again.
 func TestReadsDoNotWaitForAControlPlaneThatTakesNoLogs(t *testing.T) {
 	spool, _, _, key := newLogSpool(spoolConfig("http://127.0.0.1:1"), nil, "", openRoot(t, t.TempDir()))
-	waitingBatch(t, spool, key, "req-1", 1)
+	unsureBatch(t, spool, key, "req-1", 1)
 	waiting := newWaitingLogs(spool, key)
-	s := &sender{unsure: true, send: func(logspool.Lease) bool { return false }}
+	s := &sender{send: func(logspool.Lease) bool { return false }}
 	waiting.sender = s
 	for range 3 {
 		if got := recordedSpend(t, waiting, func() float64 { return 4 }); got != 5 {
@@ -368,6 +376,7 @@ type sentLogs struct {
 	costs    map[string]float64 // by request id
 	spend    int                // status of the spend summary, 0 for its answer
 	logs     int                // status of the log webhook
+	lost     int                // status that comes instead of its answer, after it took the logs
 }
 
 func newSentLogs(t *testing.T, costs map[string]float64) *sentLogs {
@@ -404,6 +413,9 @@ func newSentLogs(t *testing.T, costs map[string]float64) *sentLogs {
 				c.costs[l.RequestID] = l.Cost
 				c.recorded += l.Cost
 			}
+		}
+		if c.lost != 0 {
+			w.WriteHeader(c.lost)
 		}
 	}))
 	t.Cleanup(c.Close)
@@ -471,8 +483,10 @@ func TestLogsThatArrivedBeforeTheKillCountOnce(t *testing.T) {
 		for status, want := range map[int]float64{
 			0: 11, // it takes them: 6 and 4 were recorded, 1 is new
 			// It refuses to say, and answers for the spend. The budget does not wait,
-			// and is on the safe side.
-			http.StatusUnauthorized: 15,
+			// and is on the safe side. With a wrong secret the answer is a 400.
+			http.StatusUnauthorized:          15,
+			http.StatusBadRequest:            15,
+			http.StatusRequestEntityTooLarge: 15,
 		} {
 			t.Run(fmt.Sprintf("%s, log webhook %d", name, status), func(t *testing.T) {
 				cp := newSentLogs(t, map[string]float64{"earlier": 6, "arrived": 4})
@@ -482,12 +496,119 @@ func TestLogsThatArrivedBeforeTheKillCountOnce(t *testing.T) {
 				spool, _, _, key := newLogSpool(cfg, nil, "", openRoot(t, path))
 				// The read comes before the first delivery.
 				seeder, _, spend := wireSeed(cfg, spool, key)
-				seeder.run()
-				if got := spend(); got != want {
+				if got := seeded(t, seeder, spend); got != want {
 					t.Errorf("the budget counts %v, want %v", got, want)
 				}
 			})
 		}
+	}
+}
+
+// seeded is the spend after a read, for which no budget waits long.
+func seeded(t *testing.T, seeder *spendSeeder, spend func() float64) float64 {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	seeder.stopOn(ctx)
+	seeder.run()
+	if held, why := seeder.budgetPlugin.SpendSeedHold(); held {
+		t.Fatalf("the budgets are held still: %v", why)
+	}
+	return spend()
+}
+
+// The control plane stored logs and its answers did not come: the proxy in front of it
+// said 504. Then it is well again, and a gateway reads the recorded spend: the one that
+// sent the logs, one that starts, or one that ran all the time beside it.
+func TestLogsThatGotNoAnswerCountOnce(t *testing.T) {
+	const logs = 6
+	for name, open := range map[string]func(t *testing.T, cfg *config.Config) (logspool.Spool, []byte){
+		"folder": func(t *testing.T, cfg *config.Config) (logspool.Spool, []byte) {
+			spool, _, _, key := newLogSpool(cfg, nil, "", openRoot(t, t.TempDir()))
+			return spool, key
+		},
+		"Redis": func(t *testing.T, cfg *config.Config) (logspool.Spool, []byte) {
+			client, prefix := seedRedis(t)
+			spool, _, _, key := newLogSpool(cfg, client, prefix, nil)
+			return spool, key
+		},
+	} {
+		for _, reader := range []string{"the one that sent them", "one that starts", "one beside it"} {
+			t.Run(name+"/"+reader, func(t *testing.T) {
+				cp := newSentLogs(t, map[string]float64{"earlier": 6})
+				cp.lost = http.StatusGatewayTimeout
+				cfg := spoolConfig(cp.URL)
+				spool, key := open(t, cfg)
+				_, sent, _ := wireSeed(cfg, spool, key)
+				seeder, beside, spend := wireSeed(cfg, spool, key)
+				if got := seeded(t, seeder, spend); got != 6 {
+					t.Fatalf("the budget counts %v, want 6", got)
+				}
+				for i := range logs {
+					unanswered(t, sent, spool, int64(i+1), fmt.Sprint("req-", i))
+				}
+				cp.mu.Lock()
+				cp.lost = 0
+				cp.mu.Unlock()
+				seeder, _, spend = wireSeed(cfg, spool, key)
+				switch reader {
+				case "the one that sent them":
+					seeder.waiting.sender = sent
+				case "one beside it":
+					seeder.waiting.sender = beside
+				}
+				if got := seeded(t, seeder, spend); got != 6+logs {
+					t.Errorf("the budget counts %v, want %d", got, 6+logs)
+				}
+			})
+		}
+	}
+}
+
+// unanswered sends one log until it waits in spool as the n-th batch.
+func unanswered(t *testing.T, flusher *logging.LogFlusher, spool logspool.Spool, n int64, id string) {
+	t.Helper()
+	flusher.Enqueue(logging.TraceRecord{RequestID: id, Timestamp: time.Now(), Model: "m-1", AuthKeyID: "key-1",
+		Metadata: map[string]string{"cost": "1", "key_org_id": seedOrg}})
+	ctx, cancel := context.WithCancel(context.Background())
+	over := make(chan struct{})
+	go func() { defer close(over); flusher.Run(ctx) }()
+	defer func() { cancel(); <-over }()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if st, err := spool.Stats(context.Background()); err == nil && st.Pending == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s does not wait in the spool", id)
+		}
+	}
+}
+
+// Two gateways share a Redis. One was killed while it sent a batch that the control
+// plane then had, and the other one had read the spend before.
+func TestAnotherGatewayKnowsWhichLogAKilledOneWasSending(t *testing.T) {
+	cp := newSentLogs(t, map[string]float64{"earlier": 6, "arrived": 4})
+	cfg := spoolConfig(cp.URL)
+	client, prefix := seedRedis(t)
+	spool, _, _, key := newLogSpool(cfg, client, prefix, nil)
+	seeder, _, spend := wireSeed(cfg, spool, key)
+	if got := seeded(t, seeder, spend); got != 10 {
+		t.Fatalf("the budget counts %v, want the recorded 10", got)
+	}
+	waitingBatch(t, spool, key, "waits", 1)
+	id := waitingBatch(t, spool, key, "arrived", 4)
+	lease, err := spool.Acquire(context.Background())
+	if err != nil || lease == nil {
+		t.Fatalf("no lease: %v", err)
+	}
+	if err := lease.Sending(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	lease.Release(context.Background()) // or it runs out
+	fresh, _, spendOfFresh := wireSeed(cfg, spool, key)
+	fresh.waiting.sender = seeder.waiting.sender
+	if got := seeded(t, fresh, spendOfFresh); got != 11 {
+		t.Errorf("the budget counts %v, want 11: the recorded 10 and the 1 that waits", got)
 	}
 }
 
