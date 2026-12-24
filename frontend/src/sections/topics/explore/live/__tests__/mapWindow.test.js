@@ -32,13 +32,22 @@ describe("the map's window of days", () => {
     expect(windowLabel(days, 7, 20, midnight)).toBe("Nov 25 – Dec 1");
   });
 
+  // The Topics list's Grew chip: 30% more, on 30 or more the week before.
+  it("says a group grew where the list says so", () => {
+    const badge = (size, prevSize) =>
+      compareBadge({ kind: "topic", flags: {}, size, prevSize });
+    expect(badge(130, 100)).toEqual({ text: "Grew +30%", up: true });
+    expect(badge(129, 100)).toBeNull();
+    expect(badge(70, 30)?.up).toBe(true);
+    expect(badge(70, 29)).toBeNull();
+  });
+
   it("marks what grew by half or more, and how much Other shrank", () => {
     const topic = (extra) => ({ kind: "topic", flags: {}, ...extra });
     expect(compareBadge(topic({ size: 150, prevSize: 100 }))).toEqual({
       text: "Grew +50%",
       up: true,
     });
-    expect(compareBadge(topic({ size: 140, prevSize: 100 }))).toBeNull();
     expect(
       compareBadge(topic({ kind: "other", size: 59, prevSize: 100 })),
     ).toEqual({ text: "−41%", up: false });
