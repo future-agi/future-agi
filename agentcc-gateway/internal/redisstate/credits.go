@@ -77,11 +77,22 @@ if #expired > 0 then
         redis.call('HDEL', holds_key, hid)
         redis.call('ZREM', holdexp_key, hid)
     end
-    if refund > 0 then
+    -- Without a balance the refund would make one that holds nothing else.
+    if refund > 0 and redis.call('EXISTS', bal_key) == 1 then
         redis.call('INCRBY', bal_key, refund)
     end
 end
 `
+
+// keySeedScript sets a balance that does not exist. It forgets the holds taken
+// from a balance that Redis lost: the new one does not have them deducted.
+var keySeedScript = redis.NewScript(`
+if redis.call('SETNX', KEYS[1], ARGV[1]) == 0 then
+    return 0
+end
+redis.call('DEL', KEYS[2], KEYS[3])
+return 1
+`)
 
 // keyGetBalanceSweepScript reclaims any expired holds before reading balance
 // and returns {1, balance} when bal_key exists or {0, 0} when it is absent.
@@ -100,9 +111,9 @@ return {1, tonumber(raw) or 0}
 
 // keyReserveHoldScript sweeps expired holds, checks balance >= amount, deducts
 // the hold, and records it with its expiry, so that a hold of a crashed replica
-// comes back at the key's next call. The list of holds itself never expires, as
-// the balance does not: only a call on the key gives an expired hold back, and
-// without the list its amount is lost.
+// comes back at the key's next call after its expiry. The list of holds itself
+// never expires, as the balance does not: only a call on the key gives an
+// expired hold back, and without the list its amount is lost.
 var keyReserveHoldScript = redis.NewScript(`
 local bal_key = KEYS[1]
 local holds_key = KEYS[2]
@@ -417,11 +428,12 @@ func (s *CreditStore) SeedBalance(keyID string, micros int64) bool {
 
 	var seeded bool
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
-		ok, err := rdb.SetNX(ctx, s.prefix+keyID, micros, 0).Result()
+		balKey, holdsKey, holdExpKey, _ := s.holdKeys(keyID)
+		n, err := keySeedScript.Run(ctx, rdb, []string{balKey, holdsKey, holdExpKey}, micros).Int()
 		if err != nil {
 			return err
 		}
-		seeded = ok
+		seeded = n == 1
 		return nil
 	})
 

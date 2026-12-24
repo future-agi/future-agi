@@ -646,7 +646,7 @@ func (p *Plugin) replayQueuedKeys(ctx context.Context) {
 		return true
 	})
 	if waiting > 0 {
-		slog.Warn("prepaid keys: Redis does not take charges; they wait in memory", "waiting", waiting)
+		slog.Warn("prepaid keys: Redis does not take charges and releases; they wait in memory", "waiting", waiting)
 	}
 }
 
