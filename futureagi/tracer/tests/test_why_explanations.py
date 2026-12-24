@@ -2032,3 +2032,42 @@ def test_a_scoped_question_is_refused_while_the_explainer_is_off(
     assert response.status_code == status.HTTP_404_NOT_FOUND
     assert not WhyExplanation.no_workspace_objects.exists()
     assert started == []
+
+
+@pytest.mark.django_db
+def test_save_bumps_why_lookup_generation_only_when_completing_run(
+    observe_project, monkeypatch, django_capture_on_commit_callbacks
+):
+    from tracer.services.why import lookup
+
+    bumped = []
+    monkeypatch.setattr(lookup, "saved_changed", lambda pid: bumped.append(pid))
+
+    now = timezone.now()
+    start = now - timedelta(days=7)
+    explanation = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        status=RUNNING,
+        stage=explanations.SAVE,
+        request={
+            "metric": {"type": "system_metric", "id": "latency_p95"},
+            "window": {
+                "start": start.isoformat(),
+                "end": now.isoformat(),
+                "bucket": "day",
+            },
+            "scope": {},
+        },
+        result={"verdict": {"kind": explain.NOISE}, "series": {"points": []}},
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        explanations.save(str(explanation.id))
+    assert bumped == [observe_project.id]
+
+    bumped.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        explanations.save(str(explanation.id))
+    assert bumped == []

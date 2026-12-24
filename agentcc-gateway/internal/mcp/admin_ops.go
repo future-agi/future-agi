@@ -283,6 +283,14 @@ type TestToolResult struct {
 	// (tool_denied: access.default, access.rules[N], key.allowed, header,
 	// policy:<id>, ...), so a caller can say why without reading Error.
 	Rule string `json:"rule,omitempty"`
+	// Attribution is the cause of an upstream failure from the denial's
+	// metadata.attribution ("timeout", "network", or "upstream"), so a
+	// caller can tell a timeout apart from a network or upstream error.
+	Attribution string `json:"attribution,omitempty"`
+	// Dispatched is true when the call's bytes were sent to the upstream
+	// transport (the tool may have run). False on an upstream_error means
+	// nothing was sent to the server.
+	Dispatched bool `json:"dispatched,omitempty"`
 }
 
 // TestTool runs a tool of the server's own registry, the route setup's
@@ -436,7 +444,13 @@ func (s *Server) resolvePoolTool(vsNames bool, servers []PoolServer, name string
 
 // testResult is the playground's view of a finished chain.
 func (s *Server) testResult(cc *CallContext, serverID string) TestToolResult {
-	out := TestToolResult{Server: serverID, ServerID: serverID, GuardrailPre: "skipped", GuardrailPost: "skipped"}
+	out := TestToolResult{
+		Server:        serverID,
+		ServerID:      serverID,
+		GuardrailPre:  "skipped",
+		GuardrailPost: "skipped",
+		Dispatched:    cc.Dispatched,
+	}
 	if cc.Upstream.ServerID != "" {
 		out.Server, out.ServerID = cc.Upstream.ServerID, cc.Upstream.ServerID
 	}
@@ -453,6 +467,7 @@ func (s *Server) testResult(cc *CallContext, serverID string) TestToolResult {
 		out.Error, out.Code, out.IsError = d.Error(), d.Code, cc.Executed || d.Code == "upstream_error"
 		if meta, ok := d.Metadata.(map[string]any); ok {
 			out.Rule, _ = meta["rule"].(string)
+			out.Attribution, _ = meta["attribution"].(string)
 		}
 		switch d.Code {
 		case "tool_call_blocked":

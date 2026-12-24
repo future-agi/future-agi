@@ -67,6 +67,23 @@ UNCHECKED_CACHE_S = 60
 # project whose voice spans are past the read's size cap, its answers are
 # kept as long as whole ones until this long after the first miss.
 UNCHECKED_SEEN_S = 3600
+# Changes whenever the project's saved explanations change what a lookup
+# would answer; a kept answer written under another value is not served.
+SAVED_GEN = "why-lookup:gen:{}"
+
+
+def saved_changed(project_id) -> None:
+    """A saved explanation of the project completed or was read again."""
+    try:
+        cache.set(SAVED_GEN.format(project_id), uuid.uuid4().hex, None)
+    except Exception:
+        logger.warning(
+            "why_lookup_saved_changed_failed",
+            project_id=str(project_id),
+            exc_info=True,
+        )
+
+
 # Saved explanations a lookup reads: the newest of the last 30 days.
 SAVED_SINCE = timedelta(days=30)
 SAVED_LIMIT = 200
@@ -278,9 +295,13 @@ def _direction_of(result: dict) -> str | None:
 def _saved(project, now: datetime) -> list:
     """The project's completed explanations of the last 30 days, newest
     first (one read per call)."""
-    rows = WhyExplanation.no_workspace_objects.filter(
-        project=project, status=COMPLETED, created_at__gte=now - SAVED_SINCE
-    ).order_by("-created_at")[:SAVED_LIMIT]
+    rows = (
+        WhyExplanation.no_workspace_objects.filter(
+            project=project, status=COMPLETED, created_at__gte=now - SAVED_SINCE
+        )
+        .defer("progress", "recovery_evidence", "error")
+        .order_by("-created_at")[:SAVED_LIMIT]
+    )
     return list(rows)
 
 
@@ -837,7 +858,7 @@ def _cache_key(project, query: dict) -> str:
     digest = hashlib.sha256(
         json.dumps(asked, sort_keys=True).encode("utf-8")
     ).hexdigest()
-    return f"why-lookup:v2:{project.pk}:{digest}"
+    return f"why-lookup:v3:{project.pk}:{digest}"
 
 
 def _answer(project, queries: list[dict], now: datetime) -> list[_Found]:
@@ -906,12 +927,22 @@ def lookup(
     # One cache read for every number asked and one write for the answers
     # (one more for those not read whole): the Topics list asks for up to
     # MAX_QUERIES rows at once.
-    kept = cache.get_many([cache_key for _, cache_key in asked]) if asked else {}
+    gen_key = SAVED_GEN.format(project.pk)
+    kept = (
+        cache.get_many([*(cache_key for _, cache_key in asked), gen_key])
+        if asked
+        else {}
+    )
+    gen = kept.get(gen_key)
     pending: list[tuple[dict, str]] = []
     for query, cache_key in asked:
         cached = kept.get(cache_key)
-        if isinstance(cached, dict):
-            out[query["key"]] = dict(cached)
+        if (
+            isinstance(cached, dict)
+            and cached.get("gen") == gen
+            and isinstance(cached.get("ref"), dict)
+        ):
+            out[query["key"]] = dict(cached["ref"])
         else:
             pending.append((query, cache_key))
     if not pending:
@@ -923,7 +954,8 @@ def lookup(
     }
     fresh: dict[int, dict[str, dict]] = {}
     for (query, cache_key), answer in zip(pending, answers, strict=True):
-        fresh.setdefault(kept_s[answer.read], {})[cache_key] = answer.ref
+        kept_ref = {"gen": gen, "ref": answer.ref}
+        fresh.setdefault(kept_s[answer.read], {})[cache_key] = kept_ref
         out[query["key"]] = dict(answer.ref)
     for seconds, refs in fresh.items():
         cache.set_many(refs, seconds)

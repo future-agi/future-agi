@@ -31,7 +31,7 @@ func (p *Plugin) reserve(rc *models.RequestContext) *models.APIError {
 	if !est.Priced {
 		return models.ErrForbidden("model pricing is not available for Future AGI credits")
 	}
-	refused, err := p.hold(rc, modelOf(rc), est, billing.ReserveNew)
+	refused, err := p.holdOutput(rc, rc.Provider, modelOf(rc), est, billing.ReserveNew)
 	if err != nil {
 		return ErrBillingUnavailable()
 	}
@@ -47,6 +47,7 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 	if rc.Flags.AdmissionDryRun != nil {
 		return true, nil
 	}
+	clearOutputLimit(rc) // also for a hop on the org's own key, which holds nothing
 	if err := p.SealOwned(rc); err != nil {
 		return false, err
 	}
@@ -63,7 +64,7 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 	if !est.Priced {
 		return false, nil
 	}
-	refused, err := p.hold(rc, model, est, billing.ReserveAdd)
+	refused, err := p.holdOutput(rc, providerID, model, est, billing.ReserveAdd)
 	if err != nil {
 		return false, err
 	}
@@ -214,15 +215,14 @@ func (p *Plugin) estimateAt(rc *models.RequestContext, providerID, model string,
 	return est
 }
 
-// defaultMaxOut is the output a request with no max_tokens is held for:
+// defaultMaxOut is the least output a request with no max_tokens is held for:
 // min(the model's max output, the org's default_max_tokens_estimate or
-// managed.reserve_default_output_tokens).
+// managed.reserve_default_output_tokens). holdOutput holds for more when the
+// balance allows it.
 func (p *Plugin) defaultMaxOut(rc *models.RequestContext, providerID, model string) int {
 	configured := p.settings.ReserveDefaultOutputTokens
-	if p.orgMaxTokens != nil {
-		if n := p.orgMaxTokens(orgIDOf(rc)); n > 0 {
-			configured = n
-		}
+	if n := p.orgEstimate(rc); n > 0 {
+		configured = n
 	}
 	modelMax := 0
 	if p.maxOutput != nil {
