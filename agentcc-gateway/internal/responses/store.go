@@ -243,6 +243,22 @@ func (s *Store) CanContinueErr(id, orgID, binding string) (bool, error) {
 	return r != nil && !r.deleted && r.ContinuationBinding == binding && !time.Now().After(r.ExpiresAt), nil
 }
 
+// ContinuationMetaErr returns the creating provider ID and continuation binding
+// for any live response owned by orgID, including unfinished streams whose
+// final body has not been written yet.
+func (s *Store) ContinuationMetaErr(id, orgID string) (providerID, binding string, found bool, err error) {
+	if s.redis != nil {
+		return s.redis.continuationMeta(id, orgID)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	r := s.responses[storeKey{orgID: orgID, id: id}]
+	if r == nil || r.deleted || time.Now().After(r.ExpiresAt) {
+		return "", "", false, nil
+	}
+	return r.ProviderID, r.ContinuationBinding, true, nil
+}
+
 // Update replaces only the snapshot that was polled. A concurrent refresh or
 // new POST wins over a stale poll, and deletion or expiry cannot be undone.
 // Refreshing preserves the original TTL and continuation binding. Terminal

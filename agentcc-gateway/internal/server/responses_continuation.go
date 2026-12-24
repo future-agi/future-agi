@@ -70,34 +70,34 @@ func (h *Handlers) resolveContinuationTarget(
 	if h.responsesStore == nil {
 		return nil, models.ErrNotFound("response_not_found", "Response not found")
 	}
-	stored, err := h.responsesStore.GetErr(previousID, ownerOrgID)
+	providerID, continuationBinding, found, err := h.responsesStore.ContinuationMetaErr(previousID, ownerOrgID)
 	if err != nil {
 		return nil, storeUnavailableAPIError("responses", err)
 	}
-	if stored == nil {
+	if !found {
 		return nil, models.ErrNotFound("response_not_found", "Response not found")
 	}
-	if stored.ProviderID == "" {
+	if providerID == "" {
 		return nil, nil
 	}
 
 	var candidate providers.Provider
 	matchesBinding := func(p providers.Provider) bool {
-		if stored.ContinuationBinding == "" {
+		if continuationBinding == "" {
 			return true
 		}
 		bound, ok := p.(providers.ResponsesBindingProvider)
-		return ok && bound.ResponsesBinding(ctx) == stored.ContinuationBinding
+		return ok && bound.ResponsesBinding(ctx) == continuationBinding
 	}
 	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-		if own, err := h.orgProviderOverride(orgID, orgCfg, stored.ProviderID); err == nil && own != nil {
+		if own, err := h.orgProviderOverride(orgID, orgCfg, providerID); err == nil && own != nil {
 			if _, ok := own.(providers.ResponsesProvider); ok {
 				candidate = own
 			}
 		}
 	}
 	if h.registry != nil {
-		if global, ok := h.registry.GetProvider(stored.ProviderID); ok {
+		if global, ok := h.registry.GetProvider(providerID); ok {
 			if _, ok := global.(providers.ResponsesProvider); ok {
 				if candidate == nil || (!matchesBinding(candidate) && matchesBinding(global)) {
 					candidate = global
@@ -108,10 +108,10 @@ func (h *Handlers) resolveContinuationTarget(
 	if candidate == nil {
 		return nil, models.ErrServiceUnavailable(fmt.Sprintf(
 			"The provider %q that created previous_response_id is no longer available",
-			stored.ProviderID,
+			providerID,
 		))
 	}
-	rc.Provider = stored.ProviderID
+	rc.Provider = providerID
 	rc.ProviderLocked = true
 	return candidate, nil
 }
