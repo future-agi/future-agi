@@ -698,9 +698,13 @@ class _Context:
         if cw.get("scale", 1.0) >= 1.0:
             return cw
         # Set against the days the 30 hold, as the topic's row is.
-        held: dict = _optional("analytics")._held_scale(
-            self.project, self.config, cw, self.window
-        )
+        try:
+            held: dict = _optional("analytics")._held_scale(
+                self.project, self.config, cw, self.window
+            )
+        except Exception:  # noqa: BLE001 - set against all 30 instead
+            logger.warning("topic_detail_held_days_unread", exc_info=True)
+            return cw
         return held
 
     def tells_growth(self, cw: dict) -> bool:

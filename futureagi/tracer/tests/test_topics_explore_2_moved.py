@@ -638,6 +638,51 @@ def test_topic_on_short_counts_sessions(fakes):
     assert out["answer"]["tone"] == "good"
 
 
+def test_a_count_is_set_against_the_days_the_30_hold(fakes, monkeypatch):
+    """Nine days before the week, as busy as it: the page's strip says so too."""
+    month = (WEEK[0] - timedelta(days=30), WEEK[0])
+    fakes.topic = SimpleNamespace(id="t-short", lens="short", status="active")
+    fakes.rows = {WEEK: [row("s1", 84, 0.2)], month: [row("s1", 108, 0.2)]}
+    fakes.seen = Seen(history=WEEK[0] - timedelta(days=9))
+    monkeypatch.setattr(
+        moved.analytics,
+        "compare_window",
+        lambda project, window, compare: {
+            "mode": compare,
+            "label": "Previous 30 days",
+            "start": month[0],
+            "end": month[1],
+            "marker": None,
+            "scale": 7 / 30,
+        },
+    )
+    monkeypatch.setattr(
+        moved.analytics,
+        "_held_scale",
+        lambda project, config, compared, window: {
+            **compared,
+            "scale": 7 / 9,
+            "days_with_data": 9,
+        },
+        raising=False,
+    )
+    out = run(
+        lens="short",
+        topic_id="t-short",
+        measure_id="ended_badly",
+        compare="prev30",
+    )
+    assert out["answer"]["text"] == "84 → 84 sessions (+0%)"
+    fakes.rows[WEEK] = [row("s1", 168, 0.2)]
+    out = run(
+        lens="short",
+        topic_id="t-short",
+        measure_id="ended_badly",
+        compare="prev30",
+    )
+    assert out["answer"]["text"].startswith("84 → 168 sessions (+100%)")
+
+
 def test_new_topic_pulls_from_the_project_average(fakes):
     fakes.topic = SimpleNamespace(id="t-new", lens="want", status="active")
     fakes.rows = {WEEK: [row("s1", 60, 0.5), row("s2", 40, 0.7)], PRIOR: []}

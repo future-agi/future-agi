@@ -280,6 +280,28 @@ def test_a_baseline_set_against_the_days_it_holds_tells_growth(
     assert cell["delta"] == pytest.approx(each / 12 - 1)
 
 
+def test_a_page_stands_when_the_held_days_cannot_be_read(project, monkeypatch):
+    refunds = topic(project, "Refunds", first_seen_at=NOW)
+    sessions(project, refunds, range(16), each=12)
+
+    def unread(*args):
+        raise RuntimeError("the facts cannot be read")
+
+    monkeypatch.setattr(analytics, "_held_scale", unread)
+    page = topic_detail.detail(
+        project,
+        refunds,
+        window=WINDOW,
+        compare="prev30",
+        measure_id="resolution_rate",
+        unit_ids=None,
+    )
+    cell = next(cell for cell in page["metrics"] if cell["id"] == "sessions")
+    # Set against all 30 days, of which it knows only a part is held.
+    assert (cell["previous"], cell["value"]) == (25, 84)
+    assert cell["delta"] is None
+
+
 @pytest.mark.parametrize(
     "held, compared, told",
     [

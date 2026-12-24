@@ -1107,8 +1107,12 @@ def _compute(
                 scope_tag=scope_tag,
             )
         # A compare longer than the window (the 30 days before a week) is
-        # counted at the window's length, so the steps compare like for like.
+        # counted at the window's length, so the steps compare like for like:
+        # by the days of it that hold data, as the page's own count.
         scale = (cw or {}).get("scale") or 1
+        if cw and scale < 1:
+            cw = analytics._held_scale(project, config, cw, window)
+            scale = cw["scale"]
         if scale != 1:
             prev = [{**p, "n": round((p.get("n") or 0) * scale)} for p in prev]
         res, mode = count_steps(now, prev), "count"
