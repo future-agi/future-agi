@@ -99,11 +99,12 @@ def _entry(entry: Entry, stats: dict, pick) -> dict:
 
 
 def _versions(ids: list) -> dict:
-    """The versions of every entry, the newest first, read at once."""
+    """The versions of every entry, the newest first, read at once. Versions stored before strict
+    SemVer can share a sort key; those come in the order of their approval, as in `refs`."""
     found: dict = {}
     rows = Version.objects.exclude(status=Version.Status.REMOVED).filter(entry__in=ids)
     for entry_id, version, approved_at, status, reason in rows.order_by(
-        "-semver_key"
+        "-semver_key", "-approved_at", "-pk"
     ).values_list("entry_id", "version", "approved_at", "status", "yanked_reason"):
         found.setdefault(entry_id, []).append(
             {
