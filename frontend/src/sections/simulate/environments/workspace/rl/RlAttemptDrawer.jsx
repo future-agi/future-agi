@@ -361,7 +361,13 @@ RlAttemptLog.propTypes = {
 
 function ReplayPointer({ kind, onReplay }) {
   return (
-    <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+    <Typography
+      sx={{
+        typography: "s2",
+        color: "text.secondary",
+        "& button:focus-visible": { outlineOffset: 0 },
+      }}
+    >
       {kind === "outside_agent" && `${COPY.toolCallsOnly} `}
       {COPY.seeConversation}{" "}
       <TextLink onClick={onReplay}>{COPY.tabs.replay}</TextLink>.
