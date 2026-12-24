@@ -2158,6 +2158,7 @@ const TraceDetailDrawerV2 = ({
             onClose={() => setShareDialogOpen(false)}
             resourceType="trace"
             resourceId={traceId}
+            projectId={projectId}
           />
         )}
 
