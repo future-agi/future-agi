@@ -536,6 +536,7 @@ Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
 - Other places that join texts of a request do it in one pass, too.
 
 Proof: `TestTranslateRequest_MergesManyToolMessages`,
+`TestTranslateRequest_ManyMessagesInOneTurn`,
 `TestCompletionRequest_PromptStringOfALongList`.
 
 **Who notices:** agents that call many tools in one turn with a model on Bedrock.
