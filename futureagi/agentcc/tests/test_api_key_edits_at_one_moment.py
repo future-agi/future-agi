@@ -30,12 +30,8 @@ def _edit(key, during=None, **change):
     gateway = MagicMock()
     if during is not None:
         gateway.update_key.side_effect = lambda *_, **__: during()
-    with patch(
-        "agentcc.services.auth_bridge.get_gateway_client", return_value=gateway
-    ):
-        return update_key(
-            AgentccAPIKey.no_workspace_objects.get(pk=key.pk), **change
-        )
+    with patch("agentcc.services.auth_bridge.get_gateway_client", return_value=gateway):
+        return update_key(AgentccAPIKey.no_workspace_objects.get(pk=key.pk), **change)
 
 
 def _team_and_addresses(key):
