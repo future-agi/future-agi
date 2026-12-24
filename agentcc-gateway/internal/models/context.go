@@ -442,6 +442,10 @@ type RequestFlags struct {
 	// trigger. The checks on the request run as before, and so does every
 	// other post-plugin.
 	NoAnswerToCheck bool
+	// SettlesRequest is set when rc is not a request of its own: it books the
+	// usage of the request RequestID names, which became known only after that
+	// request was logged. The log entry says so, and the request count stays.
+	SettlesRequest bool
 	// ClientIncludeUsage is whether the client itself set
 	// stream_options.include_usage on a streaming chat or completions
 	// request. The gateway asks the upstream for usage on every chat stream,

@@ -168,6 +168,10 @@ type logEntry struct {
 	RequestBody        json.RawMessage   `json:"request_body,omitempty"`
 	ResponseBody       json.RawMessage   `json:"response_body,omitempty"`
 	RequestHeaders     json.RawMessage   `json:"request_headers,omitempty"`
+	// SettlesRequest marks the late usage and cost of the request logged under
+	// RequestID, not one more request. It is not in Metadata, where a caller
+	// could set it.
+	SettlesRequest bool `json:"settles_request,omitempty"`
 
 	Attempts               []models.Attempt `json:"attempts,omitempty"`
 	AttemptCount           int              `json:"attempt_count,omitempty"`
@@ -860,6 +864,7 @@ func buildLogEntryV1(rec TraceRecord) logEntry {
 		RequestBody:        reqBody,
 		ResponseBody:       respBody,
 		RequestHeaders:     reqHeaders,
+		SettlesRequest:     rec.SettlesRequest,
 	}
 }
 

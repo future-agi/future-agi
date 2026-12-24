@@ -113,6 +113,7 @@ type TraceRecord struct {
 	GuardrailTriggered bool `json:"guardrail_triggered"`
 	ShortCircuited     bool `json:"short_circuited"`
 	Timeout            bool `json:"timeout"`
+	SettlesRequest     bool `json:"settles_request,omitempty"`
 
 	// Pipeline timings.
 	Timings map[string]int64 `json:"timings,omitempty"` // stage name → microseconds
@@ -177,6 +178,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		GuardrailTriggered: rc.Flags.GuardrailTriggered || rc.Flags.GuardrailMonitored,
 		ShortCircuited:     rc.Flags.ShortCircuited,
 		Timeout:            rc.Flags.Timeout,
+		SettlesRequest:     rc.Flags.SettlesRequest,
 	}
 
 	// Auth context from metadata.
