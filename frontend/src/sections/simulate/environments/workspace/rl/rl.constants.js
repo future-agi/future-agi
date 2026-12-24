@@ -257,6 +257,7 @@ export const pts = (change) =>
 export const RL_RUNS_COPY = {
   tabBar: (count) =>
     `Held-out score uses ${count ? count.toLocaleString() : "the"} scenarios your trainer never sees.`,
+  runsOn: (label) => `Runs on lock ${label}`,
   loadError: "Couldn't load training runs",
   empty: "No training runs yet.",
   setup: "Set up RL training",

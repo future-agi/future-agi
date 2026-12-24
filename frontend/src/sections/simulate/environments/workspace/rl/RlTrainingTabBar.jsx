@@ -4,14 +4,27 @@ import { Skeleton, Stack, Typography } from "@mui/material";
 import { useRlAccess } from "src/api/rl-training/rlAccess";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { TextLink } from "./RlTrainingGuide";
-import { RL_HELP_COPY, RL_HELP_PARAM, RL_RUNS_COPY } from "./rl.constants";
+import {
+  RL_COMPARE_PARAM,
+  RL_HELP_COPY,
+  RL_HELP_PARAM,
+  RL_RUNS_COPY,
+  RL_RUN_PARAM,
+} from "./rl.constants";
 
 // Beside the Runs views while Training runs is open: what the held-out score measures,
 // and How grading works (?rlHelp=grading, which the view's drawer reads).
 export default function RlTrainingTabBar({ envId }) {
   const access = useRlAccess(envId);
-  const [, setParams] = useSearchParams();
-  const line = RL_RUNS_COPY.tabBar(access.data?.lock?.testTasks);
+  const [params, setParams] = useSearchParams();
+  const lock = access.data?.locked ? access.data.lock : null;
+  const listing = !params.has(RL_RUN_PARAM) && !params.has(RL_COMPARE_PARAM);
+  const line = [
+    lock && listing && RL_RUNS_COPY.runsOn(lock.label),
+    RL_RUNS_COPY.tabBar(lock?.testTasks),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const openGrading = () =>
     setParams(
       (current) => {
