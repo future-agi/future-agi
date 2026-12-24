@@ -397,6 +397,49 @@ def test_a_sorting_model_that_is_silent_says_nothing_of_the_topics(
     assert where(project)["want-card-centroid-7"] == ("Billing", "Cards")
 
 
+@pytest.mark.parametrize("fails", ["the design", "sorting into it"])
+def test_what_fits_a_topic_is_sorted_although_no_new_one_can_be_made(
+    project, refunds, monkeypatch, fails
+):
+    """The next night asks about the rest alone."""
+    prompts = models(
+        monkeypatch,
+        {"money": "Refunds", "invoice": "Invoices", "card": "Cards"},
+        [BILLING],
+    )
+    designer = design.chat_json
+    answering = _offered(choose.chat_json, "Refunds", "Invoices", "Cards")
+    asked, down = [], [True]
+
+    def designing(system, prompt, **kwargs):
+        if down and fails == "the design":
+            raise InsightModelError("Quota used up", unavailable=True)
+        return designer(system, prompt, **kwargs)
+
+    def pick(system, prompt, **kwargs):
+        asked.append(prompt)
+        if down and "(part of Billing)" in prompt:
+            raise InsightModelError("Rate limited", unavailable=True)
+        return answering(system, prompt, **kwargs)
+
+    monkeypatch.setattr(choose, "chat_json", pick)
+    monkeypatch.setattr(design, "chat_json", designing)
+    add(project, 20, "money back", E1)
+    add(project, 30, "invoice", E2)
+    add(project, 30, "card", E3)
+
+    assert grow.grow(project.pk, "want") == 0
+
+    places = Counter(top for top, _ in where(project).values())
+    assert places == {"Refunds": 20, None: 60}
+    assert store.active_centroids(project, "want")[0] == 1
+    down.clear()
+    asked.clear()
+    assert grow.grow(project.pk, "want") == 3
+    assert not any("money back" in prompt for prompt in asked)
+    assert len(prompts) == (1 if fails == "the design" else 2)
+
+
 def test_what_no_topic_fits_is_not_asked_about_every_night(
     project, refunds, monkeypatch
 ):

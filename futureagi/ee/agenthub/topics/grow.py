@@ -27,8 +27,9 @@ once all of it was looked at, the lens is tried again when its unsorted
 answers have grown by a quarter, or TRIED_FOR later.
 
 Its spend is logged, never billed: Topics bills per unit read. Without a
-model nothing grows, and a night when either model does not answer changes
-nothing: the next one starts from the same answers.
+model nothing grows. When a model does not answer, the night ends there, and
+the next one starts from the same answers, less those the sorting model had
+put into a topic there was.
 """
 
 from __future__ import annotations
@@ -180,15 +181,19 @@ def grow(project_id, lens_id: str, *, model_allowed: bool = True) -> int:
         left = tried.get("left", 0)
         if pool.facts:
             try:
-                made, moved = _step(project, config, lens, pool, window, now, spend)
+                made, moved, down = _step(
+                    project, config, lens, pool, window, now, spend
+                )
             except InsightModelError:
+                made, moved, down = 0, 0, True
+            looked_at += len(pool.facts)
+            added += made
+            placed += moved
+            if down:
                 logger.warning(
                     "topics_grow_model_unavailable", project_id=str(project.id)
                 )
                 break
-            looked_at += len(pool.facts)
-            added += made
-            placed += moved
             left = max(pool.without - moved, 1.0)
         cache.set(
             key,
@@ -210,11 +215,14 @@ def grow(project_id, lens_id: str, *, model_allowed: bool = True) -> int:
     return added
 
 
-def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, int]:
+def _step(
+    project, config, lens, pool: _Pool, window, now, spend
+) -> tuple[int, int, bool]:
     """Sorts one step's answers into the topics there are, and into new ones
-    while a large part fits none of them. Returns how many topics it added
-    and how many sessions it placed. InsightModelError when a model does not
-    answer: nothing was written then."""
+    while a large part fits none of them. Returns how many topics it added,
+    how many sessions it placed, and whether a model did not answer when new
+    topics were wanted. InsightModelError when the sorting model does not say
+    which topics there are fit: nothing was written then."""
     lens_id = lens["id"]
     facts = pool.facts
     readings = {fact.id: (fact.lens_readings or {}).get(lens_id) for fact in facts}
@@ -232,26 +240,32 @@ def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, 
     # it once more, with the new topics.
     left = [text for text in texts.values() if chosen.get(text, "") is None]
     drafts: list[design.Draft] = []
-    if len(left) >= MIN_UNITS and pool.share * len(left) / len(facts) > MIN_SHARE:
-        drafts = design.design(
-            left[: discover.SAMPLE_SIZE],
-            context=_context(project, config, lens, facts),
-            spend=spend,
-            existing=[
-                design.Draft(choice.name, choice.description)
-                for choice in there
-                if not choice.under
-            ],
-            silence=design.may_be_silent(lens_id),
-        )
-    if any(not draft.silent for draft in drafts):
-        new = [
-            replace(choice, key=f"{NEW}{choice.key}")
-            for choice in discover.choices_of(drafts)
-        ]
-        rest = [text for text in texts.values() if chosen.get(text) is None]
-        every = [*there, *new]
-        chosen.update(choose.answers(question, every, rest, spend))
+    down = False
+    try:
+        share = pool.share * len(left) / len(facts)
+        if len(left) >= MIN_UNITS and share > MIN_SHARE:
+            drafts = design.design(
+                left[: discover.SAMPLE_SIZE],
+                context=_context(project, config, lens, facts),
+                spend=spend,
+                existing=[
+                    design.Draft(choice.name, choice.description)
+                    for choice in there
+                    if not choice.under
+                ],
+                silence=design.may_be_silent(lens_id),
+            )
+        if any(not draft.silent for draft in drafts):
+            new = [
+                replace(choice, key=f"{NEW}{choice.key}")
+                for choice in discover.choices_of(drafts)
+            ]
+            rest = [text for text in texts.values() if chosen.get(text) is None]
+            every = [*there, *new]
+            chosen.update(choose.answers(question, every, rest, spend))
+    except InsightModelError:
+        # No new topics tonight. What fits a topic there is goes to it still.
+        drafts, down = [], True
     held: dict[str, list] = {}
     for fact in facts:
         key = chosen.get(texts[fact.id])
@@ -275,7 +289,7 @@ def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, 
         for fact in members
     }
     placed += _spread(project, config, lens_id, where, answers, window, version, now)
-    return sum(1 + len(subs) for _, _, subs in found), placed
+    return sum(1 + len(subs) for _, _, subs in found), placed, down
 
 
 def _turned_away(project, lens_id: str, open_topics) -> list[choose.Choice]:
