@@ -189967,6 +189967,16 @@
                     "type": "string",
                     "format": "date-time"
                 },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "results": {
                     "type": "array",
                     "items": {

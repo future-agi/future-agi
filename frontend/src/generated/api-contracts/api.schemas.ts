@@ -5289,6 +5289,9 @@ export interface GatewayBatchDetailResultApi {
   max_concurrency: number;
   created_at: string;
   completed_at?: string;
+  expires_at?: string;
+  /** @minLength 1 */
+  error_code?: string;
   results?: GatewayBatchDetailResultApiResultsItem[];
   summary?: GatewayBatchSummaryApi;
 }
