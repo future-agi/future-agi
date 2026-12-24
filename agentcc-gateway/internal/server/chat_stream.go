@@ -763,11 +763,7 @@ func (o *streamedOutput) observe(chunk models.StreamChunk) {
 		if c.Delta.ReasoningContent != nil {
 			o.chars += len(*c.Delta.ReasoningContent)
 		}
-		for _, tc := range c.Delta.ToolCalls {
-			if tc.Function != nil {
-				o.chars += len(tc.Function.Name) + len(tc.Function.Arguments)
-			}
-		}
+		o.chars += c.Delta.CallBytes()
 	}
 }
 

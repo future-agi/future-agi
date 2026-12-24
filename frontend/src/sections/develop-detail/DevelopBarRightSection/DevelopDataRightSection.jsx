@@ -254,6 +254,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
     accessEditOff;
   const runReason = !writeOff && accessRunOff ? accessRunReason : "";
   const needsRowsReason = !isData ? "Add rows first" : writeReason;
+  const evalTaskOff = writeOff || !isData || accessRunOff;
   // Order = how often they are reached for (A1-13): what makes new columns
   // first, then the dataset's settings and read-only views.
   const secondary = [
@@ -546,6 +547,10 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
         runEvalTaskAction({
           onNew: openNewEvalTask,
           onAttach: () => setAttachEvalTaskOpen(true),
+          // Same rule and reason as Run prompt: view-only, an older
+          // version, processing rows, no rows yet, or no Run access.
+          disabled: evalTaskOff,
+          reason: needsRowsReason || runReason,
         }),
       )
     : barActions;

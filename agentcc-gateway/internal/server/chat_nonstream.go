@@ -82,7 +82,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		if err != nil && rc.Metadata != nil && rc.Metadata["account_pool_id"] != "" {
 			poolExcluded := make(map[string]bool)
 			for poolHops := 0; poolHops < 3 && err != nil; poolHops++ {
-				nextProv, ok := h.failoverAccountPoolAttempt(ctx, rc, orgID, rc.Model, poolExcluded, err)
+				nextProv, ok := h.failoverAccountPoolAttempt(ctx, rc, orgID, orgCfg, rc.Model, poolExcluded, err)
 				if !ok {
 					break
 				}

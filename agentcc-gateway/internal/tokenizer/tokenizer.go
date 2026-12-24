@@ -31,12 +31,10 @@ func EstimateTokens(messages []models.Message) int {
 		}
 
 		// Tool calls (estimate from serialized JSON).
-		if len(msg.ToolCalls) > 0 {
-			for _, tc := range msg.ToolCalls {
-				total += estimateStringTokens(tc.Function.Name)
-				total += estimateStringTokens(tc.Function.Arguments)
-				total += 3 // overhead per tool call
-			}
+		for _, call := range msg.FunctionCalls() {
+			total += estimateStringTokens(call.Name)
+			total += estimateStringTokens(call.Arguments)
+			total += 3 // overhead per tool call
 		}
 	}
 

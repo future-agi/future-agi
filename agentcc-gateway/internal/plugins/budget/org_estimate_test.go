@@ -2,8 +2,13 @@ package budget
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing"
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -138,5 +143,46 @@ func TestPerOrg_AdmissionEstimateNeverRefusesThrottleOrWarn(t *testing.T) {
 		if r := p.ProcessRequest(context.Background(), rc); r.Error != nil {
 			t.Errorf("%s level refused on the estimate: %s", action, r.Error.Code)
 		}
+	}
+}
+
+// TestNodeBudgetRefusalLogsTheEstimate: the refusal of a budget in the config
+// file states only what was spent, so the log says what the call would cost.
+func TestNodeBudgetRefusalLogsTheEstimate(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		budgets  config.BudgetsConfig
+		estimate float64
+		budget   string // as the log names it, "" when the call is served
+	}{
+		{"organization", config.BudgetsConfig{Org: &config.BudgetLevelConfig{Limit: 10}}, 15.9, "org:org"},
+		{"key", config.BudgetsConfig{Keys: map[string]config.BudgetLevelConfig{"ci": {Limit: 10}}}, 15.9, "key:ci"},
+		{"user", config.BudgetsConfig{Users: map[string]config.BudgetLevelConfig{"ana@example.com": {Limit: 10}}}, 15.9, "user"},
+		{"model of a user", config.BudgetsConfig{Users: map[string]config.BudgetLevelConfig{"ana@example.com": {PerModel: map[string]float64{"gpt-4o": 10}}}}, 15.9, "user"},
+		{"under the limit", config.BudgetsConfig{Org: &config.BudgetLevelConfig{Limit: 10}}, 8, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureSlog(t)
+			tracker := budgetpkg.NewTracker(tc.budgets)
+			p := New(tracker, testPricing(), true, nil)
+			p.SetAdmissionEstimator(fixedEstimate(tc.estimate))
+			rc := makeRC("gpt-4o", "openai", map[string]string{"auth_key_name": "ci", "auth_key_owner": "ana@example.com"})
+			rc.Request = &models.ChatCompletionRequest{Model: "gpt-4o", Messages: []models.Message{
+				{Role: "user", Content: []byte(`"` + strings.Repeat("word ", 4000) + `"`)},
+			}}
+			res := p.ProcessRequest(context.Background(), rc)
+			if (res.Error != nil) != (tc.budget != "") {
+				t.Fatalf("error = %v, want a refusal by %q", res.Error, tc.budget)
+			}
+			line := buf.String()
+			if strings.Contains(line, "ana@") {
+				t.Errorf("the log names the user: %s", line)
+			}
+			for _, want := range []string{"budget: call refused", "budget=" + tc.budget + " ", "model=gpt-4o", "estimate_usd=15.9", fmt.Sprintf("prompt_tokens=%d", billing.EstimateInputTokens(rc.Request))} {
+				if refused := tc.budget != ""; strings.Contains(line, want) != refused {
+					t.Errorf("log has %q = %v, want %v: %s", want, !refused, refused, line)
+				}
+			}
+		})
 	}
 }
