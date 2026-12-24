@@ -3369,6 +3369,8 @@ export const endpoints = {
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
     requestLogVolume: apiPath("/agentcc/request-logs/volume/"),
+    agentRuns: apiPath("/agentcc/agent-runs/"),
+    agentRunSummary: apiPath("/agentcc/agent-runs/summary/"),
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),

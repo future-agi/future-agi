@@ -150,6 +150,10 @@ type RequestContext struct {
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
 	logSecrets []string
+	// removedSecretFingerprints holds per-process HMAC-SHA256 digests of the
+	// adapter's own keys removed from a native non-streaming error body,
+	// guarded by mu.
+	removedSecretFingerprints [][32]byte
 
 	// TranslationDrops holds only the translator's own notes, separate from
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
@@ -395,7 +399,8 @@ type RequestFlags struct {
 	NoSpend bool
 	// CacheBypass is set by a handler whose wire response cannot be rebuilt
 	// from a cached entry: the cache key does not cover the option that
-	// shapes it (native /v1/completions echo and best_of). The response cache
+	// shapes it (native /v1/completions echo, best_of and a list of prompts).
+	// The response cache
 	// neither looks up nor stores such a request, so it never gets edge cache
 	// headers either.
 	CacheBypass bool
@@ -592,6 +597,8 @@ func (rc *RequestContext) Release() {
 	rc.RefusedFallbackProvider = ""
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
+	clear(rc.removedSecretFingerprints)
+	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil

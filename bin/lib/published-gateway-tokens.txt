@@ -1,0 +1,16 @@
+# Values published in this repository, the EE cloud config or their docs.
+# The LLM gateway refuses to start when AGENTCC_ADMIN_TOKEN or
+# AGENTCC_INTERNAL_API_KEY is or contains one, compared in lower case
+# (publishedAdminTokens in agentcc-gateway/internal/config/admin_token.go).
+# bin/lib/secrets.sh and bin/lib/secrets.ps1 read this file to replace such a
+# value on an existing install; deploy/update/gateway_tokens.py holds the same
+# list for bin/update. deploy/tests/test_gateway_token_rotation.py keeps the
+# four lists equal. One lower-case value per line; lines starting with # are
+# comments.
+agentcc-admin-secret
+local-dev-only-admin-token-replace-me
+local-dev-only-shared-secret-replace-me
+your-secret-admin-token
+test-admin-secret
+fi-internal-dev-key-change-in-prod
+test-webhook-secret

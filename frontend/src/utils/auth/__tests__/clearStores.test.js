@@ -7,6 +7,11 @@ import { useWorkflowRunStore } from "src/sections/agent-playground/store/workflo
 import { useGlobalVariablesDrawerStore } from "src/sections/agent-playground/store/global-variables-drawer-store";
 import { usePromptStore } from "src/sections/workbench-v2/store/usePromptStore";
 import { useGraphStore } from "src/components/GraphBuilder/store/graphStore";
+import {
+  keepConsoleInbox,
+  readConsoleInbox,
+  reportConsoleInbox,
+} from "src/sections/omega/shell/console-inbox";
 
 beforeEach(() => {
   resetAllUserStores();
@@ -55,6 +60,17 @@ describe("resetAllUserStores", () => {
     expect(usePromptStore.getState().searchQuery).toBe("");
     expect(useGraphStore.getState().nodes.length).toBe(initialGraphNodeCount);
     expect(useGraphStore.getState().edges).toEqual([]);
+  });
+
+  it("ends Omega Console's waiting count, also while its page is still open", () => {
+    const leave = keepConsoleInbox();
+    reportConsoleInbox(3);
+    expect(readConsoleInbox()).toBe(3);
+
+    resetAllUserStores();
+    expect(readConsoleInbox()).toBeNull();
+    leave();
+    expect(readConsoleInbox()).toBeNull();
   });
 
   it("continues resetting remaining stores when one reset throws", () => {

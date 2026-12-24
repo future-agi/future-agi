@@ -24,7 +24,7 @@ test(
       backendChecks: [
         "provider credential creation succeeds for the organization and exposes the seeded model on /agentcc/gateways/default/providers/",
         "missing /agentcc/managed-models/ route (404) does not fail the gateway Overview, Models, Model Detail, or Auto routing pages",
-        "request-logs read behind /dashboard/gateway/runs succeeds cleanly",
+        "agent-runs read behind /dashboard/gateway/runs succeeds cleanly",
       ],
     }),
   },

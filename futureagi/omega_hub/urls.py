@@ -174,6 +174,11 @@ urlpatterns = [
         mod.MaintainerYankView.as_view(),
         name="review-yank",
     ),
+    path(
+        f"{R}/versions/<str:publisher>/<str:name>/<str:version>/unyank",
+        mod.MaintainerUnyankView.as_view(),
+        name="review-unyank",
+    ),
     path(f"{R}/picks", mod.ReviewPicksView.as_view(), name="review-picks"),
     path(f"{R}/picks/<uuid:pick_id>", mod.ReviewPickView.as_view(), name="review-pick"),
     path(

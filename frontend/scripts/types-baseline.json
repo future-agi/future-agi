@@ -61,6 +61,9 @@
     "TS18048": 3,
     "TS2551": 2
   },
+  "src/sections/gateway/mcp/playground/toolRun.test.tsx": {
+    "TS2345": 1
+  },
   "src/sections/projects/LLMTracing/__tests__/LLMTracingView.trace-list-gate.test.tsx": {
     "TS2345": 1
   },

@@ -166,4 +166,55 @@ describe("FolderUploadField", () => {
 
     await waitFor(() => expect(onUploading).toHaveBeenCalledWith(true, "zip"));
   });
+
+  it("keeps the backend uploaded.name alongside the original ZIP filename", async () => {
+    mockUpload.mockResolvedValue({
+      source_id: "src-zip",
+      name: "support-desk",
+      file_count: 3,
+      total_bytes: 512,
+    });
+    const onUploaded = vi.fn();
+    const { container } = render(<FolderUploadField onUploaded={onUploaded} />);
+
+    pickZip(container);
+
+    await waitFor(() =>
+      expect(onUploaded).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "zip",
+          name: "support-desk.zip",
+          uploadedName: "support-desk",
+          sourceId: "src-zip",
+        }),
+      ),
+    );
+    expect(screen.getByText("support-desk.zip")).toBeInTheDocument();
+  });
+
+  it("preserves a plain folder literally named release.zip via uploaded.name", async () => {
+    mockUpload.mockResolvedValue({
+      source_id: "src-folder",
+      name: "release.zip",
+      file_count: 1,
+      total_bytes: 64,
+    });
+    const onUploaded = vi.fn();
+    const { container } = render(<FolderUploadField onUploaded={onUploaded} />);
+
+    fireEvent.change(folderInput(container), {
+      target: { files: [withPath("release.zip/main.py")] },
+    });
+
+    await waitFor(() =>
+      expect(onUploaded).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "folder",
+          name: "release.zip",
+          uploadedName: "release.zip",
+          sourceId: "src-folder",
+        }),
+      ),
+    );
+  });
 });

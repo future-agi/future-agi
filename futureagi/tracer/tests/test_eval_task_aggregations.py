@@ -853,7 +853,8 @@ class TestUsageLogBoundedProjection:
         assert response.status_code == 200, response.json()
         assert len(response.json()["result"]["logs"]["results"]) == 100
         sql_statements = [query["sql"] for query in captured.captured_queries]
-        assert sum('FROM "tracer_eval_logger"' in sql for sql in sql_statements) == 1
+        # One capped period COUNT(*) plus one bounded page query.
+        assert sum('FROM "tracer_eval_logger"' in sql for sql in sql_statements) == 2
         assert (
             sum('FROM "tracer_observation_span"' in sql for sql in sql_statements) == 1
         )

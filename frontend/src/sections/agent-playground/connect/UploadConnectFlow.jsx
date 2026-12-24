@@ -78,7 +78,8 @@ import {
 
 const WHOLE_UPLOAD = "Connect the uploaded folder anyway";
 
-const defaultName = (picked, folder) => folder?.name || picked?.name || "";
+const defaultName = (picked, folder) =>
+  folder?.uploadedName || folder?.name || picked?.name || "";
 
 const NO_REQUIRED = { key: "", names: [] };
 const NO_FEEDBACK = { key: "", missing: [], missingFiles: [], rejected: [] };
@@ -257,7 +258,7 @@ export default function UploadConnectFlow({
     picked,
     manual,
     onPick: setPicked,
-    settledScanId: draft.scanId || null,
+    settledScanId: draft.picked || draft.manual ? draft.scanId || null : null,
   });
 
   const envNames = manual ? [] : picked?.envNames || [];

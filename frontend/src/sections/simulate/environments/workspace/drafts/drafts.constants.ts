@@ -203,6 +203,16 @@ export const REVIEW_COPY = {
   discard: "Discard",
   saveLine: ({ kind, rechecked }: { kind: string; rechecked: number }) =>
     `${SAVE_KIND[kind]} → new version · ${scenarioWord(rechecked)} rechecked`,
+  runsKept: (label: string) => `Runs on ${label} stay on ${label}.`,
+  // The hand edits waiting in the environment draft, each undone on its own.
+  handEdits: {
+    title: "Edits by hand",
+    madeBy: (name?: string | null, when?: string | null) =>
+      [name, when].filter(Boolean).join(" · "),
+    undo: "Undo",
+    undoNamed: (summary: string) => `Undo ${summary}`,
+    undoFailed: "Couldn't undo this edit. Try again in a moment.",
+  },
   save: "Save version",
   validate: "Validate",
   validateCount: (n: number) => `Validate ${n} change${n === 1 ? "" : "s"}`,

@@ -293,7 +293,10 @@ export default function BuilderConsole({
   // agent). Distinct from `blocked`, so the composer stays usable while waiting.
   // `working` narrows it when Stop also covers work that only waits.
   const busy = running || working;
-  const checking = busy && Boolean(lastTurn?.steps?.[0]?.check);
+  const activeStep = busy ? lastTurn?.steps?.[0] : null;
+  const statusLine = activeStep?.check
+    ? POST_BUILD_CHECK_LINE
+    : activeStep?.statusLine || null;
   const hasNewMessage = !following && messageCount > seenMessages;
   const showJump = !following && (hasNewMessage || busy);
 
@@ -338,8 +341,8 @@ export default function BuilderConsole({
               ? reason
               : stopping
                 ? CONSOLE_COPY.stopping
-                : checking
-                  ? POST_BUILD_CHECK_LINE
+                : statusLine
+                  ? statusLine
                   : busy
                     ? CONSOLE_COPY.working
                     : CONSOLE_COPY.idle}

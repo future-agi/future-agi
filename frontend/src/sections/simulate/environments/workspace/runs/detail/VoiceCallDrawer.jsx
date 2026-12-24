@@ -117,7 +117,8 @@ export default function VoiceCallDrawer({
               data.evaluations,
             ),
             transcript: callTranscript(data),
-            // The call row says "Not started" for a usage-refused call; the stored status says failed.
+            // TODO: the Status chip is hidden, so this now only feeds lifecycle readers
+            // (loading state, compare-baseline gate, Imagine trace status); remove it in a follow-up.
             ...(notStartedLabel && { status: notStartedLabel }),
             ended_reason:
               task.status === "error" && task.outcomeReason
@@ -399,6 +400,8 @@ export default function VoiceCallDrawer({
           scenarioId={data?.scenario_id}
           isLoading={isPending || switching}
           hiddenActionIds={HIDDEN_VOICE_ACTIONS}
+          // The headline shows the outcome; the stored status is only the lifecycle.
+          hideStatusChip
           // Checklist and Graph have no data behind them on an environment run yet.
           hidePathTabs
           // Fix with Falcon isn't wired into the environment flow yet.
