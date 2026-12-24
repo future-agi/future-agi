@@ -186981,6 +186981,7 @@ export const TracerObservationSpanCreateBody = zod.object({
 export const TracerObservationSpanAddAnnotationsBody = zod.object({
   observation_span_id: zod.string().optional(),
   trace_id: zod.guid().optional(),
+  project_id: zod.guid().optional(),
   annotation_values: zod.record(zod.string(), zod.looseObject({})),
   notes: zod.string().optional(),
 });

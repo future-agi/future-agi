@@ -404,6 +404,14 @@ describe("trace annotate drawer: a save where some labels did not save", () => {
       }),
     );
 
+    // The save is pinned to the page's project, like the drawer's reads.
+    expect(axios.post).toHaveBeenCalledWith(
+      "/tracer/add-annotation-values/",
+      expect.objectContaining({
+        observation_span_id: SPAN_ID,
+        project_id: PROJECT_ID,
+      }),
+    );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(TEAM_SENTENCE, {
         variant: "success",
