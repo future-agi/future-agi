@@ -697,9 +697,9 @@ def _decide(
     tested."""
     roles: dict[str, str] = {}
     parts: dict[str, float] = {}
+    made_way = _made_way(fits, comparisons) if stretch else {}
     # In time, then lane, order, so parts that tie go to the first of them
     # however the events came in.
-    made_way = _made_way(fits, comparisons) if stretch else {}
     for event in sorted(fits, key=_order):
         cmp = comparisons.get(event["id"])
         if stretch:
