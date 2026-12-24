@@ -204,8 +204,15 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			UpstreamProvider: streamed.provider,
 		}
 		// The checker has read a text answer: the rules do not read it again.
+		// In disclaimer mode, or when only text was streamed and no org-level
+		// answer readers need the assembly, skip re-running post-stage rules
+		// even when bodies are captured for the request log so log status and
+		// guardrail_results stay identical with and without body logging.
 		if captureForRules && !capture.hasMoreThanText() {
 			capture = nil
+		}
+		if streamChecker != nil && readers == 0 && (!streamChecker.Stops() || !capture.hasMoreThanText()) {
+			rc.Flags.NoAnswerToCheck = true
 		}
 		capture.applyTo(rc.Response)
 		heldErr = refuseUnreadHeldChat(rc, held, capture)
@@ -482,6 +489,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 						}
 						answered = true
 					} else if disclaimer := res.Disclaimer; disclaimer != "" || pendingDisclaimer != "" {
+						streamChecker.StoreMatches(rc)
 						if disclaimer == "" {
 							disclaimer = pendingDisclaimer
 						}
@@ -493,6 +501,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 						}
 						sseWriter.WriteChunk(disclaimerChunk)
 						answered = true
+					} else {
+						streamChecker.StoreMatches(rc)
 					}
 				}
 				metadataChunk, usage := finalizeStream(false)
