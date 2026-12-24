@@ -207,6 +207,14 @@ generate_hex32() {
 }
 
 ensure_tokens_file() {
+  if [[ -n "${DEFAULT_TOKENS_DIR}" && -L "${DEFAULT_TOKENS_DIR}" ]]; then
+    echo "error: refusing symlink token directory: ${DEFAULT_TOKENS_DIR}" >&2
+    exit 2
+  fi
+  if [[ -L "${TOKENS_FILE}" ]]; then
+    echo "error: refusing symlink tokens file: ${TOKENS_FILE}" >&2
+    exit 2
+  fi
   if [[ -f "${TOKENS_FILE}" ]]; then
     return 0
   fi
@@ -279,8 +287,10 @@ inspect_docker_context_local() {
 check_local_docker_context() {
   if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
     inspect_docker_context_local "${DOCKER_CONTEXT}"
-  fi
-  if [[ -z "${DOCKER_HOST:-}" ]]; then
+    if [[ -z "${DOCKER_HOST:-}" ]]; then
+      CLEAN_ENV+=("DOCKER_CONTEXT=${DOCKER_CONTEXT}")
+    fi
+  elif [[ -z "${DOCKER_HOST:-}" ]]; then
     inspect_docker_context_local ""
   fi
 }
@@ -336,7 +346,7 @@ ensure_code_executor_apparmor() {
   if apparmor_profile_loaded "${apparmor_dir}" "fa-code-executor"; then
     return 0
   fi
-  if sudo -n true >/dev/null 2>&1; then
+  if [[ "${DRY_RUN}" -eq 0 ]] && sudo -n true >/dev/null 2>&1; then
     (cd "${REPO_ROOT}" && sudo -n env CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor bash "${REPO_ROOT}/bin/lib/sandbox-profile.sh" -y --no-recreate >/dev/null 2>&1) || true
   fi
   if ! apparmor_profile_loaded "${apparmor_dir}" "fa-code-executor"; then

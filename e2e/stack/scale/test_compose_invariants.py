@@ -774,6 +774,79 @@ def test_compose_sh_token_lifecycle_tokens_file_guard_context_and_host_checks(
     assert "-- remote-prod" in docker_log.read_text(encoding="utf-8")
     assert "compose " not in docker_log.read_text(encoding="utf-8")
 
+    # Valid local DOCKER_CONTEXT is forwarded into docker compose and overrides a remote default context.
+    docker_env_log = tmp_path / "docker-env.log"
+    _write_executable(
+        fake_bin / "docker",
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        f'printf "%s | ctx=%s\\n" "$*" "${{DOCKER_CONTEXT:-}}" >> "{docker_env_log}"\n'
+        'if [[ "${1:-}" == "context" && "${2:-}" == "inspect" ]]; then\n'
+        '  if [[ "${6:-}" == "local-alt" ]]; then\n'
+        '    printf "unix:///tmp/local-alt.sock\\n"\n'
+        "    exit 0\n"
+        "  fi\n"
+        '  printf "ssh://remote-default-host\\n"\n'
+        "  exit 0\n"
+        "fi\n"
+        'if [[ "${1:-}" == "info" ]]; then\n'
+        '  printf "8\\n"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n",
+    )
+    local_ctx_run = subprocess.run(
+        [str(COMPOSE_SH_PATH), "up", "-d"],
+        cwd=REPO_ROOT,
+        env={**base_env, "DOCKER_CONTEXT": "local-alt"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert local_ctx_run.returncode == 0, local_ctx_run.stderr
+    env_log_text = docker_env_log.read_text(encoding="utf-8")
+    assert "compose -p futureagi-scale" in env_log_text
+    assert "| ctx=local-alt" in env_log_text
+
+    # Pre-existing live symlink at default auto-generated token path must be refused.
+    sym_tmp = tmp_path / "sym-tmp"
+    sym_dir = sym_tmp / "futureagi-scale-futureagi-scale-sym"
+    sym_dir.mkdir(parents=True)
+    real_target = tmp_path / "victim.env"
+    real_target.write_text("OPENAI_API_KEY=sk-proj-secret\n", encoding="utf-8")
+    (sym_dir / "tokens.env").symlink_to(real_target)
+    sym_run = subprocess.run(
+        [
+            str(COMPOSE_SH_PATH),
+            "-p",
+            "futureagi-scale-sym",
+            "--init-tokens-only",
+        ],
+        cwd=REPO_ROOT,
+        env={**base_env, "TMPDIR": str(sym_tmp)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert sym_run.returncode != 0
+
+    # --dry-run up must not invoke sudo to mutate host AppArmor policy.
+    sudo_log.write_text("", encoding="utf-8")
+    dry_up = subprocess.run(
+        [str(COMPOSE_SH_PATH), "--dry-run", "up", "-d"],
+        cwd=REPO_ROOT,
+        env={
+            **base_env,
+            "DOCKER_CONTEXT": "local-alt",
+            "SANDBOX_APPARMOR_POLICY": str(empty_apparmor),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert dry_up.returncode != 0
+    assert sudo_log.read_text(encoding="utf-8") == ""
+
 
 def test_no_committed_high_entropy_tokens_and_generated_tokens_pass_service_rules(
     tmp_path: Path,
