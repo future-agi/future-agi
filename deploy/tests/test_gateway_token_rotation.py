@@ -195,6 +195,7 @@ MINIO_ROOT_PASSWORD=synthetic-minio-password
 CH_PASSWORD=synthetic-clickhouse-password
 FI_API_SECRET_PEPPER=synthetic-operator-pepper-0123456789abcdef
 INTEGRATION_ENCRYPTION_KEY=synthetic-existing-encryption-key
+GATEWAY_POOL_MASTER_KEY=synthetic-existing-gateway-pool-key
 AGENTCC_WEBHOOK_SECRET=synthetic-webhook-value
 CODE_EXECUTOR_API_TOKEN=synthetic-executor-token
 AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key

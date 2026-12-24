@@ -22,6 +22,7 @@ from omega_hub.models import (
 )
 from omega_hub.services import (
     audit,
+    blocklist,
     cache_keys,
     email_verification,
     moderation,
@@ -40,13 +41,16 @@ RESOLUTIONS = (
 )
 MAX_PICKS = 6
 # How to undo a decision that still stands. The outcome of an appeal is only recorded.
+UNSUSPEND = "Unsuspend the publisher on the Publishers page"
 AFTER_AN_APPEAL = {
     ("submission", "rejected"): "The publisher can upload the version again.",
     ("entry", "removed"): "Restore the entry on its page.",
     ("entry", "unranked"): "Rank the entry again on its page.",
-    ("version", "yanked"): "The publisher can upload a new version.",
-    ("publisher", "suspended"): "Unsuspend the publisher on the Publishers page.",
+    ("version", "yanked"): "Undo the yank on the entry's page.",
+    ("publisher", "suspended"): f"{UNSUSPEND}.",
 }
+# The most entries a next step names one by one.
+NAMED = 8
 
 
 def _listed(entry: Entry) -> Entry:
@@ -244,7 +248,44 @@ def _state(target_type: str, target_id: str) -> str:
 def appealed(target_type: str, target_id: str) -> dict:
     """What the appealed target is now and, while the decision still stands, what undoes it."""
     state = _state(target_type, target_id)
-    return {"state": state, "nextStep": AFTER_AN_APPEAL.get((target_type, state))}
+    step = AFTER_AN_APPEAL.get((target_type, state))
+    if target_type == "publisher" and state == "active":
+        step = _entries_to_restore(Publisher.objects.get(pk=target_id))
+    elif target_type == "entry" and state in ("removed", "unlisted"):
+        entry = Entry.objects.select_related("publisher").get(pk=target_id)
+        if state == "unlisted":
+            # Its publisher took it off the list; the lower rank would stay when it comes back.
+            step = None if entry.ranked else AFTER_AN_APPEAL[("entry", "unranked")]
+        elif entry.publisher.suspended_at is not None:
+            step = _unsuspend_first(entry)
+    elif target_type == "version" and state == "yanked":
+        version = Version.objects.get(pk=target_id)
+        if blocklist.is_blocked(version.digest, version.bundle_sha256):
+            # The yank cannot be undone while its files are blocked.
+            step = f"Lift its block on the Blocklist page. {step}"
+    return {"state": state, "nextStep": step}
+
+
+def _entries_to_restore(publisher: Publisher) -> str | None:
+    """A suspension can end without bringing back the entries it removed."""
+    names = [entry.name for entry in moderation.left_by_suspension(publisher)]
+    if not names:
+        return None
+    more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
+    return (
+        "Restore the entries that the suspension removed, each on its page: "
+        f"{', '.join(names[:NAMED])}{more}."
+    )
+
+
+def _unsuspend_first(entry: Entry) -> str:
+    """While its publisher is suspended an entry cannot be restored."""
+    publisher = entry.publisher
+    if not moderation.files_may_be_gone(publisher) and entry in (
+        moderation.removed_by_suspension(publisher)
+    ):
+        return f"{UNSUSPEND} and bring back the entries there."
+    return f"{UNSUSPEND}, then restore the entry on its page."
 
 
 @transaction.atomic
