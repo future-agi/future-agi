@@ -21,6 +21,41 @@ MAX_TERMS = 3
 MIN_TERMS = 2
 SMOOTHING = 1e-3
 NAME_CHARS = 120
+# What a group without a theme of its own is called: the namer is asked to
+# answer "Mixed" for one, and the others say the same.
+LEFTOVERS = frozenset(
+    {
+        "mixed",
+        "other",
+        "others",
+        "misc",
+        "miscellaneous",
+        "general",
+        "various",
+        "uncategorized",
+        "uncategorised",
+        "unnamed",
+        "none",
+    }
+)
+# The ones that say so whatever follows ("Other retail questions"); "General
+# knowledge" and "Mixed martial arts" are themes.
+LEFTOVER_FIRST = frozenset(
+    {"misc", "miscellaneous", "other", "uncategorized", "uncategorised"}
+)
+# Said to the namer beside its own rule for a group without a theme.
+NO_THEME = (
+    "Statements that only say that nothing was observed (no visible reaction, no "
+    "request made, no feedback given) share no theme; that the agent stays silent "
+    'or does not answer is one. Write "Mixed" as it stands, never translated.'
+)
+
+
+def is_leftover(name) -> bool:
+    """Whether a name says that its group is what was left over ("Mixed",
+    "Miscellaneous requests"): no topic to sort a session into."""
+    words = str(name or "").casefold().replace(".", " ").split()
+    return " ".join(words) in LEFTOVERS or bool(LEFTOVER_FIRST & set(words[:1]))
 
 
 def _clean(texts) -> list[str]:
@@ -84,7 +119,7 @@ def name_group(
     inside: list[str], outside: list[str], *, context: str, spend
 ) -> tuple[str, str, str]:
     """``(name, description, named_by)`` for a group of answers. Without
-    answers it is Other."""
+    answers it is Other, and one of silence is "Mixed" (``NO_THEME``)."""
     inside = _clean(inside)
     if not inside:
         return OTHER, "", KEYWORDS
@@ -92,7 +127,7 @@ def name_group(
         from ee.agenthub.insights.clustering import name_cluster
 
         name, description = name_cluster(
-            inside, _clean(outside), context=context, spend=spend
+            inside, _clean(outside), context=f"{context}\n{NO_THEME}", spend=spend
         )
     except InsightModelError:
         return keyword_name(inside, outside)

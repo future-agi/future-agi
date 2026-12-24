@@ -12,7 +12,8 @@ caps allow (``billing.resume_if_allowed``).
 (``sweep.candidates``), reads them 50 at a time through
 ``topics_drain_batch`` (``drain.drain_units``), and only after every batch
 succeeded moves the project's watermark. A project whose credits run out is
-paused and its watermark stays, so those units are read once it resumes.
+paused and its watermark stays, so those units are read once it resumes. A
+few candidates wait up to HOLD for more to be sorted together (``_holds``).
 
 After a pass that finished, the drain starts ``TopicWarmExploreWorkflow``
 (id ``topics-warm-explore-{project_id}``) and returns without waiting for
@@ -54,6 +55,10 @@ LIVE_STATES = ("live", "backfilling")
 PAUSED = "paused_credits"
 CREDITS = "credits"
 LICENSE_CODE = "license"
+# As many units as the model sorts in one question (``choose.BATCH``), and how
+# long fewer wait for more.
+QUESTION = 25
+HOLD = timedelta(minutes=5)
 
 STEP_TIMEOUT = timedelta(minutes=2)
 STEP_RETRY = RetryPolicy(maximum_attempts=3)
@@ -235,12 +240,26 @@ def _with_unread(config, unit_ids: list[str], now: datetime) -> list[str]:
     return [*again, *(u for u in unit_ids if u not in later)]
 
 
+def _holds(config, units: int, hi: datetime) -> bool:
+    """Whether a pass leaves its ``units`` for the next one. Each question that
+    sorts sessions sends the lens's whole topic list, so one asked for a
+    single session costs about as much as one for several of them. Fewer than
+    QUESTION wait for more until the watermark is HOLD behind, and never
+    longer than the project waits for a unit to end. Without a model nothing
+    is asked."""
+    if config.basic_only or config.last_swept_at is None or units >= QUESTION:
+        return False
+    longest = min(HOLD, timedelta(seconds=int(config.readiness_s or 0)))
+    return bool(hi - config.last_swept_at < longest)
+
+
 def run_sweep_candidates(input: dict) -> dict:
     """``{"unit_ids", "watermark"}``: the project's units to read now, and
-    how far the watermark moves once they are read. A scan cut short gives
-    no watermark: the rest of the window is read on a later pass. The units
-    whose last reading failed come with them (``_with_unread``). ``"warm":
-    True`` is added when a finished pass should start a warm (``_warm_due``).
+    how far the watermark moves once they are read. A scan cut short, or one
+    whose few units wait for more (``_holds``), gives no watermark: the rest
+    of the window is read on a later pass. The units whose last reading failed
+    come with them (``_with_unread``). ``"warm": True`` is added when a
+    finished pass should start a warm (``_warm_due``).
     """
     from tracer.services.topics import sweep
 
@@ -258,27 +277,31 @@ def run_sweep_candidates(input: dict) -> dict:
     hi = now - timedelta(seconds=int(config.readiness_s or 0))
     unit_ids, complete = sweep.scan(config, now)
     unit_ids = _with_unread(config, unit_ids, now)
-    result: dict = {
-        "unit_ids": unit_ids,
-        "watermark": hi.isoformat() if complete else None,
-    }
-    # Decided here, in a step every pass runs anyway, so a project that will
-    # not be warmed starts nothing once its pass is done. The same warm
-    # reads the maps and All projects ahead (``warm``).
-    if _warm_due(project, config) or _ahead_due(project, config):
-        result["warm"] = True
+    first = False
     if unit_ids:
         from tracer.models.topics import TopicTaxonomyVersion
 
         # Projects may opt in before their first session. The first
         # eligible batch must create real topics, not orphaned facts.
-        if (
+        first = (
             config.status == "live"
             and not TopicTaxonomyVersion.no_workspace_objects.filter(
                 project=project
             ).exists()
-        ):
-            result["bootstrap"] = True
+        )
+        if not first and _holds(config, len(unit_ids), hi):
+            unit_ids, complete = [], False
+    result: dict = {
+        "unit_ids": unit_ids,
+        "watermark": hi.isoformat() if complete else None,
+    }
+    if first:
+        result["bootstrap"] = True
+    # Decided here, in a step every pass runs anyway, so a project that will
+    # not be warmed starts nothing once its pass is done. The same warm
+    # reads the maps and All projects ahead (``warm``).
+    if _warm_due(project, config) or _ahead_due(project, config):
+        result["warm"] = True
     return result
 
 

@@ -442,8 +442,13 @@ function statusDetail(config, view) {
     : everyOne
       ? `all ${asNumber(sorted)} ${words.many} this week, every one counted.`
       : `${asNumber(sorted)}${Number.isFinite(total) ? ` of ${asNumber(total)}` : ""} ${words.many} this week counted.`;
+  // Only a model adds topics by itself (the nightly run).
+  const nightly =
+    config.reading_mode === "basic"
+      ? "new topics are proposed once a night and wait for your review."
+      : `at night topics are added while many ${words.many} are in none, and a single group that grows waits for your review.`;
   return [
-    `${state}: ${counted} Counts update about every 10 minutes; new topics are proposed once a night and wait for your review.`,
+    `${state}: ${counted} Counts update about every 10 minutes; ${nightly}`,
     scopeDetail(config, view),
     at ? `Last sorted ${formatWhen(at)}` : "No completed batch yet",
     config.coverage_rate < 1 &&
@@ -1739,6 +1744,7 @@ function ReadyDashboard({
           measure={model.measure}
           units={counted}
           labels={source.outcome_labels}
+          basic={basic}
           // An order needs every topic: none while a search or filters
           // narrow the list.
           canReorder={!topicQuery(query) && !filters.length}

@@ -167,6 +167,18 @@ def test_a_small_group_is_not_proposed(project, namer):
     assert not TopicReviewItem.objects.exists()
 
 
+def test_a_group_is_measured_against_the_units_with_an_answer(
+    project, namer, monkeypatch
+):
+    """Its share is of the week's units the question applies to: the many it
+    does not apply to hide no group."""
+    monkeypatch.setattr(emerging, "MIN_SHARE", 0.5)
+    group(project, REFUND, 40)
+    group(project, PASSWORD, 60, text="")
+    (item,) = emerging.find_emerging(str(project.id), LENS)
+    assert item.sessions == 40
+
+
 def test_a_group_that_did_not_grow_is_not_proposed(project, namer):
     group(project, REFUND, 30)
     group(project, REFUND, 30, days_ago=(8, 13))

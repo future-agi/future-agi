@@ -20,9 +20,11 @@ import { previewBody } from "./editModel";
 
 // Add your own topic: a name, an optional description and up to 3 phrases
 // the way users write them. As you type, the preview reads how many units a
-// week would match, by day, which topics hold them today, and 5 of them.
-// Add topic sorts the last 30 days into it. The preview only embeds what was
-// typed (no model call), and waits for a pause in typing.
+// week match by wording, by day, which topics hold them today, and 5 of them.
+// It only embeds what was typed (no model call), and waits for a pause in
+// typing. Add topic sorts the last 30 days into it. A model does that by what
+// they mean, which can find many more; a project read without one uses the
+// preview's own rule. So the preview says what it counts.
 
 const PAUSE_MS = 700;
 const MAX_EXAMPLES = 3;
@@ -32,7 +34,7 @@ const PLACEHOLDERS = [
   "e.g. “Do you price match?”",
 ];
 
-function Preview({ state, units }) {
+function Preview({ state, units, basic }) {
   if (!state)
     return (
       <Typography variant="s1" color="text.secondary">
@@ -57,16 +59,21 @@ function Preview({ state, units }) {
             {formatCount(data.weekly_matches ?? 0)}
           </Typography>
           <Typography variant="s3" color="text.secondary">
-            {units.many} a week match
+            {units.many} a week match by wording alone
           </Typography>
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <DailyBars
             values={daily}
-            label={`${units.many} a day that match, over the last 14 days`}
+            label={`${units.many} a day that match by wording, over the last 14 days`}
           />
         </Box>
       </Stack>
+      <Typography variant="s1" color="text.secondary">
+        {basic
+          ? `This project is read without a model: adding the topic matches the ${units.many} of the last 30 days by wording too.`
+          : `Adding the topic compares the ${units.many} of the last 30 days with its name and description, and can find many more.`}
+      </Typography>
       {sorted.length > 0 && (
         <Box>
           <Typography variant="s1" sx={{ fontWeight: 500, mb: 1 }}>
@@ -104,12 +111,14 @@ function Preview({ state, units }) {
 Preview.propTypes = {
   state: PropTypes.object,
   units: PropTypes.object.isRequired,
+  basic: PropTypes.bool,
 };
 
 export default function AddTopicDrawer({
   projectId,
   lens,
   units,
+  basic = false,
   onAdd,
   onClose,
 }) {
@@ -245,7 +254,7 @@ export default function AddTopicDrawer({
         </Stack>
         <Box>
           <StepHeading title="Preview" />
-          <Preview state={state} units={units} />
+          <Preview state={state} units={units} basic={basic} />
         </Box>
       </Stack>
     </CustomizeDrawer>
@@ -262,6 +271,8 @@ AddTopicDrawer.propTypes = {
     one: PropTypes.string,
     many: PropTypes.string,
   }).isRequired,
+  // Whether the project is read without a model.
+  basic: PropTypes.bool,
   onAdd: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
 };

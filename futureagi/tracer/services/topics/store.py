@@ -19,6 +19,7 @@ import json
 import re
 import uuid
 from datetime import datetime, timedelta
+from typing import cast
 
 import structlog
 from django.core.cache import cache
@@ -394,18 +395,31 @@ def lock_for_write(project, config):
     return locked
 
 
+def _new_id(model, ids, attempt: int) -> uuid.UUID:
+    """The id of a new row: the first of ``ids`` (``same``) that no row, live
+    or deleted, has, else one of its own."""
+    if ids and not attempt:
+        taken = set(model._base_manager.filter(pk__in=ids).values_list("pk", flat=True))
+        for pk in ids:
+            if pk not in taken:
+                return cast(uuid.UUID, pk)
+    return uuid.uuid4()
+
+
 def upsert_fact(
     project,
     unit: str,
     unit_id: str,
     *,
     replaces: TopicSessionFact | uuid.UUID | None = None,
+    ids=(),
     **fields,
 ) -> TopicSessionFact | None:
     """Writes the unit's reading: updates the live fact (one more read, read
-    now) or creates it. An update of only ``lens_readings``, ``embeddings``
-    and ``embed_model`` merges a new lens into the reading and is not a
-    read. A concurrent first write is retried once as an update.
+    now) or creates it, under the first free one of ``ids`` when given. An
+    update of only ``lens_readings``, ``embeddings`` and ``embed_model``
+    merges a new lens into the reading and is not a read. A concurrent first
+    write is retried once as an update.
 
     ``replaces`` is the fact (or its id) the caller loaded before it read the
     unit. When that fact is no longer the unit's live one, the unit was
@@ -449,7 +463,11 @@ def upsert_fact(
                 create.setdefault("reads", 1)
                 create.setdefault("read_at", now)
                 return TopicSessionFact._base_manager.create(
-                    project_id=pid, unit=unit, unit_id=canonical, **create
+                    id=_new_id(TopicSessionFact, ids, attempt),
+                    project_id=pid,
+                    unit=unit,
+                    unit_id=canonical,
+                    **create,
                 )
         except IntegrityError:
             if attempt:
@@ -467,10 +485,12 @@ def assign(
     distance: float | None = None,
     assigned_by: str,
     taxonomy_version: int,
+    ids=(),
 ) -> TopicAssignment | None:
     """Places the fact in the lens's topic (None is Other). A person's row is
-    replaced only by another person's (``assigned_by="human"``). A fact
-    removed since the caller loaded it is placed nowhere: None is returned."""
+    replaced only by another person's (``assigned_by="human"``). A new row
+    takes the first free one of ``ids`` when given. A fact removed since the
+    caller loaded it is placed nowhere: None is returned."""
     pid = _pid(project)
     if str(fact.project_id) != pid or fact.deleted:
         raise ValueError("Assignments require a live fact in this project.")
@@ -501,7 +521,11 @@ def assign(
                     row.save(update_fields=[*fields, "updated_at"])
                     return row
                 return TopicAssignment._base_manager.create(
-                    project_id=pid, lens=lens, fact_id=fact.pk, **fields
+                    id=_new_id(TopicAssignment, ids, attempt),
+                    project_id=pid,
+                    lens=lens,
+                    fact_id=fact.pk,
+                    **fields,
                 )
         except IntegrityError:
             if attempt:

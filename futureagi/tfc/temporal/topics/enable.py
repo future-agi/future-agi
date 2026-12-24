@@ -740,6 +740,7 @@ def run_enable_discover(input: dict) -> dict:
                 merge_only=bool(requested),
                 source_data=source_data,
                 held=held,
+                chosen=found.get("chosen"),
             )
             if not local:
                 send_charge = _charge(organization, project, readings, spend, lens_ids)
@@ -796,16 +797,20 @@ def _write_facts(
     merge_only: bool,
     source_data: tuple,
     held: dict | None = None,
+    chosen: dict | None = None,
 ) -> int:
     """A fact per read unit and its assignment per lens. On a new lens of a
     live project (``merge_only``) only that lens's reading and vector are
     merged into the stored fact. A unit that has lost the fact ``held`` names
     (``_held_facts``) is left out, so what was removed does not come back.
     None, like an empty ``held``, says that no unit had a fact before it was
-    read: none can have lost one, and every reading is stored."""
+    read: none can have lost one, and every reading is stored. Where a model
+    put an answer (``chosen``: {lens: the unit ids it sorted}), the next unit
+    that gives it goes too."""
     try:
         from ee.agenthub.insights.facets import says_nothing
-        from tracer.services.topics import store
+        from ee.agenthub.topics.choose import statement
+        from tracer.services.topics import same, store
     except ImportError:
         raise _failure("store_unavailable", retry=True) from None
     if not readings or not lens_ids:
@@ -829,9 +834,13 @@ def _write_facts(
         if before is not None:
             lens_readings = {**(before.lens_readings or {}), **lens_readings}
             embeddings = {**(before.embeddings or {}), **embeddings}
+        # The same conversation, met again later, takes this reading.
+        mark = "" if merge_only else str(reading.get("mark") or "")
         if merge_only:
             fields = {"lens_readings": lens_readings, "embeddings": embeddings}
         else:
+            if mark:
+                lens_readings[same.MARK] = mark
             started = _parse_time(reading.get("started_at")) or now
             unit_metrics = _fact_metrics(metrics.get(unit_id), reading.get("metrics"))
             duration = unit_metrics.get("duration_ms")
@@ -871,7 +880,12 @@ def _write_facts(
         if embed_model:
             fields["embed_model"] = embed_model
         fact = store.upsert_fact(
-            project, unit, unit_id, replaces=held.get(unit_id), **fields
+            project,
+            unit,
+            unit_id,
+            replaces=held.get(unit_id),
+            ids=same.reading_ids(project, unit, mark),
+            **fields,
         )
         if fact is None:
             continue
@@ -889,6 +903,11 @@ def _write_facts(
                 distance=_distance(embeddings.get(lens_id), centroid),
                 assigned_by="centroid",
                 taxonomy_version=1,
+                ids=same.answer_ids(
+                    project, lens_id, statement(lens_readings.get(lens_id))
+                )
+                if unit_id in ((chosen or {}).get(lens_id) or ())
+                else (),
             )
     return written
 

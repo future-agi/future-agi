@@ -471,6 +471,18 @@ describe("Live Topics workspace", () => {
     gone("Topics settings");
     gone("Review suggestions");
   });
+  it("says that a model adds topics at night by itself", async () => {
+    serveLive({
+      reading_mode: "model",
+      lenses: [{ id: "want", name: "What users want" }],
+    });
+    setup();
+    expect(
+      await screen.findByTestId("topics-status", {}, { timeout: 8000 }),
+    ).toHaveAccessibleDescription(
+      /every 10 minutes; at night topics are added while many sessions are in none, and a single group that grows waits for your review\. · /,
+    );
+  });
   it("shortens a large session count", async () => {
     serveLive({
       coverage: { sessions_sorted: 184000, sessions_total: 184000 },

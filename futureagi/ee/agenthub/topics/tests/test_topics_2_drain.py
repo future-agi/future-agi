@@ -21,7 +21,7 @@ from django.utils import timezone
 from ee.agenthub.insights import units as insights_units
 from ee.agenthub.insights.llm import InsightModelError
 from ee.agenthub.insights.units import UnitText
-from ee.agenthub.topics import discover, drain, read, summarise
+from ee.agenthub.topics import choose, discover, drain, read, summarise
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.topics import (
@@ -32,6 +32,7 @@ from tracer.models.topics import (
     TopicSessionFact,
 )
 from tracer.services.topics import erasure, store, unread
+from tracer.services.topics.same import MARK
 from tracer.tests._topics import project_is_free
 
 E1 = [1.0, 0.0, 0.0]
@@ -107,6 +108,8 @@ class World:
         self.unavailable: set[str] = set()
         self.empty: set[str] = set()
         self.missing: set[str] = set()
+        # What a unit says; each says something of its own unless set here.
+        self.says: dict[str, str] = {}
         self.numbers: dict[str, dict] = {}
         self.loaded = []
         self.data_calls = []
@@ -123,6 +126,11 @@ class World:
         monkeypatch.setattr(drain, "_unit_data", self.unit_data)
         monkeypatch.setattr(read, "read_unit", self.read_unit)
         monkeypatch.setattr(drain.embed, "embed_texts", self.embed_texts)
+        monkeypatch.setattr(choose, "chat_json", self.pick)
+
+    def pick(self, system, prompt, **kwargs):
+        """The model that sorts answers can't be reached: vectors do it."""
+        raise InsightModelError("The model could not be used")
 
     def load(self, project_id, unit, unit_ids, redact_pii):
         self.loaded.append((unit, list(unit_ids)))
@@ -135,9 +143,12 @@ class World:
                 # could not be read: no text and no arrival at all.
                 loaded[unit_id] = UnitText(unit_id=unit_id, content_unavailable=True)
                 continue
+            said = self.says.get(
+                unit_id, f"{TEXT}\n\n[Turn 3] User: Bye from {unit_id}"
+            )
             loaded[unit_id] = UnitText(
                 unit_id=unit_id,
-                content="" if unit_id in self.empty else TEXT,
+                content="" if unit_id in self.empty else said,
                 user_id=f"user-{unit_id}",
                 time=self.now - timedelta(hours=2),
                 source_created_at=self.now - timedelta(hours=2),
@@ -245,6 +256,7 @@ def test_units_are_read_stored_sorted_and_billed(project, config, refund, world)
     fact = _fact(project, "s1")
     assert fact.unit == "sessions"
     assert fact.summary == "The user asked about a refund."
+    assert fact.lens_readings.pop(MARK)
     assert fact.lens_readings == {
         "want": {"answer": WANT_ANSWER, "label": "Refund status"},
         "c1": {"answer": "On the pro plan", "label": "Pro"},
