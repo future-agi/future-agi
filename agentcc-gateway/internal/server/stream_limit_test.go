@@ -246,12 +246,13 @@ func waitingUpstream(t *testing.T, answers, stream, lead string) *httptest.Serve
 // The first words have the timeout, the request's or the provider's own,
 // whatever keep-alives come before them.
 func TestAStreamHasTheTimeoutForItsFirstWords(t *testing.T) {
-	for name, request := range map[string]time.Duration{"the request's timeout": testStreamLimit, "the provider's timeout": 8 * testStreamLimit} {
+	type timeouts struct{ request, provider time.Duration }
+	for name, limits := range map[string]timeouts{"the request's timeout": {testStreamLimit, time.Minute}, "the provider's timeout": {8 * testStreamLimit, testStreamLimit}} {
 		for _, route := range append(slices.Clone(eventRoutes), assistantsRoute) {
 			t.Run(name+"/"+route.name, func(t *testing.T) {
 				t.Parallel()
 				plugin := &callEndPlugin{}
-				gateway, _ := limitedGateway(t, waitingUpstream(t, "", "", "").URL, request, testStreamLimit, 10*testStreamLimit, plugin)
+				gateway, _ := limitedGateway(t, waitingUpstream(t, "", "", "").URL, limits.request, limits.provider, 10*testStreamLimit, plugin)
 				began := time.Now()
 				_, body := postStream(t, gateway, route, nil)
 				if took := time.Since(began); took > 5*testStreamLimit || plugin.status.Load() != http.StatusGatewayTimeout {
