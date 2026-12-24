@@ -374,7 +374,6 @@ state_dir:
 - Every limit counts the space on the disk: a file or a response takes at least 4 KB.
 - Two organizations whose files fill their shares leave no room for the files of a third. Raise `max_mb`, or delete files.
 - To update the gateway, stop the old one before the new one starts. A new one that runs without the folder does not try again: it uses the folder after its next restart.
-- The gateway reads the first line of every record before it serves anybody. After a reboot, 50,000 records took up to 3 seconds on a network disk (SSD).
 - A file that got damaged on the disk answers `file_damaged` (410) to a download, a response `response_damaged`. A damaged response is deleted 24 hours after it was written; a damaged file stays until you delete it.
 - A background response that its provider had not finished when the gateway stopped cannot be fetched afterwards. It can still be continued with `previous_response_id`.
 - One gateway uses a folder. A second one that names it waits up to 60 seconds for the first to stop, before it serves anybody, and then runs without the folder. The log says both. Several replicas need Redis.

@@ -409,15 +409,10 @@ func (d *Dir) forget(name string) {
 	}
 }
 
-// loadReaders is how many records Load reads at a time: after a reboot each one
-// waits for the disk.
-const loadReaders = 16
-
 // Load calls read with every record's header and counts the record for the
 // owner it returns. A damaged record, or one that read returns an error for,
 // is moved to a subfolder: it is never given out and takes no share. A record
-// that the disk does not give now stays, and keeps its share. Several records
-// are read at a time, in no order, but read is called for one at a time.
+// that the disk does not give now stays, and keeps its share.
 func (d *Dir) Load(read func(name string, header []byte) (owner string, err error)) {
 	d.mu.Lock()
 	names := make([]string, 0, len(d.records))
@@ -426,47 +421,28 @@ func (d *Dir) Load(read func(name string, header []byte) (owner string, err erro
 	}
 	d.mu.Unlock()
 
-	var one sync.Mutex // for read and what follows
 	aside, failed := 0, 0
 	var asideErr, failedErr error
-	load := func(name string) {
+	for _, name := range names {
 		header, body, err := d.Open(name)
-		if err == nil {
-			body.Close()
-		}
-		one.Lock()
-		defer one.Unlock()
 		var owner string
 		if err == nil {
+			body.Close()
 			owner, err = read(name, header)
 		} else if !errors.Is(err, ErrDamaged) {
 			failed, failedErr = failed+1, err
-			return
+			continue
 		}
 		if err == nil {
 			d.setOwner(name, owner)
-			return
+			continue
 		}
 		if moveErr := d.setAside(name); moveErr != nil {
 			failed, failedErr = failed+1, moveErr
-			return
+			continue
 		}
 		aside, asideErr = aside+1, err
 	}
-	next := make(chan string)
-	var readers sync.WaitGroup
-	for range min(loadReaders, len(names)) {
-		readers.Go(func() {
-			for name := range next {
-				load(name)
-			}
-		})
-	}
-	for _, name := range names {
-		next <- name
-	}
-	close(next)
-	readers.Wait()
 	if aside > 0 {
 		if err := d.Sync(); err != nil {
 			failedErr = err
@@ -522,7 +498,7 @@ func (d *Dir) RemoveSetAside(t time.Time) error {
 		if err != nil || !info.ModTime().Before(t) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(folder, e.Name())); err != nil {
+		if err := os.Remove(filepath.Join(folder, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
