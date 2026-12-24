@@ -125,23 +125,21 @@ describe("Topic diagnosis", () => {
       end: week.end,
       bucket: "day",
     });
-    // Today against the same day last week: the days between are read too.
-    expect(
-      topicWhyBody({
-        ...props,
-        start: "2026-01-14T00:00:00Z",
-        end: "2026-01-15T00:00:00Z",
-        compare: {
-          mode: "prev7",
-          start: "2026-01-07T00:00:00Z",
-          end: "2026-01-08T00:00:00Z",
-        },
-      }),
-    ).toMatchObject({
-      start: "2026-01-07T00:00:00.000Z",
-      split_at: "2026-01-14T00:00:00.000Z",
-      bucket: "day",
-    });
+    // Today against the same day last week: a question would set it against
+    // the days between too, which the page does not show, so it asks what
+    // moved the number today.
+    const today = {
+      start: "2026-01-14T00:00:00.000Z",
+      end: "2026-01-15T00:00:00.000Z",
+    };
+    const lastWeek = {
+      mode: "prev7",
+      start: "2026-01-07T00:00:00Z",
+      end: "2026-01-08T00:00:00Z",
+    };
+    const asked = ask({ ...today, compare: lastWeek });
+    expect(asked).toMatchObject({ ...today, bucket: "hour" });
+    expect(asked).not.toHaveProperty("split_at");
     // No compare, or a saved report's sample: what moved most in the range.
     for (const patch of [
       {},

@@ -25,16 +25,18 @@ const LIMIT = 42 * DAY;
 // as the server takes them: 30 days and the 30 before them.
 const STRETCHES_LIMIT = 60 * DAY;
 
+// The two stretches meet when one ends this near the other's start.
+const MEET = 60000;
+
 // Where the days before the range start, when the page compares the range with
 // them (`compare`, as the topic read names it: {mode, start, end}); null with
-// no compare, or one that does not come before the range.
+// no compare, or one that does not reach the range: a day against the same day
+// last week leaves the days between out, and a question can't.
 function daysBefore(compare, lower) {
   if (!compare || compare.mode === "none") return null;
   const from = Date.parse(compare.start);
   const to = Date.parse(compare.end);
-  return Number.isFinite(from) && Number.isFinite(to) && from < lower
-    ? from
-    : null;
+  return from < lower && Math.abs(to - lower) < MEET ? from : null;
 }
 
 /**
@@ -42,8 +44,8 @@ function daysBefore(compare, lower) {
  * apart from the days it is compared with (`compare`), read across the time
  * they meet (`split_at`), so the change explained is the one the page shows;
  * a release it is compared with is asked about as the release. With no
- * compare, or one too long ago to read with the range, what moved the number
- * most inside the range. Null for a range that can't be read.
+ * compare, or one that does not reach the range or is too long to read with
+ * it, what moved the number most inside the range. Null for a range that can't be read.
  */
 export function topicWhyBody({
   projectId,

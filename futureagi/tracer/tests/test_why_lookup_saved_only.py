@@ -180,10 +180,14 @@ def test_why_refs_says_which_way_a_row_moved_and_from_which_days(monkeypatch, no
         {"id": "down", "measure": {"significant": True, "delta": -0.1}},
         {"id": "held", "measure": {"significant": False, "delta": 0.01}},
     ]
-    window = (now - timedelta(days=7), now)
-    for compare, before in (
-        ("prev7", (now - timedelta(days=14)).isoformat()),
-        ("release:x", None),
+    week, day = ((now - timedelta(days=days), now) for days in (7, 1))
+    for window, compare, before in (
+        (week, "prev7", (now - timedelta(days=14)).isoformat()),
+        (week, "release:x", None),
+        # Today against the same day last week, with days between that the page
+        # does not compare; against the 30 days up to today, with none.
+        (day, "prev7", None),
+        (day, "prev30", (now - timedelta(days=31)).isoformat()),
     ):
         asked.clear()
         analytics.why_refs(
