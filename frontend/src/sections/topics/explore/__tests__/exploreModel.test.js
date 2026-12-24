@@ -289,6 +289,46 @@ describe("What moved waterfall", () => {
     expect(others.to).toBeCloseTo(70.7);
   });
 
+  it("draws the No problem found step, so the steps reach the end", () => {
+    // 60.0 + 3.6 (no problem) - 2.0 (topic) + 0.4 (Others) = 62.0
+    const withNp = [
+      { kind: "start", topic_id: null, name: "Last week", value: 0.6 },
+      { kind: "topic", topic_id: "refund", name: "Refund", value: -2.0 },
+      {
+        kind: "topic",
+        topic_id: null,
+        np: true,
+        name: "No problem found",
+        value: 3.6,
+      },
+      {
+        kind: "others",
+        topic_id: null,
+        name: "Others (0)",
+        value: 0.4,
+        children: [],
+      },
+      { kind: "end", topic_id: null, name: "This week", value: 0.62 },
+    ];
+    const { columns } = waterfall(withNp, {
+      ...extra,
+      start: { label: "Last week", value: 0.6 },
+      end: { label: "This week", value: 0.62 },
+    });
+    expect(columns.map((c) => c.name)).toEqual([
+      "Last week",
+      "Refund",
+      "No problem found",
+      "Others (0)",
+      "This week",
+    ]);
+    expect(columns[2]).toMatchObject({ kind: "step", key: "np" });
+    expect(columns.at(-2).to).toBeCloseTo(columns.at(-1).to);
+    // Opening Others never pulls the no-problem step into it.
+    const opened = waterfall(withNp, extra, { expand: true });
+    expect(opened.columns.filter((c) => c.key === "np")).toHaveLength(1);
+  });
+
   it("stands the anchors on one floor and keeps every bar in the chart", () => {
     const { columns } = waterfall(items, extra);
     for (const column of columns) {
