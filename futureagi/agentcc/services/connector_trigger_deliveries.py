@@ -228,15 +228,39 @@ def _never_sent(exc: requests.RequestException) -> bool:
     return isinstance(reason, NewConnectionError)
 
 
-def _still_in_progress(resp: requests.Response) -> bool:
-    """Whether an earlier dispatch of the same delivery is still being answered."""
+def _error_of(resp: requests.Response) -> Mapping:
     try:
         body = resp.json()
     except ValueError:
-        return False
+        return {}
     error = body.get("error") if isinstance(body, Mapping) else None
-    code = error.get("code") if isinstance(error, Mapping) else None
-    return code == "idempotency_key_in_progress"
+    return error if isinstance(error, Mapping) else {}
+
+
+def _still_in_progress(resp: requests.Response) -> bool:
+    """Whether an earlier dispatch of the same delivery is still being answered."""
+    return _error_of(resp).get("code") == "idempotency_key_in_progress"
+
+
+def _needs_somebody(resp: requests.Response) -> bool:
+    """Whether the agent server refuses the run until somebody changes something.
+
+    Such an event is not kept for a day. A limit that soon frees itself is not meant:
+    the server names a time to try again, too many runs are active, or the
+    messages of the day are used up.
+    """
+    if resp.status_code == 422:
+        return True
+    error = _error_of(resp)
+    if resp.status_code not in (402, 429) or not error or "Retry-After" in resp.headers:
+        return False
+    if error.get("code") == "chat_quota_exhausted":
+        return False
+    detail = error.get("detail")
+    detail = detail if isinstance(detail, Mapping) else {}
+    remedy = detail.get("remedy")
+    action = remedy.get("action") if isinstance(remedy, Mapping) else None
+    return detail.get("dimension") != "concurrentTasks" and action != "free_a_slot"
 
 
 def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
@@ -345,6 +369,9 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
         raise TriggerDispatchError(resp.status_code, "dispatch_rejected")
     if resp.status_code in (401, 403):
         raise TriggerDispatchError(502, "dispatch_rejected")
+    if _needs_somebody(resp):
+        # The gateway knows this code, and gives the event up after 30 seconds.
+        raise TriggerDispatchError(503, "dispatch_refused")
     # A proxy answers 502 and 504 for a request that the server may have got.
     raise TriggerDispatchError(
         503, "dispatch_unavailable", may_run=resp.status_code in (502, 504)

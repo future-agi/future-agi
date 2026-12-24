@@ -701,6 +701,52 @@ def test_another_conflict_stays_a_refusal(monkeypatch, refusal):
     assert (outcome.status, outcome.body["error"]) == (409, "dispatch_rejected")
 
 
+def _refusal(status: int, error: object, **headers: str) -> requests.Response:
+    resp = _answer(status, {"error": error})
+    resp.headers.update({name.replace("_", "-"): text for name, text in headers.items()})
+    return resp
+
+
+FULL = {"dimension": "concurrentTasks", "remedy": {"action": "free_a_slot"}}
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        # Somebody has to change something, so the event is not kept for a day.
+        (_refusal(402, {"code": "entitlement_denied"}), "dispatch_refused"),
+        (_refusal(402, {"detail": {"remedy": {"action": "x"}}}), "dispatch_refused"),
+        (_refusal(422, {"code": "runtime_unsupported"}), "dispatch_refused"),
+        (_refusal(422, None), "dispatch_refused"),
+        (_refusal(429, {"detail": {"dimension": "spend"}}), "dispatch_refused"),
+        # These pass: too many runs at the same time, today or in a moment.
+        (_refusal(402, {"code": "chat_quota_exhausted"}), "dispatch_unavailable"),
+        (_refusal(402, {"detail": FULL}), "dispatch_unavailable"),
+        (
+            _refusal(402, {"detail": {"remedy": {"action": "free_a_slot"}}}),
+            "dispatch_unavailable",
+        ),
+        (_refusal(429, {"detail": FULL}), "dispatch_unavailable"),
+        (
+            _refusal(429, {"code": "rate_limited"}, Retry_After="5"),
+            "dispatch_unavailable",
+        ),
+        # Not the agent server's own words: it may be something in between.
+        (_refusal(429, None), "dispatch_unavailable"),
+        (_refusal(402, "text"), "dispatch_unavailable"),
+        (_refusal(503, {"code": "overloaded"}), "dispatch_unavailable"),
+    ],
+)
+def test_only_a_refusal_that_passes_is_an_outage(monkeypatch, answer, error):
+    org = _make_org_with_gmail("Refusal Org")
+    _dispatches(monkeypatch, answer, _answer(201, {"runId": "run-later"}))
+    outcome = _post_delivery(org, "deliv-refused")
+    assert (outcome.status, outcome.body["error"]) == (503, error)
+    # Nothing was started, so another attempt may start it.
+    again = _post_delivery(org, "deliv-refused")
+    assert (again.status, again.body["runId"]) == (202, "run-later")
+
+
 def _refused_connection() -> requests.ConnectionError:
     pool = HTTPConnectionPool("agent-server.example")
     return requests.ConnectionError(
