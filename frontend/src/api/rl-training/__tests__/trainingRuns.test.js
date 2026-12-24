@@ -172,6 +172,19 @@ describe("training runs adapters", () => {
     });
   });
 
+  it.each([
+    [[["v1"], ["v2"]], true],
+    [[["v1"], ["v1", "v2"]], true],
+    [[["v1"], ["v1"], []], false],
+    [[["v1"], undefined], false],
+  ])("reads reward versions %j as differing: %s", (versions, differ) => {
+    const runs = versions.map((reward_versions, index) => ({
+      run_ref: `tr_${index}`,
+      reward_versions,
+    }));
+    expect(compareFromApi({ runs }).rewardVersionsDiffer).toBe(differ);
+  });
+
   it("keeps a page on screen while the next loads, never another lock's runs", async () => {
     axios.get.mockResolvedValue({ data: { count: 12, results: [] } });
     const { result, rerender } = renderHook(

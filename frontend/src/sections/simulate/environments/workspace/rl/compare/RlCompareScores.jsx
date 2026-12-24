@@ -1,5 +1,13 @@
 import PropTypes from "prop-types";
-import { Box, Skeleton, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  Collapse,
+  Skeleton,
+  Stack,
+  Tooltip,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
 import { RL_COMPARE_COPY, pct, pts } from "../rl.constants";
 
 const COPY = RL_COMPARE_COPY;
@@ -88,6 +96,7 @@ const frame = {
 // held-out (both ends scored), else none. A side with no score reads Not scored. The line
 // on top is the held-out call on that basis, else the training call.
 export default function RlCompareScores({ data = null }) {
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   if (!data) {
     return (
       <Stack spacing={1} sx={frame} data-testid="rl-compare-scores-skeleton">
@@ -136,38 +145,49 @@ export default function RlCompareScores({ data = null }) {
           {line}
         </Typography>
       )}
-      <Box sx={grid}>
-        {ROWS.map(({ key, rate, label }) => [
-          <Typography
-            key={key}
-            sx={{ typography: "s2", color: "text.secondary" }}
-          >
-            {label}
-          </Typography>,
-          <Tooltip key={`${key}-rates`} arrow title={pair}>
+      <Box>
+        <Box sx={grid}>
+          {ROWS.map(({ key, rate, label }) => [
             <Typography
-              sx={{
-                typography: "s2",
-                fontVariantNumeric: "tabular-nums",
-                whiteSpace: "nowrap",
-              }}
+              key={key}
+              sx={{ typography: "s2", color: "text.secondary" }}
             >
-              <Side rate={base?.[rate]} />
-              {" → "}
-              <Side rate={latest?.[rate]} />
-            </Typography>
-          </Tooltip>,
-          changes[key] ? (
-            <Change
-              key={`${key}-change`}
-              delta={changes[key].delta}
-              verdict={changes[key].verdict}
-              fewestScored={changes[key].fewestScored}
-            />
-          ) : (
-            <Box key={`${key}-change`} />
-          ),
-        ])}
+              {label}
+            </Typography>,
+            <Tooltip key={`${key}-rates`} arrow title={pair}>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  fontVariantNumeric: "tabular-nums",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <Side rate={base?.[rate]} />
+                {" → "}
+                <Side rate={latest?.[rate]} />
+              </Typography>
+            </Tooltip>,
+            changes[key] ? (
+              <Change
+                key={`${key}-change`}
+                delta={changes[key].delta}
+                verdict={changes[key].verdict}
+                fewestScored={changes[key].fewestScored}
+              />
+            ) : (
+              <Box key={`${key}-change`} />
+            ),
+          ])}
+        </Box>
+        <Collapse
+          in={data.rewardVersionsDiffer}
+          timeout={reduceMotion ? 0 : "auto"}
+          unmountOnExit
+        >
+          <Typography sx={{ typography: "s2", color: "text.secondary", pt: 1 }}>
+            {COPY.rewardVersionsDiffer}
+          </Typography>
+        </Collapse>
       </Box>
     </Stack>
   );
@@ -177,6 +197,7 @@ RlCompareScores.propTypes = {
   // compare/'s answer; null while it loads.
   data: PropTypes.shape({
     runs: PropTypes.array.isRequired,
+    rewardVersionsDiffer: PropTypes.bool.isRequired,
     headline: PropTypes.shape({
       basis: PropTypes.string,
       delta: PropTypes.number,

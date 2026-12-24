@@ -112,6 +112,13 @@ const trainingScoredOf = (data, runRef) =>
     .filter((cell) => cell.run_ref === runRef)
     .reduce((total, cell) => total + (cell.scored ?? 0), 0);
 
+const rewardVersionsDiffer = (runs) => {
+  const named = runs
+    .map((run) => run.reward_versions ?? [])
+    .filter((versions) => versions.length > 0);
+  return new Set(named.map((versions) => versions.join())).size > 1;
+};
+
 // Baseline is the first run sent, the target the last; headline and counts compare those two.
 export const compareFromApi = (data = {}) => {
   const runs = (data.runs ?? []).map((run) => ({
@@ -123,6 +130,7 @@ export const compareFromApi = (data = {}) => {
   }));
   return {
     runs,
+    rewardVersionsDiffer: rewardVersionsDiffer(data.runs ?? []),
     headline: {
       // "held_out" or "training"
       basis: data.headline?.basis ?? null,
