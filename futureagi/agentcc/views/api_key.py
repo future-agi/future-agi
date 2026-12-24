@@ -242,12 +242,16 @@ class AgentccAPIKeyViewSet(
 
             # A replacement stays with the person of the key that it ends. A key
             # made beside one that stays belongs to whoever makes it.
-            keeps_person = source_key is not None and revoke_rotated_key
+            person = (
+                source_key.user
+                if source_key is not None and revoke_rotated_key
+                else request.user
+            )
 
             provision_kwargs = {
                 "name": data["name"],
                 "owner": data.get("owner", ""),
-                "user": source_key.user if keeps_person else request.user,
+                "user": person,
                 "project": project,
                 "models": data.get("allowed_models"),
                 "providers": data.get("allowed_providers"),
