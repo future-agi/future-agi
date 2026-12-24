@@ -82,6 +82,7 @@ from agentcc.services.guardrail_sync import (
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
+from agentcc.services.managed_tool_usage import tool_policy_switch_error
 from agentcc.services.org_config_history import record_activation, with_history
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -371,6 +372,10 @@ class AgentccOrgConfigViewSet(
                     )
                 versions = org_config_versions(org)
                 active = lock_active_org_config(org)
+                if reason := tool_policy_switch_error(
+                    data.get("tool_policy"), active.tool_policy if active else None
+                ):
+                    raise SettingsRefused(reason)
                 previous = active.guardrails if active else {}
                 # A read shows each guardrail secret as the placeholder; one
                 # sent back keeps the active version's value. The section the

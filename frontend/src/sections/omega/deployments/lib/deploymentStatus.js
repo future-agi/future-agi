@@ -1,4 +1,5 @@
-import { holdOf } from "./holdState";
+import { UNDELETED_LABEL } from "./format";
+import { holdOf, restsAtZero } from "./holdState";
 
 // Honest lifecycle, readiness, health-probe, and endpoint URL derivation for
 // Deployment detail views (DeploymentDetailPage + DeploymentLiveWorkspace).
@@ -19,8 +20,6 @@ const READY_REPLICA_STATES = new Set([
 ]);
 // Replicas nobody expects to answer: a slot above the need, or one going away.
 const RESTING_REPLICA_STATES = new Set(["stopped", "draining"]);
-// "cold" is not here: its container still runs and answers.
-const ASLEEP_REPLICA_STATES = new Set(["stopped", "draining"]);
 const BUSY_LABELS = {
   queued: "Queued",
   building: "Building",
@@ -44,7 +43,9 @@ export const HOLD_LABELS = {
   starting: "Starting again",
   stopped: "Stopped",
   deleting: "Deleting",
+  undeleted: UNDELETED_LABEL,
 };
+const HOLD_ROLES = { pausing: "info", starting: "info", undeleted: "danger" };
 
 const ROLE_TO_MUI_COLOR = {
   success: "success",
@@ -86,14 +87,7 @@ export function servingRevision(deployment) {
  * on its way there. The next call starts one, so this is not an outage.
  */
 export function isAsleep(deployment) {
-  const replicas = deployment?.replicas;
-  return (
-    hasServingRevision(deployment) &&
-    deployment?.scale?.min === 0 &&
-    Array.isArray(replicas) &&
-    replicas.length > 0 &&
-    replicas.every((r) => ASLEEP_REPLICA_STATES.has(replicaState(r)))
-  );
+  return hasServingRevision(deployment) && restsAtZero(deployment);
 }
 
 /**
@@ -370,7 +364,7 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
   if (hold)
     status = {
       label: HOLD_LABELS[hold],
-      role: hold === "pausing" || hold === "starting" ? "info" : "neutral",
+      role: HOLD_ROLES[hold] ?? "neutral",
     };
   else if (isLive)
     status = servingStatus(deployment, normalizedStatus, health, replicas);
