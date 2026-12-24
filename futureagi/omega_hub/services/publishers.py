@@ -137,6 +137,7 @@ def update_profile(
         setattr(locked, field, value)
     if clean:
         locked.save(update_fields=[*clean.keys(), "updated_at"])
+        cache_keys.invalidate_listing()  # the export names the publisher
     audit.record(
         "publisher.updated",
         target_type="publisher",

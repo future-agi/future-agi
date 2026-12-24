@@ -85,6 +85,25 @@ func TestABatchThatLostItsOwnerSaysUntilWhenItIsKept(t *testing.T) {
 	}
 }
 
+// The lease runs out while the owner still works: its next write stores the
+// batch as lost, before its last items have ended.
+func TestABatchThatLostItsLeaseSaysUntilWhenItIsKept(t *testing.T) {
+	store := newMemStore()
+	gate := newItemGate()
+	owner := newSharedReplica(t, store, "a", gate.run, nil, WithRetention(72*time.Hour))
+	other := newSharedReplica(t, store, "b", successHandler, nil)
+	b := submitShared(t, owner, 1)
+	gate.awaitArrival(t, "the item")
+	store.expireLease(b.ID)
+	if err := owner.publish(b, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	read := readShared(t, other, b.ID).Snapshot()
+	if read.Status != "failed" || read.ErrorCode != OwnerLost || read.ExpiresAt == nil || time.Until(*read.ExpiresAt) < 71*time.Hour {
+		t.Fatalf("status %s %s, expires %v; want failed, owner_lost and about 72h from now", read.Status, read.ErrorCode, read.ExpiresAt)
+	}
+}
+
 func TestAReplicatedBatchExpiresWithItsKeys(t *testing.T) {
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {

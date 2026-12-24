@@ -122,7 +122,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout and context.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, rc.IsStream)
 	defer cancel()
 
 	// Resolve org config.
@@ -555,6 +555,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	}
 	closeStream := closeNativeStreamOnce(stream)
 	defer closeStream()
+	models.StreamStarted(ctx)
 
 	var usage genaifmt.StreamUsageScanner
 	// The text the stream sends, for an output check that reads the answer.
@@ -1087,6 +1088,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		return
 	}
 	defer func() { cancelAndDrainStream(cancel, rawChunkCh) }()
+	models.StreamStarted(ctx)
 
 	// Tee for usage from the final chunk. It assembles the text for an output
 	// check that reads the answer.
