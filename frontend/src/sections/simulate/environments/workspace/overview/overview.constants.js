@@ -413,6 +413,10 @@ export const LOCK_COPY = {
     `Lock ${label} is kept and its scores stay. If training runs are running on it, they stop, and their attempts still running end Not scored. Each scenario keeps its train and test split.`,
   unlockAction: "Unlock versions",
   earlier: "Earlier locks",
+  showAll: (count) => `Show all ${count}`,
+  showFewer: "Show fewer",
+  comparedCounts: (own, ready) =>
+    `This environment: Train ${own.train} · Test ${own.test}. Ready environment: Train ${ready.train} · Test ${ready.test}.`,
   // An environment built from a ready one: whether its scores compare with every other
   // lock of that ready environment, or start a new comparison line (a copy or an edit).
   comparison: (name, comparable) =>

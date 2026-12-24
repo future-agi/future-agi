@@ -494,6 +494,26 @@ describe("LockedVersionCard", () => {
     ).toBeInTheDocument();
   });
 
+  it("folds earlier locks past the latest three until asked for all", async () => {
+    const earlierLocks = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...LOCKED_VERSION,
+        id: `rel-${index}`,
+        label: `2026.10.${count - index}`,
+        suite_version_id: `suite-old-${index}`,
+      }));
+    state.server = answer({ lockedVersions: earlierLocks(3) });
+    const { rerender } = render(<LockedVersionCard envId="env" />);
+    expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+
+    state.server = answer({ lockedVersions: earlierLocks(5) });
+    rerender(<LockedVersionCard envId="env" />);
+    expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(3);
+    await userEvent.click(screen.getByRole("button", { name: "Show all 5" }));
+    expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(5);
+  });
+
   it("reads the preview from its own read, and the history from the versions read", () => {
     render(<LockedVersionCard envId="env" />);
 
@@ -610,7 +630,9 @@ it("shows partial Test coverage without claiming comparable scores, including ol
   });
   render(<LockedVersionCard envId="env" />);
   const line = screen.getByTestId("lock-comparison");
-  expect(line).toHaveTextContent("45/70 Train · 18/30 Test scenarios runnable");
+  expect(line).toHaveTextContent(
+    "This environment: Train 45 · Test 18. Ready environment: Train 70 · Test 30.",
+  );
   expect(within(line).getByText("Not comparable")).toBeInTheDocument();
 });
 
@@ -650,7 +672,9 @@ describe("LockedVersionCard read errors, pending states, and viewer hint", () =>
     const user = userEvent.setup();
     render(<LockedVersionCard envId="env-bg-err" />);
 
-    expect(screen.queryByTestId("locked-version-error")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("locked-version-error"),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /^unlock$/i }),
     ).toBeInTheDocument();
