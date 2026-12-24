@@ -3295,6 +3295,8 @@ export interface DeploymentGrantCreateRequestApi {
 
 export type AgentccRequestLogApiMetadata = { [key: string]: unknown };
 
+export type AgentccRequestLogApiGuardrailResults = { [key: string]: unknown };
+
 export interface AgentccRequestLogApi {
   readonly id?: string;
   /** @minLength 1 */
@@ -3330,6 +3332,7 @@ export interface AgentccRequestLogApi {
   /** @minLength 1 */
   readonly routing_strategy?: string;
   readonly metadata?: AgentccRequestLogApiMetadata;
+  readonly guardrail_results?: AgentccRequestLogApiGuardrailResults;
   readonly organization?: string;
   readonly workspace?: string;
   readonly created_at?: string;
@@ -3404,6 +3407,7 @@ export interface AgentccAPIKeyListItemApi {
   id: string;
   project: string | null;
   user: string | null;
+  user_name: string;
   /**
    * @minLength 1
    * @maxLength 255
@@ -3469,6 +3473,7 @@ export interface AgentccAPIKeyApi {
   readonly id?: string;
   project?: string;
   user?: string;
+  readonly user_name?: string;
   /** @minLength 1 */
   readonly gateway_key_id?: string;
   /** @minLength 1 */
@@ -3615,6 +3620,7 @@ export interface AgentccAPIKeyDetailApi {
   readonly id?: string;
   project?: string;
   user?: string;
+  readonly user_name?: string;
   /** @minLength 1 */
   readonly gateway_key_id?: string;
   /** @minLength 1 */
@@ -3687,6 +3693,7 @@ export interface AgentccAPIKeyWithWarningApi {
   readonly id?: string;
   project?: string;
   user?: string;
+  readonly user_name?: string;
   /** @minLength 1 */
   readonly gateway_key_id?: string;
   /** @minLength 1 */
@@ -3772,6 +3779,7 @@ export interface AgentccAPIKeyRotateSecretResultApi {
   readonly id?: string;
   project?: string;
   user?: string;
+  readonly user_name?: string;
   /** @minLength 1 */
   readonly gateway_key_id?: string;
   /** @minLength 1 */

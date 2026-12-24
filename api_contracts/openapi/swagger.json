@@ -182501,6 +182501,12 @@
                     "type": "object",
                     "readOnly": true
                 },
+                "guardrail_results": {
+                    "title": "Guardrail results",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "organization": {
                     "title": "Organization",
                     "type": "string",
@@ -182639,6 +182645,7 @@
                 "id",
                 "project",
                 "user",
+                "user_name",
                 "gateway_key_id",
                 "key_prefix",
                 "name",
@@ -182677,6 +182684,10 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string"
                 },
                 "gateway_key_id": {
                     "title": "Gateway key id",
@@ -182834,6 +182845,11 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string",
+                    "readOnly": true
                 },
                 "gateway_key_id": {
                     "title": "Gateway key id",
@@ -183189,6 +183205,11 @@
                     "format": "uuid",
                     "x-nullable": true
                 },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string",
+                    "readOnly": true
+                },
                 "gateway_key_id": {
                     "title": "Gateway key id",
                     "type": "string",
@@ -183364,6 +183385,11 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string",
+                    "readOnly": true
                 },
                 "gateway_key_id": {
                     "title": "Gateway key id",
@@ -183545,6 +183571,11 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string",
+                    "readOnly": true
                 },
                 "gateway_key_id": {
                     "title": "Gateway key id",
