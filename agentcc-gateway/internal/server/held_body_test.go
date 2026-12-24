@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -287,9 +286,7 @@ func TestHeldBodyReachesTheProvider(t *testing.T) {
 func TestReadOfATakenBodyIsAGatewayError(t *testing.T) {
 	srv := newHeldBodyServer(t, "http://127.0.0.1:1", nil)
 	h := srv.handlers
-	var logged bytes.Buffer
 	before := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(before) })
 	taken := func(path string) *http.Request {
 		r := heldBodyRequest(path, heldBodyKey, strings.NewReader(`{"model":"m"}`))
@@ -307,7 +304,8 @@ func TestReadOfATakenBodyIsAGatewayError(t *testing.T) {
 		"the metadata guard": enforceCallerMetadataLimits(100)(http.NotFoundHandler()).ServeHTTP,
 	} {
 		t.Run(path, func(t *testing.T) {
-			logged.Reset()
+			logged := &syncBuffer{} // work of the gateway in the background logs too
+			slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
 			route := path
 			if !strings.HasPrefix(route, "/") {
 				route = "/v1/chat/completions"
