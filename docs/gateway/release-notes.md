@@ -944,16 +944,20 @@ sooner than after 5 minutes still ends a test early.
 
 ### Webhooks are sent side by side
 
-- A webhook URL that answers slowly, or not at all, no longer holds up the
-  webhooks of other organizations. Before, one delivery run sent them one
-  after another, and each such URL cost it up to 20 seconds.
+- A webhook URL that does not answer, or fails after a long wait, no longer
+  holds up the webhooks of other organizations. Before, one delivery run sent
+  them one after another, and each such URL cost it up to 20 seconds.
 - Each webhook still gets its events one at a time, the oldest first.
 - One run has at most 12 requests open, at most 4 of them of one organization.
   An event that becomes due while it waits for a slow URL is sent in the same
   run, however many events wait for that URL.
-- A URL whose last request failed after 5 seconds or more is slow until it
-  answers in time or accepts an event. Slow URLs get at most 6 of the 12
-  requests, and at most 2 of the 4 of one organization.
+- URLs whose last request failed after 5 seconds or more get at most 9 of the
+  12 requests, and at most 3 of the 4 of one organization. Those whose last 5
+  requests all did get at most 6 and 2. So a URL that never answers leaves room
+  for one that fails now and then, and both leave room for the others. An
+  accepted event, or a failure in less than 5 seconds, ends this.
+- Many URLs that accept events, but only after some seconds, can still hold up
+  others: they are not counted as failing.
 - One run sends at most 500 events of one webhook. Before, the 500 were for all
   webhooks together.
 - When the process is stopped or the database connection is lost in the middle
@@ -972,7 +976,9 @@ Proof: `test_webhooks_are_sent_side_by_side`,
 `test_a_lost_database_connection_during_a_run_keeps_the_answers`,
 `test_slow_webhooks_leave_room_for_the_others`,
 `test_slow_webhooks_leave_room_for_the_others_of_their_organization`,
-`test_a_webhook_that_answers_again_gets_its_places_back`,
+`test_a_webhook_that_fails_now_and_then_does_not_wait_for_dead_ones`,
+`test_a_webhook_with_many_slow_failures_in_a_row_gets_fewer_places`,
+`test_a_webhook_that_answers_again_gets_its_places_back_in_the_same_run`,
 `test_answers_are_stored_when_the_database_comes_back`,
 `test_an_answer_that_cannot_be_stored_holds_back_no_other`
 in `agentcc/tests/test_webhook_delivery_claims.py`.
