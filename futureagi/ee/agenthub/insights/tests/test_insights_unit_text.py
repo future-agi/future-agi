@@ -807,7 +807,9 @@ class TestQuotes:
             "lens_answer": "Agent said a refund was sent when it was not",
             "failure_present": True,
             "failure_basis": "contradicted",
-            "evidence": [{"quote": q, "supports": "failure"} for q in (promised, caller)],
+            "evidence": [
+                {"quote": q, "supports": "failure"} for q in (promised, caller)
+            ],
         }
         out = reading(content, raw)
         assert out["failure_present"] and out["dropped_quotes"] == 0
