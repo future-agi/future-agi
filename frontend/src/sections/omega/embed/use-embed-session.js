@@ -115,9 +115,13 @@ export function useEmbedSession({
   const checkingKey = useRef(false);
   // This attempt's bound for a key passed with no word from the child.
   const keyCheckLapsed = useRef(false);
-  // The child has said that it gave up. For one that asks again by itself
-  // (keyCheckTimeoutMs), a key still on its way then does not bring the long
-  // "checking" back: Reconnect stays until the child says "ready".
+  // A key was handed to the current document.
+  const keyHanded = useRef(false);
+  // The child has said that it gave up on a key it was handed. For one that
+  // asks again by itself (keyCheckTimeoutMs), a further key does not bring the
+  // long "checking" back: Reconnect stays until the child says "ready". A
+  // child that says "needs-key" before it was handed any has not given up: the
+  // first key it gets still opens it.
   const childGaveUp = useRef(false);
   // Cancels the running wait for a hello.
   const stopHelloWait = useRef(() => {});
@@ -288,6 +292,7 @@ export function useEmbedSession({
             // A new document (requireDoc): what the old one was handed or
             // proved ends, and so do the bounds that waited on it.
             clearNoKeyTimer();
+            keyHanded.current = false;
             childGaveUp.current = false;
             setDiagnosis(null);
             step(event);
@@ -296,6 +301,7 @@ export function useEmbedSession({
             waitForHello();
             break;
           case GATE_EVENT.keySent:
+            keyHanded.current = true;
             if (latest.current.requireGate) {
               // Its bound already passed unanswered: another key is the same
               // unconfirmed attempt and must not bring "checking" back.
@@ -316,7 +322,8 @@ export function useEmbedSession({
             break;
           case GATE_EVENT.gate:
             clearNoKeyTimer();
-            childGaveUp.current = event.state === "needs-key";
+            childGaveUp.current =
+              event.state === "needs-key" && keyHanded.current;
             step(event);
             break;
           case "route": {
@@ -441,6 +448,7 @@ export function useEmbedSession({
   // Reloads the frame and starts a fresh handshake and timer.
   const reload = useCallback(() => {
     clearNoKeyTimer();
+    keyHanded.current = false;
     childGaveUp.current = false;
     // A new frame element: its document has not loaded yet.
     frameLoaded.current = false;
