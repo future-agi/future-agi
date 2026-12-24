@@ -458,6 +458,43 @@ faster. A script that sent `limit` to this endpoint now gets that many
 versions, or a 400 above 100; it was ignored before. **What to do:** such a
 script must follow `next_before_version`, or leave `limit` out.
 
+### Background responses finish, and responses continue on every replica, with Redis
+
+- With Redis, `GET /v1/responses/{id}` of a background response asks the
+  provider until the answer is final, on every replica. It answered `queued`
+  until the record ended.
+- `previous_response_id` works on every replica. It worked only on the replica
+  that made the response, also after the response was deleted. A deleted
+  response can no longer be continued.
+- The provider is asked only with the provider settings that made the response.
+  After a change of the key, the URL or the headers, a `GET` of a response
+  whose final answer is not stored answers 409 `response_provider_changed`.
+- A final background answer over 4 MiB is not stored in Redis. Each `GET` asks
+  the provider for it again and returns it whole, up to 10 MiB; a larger one
+  answers 502. It can be read as long as the provider keeps it, and at most 24
+  hours after the request. The 409 above applies to it also after a first read.
+- Stored responses are kept in Redis only, not also in the memory of the
+  gateway.
+- Responses stored before the update can still be read. An unfinished one stays
+  `queued` until it expires, and none of them can be continued:
+  `previous_response_id` answers 404 `response_not_found`.
+- While old and new gateways run side by side in a rolling update,
+  `previous_response_id` answers 404 for a response that the other version
+  made. A background response that an old gateway made stays `queued`, also on a
+  new gateway.
+
+Proof: `TestBackgroundResponse_AnyReplicaReadsTheFinishedAnswer`,
+`TestBackgroundResponse_ChangedProviderIsNotPolled`,
+`TestBackgroundResponse_DeleteDuringAReadWins`,
+`TestStoredResponse_ContinuesOnAnyReplicaUntilDeleted`,
+`TestStoredResponse_FromAnEarlierVersion`,
+`TestLargeBackgroundAnswer_IsReturnedWholeAndNotStored`.
+
+**Who notices:** installs with Redis that use background responses or
+`previous_response_id`. **What to do:** update when few background responses are
+open. After the last old gateway has stopped, send unfinished background
+requests and the first request of a conversation again.
+
 ### A config rollback reaches the gateway
 
 - The gateway keeps the org config that was saved or activated last. It kept
