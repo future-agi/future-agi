@@ -14,6 +14,13 @@ import SnapshotsTab from "../detail/SnapshotsTab";
 import { PLACE_CHANGED } from "../lib/requestPlace";
 import { CAPS_V2, fakeApi, renderSandboxes, sandboxView } from "./helpers";
 
+// Without this the drawer asks whatever runs on this machine, and an answer
+// "not signed in" clears the workspace in the middle of a test.
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({ data: undefined, isLoading: false }),
+}));
+
 beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
 afterEach(() => {
   vi.useRealTimers();
