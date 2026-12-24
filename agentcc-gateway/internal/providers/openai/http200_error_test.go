@@ -14,36 +14,41 @@ import (
 
 func TestChatCompletion_HTTP200WithErrorObjectAndNoChoices(t *testing.T) {
 	tests := []struct {
-		name           string
-		body           string
-		wantStatus     int
-		wantMessageSub string
-		wantUsageTotal int
+		name               string
+		body               string
+		wantStatus         int
+		wantUpstreamStatus int
+		wantMessageSub     string
+		wantUsageTotal     int
 	}{
 		{
-			name:           "numeric HTTP error code in error object",
-			body:           `{"error":{"message":"provider overloaded","type":"server_error","code":503}}`,
-			wantStatus:     http.StatusServiceUnavailable,
-			wantMessageSub: "provider overloaded",
+			name:               "numeric HTTP error code in error object",
+			body:               `{"error":{"message":"provider overloaded","type":"server_error","code":503}}`,
+			wantStatus:         http.StatusBadGateway,
+			wantUpstreamStatus: http.StatusServiceUnavailable,
+			wantMessageSub:     "provider overloaded",
 		},
 		{
-			name:           "string HTTP error code in error object",
-			body:           `{"error":{"message":"rate limited","type":"rate_limit_error","code":"429"}}`,
-			wantStatus:     http.StatusTooManyRequests,
-			wantMessageSub: "rate limited",
+			name:               "string HTTP error code in error object",
+			body:               `{"error":{"message":"rate limited","type":"rate_limit_error","code":"429"}}`,
+			wantStatus:         http.StatusTooManyRequests,
+			wantUpstreamStatus: http.StatusTooManyRequests,
+			wantMessageSub:     "rate limited",
 		},
 		{
-			name:           "non-HTTP error code defaults to 502",
-			body:           `{"error":{"message":"upstream failure","type":"server_error","code":"internal_error"}}`,
-			wantStatus:     http.StatusBadGateway,
-			wantMessageSub: "upstream failure",
+			name:               "non-HTTP error code defaults to 502",
+			body:               `{"error":{"message":"upstream failure","type":"server_error","code":"internal_error"}}`,
+			wantStatus:         http.StatusBadGateway,
+			wantUpstreamStatus: http.StatusBadGateway,
+			wantMessageSub:     "upstream failure",
 		},
 		{
-			name:           "missing error code with usage preserves billing evidence",
-			body:           `{"id":"chatcmpl-err-1","model":"gpt-4o","choices":null,"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20},"error":{"message":"mid-generation failure"}}`,
-			wantStatus:     http.StatusBadGateway,
-			wantMessageSub: "mid-generation failure",
-			wantUsageTotal: 20,
+			name:               "missing error code with usage preserves billing evidence",
+			body:               `{"id":"chatcmpl-err-1","model":"gpt-4o","choices":null,"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20},"error":{"message":"mid-generation failure"}}`,
+			wantStatus:         http.StatusBadGateway,
+			wantUpstreamStatus: http.StatusBadGateway,
+			wantMessageSub:     "mid-generation failure",
+			wantUsageTotal:     20,
 		},
 	}
 
@@ -72,6 +77,9 @@ func TestChatCompletion_HTTP200WithErrorObjectAndNoChoices(t *testing.T) {
 			}
 			if apiErr.Status != tc.wantStatus {
 				t.Errorf("Status = %d, want %d", apiErr.Status, tc.wantStatus)
+			}
+			if apiErr.UpstreamStatus != tc.wantUpstreamStatus {
+				t.Errorf("UpstreamStatus = %d, want %d", apiErr.UpstreamStatus, tc.wantUpstreamStatus)
 			}
 			if !apiErr.ProviderRejected {
 				t.Errorf("ProviderRejected = false, want true")
