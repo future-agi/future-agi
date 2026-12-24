@@ -6,6 +6,7 @@ import DeploymentDetailPage from "../DeploymentDetailPage";
 import DeploymentsListPage from "../DeploymentsListPage";
 import { deriveDeploymentStatus } from "../lib/deploymentStatus";
 import { startWaitOf } from "../lib/holdState";
+import { DeployTracker } from "../new/DeployStep";
 import {
   ID,
   detailView,
@@ -134,6 +135,18 @@ describe("an agent that is down and that the server starts again", () => {
       expect(page).not.toHaveTextContent(/failed|still running/i);
     },
   );
+
+  it("is not called running at the end of the deploy that brought it up", async () => {
+    renderDeployments(
+      <DeployTracker id={ID} revision={2} onEdit={() => {}} />,
+      { api: apiOf(waits(ENDED)) },
+    );
+    expect(await screen.findByText("greeter is down")).toBeVisible();
+    const tracker = screen.getByTestId("deploy-tracker");
+    expect(tracker).toHaveTextContent(ENDED);
+    expect(tracker).not.toHaveTextContent(/running on this host|is live/i);
+    expect(screen.queryByTestId("deploy-progress")).toBeNull();
+  });
 
   it("can still be redeployed, or rolled back to an earlier revision", async () => {
     open(waits(ENDED));

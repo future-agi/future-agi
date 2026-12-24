@@ -83,8 +83,9 @@ export function afterStartError(error, sent) {
 /** What the answer to "how is run `runId`?" says. */
 export function afterQuestion(answer, runId) {
   const { status } = answer ?? {};
+  // The status is kept: the last one, "running", is not known any more.
   if (typeof status !== "string" || NO_WORD.has(status))
-    return running(null, reasonOf(answer));
+    return running(status, reasonOf(answer));
   if (answer.runId !== runId) return uncertain(reasonOf(answer));
   return OPEN_STATUSES.has(status)
     ? running(status)
