@@ -120,7 +120,14 @@ def _configs(project, config_id=None) -> dict[str, dict]:
     template_name = Case(
         When(readable, then=F("eval_template__name")), default=Value("")
     )
-    fields = ("id", "name", "eval_template_id", "template_name")
+    fields = (
+        "id",
+        "name",
+        "eval_template_id",
+        "template_name",
+        "pinned_version_id",
+        "updated_at",
+    )
     rows = list(
         live.annotate(template_name=template_name)
         .order_by("id")
@@ -133,8 +140,26 @@ def _configs(project, config_id=None) -> dict[str, dict]:
             "id": str(row["id"]),
             "name": row["name"] or row["template_name"] or UNNAMED,
             "template_id": row["eval_template_id"],
+            "pinned": row["pinned_version_id"],
+            "updated_at": row["updated_at"],
         }
         for row in rows
+    }
+
+
+def _live_pins(ids: list[str]) -> dict[str, str]:
+    """The version each of these configs runs under a live pin, by config id
+    (``CustomEvalConfig.live_pinned_version``). A pin that no longer applies
+    runs the template default, so it is left out."""
+    if not ids:
+        return {}
+    rows = CustomEvalConfig.no_workspace_objects.filter(id__in=ids).select_related(
+        "project", "eval_template"
+    )
+    return {
+        str(row.id): str(pin.id)
+        for row in rows
+        if (pin := row.live_pinned_version()) is not None
     }
 
 
@@ -169,7 +194,10 @@ def _version_events(project, configs, start, end) -> list[dict]:
     default in the window and was replaced after it (with the hash read, its
     change still shows as a settings change). A version made the default
     some time after it was made reads as landing when it was made. The
-    version before is named only when it is the single earlier version. More
+    version before is named only when it is the single earlier version. A
+    config already pinned to another version when this one was made is not
+    an event: it kept scoring with its pin. A pin set later (a revert) leaves
+    the event in place. More
     than ``lanes.MAX_NEW_KEYS`` events raise ``lanes.TooManyKeys`` before
     any event is built."""
     by_template: dict = {}
@@ -188,6 +216,16 @@ def _version_events(project, configs, start, end) -> list[dict]:
         raise lanes.TooManyKeys(f"{changes} eval version changes")
     if not made:
         return []
+    pins = _live_pins(
+        [
+            config["id"]
+            for row in made
+            for config in by_template[row["eval_template_id"]]
+            if config["pinned"] is not None
+            and str(config["pinned"]) != str(row["id"])
+            and config["updated_at"] < row["created_at"]
+        ]
+    )
     below = Q()
     for row in made:
         below |= Q(
@@ -217,6 +255,10 @@ def _version_events(project, configs, start, end) -> list[dict]:
             continue
         before = previous.get(template_id)
         for config in by_template[template_id]:
+            if pins.get(config["id"], new) != new:
+                # Pinned to another version before this one was made: it
+                # kept scoring with its pin.
+                continue
             found.append(
                 _event(
                     config,
