@@ -1377,6 +1377,9 @@ class ObservabilityService:
         api_key = ObservabilityService._validate_agent_api_key(agent, provider, "Bland")
         if not api_key:
             return []
+        pathway_id = getattr(agent, "assistant_id", None)
+        if not pathway_id:
+            return []
 
         headers = {"authorization": api_key}
         params: dict = {"limit": 100, "ascending": False}
@@ -1400,6 +1403,9 @@ class ObservabilityService:
             call_id = call.get("call_id") or call.get("c_id")
             if not call_id:
                 continue
+            listed_pathway = call.get("pathway_id")
+            if listed_pathway and listed_pathway != pathway_id:
+                continue
             detail_resp = requests.get(
                 f"{ObservabilityRoutes.BLAND_CALLS_URL.value}/{call_id}",
                 headers=headers,
@@ -1412,10 +1418,14 @@ class ObservabilityService:
                     call_id=call_id,
                     status_code=detail_resp.status_code,
                 )
-                # Fall back to the listing row (metadata-only, no transcripts).
-                detailed_logs.append(call)
+                # Fall back to the listing row only when its pathway matches.
+                if listed_pathway == pathway_id:
+                    detailed_logs.append(call)
                 continue
-            detailed_logs.append(detail_resp.json())
+            detail = detail_resp.json()
+            if detail.get("pathway_id") != pathway_id:
+                continue
+            detailed_logs.append(detail)
 
         return detailed_logs
 
@@ -1433,6 +1443,7 @@ class ObservabilityService:
         if not api_key:
             return []
         if ":" not in api_key:
+            provider.__dict__["_last_key_validation_error"] = "configuration_error"
             logger.warning(
                 "twilio_api_key_format_invalid",
                 provider_id=str(provider.id),

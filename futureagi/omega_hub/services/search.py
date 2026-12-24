@@ -2,8 +2,23 @@
 
 from __future__ import annotations
 
-from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
-from django.db.models import Count, Q
+from collections.abc import Callable
+
+from django.contrib.postgres.search import SearchQuery, SearchRank
+from django.db.models import (
+    CharField,
+    Count,
+    F,
+    FloatField,
+    Func,
+    JSONField,
+    Q,
+    QuerySet,
+    Sum,
+    TextField,
+    Value,
+)
+from django.db.models.functions import Cast, Coalesce
 
 from omega_hub.errors import HubError
 from omega_hub.models import Entry, Publisher
@@ -12,15 +27,43 @@ from omega_hub.services import counts
 SORTS = ("trending", "new", "likes", "installs")
 KINDS = ("app", "agent", "team", "skill", "plugin", "mcp", "workflow")
 
+PUBLISHED = (F("first_published_at").desc(nulls_last=True), "pk")
+NEWEST = ("-latest_version__approved_at", *PUBLISHED)
+ORDERS = {
+    "new": PUBLISHED,
+    "likes": ("-like_count", *NEWEST),
+    "installs": ("-score", *NEWEST),
+    "trending": ("-score", *NEWEST),
+    # Ranked entries first; unranked ones after every ranked match (SPEC §3.3).
+    "relevance": ("-ranked", "-rank", *NEWEST),
+}
 
-def _base():
-    return Entry.objects.select_related("publisher", "latest_version").filter(
-        status=Entry.Status.LISTED, latest_version__isnull=False
-    )
+
+class Listing:
+    """A list that is counted once and read one page at a time, so a page costs the same however long
+    the list is. It offers what `paginate` uses: len() and a slice."""
+
+    def __init__(self, total: int, read: Callable[[int, int], list]):
+        self._total = total
+        self._read = read
+
+    def __len__(self) -> int:
+        return self._total
+
+    def __getitem__(self, part: slice) -> list:
+        start, stop = part.start or 0, min(part.stop, self._total)
+        return self._read(start, stop) if start < stop else []
 
 
-def _approved_at(entry) -> float:
-    return entry.latest_version.approved_at.timestamp() if entry.latest_version else 0.0
+def _base() -> QuerySet[Entry]:
+    return Entry.objects.select_related(
+        "publisher", "latest_version__remix_of__entry__publisher"
+    ).filter(status=Entry.Status.LISTED, latest_version__isnull=False)
+
+
+def _in_order(rows: QuerySet, ids: list) -> list:
+    found = rows.in_bulk(ids)
+    return [found[pk] for pk in ids if pk in found]
 
 
 def _filtered(params: dict):
@@ -41,133 +84,123 @@ def _filtered(params: dict):
         qs = qs.filter(publisher__tier=params["tier"])
     if params.get("publisher"):
         qs = qs.filter(publisher__handle=params["publisher"])
-    q = (params.get("q") or "").strip()
-    if q:
-        query = SearchQuery(q, config="english", search_type="websearch")
-        vector = SearchVector("search_text", config="english")
-        # Match with @@, never rank > 0 (non-matching phrases can have a tiny
-        # positive rank). Browse and cross-kind facets must use this same predicate.
-        qs = qs.annotate(search_vector=vector, rank=SearchRank(vector, query)).filter(
-            Q(search_vector=query)
-            | Q(name__icontains=q)
-            | Q(publisher__handle__icontains=q)
-        )
-    return qs
-
-
-def default_sort(entries: list[Entry]) -> str:
-    """The order of a browse that names no sort (HUB-24): Trending once any of these entries has a
-    Trending score above zero, New until then, because Trending over all-zero counts is an arbitrary
-    order (launch day shows every count as zero)."""
-    scores = counts.trending_scores()
-    return (
-        "trending" if any(scores.get(entry.pk, 0) > 0 for entry in entries) else "new"
+    q = _words(params)
+    if not q:
+        return qs.filter(ranked=True)
+    # Each match is its own subquery: joined with `or` on the rows, the text index is not used.
+    # Match with @@, never rank > 0 (non-matching phrases can have a tiny positive rank).
+    return qs.filter(
+        Q(pk__in=Entry.objects.filter(search_vector=_query(q)).values("pk"))
+        | Q(name__icontains=q)
+        | Q(publisher__in=Publisher.objects.filter(handle__icontains=q).values("pk"))
     )
 
 
-def search_entries(params: dict) -> list[Entry]:
-    return browse(params)[0]
+def _words(params: dict) -> str:
+    return (params.get("q") or "").strip()
 
 
-def browse(params: dict) -> tuple[list[Entry], str]:
-    """(entries, the order applied): one of SORTS, or "relevance" for a text search."""
-    sort = params.get("sort") or None
-    if sort is not None and sort not in SORTS:
+def _query(q: str) -> SearchQuery:
+    return SearchQuery(q, config="english", search_type="websearch")
+
+
+def browse(params: dict) -> tuple[Listing, str, dict]:
+    """(entries, the order applied, how many of each kind): the order is one of SORTS, or "relevance"
+    for a text search. The numbers per kind leave the chosen kind out, so every kind shows its own."""
+    wanted = params.get("sort") or None
+    if wanted is not None and wanted not in SORTS:
         raise HubError("OMEGA_HUB_INVALID", 400, f"sort is one of: {', '.join(SORTS)}")
-    qs = _filtered(params)
-    q = (params.get("q") or "").strip()
+    entries = _filtered(params)
+    every_kind = _filtered({**params, "kind": None}).order_by().values_list("kind")
+    kinds = dict(every_kind.annotate(n=Count("pk")))
+    chosen = params.get("kind")
+    total = kinds.get(chosen, 0) if chosen else sum(kinds.values())
+    q = _words(params)
+    sort: str = wanted or "trending"
     if q:
-        entries = list(qs)
-        # Ranked entries first, by relevance; unranked ones after every ranked match (SPEC §3.3).
-        return sorted(
-            entries,
-            key=lambda e: (
-                not e.ranked,
-                -(getattr(e, "rank", None) or 0),
-                -_approved_at(e),
-            ),
-        ), "relevance"
-    entries = [entry for entry in qs if entry.ranked]
-    sort = sort or default_sort(entries)
-    return _sort(entries, sort), sort
+        sort = "relevance"
+        entries = entries.alias(rank=SearchRank(F("search_vector"), _query(q)))
+    elif sort == "installs":
+        entries = entries.alias(score=_score(counts.downloads_by_entry(30)))
+    elif sort == "trending":
+        entries = entries.alias(score=_score(counts.trending_scores()))
+        # A browse that names no sort (HUB-24) opens on Trending once any of these entries has a
+        # Trending score above zero, and on New until then: Trending over all-zero counts is an
+        # arbitrary order (launch day shows every count as zero).
+        if wanted is None and not entries.filter(score__gt=0).exists():
+            sort = "new"
+    ids = entries.order_by(*ORDERS[sort]).values_list("pk", flat=True)
+    return (
+        Listing(total, lambda start, stop: _in_order(_base(), list(ids[start:stop]))),
+        sort,
+        {kind: kinds.get(kind, 0) for kind in KINDS},
+    )
 
 
-def _sort(entries: list[Entry], sort: str) -> list[Entry]:
-    if sort == "new":
-        return sorted(
-            entries,
-            key=lambda e: (
-                -(e.first_published_at.timestamp() if e.first_published_at else 0)
-            ),
-        )
-    if sort == "likes":
-        return sorted(entries, key=lambda e: (-e.like_count, -_approved_at(e)))
-    if sort == "installs":
-        installs = counts.downloads_by_entry(30)
-        return sorted(entries, key=lambda e: (-installs.get(e.pk, 0), -_approved_at(e)))
-    scores = counts.trending_scores()
-    return sorted(entries, key=lambda e: (-scores.get(e.pk, 0), -_approved_at(e)))
+def _score(scores: dict) -> Coalesce:
+    """The entry's number in `scores`, or 0, for the database to sort by."""
+    by_id = Value({str(pk): score for pk, score in scores.items()}, JSONField())
+    found = Func(
+        by_id, Cast("pk", TextField()), template="(%(expressions)s)", arg_joiner=" ->> "
+    )
+    return Coalesce(Cast(found, FloatField()), 0.0)
 
 
-def kind_counts(params: dict) -> dict:
-    params = {
-        key: value
-        for key, value in params.items()
-        if key not in ("kind", "sort", "page", "page_size")
-    }
-    qs = _filtered(params)
-    if not (params.get("q") or "").strip():
-        qs = qs.filter(ranked=True)
-    found = dict(qs.values_list("kind").annotate(n=Count("id")))
-    return {kind: found.get(kind, 0) for kind in KINDS}
+class _Unnest(Func):
+    function = "unnest"
+    set_returning = True
+    output_field = CharField()
 
 
 def tag_counts() -> list[dict]:
-    totals: dict[str, int] = {}
-    for tags in _base().values_list("tags", flat=True):
-        for tag in tags:
-            totals[tag] = totals.get(tag, 0) + 1
-    return [
-        {"tag": tag, "count": n}
-        for tag, n in sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))
-    ]
+    totals = _base().order_by().values(tag=_Unnest("tags")).annotate(count=Count("pk"))
+    return sorted(totals, key=lambda row: (-row["count"], row["tag"]))
 
 
-def remixes_of(entry: Entry) -> list[Entry]:
-    return list(
-        _base().filter(latest_version__remix_of__entry=entry).exclude(pk=entry.pk)
-    )
+def remixes_of(entry: Entry) -> QuerySet[Entry]:
+    return _base().filter(latest_version__remix_of__entry=entry).exclude(pk=entry.pk)
 
 
 def publisher_totals(publishers) -> dict:
     """Per publisher: listed entries, likes and 30-day installs over ranked entries (SPEC §3.3)."""
     ids = [p.pk for p in publishers]
-    entries = list(_base().filter(publisher_id__in=ids))
-    installs = counts.downloads_by_entry(30, entry_ids=[e.pk for e in entries])
-    totals = {pid: {"entryCount": 0, "likes": 0, "installs30d": 0} for pid in ids}
-    for entry in entries:
-        row = totals[entry.publisher_id]
-        row["entryCount"] += 1
-        if entry.ranked:
-            row["likes"] += entry.like_count
-            row["installs30d"] += installs.get(entry.pk, 0)
-    return totals
+    entries = _base().order_by().filter(publisher__in=ids)
+    listed = {
+        row["publisher_id"]: row
+        for row in entries.values("publisher_id").annotate(
+            n=Count("pk"), liked=Sum("like_count", filter=Q(ranked=True))
+        )
+    }
+    installs = counts.downloads_by_publisher(30, entries.filter(ranked=True))
+    none = {"n": 0, "liked": 0}
+    return {
+        pk: {
+            "entryCount": listed.get(pk, none)["n"],
+            "likes": listed.get(pk, none)["liked"] or 0,
+            "installs30d": installs.get(pk, 0),
+        }
+        for pk in ids
+    }
 
 
-def list_publishers(params: dict) -> tuple[list[Publisher], dict]:
+def list_publishers(params: dict) -> Listing:
     qs = Publisher.objects.filter(
         first_published_at__isnull=False, suspended_at__isnull=True
     )
     if params.get("tier"):
         qs = qs.filter(tier=params["tier"])
-    publishers = list(qs)
-    totals = publisher_totals(publishers)
     if (params.get("sort") or "installs") == "new":
-        publishers.sort(
-            key=lambda p: (
-                -(p.first_published_at.timestamp() if p.first_published_at else 0.0)
-            )
+        ids = list(
+            qs.order_by("-first_published_at", "handle").values_list("pk", flat=True)
         )
     else:
-        publishers.sort(key=lambda p: (-totals[p.pk]["installs30d"], p.handle))
-    return publishers, totals
+        installs = counts.downloads_by_publisher(30, _base().filter(ranked=True))
+        rows = sorted(
+            qs.values_list("pk", "handle"),
+            key=lambda row: (-installs.get(row[0], 0), row[1]),
+        )
+        ids = [pk for pk, _ in rows]
+    return Listing(
+        len(ids),
+        lambda start, stop: _in_order(Publisher.objects.all(), ids[start:stop]),
+    )

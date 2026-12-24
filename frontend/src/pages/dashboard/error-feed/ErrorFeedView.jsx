@@ -85,6 +85,15 @@ export default function ErrorFeedView() {
   const pageState = deriveFeedPageState({ catalog, feed });
   const rows = useMemo(() => feed.data?.data ?? [], [feed.data]);
   const totalCount = feed.data?.total ?? 0;
+  const clampPageToTotal = useErrorFeedStore((s) => s.clampPageToTotal);
+  const pastEnd =
+    pageState === FEED_PAGE_STATE.FEED &&
+    rows.length === 0 &&
+    totalCount > 0 &&
+    (feed.data?.offset ?? 0) >= totalCount;
+  useEffect(() => {
+    if (pastEnd) clampPageToTotal(totalCount);
+  }, [pastEnd, totalCount, clampPageToTotal]);
 
   const projectOptions = useMemo(
     () => [{ value: "", label: "All Projects" }, ...(catalog.data ?? [])],

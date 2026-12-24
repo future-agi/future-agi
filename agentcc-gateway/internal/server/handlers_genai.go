@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -122,7 +124,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout and context.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, rc.IsStream)
 	defer cancel()
 
 	// Resolve org config.
@@ -439,7 +441,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		// An error quoting a credential goes out with the fixed message (see
 		// withheldProviderError), named for its provider as any other.
 		writeGenAIErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
@@ -447,12 +449,13 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	}
 
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
-		h.recordAccountPoolOutcome(rc, failure)
+		h.recordAccountPoolOutcome(ctx, rc, failure)
+		shortWaitWhenNextServed(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(ctx, rc, nil)
 
 	// A plugin answered instead of the provider — a cache hit.
 	if respBody == nil {
@@ -535,7 +538,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// A cache hit an output check withheld is refused like a pre-stage block.
 	if err = pipelineErr(rc, err); err != nil {
 		postComplete = true
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		// An error quoting a credential goes out with the fixed message (see
 		// withheldProviderError), named for its provider as any other.
 		writeGenAIErrorFromError(w, nativeStreamProviderFailure(rc, withheldProviderError(rc, 0, err)))
@@ -557,6 +560,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	defer closeStream()
 
 	var usage genaifmt.StreamUsageScanner
+	var outputChars int
 	// The text the stream sends, for an output check that reads the answer.
 	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, genaiStreamDelta)
 	// A stream that a blocking check on the answer reads is held until the
@@ -568,7 +572,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	}
 	finalize := func(detach bool) {
 		closeStream()
-		applyGenAIStreamUsage(rc, &usage)
+		applyGenAIStreamUsageWithEstimate(rc, &usage, outputChars)
 		answer.giveTo(rc)
 		held.beforeChecks(rc, answer.complete())
 		h.endNativeAttempt(nativeAttempt, nativeReason)
@@ -579,7 +583,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if len(rc.Errors) > 0 {
 			outcomeErr = rc.Errors[len(rc.Errors)-1]
 		}
-		h.recordAccountPoolOutcome(rc, outcomeErr)
+		h.recordAccountPoolOutcome(ctx, rc, outcomeErr)
 	}
 
 	// If upstream answered with a status of 300 or above, an error status or a
@@ -655,6 +659,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		// The usage is counted before any read error: tokens a cut-off event
 		// reported were still spent, and the request is priced for them.
 		usage.Write(ev.Raw)
@@ -687,6 +694,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 			answer.Write(ev.Raw)
 			ttft.Write(ev.Raw)
+			if upstreamErr == nil {
+				outputChars += genaiEventOutputChars(ev.Data())
+			}
 			var out []byte
 			if upstreamErr != nil {
 				// The upstream's error chunk goes out as it was sent, its
@@ -700,6 +710,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			if len(out) > 0 {
 				if _, writeErr := w.Write(out); writeErr != nil {
 					slog.Warn("error writing genai stream", "request_id", rc.RequestID, "error", writeErr)
+					markShutdownCut(ctx, rc, sawTerminal)
 					// Client gone, tokens still spent — detach from its context.
 					finalize(true)
 					return
@@ -755,13 +766,59 @@ func applyGenAIUsage(rc *models.RequestContext, respBody []byte) {
 	rc.Response.Usage.ServerToolUse = grounding
 }
 
+// genaiEventOutputChars counts output characters carried by a single GenAI SSE
+// data payload so a stream that never emits usageMetadata can still be priced
+// with the same visible-text estimator as chat.
+func genaiEventOutputChars(data []byte) int {
+	if len(data) == 0 {
+		return 0
+	}
+	var ev struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text         string          `json:"text"`
+					FunctionCall json.RawMessage `json:"functionCall"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if json.Unmarshal(data, &ev) != nil {
+		return 0
+	}
+	total := 0
+	for _, c := range ev.Candidates {
+		for _, p := range c.Content.Parts {
+			total += len(p.Text) + len(p.FunctionCall)
+		}
+	}
+	return total
+}
+
 // applyGenAIStreamUsage moves collected counts onto rc. Left nil when the
 // stream reported none, so the cost plugin skips rather than bills zero.
 func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsageScanner) {
+	applyGenAIStreamUsageWithEstimate(rc, usage, 0)
+}
+
+// applyGenAIStreamUsageWithEstimate moves collected counts onto rc, falling
+// back to the same usage estimate as chat when the stream relayed output
+// characters without ever receiving usageMetadata.
+func applyGenAIStreamUsageWithEstimate(rc *models.RequestContext, usage *genaifmt.StreamUsageScanner, outputChars int) {
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
 	metered := usage.UsageEvidence()
+	if metered == nil && outputChars > 0 {
+		if rc.Request != nil {
+			metered = billing.EstimateUsage(rc.Request, outputChars)
+		} else {
+			completion := (outputChars + 3) / 4
+			metered = models.NewUsage(nil, &completion)
+			metered.Estimated = true
+		}
+		rc.Metadata["usage_estimated"] = "true"
+	}
 	if metered == nil {
 		return
 	}
@@ -845,19 +902,20 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 			rc.EndpointType == "genai_count_tokens")
 		return nil
 	}); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		// An error quoting a credential goes out with the fixed message (see
 		// withheldProviderError), named for its provider as any other.
 		writeGenAIErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
 		return
 	}
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
-		h.recordAccountPoolOutcome(rc, failure)
+		h.recordAccountPoolOutcome(ctx, rc, failure)
+		shortWaitWhenNextServed(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(ctx, rc, nil)
 	if respBody == nil {
 		writeGenAIErrorFromError(w, models.ErrInternal("no response from provider"))
 		return
@@ -912,7 +970,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and canonicalResp is never served.
 	if err = pipelineErr(rc, err); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		err = providerFailure(rc, err)
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) {
@@ -977,7 +1035,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	if canonicalResp.Model != "" {
 		rc.ResolvedModel = canonicalResp.Model
 	}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(ctx, rc, nil)
 
 	respBody, marshalErr := translator.ResponseFromCanonical(canonicalResp)
 	if marshalErr != nil {
@@ -1043,6 +1101,9 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			ttft.record(rc)
 		}
 		if startErr != nil {
+			if isServerShutdown(ctx) {
+				return startErr
+			}
 			if errors.Is(ctx.Err(), context.Canceled) {
 				clientCanceled = true
 				return nil
@@ -1065,7 +1126,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	})
 	// A cache hit an output check withheld is refused like a pre-stage block.
 	if err = pipelineErr(rc, err); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		writeGenAIErrorFromError(w, providerFailure(rc, err))
 		return
 	}
@@ -1083,6 +1144,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		return
 	}
 	defer func() { cancelAndDrainStream(cancel, rawChunkCh) }()
+	models.StreamStarted(ctx)
 
 	// Tee for usage from the final chunk. It assembles the text for an output
 	// check that reads the answer.
@@ -1106,7 +1168,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if len(rc.Errors) > 0 {
 			outcomeErr = rc.Errors[len(rc.Errors)-1]
 		}
-		h.recordAccountPoolOutcome(rc, outcomeErr)
+		h.recordAccountPoolOutcome(ctx, rc, outcomeErr)
 	}
 
 	// Translate OpenAI chunks into Gemini SSE events.
@@ -1161,6 +1223,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	// The error chunk the translator sent in the stream, as it came.
 	var sentErr *models.APIError
 	var providerErr error
+	var sawFinish bool // the translator sent the answer's finishReason
 	for {
 		select {
 		case <-ctx.Done():
@@ -1175,6 +1238,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				eventCh = nil
 				break
 			}
+			sawFinish = sawFinish || bytes.Contains(event, []byte(`"finishReason":"`))
 			if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
 				// The translator's error chunk goes out as it was sent, after
 				// what the holder holds back.
@@ -1189,6 +1253,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			}
 			if _, writeErr := w.Write(event); writeErr != nil {
 				slog.Warn("error writing translated genai stream", "request_id", rc.RequestID, "error", writeErr)
+				markShutdownCut(ctx, rc, sawFinish)
 				finalize(true)
 				return
 			}

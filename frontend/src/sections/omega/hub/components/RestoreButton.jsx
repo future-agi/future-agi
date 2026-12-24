@@ -8,17 +8,26 @@ import TextField from "@mui/material/TextField";
 import { useEntryAction } from "../api/queries";
 
 // On a tombstone, maintainers can restore the entry (SPEC §3.3) with a note.
-export default function RestoreButton({ publisher, name }) {
+// An entry that its publisher had unlisted before it was removed goes back to
+// that state, so the page keeps a tombstone. What it says next to the button
+// comes from that tombstone: the page reads the entry again after a restore
+// and mounts this anew, and the next maintainer to open it reads the same.
+export default function RestoreButton({ publisher, name, forPublisher = false }) {
   const [note, setNote] = useState("");
   const restore = useEntryAction(publisher, name);
   return (
     <Box sx={{ maxWidth: 560, mx: "auto", width: "100%", display: "flex", gap: 1, alignItems: "flex-start", flexDirection: "column" }}>
+      {forPublisher && (
+        <Alert severity="info" sx={{ width: "100%" }} data-testid="hub-restore-for-publisher">
+          This entry is off the Hub because its publisher wanted that, not because it breaks a rule. Restore it only when they want it public again.
+        </Alert>
+      )}
       <TextField size="small" fullWidth label="Private note for the restore" value={note} onChange={(e) => setNote(e.target.value)} />
       <Button
         variant="outlined"
         size="small"
         disabled={!note.trim() || restore.isPending}
-        onClick={() => restore.mutate({ action: "restore", note: note.trim() })}
+        onClick={() => restore.mutate({ action: "restore", note: note.trim() }, { onSuccess: () => setNote("") })}
         data-testid="hub-restore-button"
       >
         Restore this entry
@@ -28,4 +37,8 @@ export default function RestoreButton({ publisher, name }) {
   );
 }
 
-RestoreButton.propTypes = { publisher: PropTypes.string.isRequired, name: PropTypes.string.isRequired };
+RestoreButton.propTypes = {
+  publisher: PropTypes.string.isRequired,
+  name: PropTypes.string.isRequired,
+  forPublisher: PropTypes.bool,
+};

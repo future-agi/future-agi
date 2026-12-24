@@ -45,8 +45,15 @@ export function useSearchParams(defaultValues) {
     setSearchParams(params, { replace: true });
   };
 
-  // Initialize with default values if URL params are empty
+  // The page this render belongs to. A click that opens another page changes
+  // the address at once, before React shows that page.
+  const pagePath = window.location.pathname;
+
+  // Initialize with default values if URL params are empty. React runs this a
+  // moment after the page appears. If the person has opened another page by
+  // then, the write would replace that page's URL and bring the person back.
   useEffect(() => {
+    if (window.location.pathname !== pagePath) return;
     if (defaultValues && searchParams.entries().next().done) {
       setValue(defaultValues);
     }

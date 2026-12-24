@@ -138,18 +138,23 @@ const STATE_LABELS = {
   hibernated: "Hibernated",
   recovery_required: "Needs recovery",
   destroyed: "Deleted",
-  // Not an API state: an active sandbox with `pausedAt` (see `sandboxState`).
   paused: "Paused",
 };
 
 /**
- * The state to show: a paused sandbox stays "active" in the API and carries
- * `pausedAt`, so it reads as "paused" here, through the same map.
+ * The state to show. The server says "paused"; an older one says "active" and
+ * gives only the time of the pause (`pausedAt`).
  */
 export function sandboxState(sandbox) {
   if (sandbox?.state === "active" && sandbox.pausedAt) return "paused";
   return sandbox?.state;
 }
+
+const RESUMABLE = new Set(["hibernated", "paused", "recovery_required"]);
+
+/** Whether the page offers Resume: not for a sandbox of an agent run. */
+export const mayResume = (sandbox) =>
+  !sandbox.readOnly && RESUMABLE.has(sandboxState(sandbox));
 
 export function stateLabel(state) {
   return STATE_LABELS[state] || state || EMPTY;

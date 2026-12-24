@@ -1,4 +1,4 @@
-import React, { useId, useState } from "react";
+import React, { useCallback, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -11,6 +11,7 @@ import { useSandboxList } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import SandboxIcon from "../components/SandboxIcon";
 import StatePanel from "../components/StatePanel";
+import { PYTHON_TEMPLATE } from "../lib/codeCells";
 import { isExecLive } from "../lib/execOutput";
 import {
   hasCustomOptions,
@@ -23,6 +24,7 @@ import {
   validateRunOptions,
   workdirLabel,
 } from "../lib/runOptions";
+import { runningLimitOf } from "../lib/runningLimit";
 import CodeInterpreterPanel from "./CodeInterpreterPanel";
 import CommandLimit from "./CommandLimit";
 import DeletedPanel from "./DeletedPanel";
@@ -102,6 +104,8 @@ export default function RunTab({ sandbox }) {
   // never disables Run: the next Run looks again (the user may have made it).
   const [missing, setMissing] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [terminalUsed, setTerminalUsed] = useState(false);
+  const noteTerminalUse = useCallback(() => setTerminalUsed(true), []);
   const optionErrors = validateRunOptions(current, caps);
   const cwd = normalizeCwd(current.cwd);
   const invalid = Object.keys(optionErrors).length > 0;
@@ -132,7 +136,7 @@ export default function RunTab({ sandbox }) {
   const waking = sandbox.state === "hibernated" && sandbox.autoResume === true;
   if (sandbox.state !== "active" && !waking && !live) {
     const stopped = ["hibernated", "paused"].includes(sandbox.state);
-    return (
+    const asleep = (
       <StatePanel
         compact
         icon="pause"
@@ -148,8 +152,24 @@ export default function RunTab({ sandbox }) {
         }
       />
     );
+    const ran = exec.state.status !== "idle";
+    if (!terminalUsed && !ran) return asleep;
+    // What commands printed here stays to be read.
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5, minWidth: 0 }}>
+        {asleep}
+        {terminalUsed && (
+          <InteractiveTerminal key="terminal" sandbox={sandbox} caps={caps} off />
+        )}
+        {ran && (
+          <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
+        )}
+      </Box>
+    );
   }
 
+  // Data work happens in cells, so they come first where they keep variables.
+  const cellsFirst = sandbox.template === PYTHON_TEMPLATE;
   const change = (patch) => setChanged((before) => ({ ...before, ...patch }));
   const submit = async (event) => {
     event?.preventDefault();
@@ -185,7 +205,7 @@ export default function RunTab({ sandbox }) {
     setRanWith({ cwd, timeoutSeconds: current.timeoutSeconds });
     exec.run(text, runPayload(current, caps), {
       waking,
-      runningLimit: caps?.maxActiveSandboxes ?? null,
+      runningLimit: runningLimitOf(caps),
     });
   };
 
@@ -201,7 +221,15 @@ export default function RunTab({ sandbox }) {
           files are kept.
         </Typography>
       )}
-      <InteractiveTerminal sandbox={sandbox} caps={caps} />
+      {cellsFirst && (
+        <CodeInterpreterPanel sandbox={sandbox} caps={caps} terminalBelow />
+      )}
+      <InteractiveTerminal
+        key="terminal"
+        sandbox={sandbox}
+        caps={caps}
+        onUse={noteTerminalUse}
+      />
       <Box
         sx={{
           pt: 1.5,
@@ -241,7 +269,8 @@ export default function RunTab({ sandbox }) {
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                submit();
+                // A held key must not run a short command again and again.
+                if (!event.repeat) submit();
               }
             }}
             helperText="Enter runs, Shift+Enter adds a line."
@@ -313,7 +342,7 @@ export default function RunTab({ sandbox }) {
       ) : (
         <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
       )}
-      <CodeInterpreterPanel sandbox={sandbox} caps={caps} />
+      {!cellsFirst && <CodeInterpreterPanel sandbox={sandbox} caps={caps} />}
       </Box>
     </Box>
   );

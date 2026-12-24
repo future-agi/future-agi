@@ -105,6 +105,14 @@ func (g *SecretsGuardrail) MutatesInput() bool { return g.remediation != Remedia
 
 // Check scans messages for secrets and optionally remediates matched spans on input.
 func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("secrets check interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if input == nil {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -114,12 +122,36 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 	// Post-stage checks inspect both sides without changing an already sent request.
 	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		detections = g.remediateRequestMessages(ctx, input.Request.Messages, rem)
+		if err := ctx.Err(); err != nil {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("secrets check interrupted: %v", err),
+				Err:     err,
+			}
+		}
 	} else {
 		text := extractAllText(ctx, input)
+		if err := ctx.Err(); err != nil {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("secrets check interrupted: %v", err),
+				Err:     err,
+			}
+		}
 		if text == "" {
 			return &guardrails.CheckResult{Pass: true}
 		}
 		rawDetections := g.detectSpans(ctx, text, rem)
+		if err := ctx.Err(); err != nil {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("secrets check interrupted: %v", err),
+				Err:     err,
+			}
+		}
 		seenMatch := make(map[string]struct{}, len(rawDetections))
 		for _, d := range rawDetections {
 			key := d.SecretType + "\x00" + text[d.Start:d.End]
@@ -281,12 +313,12 @@ func appendMessageText(parts *[]string, m models.Message) {
 	if m.Name != "" {
 		*parts = append(*parts, m.Name)
 	}
-	for _, tc := range m.ToolCalls {
-		if tc.Function.Name != "" {
-			*parts = append(*parts, tc.Function.Name)
+	for _, call := range m.FunctionCalls() {
+		if call.Name != "" {
+			*parts = append(*parts, call.Name)
 		}
-		if tc.Function.Arguments != "" {
-			appendTextOrJSONStrings(parts, tc.Function.Arguments)
+		if call.Arguments != "" {
+			appendTextOrJSONStrings(parts, call.Arguments)
 		}
 	}
 }
