@@ -78,6 +78,7 @@ type Config struct {
 	MCP           MCPConfig                 `yaml:"mcp" json:"mcp"`
 	A2A           A2AConfig                 `yaml:"a2a" json:"a2a"`
 	Redis         RedisStateConfig          `yaml:"redis" json:"redis"`
+	StateDir      StateDirConfig            `yaml:"state_dir" json:"state_dir"`
 	Managed       ManagedConfig             `yaml:"managed" json:"managed"`
 	Catalog       CatalogConfig             `yaml:"catalog" json:"catalog"`
 	Generations   GenerationsConfig         `yaml:"generations" json:"generations"`
@@ -2772,6 +2773,7 @@ func loadFromEnv(cfg *Config) {
 		}
 	}
 
+	cfg.StateDir.loadEnv()
 	envInt("AGENTCC_CACHE_MAX_SIZE_BYTES", &cfg.Cache.MaxSizeBytes)
 	envInt("AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES", &cfg.Cache.Semantic.MaxSizeBytes)
 
@@ -2886,6 +2888,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.StateDir.validate(); err != nil {
 		return err
 	}
 	if err := c.validateAdmin(); err != nil {

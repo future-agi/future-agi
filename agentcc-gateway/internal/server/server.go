@@ -49,6 +49,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/rotation"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/video/lifecycle"
 )
@@ -164,6 +165,12 @@ type Server struct {
 	scheduler    *scheduled.Scheduler
 	catalogue    *modeldb.Catalogue
 	onCloseStep  func(string)
+
+	// stateRoot is the folder that keeps files and responses, nil without one.
+	// It is held here because its lock ends when nothing refers to it.
+	stateRoot    *statedir.Root
+	stopCleaning context.CancelFunc // ends the removal of expired responses
+	cleaningDone chan struct{}
 }
 
 // routeStub is one routes_<concern>.go file's registration function.
@@ -1527,7 +1534,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.keyScopes.stop(ctx)
 	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled())
+	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}
@@ -1543,6 +1550,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	if shutdownErr != nil {
 		return fmt.Errorf("shutdown error: %w", shutdownErr)
 	}
+	s.closeStateDir()
 	slog.Info("gateway shut down cleanly")
 	return nil
 }

@@ -133,6 +133,7 @@ func (s *Server) serveListeners() error {
 		s.stopCertReload = cancel
 		go s.certs.Run(ctx)
 	}
+	s.startCleaningResponses()
 	s.lifecycle.Unlock()
 
 	results := make(chan error, len(lns))

@@ -218,7 +218,7 @@ The Future AGI Helm chart (`deploy/helm/futureagi`) runs the gateway with the re
 - MCP (tools + resources + prompts)
 - A2A (agent-to-agent)
 - Batches (`/-/batches`: submitted by the Future AGI app for an organization; the admin token reads, cancels and lists them)
-- Files API (held in memory)
+- Files API ([kept over a restart](#state-without-redis) with a state folder or Redis)
 - OpenAI Responses API
 - [Video generation](#-video-generation) (off by default: 501 until configured)
 - Streaming SSE + chunk-level plugins
@@ -357,6 +357,35 @@ At startup the gateway probes Redis once via `INFO memory` and `INFO persistence
 - `unknown`: eviction policy or persistence state could not be read (warns).
 
 Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.require_durable: true`, `AGENTCC_REDIS_REQUIRE_DURABLE=true`, or pass `--require-durable-state-store` to fail closed at startup whenever the state store is not classified as `durable`.
+
+### State without Redis
+
+A gateway without Redis keeps uploaded files and stored responses in a folder on disk, so that a restart, also after a crash or a kill, does not lose them:
+
+```yaml
+state_dir:
+  path: /var/lib/agentcc-gateway/state   # env: AGENTCC_STATE_DIR
+  max_mb: 4096                           # env: AGENTCC_STATE_DIR_MAX_MB (default 4096)
+```
+
+- The folder must outlive the gateway: on a container, a volume. Without the setting this state is in memory, and the gateway says so at startup. The Standalone install sets it to `/data/gateway`, on its `app-data` volume.
+- Files may take half of `max_mb`, and one organization's files a quarter, 50,000 files at most. An upload past that answers `file_storage_full` (413 for the organization, 507 for the gateway or for a full disk) until files are deleted. **Files do not expire here**, as they do in Redis.
+- Responses may take a fifth, and one organization's responses a tenth. They expire 24 hours after they were made. A response that does not fit is kept in memory only, and the log says so.
+- Every limit counts the space on the disk: a file or a response takes at least 4 KB.
+- A background response that its provider had not finished when the gateway stopped cannot be fetched afterwards. It can still be continued with `previous_response_id`.
+- One gateway uses a folder. A second one that names it waits up to 60 seconds for the first to stop, before it serves anybody, and then runs without the folder. The log says both. Several replicas need Redis.
+- With Redis the folder is not used, and nothing is copied from one to the other: after a move to Redis, the files and responses in the folder answer 404 until the gateway runs without Redis again. Download what you still need first.
+- Files and responses belong to the organization: every key of it can list, read and delete them, whatever its workspace.
+- The app's `hard_erase_organization` command does not reach this folder. To remove one organization's files and responses, run this in the folder (Standalone: `/data/gateway`) with the organization's id, delete the two `unreadable` folders, then restart the gateway:
+
+  ```bash
+  for f in files/*.rec responses/*.rec; do
+    head -n 1 "$f" | grep -qF '"org_id":"ORGANIZATION_ID"' && rm "$f"
+  done
+  ```
+- A record that is damaged is never given out. The gateway moves it to `files/unreadable` or `responses/unreadable` at the next start and logs one line. Those take no part in the limits; delete them when you do not need them.
+- On Windows a state folder is not supported: the gateway says so and keeps this state in memory.
+- Only the gateway's user can read the folder. It holds uploads and answers as they are, so protect its backups.
 
 ### 🎬 Video generation
 
@@ -522,7 +551,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>Files</b></td>
 <td><code>POST /v1/files</code> · list · get · download · delete</td>
-<td>Held in memory by the gateway that received the upload</td>
+<td>Kept in Redis, in the <a href="#state-without-redis">state folder</a>, or in the memory of the gateway that received the upload</td>
 </tr>
 <tr>
 <td><b>Responses API</b></td>
