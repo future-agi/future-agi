@@ -1546,22 +1546,24 @@ def compare_runs(
         if base_tr is not None and tgt_tr is not None
         else None
     )
-    versions = [
-        sorted(
-            {
-                p.reward_version
-                for p in c["points"] + _held_out_points(c["held_out_eval"])
-                if p.scored and p.reward_version
-            }
-        )
-        for c in compared
-    ]
-    # Rewards scored under different definitions are not compared: no call is made. A run
-    # that names none (nothing scored, or scored before attempts named one) differs from none.
-    versions_differ = len({tuple(one) for one in versions if one}) > 1
 
-    def called(*scores) -> dict[str, str | None]:
-        if versions_differ:
+    def named(points: list[_AttemptPoint]) -> set[str]:
+        return {p.reward_version for p in points if p.scored and p.reward_version}
+
+    def differ(versions: list[set[str]]) -> bool:
+        # A run that names none (nothing scored, or scored before attempts named one)
+        # differs from none.
+        return len({frozenset(one) for one in versions if one}) > 1
+
+    training_versions = [named(c["points"]) for c in compared]
+    held_out_versions = [named(_held_out_points(c["held_out_eval"])) for c in compared]
+    # Rewards scored under different definitions are not compared: no call is made on
+    # the basis they differ on, training or held-out.
+    training_differs = differ(training_versions)
+    held_out_differs = differ(held_out_versions)
+
+    def called(differs: bool, *scores) -> dict[str, str | None]:
+        if differs:
             return {"verdict": None, "verdict_reason": "reward_versions_differ"}
         verdict, reason = _call(*scores)
         return {"verdict": verdict, "verdict_reason": reason}
@@ -1571,6 +1573,7 @@ def compare_runs(
     training = {
         "delta": training_delta,
         **called(
+            training_differs,
             training_delta,
             baseline["training_scored"],
             target_item["training_scored"],
@@ -1592,7 +1595,10 @@ def compare_runs(
             "baseline": baseline["run_ref"],
             "delta": delta,
             **called(
-                delta, baseline["held_out_graded"], target_item["held_out_graded"]
+                held_out_differs,
+                delta,
+                baseline["held_out_graded"],
+                target_item["held_out_graded"],
             ),
             "training": training,
         }
@@ -1603,9 +1609,9 @@ def compare_runs(
             "basis": "training",
             "baseline": baseline["run_ref"],
             "delta": training_delta,
-            "verdict": None if versions_differ else "no_held_out",
+            "verdict": None if training_differs else "no_held_out",
             "verdict_reason": "reward_versions_differ"
-            if versions_differ
+            if training_differs
             else "no_held_out",
             "training": training,
         }
@@ -1643,7 +1649,7 @@ def compare_runs(
         b_rate = by_run[0]["pass_rate"]
         t_scored = by_run[-1]["scored"]
         t_rate = by_run[-1]["pass_rate"]
-        if versions_differ:
+        if training_differs:
             pass
         elif (
             b_scored < _MIN_SCORED_TO_CALL
@@ -1670,11 +1676,13 @@ def compare_runs(
                 "name": c["name"],
                 "held_out": c["held_out"],
                 "training_pass_rate": c["training_pass_rate"],
-                "reward_versions": versions[idx],
+                "reward_versions": sorted(
+                    training_versions[idx] | held_out_versions[idx]
+                ),
             }
             for idx, c in enumerate(compared)
         ],
-        "reward_versions_differ": versions_differ,
+        "reward_versions_differ": training_differs or held_out_differs,
         "headline": headline,
         "counts": counts,
         "scenarios": scenarios_out,

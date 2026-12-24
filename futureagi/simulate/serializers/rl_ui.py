@@ -299,7 +299,7 @@ class RlUiCompareScenarioSerializer(serializers.Serializer):
 class RlUiCompareSerializer(serializers.Serializer):
     runs = RlUiCompareRunSerializer(many=True)
     reward_versions_differ = serializers.BooleanField(
-        help_text="Whether two of the compared runs name different reward definitions (a run that names none differs from none); when true no call is made and counts are zero."
+        help_text="Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on the side that differs: its verdict is null, and counts are zero when training differs."
     )
     headline = RlUiCompareHeadlineSerializer()
     counts = RlUiCompareCountsSerializer()

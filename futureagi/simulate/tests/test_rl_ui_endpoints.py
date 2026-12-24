@@ -1115,27 +1115,31 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
     attempt(same)
     attempt(held_v3)
     attempt(unscored, scored=False)
-    held_out = RlEvaluation.no_workspace_objects.create(
-        organization=env.organization,
-        workspace=env.workspace,
-        mode=RlEvaluation.Mode.POLICY_ONLY,
-        state=RlEvaluation.State.COMPLETED,
-        checkpoint_id="ckpt-1",
-        env_name="retail",
-        locked_version=lock,
-        target_key=f"lock:{lock.id}",
-        api_key=key,
-        policy_base_url="https://checkpoint.example.com/v1",
-        trials=1,
-        test_tasks=1,
-        total=1,
-        graded=1,
-        passed=1,
-        failed=0,
-        training_run=held_v3,
-        request_digest="versions",
-    )
-    attempt(held_v3, "futureagi.reward.v3", split="test", test_evaluation=held_out)
+
+    def held_out(run, version):
+        evaluation = RlEvaluation.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            mode=RlEvaluation.Mode.POLICY_ONLY,
+            state=RlEvaluation.State.COMPLETED,
+            checkpoint_id="ckpt-1",
+            env_name="retail",
+            locked_version=lock,
+            target_key=f"lock:{lock.id}",
+            api_key=key,
+            policy_base_url="https://checkpoint.example.com/v1",
+            trials=1,
+            test_tasks=1,
+            total=1,
+            graded=1,
+            passed=1,
+            failed=0,
+            training_run=run,
+            request_digest=f"versions-{run.name}",
+        )
+        attempt(run, version, split="test", test_evaluation=evaluation)
+
+    held_out(held_v3, "futureagi.reward.v3")
 
     def compare(*runs):
         refs = ",".join(f"tr_{run.id}" for run in runs)
@@ -1146,7 +1150,7 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
 
     # Runs scored under different definitions get no call.
     no_call = {"verdict": None, "verdict_reason": "reward_versions_differ"}
-    for runs in ((v2, held_v3), (v1, v2), (v1, unscored, v2)):
+    for runs in ((v1, v2), (v1, unscored, v2)):
         differing = compare(*runs)
         assert differing["reward_versions_differ"] is True
         assert differing["headline"]["verdict"] is None
@@ -1163,12 +1167,29 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
         (v2, unscored),
         (unscored, v2, same),
         (unnamed, v2),
+        # Training agrees; one run's held-out trials name v3 and the other has none.
+        (v2, held_v3),
     ):
         agreeing = compare(*runs)
         assert agreeing["reward_versions_differ"] is False
         assert agreeing["headline"]["verdict"] == "no_held_out"
         assert agreeing["headline"]["training"]["verdict_reason"] == "too_few_scored"
         assert sum(agreeing["counts"].values()) > 0
+
+    # Held-out trials under v2 and v3 over training under v2 on both: no call on the
+    # held-out change, the usual one on training.
+    held_out(same, "futureagi.reward.v2")
+    by_basis = compare(same, held_v3)
+    assert by_basis["reward_versions_differ"] is True
+    assert by_basis["headline"]["basis"] == "held_out"
+    assert by_basis["headline"]["verdict"] is None
+    assert by_basis["headline"]["verdict_reason"] == "reward_versions_differ"
+    assert by_basis["headline"]["training"] == {
+        "delta": 0.0,
+        "verdict": "not enough to tell",
+        "verdict_reason": "too_few_scored",
+    }
+    assert sum(by_basis["counts"].values()) > 0
 
     assert versions(v2, same) == [["futureagi.reward.v2"], ["futureagi.reward.v2"]]
     assert versions(v2, held_v3, unscored) == [
