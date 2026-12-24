@@ -16,7 +16,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const redisCmdTimeout = 200 * time.Millisecond
+// Allow enough headroom for a cold/new Redis connection (handshake + pipeline
+// command) when Redis answers slowly, while still failing closed promptly if
+// Redis hangs.
+const redisCmdTimeout = 1 * time.Second
 
 type RedisClient interface {
 	Get(ctx context.Context, key string) *redis.StringCmd
@@ -26,10 +29,18 @@ type RedisClient interface {
 type Plugin struct {
 	rdb     RedisClient
 	enabled bool
+	timeout time.Duration
 }
 
 func New(rdb RedisClient, enabled bool) *Plugin {
-	return &Plugin{rdb: rdb, enabled: enabled}
+	return &Plugin{rdb: rdb, enabled: enabled, timeout: redisCmdTimeout}
+}
+
+func (p *Plugin) cmdTimeout() time.Duration {
+	if p.timeout > 0 {
+		return p.timeout
+	}
+	return redisCmdTimeout
 }
 
 func (p *Plugin) Name() string { return "quota" }
@@ -61,7 +72,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
 	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
 
-	ctx, cancel := context.WithTimeout(context.Background(), redisCmdTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), p.cmdTimeout())
 	defer cancel()
 
 	pipe := p.rdb.Pipeline()

@@ -2,7 +2,7 @@
 can add from it today, and "add from catalog".
 
 The bundle is Django's copy of ``dist/catalog.json``
-(connector-catalog-bundle/v1) at ``BUNDLE_PATH``. Apps and providers with
+(connector-catalog-bundle/v1) at ``connector_catalog_parts.bundle_path``. Apps and providers with
 lifecycle status ``test`` (and every provider of a test app) are omitted
 unless ``AGENTCC_ALLOW_TEST_CONNECTORS`` is exactly ``1``. Changing that flag
 invalidates the parsed-bundle cache just as changing the file does.
@@ -74,7 +74,6 @@ import typing
 from collections.abc import Mapping
 from contextlib import nullcontext as _nullcontext
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -216,7 +215,6 @@ def _provider_visible(app_id: str, record: Mapping[str, Any]) -> bool:
 
 logger = structlog.get_logger(__name__)
 
-BUNDLE_PATH = Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
 BUNDLE_SCHEMA = "connector-catalog-bundle/v1"
 
 PROVIDER_KINDS = ("vendor_mcp", "rest", "partner", "vendor_local")
@@ -283,6 +281,7 @@ KIND_NOT_SERVED = "connector_kind_not_served"
 ERA_NOT_SERVED = "connector_era_not_served"
 PER_USER_NOT_BUILT = "connector_per_user_not_built"
 OAUTH_NOT_BUILT = "connector_oauth_not_built"
+OAUTH_APP_REQUIRED = "oauth_configuration_required"
 AUTH_NOT_SUPPORTED = "connector_auth_not_supported"
 PARTS_NOT_APPLIED = "connector_credential_parts_not_applied"
 PLACEMENT_NOT_APPLIED = "connector_credential_placement_not_applied"
@@ -1644,21 +1643,10 @@ _cache_lock = threading.Lock()
 _cache: tuple[tuple, Bundle] | None = None
 
 
-def _resolve_bundle_path(configured: Path) -> Path:
-    """Return ``configured`` when present, else its packaged ``.gz`` sibling."""
-    if configured.exists():
-        return configured
-    if configured.suffix != ".gz":
-        gz_candidate = configured.with_name(f"{configured.name}.gz")
-        if gz_candidate.exists():
-            return gz_candidate
-    return configured
-
-
 def load_bundle() -> Bundle:
-    """The bundle at ``BUNDLE_PATH`` (or its packaged ``.gz`` sibling), cached by file and deployment options."""
+    """The catalog file (``connector_catalog_parts.bundle_path``), cached by file and deployment options."""
     global _cache  # noqa: PLW0603 - module-level lazy cache
-    path = _resolve_bundle_path(Path(BUNDLE_PATH))
+    path = connector_catalog_parts.bundle_path()
     try:
         stat = path.stat()
         from agentcc.services.connector_k2 import rest_runtime_url, runtime_url
@@ -1855,6 +1843,8 @@ def render_url(
     variables: Mapping[str, URLVariable],
     supplied: Mapping[str, Any],
     secret: str | None = None,
+    *,
+    own_runtime: bool = False,
 ) -> tuple[str, dict[str, str]]:
     """The provider URL with the org's values, and those values (a default
     fills a variable the org leaves out). Each value meets the url_variables
@@ -1863,8 +1853,9 @@ def render_url(
     unchanged; in the path or query it is percent-encoded (RFC 6570 simple
     expansion), so it can never add a path segment, a query parameter or a
     fragment. ``secret``, the credential's URL variable, stays ``{secret}``
-    for the gateway to fill; the org can never set it. Raises
-    ``ConnectorInvalid``."""
+    for the gateway to fill; the org can never set it. ``own_runtime``: the
+    host is the operator's (``connector_k2.rest_runtime_url``), and no value
+    goes in it. Raises ``ConnectorInvalid``."""
     unknown = sorted(set(supplied) - set(variables))
     if unknown:
         raise ConnectorInvalid(
@@ -1908,7 +1899,7 @@ def render_url(
         tail,
     )
     url = f"{scheme}://{rendered_authority}{tail}"
-    if not _is_dns_host(url, rendered_authority):
+    if not own_runtime and not _is_dns_host(url, rendered_authority):
         named = _URL_VARIABLE.findall(authority) or ["the host"]
         raise ConnectorInvalid(
             URL_VARIABLE_INVALID,
@@ -1998,7 +1989,7 @@ def catalog_for_org(
     active_vault_slots = managed_connector_catalog.active_managed_vault_slots()
     bundle_mtime = 0
     try:
-        bundle_mtime = _resolve_bundle_path(Path(BUNDLE_PATH)).stat().st_mtime_ns
+        bundle_mtime = connector_catalog_parts.bundle_path().stat().st_mtime_ns
     except OSError:
         bundle_mtime = 0
 
@@ -2679,12 +2670,24 @@ def _stored_tools(server_id: str, vs: Mapping) -> list[dict] | None:
 # --- Writes ------------------------------------------------------------------
 
 
+def providers_without_sign_in(app_id: str) -> list[str]:
+    """The providers of ``app_id`` the org can add with a key, or with none."""
+    entry = load_bundle().apps.get(app_id)
+    return sorted(
+        provider_id
+        for provider_id, plan in (entry.plans.items() if entry is not None else ())
+        if isinstance(plan, Plan)
+        and plan.credential.mode != "per_user"
+        and plan.credential.kind != managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
+    )
+
+
 def add_connector(
     org: Organization,
     app_id: str,
     *,
     provider_id: str | None,
-    mode: str,
+    mode: str | None,
     url_variables: Mapping[str, Any],
     actor: User,
     credential: str | None = None,
@@ -2699,7 +2702,8 @@ def add_connector(
     organization ID, a workspace slug), which are stored as plain org server
     config and filled in by the gateway at send time. Each value meets the
     url_variables value rule; an unknown name or a missing part is refused,
-    and no value ever reaches a log line or an error.
+    and no value ever reaches a log line or an error. ``mode`` None is the
+    provider's own account mode.
 
     It lists the provider's tools through the gateway's probe with that
     credential, and sets each tool's posture (``listed_tool_policy``).
@@ -2735,8 +2739,10 @@ def add_connector(
         raise ConnectorConflict(plan.code, f"{app_id}/{provider_id}: {plan.message}.")
     if plan.credential.kind == "oauth" and _mcp_oauth(record):
         raise ConnectorConflict(
-            "oauth_configuration_required", "Configure the OAuth app before signing in."
+            OAUTH_APP_REQUIRED, "Configure the OAuth app before signing in."
         )
+    if mode is None:
+        mode = "user" if plan.credential.mode == "per_user" else "agent"
     if mode not in plan.declared_modes:
         raise ConnectorInvalid(
             MODE_NOT_DECLARED, f"{app_id}/{provider_id} has no {mode} account mode."
@@ -2762,6 +2768,7 @@ def add_connector(
         plan.url_variables,
         url_variables,
         plan.credential.url_variable,
+        own_runtime=plan.kind == "rest" and plan.url_template.startswith("http://"),
     )
     # The org's values are in: the push's rule once more, on the URL written.
     problem = plan.credential.placement_problem(
@@ -3218,6 +3225,36 @@ def update_connection_scope(
         raise ConnectorInvalid(
             "credential_mode_not_applicable",
             f"{app_id} does not use a scoped credential and cannot switch between Personal and Workspace scope.",
+        )
+
+    ref = _catalog_ref(held)
+    provider_id = ref[1] if ref is not None else entry.default_provider
+    plan = entry.plans.get(provider_id) or entry.plans.get(entry.default_provider)
+    if isinstance(plan, Plan):
+        supported_modes = plan.modes
+    else:
+        supported_modes = tuple(
+            mode
+            for candidate in entry.plans.values()
+            if isinstance(candidate, Plan)
+            for mode in candidate.modes
+        )
+    required_account_mode = "user" if target_mode == "per_user" else AGENT
+    if required_account_mode not in supported_modes:
+        if target_mode == "per_user":
+            raise ConnectorInvalid(
+                "personal_scope_not_supported",
+                (
+                    f"{app_id} uses a single organization API key and "
+                    "cannot switch to Personal scope."
+                ),
+            )
+        raise ConnectorInvalid(
+            "workspace_scope_not_supported",
+            (
+                f"{app_id} only supports Personal connections and "
+                "cannot switch to Workspace scope."
+            ),
         )
 
     def updater(config: AgentccOrgConfig) -> None:
@@ -3767,6 +3804,8 @@ def remove_connector(org: Organization, app_id: str, *, actor: User) -> dict:
         for slug in removed_vs:
             del virtual_servers[slug]
         mcp["servers"] = servers
+        if pins := mcp_revisions.pins_of(mcp):
+            mcp_revisions.set_pins(mcp, pins)
         config.mcp = mcp
         removed.update(servers=server_ids, virtual_servers=removed_vs, revoked=revoked)
 

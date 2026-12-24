@@ -113,7 +113,7 @@ func presenceGeminiFrames(t *testing.T, surface string, stream, managed bool, fr
 	status, response, header := sendManaged(t, g, surface, a.model, stream, false, nil)
 	spent, held := settledAccount(t, g)
 	result := upInt2Result{status: status, calls: int(calls.Load()), mode: header.Get("x-agentcc-billing-mode"), body: response,
-		spent: spent, held: held, records: g.outbox("org-m")}
+		spent: spent, held: held, estimate: upInt2Estimate(surface), records: g.outbox("org-m")}
 	if status != 200 || result.calls != 1 {
 		t.Fatalf("dispatch control: %+v", result)
 	}
@@ -180,7 +180,7 @@ func TestUsagePresenceGeminiZeroOutput(t *testing.T) {
 // can lag text it already carried, so only a frame that closes generation
 // proves an omitted candidates count. A stream that ends after a zero-output
 // interim frame keeps its streamed output unmeasured: estimated, and for a
-// managed call never below the admission hold, never a measured zero.
+// managed call never below the credit estimate, never a measured zero.
 func TestUsagePresenceGeminiInterimFrames(t *testing.T) {
 	text := func(s, usage string) string {
 		member := ""
@@ -237,7 +237,7 @@ func TestUsagePresenceGeminiInterimFrames(t *testing.T) {
 					upInt2Served(t, "gemini", r)
 					rec := r.records[0]
 					hold, err := strconv.ParseInt(rec["hold_micros"], 10, 64)
-					if err != nil || hold <= 0 {
+					if err != nil || hold <= r.estimate {
 						t.Fatalf("invalid admission: %v", rec)
 					}
 					measured := int64((20+tc.floor*10)*105+50) / 100
@@ -246,9 +246,9 @@ func TestUsagePresenceGeminiInterimFrames(t *testing.T) {
 						if r.spent != tc.exact || rec["usage_estimated"] != "0" {
 							t.Errorf("complete control settled %d (estimated=%s), want exactly %d", r.spent, rec["usage_estimated"], tc.exact)
 						}
-					case r.spent < max(hold, measured+1) || rec["usage_estimated"] != "1" || rec["kind"] != "spend":
-						t.Errorf("cut stream settled %d (estimated=%s kind=%s), want at least the hold %d and more than the measured %d",
-							r.spent, rec["usage_estimated"], rec["kind"], hold, measured)
+					case r.spent < max(r.estimate, measured+1) || rec["usage_estimated"] != "1" || rec["kind"] != "spend":
+						t.Errorf("cut stream settled %d (estimated=%s kind=%s), want at least the estimate %d and more than the measured %d",
+							r.spent, rec["usage_estimated"], rec["kind"], r.estimate, measured)
 					}
 					presenceReconciles(t, r)
 				})

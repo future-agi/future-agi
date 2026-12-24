@@ -4687,9 +4687,10 @@ function ValuePicker({
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, FILTER_VALUE_SEARCH_DEBOUNCE_MS);
   const valueOptionsListRef = useRef(null);
-  const preserveValueWhitespace =
-    propertyCategory === "annotation" &&
-    ["categorical", "string"].includes(property?.type);
+  // Server-listed picker values are matched verbatim by the backend (no
+  // trimming), so preserve leading/trailing and whitespace-only values across
+  // all picker fields instead of trimming them to a non-matching string.
+  const preserveValueWhitespace = true;
 
   // A property that answers its own value search (the screen reads the
   // options from its own API): the settled search text goes to

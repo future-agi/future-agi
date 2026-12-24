@@ -32,14 +32,19 @@ gateway never sent. Per org, under its config lock:
   state active); an active one no config sends (a save disconnected it) is
   revoked, as create() does, and never bound to an entry. Otherwise the
   active version's secret is stored, else the newest version's, bound to the
-  origin of the URL its server has in that version. Only a
-  secret the active version's own entry holds
-  (one the gateway sends today) becomes an active credential; a server whose
-  only usable secret is in older versions (it was removed, or the active
-  entry's auth was removed or is one the gateway never sent) gets a revoked
-  one, as remove-mcp-server leaves it. Older values a newer one superseded,
-  and values the gateway never sent (``auth`` of type none, an api_key with
-  no header), are removed and counted, not stored.
+  origin of the URL its server has in that version. Only a secret the active
+  version's own entry holds becomes an active credential (one the gateway
+  sent, or a connector's own key, which a push leaves out until it is in the
+  vault); a server whose only usable secret is in older versions (it was
+  removed, or the active entry's auth was removed or is one the gateway never
+  sent) gets a revoked one, as remove-mcp-server leaves it. So does a secret of
+  the active version that the gateway would refuse for its server, with every
+  push of that org (``vault.unplaceable``, by the catalog that ships with the
+  app): the run names the server, to remove and add again. If that secret is an
+  ``auth``, which works today, the org is not migrated and a person decides.
+  Older values a newer one superseded, and values the gateway never sent
+  (``auth`` of type none, an api_key with no header), are removed and counted,
+  not stored.
 - Each entry that held a usable secret gets a reference to its server's
   credential in place of the secret (``credential {mode, credential_id,
   state}``, ``state`` the credential's status); an entry whose secret was
@@ -63,8 +68,8 @@ gateway never sent. Per org, under its config lock:
 Running ``--apply`` again changes nothing. ``--check`` changes nothing and
 exits 1 while anything is unmigrated: a plaintext MCP secret in any version,
 or an org whose access default ``--apply`` would still set. Output names orgs and
-versions, never a value. Only with ``--org`` does it also name servers: the path
-of each secret, and the full text of a refusal.
+versions, never a value. It names a server only when it must be added again,
+and with ``--org``: the path of each secret, and the full text of a refusal.
 """
 
 from typing import NamedTuple
@@ -80,7 +85,11 @@ from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import mcp_credentials as vault
 from agentcc.services.config_push import OrgConfigRejected, lock_org_payload
 from agentcc.services.org_config_secrets import clear_mcp_secrets
-from agentcc.services.org_config_writer import lock_org, write_config_version_with
+from agentcc.services.org_config_writer import (
+    GATEWAY_SYNC_FAILED,
+    lock_org,
+    write_config_version_with,
+)
 
 Status = vault.Status
 DESCRIPTION = "Move MCP secrets into the MCP credential vault"
@@ -175,12 +184,18 @@ class Command(BaseCommand):
         if not options["apply"]:
             return self._dry_run(org_ids, cutoff)
         failed = []
+        self.unconfirmed: list[str] = []
         for org_id in org_ids:
             try:
                 self._migrate(Organization.objects.get(pk=org_id), cutoff)
             except (vault.MCPCredentialError, DataError) as e:
                 failed.append(str(org_id))
                 self.stderr.write(f"org {org_id}: not migrated: {self._text(e)}")
+        if self.unconfirmed:
+            self.stderr.write(
+                f"{len(self.unconfirmed)} org(s) saved, but not confirmed by the "
+                f"gateway: {', '.join(self.unconfirmed)}"
+            )
         if failed:
             raise CommandError(
                 f"{len(failed)} org(s) not migrated: {', '.join(failed)}"
@@ -270,6 +285,7 @@ class Command(BaseCommand):
         """What --apply would do, per org: read only, no lock taken."""
         self.stdout.write("Dry run: nothing is written. Run with --apply to migrate.")
         pending = opened = stated = gone = later = 0
+        unchecked = []
         for org_id in org_ids:
             rows, active = _versions_of(org_id)
             plan = _Plan(
@@ -277,8 +293,13 @@ class Command(BaseCommand):
                 _opens_access(rows, active, cutoff),
                 active.mcp if active is not None else {},
             )
-            for row in rows:
-                plan.collect(row.mcp, active=row is active)
+            try:
+                for row in rows:
+                    plan.collect(row.mcp, active=row is active)
+            except vault.MCPCredentialError as e:
+                unchecked.append(str(org_id))
+                self.stderr.write(f"org {org_id}: cannot be checked: {self._text(e)}")
+                continue
             if plan.opens_access and _needs_access_default(active.mcp):
                 opened += 1
             elif plan.opens_access:
@@ -320,6 +341,7 @@ class Command(BaseCommand):
                     else ""
                 )
                 + (", set mcp.access.default=allow" if access else "")
+                + _refused_text(plan, "would be stored")
             )
         self.stdout.write(
             f"Orgs that had MCP servers before the vault: {opened + stated + gone} "
@@ -328,11 +350,16 @@ class Command(BaseCommand):
             f"not opened). Orgs with MCP servers only since then: {later} (not "
             "opened)."
         )
-        if not pending:
-            self.stdout.write("Nothing to migrate.")
-        else:
+        if pending:
             self.stdout.write(
                 f"{pending} org(s) to migrate: run with --apply to write it."
+            )
+        elif not unchecked:
+            self.stdout.write("Nothing to migrate.")
+        if unchecked:
+            raise CommandError(
+                f"{len(unchecked)} org(s) cannot be checked, and are in none of the "
+                f"counts above: {', '.join(unchecked)}"
             )
 
     def _migrate(self, org, cutoff):
@@ -374,6 +401,7 @@ class Command(BaseCommand):
                 else ""
             )
             + (f", active config now v{written}" if written else "")
+            + _refused_text(plan)
         )
 
     def _rewrite_active(self, org, active, plan):
@@ -393,7 +421,7 @@ class Command(BaseCommand):
         try:
             # The command writes the vault's references (M14's write guard).
             with vault.vault_write():
-                config, _ = write_config_version_with(
+                config, warnings = write_config_version_with(
                     org, updater, description=DESCRIPTION
                 )
         except OrgConfigRejected as e:
@@ -405,6 +433,12 @@ class Command(BaseCommand):
                 f"v{active.version} is rewritten in place"
             )
             return None
+        if any(warning["code"] == GATEWAY_SYNC_FAILED for warning in warnings):
+            self.unconfirmed.append(str(org.pk))
+            self.stderr.write(
+                f"org {org.pk}: v{config.version} is saved, but the gateway did not "
+                "confirm it; the log line org_config_push_failed says more"
+            )
         return config.version
 
 
@@ -428,6 +462,8 @@ class _Plan:
         self.credentials = {}  # key -> AgentccMCPCredential
         self.stored = []
         self.revoked = []  # ids of active credentials no config pushed
+        # Keys whose secret in the active version the gateway would refuse.
+        self.refused = set()
         self.dropped = 0
 
     def collect(self, mcp, *, active=False):
@@ -439,10 +475,27 @@ class _Plan:
             elif key not in self.secrets:
                 self.secrets[key] = secret
                 self.origins[key] = vault.origin_of(vault.configured_url(mcp, key))
-                if active:
+                if not active:
+                    continue
+                if self._kept(key) or not vault.unplaceable(mcp, key, secret):
                     self.live.add(key)
+                elif _inline_auth(mcp, key):
+                    raise vault.MCPCredentialError(
+                        f"{key}: its auth reaches the server today, and the gateway "
+                        "would refuse it as a credential"
+                    )
+                else:
+                    self.refused.add(key)
             elif secret != self.secrets[key]:
                 self.dropped += 1
+
+    def _kept(self, key):
+        """Whether the active config already sends the vault's credential for
+        ``key``, which then wins over a plaintext secret."""
+        existing = vault.active_shared(self.org.pk, key)
+        return existing is not None and vault.pushes_credential(
+            self.active_mcp, existing
+        )
 
     def needed(self, rows, active):
         if any(vault.config_secrets(row.mcp) for row in rows):
@@ -553,12 +606,31 @@ class _Plan:
         }
 
 
+def _refused_text(plan, stored="stored"):
+    if not plan.refused:
+        return ""
+    return (
+        f"; {len(plan.refused)} of the active config's secret(s) {stored} revoked, "
+        "because the gateway would refuse them there: remove and add again "
+        f"{', '.join(sorted(plan.refused))}"
+    )
+
+
+def _inline_auth(mcp, key):
+    """Whether the secret of ``key`` is its server's ``auth``, which the
+    gateway sends today, and not a ``credential.secret``, which it does not."""
+    entry = _servers(mcp).get(key)
+    credential = entry.get("credential") if isinstance(entry, dict) else None
+    held = credential.get("secret") if isinstance(credential, dict) else None
+    return isinstance(entry, dict) and not isinstance(held, dict)
+
+
 class _Preview(NamedTuple):
     """The credential writes --apply would make for one org."""
 
     kept: int  # vault credentials the active config already sends
     active: int  # credentials stored active
-    revoked: int  # credentials stored revoked (a secret only older versions hold)
+    revoked: int  # credentials stored revoked (only in older versions, or refused)
     unreferenced: int  # active credentials no config sends, revoked
 
 

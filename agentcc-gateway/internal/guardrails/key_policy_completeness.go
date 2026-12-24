@@ -165,12 +165,16 @@ func (p *GuardrailPlugin) AdmitSelectedRequest(ctx context.Context, rc *models.R
 	if cfg == nil {
 		return nil
 	}
-	return p.runKeyPolicies(ctx, rc, orgID, cfg, StagePre).Error
+	return p.runKeyPolicies(ctx, rc, orgID, cfg, StagePre, nil).Error
 }
 
 // AdmitSelectedOutput resolves current reader policy for nonbillable stored
 // reads. The same implementation runs in ProcessResponse after org/static work.
 func (p *GuardrailPlugin) AdmitSelectedOutput(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	return p.admitSelectedOutput(ctx, rc, nil)
+}
+
+func (p *GuardrailPlugin) admitSelectedOutput(ctx context.Context, rc *models.RequestContext, diagnostics *postDiagnostics) *models.APIError {
 	orgID, _, cfg := p.selectedConfig(rc)
 	if cfg == nil {
 		return nil
@@ -178,7 +182,7 @@ func (p *GuardrailPlugin) AdmitSelectedOutput(ctx context.Context, rc *models.Re
 	if rc.Inspection == nil {
 		rc.Inspection = models.NewInspectionState(models.InspectionContract{})
 	}
-	return p.runKeyPolicies(ctx, rc, orgID, cfg, StagePost).Error
+	return p.runKeyPolicies(ctx, rc, orgID, cfg, StagePost, diagnostics).Error
 }
 
 // refreshInspection is used only around successful, trusted guardrail work that
