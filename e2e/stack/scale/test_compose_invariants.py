@@ -401,9 +401,15 @@ def test_compose_sh_token_lifecycle_tokens_file_guard_context_and_host_checks(
         '  printf "%s\\n" "${endpoint}"\n'
         "  exit 0\n"
         "fi\n"
+        'if [[ "${1:-}" == "info" ]]; then\n'
+        f'  cat "{tmp_path / "daemon-cpus.txt"}"\n'
+        "  exit 0\n"
+        "fi\n"
         "exit 0\n",
     )
 
+    daemon_cpu_file = tmp_path / "daemon-cpus.txt"
+    daemon_cpu_file.write_text("8\n", encoding="utf-8")
     cpu_file = tmp_path / "cpus.txt"
     cpu_file.write_text("8\n", encoding="utf-8")
     _write_executable(
@@ -611,6 +617,162 @@ def test_compose_sh_token_lifecycle_tokens_file_guard_context_and_host_checks(
     )
     assert ok_up.returncode == 0, ok_up.stderr
     assert "compose -p futureagi-scale" in docker_log.read_text(encoding="utf-8")
+
+    # --dry-run down -v preserves auto-generated tokens; -vt10, --volumes=true,
+    # and global --progress plain down -v remove them.
+    subprocess.run(
+        [str(COMPOSE_SH_PATH), "-p", "futureagi-scale-smoke", "--init-tokens-only"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        check=True,
+    )
+    assert default_tokens.is_file()
+    for dry_args in (
+        ["-p", "futureagi-scale-smoke", "--dry-run", "down", "-v"],
+        ["-p", "futureagi-scale-smoke", "down", "--dry-run", "-v"],
+    ):
+        dry_run = subprocess.run(
+            [str(COMPOSE_SH_PATH), *dry_args],
+            cwd=REPO_ROOT,
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert dry_run.returncode == 0, dry_run.stderr
+        assert default_tokens.is_file(), f"{dry_args} must not delete tokens"
+
+    for vol_down_args in (
+        ["-p", "futureagi-scale-smoke", "down", "-vt", "10"],
+        ["-p", "futureagi-scale-smoke", "down", "--volumes=true"],
+        ["-p", "futureagi-scale-smoke", "--progress", "plain", "down", "-v"],
+    ):
+        subprocess.run(
+            [str(COMPOSE_SH_PATH), "-p", "futureagi-scale-smoke", "--init-tokens-only"],
+            cwd=REPO_ROOT,
+            env=base_env,
+            check=True,
+        )
+        assert default_tokens.is_file()
+        rm_run = subprocess.run(
+            [str(COMPOSE_SH_PATH), *vol_down_args],
+            cwd=REPO_ROOT,
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert rm_run.returncode == 0, rm_run.stderr
+        assert not default_tokens.exists(), f"{vol_down_args} must delete tokens"
+
+    # Global option `--progress plain` must not hijack SUBCMD and bypass `up` checks.
+    cpu_file.write_text("4\n", encoding="utf-8")
+    docker_log.write_text("", encoding="utf-8")
+    prog_up = subprocess.run(
+        [str(COMPOSE_SH_PATH), "--progress", "plain", "up", "-d"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert prog_up.returncode != 0
+    assert "compose " not in docker_log.read_text(encoding="utf-8")
+    cpu_file.write_text("8\n", encoding="utf-8")
+
+    # Docker daemon NCPU < 6 must also fail `up` even when host nproc >= 6.
+    daemon_cpu_file.write_text("4\n", encoding="utf-8")
+    docker_log.write_text("", encoding="utf-8")
+    low_daemon_up = subprocess.run(
+        [str(COMPOSE_SH_PATH), "up", "-d"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert low_daemon_up.returncode != 0
+    assert "6 CPU" in low_daemon_up.stderr
+    assert "compose " not in docker_log.read_text(encoding="utf-8")
+    daemon_cpu_file.write_text("8\n", encoding="utf-8")
+
+    # --tokens-file rejects symlinks (including dangling), empty values, and multi-assignment smuggling.
+    dangling = tmp_path / "dangling-tokens.env"
+    dangling.symlink_to(tmp_path / "does-not-exist.env")
+    dangling_run = subprocess.run(
+        [str(COMPOSE_SH_PATH), "--tokens-file", str(dangling), "--init-tokens-only"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert dangling_run.returncode != 0
+
+    smuggle = tmp_path / "smuggle-tokens.env"
+    smuggle.write_text(
+        'AGENTCC_ADMIN_TOKEN="scale-gw-abc" OPENAI_API_KEY=sk-proj-bad\n',
+        encoding="utf-8",
+    )
+    smuggle_run = subprocess.run(
+        [str(COMPOSE_SH_PATH), "--tokens-file", str(smuggle), "--init-tokens-only"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert smuggle_run.returncode != 0
+
+    empty_val = tmp_path / "empty-val-tokens.env"
+    empty_val.write_text("AGENTCC_ADMIN_TOKEN=\n", encoding="utf-8")
+    empty_val_run = subprocess.run(
+        [str(COMPOSE_SH_PATH), "--tokens-file", str(empty_val), "--init-tokens-only"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert empty_val_run.returncode != 0
+
+    # AppArmor auto-load via sudo must pass --no-recreate and force fa-code-executor, never touching base install.
+    sudo_log = tmp_path / "sudo.log"
+    _write_executable(
+        fake_bin / "sudo",
+        "#!/usr/bin/env bash\n"
+        f'printf "%s\\n" "$*" >> "{sudo_log}"\n'
+        'if [[ "${1:-}" == "-n" && "${2:-}" == "true" ]]; then exit 0; fi\n'
+        "exit 1\n",
+    )
+    no_aa_sudo = subprocess.run(
+        [str(COMPOSE_SH_PATH), "up", "-d"],
+        cwd=REPO_ROOT,
+        env={**base_env, "SANDBOX_APPARMOR_POLICY": str(empty_apparmor)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert no_aa_sudo.returncode != 0
+    assert "--no-recreate" in no_aa_sudo.stderr
+    sudo_calls = sudo_log.read_text(encoding="utf-8")
+    assert "CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor" in sudo_calls
+    assert "--no-recreate" in sudo_calls
+
+    # Missing DOCKER_CONTEXT specifically inspects that named context and fails closed.
+    docker_log.write_text("", encoding="utf-8")
+    context_endpoint_file.write_text("__FAIL__\n", encoding="utf-8")
+    named_ctx = subprocess.run(
+        [str(COMPOSE_SH_PATH), "config"],
+        cwd=REPO_ROOT,
+        env={**base_env, "DOCKER_CONTEXT": "remote-prod"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert named_ctx.returncode != 0
+    assert "-- remote-prod" in docker_log.read_text(encoding="utf-8")
+    assert "compose " not in docker_log.read_text(encoding="utf-8")
 
 
 def test_no_committed_high_entropy_tokens_and_generated_tokens_pass_service_rules(

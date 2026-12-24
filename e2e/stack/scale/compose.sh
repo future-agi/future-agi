@@ -83,6 +83,7 @@ fi
 # compose/env files, publish ports, or re-enable disabled-in-scale services,
 # while leaving container command arguments after `exec`/`run` service names untouched.
 SUBCMD=""
+DRY_RUN=0
 IN_CONTAINER_CMD=0
 EXPECT_SUBCMD_OPT_VAL=0
 for arg in "$@"; do
@@ -99,6 +100,12 @@ for arg in "$@"; do
         echo "error: refusing pass-through compose flag '${arg}'; use compose.sh options instead" >&2
         exit 2
         ;;
+      --ansi|--parallel|--progress)
+        EXPECT_SUBCMD_OPT_VAL=1
+        ;;
+      --dry-run|--dry-run=true)
+        DRY_RUN=1
+        ;;
       -*)
         continue
         ;;
@@ -111,6 +118,9 @@ for arg in "$@"; do
       -p|-p*|--project-name|--project-name=*|--env-file|--env-file=*|--profile|--profile=*|--file|--file=*|--project-directory|--project-directory=*|--publish|--publish=*)
         echo "error: refusing pass-through compose flag '${arg}'; use compose.sh options instead" >&2
         exit 2
+        ;;
+      --dry-run|--dry-run=true)
+        DRY_RUN=1
         ;;
       -f|-f*)
         if [[ "${SUBCMD}" != "logs" && "${SUBCMD}" != "rm" ]]; then
@@ -163,23 +173,21 @@ if [[ "${USER_TOKENS_FILE}" -eq 1 ]]; then
     echo "error: --tokens-file requires a non-empty file path" >&2
     exit 2
   fi
-  if [[ -e "${TOKENS_FILE}" && ! -f "${TOKENS_FILE}" ]]; then
-    echo "error: --tokens-file must point to a regular file: ${TOKENS_FILE}" >&2
+  if [[ -L "${TOKENS_FILE}" || ( -e "${TOKENS_FILE}" && ! -f "${TOKENS_FILE}" ) ]]; then
+    echo "error: --tokens-file must point to a regular non-symlink file: ${TOKENS_FILE}" >&2
     exit 2
   fi
   if [[ -f "${TOKENS_FILE}" ]]; then
+    TOKEN_LINE_RE='^(AGENTCC_ADMIN_TOKEN|AGENTCC_CONTROL_PLANE_TOKEN|FI_API_SECRET_PEPPER|FI_COLLECTOR_ADMIN_TOKEN)=[^[:space:]"'\'']+$'
     while IFS= read -r raw_line || [[ -n "${raw_line}" ]]; do
       line="${raw_line%$'\r'}"
       line="${line#"${line%%[![:space:]]*}"}"
+      line="${line%"${line##*[![:space:]]}"}"
       [[ -z "${line}" || "${line}" == \#* ]] && continue
-      case "${line}" in
-        AGENTCC_ADMIN_TOKEN=*|AGENTCC_CONTROL_PLANE_TOKEN=*|FI_API_SECRET_PEPPER=*|FI_COLLECTOR_ADMIN_TOKEN=*)
-          ;;
-        *)
-          echo "error: --tokens-file may only define AGENTCC_ADMIN_TOKEN, AGENTCC_CONTROL_PLANE_TOKEN, FI_API_SECRET_PEPPER, and FI_COLLECTOR_ADMIN_TOKEN" >&2
-          exit 2
-          ;;
-      esac
+      if [[ "${line}" == *\\* || ! "${line}" =~ ${TOKEN_LINE_RE} ]]; then
+        echo "error: --tokens-file may only define non-empty unquoted AGENTCC_ADMIN_TOKEN, AGENTCC_CONTROL_PLANE_TOKEN, FI_API_SECRET_PEPPER, and FI_COLLECTOR_ADMIN_TOKEN values" >&2
+        exit 2
+      fi
     done < "${TOKENS_FILE}"
   fi
 else
@@ -222,6 +230,10 @@ EOF
     chmod 600 "${tmp_file}"
     ln "${tmp_file}" "${TOKENS_FILE}" 2>/dev/null || true
     rm -f "${tmp_file}"
+    if [[ ! -f "${TOKENS_FILE}" || -L "${TOKENS_FILE}" ]]; then
+      echo "error: failed to create tokens file: ${TOKENS_FILE}" >&2
+      exit 2
+    fi
   )
 }
 
@@ -246,19 +258,19 @@ inspect_docker_context_local() {
   local ctx_name="${1:-}"
   local endpoint
   if [[ -n "${ctx_name}" ]]; then
-    if ! endpoint="$(env -i "${CLEAN_ENV[@]}" docker context inspect --format '{{.Endpoints.docker.Host}}' "${ctx_name}" 2>&1)"; then
-      echo "error: could not inspect Docker context '${ctx_name}': ${endpoint}" >&2
+    if ! endpoint="$(env -i "${CLEAN_ENV[@]}" docker context inspect --format '{{.Endpoints.docker.Host}}' -- "${ctx_name}")"; then
+      echo "error: could not inspect Docker context '${ctx_name}'" >&2
       exit 2
     fi
   else
-    if ! endpoint="$(env -i "${CLEAN_ENV[@]}" docker context inspect --format '{{.Endpoints.docker.Host}}' 2>&1)"; then
-      echo "error: could not inspect active Docker context: ${endpoint}" >&2
+    if ! endpoint="$(env -i "${CLEAN_ENV[@]}" docker context inspect --format '{{.Endpoints.docker.Host}}')"; then
+      echo "error: could not inspect active Docker context" >&2
       exit 2
     fi
   fi
   endpoint="${endpoint#"${endpoint%%[![:space:]]*}"}"
   endpoint="${endpoint%"${endpoint##*[![:space:]]}"}"
-  if [[ -n "${endpoint}" && "${endpoint}" != unix://* ]]; then
+  if [[ "${endpoint}" != unix://* ]]; then
     echo "error: refusing non-local Docker context endpoint '${endpoint}'; scale stack must run on a local daemon" >&2
     exit 2
   fi
@@ -274,22 +286,33 @@ check_local_docker_context() {
 }
 
 detect_host_cpus() {
+  local val=""
   if command -v nproc >/dev/null 2>&1; then
-    nproc 2>/dev/null || true
-  elif command -v getconf >/dev/null 2>&1; then
-    getconf _NPROCESSORS_ONLN 2>/dev/null || true
-  elif command -v sysctl >/dev/null 2>&1; then
-    sysctl -n hw.ncpu 2>/dev/null || true
+    val="$(nproc 2>/dev/null || true)"
   fi
+  if [[ ! "${val}" =~ ^[0-9]+$ ]] && command -v getconf >/dev/null 2>&1; then
+    val="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+  fi
+  if [[ ! "${val}" =~ ^[0-9]+$ ]] && command -v sysctl >/dev/null 2>&1; then
+    val="$(sysctl -n hw.ncpu 2>/dev/null || true)"
+  fi
+  printf '%s' "${val}"
 }
 
 check_host_cpus_for_up() {
-  local cpus
-  cpus="$(detect_host_cpus)"
-  cpus="${cpus#"${cpus%%[![:space:]]*}"}"
-  cpus="${cpus%"${cpus##*[![:space:]]}"}"
-  if [[ "${cpus}" =~ ^[0-9]+$ && "${cpus}" -lt 6 ]]; then
-    echo "error: scale stack requires at least 6 CPUs (cpuset 0-5), found ${cpus}" >&2
+  local host_cpus daemon_cpus
+  host_cpus="$(detect_host_cpus)"
+  host_cpus="${host_cpus#"${host_cpus%%[![:space:]]*}"}"
+  host_cpus="${host_cpus%"${host_cpus##*[![:space:]]}"}"
+  if [[ "${host_cpus}" =~ ^[0-9]+$ && "${host_cpus}" -lt 6 ]]; then
+    echo "error: scale stack requires at least 6 CPUs (cpuset 0-5), found ${host_cpus} host CPUs" >&2
+    exit 2
+  fi
+  daemon_cpus="$(env -i "${CLEAN_ENV[@]}" docker info --format '{{.NCPU}}' 2>/dev/null || true)"
+  daemon_cpus="${daemon_cpus#"${daemon_cpus%%[![:space:]]*}"}"
+  daemon_cpus="${daemon_cpus%"${daemon_cpus##*[![:space:]]}"}"
+  if [[ "${daemon_cpus}" =~ ^[0-9]+$ && "${daemon_cpus}" -lt 6 ]]; then
+    echo "error: scale stack requires at least 6 CPUs (cpuset 0-5), Docker daemon reports ${daemon_cpus} CPUs" >&2
     exit 2
   fi
 }
@@ -314,10 +337,10 @@ ensure_code_executor_apparmor() {
     return 0
   fi
   if sudo -n true >/dev/null 2>&1; then
-    (cd "${REPO_ROOT}" && sudo -n bash "${REPO_ROOT}/bin/lib/sandbox-profile.sh" -y >/dev/null 2>&1) || true
+    (cd "${REPO_ROOT}" && sudo -n env CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor bash "${REPO_ROOT}/bin/lib/sandbox-profile.sh" -y --no-recreate >/dev/null 2>&1) || true
   fi
   if ! apparmor_profile_loaded "${apparmor_dir}" "fa-code-executor"; then
-    echo "error: AppArmor profile 'fa-code-executor' is not loaded on this host; run 'sudo bash bin/lib/sandbox-profile.sh -y' before starting the scale stack" >&2
+    echo "error: AppArmor profile 'fa-code-executor' is not loaded on this host; run 'sudo env CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor bash bin/lib/sandbox-profile.sh -y --no-recreate' before starting the scale stack" >&2
     exit 2
   fi
 }
@@ -346,22 +369,39 @@ COMPOSE_ARGS+=(
 DOWN_REMOVES_VOLUMES=0
 if [[ "${SUBCMD}" == "down" ]]; then
   SEEN_DOWN=0
+  EXPECT_DOWN_VAL=0
   for arg in "$@"; do
+    if [[ "${EXPECT_DOWN_VAL}" -eq 1 ]]; then
+      EXPECT_DOWN_VAL=0
+      continue
+    fi
     if [[ "${SEEN_DOWN}" -eq 0 ]]; then
-      [[ "${arg}" == "down" ]] && SEEN_DOWN=1
+      case "${arg}" in
+        --ansi|--parallel|--progress)
+          EXPECT_DOWN_VAL=1
+          ;;
+        down)
+          SEEN_DOWN=1
+          ;;
+      esac
       continue
     fi
     case "${arg}" in
       --) break ;;
-      -v|--volumes) DOWN_REMOVES_VOLUMES=1 ;;
-      -[!-]*v*) DOWN_REMOVES_VOLUMES=1 ;;
+      -t|--timeout|--rmi) EXPECT_DOWN_VAL=1 ;;
+      -v|--volumes|--volumes=true|-v=true) DOWN_REMOVES_VOLUMES=1 ;;
+      -[!-]*)
+        if [[ "${arg}" != *=* && "${arg}" == *v* ]]; then
+          DOWN_REMOVES_VOLUMES=1
+        fi
+        ;;
     esac
   done
 fi
 
 env -i "${CLEAN_ENV[@]}" docker compose "${COMPOSE_ARGS[@]}" "$@"
 
-if [[ "${USER_TOKENS_FILE}" -eq 0 && "${DOWN_REMOVES_VOLUMES}" -eq 1 ]]; then
+if [[ "${USER_TOKENS_FILE}" -eq 0 && "${DOWN_REMOVES_VOLUMES}" -eq 1 && "${DRY_RUN}" -eq 0 ]]; then
   rm -f "${TOKENS_FILE}"
   if [[ -n "${DEFAULT_TOKENS_DIR}" ]]; then
     rmdir "${DEFAULT_TOKENS_DIR}" 2>/dev/null || true
