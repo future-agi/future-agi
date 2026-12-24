@@ -38,6 +38,7 @@ import { fCurrency, fUsage, formatUsageUnit } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
 import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
+import PlanEndingNotice from "src/sections/settings/PricingV3/PlanEndingNotice";
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
@@ -1206,17 +1207,7 @@ export default function UsageSummaryV2() {
 
   return (
     <Box>
-      {/* Pending add-on cancellation notice */}
-      {overview?.pending_cancel && (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          You&apos;ve requested to cancel your add-on. Your plan will become
-          inactive
-          {overview.cancel_at
-            ? ` on ${new Date(overview.cancel_at).toLocaleDateString()}`
-            : " at the end of the current billing cycle"}
-          .
-        </Alert>
-      )}
+      <PlanEndingNotice data={overview} />
 
       {/* ── Banners ── */}
       {banners?.map((banner) => (

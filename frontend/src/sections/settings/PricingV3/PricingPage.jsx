@@ -59,6 +59,7 @@ import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCust
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import CardProblemNotice from "./CardProblemNotice";
+import PlanEndingNotice from "./PlanEndingNotice";
 import SalesPlanCard from "./SalesPlanCard";
 import {
   ENTERPRISE_SALES_URL,
@@ -432,6 +433,7 @@ function AddonCard({
   isIncluded,
   currentPlan,
   pendingCancel,
+  endsWithPlan = false,
   cancelAt,
   onAdd,
   onRemove,
@@ -466,7 +468,13 @@ function AddonCard({
     >
       {isCurrent && (
         <Chip
-          label={pendingCancel ? "Cancelling" : "Active"}
+          label={
+            endsWithPlan
+              ? "Ends with your plan"
+              : pendingCancel
+                ? "Cancelling"
+                : "Active"
+          }
           size="small"
           color={pendingCancel ? "warning" : "primary"}
           sx={{
@@ -535,7 +543,7 @@ function AddonCard({
 
       <Box sx={{ mt: "auto" }}>
         {isCurrent ? (
-          pendingCancel ? (
+          pendingCancel && !endsWithPlan ? (
             <Stack spacing={1}>
               <Typography variant="caption" color="warning.main">
                 {cancelAt
@@ -627,6 +635,7 @@ AddonCard.propTypes = {
   isIncluded: PropTypes.bool,
   currentPlan: PropTypes.string,
   pendingCancel: PropTypes.bool,
+  endsWithPlan: PropTypes.bool,
   cancelAt: PropTypes.string,
   onAdd: PropTypes.func.isRequired,
   onRemove: PropTypes.func.isRequired,
@@ -1450,6 +1459,14 @@ export default function PricingPage() {
     },
   });
 
+  // Also after an error: the server can have done it although its answer got
+  // lost, or somebody else did it in another tab.
+  const readPlanAgain = () => {
+    queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+  };
+
   const reinstateMutation = useMutation({
     mutationFn: () => axios.put(endpoints.settings.v2.reinstateAddon),
     meta: { errorHandled: true },
@@ -1460,14 +1477,12 @@ export default function PricingPage() {
           : "Add-on reinstated. Your plan stays active.",
         { variant: "success" },
       );
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
     },
     onError: (err) =>
       enqueueSnackbar(errorReason(err, "Failed to undo the cancellation"), {
         variant: "error",
       }),
+    onSettled: readPlanAgain,
   });
 
   // Team and Business end through the plan change, the same call that starts
@@ -1481,14 +1496,12 @@ export default function PricingPage() {
     onSuccess: (res) => {
       const { message, variant } = downgradeNotice(res?.data?.result);
       enqueueSnackbar(message, { variant });
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
     },
     onError: (err) =>
       enqueueSnackbar(errorReason(err, "Downgrade failed"), {
         variant: "error",
       }),
+    onSettled: readPlanAgain,
   });
 
   const handleUpgrade = (plan) => {
@@ -1713,7 +1726,6 @@ export default function PricingPage() {
   // add-on ends on Pay-as-you-go, not on Developer.
   const isOnV2Plan = hasV2Tiers && statusPlanIsV2 && !legacyAddonKey;
   const planIsEnding = isOnV2Plan && data?.pending_cancel === true;
-  const planEndDay = billingDay(data?.cancel_at);
   const pageDescription = hasV2Tiers
     ? "Start on Developer for $0, or move to Team, Business or Enterprise. Add the Security Pack or a Dedicated Warm Pool when you need them."
     : "Start free or pay as you go. Add Boost, Scale, or Enterprise for advanced features and higher limits.";
@@ -1733,6 +1745,17 @@ export default function PricingPage() {
           customContract={customContract}
           scopedCredits={scopedCredits}
           compact
+        />
+      )}
+
+      {/* Also with a contract, which hides the line of the current plan. */}
+      {planIsEnding && !planChangeLocked && (
+        <PlanEndingNotice
+          data={data}
+          isPlan
+          hasAddons={Boolean(explicitCurrentAddon)}
+          onKeep={handleReinstateAddon}
+          isKeeping={reinstateMutation.isPending}
         />
       )}
 
@@ -1958,27 +1981,7 @@ export default function PricingPage() {
                       ` \u00b7 Renews ${data.billing_period_end}`}
                   </Typography>
                 )}
-                {planIsEnding && (
-                  <Typography
-                    variant="caption"
-                    color="warning.main"
-                    data-testid="plan-ending-notice"
-                  >
-                    {`Ends ${planEndDay ? `on ${planEndDay}` : "at the end of the paid period"}. You then move to Developer.`}
-                  </Typography>
-                )}
               </Box>
-              {planIsEnding && (
-                <Button
-                  variant="outlined"
-                  size="small"
-                  disabled={reinstateMutation.isPending}
-                  onClick={handleReinstateAddon}
-                  sx={{ ml: "auto !important" }}
-                >
-                  Keep my plan
-                </Button>
-              )}
             </Stack>
           </Alert>
         )}
@@ -2131,6 +2134,7 @@ export default function PricingPage() {
                   isIncluded={isIncluded}
                   currentPlan={currentPlan}
                   pendingCancel={isAddonCurrent && !!data?.pending_cancel}
+                  endsWithPlan={isAddonCurrent && planIsEnding}
                   cancelAt={data?.cancel_at}
                   onAdd={handleAddAddon}
                   onRemove={handleRemoveAddon}

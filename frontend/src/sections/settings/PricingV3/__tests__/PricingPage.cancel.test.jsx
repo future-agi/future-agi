@@ -154,6 +154,11 @@ async function switchToDeveloper() {
   fireEvent.click(screen.getByRole("button", { name: "Downgrade Plan" }));
 }
 
+const ENDING = v2Reply("team", {
+  pending_cancel: true,
+  cancel_at: "2027-11-01T00:00:00+00:00",
+});
+
 describe("leaving a paid plan", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -236,15 +241,10 @@ describe("leaving a paid plan", () => {
 
   it("shows when a cancelled plan ends and lets the customer keep it", async () => {
     mockPut.mockResolvedValue({ data: { result: { message: "ok" } } });
-    await renderPlans(
-      v2Reply("team", {
-        pending_cancel: true,
-        cancel_at: "2027-11-01T00:00:00+00:00",
-      }),
-    );
+    await renderPlans(ENDING);
 
     expect(screen.getByTestId("plan-ending-notice")).toHaveTextContent(
-      "Ends on 2027-11-01. You then move to Developer.",
+      "Your plan ends on 2027-11-01. You then move to Developer.",
     );
     expect(screen.queryByText(/Renews/)).not.toBeInTheDocument();
 
@@ -256,6 +256,74 @@ describe("leaving a paid plan", () => {
       ),
     );
     expect(mockPut.mock.calls).toEqual([["/usage/v2/reinstate-addon/"]]);
+  });
+
+  it("reads the plan again when the server refuses to keep it", async () => {
+    // Somebody else kept the plan in another tab, or the answer got lost.
+    mockPut.mockRejectedValue({
+      statusCode: 400,
+      status: false,
+      result: "Nothing is scheduled to be cancelled.",
+    });
+    await renderPlans(ENDING);
+    mockGet.mockResolvedValue(v2Reply("team"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep my plan" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("plan-ending-notice")).toBeNull(),
+    );
+    expect(enqueueSnackbar.mock.calls).toEqual([
+      ["Nothing is scheduled to be cancelled.", { variant: "error" }],
+    ]);
+    expect(screen.getByText(/Renews 2027-11-01/)).toBeInTheDocument();
+  });
+
+  it("reads the plan again when the answer to a cancellation gets lost", async () => {
+    replyWith(() => Promise.reject(new Error("Network Error")));
+    await renderPlans(v2Reply("team"));
+    mockGet.mockResolvedValue(ENDING);
+    await switchToDeveloper();
+
+    expect(await screen.findByTestId("plan-ending-notice")).toHaveTextContent(
+      "Your plan ends on 2027-11-01.",
+    );
+  });
+
+  it("tells a customer with a contract too, whose current plan is not named", async () => {
+    await renderPlans(
+      v2Reply("team", {
+        pending_cancel: true,
+        cancel_at: "2027-11-01T00:00:00+00:00",
+        custom_contract: { is_active: true, plan_change_locked: false },
+      }),
+    );
+    expect(screen.getByTestId("plan-ending-notice")).toHaveTextContent(
+      "Your plan ends on 2027-11-01.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Keep my plan" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not offer to undo the end of a plan on its Security Pack", async () => {
+    await renderPlans(
+      v2Reply("business", {
+        addons: [SECURITY_PACK],
+        pending_cancel: true,
+        cancel_at: "2027-11-01T00:00:00+00:00",
+      }),
+    );
+    expect(screen.getByTestId("plan-ending-notice")).toHaveTextContent(
+      "Your add-ons stay on and are billed as before until that day.",
+    );
+    expect(screen.getByText("Ends with your plan")).toBeInTheDocument();
+    expect(screen.queryByText("Cancelling")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Reinstate add-on/ }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /Remove add-on/ }),
+    ).toBeInTheDocument();
   });
 
   it("shows the renewal, and no end, while the plan is not cancelled", async () => {

@@ -96,6 +96,22 @@ describe("UsageSummaryV2", () => {
     expect(screen.queryByText(/days left/i)).not.toBeInTheDocument();
   });
 
+  it("says that a cancelled plan ends, and when", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      is_v2_subscription: true,
+      pending_cancel: true,
+      cancel_at: "2027-11-01T00:00:00+00:00",
+    });
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect(await screen.findByTestId("plan-ending-notice")).toHaveTextContent(
+      "Your plan ends on 2027-11-01. You then move to Developer.",
+    );
+    expect(screen.queryByText(/cancel your add-on/)).toBeNull();
+  });
+
   it("shows exact discrete usage and billable amount on dimension cards", async () => {
     const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
     mockUsageOverview({

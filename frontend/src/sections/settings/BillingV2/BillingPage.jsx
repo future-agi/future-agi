@@ -34,6 +34,7 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
+import PlanEndingNotice from "src/sections/settings/PricingV3/PlanEndingNotice";
 
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
@@ -746,17 +747,7 @@ export default function BillingPageV2() {
         </Stack>
       )}
 
-      {/* Pending add-on cancellation notice */}
-      {billingData?.pending_cancel && (
-        <Alert severity="warning" sx={{ mb: 3 }}>
-          You&apos;ve requested to cancel your add-on. Your plan will become
-          inactive
-          {billingData.cancel_at
-            ? ` on ${new Date(billingData.cancel_at).toLocaleDateString()}`
-            : " at the end of the current billing cycle"}
-          .
-        </Alert>
-      )}
+      <PlanEndingNotice data={billingData} />
 
       {/* Custom contract & category-scoped monthly credits */}
       {hasCustomContractOrCredits ? (
