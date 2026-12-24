@@ -4186,6 +4186,21 @@ active and are listed under the same name. Your apps still use the oldest of
 them, because the secret of a newer one was never shown: revoke only the newer
 ones that were never used.
 
+**F53. Agents on Gemini 3 go on after several tool calls at once.** Gemini
+signs only the first of the tool calls it makes together. The gateway asked for
+a signature on every call and refused the next turn with
+`tool_history_incompatible`. It now asks for one in each assistant message that
+calls tools. A user or system message that follows a tool result is sent to
+Gemini as a turn of its own.
+
+**F54. Credits, budgets and rate limits use Redis again by themselves after an
+outage.** When Redis fails, the gateway stops calling it and tries again after
+about 15 seconds. A check that only asked whether Redis is back, such as a
+metrics scrape, could use up that try, so a gateway with few calls could stay
+without Redis although it was back. Now only a call that goes to Redis uses it.
+If Redis came back without its data, calls on prepaid keys are still refused
+until the gateway restarts, as before.
+
 ### Present but switched off
 
 - **Managed models and credits.** The code to serve models with FutureAGI's

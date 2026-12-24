@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import axios, { endpoints } from "src/utils/axios";
+import { ACCESS } from "../../catalogRows";
+import { buildChatRequestSnapshot } from "../../requestSnapshot";
 import ModelTryIt, { SAMPLE_WEATHER_TOOL } from "../ModelTryIt";
 
 vi.mock("src/utils/axios", async (importOriginal) => {
@@ -190,6 +192,71 @@ describe("ModelTryIt unmocked streamGatewayTest SSE relay", () => {
     const telemetry = screen.getByTestId("try-telemetry-bar");
     expect(telemetry).toHaveTextContent(/TTFT\s*\d+ ms/);
     expect(telemetry).toHaveTextContent("12 in / 6 out");
+  });
+
+  it("sends temperature to both compared models only while the slider is set", async () => {
+    axios.post.mockResolvedValue({
+      data: sseFrame("done", { status_code: 200 }),
+    });
+    render(
+      <ModelTryIt
+        row={MODEL_ROW}
+        catalogRows={[
+          { id: "anthropic/claude-sonnet-5-6", access: ACCESS.OWN_KEY },
+        ]}
+        gatewayId="gw-1"
+        delegatedPlaygroundAvailable={true}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("compare-mode-toggle"));
+    fireEvent.click(screen.getByTestId("toggle-controls-btn"));
+    fireEvent.change(screen.getByTestId("try-prompt-input"), {
+      target: { value: "Say hello" },
+    });
+    const sentTemperatures = async () => {
+      axios.post.mockClear();
+      fireEvent.click(await screen.findByTestId("try-run-btn"));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
+      return axios.post.mock.calls.map(([, body]) => body.temperature);
+    };
+
+    const slider = screen.getByRole("slider", { name: "Temperature" });
+    expect(slider).toHaveAttribute("aria-valuetext", "Default");
+    expect(await sentTemperatures()).toEqual([undefined, undefined]);
+
+    fireEvent.change(slider, { target: { value: 0.3 } });
+    expect(slider).toHaveAttribute("aria-valuetext", "0.30");
+    expect(await sentTemperatures()).toEqual([0.3, 0.3]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset temperature" }));
+    expect(slider).toHaveFocus();
+    expect(await sentTemperatures()).toEqual([undefined, undefined]);
+  });
+
+  it("hands the chosen values to the API tab where its code reads them", () => {
+    const onUseRequest = vi.fn();
+    render(
+      <ModelTryIt
+        row={MODEL_ROW}
+        gatewayId="gw-1"
+        baseUrl="https://gateway.example.test/v1"
+        delegatedPlaygroundAvailable={true}
+        onUseRequest={onUseRequest}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("toggle-controls-btn"));
+    fireEvent.change(screen.getByRole("slider", { name: "Temperature" }), {
+      target: { value: 0.3 },
+    });
+    fireEvent.click(screen.getByTestId("view-api-request-btn"));
+    fireEvent.click(screen.getByRole("button", { name: "Open in API tab" }));
+    const [request] = onUseRequest.mock.calls[0];
+    expect(buildChatRequestSnapshot(request)).toMatchObject({
+      model: MODEL_ROW.id,
+      temperature: 0.3,
+      max_tokens: 1024,
+      stream: true,
+    });
   });
 
   afterEach(() => {

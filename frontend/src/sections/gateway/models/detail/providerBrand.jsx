@@ -94,12 +94,14 @@ ProviderLogoBadge.propTypes = {
   size: PropTypes.number,
 };
 
+const shellQuote = (text) => `'${String(text ?? "").replace(/'/g, "'\\''")}'`;
+
 export function buildModelQuickstartSnippets({
   modelId,
   baseUrl,
   prompt = "Explain how to optimize a slow SQL query in 3 bullet points.",
   systemPrompt = "",
-  temperature = 0.7,
+  temperature,
   maxTokens = 1024,
   stream = true,
 }) {
@@ -122,7 +124,7 @@ export function buildModelQuickstartSnippets({
       model: modelId,
       messages,
       stream,
-      params,
+      ...params,
     },
   };
 
@@ -130,6 +132,15 @@ export function buildModelQuickstartSnippets({
     "# Export AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
   const tsHint =
     "// Set AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
+  const cliLines = [
+    pyHint,
+    "# Stream a live response directly from your terminal",
+    `omega chat --model ${shellQuote(modelId)} \\`,
+    ...(params.max_tokens !== undefined
+      ? [`  --max-output-tokens ${params.max_tokens} \\`]
+      : []),
+    `  ${shellQuote(prompt)}`,
+  ];
 
   return {
     python: {
@@ -146,12 +157,7 @@ export function buildModelQuickstartSnippets({
     },
     cli: {
       label: "Omega CLI",
-      code: `${pyHint}
-# Stream a live response directly from your terminal
-omega chat --model "${modelId}" \\
-  --temperature ${temperature} \\
-  --max-tokens ${maxTokens} \\
-  "${prompt.replace(/"/g, '\\"')}"`,
+      code: cliLines.join("\n"),
     },
   };
 }
