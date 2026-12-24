@@ -143,6 +143,10 @@ export const RL_COPY = {
   subtitle:
     "Train a model with your own trainer. Each attempt scores 1 if it passes, 0 if not.",
   loadError: "Couldn't load RL training",
+  voice: {
+    title: "RL training isn't available for voice environments",
+    body: "It works with chat environments only.",
+  },
   retry: "Try again",
   lock: {
     lockedTitle: (label, at) =>
