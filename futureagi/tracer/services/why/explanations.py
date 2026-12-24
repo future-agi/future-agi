@@ -1211,7 +1211,7 @@ def _project_reads(explanation, metric, module, picked, at, window, added=()):
             # A release splits traces by the name their spans carry.
             kind, value = module.why_compare.RELEASE, released
         candidate: dict = {"kind": kind, "value": value}
-        peers = []
+        peers: list[str] | None = []
         if kind == "prompt":
             peers = module.prompt_peers(explanation.project, value)
         if peers is None:
