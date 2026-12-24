@@ -32,7 +32,8 @@ const (
 	// times the estimate for prose, 1.45 times for numbers, JSON, hex and emoji.
 	// Not covered: single digits with spaces between them (1.54 times), random
 	// letters and digits (up to 2.57 times), and a prompt that is mostly tool
-	// definitions, whose JSON can count up to 1.96 times its own tokens. For Claude 1.5 is an assumption: it has no public tokenizer.
+	// definitions, whose JSON can count up to 1.96 times its own tokens. For
+	// Claude 1.5 is an assumption: it has no public tokenizer.
 	inputMargin = 1.5
 )
 

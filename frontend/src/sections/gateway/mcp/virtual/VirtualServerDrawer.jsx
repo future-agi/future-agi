@@ -55,7 +55,7 @@ function Field({ title, note, children }) {
 }
 
 Field.propTypes = {
-  title: PropTypes.string.isRequired,
+  title: PropTypes.node.isRequired,
   note: PropTypes.node,
   children: PropTypes.node,
 };
@@ -72,6 +72,7 @@ function ListInput({
   return (
     <Autocomplete
       multiple
+      disableCloseOnSelect
       disabled={disabled}
       freeSolo={!getOptionLabel}
       size="small"
@@ -144,6 +145,8 @@ export default function VirtualServerDrawer({
   const isNew = !slug;
   const [form, setForm] = useState(() => formFromEntry(entry, slug || ""));
   const [slugTouched, setSlugTouched] = useState(false);
+  const [slugLeft, setSlugLeft] = useState(false);
+  const [createPressed, setCreatePressed] = useState(false);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const patch = useMCPConfigPatch(gatewayId);
@@ -153,6 +156,8 @@ export default function VirtualServerDrawer({
     if (!open) return;
     setForm(formFromEntry(entry, slug || ""));
     setSlugTouched(false);
+    setSlugLeft(false);
+    setCreatePressed(false);
     setError("");
   }, [open, entry, slug]);
 
@@ -169,6 +174,9 @@ export default function VirtualServerDrawer({
   const slugProblem = isNew ? slugError(form.slug, takenSlugs) : "";
   const membersProblem =
     form.members.length === 0 ? "Choose at least one server." : "";
+  const shownSlugProblem =
+    slugTouched || slugLeft || createPressed ? slugProblem : "";
+  const shownMembersProblem = !isNew || createPressed ? membersProblem : "";
 
   // Stored members that are not one of the org's servers today (removed, or
   // an account member) stay listed so a save does not drop them silently,
@@ -279,6 +287,7 @@ export default function VirtualServerDrawer({
     form.slug && !slugProblem ? mcpEndpoint(baseUrl, form.slug) : null;
 
   const save = async () => {
+    setCreatePressed(true);
     if (
       !canEdit ||
       slugProblem ||
@@ -342,8 +351,8 @@ export default function VirtualServerDrawer({
 
   const canSave =
     canEdit &&
-    !slugProblem &&
-    !membersProblem &&
+    !shownSlugProblem &&
+    !shownMembersProblem &&
     !form.limitsError &&
     !(approvalsEnabled && form.approvalError) &&
     !patch.isPending &&
@@ -378,10 +387,12 @@ export default function VirtualServerDrawer({
               setSlugTouched(true);
               set("slug")(event.target.value);
             }}
+            onBlur={() => setSlugLeft(true)}
             disabled={!canEdit || !isNew}
-            error={Boolean(slugProblem)}
+            required={isNew}
+            error={Boolean(shownSlugProblem)}
             helperText={
-              slugProblem ||
+              shownSlugProblem ||
               (isNew
                 ? "Part of the endpoint URL. It cannot change once created."
                 : "The slug and id of a virtual server never change.")
@@ -410,8 +421,23 @@ export default function VirtualServerDrawer({
         </Box>
 
         <Field
-          title="Servers"
-          note={membersProblem || "Tools come from these servers."}
+          title={
+            <>
+              Servers
+              <Box component="span" aria-hidden color="error.main">
+                {"\u2009*"}
+              </Box>
+            </>
+          }
+          note={
+            shownMembersProblem ? (
+              <Box component="span" role="alert" color="error.main">
+                {shownMembersProblem}
+              </Box>
+            ) : (
+              membersProblem || "Tools come from these servers."
+            )
+          }
         >
           {memberChoices.length === 0 ? (
             <Typography typography="s2" color="text.secondary">

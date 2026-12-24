@@ -259,10 +259,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		// The request is pinned by now. A per-call cap may refuse it, not
 		// silently reprice or clamp a payload whose daily hold already exists.
 		if st.capMicros >= 0 && est.micros > st.capMicros {
-			if st.capFromBudget {
-				return pipeline.ResultError(st.budgetExhausted(est.micros, st.capMicros, st.capRunLimit))
-			}
-			return pipeline.ResultError(ErrCallCapExceeded(st.scope, est.micros, st.capMicros))
+			return pipeline.ResultError(est.overCap(rc, st))
 		}
 	} else if apiErr := p.fit(rc, st, &est); apiErr != nil {
 		return pipeline.ResultError(apiErr)
@@ -313,7 +310,7 @@ func (p *Plugin) hold(ctx context.Context, rc *models.RequestContext, st *runSta
 		return p.unavailable(rc, st, err)
 	}
 	if refusal != nil {
-		return refusal
+		return est.explain(refusal, res.RemainingMicros())
 	}
 	st.reserved, st.estMicros, st.estPriced = true, est.micros, est.priced
 	if st.strict != nil {

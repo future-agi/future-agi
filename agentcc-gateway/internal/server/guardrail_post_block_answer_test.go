@@ -226,6 +226,9 @@ type postBlockSetup struct {
 	// orgChecks are more checks the org enables, as its config sets them.
 	orgChecks map[string]*tenant.GuardrailCheck
 
+	// keyPolicies are the org's guardrail policies for chosen keys.
+	keyPolicies []*tenant.KeyGuardrailPolicy
+
 	// openaiModels are more models the openai provider serves (embeddings,
 	// images, speech, ...), and extraProviders more providers whose upstream
 	// is the test's (BaseURL left empty); both are in the org's provider
@@ -354,6 +357,12 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 			org.Guardrails = &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{}}
 		}
 		org.Guardrails.Checks[name] = check
+	}
+	if s.keyPolicies != nil {
+		if org.Guardrails == nil {
+			org.Guardrails = &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{}}
+		}
+		org.Guardrails.KeyPolicies = s.keyPolicies
 	}
 	if s.cache != nil {
 		// The response cache is opt-in per org: the org turns it on.
