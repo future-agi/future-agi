@@ -88,7 +88,7 @@ function openDialog(props = {}) {
 }
 
 const typeModel = (value) => {
-  const models = screen.getByLabelText("Model ID");
+  const models = screen.getByRole("combobox", { name: "Model ID" });
   fireEvent.change(models, { target: { value } });
   fireEvent.keyDown(models, { key: "Enter" });
 };
@@ -299,17 +299,12 @@ describe("AddProviderDialog with a key the provider refuses", () => {
 
   it("asks when the refusal comes as an empty list", async () => {
     typedLookup = () => Promise.resolve(LISTED_NOTHING_REFUSED);
-    openDialog();
-    typeKey("sk-refused");
+    await replaceKeyWith("sk-refused");
     typeModel("nova-3");
-    await press("Add provider");
+    await press("Save changes");
 
     expect(
-      await screen.findByText(
-        "Save a key the provider refused?",
-        {},
-        DEBOUNCED,
-      ),
+      await screen.findByText(REPLACE_TITLE, {}, DEBOUNCED),
     ).toBeVisible();
     expect(postsTo("/update-provider/")).toHaveLength(0);
   });
