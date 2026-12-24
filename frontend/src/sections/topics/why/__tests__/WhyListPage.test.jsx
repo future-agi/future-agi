@@ -1325,6 +1325,32 @@ describe("What changed", () => {
     ).toBeNull();
   });
 
+  it("counts and labels only what the shown answer of a move names", async () => {
+    // Error rate was asked about twice, "a" after "older": the first run
+    // named the prompt version, the second the model.
+    const older = row({ id: "older", window: NOV_18 });
+    listed([ROWS[0], older]);
+    const asked = (summary, prompt, model) =>
+      snapshot(summary, {
+        ...DETAILS.a.result,
+        sources: [
+          { source: "prompt", state: prompt, event_id: PROMPT_V24.id },
+          { source: "model", state: model, event_id: MODEL.id },
+        ],
+      });
+    server.details = {
+      a: asked(ROWS[0], "not_it", "cause"),
+      older: asked(older, "cause", "not_it"),
+    };
+    renderPage();
+    const ruledOut = await screen.findByRole("region", {
+      name: "No effect found",
+    });
+    expect(ruledOut).toHaveTextContent("Prompt v2.4");
+    expect(rowsIn("Moved your numbers")).toHaveLength(1);
+    expect(screen.getByText(/· 1 moved a number$/)).toBeInTheDocument();
+  });
+
   it("files a change after every saved window as not explained, not as no effect", async () => {
     // Every snapshot read days that ended before this change.
     const ended = {
