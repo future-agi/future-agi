@@ -7,6 +7,7 @@ import Checkbox from "@mui/material/Checkbox";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { useSearchParams } from "react-router-dom";
 
 import { ConfirmDialog } from "src/components/custom-dialog";
 
@@ -281,46 +282,103 @@ const ROWS_AT_ONCE = 20;
 // A search applies once typing pauses.
 const SEARCH_PAUSE_MS = 350;
 
-// Publisher verification and suspension (SPEC §6.5, §5.5).
+// How many there are, in words, for the line above the list. `more` says that
+// the list goes on after these.
+function countLine(count, more, words, requested) {
+  const number = more ? `More than ${count}` : `${count}`;
+  const one = count === 1 && !more;
+  if (words) return `${number} ${one ? "publisher matches" : "publishers match"}`;
+  const what = requested ? "verification request" : "publisher";
+  return `${number} ${what}${one ? "" : "s"}`;
+}
+
+// Publisher verification and suspension (SPEC §6.5, §5.5). The tab and the
+// search are in the address.
 export default function HubPublishersReviewPage() {
   const me = useHubMe();
-  const [filter, setFilter] = useState("requested");
-  const [typed, setTyped] = useState("");
-  const [words, setWords] = useState("");
-  const [shown, setShown] = useState(ROWS_AT_ONCE);
+  const [search, setSearch] = useSearchParams();
+  const filter = search.get("list") === "all" ? "" : "requested";
+  const words = (search.get("q") || "").trim();
+  const [typed, setTyped] = useState(words);
+  const list = `${filter} ${words}`;
+  // Another list starts with its first part again.
+  const [part, setPart] = useState({ list, shown: ROWS_AT_ONCE });
+  const shown = part.list === list ? part.shown : ROWS_AT_ONCE;
+
+  const show = (nextFilter, nextWords) => {
+    const next = new URLSearchParams(search);
+    if (nextFilter) next.delete("list");
+    else next.set("list", "all");
+    if (nextWords) next.set("q", nextWords);
+    else next.delete("q");
+    setSearch(next, { replace: true });
+  };
+  const latest = useRef(null);
+  latest.current = (nextWords) => show(filter, nextWords);
+  // The field follows the address but keeps what is being typed.
+  useEffect(
+    () => setTyped((now) => (now.trim() === words ? now : words)),
+    [words],
+  );
   useEffect(() => {
     const next = typed.trim();
     if (next === words) return undefined;
-    const timer = setTimeout(() => {
-      setWords(next);
-      setShown(ROWS_AT_ONCE);
-    }, SEARCH_PAUSE_MS);
+    const timer = setTimeout(() => latest.current(next), SEARCH_PAUSE_MS);
     return () => clearTimeout(timer);
   }, [typed, words]);
-  const choose = (value) => {
-    setFilter(value);
-    setTyped("");
-    setWords("");
-    setShown(ROWS_AT_ONCE);
-  };
+
   const publishers = useReviewPublishers(
     // One more than the page draws tells whether there are more.
     { verification: filter, q: words, limit: shown + 1 },
     Boolean(me.data?.isMaintainer),
   );
-  // A longer list that did not arrive leaves the rows on the page, and with
-  // them a note somebody is writing in one.
-  const list = `${filter} ${words}`;
-  const last = useRef({});
-  if (publishers.data && !publishers.isPlaceholderData)
-    last.current = { list, rows: publishers.data };
-  const kept = last.current.list === list ? last.current.rows : [];
-  const found = publishers.data || kept;
-  const rows = found.slice(0, shown);
+  // What the page draws is the last part that arrived. While the next part or
+  // another search loads, and when it does not arrive, those rows stay, and
+  // with them a note somebody is writing in one.
+  const arrived = Boolean(publishers.data) && !publishers.isPlaceholderData;
+  const last = useRef({ list: null, rows: [], shown: ROWS_AT_ONCE });
+  if (arrived) last.current = { list, rows: publishers.data, shown };
+  const drawn = last.current;
+  const sameList = drawn.list === list;
+  // Rows of the search before, until this one has an answer.
+  const stale = !sameList && publishers.isPlaceholderData;
+  const rows = sameList || stale ? drawn.rows.slice(0, drawn.shown) : [];
+  const more = rows.length > 0 && drawn.rows.length > drawn.shown;
   // The empty answer to the words before says nothing about these.
-  const waiting =
-    publishers.isLoading ||
-    (publishers.isPlaceholderData && rows.length === 0);
+  const waiting = publishers.isLoading || (stale && rows.length === 0);
+  const longer = sameList && shown > drawn.shown;
+  const failed = publishers.isError;
+  const again = () => publishers.refetch();
+
+  // The button leaves the page with the last part. Whoever pressed it with the
+  // keyboard goes on from the line beside it, not from the top of the page.
+  const end = useRef(null);
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (longer || !pressed.current) return;
+    pressed.current = false;
+    if (document.activeElement === document.body) end.current?.focus();
+  }, [longer]);
+  const showMore = () => {
+    if (longer) {
+      if (failed) again();
+      return;
+    }
+    pressed.current = true;
+    setPart({ list, shown: shown + ROWS_AT_ONCE });
+  };
+
+  let count = "";
+  if (waiting || stale || (longer && !failed)) count = "Loading…";
+  else if (rows.length > 0)
+    count = countLine(rows.length, more, words, Boolean(filter));
+  let moreLabel = `Show ${ROWS_AT_ONCE} more`;
+  if (longer) moreLabel = failed ? "Try again" : "Loading…";
+  let nobody = filter ? "No verification requests" : "No publishers";
+  if (words)
+    nobody = filter
+      ? `No verification request matches "${words}"`
+      : `No publisher matches "${words}"`;
   return (
     <MaintainerGate
       title="Publishers"
@@ -330,78 +388,112 @@ export default function HubPublishersReviewPage() {
     >
       <SortTabsLite
         value={filter}
-        onChange={choose}
+        onChange={(next) => show(next, typed.trim())}
         options={[
           ["requested", "Verification requests"],
           ["", "All publishers"],
         ]}
       />
-      {!filter && (
-        <TextField
-          size="small"
-          type="search"
-          label="Find a publisher"
-          placeholder="Name or @handle"
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-          inputProps={{ "data-testid": "hub-find-publisher" }}
-          sx={{ maxWidth: 360 }}
+      <TextField
+        size="small"
+        type="search"
+        label="Find a publisher"
+        placeholder="Name or @handle"
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+        inputProps={{ "data-testid": "hub-find-publisher" }}
+        sx={{ maxWidth: 360 }}
+      />
+      <Typography
+        role="status"
+        typography="s1"
+        color="text.secondary"
+        data-testid="hub-publishers-found"
+      >
+        {count}
+      </Typography>
+      {failed && !longer && (
+        <HubError
+          compact={rows.length > 0}
+          title={rows.length > 0 ? "This list may be out of date" : undefined}
+          error={publishers.error}
+          onRetry={again}
         />
       )}
       {waiting ? (
         <HubSkeletonCards count={2} />
-      ) : publishers.isError && rows.length === 0 ? null : rows.length === 0 ? (
-        <HubEmpty
-          title={
-            words
-              ? `No publisher matches "${words}"`
-              : filter
-                ? "No verification requests"
-                : "No publishers"
-          }
-        />
+      ) : rows.length === 0 ? (
+        !failed && (
+          <HubEmpty
+            title={nobody}
+            description={
+              words && filter
+                ? 'A publisher without an open request is under "All publishers".'
+                : undefined
+            }
+          />
+        )
       ) : (
-        rows.map((p) => (
-          <HubSection
-            key={p.handle}
-            title={`${p.displayName} (@${p.handle})`}
-            action={<TierBadge tier={p.tier} verifiedAt={p.verifiedAt} />}
-            testId="hub-publisher-review-row"
-          >
-            {p.verificationRequest && (
-              <Typography
-                typography="s2"
-                sx={{ whiteSpace: "pre-wrap" }}
-              >{`Evidence: ${p.verificationRequest}`}</Typography>
-            )}
-            {p.suspended && (
-              <Typography typography="s2" color="error.main">
-                Suspended
-              </Typography>
-            )}
-            <Actions publisher={p} />
-          </HubSection>
-        ))
+        <Box
+          aria-busy={stale || undefined}
+          data-testid="hub-publishers-rows"
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+            opacity: stale ? 0.6 : 1,
+            transition: "opacity 120ms",
+          }}
+        >
+          {rows.map((p) => (
+            <HubSection
+              key={p.handle}
+              title={`${p.displayName} (@${p.handle})`}
+              action={<TierBadge tier={p.tier} verifiedAt={p.verifiedAt} />}
+              testId="hub-publisher-review-row"
+            >
+              {p.verificationRequest && (
+                <Typography
+                  typography="s2"
+                  sx={{ whiteSpace: "pre-wrap" }}
+                >{`Evidence: ${p.verificationRequest}`}</Typography>
+              )}
+              {p.suspended && (
+                <Typography typography="s2" color="error.main">
+                  Suspended
+                </Typography>
+              )}
+              <Actions publisher={p} />
+            </HubSection>
+          ))}
+        </Box>
       )}
-      {publishers.isError && (
-        <HubError
-          error={publishers.error}
-          onRetry={() => publishers.refetch()}
-        />
-      )}
-      {found.length > shown && (
+      {failed && longer && <HubError compact error={publishers.error} />}
+      {(more || drawn.shown > ROWS_AT_ONCE) && rows.length > 0 && !stale && (
         <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
-          <Typography typography="s2" color="text.secondary">
-            {`Showing the first ${shown} publishers.`}
-          </Typography>
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            onClick={() => setShown(shown + ROWS_AT_ONCE)}
+          <Typography
+            ref={end}
+            tabIndex={-1}
+            typography="s2"
+            color="text.secondary"
           >
-            {`Show ${ROWS_AT_ONCE} more`}
-          </Button>
+            {more
+              ? `Showing the first ${rows.length} publishers.`
+              : `Showing all ${rows.length} publishers.`}
+          </Typography>
+          {more && (
+            // Not `disabled`: a disabled button loses the keyboard focus.
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              aria-disabled={(longer && !failed) || undefined}
+              onClick={showMore}
+              sx={{ opacity: longer && !failed ? 0.6 : 1 }}
+            >
+              {moreLabel}
+            </Button>
+          )}
         </Box>
       )}
     </MaintainerGate>
