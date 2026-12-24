@@ -49,7 +49,7 @@ test('EVAL-E2E-084: a Tracing test input cleared before Save Version stays empty
       'seed a mock-backed judge model, a published LLM evaluator that takes input and output, and an observe project with one trace',
       'sign in through the page, open Evals from the sidebar, search for the evaluator and open it',
       'change the instructions, open the Tracing test tab, pick the project and see input and output filled in',
-      'delete input one character at a time, press Save Version, and see input still empty and output still mapped on the new version',
+      'delete input one character at a time, press Save Version, go back to Test Evaluation, and see input still empty and output still mapped on the new version',
       'reload the page, open the Tracing test tab, and see the same',
     ],
     backendChecks: [
@@ -133,6 +133,10 @@ test('EVAL-E2E-084: a Tracing test input cleared before Save Version stays empty
 
   const saveVersion = page.getByRole('button', { name: 'Save Version', exact: true });
   const tracingTab = page.getByRole('tab', { name: 'Tracing', exact: true });
+  // TestPlayground.jsx: the panel's own Test Evaluation tab, not the button of that name that runs a test.
+  const testTab = page
+    .getByRole('button', { name: 'Test Evaluation', exact: true })
+    .and(page.locator('button:not(.MuiButton-root)'));
   const projectPicker = page.getByPlaceholder('Search projects...');
   // TracingTestMode.jsx: the title and the rows share one block. Each row is a variable's name beside
   // its box, and the box has no label of its own.
@@ -234,8 +238,11 @@ test('EVAL-E2E-084: a Tracing test input cleared before Save Version stays empty
       { version_number: 2, is_default: true, test_mapping: testMapping },
     ]);
 
-    // The page moves to V2 as it hands the saved inputs to a fresh Tracing tab.
+    // The page moves to V2 and opens its Versions tab (EvalDetailPage.jsx handleSaveVersion). Going back
+    // to the test inputs opens a fresh Tracing tab with the ones saved.
     await expect(page).toHaveURL(/[?&]v=2(&|$)/, { timeout: UI_READY });
+    await expect(projectPicker).toBeHidden({ timeout: UI_READY });
+    await testTab.click();
     await expectInputCleared();
   });
 
