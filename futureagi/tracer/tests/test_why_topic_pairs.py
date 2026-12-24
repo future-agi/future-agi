@@ -604,14 +604,14 @@ def test_the_turns_keep_the_marked_one_in_a_long_conversation():
 
 def _link_guard_agent(project, organization, workspace):
     from simulate.models import AgentDefinition
-    from simulate.models.agent_definition import AgentTypeChoices, ProviderChoices
+    from simulate.models.agent_definition import AgentTypeChoices, ProviderCredentials
 
     return AgentDefinition.no_workspace_objects.create(
         agent_name="Guard Test Agent",
         agent_type=AgentTypeChoices.VOICE,
         inbound=True,
         description="Guard test agent",
-        provider=ProviderChoices.VAPI.value,
+        provider=ProviderCredentials.ProviderType.VAPI.value,
         organization=organization,
         workspace=workspace,
         production_project=project,
