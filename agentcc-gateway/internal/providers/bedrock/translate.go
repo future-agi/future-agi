@@ -268,10 +268,15 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 	}
 
 	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(br.Tools) > 0 {
-		if br.ToolChoice == nil {
-			br.ToolChoice = &bedrockToolChoice{Type: "auto"}
+		// A tool_choice of none is not sent, and it must not be turned into auto
+		// here just to carry the parallel setting.
+		choiceMode, _, _ := classifyToolChoice(req.ToolChoice)
+		if choiceMode != "none" && (br.ToolChoice == nil || br.ToolChoice.Type != "none") {
+			if br.ToolChoice == nil {
+				br.ToolChoice = &bedrockToolChoice{Type: "auto"}
+			}
+			br.ToolChoice.DisableParallelToolUse = true
 		}
-		br.ToolChoice.DisableParallelToolUse = true
 	}
 
 	if schema := extractResponseFormatSchema(req.ResponseFormat); len(schema) > 0 {
