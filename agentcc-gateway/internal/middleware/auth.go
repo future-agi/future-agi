@@ -95,6 +95,8 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The inspection dispatch and the pipeline check the same key again.
+			r = r.WithContext(auth.WithRequestRevocation(r.Context()))
 			// A service principal is created only by the dedicated listener gate.
 			// Keep the same global and org address checks as ordinary keys.
 			if IsInternalService(r.Context()) {

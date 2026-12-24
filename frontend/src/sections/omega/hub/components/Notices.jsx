@@ -23,11 +23,18 @@ function Notice({ icon, tone = "info", title, children, testId }) {
         py: 1.25,
         borderRadius: 1,
         border: "1px solid",
-        borderColor: (t) => toneColor(t, tone === "warning" ? "attention" : tone),
+        borderColor: (t) =>
+          toneColor(t, tone === "warning" ? "attention" : tone),
         bgcolor: "background.paper",
       }}
     >
-      <Box sx={{ color: (t) => toneColor(t, tone === "warning" ? "attention" : tone), mt: 0.125, display: "flex" }}>
+      <Box
+        sx={{
+          color: (t) => toneColor(t, tone === "warning" ? "attention" : tone),
+          mt: 0.125,
+          display: "flex",
+        }}
+      >
         <HubIcon name={icon} size={16} />
       </Box>
       <Box sx={{ minWidth: 0 }}>
@@ -35,7 +42,12 @@ function Notice({ icon, tone = "info", title, children, testId }) {
           {title}
         </Typography>
         {children && (
-          <Typography component="div" typography="s2" color="text.secondary" sx={{ mt: 0.25 }}>
+          <Typography
+            component="div"
+            typography="s2"
+            color="text.secondary"
+            sx={{ mt: 0.25 }}
+          >
             {children}
           </Typography>
         )}
@@ -58,9 +70,17 @@ Notice.propTypes = {
 export function UnrankedNotice({ reason }) {
   const cliReleased = useOmegaPart(OMEGA_PART.HUB_CLI);
   return (
-    <Notice icon="info" tone="warning" title={`Not ranked: ${reason || "other"}`} testId="hub-unranked-notice">
-      A Future AGI maintainer took this entry out of Trending, New and the picks.
-      {cliReleased ? " It still installs and is still found by search." : " It is still found by search."}
+    <Notice
+      icon="info"
+      tone="warning"
+      title={`Not ranked: ${reason || "other"}`}
+      testId="hub-unranked-notice"
+    >
+      A Future AGI maintainer took this entry out of Trending, New and the
+      picks.
+      {cliReleased
+        ? " It still installs and is still found by search."
+        : " It is still found by search."}
     </Notice>
   );
 }
@@ -70,19 +90,30 @@ UnrankedNotice.propTypes = { reason: PropTypes.string };
 // "It still installs by its exact version; the CLI warns." only once a
 // customer can install a CLI with `omega hub` (OMEGA_PART HUB_CLI). Until
 // then nothing installs any version, so the notice says only what happened.
-export function YankedNotice({ version, reason }) {
+// `onlyVersion`: the entry has no other version to use instead.
+export function YankedNotice({ version, reason, onlyVersion = false }) {
   const cliReleased = useOmegaPart(OMEGA_PART.HUB_CLI);
   let text = "The publisher or a Future AGI maintainer withdrew this version.";
   if (reason) text = `Yanked: ${reason}`;
   else if (cliReleased) text = "Yanked.";
   return (
-    <Notice icon="alert" tone="warning" title={`Version ${version} was yanked`} testId="hub-yanked-notice">
+    <Notice
+      icon="alert"
+      tone="warning"
+      title={`Version ${version} was yanked`}
+      testId="hub-yanked-notice"
+    >
       {text}
       {cliReleased && " It still installs by its exact version; the CLI warns."}
+      {onlyVersion && " This entry has no other version to use."}
     </Notice>
   );
 }
 
-YankedNotice.propTypes = { version: PropTypes.string, reason: PropTypes.string };
+YankedNotice.propTypes = {
+  version: PropTypes.string,
+  reason: PropTypes.string,
+  onlyVersion: PropTypes.bool,
+};
 
 export { Notice };

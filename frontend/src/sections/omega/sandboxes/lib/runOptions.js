@@ -187,13 +187,14 @@ export function folderLookup(cwd) {
 }
 
 /**
- * True when the parent's listing proves the folder is missing. An entry of
- * that name that is not marked a directory may be a symlink (EE lists with
- * lstat), so only a missing name counts.
+ * True when the parent's listing proves the folder is missing. A listing that
+ * was cut proves nothing. An entry of that name that is not marked a directory
+ * may be a symlink (EE lists with lstat), so only a missing name counts.
  */
 export function folderMissing(cwd, listing) {
   const lookup = folderLookup(cwd);
-  if (!lookup || !Array.isArray(listing?.entries)) return false;
+  if (!lookup || !Array.isArray(listing?.entries) || listing.truncated)
+    return false;
   return !listing.entries.some((entry) => entry.name === lookup.name);
 }
 

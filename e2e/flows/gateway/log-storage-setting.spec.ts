@@ -29,7 +29,7 @@ test('GW-E2E-084: A gateway admin who reads that request logging is off finds th
       'the gateway config reports the mode off before and after Off is chosen, and a stored mode after the second choice',
     ],
     browserChecks: [
-      'the notice links to the log storage setting, which shows the mode the other admin applied, not the one the page read before',
+      'the notice leads to the log storage setting, which shows the mode the other admin applied, not the one the page read before',
       'the setting shows Off after it is chosen',
       'the setting shows "Raw gateway logs" after the save, and the notice is gone from Logs',
     ],
@@ -49,6 +49,7 @@ test('GW-E2E-084: A gateway admin who reads that request logging is off finds th
     await expect(notice).toBeVisible({ timeout: UI_READY });
     await setMode('raw_050');
     await notice.getByRole('link').click();
+    await page.getByTestId('gateway-logging').getByRole('link', { name: 'Log storage settings' }).click();
 
     const setting = page.getByRole('combobox', { name: 'Log storage mode' });
     await expect(setting).toContainText('Raw gateway logs', { timeout: UI_READY });

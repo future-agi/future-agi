@@ -44,6 +44,7 @@ const SecurityConfigTab = ({
   ipAclOff = null,
   gatewayConfigQuery = undefined,
   onFindGateway = undefined,
+  logStorageRef = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const aclConfig = ipAcl || {};
@@ -296,6 +297,7 @@ const SecurityConfigTab = ({
 
       {gatewayConfigQuery && (
         <GatewayLogStorage
+          boxRef={logStorageRef}
           gatewayConfigQuery={gatewayConfigQuery}
           onFindGateway={onFindGateway}
         />

@@ -14,6 +14,7 @@ import {
   getBillingV2Endpoint,
   normalizeLogStorageMode,
 } from "src/sections/settings/BillingV2/retentionConstants";
+import { getErrorMessage } from "../../settings/integrations/utils";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import {
   gatewayConfigRefreshFailed,
@@ -23,6 +24,7 @@ import {
 const SAVES_NOW =
   "Saves now, separately from Save and activate. Applies to new requests.";
 const READING = "Reading the mode that is applied.";
+const NOT_UPDATED = "Failed to update gateway request log storage";
 const GATEWAY_LOGS_NOTHING =
   "This gateway does not log requests, so nothing is stored in any mode.";
 
@@ -35,6 +37,7 @@ const GATEWAY_LOGS_NOTHING =
 // elsewhere since. So the box asks again each time it opens, and shows and takes
 // a mode only from that answer.
 export default function GatewayLogStorage({
+  boxRef = undefined,
   gatewayConfigQuery,
   onFindGateway = undefined,
 }) {
@@ -87,10 +90,11 @@ export default function GatewayLogStorage({
           : "Gateway request log storage saved, but the applied mode could not be read again",
         { variant: readAgain ? "success" : "warning" },
       );
-    } catch {
-      enqueueSnackbar("Failed to update gateway request log storage", {
-        variant: "error",
-      });
+    } catch (error) {
+      enqueueSnackbar(
+        error?.statusCode ? getErrorMessage(error, NOT_UPDATED) : NOT_UPDATED,
+        { variant: "error" },
+      );
     } finally {
       setSavingMode(null);
     }
@@ -98,6 +102,7 @@ export default function GatewayLogStorage({
 
   return (
     <Box
+      ref={boxRef}
       data-testid="gateway-log-storage-section"
       sx={{ mb: 3, pb: 3, borderBottom: "1px solid", borderColor: "divider" }}
     >
@@ -158,6 +163,8 @@ export default function GatewayLogStorage({
 }
 
 GatewayLogStorage.propTypes = {
+  // For a link that opens the settings at this box.
+  boxRef: PropTypes.shape({ current: PropTypes.any }),
   gatewayConfigQuery: PropTypes.shape({
     data: PropTypes.object,
     dataUpdatedAt: PropTypes.number,

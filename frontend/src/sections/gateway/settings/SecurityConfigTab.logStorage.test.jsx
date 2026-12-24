@@ -266,4 +266,34 @@ describe("SecurityConfigTab gateway request log storage", () => {
     await waitFor(() => expect(select()).toHaveTextContent(OFF));
     expect(select()).toHaveAttribute("aria-disabled", "true");
   });
+
+  it.each([
+    [
+      "the server's reason",
+      {
+        statusCode: 403,
+        code: "upgrade_required",
+        result:
+          "Paid gateway log storage modes require an active Team, Business, or Enterprise plan.",
+      },
+      "Paid gateway log storage modes require an active Team, Business, or Enterprise plan.",
+    ],
+    [
+      "its own message when the server gave no answer",
+      { message: "Network Error", transportCode: "ERR_NETWORK" },
+      "Failed to update gateway request log storage",
+    ],
+  ])("shows %s once when a change is refused", async (_, error, shown) => {
+    get.mockResolvedValue(applied("off"));
+    post.mockRejectedValue(error);
+    render(<Tab />);
+    await waitFor(() => expect(select()).toHaveTextContent(OFF));
+    choose("Raw gateway logs");
+    await waitFor(() =>
+      expect(enqueueSnackbar.mock.calls).toEqual([
+        [shown, { variant: "error" }],
+      ]),
+    );
+    await waitFor(() => expect(select()).toHaveTextContent(OFF));
+  });
 });

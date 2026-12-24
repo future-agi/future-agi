@@ -24,11 +24,6 @@ export function denyRulesHref({ rule, vs, list, item } = {}) {
   return withParams({ tab: "deny-rules", rule, vs, list, item });
 }
 
-/** Org config > Security, which holds the request log storage mode. */
-export function logStorageHref() {
-  return withParams({ tab: "org-config", section: "security" });
-}
-
 const RUN_GUARD_CODES = new Set([
   "agent_envelope_exceeded",
   "agent_run_paused",

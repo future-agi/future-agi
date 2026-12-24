@@ -4,7 +4,33 @@ export function getMCPServerId(server) {
 
 export function getMCPServerToolCount(server) {
   const count = server?.tool_count ?? server?.toolCount ?? server?.tools;
-  return count == null ? null : Number(count);
+  const known = count != null && Number.isFinite(Number(count));
+  return known ? Number(count) : null;
+}
+
+function listedToolCount(serverId, tools) {
+  const listed = (tools || []).filter(
+    (tool) => (tool.server_id || tool.server) === serverId,
+  );
+  return listed.length || null;
+}
+
+export function knownToolCount(server, tools) {
+  return (
+    getMCPServerToolCount(server) ??
+    listedToolCount(getMCPServerId(server), tools)
+  );
+}
+
+export function totalToolCount(status, tools) {
+  const servers = status?.servers || [];
+  if (servers.every((server) => getMCPServerToolCount(server) !== null)) {
+    return Number(status?.tools || 0);
+  }
+  const counts = servers.map((server) => knownToolCount(server, tools));
+  return counts.includes(null)
+    ? null
+    : counts.reduce((total, count) => total + count, 0);
 }
 
 export function getMCPServerStatusLabel(server) {

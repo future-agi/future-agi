@@ -44,7 +44,6 @@ import {
   sectionEnforcement,
 } from "./sectionEnforcement";
 
-// The editor tabs a link opens directly, as ?tab=org-config&section=<tab>.
 const LINKED_TABS = ["budgets", "security"];
 
 // An org cache TTL as the gateway reads it: seconds (Django stores 300 for
@@ -210,22 +209,23 @@ export default function OrgConfigSection() {
   const stacked = useCardLayout();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  // A bounded deep link into the existing editor, not a second form.
+  // A bounded deep link into the existing editor, not a second budget form.
   // Loading/errors below still gate opening; the editor owns write access.
+  const section = searchParams.get("section");
   const linkedTab =
-    searchParams.get("tab") === "org-config" &&
-    LINKED_TABS.includes(searchParams.get("section"))
-      ? searchParams.get("section")
+    searchParams.get("tab") === "org-config" && LINKED_TABS.includes(section)
+      ? section
       : null;
-  const focusAdmission =
-    linkedTab === "budgets" && searchParams.get("focus") === "admission";
+  const focus = searchParams.get("focus");
+  const focusAdmission = linkedTab === "budgets" && focus === "admission";
+  const focusLogStorage = linkedTab === "security" && focus === "log-storage";
   const openedTab = linkedTab ?? editorTab;
   const closeEditor = () => {
     setEditorTab(null);
     if (linkedTab) {
       const next = new URLSearchParams(searchParams);
       next.delete("section");
-      if (focusAdmission) next.delete("focus");
+      if (focusAdmission || focusLogStorage) next.delete("focus");
       setSearchParams(next, { replace: true });
     }
   };
@@ -500,12 +500,14 @@ export default function OrgConfigSection() {
         isSaving={createMutation.isPending}
         defaultTab={openedTab ?? "providers"}
         focusAdmission={focusAdmission}
+        focusLogStorage={focusLogStorage}
       />
 
       <ConfigHistoryDrawer
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
         onActivated={onActivated}
+        activeConfig={activeConfig}
       />
     </Stack>
   );
