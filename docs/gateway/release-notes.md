@@ -295,7 +295,7 @@ again.
 
 ### A model timeout covers the model named with its provider
 
-- A timeout saved for `gpt-4o` (Org config > Routing > Model timeouts, or
+- A timeout saved for `gpt-4o` (Fallbacks or Org config > Routing, or
   `routing.model_timeouts` in `config.yaml`) now also applies to a request for
   `openai/gpt-4o`. Before, only the exact name counted, and the ids the console
   shows carry the provider.
@@ -304,8 +304,8 @@ again.
 - `deepseek/deepseek-r1` on OpenRouter is a name of its own. The first part counts
   as a provider only when that provider serves the call.
 - The shortest limit still ends a call: the provider's own timeout and
-  `server.max_request_timeout` stand above a model timeout. The page now names
-  the shorter one, and does not add a time the gateway cannot read, such as `60`.
+  `server.max_request_timeout` stand above a model timeout. Both pages now name
+  the shorter one, and do not add a time the gateway cannot read, such as `60`.
 
 Proof: `TestModelTimeoutCoversTheModelNamedWithItsProvider`,
 `TestAttemptRunsToTheTimeoutOfTheModelItWasAskedFor`,

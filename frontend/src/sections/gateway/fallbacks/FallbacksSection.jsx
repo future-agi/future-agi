@@ -46,10 +46,15 @@ import {
 } from "./fallbackSwitches";
 import { useFallbackConfig } from "./hooks/useFallbackConfig";
 import {
+  useGatewayConfig,
   useProviderHealth,
   useReloadConfig,
 } from "../providers/hooks/useGatewayConfig";
 import { useGatewayContext } from "../context/useGatewayContext";
+import {
+  isModelTimeout,
+  lowerTimeoutLimits,
+} from "../settings/modelTimeoutLimits";
 import { Glyph } from "../settings/ui";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { dsRadius, dsSize } from "src/theme/ds-tokens";
@@ -537,16 +542,22 @@ const FallbackChainEditor = ({
 // ModelTimeoutsEditor
 // ---------------------------------------------------------------------------
 
-const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
+const ModelTimeoutsEditor = ({ timeouts, onChange, models, gatewayConfig }) => {
   const [requestRemoval, confirmation] = useFallbackRemoval("Save & apply");
   const readOnly = useContext(ReadOnly);
   const [newModel, setNewModel] = useState("");
   const [newTimeout, setNewTimeout] = useState("");
 
   const entries = Object.entries(timeouts || {});
+  const limits = entries.flatMap(([model, timeout]) =>
+    lowerTimeoutLimits(model, timeout, gatewayConfig).map(
+      (text) => `${model}: ${text}`,
+    ),
+  );
+  const unreadable = newTimeout.trim() !== "" && !isModelTimeout(newTimeout);
 
   const handleAdd = () => {
-    if (!newModel || !newTimeout.trim()) return;
+    if (!newModel || !isModelTimeout(newTimeout)) return;
     onChange({ ...timeouts, [newModel]: newTimeout.trim() });
     setNewModel("");
     setNewTimeout("");
@@ -587,7 +598,12 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           No model-specific timeouts. Gateway defaults apply.
         </Typography>
       )}
-      <Stack direction="row" spacing={1} alignItems="flex-end">
+      {limits.map((text) => (
+        <Typography key={text} typography="s2" color="warning.dark">
+          {text}
+        </Typography>
+      ))}
+      <Stack direction="row" spacing={1} alignItems="flex-start">
         <TextField
           select
           size="small"
@@ -609,6 +625,8 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           onChange={(e) => setNewTimeout(e.target.value)}
           placeholder="e.g. 60s, 300s"
           label="Timeout"
+          error={unreadable}
+          helperText={unreadable ? "Use 60s or 2m" : undefined}
           disabled={readOnly}
           sx={{ width: 140 }}
         />
@@ -616,7 +634,7 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           variant="outlined"
           size="small"
           onClick={handleAdd}
-          disabled={readOnly || !newModel || !newTimeout.trim()}
+          disabled={readOnly || !newModel || !isModelTimeout(newTimeout)}
         >
           Add
         </Button>
@@ -663,6 +681,10 @@ const FallbacksSection = () => {
     failureReason: providerFailureReason,
     refetch: refetchProviders,
   } = useProviderHealth(gatewayId);
+  // Only for hints under the model timeouts: without it they are left out.
+  const { data: gatewayConfig } = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const providerError = providerReadError ?? providerFailureReason ?? null;
   const discoveryPending =
     providersPending || providersLoading || (!providerHealth && !providerError);
@@ -1363,12 +1385,13 @@ const FallbacksSection = () => {
         {/* ---- Model Timeouts ---- */}
         <ConfigSection
           title="Model timeouts"
-          subtitle="Override default timeout per model (e.g. longer for reasoning models)"
+          subtitle="Override default timeout per model (e.g. longer for reasoning models). The shortest limit wins: a provider's own timeout and this gateway's maximum still apply."
           testId="fallbacks-section-timeouts"
         >
           <ModelTimeoutsEditor
             timeouts={modelTimeouts}
             models={availableModels}
+            gatewayConfig={gatewayConfig}
             onChange={(t) => updateDraft("model_timeouts", t)}
           />
         </ConfigSection>

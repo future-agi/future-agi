@@ -72,6 +72,7 @@ const DEFAULT_ROUTING = {
 };
 
 let hookReturn;
+let gatewayConfig;
 
 vi.mock("./hooks/useFallbackConfig", () => ({
   useFallbackConfig: () => hookReturn,
@@ -101,12 +102,14 @@ const mockProviderHealth = {
 };
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: gatewayConfig }),
   useProviderHealth: () => providerQuery,
   useReloadConfig: () => ({ mutateAsync: mockReloadConfig, isPending: false }),
 }));
 
 beforeEach(() => {
   mockOrgLevel = 8;
+  gatewayConfig = undefined;
   mockSaveRouting.mockReset();
   mockRefetch.mockReset();
   mockProviderRefetch.mockReset();
@@ -460,6 +463,39 @@ describe("FallbacksSection", () => {
       await userEvent.click(screen.getByText("Model timeouts"));
       expect(screen.getByText("o1: 300s")).toBeInTheDocument();
       expect(screen.getByText("gpt-4o: 60s")).toBeInTheDocument();
+    });
+
+    it("names what ends a call before its model's timeout does", async () => {
+      gatewayConfig = {
+        gateway: { max_request_timeout_ms: 240_000 },
+        providers: {
+          openai: { models: ["gpt-4o", "o1"], default_timeout: 45 },
+        },
+      };
+      render(<FallbacksSection />);
+      await userEvent.click(screen.getByText("Model timeouts"));
+      for (const text of [
+        "o1: openai still stops after 45 s: its own timeout is shorter. Raise it in Providers.",
+        "o1: This gateway stops every request after 4 min.",
+        "gpt-4o: openai still stops after 45 s: its own timeout is shorter. Raise it in Providers.",
+      ]) {
+        expect(screen.getByText(text)).toBeInTheDocument();
+      }
+      expect(screen.queryByText(/^gpt-4o: This gateway/)).toBeNull();
+    });
+
+    it("does not add a time the gateway cannot read", async () => {
+      render(<FallbacksSection />);
+      await userEvent.click(screen.getByText("Model timeouts"));
+      const section = within(screen.getByTestId("fallbacks-section-timeouts"));
+      await userEvent.click(section.getByRole("combobox", { name: "Model" }));
+      await userEvent.click(screen.getAllByRole("option")[0]);
+      const field = section.getByLabelText("Timeout");
+      await userEvent.type(field, "60");
+      expect(field).toHaveAccessibleDescription("Use 60s or 2m");
+      expect(section.getByRole("button", { name: "Add" })).toBeDisabled();
+      await userEvent.type(field, "s");
+      expect(section.getByRole("button", { name: "Add" })).toBeEnabled();
     });
   });
 
