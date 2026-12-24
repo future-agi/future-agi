@@ -91,22 +91,33 @@ func orgAdmissionEstimator(
 		e := admission.WorstCaseOf(rc, &sized, a.Provider, model, lookup, bps, output)
 		switch {
 		case e.Priced:
-			usd := billing.MicrosToUSD(e.Micros)
+			usd, longPrompt := billing.MicrosToUSD(e.Micros), e.LongPrompt
 			if tiered != nil {
 				answers := 1
 				if sized.N != nil {
 					answers = max(*sized.N, 1)
 				}
-				if long, ok := tiered(billing.EstimateInputTokens(&sized), billing.OutputCap(&sized, output)*answers); ok {
-					usd = max(usd, long)
+				in, out := billing.EstimateInputTokens(&sized), billing.OutputCap(&sized, output)*answers
+				if long, ok := tiered(in, out); ok && long > usd {
+					usd, longPrompt = long, longTier(tiered, in, out, long)
 				}
 			}
-			return estimate(budgetplugin.Estimated, usd)
+			call := estimate(budgetplugin.Estimated, usd)
+			call.LongPrompt = longPrompt
+			return call
 		case managed && e.Unpriced:
 			return estimate(budgetplugin.Unpriced, 0)
 		}
 		return estimate(budgetplugin.Unestimated, 0)
 	}
+}
+
+// longTier reports whether usd, the tiered cost of a call, is more than its
+// tokens cost at the rates of a one-token prompt.
+func longTier(tiered func(promptTokens, completionTokens int) (float64, bool), in, out int, usd float64) bool {
+	prompt, ok := tiered(1, 0)
+	call, priced := tiered(1, out)
+	return ok && priced && usd > (float64(in-1)*prompt+call)*(1+1e-9)
 }
 
 // charged is false for an endpoint whose calls the cost plugin records no cost
