@@ -87,8 +87,12 @@ def events(monkeypatch):
         "filter",
         lambda **kwargs: SimpleNamespace(first=lambda: None),
     )
-    monkeypatch.setattr(deep_analysis_state, "set_failed", lambda trace_id: None)
-    monkeypatch.setattr(deep_analysis_state, "clear", lambda trace_id: None)
+    monkeypatch.setattr(
+        deep_analysis_state, "set_failed", lambda trace_id, *, project_id: None
+    )
+    monkeypatch.setattr(
+        deep_analysis_state, "clear", lambda trace_id, *, project_id: None
+    )
 
     @contextmanager
     def reader():

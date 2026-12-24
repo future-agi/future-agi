@@ -27,6 +27,7 @@ from omega_hub.services import (
     email_verification,
     moderation,
     notify,
+    refs,
     waiting,
 )
 
@@ -42,11 +43,11 @@ RESOLUTIONS = (
 MAX_PICKS = 6
 # How to undo a decision that still stands. The outcome of an appeal is only recorded.
 UNSUSPEND = "Unsuspend the publisher on the Publishers page"
+UNDO_YANK = "Undo the yank on the entry's page"
+RANK_LATER = "Rank the entry again on its page when it is public again."
 AFTER_AN_APPEAL = {
-    ("submission", "rejected"): "The publisher can upload the version again.",
     ("entry", "removed"): "Restore the entry on its page.",
     ("entry", "unranked"): "Rank the entry again on its page.",
-    ("version", "yanked"): "Undo the yank on the entry's page.",
     ("publisher", "suspended"): f"{UNSUSPEND}.",
 }
 # The most entries a next step names one by one.
@@ -251,19 +252,57 @@ def appealed(target_type: str, target_id: str) -> dict:
     step = AFTER_AN_APPEAL.get((target_type, state))
     if target_type == "publisher" and state == "active":
         step = _entries_to_restore(Publisher.objects.get(pk=target_id))
+    elif target_type == "submission" and state == "rejected":
+        step = _upload_again(
+            Submission.objects.select_related("publisher").get(pk=target_id)
+        )
     elif target_type == "entry" and state in ("removed", "unlisted"):
-        entry = Entry.objects.select_related("publisher").get(pk=target_id)
-        if state == "unlisted":
-            # Its publisher took it off the list; the lower rank would stay when it comes back.
-            step = None if entry.ranked else AFTER_AN_APPEAL[("entry", "unranked")]
-        elif entry.publisher.suspended_at is not None:
-            step = _unsuspend_first(entry)
-    elif target_type == "version" and state == "yanked":
-        version = Version.objects.get(pk=target_id)
-        if blocklist.is_blocked(version.digest, version.bundle_sha256):
-            # The yank cannot be undone while its files are blocked.
-            step = f"Lift its block on the Blocklist page. {step}"
+        step = _entry_step(Entry.objects.select_related("publisher").get(pk=target_id))
+    elif target_type == "version" and state in ("removed", "yanked"):
+        step = _version_step(
+            Version.objects.select_related("entry__publisher").get(pk=target_id)
+        )
     return {"state": state, "nextStep": step}
+
+
+def _upload_again(submission: Submission) -> str:
+    """What the publisher of a rejected upload can do without being refused again."""
+    again = "upload the version again"
+    if submission.name and refs.version_taken(
+        {"entry__publisher": submission.publisher, "entry__name": submission.name},
+        submission.version,
+    ):
+        again = "upload it with a new version number, because this one is taken"
+    if submission.publisher.suspended_at is not None:
+        return f"{UNSUSPEND}, then the publisher can {again}."
+    return f"The publisher can {again}."
+
+
+def _entry_step(entry: Entry) -> str | None:
+    if entry.status == Entry.Status.UNLISTED:
+        # Its page has nothing to rank then. The lower rank would still be there when a new
+        # version lists it again.
+        return None if entry.ranked else RANK_LATER
+    return _restore_step(entry)
+
+
+def _restore_step(entry: Entry) -> str:
+    if entry.publisher.suspended_at is not None:
+        return _unsuspend_first(entry)
+    return AFTER_AN_APPEAL[("entry", "removed")]
+
+
+def _version_step(version: Version) -> str:
+    """A version is removed with its entry; one that was yanked before is yanked again then."""
+    entry = version.entry
+    if entry.status == Entry.Status.REMOVED:
+        restore = _restore_step(entry)
+        return f"{restore} {UNDO_YANK}." if version.yanked_at else restore
+    # The yank cannot be undone while its files are blocked.
+    blocked = blocklist.is_blocked(version.digest, version.bundle_sha256)
+    lift = "Lift its block on the Blocklist page. " if blocked else ""
+    later = " when it is public again" if entry.status == Entry.Status.UNLISTED else ""
+    return f"{lift}{UNDO_YANK}{later}."
 
 
 def _entries_to_restore(publisher: Publisher) -> str | None:

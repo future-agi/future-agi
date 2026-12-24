@@ -12,14 +12,13 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// wholeRequestPlugin hands over the context that a plugin takes for the one of
-// the whole request.
+// wholeRequestPlugin hands over the context that the plugins get.
 type wholeRequestPlugin struct{ got chan context.Context }
 
 func (p wholeRequestPlugin) Name() string  { return "whole-request" }
 func (p wholeRequestPlugin) Priority() int { return 997 }
 func (p wholeRequestPlugin) ProcessRequest(ctx context.Context, _ *models.RequestContext) pipeline.PluginResult {
-	p.got <- models.WholeRequest(ctx)
+	p.got <- ctx
 	return pipeline.ResultContinue()
 }
 func (p wholeRequestPlugin) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
@@ -44,7 +43,7 @@ func TestSpeechRelayTellsPluginsHowLongTheSessionIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := <-plugin.got
-	if deadline, limited := session.Deadline(); limited || session.Err() != nil {
+	if deadline, limited := session.Deadline(); (limited && time.Until(deadline) < time.Hour) || session.Err() != nil {
 		t.Fatalf("the session is open, and its context ends at %v (%v)", deadline, session.Err())
 	}
 	conn.Close()

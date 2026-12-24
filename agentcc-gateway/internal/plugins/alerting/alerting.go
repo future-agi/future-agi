@@ -296,6 +296,16 @@ func (p *Plugin) Dialer() *egress.Dialer {
 	return p.dialer
 }
 
+// Sender returns the plugin's background alert sender so other alert
+// producers (such as spend anomaly alerts) share its concurrency bounds,
+// panic recovery, and graceful shutdown drain.
+func (p *Plugin) Sender() *alertpkg.Sender {
+	if p == nil {
+		return nil
+	}
+	return p.sender
+}
+
 func (p *Plugin) Name() string         { return "alerting" }
 func (p *Plugin) Priority() int        { return 997 }
 func (p *Plugin) IsPostParallel() bool { return true } // Metrics recording, safe to parallelize.
@@ -303,7 +313,7 @@ func (p *Plugin) IsPostParallel() bool { return true } // Metrics recording, saf
 // ProcessRequest notes the request as in progress and reports the pause before
 // it.
 func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	p.reportPauses(rc, p.inProgress.begin(models.WholeRequest(ctx), rc))
+	p.reportPauses(rc, p.inProgress.begin(ctx, rc))
 	return pipeline.ResultContinue()
 }
 

@@ -1,0 +1,22 @@
+case_key: livekit_front_desk
+name: LiveKit Front Desk voice agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: livekit-front-desk-agentcc
+  source_fingerprint: 5b17c397a475b356a25063d430d970f3f8868c9947a6e041c76c701a07e6747d
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: voice_providers/livekit-front-desk-agentcc
+agent:
+  connector: auto
+  credentials:
+  - livekit-voice
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14907
+  reason: compose_interpolation_unsupported_path

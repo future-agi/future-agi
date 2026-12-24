@@ -436,6 +436,19 @@ class InitKeysTests(unittest.TestCase):
         self.assertEqual(settings["OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"], "prod-1")
         self.assertEqual(settings["OMEGA_SQUAD_DELEGATION_KEY_ID"], "prod-1")
 
+    def test_the_settings_name_the_keys_that_are_there(self) -> None:
+        names = {"OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", "OMEGA_SQUAD_DELEGATION_KEY_ID"}
+        for made_as, asked in (("selfhost-1", "prod-1"), ("prod-1", None)):
+            with self.subTest(made_as=made_as, asked=asked):
+                folder = str(self.folder / made_as)
+                self.assertEqual(self.run_script(folder, made_as).returncode, 0)
+                result = self.run_script(folder, *([asked] if asked else []))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                settings = dict(line.split("=", 1) for line in result.stdout.splitlines())
+                printed = {settings[name] for name in names & set(settings)}
+                self.assertEqual(printed, {made_as} - {"selfhost-1"})
+                self.assertEqual("keep their name" in result.stderr, asked is not None)
+
     def test_a_second_run_changes_nothing(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
         before = {file.name: file.read_bytes() for file in self.folder.iterdir()}
@@ -474,17 +487,22 @@ class InitKeysTests(unittest.TestCase):
     def test_a_lock_that_stays_is_named(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
         lock = self.folder / ".lock"
-        lock.mkdir()
+        lock.touch()
         shims = self.folder.parent / "shims"
         shims.mkdir()
         (shims / "sleep").write_text("#!/bin/sh\n")  # a minute that takes no time
-        (shims / "sleep").chmod(0o700)
+        # Ubuntu 26.04's can tell two callers at once that they made the folder.
+        (shims / "mkdir").write_text(
+            '#!/bin/sh\nfor last; do :; done\n/bin/mkdir "$@" 2>/dev/null || [ -e "$last" ]\n'
+        )
+        for shim in shims.iterdir():
+            shim.chmod(0o700)
         path = f"{shims}{os.pathsep}{os.environ['PATH']}"
         with unittest.mock.patch.dict(os.environ, PATH=path):
             result = self.run_script()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"remove {lock}", result.stderr)
-        self.assertTrue(lock.is_dir())
+        self.assertTrue(lock.is_file())
 
     def test_a_file_an_interrupted_run_left_empty_is_made_again(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
@@ -653,7 +671,6 @@ class KeyCopyTests(unittest.TestCase):
             # Names and secrets in each other's place.
             ("OMEGA_HOST_EVENTS_SECRETS_FILE", str(swapped)),
             ("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", secret),
-            ("OMEGA_HOST_EVENTS_KEY_ID", secret),
             ("OMEGA_SQUAD_DELEGATION_KEY_ID", secret),
         ):
             with self.subTest(setting=setting):
@@ -671,6 +688,22 @@ class KeyCopyTests(unittest.TestCase):
                     (1000, "omega_ee_keys"),
                 ):
                     self.assertEqual(self.read_as(user, volume), {}, volume)
+
+    def test_a_wrong_key_name_of_future_agi_alone_leaves_omega_on(self) -> None:
+        for files, app_user in ((files, user) for files, _, user in STACKS):
+            with self.subTest(files=files):
+                self.assertEqual(self.copy_keys(files).returncode, 0)
+                result = self.copy_keys(files, OMEGA_HOST_EVENTS_KEY_ID="another-key")
+                said = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, said)
+                self.assertRegex(said, r"\bOMEGA_HOST_EVENTS_KEY_ID\b")
+                self.assertNotIn("another-key", said)
+                self.assertNotIn(
+                    "host-events-secret", self.read_as(app_user, "omega_app_keys")
+                )
+                self.assertIn("jwks.json", self.read_as(1000, "omega_gateway_keys"))
+                base = ("-p", self.project, "--profile", "omega", "--profile", "omega-ee")
+                _compose(self.project_dir, files, *base, "down", "-v")
 
     def test_future_agi_starts_when_the_copy_is_refused(self) -> None:
         keyring = Path(self.settings["OMEGA_HOST_EVENTS_SECRETS_FILE"]).read_text()
@@ -713,7 +746,8 @@ class KeyCopyTests(unittest.TestCase):
                     for volume in copy["volumes"]
                     if volume["type"] == "volume"
                 }
-                stack = self.project_dir / "stack.json"
+                # One for each stack: the clean-up after a failure reads it again.
+                stack = self.project_dir / f"{Path(files[0]).stem}.json"
                 stack.write_text(
                     json.dumps({"services": services, "volumes": volumes})
                 )

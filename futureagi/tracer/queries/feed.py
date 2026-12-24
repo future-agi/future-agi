@@ -3942,8 +3942,8 @@ def _fetch_trend_metrics(
         project_id, cluster_source, prev_start, cur_start, omega=omega
     )
 
-    cur_numerator = len(set(cur_traces)) if omega else len(cur_traces)
-    prev_numerator = len(set(prev_traces)) if omega else len(prev_traces)
+    cur_numerator = len(set(cur_traces))
+    prev_numerator = len(set(prev_traces))
     cur_err_rate = (100.0 * cur_numerator / cur_total) if cur_total else 0.0
     prev_err_rate = (100.0 * prev_numerator / prev_total) if prev_total else 0.0
 
@@ -4846,7 +4846,9 @@ def get_deep_analysis(
         .order_by("-analysis_date")
         .first()
     )
-    status = deep_analysis_state.status(str(trace_id), has_analysis=bool(analysis))
+    status = deep_analysis_state.status(
+        str(trace_id), project_id=project_id, has_analysis=bool(analysis)
+    )
 
     if not analysis or status != "done":
         return DeepAnalysisResponse(
@@ -4936,7 +4938,7 @@ def dispatch_deep_analysis(
     # Atomic claim (cache.add): a second click while a run is in flight gets
     # False and returns ``running`` without re-dispatching. ``force`` re-runs
     # even mid-flight (the marker is already set, so the guard is skipped).
-    claimed = deep_analysis_state.set_running(str(trace_id))
+    claimed = deep_analysis_state.set_running(str(trace_id), project_id=project_id)
     if not claimed and not force:
         return DeepAnalysisDispatchResponse(status="running", trace_id=str(trace_id))
 

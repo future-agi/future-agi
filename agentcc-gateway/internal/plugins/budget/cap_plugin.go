@@ -81,6 +81,7 @@ func (p *Plugin) reserveCaps(ctx context.Context, rc *models.RequestContext) (re
 	case "exhausted":
 		st.done.Store(true)
 		stampRefusal(rc, res.Level, "daily", a.period, "block")
+		a.quoteLongPrompt = a.quoteLongPrompt && res.Available > 0 // else no prompt is short enough
 		return p.dailyCapBlock(a, res.Level)
 	default:
 		st.done.Store(true)
@@ -102,7 +103,9 @@ func (p *Plugin) dailyCapBlock(a *Admission, level string) *models.APIError {
 		message = "daily model-spend cap: the available daily budget could not cover this request in the period that reset at " + reset.Format(time.RFC3339) + ". Retry against the new period."
 	}
 	// The ledger also refuses requests that cannot fit in an unused bucket.
-	message += " If this request is larger than the cap, reduce the request or raise the cap."
+	// The text gives no amount: the caller may be an agent that an
+	// administrator set the cap for.
+	message += longPromptReason(a.quoteLongPrompt) + " If this request is larger than the cap, reduce the request or raise the cap."
 	return a.Refusal(withBudgetRefusal(orgBudgetExceeded("daily model-spend cap", "daily", message), dailyCapRefusalCause, "daily", reset, now), "daily", level)
 }
 

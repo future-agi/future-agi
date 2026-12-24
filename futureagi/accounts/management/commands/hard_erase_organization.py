@@ -10,10 +10,14 @@ from accounts.models.organization import Organization
 from accounts.services.gateway_content import (
     remove_gateway_content,
     resume_gateway_content,
+    still_refused,
 )
 from accounts.services.hard_erase import HardEraseRefused
 from accounts.services.offboarding import hard_erase_organization
 from tfc.routers import force_primary
+
+# How long _is_there waits for a transaction that holds the row.
+_LOCK_TIMEOUT = "5s"
 
 
 def _parse_uuid(raw: str, label: str) -> uuid.UUID:
@@ -27,11 +31,16 @@ def _parse_uuid(raw: str, label: str) -> uuid.UUID:
 
 
 def _is_there(organization_id: str) -> bool | None:
-    """Whether the organization still exists, or None when the database does not say."""
+    """Whether the organization still exists, or None when the database does not
+    say. When the connection was lost at the commit, the database can still be at
+    work on it: it holds the row until it is done."""
     for _ in range(2):
         try:
-            with force_primary():
-                return Organization._base_manager.filter(pk=organization_id).exists()
+            with force_primary(), transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
+                rows = Organization._base_manager.select_for_update()
+                return bool(rows.filter(pk=organization_id).values_list("pk"))
         except Error:
             # What failed before can have cost the connection: try a new one.
             connection.close_if_unusable_or_obsolete()
@@ -129,24 +138,25 @@ class Command(BaseCommand):
                 f"repeat it: {type(exc).__name__}: {exc}",
                 returncode=1,
             ) from exc
-        if gateway == "skipped":
+        if gateway == "skipped" or there is False:
             return
-        # The gateway confirmed, and the commit failed.
+        # The gateway confirmed, and the commit failed or was cut off.
         if there:
-            resume_gateway_content(target_id)
-        if not isinstance(exc, Error):
-            return
-        if there:
-            raise CommandError(
+            text = (
                 "The database did not take the erase, so the organization is still "
                 "there, but its files and responses in the gateway are gone. "
-                f"Run this again to finish. {exc}",
-                returncode=1,
-            ) from exc
-        raise CommandError(
-            "The files and responses in the gateway are gone, but the database does "
-            "not answer, so it is not known whether it took the erase. Run this again "
-            "when it answers: that finishes the erase, or says that the organization "
-            f"is not found. {exc}",
-            returncode=1,
-        ) from exc
+                "Run this again to finish"
+            )
+            if not resume_gateway_content(target_id):
+                text += f". {still_refused(target_id)}"
+        else:
+            text = (
+                "The files and responses in the gateway are gone, but it is not known "
+                "whether the database took the erase: it does not answer, or it is "
+                "still at work on it. Run this again in a few minutes: that finishes "
+                "the erase, or says that the organization is not found. If it is "
+                f"still there: {still_refused(target_id)}"
+            )
+        if isinstance(exc, Exception):
+            raise CommandError(f"{text}. {exc}", returncode=1) from exc
+        self.stderr.write(text)

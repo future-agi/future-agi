@@ -734,17 +734,20 @@ fi
 DISTRIBUTED_DETECTED=0
 compose_file_setting=$(env_value COMPOSE_FILE "")
 
+# What stands between two files in COMPOSE_FILE.
+compose_path_separator=$(compose_env_value COMPOSE_PATH_SEPARATOR ":")
+
 # COMPOSE_FILE with its docker-compose.yml entry swapped for
 # docker-compose.distributed.yml, other entries (overrides) kept. Prints nothing
 # when the setting lists no docker-compose.yml.
 swap_to_distributed_compose() {
-  local entry out="" found=0 IFS=':'
+  local entry out="" found=0 IFS="$compose_path_separator"
   for entry in $1; do
     if [[ "${entry##*/}" == docker-compose.yml ]]; then
       entry="${entry%docker-compose.yml}docker-compose.distributed.yml"
       found=1
     fi
-    out+="${out:+:}${entry}"
+    out+="${out:+$compose_path_separator}${entry}"
   done
   if (( found == 1 )); then printf '%s' "$out"; fi
 }
@@ -832,7 +835,7 @@ record_mode() {
 
 # Succeeds when SETTING lists only compose files the installer writes there.
 compose_setting_is_ours() { # SETTING
-  local item IFS=':'
+  local item IFS="$compose_path_separator"
   for item in $1; do
     case "$item" in
       docker-compose.yml | docker-compose.distributed.yml) ;;
@@ -843,9 +846,9 @@ compose_setting_is_ours() { # SETTING
   return 0
 }
 
-# Append ENTRY to colon-separated LIST if not already present.
-append_colon_entry() { # LIST ENTRY
-  local list="$1" entry="$2" item IFS=':'
+# Append ENTRY to LIST, as COMPOSE_FILE lists files, if not already present.
+append_file_entry() { # LIST ENTRY
+  local list="$1" entry="$2" item IFS="$compose_path_separator"
   for item in $list; do
     if [[ "$item" == "$entry" ]]; then
       printf '%s' "$list"
@@ -853,7 +856,7 @@ append_colon_entry() { # LIST ENTRY
     fi
   done
   if [[ -n "$list" ]]; then
-    printf '%s:%s' "$list" "$entry"
+    printf '%s%s%s' "$list" "$compose_path_separator" "$entry"
   else
     printf '%s' "$entry"
   fi
@@ -897,7 +900,7 @@ if (( WITH_OMEGA == 1 )); then
     omega_overlay="deploy/docker-compose.omega.standalone.yml"
     omega_base_compose="${compose_file_setting:-docker-compose.yml}"
   fi
-  omega_compose_setting=$(append_colon_entry "$omega_base_compose" "$omega_overlay")
+  omega_compose_setting=$(append_file_entry "$omega_base_compose" "$omega_overlay")
   if [[ "$omega_compose_setting" != "$compose_file_setting" ]]; then
     new_compose_setting="$omega_compose_setting"
   fi
@@ -918,8 +921,6 @@ if (( WITH_OMEGA == 1 )); then
 fi
 if omega_is_selected; then omega_prepare_keys; fi
 
-compose_path_separator=$(compose_env_value COMPOSE_PATH_SEPARATOR ":")
-
 # Whether a COMPOSE_FILE setting lists the override file, however it writes it.
 lists_override_file() { # SETTING
   local entry IFS="$compose_path_separator"
@@ -938,7 +939,7 @@ final_compose_setting="${new_compose_setting:-$compose_file_setting}"
 if [[ -n "$final_compose_setting" && -f docker-compose.override.yml ]] \
    && ! lists_override_file "$final_compose_setting"; then
   if [[ -z "$compose_file_setting" ]] && compose_setting_is_ours "$new_compose_setting"; then
-    new_compose_setting+=":docker-compose.override.yml"
+    new_compose_setting+="${compose_path_separator}docker-compose.override.yml"
     if (( DISTRIBUTED == 1 )); then distributed_setting="$new_compose_setting"; fi
     ok "docker-compose.override.yml goes into COMPOSE_FILE too"
   elif ! lists_override_file "${COMPOSE_FILE:-}"; then

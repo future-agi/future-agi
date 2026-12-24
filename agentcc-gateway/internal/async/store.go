@@ -111,6 +111,11 @@ type Job struct {
 	// restores RequestContext.CustomMetadataKeys before running the pipeline.
 	CallerMetadataKeys []string `json:"caller_metadata_keys,omitempty"`
 
+	// Routing records the validated routing preferences parsed from the
+	// request body (provider, models, route, plugins, transforms, etc.) so
+	// another replica claiming this job preserves the caller's routing rules.
+	Routing *models.RoutingOptions `json:"routing,omitempty"`
+
 	// Principal is who owns the job, from the verified key at submission,
 	// never a client header: "org:<id>" for a key with an org, "key:<id>" for
 	// a key without one. Empty only where key auth is explicitly off.
@@ -347,6 +352,23 @@ func (s *Store) GetForPrincipalErr(id, principal string) (*Job, error) {
 	return job.snapshot(), nil
 }
 
+func cloneRoutingOptions(r *models.RoutingOptions) *models.RoutingOptions {
+	if r == nil {
+		return nil
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		cp := *r
+		return &cp
+	}
+	var cp models.RoutingOptions
+	if err := json.Unmarshal(raw, &cp); err != nil {
+		fallback := *r
+		return &fallback
+	}
+	return &cp
+}
+
 // snapshot returns a shallow copy of the Job safe for reading outside the lock.
 // It leaves out the executor and the cancel function: only the worker runs a
 // job, and only removing it (remove) stops one.
@@ -354,6 +376,7 @@ func (j *Job) snapshot() *Job {
 	cp := *j
 	cp.Exec = nil
 	cp.CallerMetadataKeys = slices.Clone(j.CallerMetadataKeys)
+	cp.Routing = cloneRoutingOptions(j.Routing)
 	cp.CancelFn = nil // don't leak cancel function
 	if j.Metadata != nil {
 		cp.Metadata = make(map[string]string, len(j.Metadata))

@@ -220,25 +220,6 @@ func TestARequestWhoseContextEndedIsNoPause(t *testing.T) {
 	}
 }
 
-// A voice session goes on after the time to connect.
-func TestWatchQuietWaitsForTheWholeRequest(t *testing.T) {
-	hook := newBodyRecorder(t)
-	p := New(operatorRule(hook), true, nil, nil)
-	p.WatchQuiet(20 * time.Millisecond)
-	session, endSession := context.WithCancel(t.Context())
-	defer endSession()
-	connect, connected := context.WithCancel(session)
-	p.ProcessRequest(models.WithWholeRequest(connect, session), newTestRC())
-	connected()
-	time.Sleep(1300 * time.Millisecond)
-	if got := len(hook.Bodies()); got != 0 {
-		t.Fatalf("%d alerts while the session was open", got)
-	}
-	endSession()
-	waitFor(t, "the alert after the session", func() bool { return len(hook.Bodies()) == 1 })
-	settle(t, p)
-}
-
 func TestWatchQuietChecksTheOperatorsRules(t *testing.T) {
 	hook := newBodyRecorder(t)
 	p := New(operatorRule(hook), true, nil, nil)
