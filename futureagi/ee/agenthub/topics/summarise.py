@@ -69,10 +69,6 @@ BASE_TOKENS = 700
 TOKENS_PER_LENS = 200
 MAX_TOKENS = 4000
 MAX_LENSES = (MAX_TOKENS - BASE_TOKENS) // TOKENS_PER_LENS
-# Room on top for a model that thinks before it answers: its thinking counts
-# against the cap, and a reply cut short is paid for and lost, as a session is
-# read in one call. Room that is not used costs nothing.
-THINKING_TOKENS = 2000
 # What all the lenses may take of the prompt together: room for 8 lenses,
 # each asking QUESTION_CHARS with 20 labels of LABEL_CHARS.
 LENS_CHARS = 24_000
