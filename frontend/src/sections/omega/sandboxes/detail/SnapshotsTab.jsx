@@ -27,12 +27,7 @@ import SandboxErrorState from "../components/SandboxErrorState";
 import SandboxIcon from "../components/SandboxIcon";
 import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
-import {
-  formatDateTime,
-  formatDuration,
-  shortId,
-  timeAgo,
-} from "../lib/format";
+import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
 import { sandboxPath } from "../lib/links";
 import { sandboxErrorText } from "../lib/offerCopy";
 import { deletedLine, deleteEach, lateLine } from "../lib/oldSnapshots";
@@ -85,7 +80,8 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
       },
     },
   );
-  const submit = () => restore.press(name.trim() ? { name: name.trim() } : {});
+  const submit = () =>
+    restore.press(name.trim() ? { name: name.trim() } : {});
   return (
     <ClosableDialog
       open
@@ -180,9 +176,7 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
       data-testid="snapshot-delete-dialog"
     >
       <DialogTitle sx={{ typography: "m3" }}>Delete snapshot</DialogTitle>
-      <DialogContent
-        sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
-      >
+      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
         <Typography typography="s1" color="text.secondary">
           Permanently delete snapshot{" "}
           <Box component="span" sx={mono}>
@@ -256,7 +250,7 @@ export default function SnapshotsTab({ sandbox }) {
     () =>
       Array.isArray(snapshots.data)
         ? snapshots.data
-        : snapshots.data?.snapshots ?? [],
+        : (snapshots.data?.snapshots ?? []),
     [snapshots.data],
   );
 
