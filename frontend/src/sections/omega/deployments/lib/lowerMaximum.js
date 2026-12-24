@@ -15,18 +15,22 @@ const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const counted = (n, one) =>
   n ? `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}` : "";
 
-/** What is out of reach until the maximum is raised again; "" when nothing is. */
+/**
+ * What is out of reach until the maximum is raised again; "" when nothing is.
+ * The server counts what was started through the public address, and goes on
+ * counting what was deleted since.
+ */
 function storedSentence({ conversations, runs }, from, to) {
   const known = isCount(conversations) && isCount(runs);
   if (known && conversations + runs === 0) return "";
+  const started = [counted(conversations, "conversation"), counted(runs, "run")]
+    .filter(Boolean)
+    .join(" and ");
+  const were = conversations + runs === 1 ? "was" : "were";
   const what = known
-    ? [counted(conversations, "conversation"), counted(runs, "run")]
-        .filter(Boolean)
-        .join(" and ")
-    : "Conversations and runs";
-  const single = known && conversations + runs === 1;
-  const are = single ? "is" : "are";
-  return `${what} ${known ? are : "may be"} stored on replicas that will be switched off. ${single ? "It" : "They"} cannot be opened while the maximum is ${to}. Nothing stored is deleted: set the maximum back to ${from} to open ${single ? "it" : "them"} again.`;
+    ? `At least ${started} ${were} started on replicas that will be switched off, deleted ones included.`
+    : "Conversations and runs may be stored on replicas that will be switched off.";
+  return `${what} What is stored there cannot be opened while the maximum is ${to}. Nothing is deleted: set the maximum back to ${from} to open it again.`;
 }
 
 /** What does not come back: `calls` is null when the server cannot tell. */
