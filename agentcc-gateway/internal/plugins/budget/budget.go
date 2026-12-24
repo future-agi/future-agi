@@ -41,7 +41,7 @@ type Plugin struct {
 	nativePolicy NativePolicyPreparer // injected before serving; nil refuses native quotes
 	capStore     *redisstate.CapHoldStore
 	capStates    sync.Map
-	trackerHolds sync.Map // *models.RequestContext -> *budgetpkg.Reservation
+	trackerHolds sync.Map // *models.RequestContext -> []*budgetpkg.Reservation
 	orgHolds     sync.Map // *models.RequestContext -> *orgBudgetReservation
 	orgHoldSeq   atomic.Uint64
 	tracker      *budgetpkg.Tracker
@@ -412,10 +412,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 
 		if hold != nil {
-			p.trackerHolds.Store(rc, hold)
-			rc.AddFinalizer(func() {
-				p.releaseTrackerHolds(rc)
-			})
+			p.addTrackerHold(rc, hold)
 		}
 	}
 
@@ -832,9 +829,22 @@ func (p *Plugin) getCounterSpend(bc *orgBudgetCounter, period string, now time.T
 	return bc.totalSpend, ms
 }
 
+func (p *Plugin) addTrackerHold(rc *models.RequestContext, hold *budgetpkg.Reservation) {
+	if prev, loaded := p.trackerHolds.Load(rc); loaded {
+		p.trackerHolds.Store(rc, append(prev.([]*budgetpkg.Reservation), hold))
+		return
+	}
+	p.trackerHolds.Store(rc, []*budgetpkg.Reservation{hold})
+	rc.AddFinalizer(func() {
+		p.releaseTrackerHolds(rc)
+	})
+}
+
 func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {
 	if v, ok := p.trackerHolds.LoadAndDelete(rc); ok {
-		v.(*budgetpkg.Reservation).Release()
+		for _, hold := range v.([]*budgetpkg.Reservation) {
+			hold.Release()
+		}
 	}
 }
 
@@ -1342,7 +1352,7 @@ func extractIdentity(rc *models.RequestContext) identity {
 			}
 			return rc.SpendModel()
 		}(),
-		tags:  extractTags(rc),
+		tags: extractTags(rc),
 	}
 	if id.team == "" {
 		id.team = rc.Metadata["rbac_team"]

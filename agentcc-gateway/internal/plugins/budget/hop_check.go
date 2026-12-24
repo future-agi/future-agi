@@ -55,14 +55,7 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 			return trackerBudgetBlock(scope, msg, result.BlockedPeriod, result.BlockedPeriodStart, p.clock())
 		}
 		if hold != nil {
-			if prev, loaded := p.trackerHolds.Load(rc); loaded {
-				p.trackerHolds.Store(rc, append(prev.([]*budgetpkg.Reservation), hold))
-			} else {
-				p.trackerHolds.Store(rc, []*budgetpkg.Reservation{hold})
-				rc.AddFinalizer(func() {
-					p.releaseTrackerHolds(rc)
-				})
-			}
+			p.addTrackerHold(rc, hold)
 		}
 	}
 	if p.tenantStore == nil {

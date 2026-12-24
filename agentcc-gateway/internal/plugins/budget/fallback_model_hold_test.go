@@ -22,7 +22,7 @@ func TestCheckHop_HoldsFallbackModelPerModelBudgetConcurrently(t *testing.T) {
 			},
 		},
 	})
-	p := New(tr, nil, true)
+	p := New(tr, nil, true, nil)
 	p.SetAdmissionEstimator(func(_ context.Context, _ *models.RequestContext, _ Attempt) CallEstimate {
 		return CallEstimate{State: Estimated, USD: 3.0}
 	})
@@ -75,7 +75,7 @@ func TestProcessRequest_ScheduledReplayHoldsFallbackModelBudget(t *testing.T) {
 			},
 		},
 	})
-	p := New(tr, nil, true)
+	p := New(tr, nil, true, nil)
 	p.SetAdmissionEstimator(func(_ context.Context, _ *models.RequestContext, _ Attempt) CallEstimate {
 		return CallEstimate{State: Estimated, USD: 3.0}
 	})
