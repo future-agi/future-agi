@@ -82,18 +82,25 @@ const STATUS_CONFIG = {
 // Invoices nobody can or needs to pay.
 const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
 
-// A payment stays "paid" when the bank questions it, and when it is given back,
-// in whole or in part.
+// A payment stays "paid" when it is given back, in whole or in part, and when
+// the bank questioned it. How a dispute ended is not in the list, so the words
+// hold for one that is over too.
 function invoiceStatus(inv) {
-  if (inv.disputed) return { ...STATUS_CONFIG.open, label: "Disputed" };
-  if (inv.amount_refunded > 0) {
+  const refund =
+    inv.amount_refunded > 0 &&
+    (inv.amount_refunded < inv.total ? "Partly refunded" : "Refunded");
+  if (inv.disputed) {
     return {
-      ...STATUS_CONFIG.draft,
-      label: inv.amount_refunded < inv.total ? "Partly refunded" : "Refunded",
+      ...STATUS_CONFIG.open,
+      label: refund ? `${refund}, was disputed` : "Was disputed",
     };
   }
+  if (refund) return { ...STATUS_CONFIG.draft, label: refund };
   return STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
 }
+
+const OLDER_PAYMENTS_TEXT =
+  "Only the most recent payments are listed. Ask support for the receipt of an older one.";
 
 export function formatBillingPeriod(period) {
   if (typeof period !== "string") return period ?? "";
@@ -638,14 +645,15 @@ function InvoiceHistory() {
   }
 
   const invoices = history?.invoices || [];
-  // The payment provider's own invoices are missing from the list.
+  // The payment provider's own invoices, or only card payments, are missing.
   const incomplete = !history || history.incomplete === true;
+  const missing = history?.missing === "payments" ? "payments" : "invoices";
 
   // A list that could not be read must not say "No invoices yet".
   if (incomplete && invoices.length === 0) {
     return (
       <LoadFailedState
-        title="Invoices couldn't be loaded"
+        title={`${missing === "payments" ? "Payments" : "Invoices"} couldn't be loaded`}
         onRetry={refetch}
         retrying={isRefetching}
       />
@@ -657,8 +665,16 @@ function InvoiceHistory() {
       <Section variant="panel" sx={{ p: 0 }}>
         <EmptyState
           icon="solar:document-text-linear"
-          title="No invoices yet"
-          description="An invoice appears here as soon as it is issued."
+          title={
+            history.older_payments_left_out
+              ? "No recent invoices or payments"
+              : "No invoices yet"
+          }
+          description={
+            history.older_payments_left_out
+              ? OLDER_PAYMENTS_TEXT
+              : "An invoice appears here as soon as it is issued."
+          }
           sx={{ pt: 6, pb: 6 }}
         />
       </Section>
@@ -685,7 +701,7 @@ function InvoiceHistory() {
             </Button>
           }
         >
-          Some invoices couldn&apos;t be loaded.
+          Some {missing} couldn&apos;t be loaded.
         </Alert>
       )}
       <Table size="small">
@@ -717,8 +733,7 @@ function InvoiceHistory() {
       </Table>
       {history.older_payments_left_out && (
         <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-          Only the most recent payments are listed. Ask support for the receipt
-          of an older one.
+          {OLDER_PAYMENTS_TEXT}
         </Typography>
       )}
     </TableContainer>

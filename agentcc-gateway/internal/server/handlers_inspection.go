@@ -145,7 +145,7 @@ func completeTextRequest(req *models.ChatCompletionRequest) bool {
 }
 
 func completeTextMessage(message models.Message) bool {
-	if len(message.ToolCalls) > 0 || message.ToolCallID != "" || presentJSON(message.ThinkingBlocks) || message.ReasoningContent != "" || presentJSON(message.Annotations) {
+	if message.HasCalls() || message.ToolCallID != "" || presentJSON(message.ThinkingBlocks) || message.ReasoningContent != "" || presentJSON(message.Annotations) {
 		return false
 	}
 	return message.ParsedContent().StrictText

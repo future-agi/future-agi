@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -18,6 +18,9 @@ import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
 
 const SPEND_LIMIT_ENDPOINT = () => getBillingV2Endpoint("spendLimit");
+
+const LIMIT_EDIT_REASON =
+  "Only an organization Owner or Admin can change the spend limit.";
 
 const LIMIT_QUERY = {
   queryKey: ["v2-spend-limit"],
@@ -77,6 +80,8 @@ export default function SpendLimitCard() {
     select: limitPausesUsage,
   });
   const { canEdit } = useGatewayAdmin();
+  const reasonId = useId();
+  const describedBy = canEdit ? undefined : reasonId;
   const { data: billingPackage } = useQuery({
     queryKey: ["deployment-info"],
     queryFn: () => axios.get(getBillingV2Endpoint("deploymentInfo")),
@@ -102,6 +107,8 @@ export default function SpendLimitCard() {
   const readAgain = () => {
     queryClient.invalidateQueries({ queryKey: LIMIT_QUERY.queryKey });
     queryClient.invalidateQueries({ queryKey: BUDGETS_QUERY.queryKey });
+    // The page's notices name a pause that this limit can start or end.
+    queryClient.invalidateQueries({ queryKey: ["v2-notifications"] });
   };
   const showError = (err) => {
     const msg =
@@ -239,6 +246,11 @@ export default function SpendLimitCard() {
             Set a hard monthly USD cap across your organization&apos;s billable
             usage.
           </Typography>
+          {!canEdit && (
+            <Typography id={reasonId} variant="caption" color="text.secondary">
+              {LIMIT_EDIT_REASON}
+            </Typography>
+          )}
         </Box>
 
         {suggestedHardCap != null && (
@@ -248,7 +260,9 @@ export default function SpendLimitCard() {
             {currentHardCap != null
               ? ` (current limit: ${fCurrency(currentHardCap)})`
               : ""}
-            . Save below to apply this limit before enabling your add-on.
+            {canEdit
+              ? ". Save below to apply this limit before enabling your add-on."
+              : ". Ask an organization Owner or Admin to save it before the add-on is enabled."}
           </Alert>
         )}
 
@@ -293,14 +307,21 @@ export default function SpendLimitCard() {
               setHardCapInput(e.target.value);
               setErrorMessage("");
             }}
+            disabled={!canEdit}
             sx={{ maxWidth: 260 }}
-            inputProps={{ "aria-label": "Monthly hard cap (USD)" }}
+            inputProps={{
+              "aria-label": "Monthly hard cap (USD)",
+              "aria-describedby": describedBy,
+            }}
           />
           <Button
             variant="contained"
             size="small"
             onClick={handleSave}
-            disabled={isSaving || (!trimmedInput && !canClearViaSave)}
+            aria-describedby={describedBy}
+            disabled={
+              !canEdit || isSaving || (!trimmedInput && !canClearViaSave)
+            }
             sx={{ whiteSpace: "nowrap" }}
           >
             {saveMutation.isPending ? "Saving..." : "Save spend limit"}
@@ -311,7 +332,8 @@ export default function SpendLimitCard() {
               color="inherit"
               size="small"
               onClick={handleRemove}
-              disabled={isSaving}
+              aria-describedby={describedBy}
+              disabled={!canEdit || isSaving}
               sx={{ whiteSpace: "nowrap" }}
             >
               Remove limit

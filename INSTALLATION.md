@@ -245,6 +245,11 @@ Standalone's start-up summary (`docker compose logs app`) marks it UNSAFE.
 Team invites work without email too: the invite dialog returns a link for each
 invitee for you to share. To have them emailed, see [Email](#email).
 
+Public sign-up closes once the first account exists, so everyone else comes in
+by invite. `SIGNUP_MODE=open` in `.env`, followed by `docker compose up -d`, opens
+the sign-up API again to anyone who can reach it. The sign-up page still leads to
+the sign-in page, so invite people also then.
+
 ### Stop, start and remove
 
 | To...                                                                             | Run                                                                                                                                                            |
@@ -1341,11 +1346,8 @@ reaches through the Omega gateway
 ([services/omega-gateway/README.md](services/omega-gateway/README.md)). To
 start the `omega-gateway` sidecar with Compose (`--profile omega`, built from
 `services/omega-gateway` with health checks when `OMEGA_GATEWAY_IMAGE` is unset)
-— or run the full local Omega stack (`--profile omega --profile omega-console-bundle --profile omega-ee`,
-which `./bin/install --with-omega` enables automatically, using `OMEGA_EE_IMAGE`
-defaulting to `futureagi/omega-ee:local` and writing `OMEGA_REMOTE_BASE_URL=http://omega-ee:8787`
-in `.env` when unset while keeping overlay defaults untouched when `--profile omega-ee`
-is not active) —
+— or add the gateway, the Console and an Omega EE server of this install's own
+in one step ([Add Omega with the installer](deploy/README.md#add-omega-with-the-installer)) —
 and toggle `VITE_OMEGA_CONSOLE` at runtime in `.env` (`/config.js`) without
 rebuilding the frontend image, see
 [deploy/README.md](deploy/README.md#omega-gateway---profile-omega-optional). An
@@ -1385,8 +1387,8 @@ organization can create a sandbox only when both of these are on:
    - **One machine for Omega EE:** run Omega EE on a machine of its own, with
      the `selfhost` profile (`OMEGA_RELEASE_PROFILE=selfhost`) and local container
      sandbox env (`OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`,
-     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`), and set `OMEGA_REMOTE_BASE_URL` in
-     Future AGI's `.env` to its address. No
+     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`), and
+     [connect it to Future AGI](deploy/CONNECT-OMEGA.md). No
      `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed there. The
      Compose `--profile omega-ee` service next to Future AGI serves the Console
      and leaves these three settings at `0`: sandboxes need a Docker engine, and
