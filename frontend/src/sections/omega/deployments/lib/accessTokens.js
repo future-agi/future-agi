@@ -11,6 +11,8 @@
 // signed out or somebody else signs in, in this tab or another one, whether or
 // not the page reloads.
 
+import { isBusy } from "./format";
+
 /** What the sign-in code keeps in localStorage, the same in every tab. */
 export const SIGNED_IN_KEYS = Object.freeze({
   session: "accessToken",
@@ -75,7 +77,10 @@ function guard() {
     if (watching) window.addEventListener("storage", onSignInChange, true);
     else window.removeEventListener("storage", onSignInChange, true);
   }
-  const unsaved = [...held.values()].some((entry) => !entry.saved);
+  // Nobody loses anything with a token that no longer works.
+  const unsaved = [...held.values()].some(
+    (entry) => !entry.saved && !entry.replaced,
+  );
   if (unsaved === asking) return;
   asking = unsaved;
   if (unsaved) window.addEventListener("beforeunload", askBeforeLeaving);
@@ -125,6 +130,39 @@ function restartFailed(detail, seq) {
   );
 }
 
+const ROTATION = "token_rotation";
+const NOT_REPLACED = Object.freeze({ replaced: false, worksUntil: null });
+const REPLACED = Object.freeze({ replaced: true, worksUntil: null });
+
+/**
+ * What a newer token, made in another tab or by somebody else, did to the one
+ * that came with change number `seq`. The server names every change of the
+ * token by its number, never the token. It keeps one earlier token at most,
+ * and says until when that one still works.
+ *
+ * A change that failed left the held token in use, or not: the record does not
+ * say which. Without a live revision a new token is no change of its own, so
+ * nothing here tells of it.
+ */
+function replacementOf(detail, seq) {
+  if (seq === null) return NOT_REPLACED;
+  const { operation, history, previousTokenExpiresAt: until } = detail;
+  const isNewer = (entry) => entry?.action === ROTATION && entry.seq > seq;
+  const running = isNewer(operation) && isBusy(operation.status);
+  const ended = (history ?? [])
+    .filter(isNewer)
+    .sort((a, b) => a.seq - b.seq)
+    .map((entry) => entry.outcome === "live");
+  const went = ended.filter(Boolean).length;
+  // Until it is over, a change with a period for the earlier token keeps the
+  // current one. One without ends it at once.
+  if (running && !until) return REPLACED;
+  if (went > 1 || (went === 1 && (!until || running || !ended.at(-1))))
+    return REPLACED;
+  if (ended.length > went) return { ...NOT_REPLACED, doubtful: true };
+  return went === 1 ? { replaced: false, worksUntil: until } : NOT_REPLACED;
+}
+
 /**
  * Take the token out of a detail reply; returns the detail without it.
  * `owner` (`{ userId, organizationId }`) is who asked, as they were when the
@@ -136,8 +174,11 @@ export function keepAccessToken(detail, owner, session = sessionEpoch) {
   if (!detail || typeof detail !== "object") return detail;
   const { accessToken, ...rest } = detail;
   if (typeof accessToken !== "string" || !accessToken) {
-    const seq = held.get(rest.id)?.restart ?? null;
-    if (restartFailed(rest, seq)) change(rest.id, { unused: true });
+    const entry = held.get(rest.id);
+    // A replaced token never comes back, whatever an older answer says.
+    if (!entry || entry.replaced) return rest;
+    if (restartFailed(rest, entry.restart)) change(rest.id, { unused: true });
+    else change(rest.id, replacementOf(rest, entry.seq));
     return rest;
   }
   const userId = known(owner?.userId);
@@ -150,11 +191,13 @@ export function keepAccessToken(detail, owner, session = sessionEpoch) {
       token: accessToken,
       userId,
       organizationId,
+      seq: rest.operation?.seq ?? null,
       restart: pendingRestart(rest),
       saved: false,
       hidden: false,
       doubtful: false,
       unused: false,
+      ...NOT_REPLACED,
     }),
   );
   notify();
@@ -164,8 +207,9 @@ export function keepAccessToken(detail, owner, session = sessionEpoch) {
 /**
  * What this tab holds for a deployment, when `owner` is the person who made
  * it, in the organization they made it in: the token, and whether it was
- * copied (`saved`), put away (`hidden`), may have been replaced (`doubtful`)
- * or never came into use (`unused`). Null for anyone else.
+ * copied (`saved`), put away (`hidden`), may have been replaced (`doubtful`),
+ * was replaced (`replaced`), works only until a time (`worksUntil`), or never
+ * came into use (`unused`). Null for anyone else.
  */
 export function accessTokenEntry(id, owner) {
   const entry = held.get(id);
@@ -176,10 +220,14 @@ export function accessTokenEntry(id, owner) {
     : null;
 }
 
+/** The token of an entry, or null when calls with it are refused. */
+export const usableToken = (entry) =>
+  entry && !entry.unused && !entry.replaced ? entry.token : null;
+
 /** The token `owner` can use now, or null. */
 export function heldAccessToken(id, owner) {
   const entry = accessTokenEntry(id, owner);
-  return entry && !entry.unused ? entry.token : null;
+  return usableToken(entry);
 }
 
 /** The token was copied: leaving the page no longer loses it. */
