@@ -1379,8 +1379,9 @@ Embeddings traffic now counts against the organization's limits.
 - The letter case of the provider does not matter, in a request or in a saved name.
   Where two spellings have a limit, the larger holds.
 - `openai/gpt-4o` can also be a model that another provider lists, such as
-  OpenRouter. It has a count of its own there, as before, and a limit for that name
-  then holds for the requests that send it, not for `gpt-4o` at `openai`.
+  OpenRouter. It has a count of its own there, and a limit for that name then holds
+  for the requests that send it, not for `gpt-4o` at `openai`. The general limit
+  holds at each of the two providers by itself.
 - The usage of a limit (`GET /-/orgs/{org_id}/ratelimits/usage`) is that of the
   fullest count it holds for, so a limit that refuses does not look unused.
 - `gpt-4o:nitro` and `gpt-4o:floor` count as `gpt-4o`, the model they are served
@@ -1409,7 +1410,9 @@ names of one provider's model: they share it now and reach it sooner. An
 organization that saved a limit for one of the names only: it now holds for the
 other name too, instead of the general limit, be it lower or higher. While old and
 new gateways run side by side in an update, they count the full names apart. **What
-to do:** save a limit for each name where they should differ.
+to do:** save a limit for each name where they should differ. For up to two
+minutes, earlier requests with the plain name still count against the new limit of
+the full one.
 
 ### A budget switched on in the middle of a period counts the earlier spend on large installs
 

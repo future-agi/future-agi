@@ -207,8 +207,8 @@ func TestModelLimitSetForOneNameAndTheOther(t *testing.T) {
 func TestModelLimitKeepsAModelOfAnotherProviderApart(t *testing.T) {
 	ctx := context.Background()
 	type limits = map[string]*tenant.RateLimitBucket
-	for _, direct := range []struct{ provider, model string }{{"openai", "gpt-4o"}, {"deepseek", "deepseek-r1"}} {
-		full := direct.provider + "/" + direct.model
+	for _, direct := range []struct{ provider, model string }{{"openai", "gpt-4o"}, {"deepseek", "deepseek-r1"}, {"OpenAI", "gpt-4o"}} {
+		full := strings.ToLower(direct.provider) + "/" + direct.model
 		atOpenRouter := func() *models.RequestContext { return modelNameRC(full, "openrouter", "") }
 		atDirect := func() *models.RequestContext { return modelNameRC(direct.model, direct.provider, "") }
 		listing := func(_, model string) []string {
@@ -318,21 +318,33 @@ func TestModelLimitSavedInAnotherLetterCase(t *testing.T) {
 // send it, also for one that goes to the provider in front: they have one count.
 func TestModelLimitOfANameAnotherProviderListsIsForThatName(t *testing.T) {
 	ctx := context.Background()
-	p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 9, Models: map[string]*tenant.RateLimitBucket{"openai/gpt-4o": {RPM: 2}}})
-	p.SetModelProviders(func(_, model string) []string {
-		return map[string][]string{"openai/gpt-4o": {"openrouter"}, "gpt-4o": {"openai"}}[model]
-	})
-	for range 5 {
-		r7Allowed(t, "gpt-4o", p.ProcessRequest(ctx, modelNameRC("gpt-4o", "openai", "")))
-	}
-	r7Allowed(t, "at openrouter", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openrouter", "")))
-	r7Allowed(t, "at openai", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")))
-	for _, provider := range []string{"openrouter", "openai"} {
-		r7Refused(t, "at "+provider+" again", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", provider, "")), "per_model_rpm")
-	}
-	snap, err := p.UsageSnapshot(ctx, modelNameOrg)
-	if u := snap.Models["openai/gpt-4o"]; err != nil || u.Usage.RPM != 2 || u.Limits.RPM != 2 {
-		t.Fatalf("usage = %+v (%v), want 2 of 2", snap.Models, err)
+	for _, direct := range []string{"openai", "OpenAI"} {
+		for _, saved := range []string{"openai/gpt-4o", "OpenAI/gpt-4o"} {
+			t.Run(fmt.Sprintf("provider %s, limit saved for %s", direct, saved), func(t *testing.T) {
+				p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 9, Models: map[string]*tenant.RateLimitBucket{saved: {RPM: 2}}})
+				p.SetModelProviders(func(_, model string) []string {
+					return map[string][]string{"openai/gpt-4o": {"openrouter"}, "gpt-4o": {direct}}[model]
+				})
+				for range 5 {
+					r7Allowed(t, "gpt-4o", p.ProcessRequest(ctx, modelNameRC("gpt-4o", direct, "")))
+				}
+				// The name as OpenRouter lists it is the one that the limit holds there.
+				if saved == "openai/gpt-4o" {
+					r7Allowed(t, "at openrouter", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openrouter", "")))
+				} else {
+					r7Allowed(t, "at "+direct, p.ProcessRequest(ctx, modelNameRC("OpenAI/gpt-4o", direct, "")))
+				}
+				r7Allowed(t, "at "+direct, p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", direct, "")))
+				r7Refused(t, "at "+direct+" again", p.ProcessRequest(ctx, modelNameRC("OpenAI/gpt-4o", direct, "")), "per_model_rpm")
+				if saved == "openai/gpt-4o" {
+					r7Refused(t, "at openrouter again", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openrouter", "")), "per_model_rpm")
+				}
+				snap, err := p.UsageSnapshot(ctx, modelNameOrg)
+				if u := snap.Models[saved]; err != nil || u.Usage.RPM != 2 || u.Limits.RPM != 2 {
+					t.Fatalf("usage = %+v (%v), want 2 of 2", snap.Models, err)
+				}
+			})
+		}
 	}
 }
 

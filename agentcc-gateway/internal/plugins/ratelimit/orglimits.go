@@ -555,14 +555,14 @@ func countsOfName(rl *tenant.RateLimitConfig, sent, providerID string, defaults 
 	if providerID == "" {
 		return []modelCount{{tenant.RateLimitScopeModel, plain, bucketOr(&ofPlain, defaults)}}
 	}
-	full := providerID + "/" + plain
+	full := providerModelName(providerID, plain)
 	ofFull := fullNameLimits(rl.Models, providerID, plain)
-	shared := modelCount{scopeProviderModel, providerModelName(providerID, plain), ofFull}
+	shared := modelCount{scopeProviderModel, full, ofFull}
 	byName := modelCount{scope: tenant.RateLimitScopeModel, name: plain, limits: ofPlain}
 	if !bare {
 		byName = modelCount{scope: tenant.RateLimitScopeModel, name: full}
 	}
-	if !ofFull.IsZero() && listedElsewhere(listed(full), providerID) {
+	if !ofFull.IsZero() && ofAnotherProvider(listed, providerID, plain) {
 		// The limit is that of the other provider's model. It holds for the
 		// requests that send this very name.
 		shared.limits = tenant.RateLimitBucket{}
@@ -600,6 +600,9 @@ func providerModelName(providerID, model string) string {
 func fullNameLimits(set map[string]*tenant.RateLimitBucket, providerID, model string) tenant.RateLimitBucket {
 	var out tenant.RateLimitBucket
 	for name, b := range set {
+		if len(name) != len(providerID)+1+len(model) {
+			continue // the walk is over every saved name, for each request
+		}
 		if id, ok := strings.CutSuffix(name, "/"+model); b == nil || !ok || !strings.EqualFold(id, providerID) {
 			continue
 		}
@@ -610,10 +613,16 @@ func fullNameLimits(set map[string]*tenant.RateLimitBucket, providerID, model st
 	return out
 }
 
-// listedElsewhere reports whether a provider other than providerID is among those
-// that list a name.
-func listedElsewhere(listing []string, providerID string) bool {
-	return slices.ContainsFunc(listing, func(id string) bool { return !strings.EqualFold(id, providerID) })
+// ofAnotherProvider reports whether the full name of a model of providerID is also
+// a model that another provider lists. The organization can have saved providerID
+// with capitals, and the other one lists the name with small letters.
+func ofAnotherProvider(listed func(model string) []string, providerID, model string) bool {
+	for _, name := range []string{providerID + "/" + model, providerModelName(providerID, model)} {
+		if slices.ContainsFunc(listed(name), func(id string) bool { return !strings.EqualFold(id, providerID) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // bucketOr is b with each limit that it does not set taken from other.
