@@ -70,7 +70,7 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 		msgs := make(map[string]string, len(errs))
 		for id, err := range errs {
 			// Served as last_error by /-/mcp/status.
-			msgs[id] = "config_invalid: " + withoutAddresses(err.Error(), "")
+			msgs[id] = "config_invalid: " + withoutAddresses(err.Error())
 		}
 		p.loadErrs.Store(&msgs)
 		p.touch()

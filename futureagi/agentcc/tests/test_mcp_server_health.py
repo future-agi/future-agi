@@ -37,8 +37,14 @@ def _status(servers, answer=None, *, enabled=True, caps=None):
 
 def test_each_server_says_whether_it_works():
     result, asked = _status(
-        {"works": {}, "down": {}, "new": {}, "unlisted": {}},
         {
+            "works": {},
+            "down": {"url": "https://mcp.example.test/mcp"},
+            "new": {},
+            "unlisted": {},
+        },
+        {
+            "org_enabled": True,
             "servers": [
                 {
                     "server_id": "works",
@@ -51,7 +57,7 @@ def test_each_server_says_whether_it_works():
                     "server_id": "down",
                     "healthy": False,
                     "tool_count": 0,
-                    "last_error": "connection refused",
+                    "last_error": "connect https://mcp.example.test: http 502",
                 },
                 {"server_id": "new", "healthy": False, "tool_count": 0},
                 {"server_id": "of-the-operator", "healthy": True, "tool_count": 9},
@@ -75,7 +81,7 @@ def test_each_server_says_whether_it_works():
             "status": "configured",
             "healthy": False,
             "tool_count": 0,
-            "last_error": "connection refused",
+            "last_error": "connect https://mcp.example.test: http 502",
         },
         {"id": "new", "status": "configured"},
         {"id": "unlisted", "status": "configured"},
@@ -85,6 +91,13 @@ def test_each_server_says_whether_it_works():
 
 def test_without_the_gateways_answer_a_server_is_only_configured():
     result, _ = _status({"docs": {}}, GatewayClientError("down", status_code=503))
+    assert result["servers"] == [{"id": "docs", "status": "configured"}]
+    assert result["tools"] == 0
+
+
+def test_a_gateway_that_answers_for_the_operator_says_nothing_of_an_organization():
+    servers = [{"server_id": "docs", "healthy": True, "tool_count": 9}]
+    result, _ = _status({"docs": {}}, {"servers": servers, "tools": 9})
     assert result["servers"] == [{"id": "docs", "status": "configured"}]
     assert result["tools"] == 0
 
@@ -142,43 +155,110 @@ def test_reported_health(live, config, health):
 
 
 KEY = "SYNTHkey0123456789abcdef"
-REFUSED = "dial tcp: connect: connection refused"
+AT = "https://mcp.example.test"
+IN_PATH = f"{AT}/api/mcp/s/{KEY}/mcp"
+SAID = f"unknown key {KEY}, {KEY[:12]}, {KEY.upper()} at /s/{KEY}/mcp"
+OLDER = 'connect mcp server "docs": '
+SIGN_IN = (
+    "not connected: the organization's account is not signed in;"
+    " an Owner or Admin signs it in"
+)
+CONNECT = "Connect your account for this server to use its tools."
+EGRESS = "egress refused: a loopback address, which is never reachable"
 
 
 @pytest.mark.parametrize(
-    "address",
+    "text",
     [
-        f"https://mcp.example.test/api/mcp/s/{KEY}/mcp",
-        f"https://mcp.example.test/mcp?team={KEY}",
-        f"https://{KEY}@mcp.example.test/mcp",
-        f"https://person:{KEY}@mcp.example.test/mcp",
+        f"initialize {AT}: http 401",
+        f"tools/list {AT}: http 500",
+        f"initialize {AT}: JSON-RPC error -32001",
+        f"tools/list {AT}: JSON-RPC error",
+        f"connect {AT}: connection refused",
+        f"connect {AT}: certificate not accepted",
+        f"connect {AT}: {EGRESS}",
+        f"connect {AT}: failed",
+        "refused by the gateway (connector_disabled)",
+        SIGN_IN,
+        CONNECT,
+        'config_invalid: server "docs": transport "ws" is not http or sse',
     ],
-    ids=["path", "query", "user", "password"],
 )
+def test_the_gateways_own_words_are_shown_as_they_are(text):
+    assert shown_error(text, IN_PATH) == text
+
+
 @pytest.mark.parametrize(
     "text, shown",
     [
-        ('Post "{address}": ' + REFUSED, 'Post "https://'),
-        ("upstream returned 404: no route for {path}", "upstream returned 404: "),
-        ("upstream returned 401: unknown key {key}", "upstream returned 401: "),
+        (f"{OLDER}initialize: http 401: {SAID}", f"initialize {AT}: http 401"),
+        (f"{OLDER}initialize: http 404: {SAID}", f"initialize {AT}: http 404"),
+        (
+            f"{OLDER}initialize: http 403: JSON-RPC error -32001: {SAID}",
+            f"initialize {AT}: http 403",
+        ),
+        (f"{OLDER}initialize error: {SAID}", f"initialize {AT}: JSON-RPC error"),
+        (f"tools/list: tools/list error: {SAID}", f"tools/list {AT}: JSON-RPC error"),
+        (f"tools/list: http 500: {SAID}", f"tools/list {AT}: http 500"),
+        (
+            f'{OLDER}initialize: http request: Post "{IN_PATH}": dial tcp'
+            " 192.0.2.7:443: connect: connection refused",
+            f"initialize {AT}: connection refused",
+        ),
+        (
+            f'{OLDER}initialize: http request: Post "{IN_PATH}": dial tcp:'
+            " lookup mcp.example.test: no such host",
+            f"initialize {AT}: no such host",
+        ),
+        (
+            f'{OLDER}create transport: Get "{IN_PATH}": context deadline exceeded',
+            f"connect {AT}: timed out",
+        ),
+        (
+            f'{OLDER}initialize: http request: Post "{IN_PATH}": {EGRESS}',
+            f"initialize {AT}: {EGRESS}",
+        ),
+        (
+            f'{OLDER}create transport: HTTP+SSE stream: http 403, Content-Type "{KEY}"',
+            f"connect {AT}: http 403",
+        ),
+        (
+            f"{OLDER}create transport: HTTP+SSE endpoint on another origin ({KEY})",
+            f"connect {AT}: failed",
+        ),
+        (
+            f'{OLDER}initialize: the server chose protocol version "{KEY}", which the'
+            " gateway does not speak",
+            f"initialize {AT}: failed",
+        ),
+        (f"{CONNECT} [auth_required]", CONNECT),
+        ('built-in server "docs" is not registered', f"connect {AT}: failed"),
+        (SAID, f"connect {AT}: failed"),
+        (f"JSON-RPC error {KEY}", f"connect {AT}: failed"),
+        (f"refused by the gateway ({KEY})", f"connect {AT}: failed"),
+        (f"egress refused: a {KEY} address", f"connect {AT}: failed"),
+        (f"config_invalid: url {IN_PATH} does not do", f"config_invalid: url {AT} does not do"),
     ],
-    ids=["the request", "the server names its path", "the server names the key"],
 )
-def test_an_error_does_not_show_the_key_of_an_address(address, text, shown):
-    path = address.partition("mcp.example.test")[2]
-    error = shown_error(text.format(address=address, path=path, key=KEY), address)
-    assert KEY not in error
-    assert error.startswith(shown)
-    if REFUSED in text:
-        assert error.endswith(REFUSED)
+def test_nothing_that_the_server_wrote_is_shown(text, shown):
+    assert shown_error(text, IN_PATH) == shown
+    assert "SYNTH" not in shown.upper()
 
 
-def test_an_error_keeps_the_host_and_what_happened():
-    error = 'Post "https://mcp.example.test:8443/mcp": ' + REFUSED
-    assert shown_error(error, "https://mcp.example.test:8443/mcp") == (
-        'Post "https://mcp.example.test:8443": ' + REFUSED
-    )
-    assert shown_error("bad gateway", None) == "bad gateway"
+@pytest.mark.parametrize(
+    "address, place",
+    [
+        ("https://mcp.example.test:8443/mcp", " https://mcp.example.test:8443"),
+        (f"https://mcp.example.test/mcp?team={KEY}", f" {AT}"),
+        (f"https://person:{KEY}@mcp.example.test/mcp", f" {AT}"),
+        (f"https://{KEY}/x@mcp.example.test/mcp", ""),
+        (f"https://[{KEY}/mcp", ""),
+        (KEY, ""),
+        (None, ""),
+    ],
+)
+def test_an_error_names_the_scheme_and_host_of_the_address(address, place):
+    assert shown_error("http 502: " + SAID, address) == f"connect{place}: http 502"
 
 
 def test_a_list_of_servers_is_no_failure():
@@ -190,21 +270,39 @@ def test_a_list_of_servers_is_no_failure():
 @pytest.mark.django_db
 @pytest.mark.parametrize("role", ["viewer", "member", "admin"])
 @pytest.mark.parametrize(
-    "address",
+    "address, error, shown",
     [
-        f"https://mcp.example.test/api/mcp/s/{KEY}/mcp",
-        f"https://mcp.example.test/mcp?key={KEY}",
-        f"https://person:{KEY}@mcp.example.test/mcp",
+        (
+            f"{AT}/mcp",
+            f"{OLDER}initialize: http 401: Authorization was Bearer {KEY}",
+            f"initialize {AT}: http 401",
+        ),
+        (
+            f"{AT}/mcp",
+            f"{OLDER}initialize error: X-Api-Key was {KEY}",
+            f"initialize {AT}: JSON-RPC error",
+        ),
+        (
+            f"{AT}/s/{{token}}/mcp",
+            f"{OLDER}initialize: http 404: no route /s/{KEY}/mcp",
+            f"initialize {AT}: http 404",
+        ),
+        (
+            f"https://person:{KEY}@mcp.example.test/mcp?key={KEY}",
+            f"initialize {AT}: http 403",
+            f"initialize {AT}: http 403",
+        ),
     ],
-    ids=["path", "query", "password"],
+    ids=["bearer", "header", "stored for the address", "a newer gateway"],
 )
-def test_no_member_reads_a_key_in_the_status(role, address, organization, workspace):
+def test_no_member_reads_a_key_in_the_status(
+    role, address, error, shown, organization, workspace
+):
+    from agentcc.models import AgentccOrgConfig
+    from agentcc.tests.test_api_key_writer_permissions import _make_user
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
     from tfc.tests.sign_in import password_sign_in
-
-    from agentcc.models import AgentccOrgConfig
-    from agentcc.tests.test_api_key_writer_permissions import _make_user
 
     level, org_role = {
         "viewer": (Level.VIEWER, OrganizationRoles.MEMBER_VIEW_ONLY),
@@ -225,16 +323,13 @@ def test_no_member_reads_a_key_in_the_status(role, address, organization, worksp
         is_active=True,
         mcp={"enabled": True, "servers": {"docs": {"url": address}}},
     )
-    answer = {
-        "servers": [
-            {
-                "server_id": "docs",
-                "healthy": False,
-                "tool_count": 0,
-                "last_error": f'Post "{address}": {REFUSED}',
-            }
-        ]
+    row = {
+        "server_id": "docs",
+        "healthy": False,
+        "tool_count": 0,
+        "last_error": error,
     }
+    answer = {"org_enabled": True, "servers": [row]}
     with (
         patch(
             "agentcc.views.gateway.probe_gateway_runtime_capabilities",
@@ -249,4 +344,4 @@ def test_no_member_reads_a_key_in_the_status(role, address, organization, worksp
     assert KEY not in response.content.decode()
     row = response.json()["result"]["servers"][0]
     assert row["healthy"] is False
-    assert row["last_error"].endswith(REFUSED)
+    assert row["last_error"] == shown

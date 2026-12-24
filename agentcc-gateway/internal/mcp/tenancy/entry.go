@@ -3,7 +3,6 @@ package tenancy
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -14,11 +13,11 @@ import (
 )
 
 // errNotConnected is a server with no healthy client yet.
-var errNotConnected = errors.New("not connected")
+var errNotConnected error = mcp.OwnError("not connected")
 
 // errNotSignedIn is a shared OAuth server's status until its account is
 // signed in.
-var errNotSignedIn = errors.New("not connected: the organization's account is not signed in; an Owner or Admin signs it in")
+var errNotSignedIn error = mcp.OwnError("not connected: the organization's account is not signed in; an Owner or Admin signs it in")
 
 // entry is one server of a pool: its spec, its shared client (or, for a
 // per_user server, one client per user) and the lists it served last.
@@ -199,7 +198,7 @@ func (e *entry) list(c mcp.UpstreamClient) error {
 	defer cancel()
 	rawTools, err := c.ListTools(ctx)
 	if err != nil {
-		return fmt.Errorf("tools/list: %w", err)
+		return mcp.AtStep(mcp.MethodToolsList, err)
 	}
 	tools := decodeAll[mcp.Tool](rawTools)
 	var resources []mcp.Resource
@@ -278,9 +277,8 @@ func (e *entry) refreshLoop() bool {
 	}
 }
 
-// setErr records the upstream error /-/mcp/status serves as last_error, and
-// returns its text. A connect or transport error names the upstream address, which
-// can carry a credential, so only its scheme and host are kept.
+// setErr records how the server failed, which /-/mcp/status serves as
+// last_error, and returns it.
 func (e *entry) setErr(err error) string {
 	msg := e.errText(err)
 	e.mu.Lock()
@@ -290,7 +288,7 @@ func (e *entry) setErr(err error) string {
 }
 
 func (e *entry) errText(err error) string {
-	return withoutAddresses(err.Error(), e.spec().client.URL)
+	return mcp.UpstreamFailure(err, e.spec().client.URL)
 }
 
 // detachShared drops the shared client without closing it.

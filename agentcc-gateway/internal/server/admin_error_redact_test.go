@@ -220,7 +220,7 @@ func mcpStatusLastError(t *testing.T, srv *Server, org, server string) (string, 
 
 // TestAdminMCPStatusRedactsLastErrorURL: an org MCP server whose url carries
 // a credential in its path or query fails to connect; GET /-/mcp/status serves
-// its last_error with the scheme and host of the url only. (An org url with
+// its last_error with the scheme and host of the url only, in the gateway's words. (An org url with
 // userinfo is refused at load, so only these forms reach here.)
 func TestAdminMCPStatusRedactsLastErrorURL(t *testing.T) {
 	for _, tc := range []struct{ name, url, keep string }{
@@ -248,12 +248,12 @@ func TestAdminMCPStatusRedactsLastErrorURL(t *testing.T) {
 }
 
 // TestAdminMCPStatusKeepsPlainLastError (control): a url with no credential
-// in it is named by its scheme and host too, and the rest of the error stays.
+// in it is named by its scheme and host too, with what happened.
 func TestAdminMCPStatusKeepsPlainLastError(t *testing.T) {
 	srv := newTenancyServer(t, nil)
 	putOrg(t, srv, "org-redact", orgWithGithub("https://mcp.provider.invalid/sse", ""))
 	_, got := mcpStatusLastError(t, srv, "org-redact", "github")
-	if want := "connect https://mcp.provider.invalid: connection refused"; !strings.Contains(got, want) {
-		t.Errorf("last_error = %q; want it to carry %q unchanged", got, want)
+	if want := "connect https://mcp.provider.invalid: connection refused"; got != want {
+		t.Errorf("last_error = %q, want %q", got, want)
 	}
 }
