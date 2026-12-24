@@ -95,3 +95,29 @@ def test_user_graph_consumes_the_finite_candidate_relation_directly():
         "PREWHERE old_id IN ( SELECT physical_end_user_id FROM "
         "candidate_end_user_remap_candidate_ids )" in compact_sql
     )
+
+
+@pytest.mark.unit
+def test_user_graph_reads_an_empty_hash_as_null_like_the_list():
+    sql, _params, _needs_eval = _user_aggregate_source_sql(
+        project_id="22222222-2222-4222-8222-222222222222",
+        filters=[
+            {
+                "column_id": "user_id_hash",
+                "filter_config": {
+                    "filter_type": "text",
+                    "filter_op": "is_null",
+                    "col_type": "SYSTEM_METRIC",
+                },
+            }
+        ],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 2, 1),
+        include_trace_ids=False,
+        candidate_trace_ids_param="candidate_trace_ids",
+    )
+    compact_sql = _compact(sql)
+
+    assert compact_sql.count("nullIf(ud.user_id_hash, '') AS user_id_hash") == 1
+    assert "ud.user_id_hash AS user_id_hash" not in compact_sql
+    assert compact_sql.endswith("FROM user_rows WHERE isNull(user_id_hash)")

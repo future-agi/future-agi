@@ -25,7 +25,13 @@ from tracer.tests._base_list_parity import (
     filters,
     fixture_current_facts,
 )
-from tracer.tests._users_seeded_remap import base_ref_sql
+from tracer.tests._users_seeded_remap import (
+    NULLABLE_USER_ID_HASH_REGION,
+    ORACLE_USER_ID_HASH_REGION,
+    base_ref_sql,
+    with_nullable_hash,
+    without_nullable_hash,
+)
 
 ORG, PROJECT = str(UUID(int=10)), str(UUID(int=20))
 START, END = datetime(2026, 10, 1, tzinfo=UTC), datetime(2026, 11, 1, tzinfo=UTC)
@@ -189,10 +195,10 @@ def test_native_entry_point_is_dev_oracle_without_a_pin():
         offset=0,
     )
     # Sharing the curated SQL is a whitespace-only change to the native reader.
-    # The seeded-map optimization changed exactly two regions since the oracle: the global
-    # survivor map of this unseeded, witness-free page became the seed CTE plus
-    # the seeded map, and its SETTINGS gained the FINAL pin. Swap those two
-    # regions and pin everything else byte for byte.
+    # Three regions changed since the oracle: the global survivor map of this
+    # unseeded, witness-free page became the seed CTE plus the seeded map, its
+    # SETTINGS gained the FINAL pin, and base_rows reads an empty hash as NULL.
+    # Swap those three regions and pin everything else byte for byte.
     native_raw = native.build_candidate_page_query()[0]
     native_sql = " ".join(native_raw.split())
     dev_sql = " ".join(dev.build_candidate_page_query()[0].split())
@@ -201,12 +207,13 @@ def test_native_entry_point_is_dev_oracle_without_a_pin():
     assert native_sql.count(ORACLE_GLOBAL_MAP_REGION) == 0
     assert native_sql.count(SEEDED_MAP_REGION) == 1
     assert native_sql.count(SEEDED_SETTINGS_REGION) == 1
+    assert native_sql.count(NULLABLE_USER_ID_HASH_REGION) == 1
     expected = dev_sql.replace(ORACLE_GLOBAL_MAP_REGION, SEEDED_MAP_REGION)
     expected = expected.replace(ORACLE_SETTINGS_REGION, SEEDED_SETTINGS_REGION)
-    assert native_sql == expected
+    assert native_sql == with_nullable_hash(expected)
     # The revert the seeded-remap differential uses as its "before" statement
     # gives back the oracle's statement on this shape.
-    assert " ".join(base_ref_sql(native_raw).split()) == dev_sql
+    assert " ".join(without_nullable_hash(base_ref_sql(native_raw)).split()) == dev_sql
     assert native.build_candidate_page_query()[1] == dev.build_candidate_page_query()[1]
 
 
@@ -336,3 +343,29 @@ def test_null_activity_cursor_uses_uuid_order(settings):
     assert "WHERE last_active IS NULL AND end_user_id < toUUID" in sql
     assert "count() OVER()" not in sql
     assert params["activity_before_id"] == str(UUID(int=31))
+
+
+HASH_IS_NULL_FILTER = {
+    "column_id": "user_id_hash",
+    "filter_config": {
+        "filter_type": "text",
+        "filter_op": "is_null",
+        "col_type": "SYSTEM_METRIC",
+    },
+}
+
+
+def test_candidate_page_reads_an_empty_hash_as_null():
+    sql, _ = builder(
+        filters=filters(START, END) + [HASH_IS_NULL_FILTER]
+    ).build_candidate_page_query()
+    assert sql.count(NULLABLE_USER_ID_HASH_REGION) == 1
+    assert ORACLE_USER_ID_HASH_REGION not in sql
+    assert "isNull(user_id_hash)" in sql
+
+
+def test_candidate_first_build_reads_an_empty_hash_as_null():
+    sql, _ = builder(filters=filters(START, END) + [HASH_IS_NULL_FILTER]).build()
+    assert sql.count(NULLABLE_USER_ID_HASH_REGION) == 1
+    assert ORACLE_USER_ID_HASH_REGION not in sql
+    assert "isNull(user_id_hash)" in sql

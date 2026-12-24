@@ -39,7 +39,11 @@ from tracer.services.clickhouse.v2.query_builders.user_list import (
     UserListQueryBuilderV2,
 )
 from tracer.services.users_list_manager import UsersListManager, _page_read_settings
-from tracer.tests._users_seeded_remap import base_ref_sql, seed_cte_bounds
+from tracer.tests._users_seeded_remap import (
+    base_ref_sql,
+    seed_cte_bounds,
+    with_nullable_hash,
+)
 from tracer.tests.test_relational_filter_native import (
     _drop_legacy_ch_spans_mvs,  # noqa: F401 -- suppress service fixtures
     _ensure_test_score_tenant_column,  # noqa: F401
@@ -431,7 +435,8 @@ def test_numbered_pages_and_total_count_equal_the_pinned_oracle(
         assert "eu_remap_seed" not in oracle_sql
         assert params == oracle_params
         page = execute(sql, params)
-        assert page == execute(oracle_sql, oracle_params)
+        # The head reads an empty hash as NULL; give the oracle the same projection.
+        assert page == execute(with_nullable_hash(oracle_sql), oracle_params)
         rows.extend(page)
     assert {row["end_user_id"] for row in rows} == POPULATION
     assert {row["total_count"] for row in rows} == {len(POPULATION)}
@@ -461,6 +466,8 @@ def test_instant_eval_statement_and_pages_equal_the_pinned_oracle(
     assert "eu_remap_seed AS (" in sql
     assert "eu_remap_seed" not in oracle_sql
     assert params == oracle_params
+    # The head reads an empty hash as NULL; give the oracle the same projection.
+    oracle_sql = with_nullable_hash(oracle_sql)
     rows = execute(sql, params)
     # Identical rows: every column, in order.
     assert rows == execute(oracle_sql, oracle_params)
