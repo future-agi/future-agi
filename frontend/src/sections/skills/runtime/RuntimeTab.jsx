@@ -129,7 +129,7 @@ export default function RuntimeTab({ runtimeData, skill, versions = [], producti
                 <RuntimeDiagnosis diagnosis={data.diagnosis} subjectId={skill.id} windowValue={windowValue} loadsAgents={data.summary?.agents ?? agentRows.length} onCheckTracing={onCheckTracing} />
               )}
               <RuntimeStrip summary={data.summary} />
-              {moveId && <ProductionMoveCard skillId={skill.id} eventId={moveId} latest={!urlMove} window={moveWindow} onRollback={onRollback} projectIds={projectIds} />}
+              {moveId && <ProductionMoveCard skillId={skill.id} eventId={moveId} window={moveWindow} onRollback={onRollback} projectIds={projectIds} />}
               <LoadedByTable
                 skill={skill}
                 rows={rows}

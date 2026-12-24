@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import axios from 'src/utils/axios';
 import RuntimeTabHarness from './__tests__/RuntimeTabHarness';
 import HeaderMoveChip from './MoveStateChip';
-import { MOVE_CARD_ERROR } from './runtimeCopy';
 import { setSkillTracesOverride } from './skillTracesFlag';
 import { MOVE, NOW, RUNTIME, SKILL, renderRuntime } from './__tests__/fixtures';
 
@@ -25,26 +24,29 @@ const MOVED_AGAIN = 'Production moved from v4 to v5 · 24 hours each side';
 
 let client;
 let requests;
-const comparisons = () => requests.filter((request) => request.url.endsWith('/comparison/'));
-const tabRead = () => requests.find((request) => request.url.endsWith('/usage/') && !request.params.projection);
-// React Query hands results on in a later timer, so each reply is followed by
-// two turns: one for the reply, one for the reads that its render starts.
-const reply = (send) => act(async () => {
-  send();
+const newest = (matches) => requests.filter(matches).at(-1);
+const isComparison = ({ url }) => url.endsWith('/comparison/');
+const headerRead = () => newest((request) => isComparison(request) && !request.params.event_id);
+const cardRead = () => newest((request) => isComparison(request) && request.params.event_id);
+const tabRead = () => newest(({ url, params }) => url.endsWith('/usage/') && !params.projection);
+// React Query hands results on in a later timer, so each step is followed by
+// two turns: one for its result, one for the reads that its render starts.
+const step = (run) => act(async () => {
+  run();
   for (let turn = 0; turn < 2; turn += 1) await new Promise((done) => { setTimeout(done, 0); });
 });
-const answer = (request, result) => reply(() => request.resolve({ data: { result } }));
-const fail = (request) => reply(() => request.reject({ statusCode: 503, code: 'runtime_read_unavailable' }));
-const tabReadWith = (move) => ({ ...RUNTIME, move: { eventId: move.eventId, label: 'production' } });
-const chip = () => screen.queryByRole('link', { name: /crossed the threshold/ });
+const answer = (request, result) => step(() => request.resolve({ data: { result } }));
+const fail = (request) => step(() => request.reject({ statusCode: 503, code: 'runtime_read_unavailable' }));
+const tabWith = (move) => ({ ...RUNTIME, move: { eventId: move.eventId, label: 'production' } });
 const loadingMove = () => screen.queryByLabelText('Loading this move');
 
-async function openPage() {
+async function openPage(route) {
   renderRuntime(
     <QueryClientProvider client={client}>
       <HeaderMoveChip skillId={SKILL.id} />
       <RuntimeTabHarness productionVersion={4} viewingVersion={4} />
     </QueryClientProvider>,
+    { route },
   );
   await waitFor(() => expect(tabRead()).toBeDefined());
 }
@@ -65,67 +67,94 @@ afterEach(() => {
   setSkillTracesOverride(null);
 });
 
-describe('the latest production move on the skill page', () => {
-  it('is asked for once, with the page, and shows together with the tab', async () => {
+describe('the production move card beside the header, which has asked for the latest move', () => {
+  it('shows together with the tab, before its own read has an answer', async () => {
     await openPage();
-    expect(comparisons()).toHaveLength(1);
-    expect(comparisons()[0].params).not.toHaveProperty('event_id');
-    await answer(comparisons()[0], MOVE);
-    expect(chip()).toBeVisible();
-    await answer(tabRead(), tabReadWith(MOVE));
-    expect(screen.getByText(MOVED)).toBeVisible();
-    expect(comparisons()).toHaveLength(1);
-  });
-
-  it('needs no second request when the tab is ready before the answer', async () => {
-    await openPage();
-    await answer(tabRead(), tabReadWith(MOVE));
-    expect(loadingMove()).toBeInTheDocument();
-    expect(comparisons()).toHaveLength(1);
-    await answer(comparisons()[0], MOVE);
-    expect(screen.getByText(MOVED)).toBeVisible();
-  });
-
-  it('stays in view while an answer older than 5 seconds is refreshed', async () => {
-    await openPage();
-    await answer(comparisons()[0], MOVE);
-    vi.setSystemTime(NOW + 10_000);
-    await answer(tabRead(), tabReadWith(MOVE));
-    expect(comparisons()).toHaveLength(2);
+    await answer(headerRead(), MOVE);
+    await answer(tabRead(), tabWith(MOVE));
     expect(screen.getByText(MOVED)).toBeVisible();
     expect(loadingMove()).toBeNull();
+    // Its own answer then takes over.
+    await answer(cardRead(), { ...MOVE, verdict: 'no_change', complete: true, soFar: false, fromVersion: 2 });
+    expect(screen.getByText('Production moved from v2 to v4 · 24 hours each side')).toBeVisible();
   });
 
-  it('is the one the tab names, never an earlier one the header still holds', async () => {
+  it('shows as soon as the header has its answer when the tab was ready first', async () => {
     await openPage();
-    await answer(comparisons()[0], MOVE);
-    await answer(tabRead(), tabReadWith(NEWER));
+    await answer(tabRead(), tabWith(MOVE));
+    expect(loadingMove()).toBeInTheDocument();
+    await answer(headerRead(), MOVE);
+    expect(screen.getByText(MOVED)).toBeVisible();
+  });
+
+  it('shows at once for a link to this move', async () => {
+    await openPage('/dashboard/skills/skill-a?tab=runtime&move=event-1&window=24h');
+    await answer(headerRead(), MOVE);
+    await answer(tabRead(), tabWith(MOVE));
+    expect(screen.getByText(MOVED)).toBeVisible();
+  });
+
+  it('waits for its own read when the header has another move or another window', async () => {
+    await openPage();
+    await answer(headerRead(), MOVE);
+    await answer(tabRead(), tabWith(NEWER));
     expect(screen.queryByText(MOVED)).toBeNull();
     expect(loadingMove()).toBeInTheDocument();
-    expect(comparisons().at(-1).params).toMatchObject({ event_id: 'event-2' });
-    await answer(comparisons().at(-1), NEWER);
+    await answer(cardRead(), NEWER);
+    expect(screen.getByText(MOVED_AGAIN)).toBeVisible();
+    cleanup();
+    client.clear();
+
+    await openPage('/dashboard/skills/skill-a?tab=runtime&move=event-1&window=6h');
+    await answer(headerRead(), MOVE);
+    await answer(tabRead(), tabWith(MOVE));
+    expect(cardRead().params).toMatchObject({ event_id: 'event-1', window: '6h' });
+    expect(screen.queryByText(MOVED)).toBeNull();
+    expect(loadingMove()).toBeInTheDocument();
+  });
+
+  it('does not use an answer of the header once a later read of it failed', async () => {
+    await openPage();
+    await answer(headerRead(), MOVE);
+    await step(() => { client.refetchQueries({ predicate: ({ queryKey }) => queryKey.includes('runtimeComparison') }); });
+    await fail(headerRead());
+    await answer(tabRead(), tabWith(MOVE));
+    expect(screen.queryByText(MOVED)).toBeNull();
+    expect(loadingMove()).toBeInTheDocument();
+  });
+
+  it('never goes blank while production moves again', async () => {
+    await openPage();
+    await answer(headerRead(), MOVE);
+    await answer(tabRead(), tabWith(MOVE));
+    await answer(cardRead(), MOVE);
+    // As after a rollback on this card: both reads run again, the header's ends first.
+    const tabBefore = tabRead();
+    await step(() => { client.invalidateQueries(); });
+    expect(tabRead()).not.toBe(tabBefore);
+    await answer(headerRead(), NEWER);
+    expect(screen.getByText(MOVED)).toBeVisible();
+    await answer(tabRead(), tabWith(NEWER));
     expect(screen.getByText(MOVED_AGAIN)).toBeVisible();
   });
 
-  it('is asked for again by the card when the first request failed', async () => {
+  it('offers the next page only from its own answer', async () => {
     await openPage();
-    await fail(comparisons()[0]);
-    await answer(tabRead(), tabReadWith(MOVE));
-    expect(screen.queryByText(MOVE_CARD_ERROR)).toBeNull();
-    expect(comparisons()).toHaveLength(2);
-    await answer(comparisons()[1], MOVE);
+    await answer(headerRead(), { ...MOVE, nextCursor: 'of-the-header' });
+    await answer(tabRead(), tabWith(MOVE));
     expect(screen.getByText(MOVED)).toBeVisible();
-    expect(chip()).toBeVisible();
+    // The server ties a cursor to its question, and the header's had no id.
+    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
+    await answer(cardRead(), { ...MOVE, nextCursor: 'of-the-card' });
+    await step(() => screen.getByRole('button', { name: 'Next page' }).click());
+    expect(cardRead().params).toMatchObject({ event_id: 'event-1', cursor: 'of-the-card' });
+    expect(loadingMove()).toBeInTheDocument();
   });
 
-  it('pages with the question of its first page', async () => {
-    await openPage();
-    await answer(comparisons()[0], { ...MOVE, nextCursor: 'page-two' });
-    await answer(tabRead(), tabReadWith(MOVE));
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(comparisons()).toHaveLength(2));
-    const { cursor, ...question } = comparisons()[1].params;
-    expect(cursor).toBe('page-two');
-    expect(question).toEqual(comparisons()[0].params);
+  it.each(['24h', '6h'])('only looks at the answer of the header, with a window of %s', async (window) => {
+    await openPage(`/dashboard/skills/skill-a?tab=runtime&move=event-1&window=${window}`);
+    await answer(headerRead(), MOVE);
+    await answer(tabRead(), tabWith(MOVE));
+    expect(requests.filter(isComparison).map(({ params }) => [params.event_id, params.window])).toEqual([[undefined, '24h'], ['event-1', window]]);
   });
 });

@@ -375,49 +375,48 @@ MoveCardBody.propTypes = {
 
 /**
  * The production move card for a skill. `eventId` comes from the URL
- * (`?tab=runtime&move=<event_id>&window=24h`) or from the tab's latest move,
- * which `latest` says.
+ * (`?tab=runtime&move=<event_id>&window=24h`) or from the tab's latest move.
  * "Roll back to vN" opens a previewed rollback of this move once the server
  * serves the rollback route. On an older server, `onRollback(version)` opens
  * the Versions tab flow instead; without it the action links to that tab.
  */
-export default function ProductionMoveCard({ skillId, eventId, latest = false, window: moveWindow = '24h', onRollback, projectIds = [] }) {
+export default function ProductionMoveCard({ skillId, eventId, window: moveWindow = '24h', onRollback, projectIds = [] }) {
   // The move the operator chose to roll back, copied when the dialog opens.
   // A refetch that brings a newer move never retargets an open dialog.
   const [rollbackMove, setRollbackMove] = useState(null);
   const inlineRollback = labelRollbackAvailable();
+  const paging = useRuntimePagination([skillId, eventId, moveWindow, projectIds]);
   // The page header asks for the latest production move as soon as the page
-  // opens; this card mounts only after the tab's own read. For that same move it
-  // takes the header's answer, so nobody waits for a second slow read of it.
-  // The tab's read still decides which move is shown: when the header's answer
-  // is about another one (production moved between the two reads), the card asks
-  // for its move by id.
-  const latestMove = useSkillComparison(skillId, { window: moveWindow, projectIds, enabled: latest });
-  const askLatest = latest && (!latestMove.data || latestMove.data.eventId === eventId);
-  // A cursor belongs to the question it was made for, with or without the id.
-  const paging = useRuntimePagination([skillId, eventId, askLatest, moveWindow, projectIds]);
-  const query = useSkillComparison(skillId, { eventId: askLatest ? undefined : eventId, window: moveWindow, projectIds, cursor: paging.cursor });
-  const versions = query.data ? [query.data.fromVersionId, query.data.toVersionId].filter(Boolean) : [];
+  // opens; this card mounts only after the tab's own read and then asks for its
+  // move by id. When the header's answer is about this move, it stands in until
+  // the card's own arrives, so nobody waits for a second slow read of it. This
+  // only looks at the header's read and never sends one. A read that has since
+  // failed does not stand in: after a denial it is no longer this user's to see.
+  const header = useSkillComparison(skillId, { window: moveWindow, projectIds, enabled: false });
+  const query = useSkillComparison(skillId, { eventId, window: moveWindow, projectIds, cursor: paging.cursor });
+  const standIn = !paging.cursor && header.isSuccess && header.data?.eventId === eventId ? header.data : undefined;
+  const move = query.isPending ? standIn : query.data;
+  const versions = move ? [move.fromVersionId, move.toVersionId].filter(Boolean) : [];
   const series = useSkillRuntimeSeries(skillId, {
     window: '7d',
     projectIds,
     versionIds: versions,
-    metric: query.data?.trigger?.metric || 'failed_requests',
-    enabled: Boolean(query.data && versions.length),
+    metric: move?.trigger?.metric || 'failed_requests',
+    enabled: Boolean(move && versions.length),
   });
   const errorKind = query.isError ? runtimeErrorKind(query.error) : null;
   // The attribution table follows the same change rule as the body's tables.
-  const deltas = query.data ? moveDeltaState(query.data) : null;
+  const deltas = move ? moveDeltaState(move) : null;
   return (
     <Section variant="panel" aria-label="Production move" data-card="move">
-      {query.isPending && query.fetchStatus !== 'idle' ? (
+      {!move && query.isPending && query.fetchStatus !== 'idle' ? (
         <ContentSkeleton variant="panel" label="Loading this move" />
       ) : query.isError ? (
         <RuntimeQueryState query={query} errorKind={errorKind} errorTitle={MOVE_CARD_ERROR} deniedText={CANT_OPEN_PROJECT} loadingLabel="Loading this move" compact />
-      ) : query.data ? (
-        <MoveCardBody data={query.data} subjectId={skillId} onRollback={inlineRollback ? () => setRollbackMove(query.data) : onRollback}>
-          <MoveAttribution attribution={query.data.attribution} trigger={query.data.trigger} showDeltas={deltas.showDeltas} soFarText={deltas.soFarText} />
-          {series.data && <MoveSeries series={series.data} movedAt={query.data.movedAt} metric={query.data.trigger?.metric || 'failed_requests'} />}
+      ) : move ? (
+        <MoveCardBody data={move} subjectId={skillId} onRollback={inlineRollback ? () => setRollbackMove(move) : onRollback}>
+          <MoveAttribution attribution={move.attribution} trigger={move.trigger} showDeltas={deltas.showDeltas} soFarText={deltas.soFarText} />
+          {series.data && <MoveSeries series={series.data} movedAt={move.movedAt} metric={move.trigger?.metric || 'failed_requests'} />}
         </MoveCardBody>
       ) : null}
       <RuntimePagination paging={paging} query={query} />
@@ -430,7 +429,6 @@ export default function ProductionMoveCard({ skillId, eventId, latest = false, w
 ProductionMoveCard.propTypes = {
   skillId: PropTypes.string.isRequired,
   eventId: PropTypes.string,
-  latest: PropTypes.bool,
   window: PropTypes.string,
   onRollback: PropTypes.func,
   projectIds: PropTypes.array,
