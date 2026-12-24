@@ -15,6 +15,7 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
 from tracer.utils import langfuse_upsert
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
@@ -227,6 +228,130 @@ class TestLangfuseDropInIngestion:
         assert Trace.no_workspace_objects.filter(project=project).exists()
         assert ObservationSpan.no_workspace_objects.filter(project=project).exists()
         assert EvalLogger.no_workspace_objects.filter(trace__project=project).exists()
+
+    def _later_batch_setup(self, monkeypatch, api_client, organization, workspace):
+        project = Project.no_workspace_objects.create(
+            name="Langfuse Later Batch Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={"pii_redaction_enabled": False},
+        )
+        monkeypatch.setattr(
+            langfuse_upsert, "langfuse_pii_redaction_enabled", lambda _project: False
+        )
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+        return project
+
+    @staticmethod
+    def _trace_create(trace_id: str, user_id: str | None) -> dict:
+        body = {"id": trace_id, "name": "chat"}
+        if user_id is not None:
+            body["userId"] = user_id
+        return {
+            "id": f"evt-{uuid.uuid4().hex[:8]}",
+            "type": "trace-create",
+            "body": body,
+        }
+
+    @staticmethod
+    def _generation(trace_id: str, gen_id: str) -> list[dict]:
+        return [
+            {
+                "id": f"evt-{uuid.uuid4().hex[:8]}",
+                "type": "generation-create",
+                "body": {
+                    "id": gen_id,
+                    "traceId": trace_id,
+                    "name": "llm",
+                    "model": "gpt-4o",
+                    "startTime": "2026-12-23T10:00:00Z",
+                },
+            },
+            {
+                "id": f"evt-{uuid.uuid4().hex[:8]}",
+                "type": "generation-update",
+                "body": {
+                    "id": gen_id,
+                    "traceId": trace_id,
+                    "endTime": "2026-12-23T10:00:02Z",
+                    "usageDetails": {"input": 100, "output": 50},
+                    "costDetails": {"total": 0.5},
+                },
+            },
+        ]
+
+    def _post_batch(self, api_client, events: list[dict]) -> None:
+        response = api_client.post(INGESTION_URL, {"batch": events}, format="json")
+        assert response.status_code == 207, response.content
+        assert response.json()["errors"] == []
+
+    def _span(self, project, span_id: str) -> ObservationSpan:
+        return ObservationSpan.no_workspace_objects.get(project=project, id=span_id)
+
+    def test_generation_in_later_batch_inherits_trace_end_user(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        project = self._later_batch_setup(
+            monkeypatch, api_client, organization, workspace
+        )
+        trace_id = f"lf-trace-{uuid.uuid4().hex[:8]}"
+        gen_id = f"lf-gen-{uuid.uuid4().hex[:8]}"
+
+        self._post_batch(api_client, [self._trace_create(trace_id, "alice")])
+        self._post_batch(api_client, self._generation(trace_id, gen_id))
+
+        alice = deterministic_end_user_id(
+            str(project.id), organization.id, "alice", "custom"
+        )
+        root = self._span(project, f"root-{trace_id}")
+        generation = self._span(project, gen_id)
+        assert str(root.end_user_id) == str(alice)
+        assert str(generation.end_user_id) == str(alice)
+        assert generation.total_tokens == 150
+
+    def test_later_batch_with_new_user_id_takes_that_user(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        project = self._later_batch_setup(
+            monkeypatch, api_client, organization, workspace
+        )
+        trace_id = f"lf-trace-{uuid.uuid4().hex[:8]}"
+        gen_id = f"lf-gen-{uuid.uuid4().hex[:8]}"
+
+        self._post_batch(api_client, [self._trace_create(trace_id, "alice")])
+        self._post_batch(
+            api_client,
+            [
+                self._trace_create(trace_id, "bob"),
+                *self._generation(trace_id, gen_id),
+            ],
+        )
+
+        bob = deterministic_end_user_id(
+            str(project.id), organization.id, "bob", "custom"
+        )
+        assert str(self._span(project, gen_id).end_user_id) == str(bob)
+        assert str(self._span(project, f"root-{trace_id}").end_user_id) == str(bob)
+
+    def test_later_batch_of_trace_without_user_stays_unlinked(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        project = self._later_batch_setup(
+            monkeypatch, api_client, organization, workspace
+        )
+        trace_id = f"lf-trace-{uuid.uuid4().hex[:8]}"
+        gen_id = f"lf-gen-{uuid.uuid4().hex[:8]}"
+
+        self._post_batch(api_client, [self._trace_create(trace_id, None)])
+        self._post_batch(api_client, self._generation(trace_id, gen_id))
+
+        assert self._span(project, gen_id).end_user_id is None
+        assert self._span(project, f"root-{trace_id}").end_user_id is None
 
     def test_persist_failure_reports_500_error_instead_of_201(
         self, monkeypatch, api_client, organization, workspace

@@ -733,6 +733,16 @@ def upsert_langfuse_trace(
                 user_id_type="custom",
                 user_id_hash="",
             )
+        elif not user_id_str and not created:
+            # A batch without the trace's userId (an observation-only flush)
+            # keeps the end user stored on the trace's root span; a dropped
+            # end user is stored there as NULL and stays unlinked.
+            end_user_id = (
+                ObservationSpan.no_workspace_objects.using("default")
+                .filter(id=root_span_id, project_id=project_id)
+                .values_list("end_user_id", flat=True)
+                .first()
+            )
 
         # TraceSession — P3b flip: NO PG ``TraceSession.get_or_create``. STAMP the
         # DETERMINISTIC trace_session_id onto ``trace.session_id`` (db_constraint=

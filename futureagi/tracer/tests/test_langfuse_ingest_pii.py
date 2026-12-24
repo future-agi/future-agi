@@ -1453,3 +1453,26 @@ def test_plain_repeat_ingestion_clears_previous_end_user_id(
         * 2
     )
     assert EMAIL not in json.dumps(logs, default=str)
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_a_later_observation_batch_keeps_a_dropped_end_user_unlinked(
+    monkeypatch, api_client, organization, workspace
+):
+    """A generation sent after its trace, whose end user redaction dropped,
+    stays without an end user."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_users
+    _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    first = _trace_events("trace-1", "obs-1")
+    first[0]["body"]["userId"] = EMAIL
+    assert _post(client, first).status_code == 207
+
+    later = _trace_events("trace-1", "obs-2")[1:3]
+    response = _post(client, later)
+
+    assert response.status_code == 207, response.content
+    _traces, spans = _stored(organization)
+    assert {s.id for s in spans} == {"obs-1", "obs-2", "root-trace-1"}
+    assert [s.end_user_id for s in spans] == [None] * 3
