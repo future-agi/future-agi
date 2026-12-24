@@ -286,6 +286,157 @@ def test_the_command_never_echoes_ids_on_failure(observe_project, tmp_path):
     assert secret not in str(refused.value)
 
 
+@pytest.mark.parametrize(
+    "scope, subjects, refusal",
+    [
+        ("sessions", False, "Give --subjects-file with this scope."),
+        ("project", True, "--scope project takes no --subjects-file."),
+    ],
+)
+def test_only_a_whole_project_is_erased_without_a_subjects_file(
+    observe_project, tmp_path, scope, subjects, refusal
+):
+    given = ["--subjects-file", _subjects(tmp_path, ["x"])] if subjects else []
+    with pytest.raises(CommandError, match=refusal):
+        call_command(
+            "topics_erase",
+            "--organization",
+            str(observe_project.organization_id),
+            "--project",
+            str(observe_project.id),
+            "--scope",
+            scope,
+            *given,
+        )
+
+
+# ─── A whole project, to be read from the start ──────────────────────────────
+def _erase_project(project) -> str:
+    out = StringIO()
+    call_command(
+        "topics_erase",
+        "--organization",
+        str(project.organization_id),
+        "--project",
+        str(project.id),
+        "--scope",
+        "project",
+        stdout=out,
+    )
+    return out.getvalue().strip()
+
+
+def _made_by_topics(project):
+    """What a project that was sorted holds, and its settings, switched off."""
+    from tracer.models.topics import (
+        TopicCentroid,
+        TopicConfig,
+        TopicEdit,
+        TopicMapLayout,
+        TopicTaxonomyVersion,
+    )
+
+    _fact(project, str(uuid.uuid4()))
+    _fact(project, str(uuid.uuid4()), deleted=True)
+    topic = Topic.objects.create(project=project, lens="want", name="Refunds")
+    Topic.objects.create(project=project, lens="want", name="Late", parent=topic)
+    Topic.objects.create(
+        project=project,
+        lens="want",
+        name="Money back",
+        status="merged",
+        merged_into=topic,
+    )
+    TopicCentroid.objects.create(
+        project=project, lens="want", taxonomy_version=1, topic=topic, vector=[1.0]
+    )
+    TopicTaxonomyVersion.objects.create(project=project, lens="want", version=1)
+    TopicReviewItem.objects.create(
+        project=project, lens="want", proposed_name="Exchange", merge_suggestion=topic
+    )
+    TopicMapLayout.objects.create(project=project, lens="want", layout_version="v1")
+    TopicEdit.objects.create(project=project, lens="want", op="rename", payload={})
+    return TopicConfig.objects.create(
+        project=project,
+        enabled=False,
+        status="off",
+        coverage_rate=0.5,
+        reading_mode="model",
+        basic_only=False,
+    )
+
+
+def _topics_rows(project) -> dict[str, int]:
+    from tracer.models import topics
+
+    names = (
+        "TopicSessionFact",
+        "TopicAssignment",
+        "TopicMapPoint",
+        "TopicMapLayout",
+        "TopicCentroid",
+        "TopicReviewItem",
+        "Topic",
+        "TopicTaxonomyVersion",
+    )
+    return {
+        name: getattr(topics, name)._base_manager.filter(project=project).count()
+        for name in names
+    }
+
+
+def test_a_whole_project_is_erased_and_its_settings_stay(
+    observe_project, organization, workspace, monkeypatch
+):
+    from tracer.models.topics import TopicConfig, TopicEdit
+
+    # A reading a batch: the last batch finds none left.
+    monkeypatch.setattr(erasure, "CHUNK", 1)
+    other = Project.objects.create(
+        name="Another agent",
+        organization=organization,
+        workspace=workspace,
+        model_type=observe_project.model_type,
+        trace_type="observe",
+    )
+    config = _made_by_topics(observe_project)
+    _made_by_topics(other)
+    held = _topics_rows(other)
+    assert all(held.values())
+
+    assert _erase_project(observe_project) == "Erased 13 Topics rows."
+
+    assert not any(_topics_rows(observe_project).values())
+    assert _topics_rows(other) == held
+    kept = TopicConfig.objects.get(pk=config.pk)
+    assert (kept.coverage_rate, kept.reading_mode, kept.status) == (0.5, "model", "off")
+    assert _exists(TopicEdit, project=observe_project)
+    # Run again, there is nothing left to remove.
+    assert _erase_project(observe_project) == "Erased 0 Topics rows."
+
+
+@pytest.mark.parametrize(
+    "enabled, status",
+    [
+        (True, "live"),
+        (True, "backfilling"),
+        (True, "paused_credits"),
+        (False, "previewing"),
+    ],
+)
+def test_a_project_whose_topics_is_on_is_not_erased(observe_project, enabled, status):
+    from tracer.models.topics import TopicConfig
+
+    config = _made_by_topics(observe_project)
+    TopicConfig.objects.filter(pk=config.pk).update(enabled=enabled, status=status)
+    held = _topics_rows(observe_project)
+
+    with pytest.raises(CommandError, match="Topics is on for this project."):
+        _erase_project(observe_project)
+
+    assert _topics_rows(observe_project) == held
+
+
 def test_topics_erase_is_an_operator_command():
     from model_hub.apps import OPERATOR_STARTUP_MUTATION_COMMANDS
 
