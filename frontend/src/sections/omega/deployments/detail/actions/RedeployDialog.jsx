@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useId, useRef } from "react";
 import PropTypes from "prop-types";
 import Button from "@mui/material/Button";
 import DialogActions from "@mui/material/DialogActions";
@@ -17,6 +17,7 @@ import { useSwitchover } from "./useSwitchover";
 /** Start the live revision again from its own files and settings. */
 export default function RedeployDialog({ deployment, onClose }) {
   const { enqueueSnackbar } = useSnackbar();
+  const textId = useId();
   const revision = deployment.liveRevision;
   const withSecondCopy = useRef(false);
   const action = useDeploymentAction(deployment, "redeploy", {
@@ -42,6 +43,7 @@ export default function RedeployDialog({ deployment, onClose }) {
       onClose={action.isPending ? undefined : onClose}
       maxWidth="xs"
       fullWidth
+      aria-describedby={textId}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
         Redeploy revision {revision}?
@@ -49,7 +51,7 @@ export default function RedeployDialog({ deployment, onClose }) {
       <DialogContent
         sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
       >
-        <Typography typography="s1" color="text.secondary">
+        <Typography id={textId} typography="s1" color="text.secondary">
           Revision {revision} starts again with the same files and settings.{" "}
           <span data-testid="switchover-note">{switchover.sentence}</span>
         </Typography>
