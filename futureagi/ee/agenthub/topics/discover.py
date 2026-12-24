@@ -505,7 +505,14 @@ def _designed(
             left = [text for text in every if chosen.get(text) is None]
             if len(left) <= MORE_SHARE * len(every):
                 break
-            more = design.design(left, context=context, spend=spend, existing=drafts)
+            more = design.design(
+                left,
+                context=context,
+                spend=spend,
+                existing=drafts,
+                # Counted over the whole sample, as ``folded`` does.
+                holding=design.least(len(items)),
+            )
             if not more:
                 break
             drafts += more

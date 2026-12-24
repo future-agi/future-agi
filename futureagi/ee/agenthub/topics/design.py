@@ -29,8 +29,9 @@ MIN_STATEMENTS = 8
 STATEMENT_CHARS = 240
 NAME_CHARS = 80
 DESCRIPTION_CHARS = 400
+# Topics without the one of silence; MAX_NEW beside topics there are.
 MAX_TOPICS = 12
-MAX_SUBTOPICS = 8
+MAX_SUBTOPICS = 6
 MAX_NEW = 4
 MAX_TOKENS = 8000
 # The share of the answers a topic must hold.
@@ -67,7 +68,9 @@ def _how_many(count: int, more: bool) -> str:
     return "About 4 to 9"
 
 
-def _prompt(statements: list[str], context: str, existing: list[Draft]) -> str:
+def _prompt(
+    statements: list[str], context: str, existing: list[Draft], holding: int | None
+) -> str:
     count = len(statements)
     listed = "\n".join(
         f"- {' '.join(text.split())[:STATEMENT_CHARS]}" for text in statements
@@ -88,9 +91,10 @@ def _prompt(statements: list[str], context: str, existing: list[Draft]) -> str:
         f"- {_how_many(count, bool(existing))} top-level topics (fewer when the "
         "statements say only a few different things), each a theme a product team "
         "would act on. Give a topic sub-topics only where it holds clearly "
-        "different kinds of request or problem, 2 to 6 of them; otherwise none.\n"
-        f"- Every topic and sub-topic must hold at least {least(count)} of the "
-        "statements. Together they should cover as many statements as possible.\n"
+        f"different kinds of request or problem, 2 to {MAX_SUBTOPICS} of them; "
+        "otherwise none.\n"
+        f"- Every topic and sub-topic must hold at least {holding or least(count)} "
+        "of the statements. Together they should cover as many statements as possible.\n"
         "- No two may mean the same: statements that say the same thing in other "
         "words belong in one topic. Someone must be able to tell for any statement "
         "which one it goes in.\n"
@@ -113,14 +117,18 @@ def _prompt(statements: list[str], context: str, existing: list[Draft]) -> str:
 
 
 def _drafts(entries, taken: set[str], limit: int, *, nested: bool) -> list[Draft]:
-    """The named topics of a reply, each name once; a leftover is dropped, and
-    so is a part that gathers silence."""
+    """The named topics of a reply, ``limit`` at most and each name once; a
+    leftover is dropped, and so is a part that gathers silence."""
     drafts: list[Draft] = []
     for entry in model_list(entries):
-        if not isinstance(entry, dict) or len(drafts) >= limit:
+        if not isinstance(entry, dict):
             continue
         name = " ".join(str(entry.get("name") or "").split())[:NAME_CHARS]
         kind = str(entry.get("kind") or "").strip().casefold()
+        # The one of silence is no topic: it is kept beside a full list.
+        themes = sum(not draft.silent for draft in drafts)
+        if themes >= limit and kind != SILENCE:
+            continue
         if not name or is_leftover(name) or name.casefold() in taken:
             continue
         if kind == LEFTOVER or (kind == SILENCE and not nested):
@@ -142,17 +150,19 @@ def design(
     context: str,
     spend: Spend | None = None,
     existing: list[Draft] | None = None,
+    holding: int | None = None,
 ) -> list[Draft]:
     """The topics ``statements`` fall into, for the report question in
-    ``context``; beside ``existing`` ones, only new topics. [] when there are
-    too few to tell or the model names none. InsightModelError when it can't
-    be asked."""
+    ``context``; beside ``existing`` ones, only new topics. Each holds at
+    least ``holding`` of them, ``least`` of their number when not given. []
+    when there are too few to tell or the model names none.
+    InsightModelError when it can't be asked."""
     if len(statements) < MIN_STATEMENTS:
         return []
     existing = list(existing or [])
     raw = chat_json(
         _SYSTEM,
-        _prompt(statements, context, existing),
+        _prompt(statements, context, existing, holding),
         tier=THINKING,
         max_tokens=MAX_TOKENS,
         spend=spend,
@@ -161,4 +171,5 @@ def design(
     taken = {
         draft.name.casefold() for top in existing for draft in (top, *top.subtopics)
     }
-    return _drafts(raw.get("topics"), taken, MAX_TOPICS, nested=True)
+    limit = MAX_NEW if existing else MAX_TOPICS
+    return _drafts(raw.get("topics"), taken, limit, nested=True)

@@ -113,6 +113,8 @@ def test_answers_no_topic_covers_get_topics_of_their_own(world, monkeypatch):
     assert "exist already" not in first
     # Only what was left over is looked at, beside the topics there are.
     assert "- Orders: Where an order is and where it goes." in second
+    # A topic is asked to hold as many as it must, one in 100 of the sample.
+    assert "must hold at least 5 of" in first and "must hold at least 5 of" in second
     assert second.count("cancel a subscription") == 125
     assert "track an order" not in second
     assert {topic["name"] for topic in want} == {
@@ -190,6 +192,27 @@ def test_a_draft_says_what_it_gathers_in_any_language(monkeypatch):
     refunds, silent = design.design(["Geld zurück"] * 8, context="")
     assert refunds == design.Draft("Erstattungen", "", [design.Draft("Zu spät")])
     assert silent == design.Draft("Keine Reaktion", silent=True)
+
+
+@pytest.mark.parametrize(("existing", "most"), [([], 12), ([design.Draft("Old")], 4)])
+def test_no_more_topics_are_taken_than_asked_for(monkeypatch, existing, most):
+    parts = [{"name": f"Part {n}"} for n in range(20)]
+    silent = {"name": "No reaction", "kind": "silence"}
+    named = [
+        {"name": f"Topic {n}", "subtopics": parts if n == 0 else []} for n in range(20)
+    ]
+    named.insert(2, silent)
+    designer = designs(monkeypatch, named, [*named[3:], silent])
+    # The one of silence is no topic: it takes no place, and it is kept when
+    # it comes after the last one taken, as one asked for beside them does.
+    taken = design.design(["x"] * 60, context="", existing=existing)
+    late = design.design(["x"] * 60, context="", existing=existing)
+    assert taken[2].silent and late[-1].silent and len(late) == most + 1
+    themes = [draft for draft in taken if not draft.silent]
+    assert [t.name for t in themes] == [f"Topic {n}" for n in range(most)]
+    assert len(themes[0].subtopics) == 6
+    assert "2 to 6 of them" in designer.prompts[0]
+    assert ("At most 4 new" in designer.prompts[0]) == bool(existing)
 
 
 def test_silence_is_no_topic(world, monkeypatch):
