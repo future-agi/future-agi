@@ -101,11 +101,12 @@ describe("Future AGI Sandboxes real API-wired UI surfaces (no client-side mockup
 
     // Live vertical resize calls authenticated api.resize (never raw fetch)
     // and omits gpu when CPU-only (EE returns 501 if gpu: null is sent).
+    fireEvent.mouseDown(screen.getByLabelText("Memory"));
+    fireEvent.click(screen.getByRole("option", { name: "8 GiB" }));
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     await waitFor(() => {
       expect(api.resize).toHaveBeenCalledWith(sampleSandbox.id, {
-        cpu: 2,
-        memoryMb: 4096,
+        memoryMb: 8192,
       });
     });
     expect(await screen.findByTestId("resize-receipt")).toBeTruthy();

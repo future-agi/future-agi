@@ -12,7 +12,7 @@ from omega_hub import conf, reserved
 from omega_hub.errors import HubError
 from omega_hub.models import CheckJob, Entry, Publisher, Submission
 from omega_hub.services import audit, refs, storage, storage_provision
-from omega_hub.services.states import OPEN, move
+from omega_hub.services.states import REPLACEABLE, move
 
 MAX_RAW_BYTES = 2 * 1024 * 1024
 MAX_OPEN_CHECKS = 3
@@ -80,14 +80,14 @@ def _check_limits(publisher: Publisher) -> None:
 
 
 def supersede_older(submission: Submission, actor=None) -> None:
-    """Older open uploads of the same publisher/name@version are replaced by this one."""
+    """Older unfinished uploads of the same publisher/name@version are replaced by this one."""
     if not submission.name or not submission.version:
         return
     older = (
         Submission.objects.select_for_update()
         .filter(
             publisher=submission.publisher,
-            status__in=OPEN,
+            status__in=REPLACEABLE,
             created_at__lt=submission.created_at,
         )
         .exclude(pk=submission.pk)

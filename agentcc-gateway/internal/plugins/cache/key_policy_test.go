@@ -28,7 +28,7 @@ func keyRequest(key, text string) *models.RequestContext {
 	return rc
 }
 
-// A semantic hit answers a similar, different prompt: the request's own text
+// A semantic hit answers a prompt written another way: the request's own text
 // never reaches the pre-stage checks. Selected keys bypass all cache layers.
 func TestKeyPolicyRequestsSkipTheSemanticCache(t *testing.T) {
 	p, _, _ := newTestSemanticPlugin()
@@ -112,29 +112,14 @@ type policySemanticSpy struct {
 	searches, sets int
 }
 
-func (s *policySemanticSpy) Search(scope string, vector []float32, partition string) *cache.SearchResult {
+func (s *policySemanticSpy) Search(scope, text, partition string) *models.ChatCompletionResponse {
 	s.searches++
-	return s.SemanticBackend.Search(scope, vector, partition)
+	return s.SemanticBackend.Search(scope, text, partition)
 }
 
-func (s *policySemanticSpy) Set(scope, key string, vector []float32, partition string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+func (s *policySemanticSpy) Set(scope, key, text, partition string, resp *models.ChatCompletionResponse, ttl time.Duration) {
 	s.sets++
-	s.SemanticBackend.Set(scope, key, vector, partition, resp, ttl)
-}
-
-func (s *policySemanticSpy) SearchWithText(scope, promptText string, vector []float32, partition string) *cache.SearchResult {
-	s.searches++
-	if textAware, ok := s.SemanticBackend.(cache.TextAwareSemanticBackend); ok {
-		return textAware.SearchWithText(scope, promptText, vector, partition)
-	}
-	return nil
-}
-
-func (s *policySemanticSpy) SetWithText(scope, key, promptText string, vector []float32, partition string, resp *models.ChatCompletionResponse, ttl time.Duration) {
-	s.sets++
-	if textAware, ok := s.SemanticBackend.(cache.TextAwareSemanticBackend); ok {
-		textAware.SetWithText(scope, key, promptText, vector, partition, resp, ttl)
-	}
+	s.SemanticBackend.Set(scope, key, text, partition, resp, ttl)
 }
 
 func policySpyPlugin() (*Plugin, *policyExactSpy, *policySemanticSpy) {
