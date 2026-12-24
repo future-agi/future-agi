@@ -464,7 +464,7 @@ describe("pressing a button again after no answer came", () => {
     await press("sandbox-fork");
     expect(
       await screen.findByText(
-        /^The copy is there, made .*20\d\d.*\. What you changed after that is not in it\. Press Fork again if you need a newer one\.$/,
+        /^The copy is there, made .*20\d\d.*\. What you changed since is not in it\. Press Fork again for a new one\.$/,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/^Forked/)).toBeNull();
@@ -561,7 +561,10 @@ describe("pressing a button again after no answer came", () => {
     "%s shows the one that was taken and from when it is, and then takes another",
     async (_, page, id) => {
       const { call, made } = server([...AWAY], taken);
-      const snapshots = async () => made.map((_key, n) => taken(n + 1));
+      // The list has it, but the page has not read it anew yet.
+      const isAsked = () => call.mock.calls.length > AWAY.length;
+      const snapshots = async () =>
+        isAsked() ? made.map((_key, n) => taken(n + 1)) : [];
       await pressWithoutAnswer(page, id, { snapshot: call, snapshots });
       await press(id);
       expect(
@@ -596,6 +599,43 @@ describe("pressing a button again after no answer came", () => {
       expect(keys(call)).toHaveLength(2);
     },
   );
+
+  it("Take snapshot takes a new one when the list has shown the first", async () => {
+    const { call, made } = server([...AWAY], taken);
+    await pressWithoutAnswer(tab, "snapshot-take", {
+      snapshot: call,
+      snapshots: async () => made.map((_key, n) => taken(n + 1)),
+    });
+    expect(await screen.findByTestId("snapshot-restore")).toBeInTheDocument();
+    await press("snapshot-take");
+    expect(await screen.findByText("Snapshot taken")).toBeInTheDocument();
+    expect(made).toHaveLength(2);
+    expect(keys(call)).toHaveLength(2);
+  });
+
+  it("Fork makes a new copy after two minutes", async () => {
+    const { call, made } = server([...AWAY], copy);
+    await pressWithoutAnswer(header, "sandbox-fork", { fork: call });
+    await act(() => vi.advanceTimersByTimeAsync(121_000));
+    await press("sandbox-fork");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(2).id),
+    );
+    expect(made).toHaveLength(2);
+    expect(keys(call)).toHaveLength(2);
+  });
+
+  it("Fork still asks for the first copy after two minutes when the server may be at work", async () => {
+    const { call, made } = server(["slow", "busy"], copy);
+    renderSandboxes(header, { api: fakeApi({ fork: call }) });
+    await press("sandbox-fork");
+    await screen.findByText(/taking longer than usual/);
+    await act(() => vi.advanceTimersByTimeAsync(121_000));
+    await press("sandbox-fork");
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+    expect(keys(call)).toHaveLength(1);
+    expect(made).toHaveLength(1);
+  });
 
   it("Snapshot in the header takes a new one after a look at the Snapshots tab", async () => {
     const { call, made } = server([...AWAY], taken);

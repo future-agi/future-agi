@@ -48,6 +48,7 @@ function realClient() {
     mintAssertion: createAssertionMinter({
       post: async () => {
         if (net.down) throw new Error("Network Error");
+        await net.key;
         if (net.noKey) throw new Error("Network Error");
         if (net.tooMany)
           throw Object.assign(new Error("429"), {
@@ -258,5 +259,41 @@ describe("a button that is pressed without a connection", () => {
     await click("sandbox-fork");
     expect(await screen.findByText(/^The copy is there/)).toBeInTheDocument();
     expect(new Set(net.sent.map(({ key }) => key)).size).toBe(1);
+  });
+
+  describe("a deletion that is cancelled", () => {
+    const deleteAndCancel = async () => {
+      renderSandboxes(actions, { api: realClient() });
+      await click("sandbox-delete", "sandbox-delete-confirm");
+      await pass(500);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await pass(100);
+    };
+
+    it("is not sent when it still waits, also when the line works again", async () => {
+      let giveKey;
+      net.key = new Promise((resolve) => {
+        giveKey = resolve;
+      });
+      await deleteAndCancel();
+      expect(
+        screen.getByText(`${sandbox.name} was not deleted.`),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("sandbox-fork")).toBeEnabled();
+      giveKey();
+      await pass(30_000);
+      expect(net.sent).toEqual([]);
+    });
+
+    it("says so when it has already gone out", async () => {
+      net.onSend = () => new Promise(() => {});
+      await deleteAndCancel();
+      expect(net.sent.map(({ method }) => method)).toEqual(["DELETE"]);
+      expect(
+        screen.getByText(
+          `The deletion of ${sandbox.name} is already on its way and can't be taken back.`,
+        ),
+      ).toBeInTheDocument();
+    });
   });
 });

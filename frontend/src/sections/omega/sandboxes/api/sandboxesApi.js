@@ -945,8 +945,11 @@ function attachAuthProxyMeta(body) {
       }).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
-    destroy: (id) =>
-      omegaJson(sandboxRoutes.one(id), { method: "DELETE" }).then((body) =>
+    destroy: (id, request) =>
+      omegaJson(sandboxRoutes.one(id), {
+        method: "DELETE",
+        ...request,
+      }).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
     hibernate: (id) =>

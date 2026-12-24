@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -256,6 +256,19 @@ export default function SnapshotsTab({ sandbox }) {
         : (snapshots.data?.snapshots ?? []),
     [snapshots.data],
   );
+  // One that has come into the list since the press is seen here.
+  const listed = useRef(null);
+  const { looked } = take;
+  useEffect(() => {
+    if (listed.current && list.some(({ id }) => !listed.current.has(id))) {
+      listed.current = null;
+      looked();
+    }
+  }, [list, looked]);
+  const takeOne = () => {
+    listed.current = new Set(list.map(({ id }) => id));
+    take.press();
+  };
 
   if (sandbox.readOnly) {
     return (
@@ -311,7 +324,7 @@ export default function SnapshotsTab({ sandbox }) {
               loading={take.isPending}
               disabled={sandbox.state !== "active"}
               onClick={() => {
-                take.press();
+                takeOne();
               }}
               startIcon={<SandboxIcon name="camera" size={14} />}
               data-testid="snapshot-take"

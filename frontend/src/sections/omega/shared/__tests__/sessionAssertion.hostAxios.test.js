@@ -134,7 +134,9 @@ describe("the session exchange through the host axios instance", () => {
 
   it("an action does not wait for minutes on a dead line, and less when the browser is offline", async () => {
     use(offline);
-    const client = createOmegaClient({ mintAssertion: createAssertionMinter() });
+    const client = createOmegaClient({
+      mintAssertion: createAssertionMinter(),
+    });
     const ask = (method) =>
       client.omegaJson("/workspace/sandboxes", { method }).catch(() => {});
     await ask("GET");

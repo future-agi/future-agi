@@ -26,6 +26,12 @@ const SAME_REQUEST_MS = 25_000;
 /** After a wait this long for a sign-in key, nobody waits for another one. */
 const LONG_WITHOUT_KEY_MS = 10_000;
 
+/**
+ * How long a press asks what became of an unanswered one before it. Later the
+ * person has long seen what there is, and wants a new one.
+ */
+const ASK_AGAIN_MS = 120_000;
+
 /** Sends after a lost connection, over about ten seconds: Wi-Fi, VPN, train. */
 const SENDS_WHEN_LOST = 5;
 
@@ -79,6 +85,12 @@ const gatewayGaveUp = (error) =>
   error?.status === 504 ||
   (error?.status === 502 && !error.code) ||
   NO_ANSWER_CODES.has(error?.code);
+
+/** The first request is over, whatever became of it, and long ago. */
+const isOver = ({ sentAt, failure }) =>
+  Date.now() - sentAt > ASK_AGAIN_MS &&
+  !isStillWorking(failure) &&
+  !tookTooLong(failure);
 
 /** An answer that broke off after its first part comes as a bare error. */
 const brokeOff = (error) =>
@@ -158,7 +170,7 @@ export const snapshotTaken = (snapshot, again) =>
  * opened as if it were new.
  */
 export const copyThere = (copy) =>
-  `The copy is there, made ${formatDateTime(copy.createdAt)}. What you changed after that is not in it. Press Fork again if you need a newer one.`;
+  `The copy is there, made ${formatDateTime(copy.createdAt)}. What you changed since is not in it. Press Fork again for a new one.`;
 
 /**
  * Whether what a repeated answer names still exists: the server gives the first
@@ -194,9 +206,10 @@ const WAITS =
  * then the next press sends that same request with its old key (`again`), and
  * the server gives what the first one made, or makes it now. If that is gone
  * (`isThere(api, made)` says so), the press makes a new one. The key is dropped
- * when the person has looked (`looked`), has left the page, or knows that it
- * was made. A form (`isForm`) that was changed is another request, and one that
- * was not says again that it was made.
+ * when the person has seen it (`looked`), has left the page, or knows that it
+ * was made, and after two minutes unless the server may still be at work. A
+ * form (`isForm`) that was changed is another request, and one that was not
+ * says again that it was made.
  */
 export function useMakeOnce(
   run,
@@ -267,7 +280,8 @@ export function useMakeOnce(
         }),
       onError: (error) => {
         const unanswered = isUnanswered(error);
-        last.current.unanswered = unanswered && (isForm || !isMade(error));
+        last.current.unanswered =
+          unanswered && !last.current.isSeen && (isForm || !isMade(error));
         // It may be in the lists already.
         if (unanswered)
           queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
@@ -295,7 +309,9 @@ export function useMakeOnce(
     const again =
       Boolean(before.unanswered) &&
       before.subject === subject &&
-      (!isForm || JSON.stringify(before.input) === JSON.stringify(input));
+      (isForm
+        ? JSON.stringify(before.input) === JSON.stringify(input)
+        : !isOver(before));
     const request = again
       ? { input: before.input, idempotencyKey: before.idempotencyKey }
       : { input, idempotencyKey: newIdempotencyKey() };
@@ -316,6 +332,7 @@ export function useMakeOnce(
 
   /** The person has seen what became of it: the next press is a new request. */
   const looked = useCallback(() => {
+    last.current.isSeen = true;
     last.current.unanswered = false;
   }, []);
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -151,10 +151,16 @@ export default function DetailActions({ sandbox, onLeaving }) {
     if (seesSnapshots) looked();
   }, [seesSnapshots, looked]);
   const drafts = useFileDrafts(sandbox.id);
+  // The deletion on its way: what takes it back, and whether it has gone out.
+  const deletion = useRef(null);
   const destroy = useDeleteSandbox(sandbox.id, {
     onError: (error) => {
       onLeaving?.(false);
-      notifyError(error);
+      if (deletion.current?.signal.aborted)
+        enqueueSnackbar(`${sandbox.name} was not deleted.`, {
+          variant: "info",
+        });
+      else notifyError(error);
     },
     onDeleted: () => {
       // Its files are gone, and so is anything typed over them.
@@ -164,6 +170,33 @@ export default function DetailActions({ sandbox, onLeaving }) {
       enqueueSnackbar(`Deleted ${sandbox.name}`, { variant: "success" });
     },
   });
+
+  const startDeleting = () => {
+    const taken = new AbortController();
+    const own = {
+      signal: taken.signal,
+      takeBack: () => taken.abort(),
+      isSent: false,
+    };
+    deletion.current = own;
+    onLeaving?.(true);
+    destroy.mutate({
+      signal: taken.signal,
+      onSend: () => {
+        own.isSent = true;
+      },
+    });
+  };
+  const cancelDeleting = () => {
+    setConfirming(false);
+    if (!destroy.isPending) return;
+    if (deletion.current.isSent)
+      enqueueSnackbar(
+        `The deletion of ${sandbox.name} is already on its way and can't be taken back.`,
+        { variant: "warning" },
+      );
+    else deletion.current.takeBack();
+  };
 
   if (sandbox.readOnly || sandbox.state === "destroyed") return null;
   const busy =
@@ -300,7 +333,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
       </Button>
       <ClosableDialog
         open={confirming}
-        onClose={() => setConfirming(false)}
+        onClose={cancelDeleting}
         maxWidth="xs"
         fullWidth
       >
@@ -314,17 +347,14 @@ export default function DetailActions({ sandbox, onLeaving }) {
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button color="inherit" onClick={() => setConfirming(false)}>
+          <Button color="inherit" onClick={cancelDeleting}>
             Cancel
           </Button>
           <LoadingButton
             color="error"
             variant="contained"
             loading={destroy.isPending}
-            onClick={() => {
-              onLeaving?.(true);
-              destroy.mutate();
-            }}
+            onClick={startDeleting}
             data-testid="sandbox-delete-confirm"
           >
             Delete
