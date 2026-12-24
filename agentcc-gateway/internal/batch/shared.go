@@ -235,10 +235,17 @@ func (b *Batch) settled() bool {
 // settledView is a copy of b, taken in the same locked read that finds b
 // settled; ok is false when it is not. The copy never changes, so an answer
 // built from it holds no outcome the shared store has not taken, even when
-// b's run ends while the answer is written.
-func (b *Batch) settledView() (view *Batch, ok bool) {
+// b's run ends while the answer is written. With a DiskStore it waits until b
+// is settled: the write is this process's own, and has begun.
+func (p *Processor) settledView(b *Batch) (view *Batch, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	for p.disk != nil && !b.settled() {
+		if b.written.L == nil {
+			b.written.L = &b.mu
+		}
+		b.written.Wait()
+	}
 	if !b.settled() {
 		return nil, false
 	}
@@ -260,6 +267,7 @@ func (b *Batch) stored(status string) {
 	b.mu.Lock()
 	b.storedStatus = status
 	b.mu.Unlock()
+	b.written.Broadcast()
 }
 
 // lose ends b as failed (OwnerLost), whatever this replica had decided, once
@@ -356,7 +364,7 @@ func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
 		if p.shared == nil {
 			return b, nil
 		}
-		if view, ok := b.settledView(); ok {
+		if view, ok := p.settledView(b); ok {
 			return view, nil
 		}
 	} else if p.shared == nil {
@@ -369,13 +377,6 @@ func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
 		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
 	}
 	if !found {
-		// A DiskStore gives a batch back to memory (keepInMemory): it can have
-		// done so since the look above.
-		if b, ok := p.Get(batchID); ok && b.OrgID == orgID {
-			if view, ok := b.settledView(); ok {
-				return view, nil
-			}
-		}
 		return nil, ErrNotFound
 	}
 	return sharedView(stored, orgID)
@@ -643,10 +644,21 @@ func (p *Processor) createShared(b *Batch) error {
 // time per batch, and nothing once its final write has been stored; a final
 // write takes every result and ends this replica's lease. When the store
 // keeps another outcome because the lease is gone, b takes it: failed
-// (OwnerLost).
+// (OwnerLost). A DiskStore that does not take a new status or the end is not
+// asked again: memory keeps that batch.
 func (p *Processor) publish(b *Batch, results map[int][]byte, final bool) error {
 	b.publishMu.Lock()
 	defer b.publishMu.Unlock()
+	err := p.write(b, results, final)
+	if err != nil && p.disk != nil && (final || results == nil) {
+		p.keepInMemory(b, err)
+		return nil
+	}
+	return err
+}
+
+// write is publish with b.publishMu held.
+func (p *Processor) write(b *Batch, results map[int][]byte, final bool) error {
 	if b.finalStored {
 		return nil
 	}

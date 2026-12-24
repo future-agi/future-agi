@@ -447,9 +447,8 @@ type Identity struct {
 	KeyID  string
 	OrgID  string // the key's metadata org_id; "" for a key with no org
 	UserID string // canonical person id from trusted issuance only; never an Owner label
-	// KeyPrint names a key of the config file for as long as it has its value:
-	// its KeyID is only its place in the file, which another key can have after
-	// a restart. It is "" for a key whose KeyID never changes hands.
+	// KeyPrint names a key of the config file by its value. It is "" for a key
+	// that is not of that file: its KeyID names it.
 	KeyPrint string
 }
 

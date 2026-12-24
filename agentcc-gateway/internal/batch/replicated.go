@@ -1224,7 +1224,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		}
 	}
 
-	if prev, loaded := p.batches.LoadOrStore(b.ID, b); loaded {
+	if prev, loaded := p.batches.LoadOrStore(b.ID, b); loaded && prev != any(b) {
 		// Only an id derived from an idempotency key can be taken already.
 		cancel()
 		existing := prev.(*Batch)

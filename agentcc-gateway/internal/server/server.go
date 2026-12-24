@@ -2184,7 +2184,7 @@ func (s *Server) getBatchHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 const batchOwnerLostText = "The gateway that ran this batch stopped before the batch had ended. " +
-	"An item without a result may have run all the same; it is not run again."
+	"Items without a result may have run all the same, and have been charged; they are not run again."
 
 // batchGetResponse is get's answer for the batch's own org: identity, state,
 // and once it has ended (completed, cancelled, or failed when its owner was

@@ -3,6 +3,7 @@ package batch
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,20 +36,29 @@ const (
 // opened has lost its owner: it reads as failed (OwnerLost), with the results
 // it had. Its other items are never run again.
 type DiskStore struct {
-	share       statedir.Share // may be used for as long as the store is
-	maxOrgBytes int64
-	retention   time.Duration
+	share         statedir.Share // may be used for as long as the store is
+	maxOwnerBytes int64
+	retention     time.Duration
 
-	mu      sync.Mutex
-	batches map[string]*diskBatch
-	used    int64
-	orgUsed map[string]int64
+	mu        sync.Mutex
+	batches   map[string]*diskBatch
+	leftovers map[string]leftover
+	used      int64
+	ownerUsed map[string]int64
+}
+
+// leftover is a file that takes room and has no batch that can be read: it
+// cannot be read, or could not be deleted.
+type leftover struct {
+	size  int64 // on the disk
+	until time.Time
 }
 
 type diskBatch struct {
 	record    []byte
 	orgID     string
-	keyed     bool // submitted with an idempotency key
+	owner     string // the organization, or the key that has none
+	keyed     bool   // submitted with an idempotency key
 	expiresAt *time.Time
 	size      int64        // the whole lines of the file
 	saved     map[int]bool // whose results the file has; nil once it ended
@@ -62,8 +72,10 @@ type diskLine struct {
 
 var _ SharedStore = (*DiskStore)(nil)
 
-// OpenDiskStore opens the folder. One organization's batches may take half of
-// it. A batch that lost its owner is kept for retention from now on.
+// OpenDiskStore opens the folder. The batches of one organization, or of one
+// key without an organization, may take half of it. A batch that lost its owner
+// is kept for retention from now on, and a file that cannot be read for
+// retention since it was written.
 func OpenDiskStore(share statedir.Share, retention time.Duration) (*DiskStore, error) {
 	if err := os.MkdirAll(share.Path, 0o700); err != nil {
 		return nil, fmt.Errorf("create the batch folder: %w", err)
@@ -72,7 +84,7 @@ func OpenDiskStore(share statedir.Share, retention time.Duration) (*DiskStore, e
 	if err != nil {
 		return nil, fmt.Errorf("read the batch folder: %w", err)
 	}
-	s := &DiskStore{share: share, maxOrgBytes: share.MaxBytes / 2, retention: retention, batches: make(map[string]*diskBatch), orgUsed: make(map[string]int64)}
+	s := &DiskStore{share: share, maxOwnerBytes: share.MaxBytes / 2, retention: retention, batches: make(map[string]*diskBatch), leftovers: make(map[string]leftover), ownerUsed: make(map[string]int64)}
 	for _, name := range names {
 		id, ok := strings.CutSuffix(name.Name(), diskBatchSuffix)
 		if !ok || !issuedBatchID(id) {
@@ -80,6 +92,12 @@ func OpenDiskStore(share statedir.Share, retention time.Duration) (*DiskStore, e
 		}
 		if err := s.open(id); err != nil {
 			slog.Warn("a stored batch cannot be read", "batch_id", id, "error", err)
+			var size int64
+			written := time.Now()
+			if info, err := name.Info(); err == nil {
+				size, written = statedir.SizeOnDisk(info.Size()), info.ModTime()
+			}
+			s.leave(id, leftover{size, written.Add(retention)})
 		}
 	}
 	return s, nil
@@ -154,18 +172,30 @@ func (s *DiskStore) lost(id string, size int64, rec sharedRecord) ([]byte, share
 	return raw, rec, err
 }
 
-// count adds more, which can be negative, to what b's organization uses. mu is
-// held, but for open.
+// count adds more, which can be negative, to what b's owner uses. mu is held,
+// but for open.
 func (s *DiskStore) count(b *diskBatch, more int64) {
 	s.used += more
-	s.orgUsed[b.orgID] += more
-	if s.orgUsed[b.orgID] == 0 {
-		delete(s.orgUsed, b.orgID)
+	s.ownerUsed[b.owner] += more
+	if s.ownerUsed[b.owner] == 0 {
+		delete(s.ownerUsed, b.owner)
 	}
+}
+
+// leave counts l, and take ends that. mu is held, but for OpenDiskStore.
+func (s *DiskStore) leave(id string, l leftover) {
+	s.leftovers[id] = l
+	s.used += l.size
+}
+
+func (s *DiskStore) take(id string) {
+	s.used -= s.leftovers[id].size
+	delete(s.leftovers, id)
 }
 
 func (b *diskBatch) describe(rec sharedRecord) {
 	b.orgID, b.keyed, b.expiresAt = rec.OrgID, rec.RequestHash != "", rec.ExpiresAt
+	b.owner = cmp.Or(rec.OrgID, rec.KeyPrint, rec.KeyID)
 }
 
 func (b *diskBatch) expired(now time.Time) bool {
@@ -214,6 +244,7 @@ func (s *DiskStore) Create(_ context.Context, id, _, _ string, record []byte, _,
 	b := &diskBatch{record: record, saved: make(map[int]bool)}
 	b.describe(rec)
 	s.mu.Lock()
+	s.take(id) // the new file replaces it
 	s.batches[id] = b
 	s.mu.Unlock()
 	if err = s.append(id, true, diskLine{Record: record}); err == nil {
@@ -281,7 +312,7 @@ func (s *DiskStore) append(id string, sync bool, lines ...diskLine) (err error) 
 	switch {
 	case s.used+more > s.share.MaxBytes:
 		err = statedir.ErrFull
-	case s.orgUsed[b.orgID]+more > s.maxOrgBytes:
+	case s.ownerUsed[b.owner]+more > s.maxOwnerBytes:
 		err = statedir.ErrOwnerFull
 	default:
 		s.count(b, more)
@@ -341,7 +372,8 @@ func (s *DiskStore) Renew(context.Context, string, string, string, time.Duration
 	return true, false, nil
 }
 
-// RequestCancel does nothing: no other process runs a batch of this store.
+// RequestCancel does nothing. A batch that runs is in the memory of its
+// Processor before this store has it, and is stopped there.
 func (s *DiskStore) RequestCancel(context.Context, string, time.Duration) error { return nil }
 
 func (s *DiskStore) Load(_ context.Context, id string) (StoredBatch, bool, error) {
@@ -442,7 +474,8 @@ func (s *DiskStore) Expired(now time.Time) map[string]bool {
 	return keyed
 }
 
-// Remove deletes a batch.
+// Remove deletes a batch. Nobody reads it from then on, also when its file
+// cannot be deleted; Sweep tries that again.
 func (s *DiskStore) Remove(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -450,12 +483,31 @@ func (s *DiskStore) Remove(id string) {
 	if b == nil {
 		return
 	}
-	if err := os.Remove(s.file(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("a stored batch cannot be removed", "batch_id", id, "error", err)
-		return
-	}
-	s.count(b, -statedir.SizeOnDisk(b.size))
+	size := statedir.SizeOnDisk(b.size)
+	s.count(b, -size)
 	delete(s.batches, id)
+	if err := s.unlink(id); err != nil {
+		slog.Warn("the file of a stored batch cannot be deleted", "batch_id", id, "error", err)
+		s.leave(id, leftover{size: size})
+	}
+}
+
+// Sweep deletes the files without a batch whose time is over.
+func (s *DiskStore) Sweep(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, l := range s.leftovers {
+		if now.After(l.until) && s.unlink(id) == nil {
+			s.take(id)
+		}
+	}
+}
+
+func (s *DiskStore) unlink(id string) error {
+	if err := os.Remove(s.file(id)); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (s *DiskStore) file(id string) string {

@@ -21,27 +21,30 @@ func WithDiskStore(store *DiskStore) Option {
 func (p *Processor) OnDisk() bool { return p != nil && p.disk != nil }
 
 // admitToDisk stores b, which then counts as work until its end is stored too.
-// A batch that the store cannot take runs all the same, in memory only, as on
-// a gateway without a store.
+// b can be stopped before anybody can see it in the store: a cancel that comes
+// during this write is written after it. A batch that the store cannot take
+// runs all the same, in memory only, as on a gateway without a store.
 func (p *Processor) admitToDisk(b *Batch) error {
 	if !p.beginWork() {
 		return fmt.Errorf("%w: the gateway is stopping", ErrStateUnavailable)
 	}
-	if err := p.createShared(b); err != nil {
-		p.work.Done()
-		p.keepInMemory(b, err)
-		return nil
-	}
 	b.finished = make(chan struct{})
+	b.publishMu.Lock()
+	defer b.publishMu.Unlock()
+	p.batches.Store(b.ID, b)
+	if err := p.createShared(b); err != nil {
+		p.keepInMemory(b, err)
+	}
 	return nil
 }
 
 // keepInMemory makes memory the only place that has b, for as long as a
 // gateway without a store keeps a batch by default. The part of b that is on
 // the disk goes at once: after a restart it would read as a batch that was cut
-// off, whatever a client had read before.
+// off, whatever a client had read before. b.publishMu is held.
 func (p *Processor) keepInMemory(b *Batch, reason error) {
 	slog.Warn("a batch is in memory only: a restart loses it", "batch_id", b.ID, "error", reason)
+	b.finalStored = true
 	// One step for a listing, which reads the store first and then waits for b.
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -50,22 +53,17 @@ func (p *Processor) keepInMemory(b *Batch, reason error) {
 	if b.CompletedAt != nil {
 		b.endsAt(*b.CompletedAt, p.retention)
 	}
+	b.written.Broadcast()
 }
 
 // settle writes b's final record and ends this replica's lease on it; false
-// when the store did not take it. A DiskStore that did not is not asked again:
-// memory keeps that batch.
+// when the store did not take it.
 func (p *Processor) settle(b *Batch) bool {
-	err := p.publish(b, nil, true)
-	if err == nil {
-		return true
+	if err := p.publish(b, nil, true); err != nil {
+		slog.Warn("batch final state not stored", "batch_id", b.ID, "error", err)
+		return false
 	}
-	if p.disk != nil {
-		p.keepInMemory(b, err)
-		return true
-	}
-	slog.Warn("batch final state not stored", "batch_id", b.ID, "error", err)
-	return false
+	return true
 }
 
 // onDisk reports whether the store still has b once its copy in memory goes.

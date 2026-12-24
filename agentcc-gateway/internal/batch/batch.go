@@ -103,11 +103,13 @@ type Batch struct {
 	// finished is closed once a batch this replica runs with a shared store
 	// has finished (nil for any other batch). publishMu orders its writes to
 	// the store, and finalStored ends them. storedStatus (under mu) is the
-	// status the store last took for it.
+	// status the store last took for it, and written wakes whoever waits for
+	// that (settledView).
 	finished     chan struct{}
 	publishMu    sync.Mutex
 	finalStored  bool
 	storedStatus string
+	written      sync.Cond
 	// unstored (under mu) says that the DiskStore has no room for the batch:
 	// this copy of it is the only one.
 	unstored bool
@@ -254,6 +256,7 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 			p.disk.Remove(id)
 			unlock()
 		}
+		p.disk.Sweep(now)
 	}
 
 	ttl := p.expiredKeyTTL()
