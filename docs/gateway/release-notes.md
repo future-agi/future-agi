@@ -26,19 +26,24 @@ no test is not listed here as a feature.
 - The sealed body of an event that waits is kept in Redis until it is delivered
   or given up, for a day at most. Records from before this version stay
   readable.
+- Events that wait are not lost when their trigger is changed. While it is
+  switched off they are not sent; they go on when it is switched on again within
+  their day. Another filter counts for new events only. They are given up when
+  the trigger is deleted, or when its connection, key, owner or destination is
+  another one than when they came.
 
 Proof: `TestTriggerEventOutlivesAnOutage`, `TestTriggerWaitsGrowForADay`,
 `TestTriggerQueueHasLimits`, `TestTriggerFullQueueCanBeWorkedOff`,
 `TestTriggerPageSaysWhatWaits`,
 `TestTriggerWaitingBodyLeavesTheSnapshot`,
+`TestTriggerWaitingEventsGoOnAfterAChange`,
 `test_a_late_answer_is_asked_for_again_with_the_same_key`,
 `test_an_unanswered_dispatch_is_not_repeated_after_a_day`.
 
 **Who notices:** organizations whose apps send events while the receiver is
 restarting or away. **What to do:** nothing. Update every gateway instance of
-one Redis: an older one gives up the events that wait, as it did before. A
-trigger that is changed or paused while events wait for it does not get them;
-they are listed as rejected.
+one Redis: an older one gives up the events that wait, as it did before. To
+drop events that wait, delete the trigger.
 
 ### A webhook says when the cost of a request is not known
 

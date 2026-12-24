@@ -38,6 +38,9 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 		now := w.Service.now()
 		ids := []string{}
 		for id, j := range state.Jobs {
+			if r, ok := state.Subscriptions[j.SubscriptionID]; ok && !r.DTO.Enabled && now.Before(j.Deadline) {
+				continue // It waits until the trigger is switched on again.
+			}
 			if !j.DueAt.After(now) && (j.Lease == "" || !now.Before(j.LeaseUntil)) {
 				ids = append(ids, id)
 			}
@@ -81,7 +84,11 @@ func (w *Worker) current(ctx context.Context, job Job) (SubscriptionRecord, erro
 			return &Error{409, "lease_lost"}
 		}
 		r, ok := state.Subscriptions[job.SubscriptionID]
-		if !ok || !r.DTO.Enabled || r.Version != job.Version || r.Scope.Org != job.Org || r.Scope.Agent != job.Agent {
+		if ok && !r.DTO.Enabled {
+			return &Error{409, "trigger_paused"}
+		}
+		// The version of the stored job: Patch may have moved it on since the claim.
+		if !ok || r.Version != j.Version || r.Scope.Org != job.Org || r.Scope.Agent != job.Agent {
 			return &Error{409, "binding_revoked"}
 		}
 		record = r

@@ -617,6 +617,16 @@ func (s *Service) Patch(ctx context.Context, scope Scope, id string, raw []byte)
 		}
 		next.DTO.LastFiredAt, next.DTO.LastStatus = current.DTO.LastFiredAt, current.DTO.LastStatus
 		state.Subscriptions[id] = next
+		// The events that wait matched when they came. They go on after a pause
+		// or with another filter, but never over another connection.
+		if sameDeliveryBinding(old.Binding, next.Binding) {
+			for jobID, job := range state.Jobs {
+				if job.SubscriptionID == id && job.Version == old.Version {
+					job.Version = next.Version
+					state.Jobs[jobID] = job
+				}
+			}
+		}
 		return nil
 	})
 	if err != nil {

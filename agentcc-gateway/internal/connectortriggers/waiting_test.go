@@ -384,6 +384,92 @@ func TestTriggerPageSaysWhatWaits(t *testing.T) {
 	}
 }
 
+func (o *outage) patch(body string) {
+	o.t.Helper()
+	if _, err := o.Service.Patch(context.Background(), o.scope, o.sub.ID, []byte(body)); err != nil {
+		o.t.Fatal(err)
+	}
+}
+
+func TestTriggerWaitingEventsGoOnAfterAChange(t *testing.T) {
+	// fail makes the first attempts, so that the event waits.
+	fail := func(o *outage) string {
+		id := enqueueWorker(o.t, o.Service, o.scope)
+		for _, after := range quickAttempts {
+			*o.now = o.start.Add(after)
+			workerStep(o.t, o.Worker, o.scope.Org, true)
+		}
+		return id
+	}
+	delivered := func(o *outage, id string) {
+		o.t.Helper()
+		if row := o.page().Items; len(row) != 1 || row[0].Status != "delivered" || row[0].ID != id || o.sent[len(o.sent)-1] != id {
+			o.t.Fatalf("receipt=%+v sent=%v", row, o.sent)
+		}
+	}
+	t.Run("switched off and on", func(t *testing.T) {
+		o := newOutage(t, time.Minute)
+		id := fail(o)
+		o.patch(`{"enabled":false}`)
+		before := string(o.store.rows[o.scope.Org])
+		for _, after := range []time.Duration{2 * time.Minute, 5 * time.Hour, 24 * time.Hour} {
+			*o.now = o.start.Add(after)
+			workerStep(t, o.Worker, o.scope.Org, false)
+		}
+		if page := o.page(); len(o.sent) != len(quickAttempts) || page.WaitingCount != 1 || before != string(o.store.rows[o.scope.Org]) {
+			t.Fatalf("sent=%v page=%+v", o.sent, page)
+		}
+		o.patch(`{"enabled":true}`)
+		workerStep(t, o.Worker, o.scope.Org, true)
+		delivered(o, id)
+	})
+	t.Run("off until its day is over", func(t *testing.T) {
+		o := newOutage(t, time.Minute)
+		fail(o)
+		o.patch(`{"enabled":false}`)
+		*o.now = o.start.Add(deliveryWindow + deliveryGrace)
+		workerStep(t, o.Worker, o.scope.Org, true)
+		if row := o.page().Items; len(row) != 1 || row[0].Status != "failed" || row[0].Error != "delivery_expired" || len(o.sent) != len(quickAttempts) || len(o.store.bodies) != 0 {
+			t.Fatalf("receipt=%+v sent=%v", row, o.sent)
+		}
+	})
+	t.Run("nothing changed, then another filter", func(t *testing.T) {
+		o := newOutage(t, time.Minute)
+		id := fail(o)
+		o.patch(`{"enabled":true}`)
+		o.patch(`{"filter":{"/team":"beta"}}`)
+		if ids, _, err := o.Service.Accept(context.Background(), fixtureEndpoint(o.scope), fixtureVerified("evt-new", `{"team":"alpha"}`)); err != nil || len(ids) != 0 {
+			t.Fatalf("the new filter does not hold for new events: %v %v", ids, err)
+		}
+		o.run()
+		delivered(o, id)
+	})
+	t.Run("another filter during the attempt", func(t *testing.T) {
+		o := newOutage(t, 0)
+		id := enqueueWorker(t, o.Service, o.scope)
+		o.Keys = &workerKeys{before: func() { o.patch(`{"filter":{"/team":"beta"}}`) }}
+		o.run()
+		delivered(o, id)
+	})
+	t.Run("another connection", func(t *testing.T) {
+		for name, change := range map[string]func(*Binding){
+			"key":         func(b *Binding) { b.SecretRef = "other" },
+			"owner":       func(b *Binding) { b.Owner = "other" },
+			"destination": func(b *Binding) { b.Destination = "https://other.example/run" },
+		} {
+			o := newOutage(t, time.Minute)
+			fail(o)
+			o.patch(`{"enabled":false}`)
+			o.Service.Resolver = workerChangedResolver{base: o.Service.Resolver, change: change}
+			o.patch(`{"enabled":true}`)
+			o.run()
+			if row := o.page().Items; len(row) != 1 || row[0].Status != "rejected" || len(o.sent) != len(quickAttempts) {
+				t.Fatalf("%s: receipt=%+v sent=%v", name, row, o.sent)
+			}
+		}
+	})
+}
+
 func TestTriggerNewEventGoesBeforeThoseThatWait(t *testing.T) {
 	o := newOutage(t, time.Hour)
 	if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error {

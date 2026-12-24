@@ -130,8 +130,16 @@ func TestTriggerWorkerRejectsChangedBindings(t *testing.T) {
 				}
 				return
 			}
-			workerStep(t, w, scope.Org, true)
+			// A trigger that is off is not asked for its events; one that is
+			// switched off during the attempt keeps the event, unsent.
+			workerStep(t, w, scope.Org, change != "disabled")
 			state, _ := s.Snapshot(context.Background(), scope.Org)
+			if change != "revoked" {
+				if len(*sent) != 0 || len(state.Jobs) != 1 || len(state.Receipts[sub.ID]) != 0 {
+					t.Fatalf("switched off: sent=%v state=%+v", *sent, state)
+				}
+				return
+			}
 			if len(*sent) != 0 || len(state.Jobs) != 0 || len(state.Receipts[sub.ID]) != 1 || state.Receipts[sub.ID][0].Status != "rejected" {
 				t.Fatalf("sent=%v state=%+v", *sent, state)
 			}
@@ -246,8 +254,7 @@ func TestTriggerWorkerRejectsBindingChangesDuringSigning(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rows := state.Receipts[sub.ID]
-			if !signed || !refreshed || len(*sent) != 0 || len(state.Jobs) != 0 || len(rows) != 1 || rows[0].ID != id || rows[0].Status != "rejected" || rows[0].RunID != "" {
+			if _, waits := state.Jobs[id]; !signed || !refreshed || len(*sent) != 0 || !waits || len(state.Receipts[sub.ID]) != 0 {
 				t.Fatalf("signed=%v refreshed=%v sent=%v state=%+v", signed, refreshed, *sent, state)
 			}
 		})
