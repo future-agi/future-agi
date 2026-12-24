@@ -279,8 +279,20 @@ export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
     meta: { errorHandled: true },
   });
 
-/** @param {{ page?: number, pageSize?: number, enabled?: boolean }} [options] */
-export const useWorkspaceRuns = ({ page = 1, pageSize, enabled = true } = {}) =>
+/**
+ * @param {{
+ *   page?: number,
+ *   pageSize?: number,
+ *   enabled?: boolean,
+ *   refetchInterval?: import("@tanstack/react-query").UseQueryOptions<import("src/generated/api-contracts/api.schemas").RlUiWorkspaceRunListApi>["refetchInterval"],
+ * }} [options]
+ */
+export const useWorkspaceRuns = ({
+  page = 1,
+  pageSize,
+  enabled = true,
+  refetchInterval,
+} = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.workspaceRuns(page, pageSize),
     queryFn: async ({ signal }) =>
@@ -292,6 +304,7 @@ export const useWorkspaceRuns = ({ page = 1, pageSize, enabled = true } = {}) =>
       ).data,
     select: workspaceRunsFromApi,
     enabled,
+    refetchInterval,
     // The page being left stays up while the next one loads.
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },

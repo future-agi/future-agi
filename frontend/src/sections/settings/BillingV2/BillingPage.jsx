@@ -83,8 +83,8 @@ const STATUS_CONFIG = {
 const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
 
 // A payment stays "paid" when it is given back, in whole or in part, and when
-// the bank questioned it. How a dispute ended is not in the list, so the words
-// hold for one that is over too.
+// the bank questioned it. The list does not say how a dispute stands, so the
+// words hold for an open one and for one that is over.
 function invoiceStatus(inv) {
   const refund =
     inv.amount_refunded > 0 &&
@@ -92,10 +92,12 @@ function invoiceStatus(inv) {
   if (inv.disputed) {
     return {
       ...STATUS_CONFIG.open,
-      label: refund ? `${refund}, was disputed` : "Was disputed",
+      label: refund ? `${refund}, dispute raised` : "Dispute raised",
     };
   }
-  if (refund) return { ...STATUS_CONFIG.draft, label: refund };
+  if (refund) {
+    return { color: "default", icon: "solar:undo-left-linear", label: refund };
+  }
   return STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
 }
 
@@ -483,9 +485,15 @@ function InvoiceRow({ inv }) {
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
+              aria-label={`Receipt of ${formatInvoicePeriod(inv)}`}
             >
               Receipt
             </Button>
+          )}
+          {inv.kind === "credits" && !receiptUrl && (
+            <Typography variant="caption" color="text.secondary">
+              No receipt available
+            </Typography>
           )}
           {inv.stripe_pdf_url && (
             <IconButton
@@ -517,6 +525,11 @@ function InvoiceRow({ inv }) {
                   data-testid={`invoice-proration-plans-${inv.id}`}
                 >
                   Plan transition: {planDisplay}
+                </Typography>
+              )}
+              {inv.amount_refunded > 0 && (
+                <Typography variant="caption" display="block" mb={1}>
+                  {fCurrency(inv.amount_refunded)} was given back.
                 </Typography>
               )}
               {isFetching ? (

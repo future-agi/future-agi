@@ -92,6 +92,80 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### With the default limit, a full gateway keeps places for the other organizations
+
+An organization with a slow or failing provider could hold every place under
+`server.max_in_flight`. Every other organization then got 503
+`server_overloaded`. With `max_in_flight` not set, this now holds:
+
+- Below `max_in_flight` nothing changes: one organization may use every place.
+- At `max_in_flight`, an organization that already holds its share gets 503
+  `org_overloaded` with `Retry-After: 1`. An organization below its share is
+  still served, up to 50% above `max_in_flight`.
+- The share is a quarter of `max_in_flight`. The platform's own key, from
+  `AGENTCC_INTERNAL_API_KEY` or `auth.keys` with type `internal` and no
+  organization, keeps half. At the default of 512 places an organization keeps
+  128 and the platform's key 256, and at most 768 calls run at once.
+
+A `max_in_flight` that you set, in the file or with `AGENTCC_MAX_IN_FLIGHT`, is
+never exceeded. Without a positive `server.max_in_flight_per_org`
+(`AGENTCC_MAX_IN_FLIGHT_PER_ORG`, new) nothing changes there: there is no share
+and no `org_overloaded`, and one organization can still hold every place. The
+Helm chart sets `max_in_flight: 1024`, so chart installs are in this case.
+
+`server.max_in_flight_per_org` works with both:
+
+- A positive number is the share, and also a cap on each organization at any
+  time. An organization that is alone on the gateway loses places by it.
+- A key without an organization counts as its own organization, and a license
+  token as its customer.
+- Every `internal` key without an organization in `auth.keys` of the gateway's
+  own config file is exempt from a set limit, also the platform's own key. To
+  limit a service, give it a key with an organization. Synced internal keys
+  count. With `max_in_flight` set, a burst on an exempt key can fill the gateway
+  and take places from the other callers.
+- The cap does not hold for calls that name no organization to this check: those
+  with key auth off, and MCP sign-in. These calls share one count.
+- A negative number turns off the share and the extra 50%.
+
+The gateway reads both settings at start only; a config reload does not change
+them. Calls still in the key check count toward the 50%, so slow key checks
+reduce the extra places.
+
+**Who notices:** a client of an organization that holds its share while the
+gateway is full: the code is `org_overloaded`, not `server_overloaded`. With a
+positive `max_in_flight_per_org`, an organization at its cap gets
+`org_overloaded` at any time, not only on a full gateway.
+On the native Google API the error has only the status `UNAVAILABLE` and the
+message, no code, so a client there cannot match `org_overloaded`.
+**What to do:** wait for `Retry-After` and retry, as before. An operator who did
+not set `max_in_flight` must allow memory for 50% more calls, or set it. An
+operator who sets `max_in_flight` by hand, or uses the Helm chart, and serves
+several organizations should set `max_in_flight_per_org` too, for example to 512
+of 1,024. Until then, one organization can hold every place. We measured this on
+one gateway with 2 CPUs and `max_in_flight: 1024`, while one organization sent
+1,100 slow calls at once: about 85% of the calls of the other organizations were
+refused, and about 0.3% with `max_in_flight_per_org: 512`.
+
+A sudden burst can bring 503 `budget_state_unavailable`, although Redis works:
+the quota check waits at most 200 ms for Redis. In our test it came with 768
+calls in progress and not with 512, and also in builds without this change. With
+the default limit, 768 is new. The call can be repeated after `Retry-After`. More
+connections to Redis helped: in a test with bursts of 1,200 calls,
+`AGENTCC_REDIS_POOL_SIZE=192` (`redis.pool_size`) had none of these errors in
+three runs. The default is now 16 for each CPU, and at least 64; the last release
+opened 10. Each replica can open that many connections, so keep replicas times
+this value, plus the connections of a Redis response cache if you use one (its
+own `pool_size`, 10 if not set), below the connection limit of your Redis.
+
+Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
+`TestInFlightLimitsFromTheEnvironment`,
+`TestMaxInFlightSetByAnOperatorIsTheCeiling`,
+`TestMaxInFlightPerOrgAppliesOnlyWhenFull`,
+`TestMaxInFlightPerOrgValueWithTheOperatorsLimit`,
+`TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
+`TestMaxInFlightPerOrgRefusalShape`.
+
 ### Finished batches say until when they are kept, and there is a setting
 
 - A finished batch has `expires_at`: at least until then it and its results can
@@ -250,10 +324,16 @@ do:** get a plan that includes the feature, or leave the setting off.
 
 - `GET /agentcc/request-logs/export/` adds `application`, `service`, `agent_id`,
   `agent_step`, `agent_run_id`, `api_key_id`, `api_key_name`, `billing_mode`,
-  `credential_type` and `attempt_count` after the columns it had.
+  `credential_type`, `attempt_count`, `error_category`, `mcp_tool` and
+  `denied_by` after the columns it had. The last three say which tool call was
+  refused, and by whom.
+- `attempt_count` is empty for a request stored before the gateway recorded
+  attempts.
 - Each custom property your organization declared is a `metadata.<name>` column
   at the end of the CSV file, and a field of the `metadata` object of each JSON
-  row. Metadata you did not declare as a custom property is not in the file.
+  row. Metadata you did not declare as a custom property is not in the file. In
+  the CSV file, a property declared as a number is written as one, also when it
+  is negative.
 - `api_key_name` is the name the key had when the request was made. It is empty
   where the gateway recorded none, as for a refused tool call; `api_key_id` is
   still there.
@@ -262,7 +342,10 @@ do:** get a plan that includes the feature, or leave the setting off.
 
 Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
 `test_csv_keeps_its_first_columns_and_adds_only_declared_properties`,
-`test_json_holds_the_agent_the_key_and_the_custom_properties`
+`test_json_holds_the_agent_the_key_and_the_custom_properties`,
+`test_a_refused_tool_call_names_the_tool_and_who_refused_it`,
+`test_attempts_are_empty_where_none_were_recorded`,
+`test_a_negative_number_stays_a_number`
 
 ### Batches and the tool catalogue: answers that match what happened
 
@@ -2264,6 +2347,47 @@ call. The first start after the
 upgrade does not use the saved price list of the earlier version. It uses the
 bundled list until the first refresh.
 
+### A budget that refuses a call for its estimate says so
+
+A budget with money left can refuse a call, because the estimated cost of the
+call is more than what is left. The texts now say this.
+
+- **A budget in the gateway's config file** names the estimate and what is left:
+  `key 'ci' has spent $0.00 of $15.00 monthly limit; this request's worst-case
+cost $24.30 exceeds the $15.00 left`. Before, it named only the money spent.
+- **The price for a long prompt is given as the reason** when it raises the
+  estimate and something is left of the limit: "This request's estimated cost
+  uses the model's higher price for long prompts: by our count, the prompt may
+  be that long." This is for config-file budgets, `budgets.admission_estimate`,
+  the cost cap of a call, run budgets and the strict daily cap on chat
+  completions.
+- **"Lower max_tokens"** is in the text only when a call with fewer output tokens
+  can fit the limit.
+- The strict caps still give no amounts.
+- `error.cause` no longer says that the budget is used up when money is
+  left.
+- When several limits in the config file refuse a call for one model, a limit
+  that is reached is named before one that only the estimate would pass. A call
+  through a model alias is checked for two models, and the first refusal is
+  given.
+- The status, the codes and `remedy_hint` stay as they are.
+
+Proof: `TestBudgetRefusalsOnTheEstimateSayWhy`,
+`TestDailyCapBlockSaysWhenThePriceIsForALongPrompt`,
+`TestBlockSaysWhetherTheEstimateOrTheSpendIsTheReason`,
+`TestBlockByAnotherReplicasHoldsNamesTheLimit`,
+`TestLongPromptIsOnlyThePriceForALongPrompt`,
+`TestHoldAttemptSaysWhenThePriceIsForALongPrompt`,
+`TestCallBudgetSaysWhenALowerMaxTokensFits`,
+`TestBlockByAReachedLimitWinsOverTheEstimate`.
+
+**Who notices:** callers whose request a budget refuses, and operators who read
+the budget webhook, the alert mail or the audit log. For budgets in the config
+file, when a reached limit and the estimate refuse the same call for one model,
+these now name the reached limit and its period. Before, they could name the
+other one. **What to do:** nothing, unless a client compares the text of
+`error.message`. Use `error.code` instead.
+
 ### Managed accounting and availability
 
 These guarantees apply when managed models are explicitly enabled; this change
@@ -2313,6 +2437,43 @@ Regression sources:
 `managed_accounting_attempt_test.go`, `managed_billability_bundled_refusal_test.go`,
 `pricing_dimensions_test.go`, `pricing_restore_test.go` and
 `pricecard_dimensions_test.go` under `agentcc-gateway/internal/`.
+
+### A charge on a prepaid key counts once
+
+A prepaid key is a managed key with its own balance in Redis. When Redis booked
+a charge but its answer was lost, or when the connection broke and the Redis
+client sent the command again, the key could pay twice.
+
+- Every charge on such a key now has an id, and Redis books an id once. The
+  charge without a hold, which had no id, uses the same script as the others.
+- A hold that is sent twice is taken once. Before, the second amount was never
+  given back, or the call was refused with a wrong 402.
+- A hold whose answer was lost ends with its call. Before, it blocked its amount
+  for 5 minutes.
+- A hold that a stopped gateway left behind comes back at the key's next call
+  after its 5 minutes. Before, the amount was lost when the key had no call
+  between 5 and 10 minutes after its last hold.
+- A charge that Redis refused or did not answer counts against the balance at
+  the key's next call. Before, a key could spend more than it had.
+- The gateway sends such a charge again every minute, and logs a warning with the
+  number of charges and releases that still wait. Before, it waited for the key's
+  next call or for the shutdown. Redis remembers a charge for an hour, so the
+  charge of a quiet key could count twice.
+- When Redis lost only a key's balance, an old hold no longer makes a balance out
+  of its own amount, and adds nothing to a balance that is seeded again.
+
+Two gaps stay. If a gateway cannot reach Redis for more than an hour after a lost
+answer, that charge can still count twice. Charges that wait in memory are lost
+when the process is killed.
+
+**Who notices:** nobody in normal operation. **What to do:** nothing.
+
+Proof: `lost_answer_test.go` under `agentcc-gateway/internal/plugins/credits/`,
+and `TestCreditStore_Redis_HoldOfAQuietKeyComesBack` and
+`TestCreditStore_Redis_HoldSentTwiceBelowZeroIsNoRefusal` in
+`agentcc-gateway/internal/redisstate/credits_test.go`, with the
+`TestCreditStore_Redis_DeadHold` and `TestCreditStore_Redis_SeedDuringACall` tests
+there.
 
 ### W4: your own MCP accounts
 
