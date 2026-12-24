@@ -425,8 +425,9 @@ def _by_rows(points, find, same_weekday, fewest) -> dict:
     show no change and every point together does, it is one only if the two
     sides' shares, each over all its rows, are SHARE_MIN_SE standard errors
     apart with SHARE_MIN_SIDE rows a side (``share_split``): three days of one
-    session each are three sessions, not three days at 100%. A change that
-    does not stand so is none, and ``thin`` says it could not be told."""
+    session each are three sessions, not three days at 100%. Such a change has
+    ``pooled``, as no point of it can be read by itself. One that does not
+    stand so is none, and ``thin`` says it could not be told."""
     read = settled(points, fewest)
     found: dict = find(read)
     if len(read) == len(points) or not found["is_noise"]:
@@ -438,7 +439,7 @@ def _by_rows(points, find, same_weekday, fewest) -> dict:
             points, at, same_weekday, fewest=fewest, min_gap=0, whole=False
         )
         if not split["is_noise"]:
-            return split
+            return {**split, "pooled": True}
         found["thin"] = True
     # With no change its levels still span all of the days asked about.
     held = [dict(segment) for segment in found["segments"] or every["segments"]]
