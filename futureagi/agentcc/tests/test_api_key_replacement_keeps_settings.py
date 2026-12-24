@@ -1,0 +1,406 @@
+"""A key that replaces another one works like it, or the old one is not replaced."""
+
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from django.utils import timezone
+
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from agentcc.models import (
+    AgentccAPIKey,
+    AgentccEmailAlert,
+    AgentccGuardrailPolicy,
+    AgentccOrgConfig,
+    AgentccProject,
+    AgentccWebhook,
+)
+from agentcc.models.mcp_service_provisioning import AgentccEEAgentKey
+from agentcc.models.mcp_upstream_oauth import AgentccMCPPersonalKey
+from agentcc.services.key_replacement import REFUSED_CODE
+from conftest import WorkspaceAwareAPIClient
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+
+KEYS = "/agentcc/api-keys/"
+OLD_ID = "key_old0001"
+NEW_ID = "key_new0001"
+
+# What makes a key a key of its own. Every other column is a setting, a new one
+# too: it has to be on the replacement, or in this list with a reason.
+OWN_FIELDS = {
+    "id",
+    "created_at",
+    "updated_at",
+    "deleted",
+    "deleted_at",
+    "gateway_key_id",
+    "key_prefix",
+    "key_hash",
+    "status",
+    "last_used_at",
+    "previous_key_hash",
+    "previous_key_prefix",
+    "previous_key_expires_at",
+    "secret_rotated_at",
+    "is_platform_key",
+    "encrypted_raw_key",
+    "sync_version",
+    "gateway_notified_version",
+}
+
+pytestmark = [pytest.mark.integration, pytest.mark.api, pytest.mark.django_db]
+
+
+class Gateway:
+    """The gateway's key calls, as its admin API answers them."""
+
+    def __init__(self):
+        self.made = []
+        self.revoked = []
+        self.meanwhile = lambda: None
+
+    def create_key(self, **settings):
+        self.made.append(settings)
+        self.meanwhile()
+        return {
+            "id": NEW_ID,
+            "key": "sk-agentcc-replacement-secret",
+            "key_prefix": "sk-agentcc-re",
+            "models": settings["models"],
+            "providers": settings["providers"],
+        }
+
+    def update_key(self, key_id, **settings):
+        self.meanwhile()
+
+    def revoke_key(self, key_id):
+        self.revoked.append(key_id)
+
+
+@pytest.fixture
+def gateway():
+    fake = Gateway()
+    with patch("agentcc.services.auth_bridge.get_gateway_client", return_value=fake):
+        yield fake
+
+
+@pytest.fixture
+def client_of(organization):
+    """A client signed in as a new member of the organization with a role."""
+    clients = []
+
+    def make(role, workspace):
+        admin = role == "admin"
+        user = User.objects.create_user(
+            email=f"{role}{len(clients)}@replacement-tests.example",
+            password="pass",
+            name=role,
+            organization=organization,
+            organization_role=(
+                OrganizationRoles.ADMIN if admin else OrganizationRoles.MEMBER
+            ),
+        )
+        membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+            user=user,
+            organization=organization,
+            defaults={
+                "role": user.organization_role,
+                "level": Level.ADMIN if admin else Level.MEMBER,
+                "is_active": True,
+            },
+        )
+        if not admin:
+            WorkspaceMembership.no_workspace_objects.create(
+                user=user,
+                workspace=workspace,
+                role=OrganizationRoles.WORKSPACE_MEMBER,
+                level=Level.WORKSPACE_MEMBER,
+                organization_membership=membership,
+                is_active=True,
+            )
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        clients.append(client)
+        return client, user
+
+    yield make
+    for client in clients:
+        client.stop_workspace_injection()
+
+
+@pytest.fixture
+def old_key(organization, workspace, user):
+    """A key with every setting a person can give it."""
+    project = AgentccProject.no_workspace_objects.create(
+        organization=organization, name="support"
+    )
+    return AgentccAPIKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        project=project,
+        user=user,
+        gateway_key_id=OLD_ID,
+        key_prefix="sk-agentcc-ol",
+        name="support-bot",
+        owner="support@example.com",
+        allowed_models=["gpt-4o-mini"],
+        allowed_providers=["openai"],
+        metadata={
+            "org_id": str(organization.id),
+            "env": "prod",
+            "log_content": "metadata_only",
+            "rate_limit_rpm": "2",
+            "rate_limit_tpm": "500",
+            "auth_allowed_ips": ["203.0.113.0/24"],
+            # From the key's creation; the list was changed later.
+            "allowed_ips": "10.0.0.0/8",
+        },
+        metadata_enforcement="reject",
+        expires_at=timezone.now() + timedelta(days=30),
+    )
+
+
+def _replace(client, key, **given):
+    return client.post(
+        KEYS,
+        {
+            "name": key.name,
+            "rotates_key_id": str(key.id),
+            "revoke_rotated_key": True,
+            **given,
+        },
+        format="json",
+    )
+
+
+def _settings(key):
+    return {
+        field.attname: getattr(key, field.attname)
+        for field in AgentccAPIKey._meta.concrete_fields
+        if field.name not in OWN_FIELDS
+    }
+
+
+def _new_key():
+    return AgentccAPIKey.no_workspace_objects.get(gateway_key_id=NEW_ID)
+
+
+@pytest.mark.parametrize("role", ["admin", "member"])
+def test_a_replacement_has_every_setting_of_the_old_key(
+    gateway, client_of, workspace, old_key, role
+):
+    client, person = client_of(role, workspace)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=person)
+    old_key.refresh_from_db()
+
+    response = _replace(client, old_key)
+
+    assert response.status_code == 201, response.json()
+    expected = _settings(old_key)
+    # The plain copy follows the list that applies.
+    expected["metadata"] = {**old_key.metadata, "allowed_ips": "203.0.113.0/24"}
+    assert _settings(_new_key()) == expected
+    sent = gateway.made[0]
+    assert sent["models"] == ["gpt-4o-mini"]
+    assert sent["allowed_ips"] == ["203.0.113.0/24"]
+    assert sent["metadata"]["rate_limit_rpm"] == "2"
+    assert sent["metadata"]["user_id"] == str(person.pk)
+    old_key.refresh_from_db()
+    assert old_key.status == AgentccAPIKey.REVOKED
+
+
+def test_a_replacement_stays_with_its_person_and_its_workspace(
+    gateway, client_of, organization, workspace, user, old_key
+):
+    second = Workspace.objects.create(
+        name="Second workspace", organization=organization, created_by=user
+    )
+    client, _ = client_of("admin", second)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(workspace=None)
+
+    response = _replace(client, old_key)
+
+    assert response.status_code == 201, response.json()
+    new_key = _new_key()
+    assert (new_key.user_id, new_key.workspace_id) == (user.pk, None)
+
+
+def test_a_note_of_addresses_that_never_applied_stays_a_note(
+    gateway, client_of, workspace, old_key
+):
+    client, _ = client_of("admin", workspace)
+    old_key.metadata = {"allowed_ips": "10.0.0.0/8"}
+    old_key.save(update_fields=["metadata"])
+
+    assert _replace(client, old_key).status_code == 201
+
+    assert "allowed_ips" not in gateway.made[0]
+    assert _new_key().metadata["allowed_ips"] == "10.0.0.0/8"
+
+
+CHANGES = {
+    "allowed_models": [],
+    "allowed_providers": ["openai", "anthropic"],
+    "allowed_ips": [],
+    "metadata_enforcement": "off",
+}
+
+
+@pytest.mark.parametrize("field, value", CHANGES.items(), ids=CHANGES)
+def test_only_an_admin_gives_a_replacement_other_limits(
+    gateway, client_of, workspace, old_key, field, value
+):
+    member, person = client_of("member", workspace)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=person)
+
+    assert _replace(member, old_key, **{field: value}).status_code == 403
+    assert gateway.made == []
+
+    admin, _ = client_of("admin", workspace)
+    response = _replace(admin, old_key, **{field: value})
+    assert response.status_code == 201, response.json()
+    assert response.json()["result"][field] == value
+
+
+def _config(**sections):
+    def store(key):
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization=key.organization, is_active=True
+        ).update(is_active=False)
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=key.organization, version=99, is_active=True, **sections
+        )
+
+    return store
+
+
+def _row(model, **fields):
+    def store(key):
+        model.no_workspace_objects.create(
+            organization=key.organization,
+            name="rule",
+            **{name: value(key) for name, value in fields.items()},
+        )
+
+    return store
+
+
+RULES = {
+    "budgets": _config(budgets={"keys": {OLD_ID: {"limit": 5}}}),
+    "budgets, by request": _config(budgets={"key_ids": {OLD_ID: {}}}),
+    "rate limits": _config(rate_limiting={"keys": {OLD_ID: {"rpm": 2}}}),
+    "MCP access": _config(
+        mcp={"virtual_servers": {"tools": {"access": {"keys": [OLD_ID]}}}}
+    ),
+    "alert rules": _config(
+        alerting={"rules": [{"filter": {"api_keys": [OLD_ID, "other"]}}]}
+    ),
+    "a guardrail policy": _row(
+        AgentccGuardrailPolicy,
+        scope=lambda key: "key",
+        applied_keys=lambda key: [str(key.pk)],
+    ),
+    "a webhook": _row(
+        AgentccWebhook,
+        url=lambda key: "https://hooks.example.com",
+        filters=lambda key: {"api_keys": [OLD_ID]},
+    ),
+    "an email alert": _row(
+        AgentccEmailAlert,
+        provider=lambda key: "smtp",
+        filters=lambda key: {"api_keys": [OLD_ID]},
+    ),
+    "it is the personal key of a user": lambda key: (
+        AgentccMCPPersonalKey.objects.create(api_key=key, user=key.user)
+    ),
+    "it belongs to Omega EE": lambda key: AgentccEEAgentKey.objects.create(
+        api_key=key, organization=key.organization, workspace=key.workspace
+    ),
+    "the platform set team on it": lambda key: (
+        AgentccAPIKey.no_workspace_objects.filter(pk=key.pk).update(
+            metadata={"team": "support"}
+        )
+    ),
+}
+
+
+@pytest.mark.parametrize("words, rule", RULES.items(), ids=RULES)
+@pytest.mark.parametrize("meanwhile", [False, True], ids=["before", "meanwhile"])
+def test_a_key_that_a_rule_names_is_not_replaced(
+    gateway, client_of, workspace, old_key, words, rule, meanwhile
+):
+    client, _ = client_of("admin", workspace)
+    if meanwhile:
+        gateway.meanwhile = lambda: rule(old_key)
+    else:
+        rule(old_key)
+
+    response = _replace(client, old_key)
+
+    assert response.status_code == 409, response.json()
+    body = response.json()
+    assert body["code"] == REFUSED_CODE
+    assert words.partition(",")[0] in body["message"]
+    assert "Use Rotate secret" in body["message"]
+    old_key.refresh_from_db()
+    assert old_key.status == AgentccAPIKey.ACTIVE
+    # A new key that was already made does not stay.
+    assert gateway.revoked == ([NEW_ID] if meanwhile else [])
+    assert not AgentccAPIKey.no_workspace_objects.filter(
+        gateway_key_id=NEW_ID, status=AgentccAPIKey.ACTIVE
+    ).exists()
+
+
+def test_a_rule_for_another_key_does_not_stand_in_the_way(
+    gateway, client_of, workspace, old_key
+):
+    client, _ = client_of("admin", workspace)
+    _config(
+        budgets={"keys": {"key_other01": {"limit": 5}}},
+        rate_limiting={"keys": {OLD_ID + "0": {"rpm": 2}}},
+    )(old_key)
+    assert _replace(client, old_key).status_code == 201
+
+
+def test_a_limit_that_changes_meanwhile_is_not_lost(
+    gateway, client_of, workspace, old_key
+):
+    client, _ = client_of("admin", workspace)
+    narrower = {**old_key.metadata, "auth_allowed_ips": ["203.0.113.7"]}
+    gateway.meanwhile = lambda: AgentccAPIKey.no_workspace_objects.filter(
+        pk=old_key.pk
+    ).update(metadata=narrower)
+
+    response = _replace(client, old_key)
+
+    assert response.status_code == 409, response.json()
+    assert "Try again" in response.json()["message"]
+    assert gateway.revoked == [NEW_ID]
+    old_key.refresh_from_db()
+    assert (old_key.status, old_key.metadata) == (AgentccAPIKey.ACTIVE, narrower)
+
+    gateway.meanwhile = lambda: None
+    AgentccAPIKey._base_manager.filter(gateway_key_id=NEW_ID).delete()
+    assert _replace(client, old_key).status_code == 201
+    assert _new_key().metadata["auth_allowed_ips"] == ["203.0.113.7"]
+
+
+def test_a_change_to_a_key_that_was_replaced_meanwhile_is_refused(
+    gateway, client_of, workspace, old_key
+):
+    client, _ = client_of("admin", workspace)
+    gateway.meanwhile = lambda: AgentccAPIKey.no_workspace_objects.filter(
+        pk=old_key.pk
+    ).update(status=AgentccAPIKey.REVOKED)
+
+    response = client.patch(
+        f"{KEYS}{old_key.id}/", {"allowed_ips": ["203.0.113.7"]}, format="json"
+    )
+
+    assert response.status_code == 400, response.json()
+    old_key.refresh_from_db()
+    assert old_key.metadata["auth_allowed_ips"] == ["203.0.113.0/24"]

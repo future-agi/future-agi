@@ -668,16 +668,22 @@ def update_key(api_key, **kwargs):
             setattr(api_key, field, kwargs[field])
             update_fields.append(field)
 
-    if "expires_at" not in kwargs:
-        api_key.save(update_fields=update_fields)
-        return api_key
-
     from agentcc.services import deployment_grants
 
+    new_expiry = "expires_at" in kwargs
     with transaction.atomic():
-        deployment_grants.lock_grant_of(api_key)
+        if new_expiry:
+            deployment_grants.lock_grant_of(api_key)
+        row = AgentccAPIKey.no_workspace_objects.select_for_update().filter(
+            pk=api_key.pk, deleted=False
+        )
+        # A key that was replaced while the gateway was asked has handed its
+        # settings on without this change, so the change is not made.
+        if list(row.values_list("status", flat=True)) == [AgentccAPIKey.REVOKED]:
+            raise ValueError("Cannot update a revoked key")
         api_key.save(update_fields=update_fields)
-        deployment_grants.key_expiry_changed(api_key)
+        if new_expiry:
+            deployment_grants.key_expiry_changed(api_key)
     return api_key
 
 
@@ -1414,8 +1420,8 @@ def sync_keys(org=None):
                                 if gk.get("status") != "revoked"
                                 else AgentccAPIKey.REVOKED
                             ),
-                            "allowed_models": gk.get("models") or [],
-                            "allowed_providers": gk.get("providers") or [],
+                            "allowed_models": gk.get("allowed_models") or [],
+                            "allowed_providers": gk.get("allowed_providers") or [],
                             "metadata": _adopted_key_metadata(gk),
                             "metadata_enforcement": gk.get("metadata_enforcement")
                             or "off",

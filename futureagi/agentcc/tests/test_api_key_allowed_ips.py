@@ -288,7 +288,7 @@ class TestAPIKeyAllowedIPsAndOwnershipRBAC:
         assert response.status_code == 201, response.json()
         assert response.json()["result"]["allowed_ips"] == []
 
-    def test_sync_stores_the_limit_of_a_key_only_the_gateway_holds(self, organization):
+    def test_sync_stores_the_limits_of_a_key_only_the_gateway_holds(self, organization):
         gateway = MagicMock()
         gateway.list_keys.return_value = {
             "data": [
@@ -298,7 +298,11 @@ class TestAPIKeyAllowedIPsAndOwnershipRBAC:
                     "name": "adopted",
                     "status": "active",
                     "source": "sync",
+                    "owner": "support@example.com",
+                    "allowed_models": ["gpt-4o-mini"],
+                    "allowed_providers": ["openai"],
                     "allowed_ips": ["203.0.113.0/24"],
+                    "metadata_enforcement": "reject",
                     "metadata": {"org_id": str(organization.id), "env": "prod"},
                 }
             ]
@@ -310,5 +314,11 @@ class TestAPIKeyAllowedIPsAndOwnershipRBAC:
             sync_keys(organization)
 
         adopted = AgentccAPIKey.no_workspace_objects.get(gateway_key_id="gw-adopted")
-        assert gateway_key_payload(adopted)["allowed_ips"] == ["203.0.113.0/24"]
-        assert adopted.metadata["env"] == "prod"
+        # What the gateway is sent for this key later is what it had.
+        sent = gateway_key_payload(adopted)
+        assert sent["models"] == ["gpt-4o-mini"]
+        assert sent["providers"] == ["openai"]
+        assert sent["allowed_ips"] == ["203.0.113.0/24"]
+        assert sent["metadata_enforcement"] == "reject"
+        assert sent["metadata"]["env"] == "prod"
+        assert adopted.owner == "support@example.com"

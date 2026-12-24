@@ -70,6 +70,7 @@ import {
 import { useKeyRevocation } from "./useKeyRevocation";
 import {
   canRotate,
+  KEY_CANNOT_BE_REPLACED,
   ROTATE_DIALOG_MESSAGE,
   ROTATE_REVOCATION_COPY,
 } from "./rotate";
@@ -738,6 +739,7 @@ export default function KeyManagementSection() {
       onError: (err) => {
         enqueueSnackbar(
           getGatewayAuthenticationErrorMessage(err) ||
+            (err?.code === KEY_CANNOT_BE_REPLACED && err.message) ||
             `Rotation could not be confirmed: ${err?.message || "the new key could not be retrieved"}. Check the key list before you try again.`,
           { variant: "error" },
         );
