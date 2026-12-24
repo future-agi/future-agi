@@ -283,6 +283,10 @@ def _entry_step(entry: Entry) -> str | None:
         # Its page has nothing to rank then. The lower rank would still be there when a new
         # version lists it again.
         return None if entry.ranked else RANK_LATER
+    return _restore_step(entry)
+
+
+def _restore_step(entry: Entry) -> str:
     if entry.publisher.suspended_at is not None:
         return _unsuspend_first(entry)
     return AFTER_AN_APPEAL[("entry", "removed")]
@@ -292,7 +296,7 @@ def _version_step(version: Version) -> str:
     """A version is removed with its entry; one that was yanked before is yanked again then."""
     entry = version.entry
     if entry.status == Entry.Status.REMOVED:
-        restore = _entry_step(entry)
+        restore = _restore_step(entry)
         return f"{restore} {UNDO_YANK}." if version.yanked_at else restore
     # The yank cannot be undone while its files are blocked.
     blocked = blocklist.is_blocked(version.digest, version.bundle_sha256)
