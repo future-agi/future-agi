@@ -13,6 +13,11 @@ from django.conf import settings
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
+from integrations.transformers.langfuse_transformer import (
+    CONNECTOR_ATTESTATION_KEYS,
+    OBS_COLUMN_SOURCES,
+    SPAN_ATTRIBUTE_FAMILIES,
+)
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import (
@@ -84,7 +89,22 @@ _END_USER_DROPPED = "_fi_end_user_dropped"
 # enabled and tell the connector transformer not to attest local tokens as
 # upstream Langfuse observation URLs. Never persisted or trusted from callers.
 _LEGACY_OBS_IDS = "_fi_legacy_obs_ids"
-_INTERNAL_TRACE_MARKS = frozenset({_END_USER_DROPPED, _LEGACY_OBS_IDS})
+# Set by ``redact_langfuse_traces`` on a trace whose session it dropped, so the
+# upsert clears the stored ``session.id`` even where a null keeps stored values.
+_SESSION_DROPPED = "_fi_session_dropped"
+_INTERNAL_TRACE_MARKS = frozenset(
+    {_END_USER_DROPPED, _LEGACY_OBS_IDS, _SESSION_DROPPED}
+)
+
+# An update replaces a stored span column (OBS_COLUMN_SOURCES) only when the
+# payload carries one of its source keys. A carried source replaces its whole
+# attribute family (SPAN_ATTRIBUTE_FAMILIES); other families keep stored keys.
+# Span fields an update merges into the stored row instead of replacing.
+_SPAN_MERGED_FIELDS = frozenset({"latency_ms", "span_attributes", "eval_attributes"})
+# Raw trace keys some attribute family is derived from.
+_FAMILY_TRACE_SOURCES = frozenset(
+    k for _, sources, _, _ in SPAN_ATTRIBUTE_FAMILIES for k in sources
+)
 
 
 def parse_langfuse_timestamp(ts):
@@ -194,6 +214,51 @@ def _unmarked(trace: dict) -> dict:
     }
 
 
+def _carried(raw: dict, key: str, none_keeps_stored: bool) -> bool:
+    """Whether *raw* carries *key*: present, and not null when a null keeps the
+    stored value."""
+    return key in raw and (raw[key] is not None or not none_keeps_stored)
+
+
+def _carried_attribute_keys(
+    raw_obs: dict, carried_trace_keys: frozenset[str], none_keeps_stored: bool
+) -> tuple[frozenset[str], tuple[str, ...]]:
+    """The attribute keys and key prefixes of every family whose source is carried
+    by *raw_obs* or its trace."""
+    keys: set[str] = set()
+    prefixes: list[str] = []
+    for (
+        obs_sources,
+        trace_sources,
+        family_keys,
+        family_prefixes,
+    ) in SPAN_ATTRIBUTE_FAMILIES:
+        if any(_carried(raw_obs, k, none_keeps_stored) for k in obs_sources) or any(
+            k in carried_trace_keys for k in trace_sources
+        ):
+            keys.update(family_keys)
+            prefixes.extend(family_prefixes)
+    return frozenset(keys), tuple(prefixes)
+
+
+def _merged_attributes(
+    stored: object, incoming: dict, keys: frozenset[str], prefixes: tuple[str, ...]
+) -> dict:
+    """*stored* with the families named by *keys* / *prefixes* taken from
+    *incoming* as a group; every other stored key is kept."""
+
+    def carried(key: str) -> bool:
+        return key in keys or key.startswith(prefixes)
+
+    merged = {
+        k: v
+        for k, v in (stored if isinstance(stored, dict) else {}).items()
+        if not carried(k)
+    }
+    merged.update({k: v for k, v in incoming.items() if carried(k)})
+    return merged
+
+
 def redact_langfuse_traces(
     assembled_traces: list[dict],
     project_pk: object,
@@ -248,6 +313,7 @@ def redact_langfuse_traces(
                 if drops_session([(session_id, scrubbed["sessionId"])]):
                     # A plain token is shared by distinct sessions: keep none.
                     scrubbed["sessionId"] = None
+                    scrubbed[_SESSION_DROPPED] = True
                     log_session_dropped(project_pk)
             scrubbed["observations"] = [
                 (
@@ -609,6 +675,7 @@ def upsert_langfuse_trace(
     *,
     source_origin: str | None = None,
     source_project_id: str | None = None,
+    none_keeps_stored: bool = False,
 ):
     """Upsert a single assembled Langfuse trace with observations and scores.
 
@@ -616,6 +683,10 @@ def upsert_langfuse_trace(
     FutureAGI UI.  Langfuse treats the trace itself as the root node;
     our frontend expects a root ``ObservationSpan`` with children linked
     via ``parent_span_id``.
+
+    A stored trace or span keeps every field the payload does not carry: a key
+    that is absent, or null when *none_keeps_stored* (partial ingestion events).
+    Without it (a full trace from the connector) a null clears the field.
 
     Returns:
         Tuple of ``(was_created, spans_count, scores_count)``.  ``was_created``
@@ -695,9 +766,18 @@ def upsert_langfuse_trace(
             return None, 0, 0
         if trace:
             created = False
-            for key, val in defaults.items():
-                setattr(trace, key, val)
-            trace.save(update_fields=[*defaults.keys(), "updated_at"])
+            columns = [
+                key
+                for key in ("input", "output", "metadata", "tags")
+                if _carried(assembled_trace, key, none_keeps_stored)
+            ]
+            # A stored name is never cleared, nor replaced by a fallback name.
+            name_replaceable = not trace.name
+            if assembled_trace.get("name") or name_replaceable:
+                columns.append("name")
+            for key in columns:
+                setattr(trace, key, defaults[key])
+            trace.save(update_fields=[*columns, "updated_at"])
         else:
             trace = Trace.no_workspace_objects.create(
                 project_id=project_id,
@@ -705,6 +785,7 @@ def upsert_langfuse_trace(
                 **defaults,
             )
             created = True
+            name_replaceable = True
 
         trace_id = str(trace.id)
 
@@ -752,6 +833,10 @@ def upsert_langfuse_trace(
                 trace_session_id=session_uuid,
                 external_session_id=session_id,
             )
+        elif assembled_trace.get(_SESSION_DROPPED) and trace.session_id is not None:
+            # Redaction dropped the session: the trace keeps none, as its spans.
+            trace.session_id = None
+            trace.save(update_fields=["session"])
 
         # Transform observations
         lineage: dict[str, object] = (
@@ -790,6 +875,7 @@ def upsert_langfuse_trace(
         if (
             promoted_root_name
             and not raw_trace_name
+            and name_replaceable
             and trace.name != promoted_root_name
         ):
             trace.name = promoted_root_name
@@ -821,6 +907,16 @@ def upsert_langfuse_trace(
         )
 
         # Upsert observation spans first so timing query covers all of them.
+        raw_observations = {
+            str(obs["id"]): obs
+            for obs in assembled_trace.get("observations") or []
+            if isinstance(obs, dict) and "id" in obs
+        }
+        carried_trace_keys = frozenset(
+            key
+            for key in _FAMILY_TRACE_SOURCES
+            if _carried(assembled_trace, key, none_keeps_stored)
+        ) | ({"sessionId"} if assembled_trace.get(_SESSION_DROPPED) else set())
         spans_count = 0
         for obs_data in obs_dicts:
             obs_id = obs_data.pop("id")
@@ -848,16 +944,66 @@ def upsert_langfuse_trace(
                     trace,
                     mirrored_ids=frozenset(mirror_span_ids),
                 )
-            ObservationSpan.no_workspace_objects.update_or_create(
+            # A new span gets the full row; a stored one only the columns
+            # this payload carries, then its attributes are merged by family.
+            raw_obs = raw_observations.get(str(obs_id), {})
+            carried_columns = {
+                column: value
+                for column, value in obs_data.items()
+                if column not in _SPAN_MERGED_FIELDS
+                and (
+                    column not in OBS_COLUMN_SOURCES
+                    or any(
+                        _carried(raw_obs, key, none_keeps_stored)
+                        for key in OBS_COLUMN_SOURCES[column]
+                    )
+                    # The connector re-derives its attestation on every write.
+                    or (column == "metadata" and bool(lineage))
+                )
+            }
+            row_keys = {"trace": trace, "project_id": project_id, "org_id": org_id}
+            span, span_created = ObservationSpan.no_workspace_objects.update_or_create(
                 id=obs_id,
                 project_id=project_id,
-                defaults={
-                    "trace": trace,
-                    "project_id": project_id,
-                    "org_id": org_id,
-                    **obs_data,
-                },
+                defaults={**row_keys, **carried_columns},
+                create_defaults={**row_keys, **obs_data},
             )
+            if not span_created:
+                keys, prefixes = _carried_attribute_keys(
+                    raw_obs, carried_trace_keys, none_keeps_stored
+                )
+                span.span_attributes = _merged_attributes(
+                    span.span_attributes, obs_data["span_attributes"], keys, prefixes
+                )
+                span.eval_attributes = _merged_attributes(
+                    span.eval_attributes, obs_data["eval_attributes"], keys, prefixes
+                )
+                merged_fields = ["span_attributes", "eval_attributes"]
+                # A payload with both times sets the latency as on create;
+                # otherwise it is taken from the stored and the new time.
+                if _carried(raw_obs, "startTime", True) and _carried(
+                    raw_obs, "endTime", True
+                ):
+                    span.latency_ms = obs_data["latency_ms"]
+                    merged_fields.append("latency_ms")
+                elif span.start_time and span.end_time:
+                    span.latency_ms = int(
+                        (span.end_time - span.start_time).total_seconds() * 1000
+                    )
+                    merged_fields.append("latency_ms")
+                # A posted update never sits beside a connector attestation.
+                if (
+                    none_keeps_stored
+                    and isinstance(span.metadata, dict)
+                    and any(k in span.metadata for k in CONNECTOR_ATTESTATION_KEYS)
+                ):
+                    span.metadata = {
+                        k: v
+                        for k, v in span.metadata.items()
+                        if k not in CONNECTOR_ATTESTATION_KEYS
+                    }
+                    merged_fields.append("metadata")
+                span.save(update_fields=merged_fields)
             spans_count += 1
 
         # Now compute root span timing from ALL existing observation spans
@@ -895,13 +1041,14 @@ def upsert_langfuse_trace(
             "org_id": org_id,
             "parent_span_id": None,
             "observation_type": "chain",
-            "name": trace_data["name"] or "Langfuse Trace",
+            # From the saved trace: a partial payload keeps its stored fields.
+            "name": trace.name or "Langfuse Trace",
             "start_time": earliest_start,
             "end_time": latest_end,
             "latency_ms": root_latency,
-            "input": trace_data.get("input"),
-            "output": trace_data.get("output"),
-            "metadata": trace_data.get("metadata", {}),
+            "input": trace.input,
+            "output": trace.output,
+            "metadata": trace.metadata,
             "model": "",
             "prompt_tokens": 0,
             "completion_tokens": 0,
@@ -910,7 +1057,7 @@ def upsert_langfuse_trace(
             "status": "OK",
             "span_attributes": {
                 "fi.span.kind": "CHAIN",
-                "metadata": trace_data.get("metadata", {}),
+                "metadata": trace.metadata,
             },
         }
         if end_user_id is not None or end_user_dropped:

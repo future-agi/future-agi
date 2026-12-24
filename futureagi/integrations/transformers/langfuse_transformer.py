@@ -14,7 +14,6 @@ from tracer.utils.adapters.base import (
     set_io_value,
 )
 from tracer.utils.adapters.base import guess_provider as _guess_provider
-from tracer.utils.langfuse_upsert import parse_langfuse_timestamp
 from tracer.utils.otel import SpanAttributes
 
 _MAX_DIMENSION_LEN = 256
@@ -59,6 +58,86 @@ SPAN_KIND_MAP = {
     "EVENT": "UNKNOWN",
 }
 
+# Each span column ``transform_observations`` emits and the raw observation keys
+# it is derived from.
+OBS_COLUMN_SOURCES: dict[str, tuple[str, ...]] = {
+    "name": ("name",),
+    "observation_type": ("type",),
+    "start_time": ("startTime",),
+    "end_time": ("endTime",),
+    "input": ("input",),
+    "output": ("output",),
+    "model": ("model",),
+    "provider": ("model",),
+    "model_parameters": ("modelParameters",),
+    "metadata": ("metadata",),
+    "status": ("level",),
+    "parent_span_id": ("parentObservationId",),
+    "prompt_tokens": ("usageDetails",),
+    "completion_tokens": ("usageDetails",),
+    "total_tokens": ("usageDetails",),
+    "cost": ("calculatedTotalCost", "costDetails"),
+}
+# Each span attribute family ``transform_observations`` emits: the raw
+# observation keys and raw trace keys it is derived from, its attribute keys and
+# its key prefixes.
+SPAN_ATTRIBUTE_FAMILIES: tuple[
+    tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]], ...
+] = (
+    (("type",), (), (SpanAttributes.FI_SPAN_KIND,), ()),
+    (
+        ("input",),
+        (),
+        (
+            SpanAttributes.INPUT_VALUE,
+            SpanAttributes.INPUT_MIME_TYPE,
+            SpanAttributes.QUERY,
+            SpanAttributes.RAW_INPUT,
+        ),
+        ("llm.input_messages.",),
+    ),
+    (
+        ("output",),
+        (),
+        (
+            SpanAttributes.OUTPUT_VALUE,
+            SpanAttributes.OUTPUT_MIME_TYPE,
+            SpanAttributes.RESPONSE,
+            SpanAttributes.RAW_OUTPUT,
+        ),
+        ("llm.output_messages.",),
+    ),
+    (
+        ("model",),
+        (),
+        (
+            SpanAttributes.LLM_MODEL_NAME,
+            SpanAttributes.LLM_PROVIDER,
+            SpanAttributes.LLM_SYSTEM,
+        ),
+        (),
+    ),
+    (("modelParameters",), (), (SpanAttributes.LLM_INVOCATION_PARAMETERS,), ()),
+    (
+        ("usageDetails",),
+        (),
+        (
+            SpanAttributes.LLM_TOKEN_COUNT_PROMPT,
+            SpanAttributes.LLM_TOKEN_COUNT_COMPLETION,
+            SpanAttributes.LLM_TOKEN_COUNT_TOTAL,
+        ),
+        (),
+    ),
+    ((), ("tags",), (SpanAttributes.TAG_TAGS,), ()),
+    ((), ("metadata",), (SpanAttributes.METADATA,), ()),
+    ((), ("sessionId",), (SpanAttributes.SESSION_ID,), ()),
+    ((), ("userId",), (SpanAttributes.USER_ID,), ()),
+    (("environment",), ("environment",), ("langfuse.environment",), ()),
+    (("release",), ("release",), ("langfuse.release",), ()),
+)
+# Metadata keys only the connector writes; dropped from any posted metadata.
+CONNECTOR_ATTESTATION_KEYS = ("fi.external.langfuse", "fi.external.langfuse.status")
+
 
 def _score_number(value: Any) -> float | None:
     """A score's ``value`` as a finite number, or ``None`` when it is not one.
@@ -93,8 +172,8 @@ class LangfuseTransformer(BaseTraceTransformer):
         else:
             metadata = {"integration_source": "langfuse", "original_metadata": metadata}
 
-        metadata.pop("fi.external.langfuse", None)
-        metadata.pop("fi.external.langfuse.status", None)
+        for key in CONNECTOR_ATTESTATION_KEYS:
+            metadata.pop(key, None)
         tags = list(raw_trace.get("tags") or [])
         if "langfuse" not in tags:
             tags.append("langfuse")
@@ -229,8 +308,8 @@ class LangfuseTransformer(BaseTraceTransformer):
             )
             # A posted metadata field is not a connector attestation. The real
             # connector supplies its configured host and provider-returned project ID.
-            metadata.pop("fi.external.langfuse", None)
-            metadata.pop("fi.external.langfuse.status", None)
+            for key in CONNECTOR_ATTESTATION_KEYS:
+                metadata.pop(key, None)
             if (
                 source_origin is not None
                 and source_project_id is not None
@@ -403,6 +482,9 @@ class LangfuseTransformer(BaseTraceTransformer):
 
         Delegates to the shared ``parse_langfuse_timestamp`` utility.
         """
+        # Imported here: langfuse_upsert imports this module's source tables.
+        from tracer.utils.langfuse_upsert import parse_langfuse_timestamp
+
         return parse_langfuse_timestamp(ts)
 
     @staticmethod
