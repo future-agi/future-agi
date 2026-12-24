@@ -748,7 +748,9 @@ def _segments(cuts: list[float]) -> list[dict]:
     return segments
 
 
-def _segment_of(segments: list[dict], number: float) -> str:
+def _match(segments: list[dict], number: float) -> str | None:
+    """The first group holding ``number``: the point group by equality, a
+    range by [lo, hi); None when no group holds it."""
     for segment in segments:
         if segment["point"]:
             if number == segment["lo"]:
@@ -760,7 +762,33 @@ def _segment_of(segments: list[dict], number: float) -> str:
         if hi is not None and not segment["last"] and number >= hi:
             continue
         return str(segment["v"])
-    return str(segments[-1]["v"])
+    return None
+
+
+def _segment_of(segments: list[dict], number: float) -> str:
+    v = _match(segments, number)
+    return str(segments[-1]["v"]) if v is None else v
+
+
+def bucket_of(values: list[dict], number: float) -> str | None:
+    """The listed number group (``values`` as split returns them) holding
+    ``number``, or None. Wire cuts are rounded (``_r4``), so is the number."""
+    segments = []
+    for value in values:
+        cut = value.get("cut")
+        if not cut or value.get("is_other") or value.get("is_unset"):
+            continue
+        lo, hi = cut.get("lo"), cut.get("hi")
+        segments.append(
+            {
+                "v": value["v"],
+                "lo": lo,
+                "hi": hi,
+                "point": lo is not None and lo == hi,
+                "last": False,
+            }
+        )
+    return _match(segments, _r4(number))
 
 
 def _observe(raws: list) -> tuple[str, str]:

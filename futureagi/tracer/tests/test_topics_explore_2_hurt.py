@@ -1136,3 +1136,79 @@ def test_group_totals_count_every_unit_in_the_window_in_one_read(
     assert hurt.value_totals(
         observe_project, config, WEEK, None, {"key": "plan"}, plans
     ) == totals("plan", plans)
+
+
+def _number_totals(numbers: dict, values: list) -> dict:
+    counts = (
+        {"k": {"text": Counter(), "numbers": Counter(numbers), "unset": 0}},
+        sum(numbers.values()),
+    )
+    res = {"property": {"kind": "buckets"}, "values": values}
+    return hurt.value_totals(None, None, WEEK, None, {"key": "k"}, res, counts)[0]
+
+
+POINT_GROUPS = [
+    {"v": "q0", "cut": {"lo": 0, "hi": 0}},
+    {"v": "q4", "cut": {"lo": 0, "hi": None}},
+]
+
+
+def test_a_point_group_counts_its_own_value_and_the_range_above_leaves_it_out():
+    assert _number_totals({0.0: 60, 3.0: 40}, POINT_GROUPS) == {"q0": 60, "q4": 40}
+    # A unit below every listed group is in none of them.
+    assert _number_totals({-1.0: 5, 0.0: 60, 3.0: 40}, POINT_GROUPS) == {
+        "q0": 60,
+        "q4": 40,
+    }
+
+
+def test_a_listed_group_counts_only_its_own_cut():
+    assert _number_totals({0.0: 6, 3.0: 4}, POINT_GROUPS[:1]) == {"q0": 6}
+    q2 = [{"v": "q2", "cut": {"lo": 1, "hi": 3}}]
+    numbers = {0.0: 6, 1.0: 2, 2.0: 3, 3.0: 4, 9.0: 1}
+    assert _number_totals(numbers, q2) == {"q2": 5}
+
+
+def test_a_rounded_point_cut_still_holds_its_value():
+    values = [
+        {"v": "q0", "cut": {"lo": 0.1235, "hi": 0.1235}},
+        {"v": "q4", "cut": {"lo": 0.1235, "hi": None}},
+    ]
+    assert _number_totals({0.123456: 7, 0.5: 3}, values) == {"q0": 7, "q4": 3}
+
+
+def test_number_group_totals_match_how_split_groups_its_units():
+    from tracer.services.topics import split
+
+    units = [{"raw": 0, "n": 60}] + [{"raw": r, "n": 10} for r in (1, 2, 3, 4)]
+    groups = split._value_groups(units)
+    values = [split._value_out({**v, "sessions": 0}) for v in groups["values"]]
+    assert [v["v"] for v in values][0] == "q0"
+    by_split = Counter()
+    for u in units:
+        by_split[u["g"]] += u["n"]
+    # The window also holds units outside the topics, at -1 and 9.
+    numbers = {float(u["raw"]): u["n"] for u in units} | {-1.0: 5, 9.0: 2}
+    totals = _number_totals(numbers, values)
+    top = values[-1]["v"]
+    assert totals == {v: by_split[v] + (2 if v == top else 0) for v in by_split}
+
+
+def test_the_point_group_can_rank_on_falls_short(fake_stats):
+    res = {
+        "values": [{**POINT_GROUPS[0], "label": "None"}, POINT_GROUPS[1]],
+        "rows": [
+            {
+                "topic_id": "t1",
+                "sessions": 40,
+                "cells": [{"v": "q0", "sessions": 30}, {"v": "q4", "sessions": 10}],
+            }
+        ],
+    }
+    totals = _number_totals({0.0: 60, 3.0: 40}, res["values"])
+    prop = {**PROMPT, "key": "retry_count"}
+    out = hurt.short_candidates(res, prop, {"t1": "Missed"}, totals, 100)
+    assert [c["v"] for c in out] == ["q0"]
+    assert out[0]["value"] == pytest.approx(30 / 60)
+    assert out[0]["rest"] == pytest.approx(10 / 40)
+    assert fake_stats.fisher[-1] == (30, 60, 10, 40)
