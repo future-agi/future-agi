@@ -1036,6 +1036,59 @@ def build_numeric_filter_predicate(
     return f"{expression} {comparison_op} %({param_prefix})s"
 
 
+_MESSAGE_TEXT_OPS = {
+    "equals": "=",
+    "not_equals": "!=",
+    "contains": "ILIKE",
+    "not_contains": "NOT ILIKE",
+    "starts_with": "ILIKE",
+    "ends_with": "ILIKE",
+}
+
+
+def build_message_filter_predicate(
+    expression: str,
+    filter_op: str | None,
+    filter_value: Any,
+    *,
+    param_prefix: str,
+    params: dict[str, Any],
+) -> str:
+    """Compile a session first/last message filter for a trusted aggregate alias.
+
+    Shared by the session list and session graph HAVING clauses; unsupported
+    operators and value shapes fail closed.
+    """
+
+    op = normalize_filter_op(filter_op)
+    if op == "is_null":
+        return f"({expression} IS NULL OR {expression} = '')"
+    if op == "is_not_null":
+        return f"({expression} IS NOT NULL AND {expression} != '')"
+
+    if op in LIST_OPS:
+        if not isinstance(filter_value, (list, tuple)):
+            return "0 = 1"
+        values = tuple(str(value) for value in filter_value)
+        if not values:
+            return "1 = 1" if op == "not_in" else "0 = 1"
+        params[param_prefix] = values
+        sql_op = "NOT IN" if op == "not_in" else "IN"
+        return f"{expression} {sql_op} %({param_prefix})s"
+
+    text_op = _MESSAGE_TEXT_OPS.get(op or "")
+    if text_op is None:
+        return "0 = 1"
+    if op in ("contains", "not_contains"):
+        filter_value = f"%{filter_value}%"
+    elif op == "starts_with":
+        filter_value = f"{filter_value}%"
+    elif op == "ends_with":
+        filter_value = f"%{filter_value}"
+    params[param_prefix] = filter_value
+    return f"{expression} {text_op} %({param_prefix})s"
+
+
 def thumbs_vote_sql_expr(col: str = "s.value") -> str:
     """Normalize a wrapped {'value': vote} or bare vote: 'up'/'down' or JSON Bool."""
     # Booleans first: JSONExtractString reads a JSON Bool as 'true'/'false'.

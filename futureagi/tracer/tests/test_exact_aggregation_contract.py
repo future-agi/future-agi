@@ -22,6 +22,7 @@ from tracer.services.clickhouse.exact_graph_reads import (
     _enumerate_exact_trace_ids,
     _filter_relation_requirements,
     _merge_exact_trace_contribution_rows,
+    _session_having_clause,
     output_bucket_partitions,
     read_exact_all_system_metrics,
     read_exact_annotation_graph,
@@ -39,6 +40,9 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 )
 from tracer.services.clickhouse.query_builders.simulation_dashboard import (
     SIMULATION_AGGREGATIONS,
+)
+from tracer.services.clickhouse.v2.query_builders.session_list import (
+    SessionListQueryBuilderV2,
 )
 from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_ACTIVITY_TIMEOUT_SECONDS,
@@ -7600,9 +7604,25 @@ def test_exact_session_graph_freezes_combined_filter_relations(monkeypatch):
             "(last_message IS NOT NULL AND last_message != '')",
             None,
         ),
-        # Keep the same fail-closed behavior as SessionListQueryBuilderV2 for
-        # message operators it does not support.
-        ("first_message", "in", ["hello", "bye"], "0 = 1", None),
+        # The filter panel sends string "equals"/"not equals" as in/not_in.
+        (
+            "first_message",
+            "in",
+            ["hello", "bye"],
+            "first_message IN %(session_having_1)s",
+            ("hello", "bye"),
+        ),
+        (
+            "last_message",
+            "not_in",
+            ["zzz"],
+            "last_message NOT IN %(session_having_1)s",
+            ("zzz",),
+        ),
+        ("first_message", "in", [], "0 = 1", None),
+        ("last_message", "not_in", [], "1 = 1", None),
+        # Unsupported operators stay fail-closed, as in SessionListQueryBuilderV2.
+        ("first_message", "greater_than", "x", "0 = 1", None),
     ],
 )
 def test_exact_session_message_filters_match_session_list_having_semantics(
@@ -7644,6 +7664,63 @@ def test_exact_session_message_filters_match_session_list_having_semantics(
         assert "session_having_1" not in params
     else:
         assert params["session_having_1"] == expected_param
+
+
+def _message_filter(column_id: str, filter_op: str, filter_value) -> dict:
+    return {
+        "column_id": column_id,
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": filter_op,
+            "filter_value": filter_value,
+        },
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "message_filters",
+    [
+        [_message_filter("first_message", "in", ["hello", "bye"])],
+        [_message_filter("last_message", "not_in", ["zzz"])],
+        [_message_filter("first_message", "in", [])],
+        [_message_filter("last_message", "not_in", [])],
+        [_message_filter("first_message", "equals", "hello")],
+        [_message_filter("last_message", "contains", "bye")],
+        # A parameterless op must not shift the next bound name.
+        [
+            _message_filter("first_message", "is_null", None),
+            _message_filter("last_message", "in", ["later"]),
+        ],
+    ],
+)
+def test_exact_session_graph_and_session_list_compile_same_message_predicate(
+    message_filters,
+):
+    project_id = "22222222-2222-4222-8222-222222222222"
+    filters = [
+        _time_filter(datetime(2026, 1, 1), datetime(2026, 1, 2)),
+        *message_filters,
+    ]
+
+    list_params: dict = {}
+    list_sql = SessionListQueryBuilderV2(
+        project_id=project_id, filters=filters
+    )._build_having_clauses(params=list_params)
+    graph_params: dict = {"project_id": project_id}
+    graph_sql = _session_having_clause(filters, graph_params)
+    graph_params.pop("project_id")
+
+    def _strip(sql: str, values: dict, prefix: str, first: int):
+        names = {f"{prefix}{first + index}": f"p{index}" for index in range(2)}
+        for name, alias in names.items():
+            sql = sql.replace(f"%({name})s", f"%({alias})s")
+        return sql, {names[name]: value for name, value in values.items()}
+
+    assert _strip(graph_sql, graph_params, "session_having_", 1) == _strip(
+        list_sql, list_params, "having_", 901
+    )
 
 
 @pytest.mark.unit
