@@ -514,6 +514,35 @@ func TestLogsTheWebhookMayHaveAreSentAlone(t *testing.T) {
 	}
 }
 
+// A refusal is an answer: the webhook does not have that log.
+func TestARefusedLogIsNotUncertain(t *testing.T) {
+	store, ctx := folderSpool(t), context.Background()
+	wh := newPickyWebhook(t, func(ids []string, _ int) (int, string) {
+		if slices.Contains(ids, "bad") {
+			return http.StatusBadRequest, "refused"
+		}
+		return 0, ""
+	})
+	f := spooledFlusher(t, wh.URL, store, 100)
+	spoolLogs(t, f, "good", "bad")
+	f.drain(ctx)
+	before, taken := wh.got()
+	if !slices.Equal(taken, []string{"good"}) {
+		t.Fatalf("the webhook took %v", taken)
+	}
+	lease, err := store.Acquire(ctx)
+	if err != nil || lease == nil {
+		t.Fatalf("no lease: %v", err)
+	}
+	defer lease.Release(ctx)
+	if !f.SendUnsure(ctx, lease) || f.Unsure() {
+		t.Error("the refused log counts as uncertain")
+	}
+	if after, _ := wh.got(); after != before {
+		t.Errorf("it was sent %d times more", after-before)
+	}
+}
+
 // The webhook can have a batch before its answer is there.
 func TestABatchOnItsWayIsUncertain(t *testing.T) {
 	store, during := folderSpool(t), false
