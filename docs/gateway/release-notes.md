@@ -7,6 +7,28 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A wrong provider key is noticed in more cases
+
+- Hugging Face lists its models for any key. The gateway's backend now asks
+  Hugging Face about the key itself, when a new key is typed on the Providers
+  page and in the connection test. Before, a wrong key read "Connected".
+- xAI answers a wrong key with status 400. It is now reported as a refused key,
+  like the 401 of the other providers. A refused Deepgram key is reported so too.
+- When a saved key is replaced on the Providers page, Save waits up to 10 seconds
+  for the provider's answer about the new one.
+- A provider that is only named `openrouter`, with an address of its own, is no
+  longer asked about a new key at OpenRouter's path.
+
+Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
+`test_the_connection_test_asks_hugging_face_about_the_key`,
+`test_a_400_of_xai_is_a_refusal_only_when_it_names_the_key`,
+`test_an_own_address_named_openrouter_is_not_asked_about_the_key`,
+`AddProviderDialog.refusedKey.test.jsx`.
+
+**Who notices:** admins who add or replace a provider key. **What to do:** where
+the backend may only reach listed hosts, allow `huggingface.co` beside
+`router.huggingface.co`, or the key is saved without this check.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for

@@ -133,6 +133,7 @@ export const deploymentSettingsRoutes = {
   githubSource: (id) => `${ROOT}/${segment(id)}/source/github`,
   githubWebhookSecret: (id) =>
     `${ROOT}/${segment(id)}/source/github/webhook-secret`,
+  githubRetry: (id) => `${ROOT}/${segment(id)}/source/github/retry`,
   previews: (id) => `${ROOT}/${segment(id)}/previews`,
   previewSettings: (id) => `${ROOT}/${segment(id)}/previews/settings`,
   preview: (id, prNumber) =>
@@ -1006,6 +1007,10 @@ export function createDeploymentSettingsApi({
       omegaJson(deploymentSettingsRoutes.githubWebhookSecret(id), {
         method: "POST",
       }),
+
+    /** Tries the newest pushed commit that is not live at once; answers the source. */
+    retryGithubSource: (id) =>
+      omegaJson(deploymentSettingsRoutes.githubRetry(id), { method: "POST" }),
 
     getPreviewSettings: (id) =>
       omegaJson(deploymentSettingsRoutes.previewSettings(id)),
