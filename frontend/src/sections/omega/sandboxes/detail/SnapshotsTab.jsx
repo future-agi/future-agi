@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -14,12 +14,9 @@ import { useNavigate } from "react-router-dom";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 
-import {
-  newIdempotencyKey,
-  retryIdempotent,
-  useSandboxMutation,
-  useSnapshots,
-} from "../api/queries";
+import { isUnanswered, makeErrorText, useMakeOnce } from "../api/makeOnce";
+import { useSandboxMutation, useSnapshots } from "../api/queries";
+import useLinkNotice from "../components/useLinkNotice";
 import SandboxErrorState from "../components/SandboxErrorState";
 import SandboxIcon from "../components/SandboxIcon";
 import { LoadingRows } from "../components/SessionGate";
@@ -58,24 +55,26 @@ function retentionLine(snapshot) {
 function RestoreDialog({ sandbox, snapshot, onClose }) {
   const navigate = useNavigate();
   const [name, setName] = useState(`${sandbox.name} (restored)`.slice(0, 120));
-  // One key per dialog: a retried restore replays EE's first new sandbox.
-  const key = useRef(newIdempotencyKey());
-  const restore = useSandboxMutation(
-    (api) =>
-      api.restore(
-        sandbox.id,
-        snapshot.id,
-        name.trim() ? { name: name.trim() } : {},
-        { idempotencyKey: key.current },
-      ),
+  const notify = useLinkNotice();
+  const restore = useMakeOnce(
+    (api, input, sent) => api.restore(sandbox.id, snapshot.id, input, sent),
     {
-      retry: retryIdempotent,
-      onSuccess: (created) => {
-        onClose();
-        navigate(sandboxPath(created.id));
+      sameFormSameKey: true,
+      onMade: (created, here) => {
+        if (here) {
+          onClose();
+          navigate(sandboxPath(created.id));
+        } else
+          notify(`A snapshot of ${sandbox.name} is restored`, {
+            link: "Open the new sandbox",
+            to: sandboxPath(created.id),
+            variant: "success",
+          });
       },
     },
   );
+  const submit = () =>
+    restore.press(name.trim() ? { name: name.trim() } : {});
   return (
     <ClosableDialog
       open
@@ -105,7 +104,10 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
             color="error.main"
             data-testid="restore-error"
           >
-            {sandboxErrorText(restore.error)}
+            {makeErrorText(restore.error, {
+              what: "The new sandbox",
+              where: "the list of sandboxes",
+            })}
           </Typography>
         )}
       </DialogContent>
@@ -116,7 +118,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
         <LoadingButton
           variant="contained"
           loading={restore.isPending}
-          onClick={() => restore.mutate()}
+          onClick={submit}
           data-testid="restore-confirm"
         >
           Restore
@@ -210,16 +212,14 @@ export default function SnapshotsTab({ sandbox }) {
   const snapshots = useSnapshots(sandbox.id, !sandbox.readOnly);
   const [restoring, setRestoring] = useState(null);
   const [deleting, setDeleting] = useState(null);
-  const takeKey = useRef(null);
-  const take = useSandboxMutation(
-    (api) => api.snapshot(sandbox.id, { idempotencyKey: takeKey.current }),
-    {
-      retry: retryIdempotent,
-      onSuccess: () =>
-        enqueueSnackbar("Snapshot taken", { variant: "success" }),
-      onError: (error) => enqueueSnackbar(error.message, { variant: "error" }),
-    },
-  );
+  const take = useMakeOnce((api, _, sent) => api.snapshot(sandbox.id, sent), {
+    onMade: () => enqueueSnackbar("Snapshot taken", { variant: "success" }),
+    onFailed: (error) =>
+      enqueueSnackbar(
+        makeErrorText(error, { what: "The snapshot", where: "this list" }),
+        { variant: isUnanswered(error) ? "warning" : "error" },
+      ),
+  });
   const statement = sandbox.provider?.snapshotStatement;
   const list = useMemo(
     () =>
@@ -283,8 +283,7 @@ export default function SnapshotsTab({ sandbox }) {
               loading={take.isPending}
               disabled={sandbox.state !== "active"}
               onClick={() => {
-                takeKey.current = newIdempotencyKey();
-                take.mutate();
+                take.press();
               }}
               startIcon={<SandboxIcon name="camera" size={14} />}
               data-testid="snapshot-take"

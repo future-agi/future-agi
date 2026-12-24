@@ -13,12 +13,9 @@ import { useNavigate } from "react-router-dom";
 import { ClosableDialog } from "src/components/custom-dialog";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
-import {
-  newIdempotencyKey,
-  retryIdempotent,
-  useDeleteSandbox,
-  useSandboxMutation,
-} from "../api/queries";
+import { isUnanswered, makeErrorText, useMakeOnce } from "../api/makeOnce";
+import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
+import useLinkNotice from "../components/useLinkNotice";
 import SandboxIcon from "../components/SandboxIcon";
 import { useFileDrafts } from "../lib/fileDrafts";
 import { sandboxPath, sandboxesPath } from "../lib/links";
@@ -49,8 +46,18 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const [confirming, setConfirming] = useState(false);
+  const notifyLink = useLinkNotice();
   const notifyError = (error) =>
     enqueueSnackbar(sandboxErrorText(error), { variant: "error" });
+  /** It may have worked all the same: say so, and lead to where it shows. */
+  const notifyNotMade = (error, { what, where, link, to }) =>
+    isUnanswered(error)
+      ? notifyLink(makeErrorText(error, { what, where }), {
+          link,
+          to,
+          variant: "warning",
+        })
+      : notifyError(error);
   const hibernate = useSandboxMutation((api) => api.hibernate(sandbox.id), {
     onError: notifyError,
   });
@@ -77,31 +84,47 @@ export default function DetailActions({ sandbox, onLeaving }) {
     onError: (error) =>
       enqueueSnackbar(resumeErrorText(error), { variant: "error" }),
   });
-  const fork = useSandboxMutation(
-    (client) =>
+  const fork = useMakeOnce(
+    (client, _, sent) =>
       client.fork(
         sandbox.id,
         { name: `${sandbox.name}-fork`.slice(0, 120) },
-        { idempotencyKey: newIdempotencyKey() },
+        sent,
       ),
     {
-      retry: retryIdempotent,
-      onSuccess: (created) => {
-        enqueueSnackbar(`Forked ${sandbox.name}`, { variant: "success" });
-        if (created?.id) navigate(sandboxPath(created.id));
+      subject: sandbox.id,
+      onMade: (created, here) => {
+        const done = `Forked ${sandbox.name}`;
+        if (!created?.id || here) {
+          enqueueSnackbar(done, { variant: "success" });
+          if (created?.id) navigate(sandboxPath(created.id));
+        } else
+          notifyLink(done, {
+            link: "Open the copy",
+            to: sandboxPath(created.id),
+            variant: "success",
+          });
       },
-      onError: notifyError,
+      onFailed: (error) =>
+        notifyNotMade(error, {
+          what: "The copy",
+          where: "the list of sandboxes",
+          link: "Open the list",
+          to: sandboxesPath(),
+        }),
     },
   );
-  const quickSnapshot = useSandboxMutation(
-    (client) =>
-      client.snapshot(sandbox.id, { idempotencyKey: newIdempotencyKey() }),
+  const quickSnapshot = useMakeOnce(
+    (client, _, sent) => client.snapshot(sandbox.id, sent),
     {
-      retry: retryIdempotent,
-      onSuccess: () => {
-        enqueueSnackbar("Snapshot taken", { variant: "success" });
-      },
-      onError: notifyError,
+      onMade: () => enqueueSnackbar("Snapshot taken", { variant: "success" }),
+      onFailed: (error) =>
+        notifyNotMade(error, {
+          what: "The snapshot",
+          where: "the Snapshots tab",
+          link: "Open the tab",
+          to: sandboxPath(sandbox.id, "snapshots"),
+        }),
     },
   );
   const drafts = useFileDrafts(sandbox.id);
@@ -144,7 +167,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={quickSnapshot.isPending}
           disabled={busy}
-          onClick={() => quickSnapshot.mutate()}
+          onClick={() => quickSnapshot.press()}
           startIcon={<SandboxIcon name="camera" size={14} />}
           data-testid="sandbox-quick-snapshot"
         >
@@ -158,7 +181,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={fork.isPending}
           disabled={busy}
-          onClick={() => fork.mutate()}
+          onClick={() => fork.press()}
           startIcon={<SandboxIcon name="fork" size={14} />}
           data-testid="sandbox-fork"
         >

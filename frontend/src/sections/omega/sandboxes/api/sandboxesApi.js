@@ -21,6 +21,7 @@ import {
 
 import { sandboxMessageFacts } from "../lib/offStateCopy";
 import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "../lib/offerCopy";
+import { onlyHere } from "../lib/requestPlace";
 
 /**
  * Client for EE's customer-scoped sandboxes (`omega-workspace-sandboxes/v1`),
@@ -608,6 +609,7 @@ export function createSandboxesApi({
       data = await omegaJson(path, {
         ...options,
         onSend() {
+          options.onSend?.();
           sent += 1;
           candidate = null;
         },
@@ -899,7 +901,10 @@ function attachAuthProxyMeta(body) {
       observe(
         "create",
         sandboxRoutes.list(),
-        postOptions(sanitizeCreateInput(input), idempotencyKey),
+        {
+          ...postOptions(sanitizeCreateInput(input), idempotencyKey),
+          onSend: onlyHere(),
+        },
       ).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
