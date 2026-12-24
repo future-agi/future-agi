@@ -122,7 +122,7 @@ def test_scheduled_and_manual_fetch_skip_providers_on_deleted_projects(
             side_effect=lambda pid, **_kw: polled.append(str(pid)),
         ),
     ):
-        provider_utils.fetch_observability_logs(scheduled=True)
+        provider_utils.fetch_observability_logs()
 
     assert str(live_prov.id) in polled
     assert str(dead_prov.id) not in polled
