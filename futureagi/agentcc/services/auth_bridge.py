@@ -575,6 +575,22 @@ def provision_key(
     return api_key, raw_key
 
 
+def _metadata_after_edit(stored, edited, *, metadata_edited, addresses_edited):
+    """The metadata to store when only one part of ``edited`` was changed.
+
+    The address list is an entry of the metadata, and either can be edited
+    alone. ``edited`` was made before the gateway was asked. ``stored`` is the
+    row now: it can hold an edit of the other part that was saved meanwhile.
+    """
+    metadata = dict(edited if metadata_edited else stored)
+    addresses = (edited if addresses_edited else stored).get(PLATFORM_ALLOWED_IPS)
+    if addresses:
+        metadata[PLATFORM_ALLOWED_IPS] = addresses
+    else:
+        metadata.pop(PLATFORM_ALLOWED_IPS, None)
+    return metadata
+
+
 def update_key(api_key, **kwargs):
     """
     Update an API key on the Go gateway and update the local record.
@@ -674,13 +690,23 @@ def update_key(api_key, **kwargs):
     with transaction.atomic():
         if new_expiry:
             deployment_grants.lock_grant_of(api_key)
-        row = AgentccAPIKey.no_workspace_objects.select_for_update().filter(
-            pk=api_key.pk, deleted=False
+        row = (
+            AgentccAPIKey.no_workspace_objects.select_for_update()
+            .filter(pk=api_key.pk, deleted=False)
+            .values("status", "metadata")
+            .first()
         )
         # A key that was replaced while the gateway was asked has handed its
         # settings on without this change, so the change is not made.
-        if list(row.values_list("status", flat=True)) == [AgentccAPIKey.REVOKED]:
+        if row and row["status"] == AgentccAPIKey.REVOKED:
             raise ValueError("Cannot update a revoked key")
+        if row and "metadata" in kwargs:
+            api_key.metadata = _metadata_after_edit(
+                row["metadata"] or {},
+                kwargs["metadata"],
+                metadata_edited=metadata_passed,
+                addresses_edited="allowed_ips" in kwargs,
+            )
         api_key.save(update_fields=update_fields)
         if new_expiry:
             deployment_grants.key_expiry_changed(api_key)
