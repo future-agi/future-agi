@@ -472,56 +472,21 @@ wait, and some get a 503 where the gateway ran out of memory before.
 **What to do:** nothing. If you see that 503 often, give the gateway more
 memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
 
-### A model timeout covers the model named with its provider
+### A chat request takes less memory
 
-- A timeout saved for `gpt-4o` (Fallbacks or Org config > Routing, or
-  `routing.model_timeouts` in `config.yaml`) now also applies to a request for
-  `openai/gpt-4o`. Before, only the exact name counted, and the ids the console
-  shows carry the provider.
-- A timeout saved for the id that a request names wins, longer or shorter. Before,
-  a shorter one of the plain name still ended a chat call or a fallback.
-- `deepseek/deepseek-r1` on OpenRouter is a name of its own. The first part counts
-  as a provider only when that provider serves the call.
-- The shortest limit still ends a call: the provider's own timeout and
-  `server.max_request_timeout` stand above a model timeout. Both pages now name
-  the shorter one, and do not add a time the gateway cannot read, such as `60`.
+- The gateway kept a chat request's body in memory a second time until the
+  provider had answered. It now keeps only the decoded request, and what it sends
+  to the provider. This counts most for long prompts and inline images.
+- Organizations with admission caps, and delegated calls, still keep one copy of
+  the body as it came.
+- `/v1/messages` also reads the body once less.
+- The limits for request bodies and their defaults stay as they are.
 
-Proof: `TestModelTimeoutCoversTheModelNamedWithItsProvider`,
-`TestAttemptRunsToTheTimeoutOfTheModelItWasAskedFor`,
-`TestChatCompletion_OrgModelTimeoutApplies`
+Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
+`TestHeldBodyReachesTheProvider`, `TestReadOfATakenBodyIsAGatewayError`.
 
-**Who notices:** an organization that set a timeout under a model's plain name
-and calls it as `provider/model`: a longer one now gives the call its time, and
-a shorter one ends it sooner, with its retries and a stream that is silent for
-that long. On `/v1/messages` such a timeout ends the whole call, so no fallback
-follows it. **What to do:** nothing, or save another timeout for the whole id.
-
-### A fallback chain covers the model named with its provider
-
-- A chain saved for `gpt-4o` (Fallbacks, or `routing.model_fallbacks` in
-  `config.yaml`) now also runs for a request for `openai/gpt-4o`. Before, only
-  the exact name counted. The Fallbacks page offers the plain names and the
-  model pages show the ids with the provider, so such a request got the
-  provider's error and no other model was tried.
-- A chain saved for the whole id still wins. `deepseek/deepseek-r1` on OpenRouter
-  is a name of its own, as for model timeouts above.
-- `POST /v1/messages` to an Anthropic provider of your own is different: a call
-  under the whole id still goes to it as written, without a fallback, as before.
-  A chain saved for the whole id still runs there, and with it the request is
-  translated.
-- The models a chain may reach do not change: the key's models, providers,
-  groups and budgets are checked on every one of them, as before.
-
-Proof: `TestFallbackChainCoversTheModelNamedWithItsProvider`,
-`TestModelFallbackServesTheModelNamedWithItsProvider`,
-`TestMessagesUnderTheFullIDPassThroughAsWritten`
-
-**Who notices:** an organization with a chain that calls the model as
-`provider/model`: when that provider fails, the next model answers and its
-price applies. That holds for a request with `provider.allow_fallbacks: false`
-too: it limits the providers of a model, not the chain. **What to do:** nothing.
-To send a chat request without a fallback, add the header
-`x-agentcc-config: {"fallback": {"enabled": false}}`.
+**Who notices:** a gateway with many large chat requests at the same time.
+**What to do:** nothing.
 
 ### Failover and fallback models follow the provider's own status
 
@@ -581,6 +546,57 @@ not apply to a request that sends its own `models`: such a caller sets
 `on_status_codes` in `x-agentcc-config`. Check the request log for refused
 keys.
 
+### A model timeout covers the model named with its provider
+
+- A timeout saved for `gpt-4o` (Fallbacks or Org config > Routing, or
+  `routing.model_timeouts` in `config.yaml`) now also applies to a request for
+  `openai/gpt-4o`. Before, only the exact name counted, and the ids the console
+  shows carry the provider.
+- A timeout saved for the id that a request names wins, longer or shorter. Before,
+  a shorter one of the plain name still ended a chat call or a fallback.
+- `deepseek/deepseek-r1` on OpenRouter is a name of its own. The first part counts
+  as a provider only when that provider serves the call.
+- The shortest limit still ends a call: the provider's own timeout and
+  `server.max_request_timeout` stand above a model timeout. Both pages now name
+  the shorter one, and do not add a time the gateway cannot read, such as `60`.
+
+Proof: `TestModelTimeoutCoversTheModelNamedWithItsProvider`,
+`TestAttemptRunsToTheTimeoutOfTheModelItWasAskedFor`,
+`TestChatCompletion_OrgModelTimeoutApplies`
+
+**Who notices:** an organization that set a timeout under a model's plain name
+and calls it as `provider/model`: a longer one now gives the call its time, and
+a shorter one ends it sooner, with its retries and a stream that is silent for
+that long. On `/v1/messages` such a timeout ends the whole call, so no fallback
+follows it. **What to do:** nothing, or save another timeout for the whole id.
+
+### A fallback chain covers the model named with its provider
+
+- A chain saved for `gpt-4o` (Fallbacks, or `routing.model_fallbacks` in
+  `config.yaml`) now also runs for a request for `openai/gpt-4o`. Before, only
+  the exact name counted. The Fallbacks page offers the plain names and the
+  model pages show the ids with the provider, so such a request got the
+  provider's error and no other model was tried.
+- A chain saved for the whole id still wins. `deepseek/deepseek-r1` on OpenRouter
+  is a name of its own, as for model timeouts above.
+- `POST /v1/messages` to an Anthropic provider of your own is different: a call
+  under the whole id still goes to it as written, without a fallback, as before.
+  A chain saved for the whole id still runs there, and with it the request is
+  translated.
+- The models a chain may reach do not change: the key's models, providers,
+  groups and budgets are checked on every one of them, as before.
+
+Proof: `TestFallbackChainCoversTheModelNamedWithItsProvider`,
+`TestModelFallbackServesTheModelNamedWithItsProvider`,
+`TestMessagesUnderTheFullIDPassThroughAsWritten`
+
+**Who notices:** an organization with a chain that calls the model as
+`provider/model`: when that provider fails, the next model answers and its
+price applies. That holds for a request with `provider.allow_fallbacks: false`
+too: it limits the providers of a model, not the chain. **What to do:** nothing.
+To send a chat request without a fallback, add the header
+`x-agentcc-config: {"fallback": {"enabled": false}}`.
+
 ### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
 - `/v1/responses` failover checks the key's access groups on the model of each
@@ -633,6 +649,26 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
+
+### The guardrails of a voice session last as long as the session
+
+- A voice session, such as one on `/deepgram/v1/listen` or
+  `/cartesia/tts/websocket`, can run for up to two hours. Its guardrails stopped
+  working after `server.max_request_timeout` (five minutes unless set), or after
+  the time that the client's `x-agentcc-timeout` header asked for. A guardrail that
+  blocks then closed the session with `guardrail_unavailable` at the next text,
+  and one that only logs noted a hit for each text, whatever it said. The checks
+  now go on until the session ends.
+- A voice session that is open when the gateway stops is closed with
+  `server_shutdown`, after the time that other requests have to finish, and its
+  use is recorded.
+
+Proof: `TestSpeechRelayOrgBYOKRealtimeGuardrails`,
+`TestShutdownEndsAVoiceSessionAndRecordsItsUse`.
+
+**Who notices:** callers with voice sessions longer than that, in an
+organization with guardrails, and callers with a session open while the gateway
+restarts. **What to do:** connect again after `server_shutdown`.
 
 ### Responses: background on Groq, the `store` field, and own-key labels
 
@@ -2623,6 +2659,34 @@ call. The first start after the
 upgrade does not use the saved price list of the earlier version. It uses the
 bundled list until the first refresh.
 
+### A call through a model alias is held once against a budget in the config file
+
+This is about hard budgets in the gateway's config file (`budgets:`) and chat
+calls that `routing` sends to another model than the one they name.
+
+- **The estimate of such a call is held once** against the total limit of each
+  org, team, user, key and tag budget. Before, it was held twice, so a call
+  needed twice its estimate left, and other calls had less room while it ran.
+- **The limits of both models are still checked.** The call is held against the
+  limit that its cost will be booked against.
+- **A model named with its provider,** as in `openai/gpt-4o`, is now held against
+  that model's limit while the call runs. Before, only its recorded cost counted.
+  With a hard per-model limit in the config file, two such calls at once near the
+  limit can now get a refusal where both passed before.
+- **The refusal names the model that the caller asked for** also when `routing`
+  gives the other model with its provider.
+
+Proof: `TestRoutedCallIsHeldOnceAgainstTheTotal`,
+`TestRoutedCallIsHeldToTheLimitsOfBothModels`,
+`TestRoutedCallIsHeldUnderTheModelItIsBookedUnder`,
+`TestNameWithProviderIsHeldAgainstTheModelsLimit`,
+`TestLimitHoldAndCostUseOneName`, `TestRoutedHoldIsGivenBackAtEveryEnd`,
+`TestRoutedRefusalDoesNotNameTheModelSent`,
+`TestRoutedCallsAtOnceStayInsideTheLimits`.
+
+**Who notices:** operators with `budgets:` in the config file, whose callers use
+a model alias or name the provider in the model. **What to do:** nothing.
+
 ### A budget that refuses a call for its estimate says so
 
 A budget with money left can refuse a call, because the estimated cost of the
@@ -2642,10 +2706,9 @@ cost $24.30 exceeds the $15.00 left`. Before, it named only the money spent.
 - The strict caps still give no amounts.
 - `error.cause` no longer says that the budget is used up when money is
   left.
-- When several limits in the config file refuse a call for one model, a limit
-  that is reached is named before one that only the estimate would pass. A call
-  through a model alias is checked for two models, and the first refusal is
-  given.
+- When several limits in the config file refuse a call, a limit that is reached
+  is named before one that only the estimate would pass. For a call through a
+  model alias this includes the limits of both models.
 - The status, the codes and `remedy_hint` stay as they are.
 
 Proof: `TestBudgetRefusalsOnTheEstimateSayWhy`,
@@ -2659,7 +2722,7 @@ Proof: `TestBudgetRefusalsOnTheEstimateSayWhy`,
 
 **Who notices:** callers whose request a budget refuses, and operators who read
 the budget webhook, the alert mail or the audit log. For budgets in the config
-file, when a reached limit and the estimate refuse the same call for one model,
+file, when a reached limit and the estimate refuse the same call,
 these now name the reached limit and its period. Before, they could name the
 other one. **What to do:** nothing, unless a client compares the text of
 `error.message`. Use `error.code` instead.

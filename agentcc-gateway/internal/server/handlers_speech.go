@@ -229,7 +229,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	session.AdmitModel = func(model string) error {
 		err := h.speechModelAllowed(rc, vendor, model)
 		if err == nil {
-			if admitErr := h.engine.AdmitModel(r.Context(), rc, model); admitErr != nil {
+			if admitErr := h.engine.AdmitModel(sessionCtx, rc, model); admitErr != nil {
 				err = admitErr
 			}
 		}
@@ -240,6 +240,12 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	}
 	relaySession := realtime.NewSession("speech-"+rc.RequestID, rc.RequestID, orgID, rc.Model, rc.Provider, client, upstream)
 	expire := time.AfterFunc(speechMaxSession, func() { relaySession.Close("max_duration") })
+	if stop := serverStop(r.Context()); stop != nil {
+		defer context.AfterFunc(stop, func() {
+			relaySession.Close("server_shutdown")
+			sessionCancel()
+		})()
+	}
 	relayConfig := realtime.RelayConfig{
 		PingInterval:   30 * time.Second,
 		PongTimeout:    10 * time.Second,
@@ -249,7 +255,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return session.ClientMessage(messageType == websocket.BinaryMessage, data)
 		},
 	}
-	inspector := realtime.NewSpeechGuardrails(r.Context(), speechPolicy, vendor)
+	inspector := realtime.NewSpeechGuardrails(sessionCtx, speechPolicy, vendor)
 	if session.Kind == speech.Synthesis && speechPolicy.Has(guardrails.StagePre) {
 		relayConfig.FilterClient = inspector.Client
 	}
