@@ -5,7 +5,10 @@
 // (frustrated_share and its kin), with the average across every session as
 // the read's total.
 
-import { formatPercent } from "src/sections/projects/Insights/insightsFormat";
+import {
+  formatCount,
+  formatPercent,
+} from "src/sections/projects/Insights/insightsFormat";
 
 // The four feelings, in the bar's order, each with what it means in "What
 // the colours mean" (overview.js:554) and its colour.
@@ -113,9 +116,16 @@ export function feelSorts(share, many = "sessions") {
 /**
  * The picture's heading tooltip, as the design words it (overview.js:2099),
  * naming the sort in use, and the dashed line only where one is drawn
- * (Frustrated and Satisfied; Confused sits inside the bar).
+ * (Frustrated and Satisfied; Confused sits inside the bar). `pool` words
+ * whose average it is (feelPool).
  */
-export function feelHow(share, sortId, average, many = "sessions") {
+export function feelHow(
+  share,
+  sortId,
+  average,
+  many = "sessions",
+  pool = `all ${many}`,
+) {
   const word = share.feeling;
   const known = Number.isFinite(average);
   const lowest = word === "satisfied";
@@ -124,9 +134,9 @@ export function feelHow(share, sortId, average, many = "sessions") {
   if (sortId === "sessions") order = `Most ${many} first`;
   let line = "";
   if (averageAt(share, average) !== null)
-    line = ` The dashed line is the average across all ${many} (${formatPercent(average)} ${word}).`;
+    line = ` The dashed line is the average across ${pool} (${formatPercent(average)} ${word}).`;
   else if (known)
-    line = ` Across all ${many}, ${formatPercent(average)} ended ${word}.`;
+    line = ` Across ${pool}, ${formatPercent(average)} ended ${word}.`;
   return `Each bar is a kind of request; colour is how the user felt at the end. ${order}.${line} Feelings are read from wording and behaviour, never asked. Click a bar to open that request; click the top bar to open a feeling.`;
 }
 
@@ -162,14 +172,29 @@ export function feelingTotals(feelings, feelTopics = []) {
   };
 }
 
+/**
+ * What the bars and shares are of: the sessions a feeling was read in, where
+ * some gave no sign of one. `matched` is every session in scope.
+ */
+export function feelPool(total, matched, many = "sessions") {
+  if (!(matched > total))
+    return { label: `All ${formatCount(total)} ${many}`, words: `all ${many}` };
+  return {
+    label: `${formatCount(total)} of ${formatCount(matched)} ${many} with a feeling`,
+    words: `the ${many} with a feeling`,
+    tip: `In the other ${formatCount(matched - total)} the user gave no sign of how they felt, so no share counts them.`,
+  };
+}
+
 // The catch-all Other goes last.
 const otherLast = (topic) => (topic.id === "other" || topic.is_other ? 1 : 0);
 
 /**
  * The rows: each request with its feelings, its share of the chosen
  * feeling and whether it sits 5 points or more past the average the wrong
- * way (above it, or below it for Satisfied). Other goes last; the server's
- * order is kept otherwise.
+ * way (above it, or below it for Satisfied). Other goes last and, being no
+ * one kind of request, is never called out; the server's order is kept
+ * otherwise.
  */
 export function feelRows(topics, share, average) {
   const better = share.feeling === "satisfied";
@@ -200,7 +225,10 @@ export function feelRows(topics, share, average) {
           share: read ? counts[i] / read : 0,
         })),
         value,
-        callOut: gap !== null && gap >= CALL_OUT_POINTS ? gap : null,
+        callOut:
+          gap !== null && gap >= CALL_OUT_POINTS && !topic.is_other
+            ? gap
+            : null,
       };
     });
   return rows

@@ -54,7 +54,7 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import MD5, Cast, RowNumber
 from django.utils import timezone
 
-from tracer.services.topics import pg_memory
+from tracer.services.topics import first_seen, pg_memory
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -140,7 +140,7 @@ FRESH_STAMP = "fresh"
 STORING_S = 10
 # The stored build's shape: a server that reads another shape must not find
 # this one under its key, nor this server that one.
-BUILDS_PREFIX = "topics-map:v2"
+BUILDS_PREFIX = "topics-map:v3"
 # This week's units by topic and subtopic, kept with a build for a topic
 # page's subtopics (``_focus``) and taken off every answer (``map_model``).
 SUBTOPIC_COUNTS = "_subtopic_counts"
@@ -545,7 +545,11 @@ def _outcome_labels(project, unit: str) -> dict[str, str]:
     return outcome_words(project, unit)
 
 
-def _meta(project, lens: str, unit: str, days: list[str]) -> dict:
+def _meta(project, lens: str, unit: str, day0: datetime) -> dict:
+    """The map's words and days, for the 14 days from ``day0``. A day's name
+    is one date where its 24 hours can touch two, so ``starts_at`` says when
+    the first begins: a range of days is worded by its own first and last
+    date ("Dec 16 – Dec 23" for a week that ends today at noon)."""
     return {
         "lens": lens,
         "lens_label": LENS_LABEL.get(lens, lens),
@@ -556,7 +560,8 @@ def _meta(project, lens: str, unit: str, days: list[str]) -> dict:
         "min_dots": MIN_DOTS,
         "total": 0,
         "total_all": 0,
-        "days": days,
+        "days": day_names(day0),
+        "starts_at": day0.isoformat(),
         "window": {"this": [WEEK, DAYS - 1], "last": [0, WEEK - 1]},
         "releases": [],
         "highlights": [],
@@ -1469,7 +1474,8 @@ def answer(
         else:
             bad = f"{_fmt(pick['size'])} {many}"
         text = f"{pick['short_name'] or pick['name']} · {bad}"
-        if pick["prev_size"] and pick["size"] / pick["prev_size"] >= GREW:
+        times = pick["size"] / pick["prev_size"] if pick["prev_size"] else 0
+        if times >= GREW and not pick["flags"].get("part_before"):
             text += f" · {round(pick['size'] / pick['prev_size'], 1)}x last week"
         return {"text": text, "bad": bad, "cluster_id": pick["id"]}
     elif lens == "feel":
@@ -1525,8 +1531,7 @@ def map_model(
     start, end = window
     day0 = end - timedelta(days=DAYS)
     this_start = end - timedelta(days=WEEK)
-    days = day_names(day0)
-    meta = _meta(project, lens, unit, days)
+    meta = _meta(project, lens, unit, day0)
 
     layout = latest_layout(project, lens)
     if layout is None:
@@ -1740,8 +1745,7 @@ def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
         with analytics._held(slot, token, REBUILD_SLOT_S):
             try:
                 with pg_memory.parallel_fallback():
-                    days = day_names(end - timedelta(days=DAYS))
-                    meta = _meta(project, lens, unit, days)
+                    meta = _meta(project, lens, unit, end - timedelta(days=DAYS))
                     _hour_build(
                         project, config, lens, unit, layout, meta, end, rebuild=True
                     )
@@ -1891,7 +1895,7 @@ def warm_project(project, config, end: datetime) -> int:
         layout = latest_layout(project, lens)
         if layout is None:
             continue
-        meta = _meta(project, lens, unit, day_names(end - timedelta(days=DAYS)))
+        meta = _meta(project, lens, unit, end - timedelta(days=DAYS))
         try:
             built = _hour_build(
                 project, config, lens, unit, layout, meta, end, warm=True
@@ -1987,7 +1991,7 @@ def represented_units(
     if config is None or layout is None or not chosen:
         return picked[:limit]
     unit = getattr(config, "unit", "") or "sessions"
-    meta = _meta(project, lens, unit, day_names(end - timedelta(days=DAYS)))
+    meta = _meta(project, lens, unit, end - timedelta(days=DAYS))
     build = _hour_build(project, config, lens, unit, layout, meta, end)
     if build["meta"]["state"] != "ok":
         return picked[:limit]
@@ -2375,11 +2379,17 @@ def _build(
     def read_pairs() -> None:
         got["pairs"] = _pair_counts(project, lens, (this_start, end), paired_lenses)
 
-    analytics.prefetch([read_counts, read_pairs])
-    if "counts" not in got:
-        read_counts()
-    if "pairs" not in got:
-        read_pairs()
+    def read_fell_short() -> None:
+        # From the hour counts, as the Topics list: a few hundred rows.
+        got["fell_short"] = analytics.fell_short(project, unit, (this_start, end))
+
+    reads = {"counts": read_counts, "pairs": read_pairs}
+    if lens == "short":
+        reads["fell_short"] = read_fell_short
+    analytics.prefetch(list(reads.values()))
+    for part, read_part in reads.items():
+        if part not in got:
+            read_part()
     counts, total_all, subs = got["counts"]
     pair_rows = got["pairs"]
     for t in tops:
@@ -2551,7 +2561,7 @@ def _build(
         sizes_this,
         sizes_last,
         total,
-        this_start,
+        first_seen.read(project, lens, [t.id for t in (*tops, *merged)]),
         day0,
         meta["days"],
     )
@@ -2593,10 +2603,14 @@ def _build(
         unit_label=unit_words(project, unit),
     )
     if lens == "short":
+        # The map draws the ones a topic holds; its line counts them all.
+        wrong = max(total, got["fell_short"])
         meta["caption"] = (
             f"Only {meta['unit_label']['many']} where something went wrong · "
-            f"{_fmt(total)} of {_fmt(total_all)}"
+            f"{_fmt(wrong)} of {_fmt(total_all)}"
         )
+        if wrong > total:
+            meta["caption"] += f" · {_fmt(wrong - total)} in no topic, not drawn"
     if unit_ids is not None:
         meta["matched"] = base.filter(
             started_at__gte=this_start, unit_id__in=list(unit_ids)
@@ -2706,21 +2720,19 @@ def _date_of(at) -> str | None:
     return at.astimezone(UTC).date().isoformat()
 
 
-def _cluster(
-    cid, kind, topic, name, size, prev, total, mix, no_tool, this_start, day0, days
-):
-    first_seen = _aware(getattr(topic, "first_seen_at", None)) if topic else None
+def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0, days):
+    """``seen``: when the lens's topics were first seen (``first_seen.Seen``)."""
+    week = (day0 + timedelta(days=DAYS - WEEK), day0 + timedelta(days=DAYS))
+    growth = seen.tells_growth({"start": day0, "end": week[0]})
     sorting = _sorting(topic) if topic else False
     status = getattr(topic, "status", "") if topic else ""
-    new = bool(first_seen and first_seen >= this_start)
+    new = bool(topic) and seen.new(topic.id, week)
     ref = getattr(topic, "origin_ref", None) if topic else None
     ref = ref if isinstance(ref, dict) else {}
     # A short name given when the group was named ("Said done, was pending"),
     # else the name cut at a word.
     shortened = str(ref.get("short_name") or "").strip() or short_name(name)
-    since = None
-    if new and first_seen is not None:
-        since = since_label(first_seen, day0, days)
+    since = since_label(seen.of(topic.id), day0, days) if new else None
     return {
         "id": cid,
         "kind": kind,
@@ -2737,7 +2749,9 @@ def _cluster(
         "flags": {
             "new": new,
             "no_tool": bool(size and no_tool >= NO_TOOL_SHARE * size),
-            "grew": bool(prev and size / prev >= GREW),
+            "grew": bool(growth and prev and size / prev >= GREW),
+            # ``prev_size`` is of a part of last week: more is no growth.
+            "part_before": not growth,
             "handoff_expected": bool(getattr(topic, "expected_handoff", False)),
             "hidden": status == "hidden",
             "merged": status == "merged",
@@ -2767,7 +2781,7 @@ def _clusters(
     sizes_this,
     sizes_last,
     total,
-    this_start,
+    seen,
     day0,
     days=None,
 ):
@@ -2792,7 +2806,7 @@ def _clusters(
             total,
             empty_mix if island else entry["mix"],
             entry["no_tool"],
-            this_start,
+            seen,
             day0,
             days,
         )
@@ -2821,7 +2835,7 @@ def _clusters(
             total,
             empty_mix,
             0,
-            this_start,
+            seen,
             day0,
             days,
         )
@@ -2842,7 +2856,7 @@ def _clusters(
                 total,
                 entry["mix"],
                 entry["no_tool"],
-                this_start,
+                seen,
                 day0,
                 days,
             )
@@ -2880,7 +2894,7 @@ def _clusters(
             total,
             empty_mix,
             0,
-            this_start,
+            seen,
             day0,
             days,
         )

@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from django.core.cache import cache
 
-from tracer.services.topics import map_read
+from tracer.services.topics import map_explain, map_read
 from tracer.services.topics.map_read import (
     MIN_DOTS,
     MIN_DOTS_LAST,
@@ -568,6 +568,37 @@ def test_no_did_topics_is_sorting(live_project, monkeypatch):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("first, grew", [(10, False), (20, True)])
+def test_a_group_grew_only_against_a_last_week_that_is_held(
+    live_project, no_map_lobes, first, grew
+):
+    """20 sessions a week after 6 is growth, unless the project's sessions
+    begin partway through the week before: then it says that only a part of
+    that week is there, for the map's badge and its panel."""
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Said done", lens="short")
+    layout(live_project, "short")
+    group(live_project, "short", refunds, 20, prefix="r")
+    group(live_project, "short", refunds, 6, prefix="r-last", days_ago=10)
+    if first > 14:
+        group(live_project, "short", refunds, 1, prefix="r-old", days_ago=first)
+
+    result = model_for(live_project, "short")
+
+    (cluster,) = result["clusters"]
+    assert (cluster["prev_size"], cluster["size"]) == (6, 20)
+    assert cluster["flags"]["grew"] is grew
+    assert cluster["flags"]["part_before"] is not grew
+    assert ("last week" in result["meta"]["answer"]["text"]) is grew
+    # The panel's words for its change.
+    change = map_explain._change(cluster)
+    assert change == ({"label": "+233%", "dir": "up"} if grew else None)
+    fewer = map_explain._change({**cluster, "size": 3})
+    assert fewer == {"label": "−50%", "dir": "down"}
+
+
+@pytest.mark.django_db
 def test_sizes_and_outcome_mix_are_exact(live_project, no_map_lobes):
     from tracer.tests._topics import topic
 
@@ -592,6 +623,11 @@ def test_sizes_and_outcome_mix_are_exact(live_project, no_map_lobes):
     assert meta["total"] == 24
     assert meta["total_all"] == 24
     assert len(meta["days"]) == 14
+    # When the first of them begins, so a range of days can be worded by the
+    # dates it touches: the 14 days end where the read's window does.
+    begins = datetime.fromisoformat(meta["starts_at"])
+    assert map_read.day_names(begins) == meta["days"]
+    assert begins.utcoffset() == timedelta(0)
     assert meta["window"] == {"this": [7, 13], "last": [0, 6]}
     clusters = {c["id"]: c for c in result["clusters"]}
     cluster = clusters[str(refunds.id)]
@@ -631,7 +667,7 @@ def test_short_drops_other_and_builds_the_caption(live_project, no_map_lobes):
     wrong = topic(live_project, "Said done while pending", lens="short")
     layout(live_project, "short")
     group(live_project, "short", wrong, 5, prefix="s", outcomes=("unresolved",))
-    group(live_project, "short", None, 10, prefix="fine")
+    said_fine(group(live_project, "short", None, 10, prefix="fine"))
 
     result = model_for(live_project, "short")
 
@@ -644,6 +680,58 @@ def test_short_drops_other_and_builds_the_caption(live_project, no_map_lobes):
         result["meta"]["caption"]
         == "Only sessions where something went wrong · 5 of 15"
     )
+
+
+def said_fine(facts, answers=("", "none", "None")):
+    """The reading found nothing wrong in these, in each of the words a stored
+    one says it."""
+    for i, f in enumerate(facts):
+        f.lens_readings = {"short": {"answer": answers[i % len(answers)]}}
+        f.save(update_fields=["lens_readings"])
+
+
+@pytest.mark.django_db
+def test_short_counts_the_shortfalls_in_no_topic(live_project, no_map_lobes):
+    """On real sessions the line said 157 went wrong where 384 had: those like
+    none of the topics were left out without a word, and a report on the same
+    week showed twice the failures."""
+    from tracer.services.topics import analytics
+    from tracer.tests._topics import topic
+
+    wrong = topic(live_project, "Said done while pending", lens="short")
+    layout(live_project, "short")
+    group(live_project, "short", wrong, 5, prefix="s", outcomes=("unresolved",))
+    said_fine(
+        group(live_project, "short", None, 3, prefix="odd"), ("Gave a wrong date",)
+    )
+    said_fine(group(live_project, "short", None, 7, prefix="fine"))
+    # The week before is no part of the week's line.
+    said_fine(
+        group(live_project, "short", None, 4, prefix="old", days_ago=9),
+        ("Gave a wrong date",),
+    )
+
+    result = model_for(live_project, "short")
+
+    assert result["meta"]["total"] == 5
+    assert (
+        result["meta"]["caption"]
+        == "Only sessions where something went wrong · 8 of 15 · 3 in no topic, not drawn"
+    )
+    # As the Topics list counts them: its topics' sessions and its Other's.
+    listed = analytics.overview(
+        live_project,
+        "short",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="ended_badly",
+        unit_ids=None,
+        sort=None,
+        with_why=False,
+    )
+    rows = sum(row["sessions"] for row in listed["topics"])
+    assert (rows, listed["other"]["sessions"]) == (5, 3)
+    assert listed["no_problem"]["sessions"] == 7
 
 
 @pytest.mark.django_db

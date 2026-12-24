@@ -588,6 +588,8 @@ def test_movers_rank_moves_of_a_point_on_300_units_without_hand_offs(
     assert names[:4] == ["Worse 5", "Worse 4", "Worse 3", "Worse 2"]
     assert movers[4]["name"] == "Better"
     assert movers[4]["improved"] is True
+    # The page draws an arrow and a colour on the first four only.
+    assert [mover["significant"] for mover in movers] == [True] * 4 + [False]
     assert movers[0]["from"] == pytest.approx(0.95)
     assert movers[0]["to"] == pytest.approx(0.4)
     assert movers[0]["lens_name"] == "What users want"

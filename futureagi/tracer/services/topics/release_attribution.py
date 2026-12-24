@@ -26,8 +26,9 @@ Named deviations from the literal §2.2.9 text (the owner may override them):
     rate is attributed when it is at least 8 points higher on the release.
 (b) A measure that is not a rate is tested on ``resolution_rate``, as the
     prototype always used the project's primary measure.
-(c) At least 30 units on each side; ``over_index`` also needs at least 10 of
-    the topic's units on the release side.
+(c) At least 30 units on each side, for ``rate_gap`` with a reading of the
+    measure (a vote, an eval's result); ``over_index`` also needs at least 10
+    of the topic's units on the release side.
 (d) Only the newest 10 releases in the window are evaluated; older ones come
     back with ``attributed`` False and ``rule`` None.
 
@@ -690,15 +691,14 @@ def _rate_measure(measure_id: str) -> str:
 
 def _sides(units, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | None]]:
     """``{1: (units, measure) on the release, 0: (units, measure) off it}``
-    in one read of the topic's units (``_Population.topic_units``): the
-    counts and ``measures.value`` of each side (a side without units is left
-    out). Each side is counted by its condition, not grouped by it: grouped,
+    in one read of the topic's units (``_Population.topic_units``):
+    ``measures.reading`` of each side (a side without a reading of the
+    measure is left out), ``units`` being those that have one. Each side is counted by its condition, not grouped by it: grouped,
     Postgres sorted every unit of the topic first, and reading the facts by
     ``id IN (...)`` spilled their attributes to disk (6 s on 944,000 units,
     3.4 to 4.1 s this way)."""
     annotations = {}
     for side, condition in ((1, on), (0, off)):
-        annotations[f"units_{side}"] = Count("id", filter=condition)
         for name, aggregate in measures.aggregates(measure, FACT).items():
             counted = aggregate.copy()
             counted.filter = condition
@@ -706,13 +706,13 @@ def _sides(units, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | N
     row = units.order_by().aggregate(**annotations)
     out = {}
     for side in (1, 0):
-        count = int(row[f"units_{side}"] or 0)
+        read = {
+            name[: -len("_0")]: value
+            for name, value in row.items()
+            if name.endswith(f"_{side}")
+        }
+        count = measures.readings(measure, read)
         if count:
-            read = {
-                name[: -len("_0")]: value
-                for name, value in row.items()
-                if name.endswith(f"_{side}")
-            }
             out[side] = (count, measures.from_aggregates(measure, read))
     return out
 
@@ -749,20 +749,7 @@ def _rate_gap(
         worse = value_on - value_off
     if worse < RATE_GAP_POINTS - EPSILON:
         return None
-    if held is not units:
-        # A unit without a reading counts too: looked for only now, as each
-        # look stops at the units it needs.
-        n_on, n_off = (_at_least(units, *side) for side in ((on, n_on), (off, n_off)))
     return RATE_GAP if n_on >= MIN_UNITS and n_off >= MIN_UNITS else None
-
-
-def _at_least(units, side: Q, known: int) -> int:
-    """How many units one side of a release holds, MIN_UNITS at most;
-    ``known`` of them are."""
-    if known >= MIN_UNITS:
-        return known
-    found: int = units.filter(side).order_by()[:MIN_UNITS].count()
-    return found
 
 
 def _grew(population: _Population, topic, topic_id: str) -> bool:

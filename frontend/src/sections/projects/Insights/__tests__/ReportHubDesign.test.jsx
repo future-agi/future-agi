@@ -340,7 +340,9 @@ describe("Report body in the hub", () => {
       }),
     ).toBeNull();
     const meta = screen.getByTestId("report-run-meta");
-    expect(meta.textContent).toMatch(/^108 sessions · 39 users · /);
+    expect(meta.textContent).toMatch(
+      /^108 sessions · 72 with a failure, from 39 users · /,
+    );
     expect(meta.textContent).not.toMatch(/sampled of|analysed/);
     const info = screen.getByRole("button", {
       name: "How this report was made",
@@ -488,6 +490,18 @@ describe("Reports rail in the hub", () => {
     );
     const foot = screen.getByText("100 of 100 sessions");
     expect(foot).toHaveAttribute("title", "100 of 100 sessions analysed");
+  });
+
+  // A Failures report's card said it had analysed its failing sessions only.
+  it("counts those its lens left out among the analysed", () => {
+    const { analysed_count, excluded_count } = config.latest_run;
+    Object.assign(config.latest_run, {
+      analysed_count: 60,
+      excluded_count: 38,
+    });
+    renderRail({ hub: true });
+    expect(screen.getByText("98 of 100 sessions")).toBeVisible();
+    Object.assign(config.latest_run, { analysed_count, excluded_count });
   });
 
   // As the design: a renamed report's card still says what it asks.

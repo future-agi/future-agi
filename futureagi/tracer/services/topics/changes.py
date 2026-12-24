@@ -31,7 +31,14 @@ from django.core.cache import cache
 from django.db.models import Count, F, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 
-from tracer.services.topics import analytics, freshness, measures, pg_memory, stats
+from tracer.services.topics import (
+    analytics,
+    first_seen,
+    freshness,
+    measures,
+    pg_memory,
+    stats,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -472,8 +479,8 @@ class _WantReads:
 
 def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     """The cheapest model that already serves the topic at its resolution
-    (within 2 points) on 30+ units: {"model", "cost", "n", "resolution"}
-    (the units it served and how many it resolved), or None."""
+    (within 2 points) on 30+ units whose cost is known: {"model", "cost", "n",
+    "resolution"} (the units it served and how many it resolved), or None."""
     model = KeyTextTransform("model", "fact__attrs")
     rows = (
         _store()
@@ -493,7 +500,7 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     for row in rows:
         n = int(row["n"] or 0)
         cost_n = int(row["cost_n"] or 0)
-        if not row["model_name"] or n < MIN_N or not cost_n:
+        if not row["model_name"] or cost_n < MIN_N:
             continue
         per = float(row["cost_sum"] or 0) / cost_n
         rate = int(row["resolved"] or 0) / n
@@ -594,7 +601,7 @@ def _filtered_note(
 # ── Cards ───────────────────────────────────────────────────────────────────
 def _rate_change(measure_id: str, now_group: dict, before_group: dict) -> dict:
     """{value, previous, delta, n, n0} of a topic's measure between two
-    grouped reads."""
+    grouped reads: ``n`` and ``n0`` are the units with a reading of it."""
     value = measures.from_aggregates(measure_id, now_group) if now_group else None
     previous = (
         measures.from_aggregates(measure_id, before_group) if before_group else None
@@ -604,13 +611,14 @@ def _rate_change(measure_id: str, now_group: dict, before_group: dict) -> dict:
         "value": value,
         "previous": previous,
         "delta": delta,
-        "n": int(now_group.get("n") or 0),
-        "n0": int(before_group.get("n") or 0),
+        "n": measures.readings(measure_id, now_group),
+        "n0": measures.readings(measure_id, before_group),
     }
 
 
 def _relative_change(change: dict) -> bool:
-    """A non-rate change worth a card: 12% or more, 30+ units each side."""
+    """A non-rate change worth a card: 12% or more, on 30+ units with a
+    reading each side."""
     previous = change["previous"]
     if change["n"] < MIN_N or change["n0"] < MIN_N or not previous:
         return False
@@ -927,6 +935,7 @@ def _cards_body(
     if not rows:
         return {"hero_id": None, "cards": []}
     now, prev = context["now"], context["prev"]
+    seen = context["seen"]
     compared = context["compare"]
     agg_measure = context["agg_measure"]
     this_period, period_before = _period_words(window, compared)
@@ -945,9 +954,12 @@ def _cards_body(
     days = max(1.0, (end - start).total_seconds() / 86400)
     prev_days = days
     if compared["start"] is not None:
-        prev_days = max(
+        # The days of it that hold data, where its counts are set against those.
+        prev_days = compared.get("days_with_data") or max(
             1.0, (compared["end"] - compared["start"]).total_seconds() / 86400
         )
+    # Every topic has more than in a part of the period before.
+    growth = seen.tells_growth(compared)
     project_rates = context.get("base_rates") or analytics.project_rates(now)
     goal_before = goal_before_words(window, compared)
 
@@ -1012,6 +1024,9 @@ def _cards_body(
         if lens == "short":
             per = n_of(tid) / days
             prev_per = n_of(tid, prev) / prev_days if prev else None
+            if prev_per is not None and prev_per < per and not growth:
+                # No level to go back to, and no change to show.
+                prev_per = None
             goal: float | None = count_goal(per, prev_per)
             return {
                 "goal": goal,
@@ -1075,6 +1090,8 @@ def _cards_body(
         if lens == "short":
             per, prev_per = n / days, (n0 / prev_days if n0 else 0)
             if n0 < MIN_N or not prev_per or per < prev_per * COUNT_RATIO:
+                continue
+            if not growth:
                 continue
             ratio = per / prev_per
             add(
@@ -1182,9 +1199,8 @@ def _cards_body(
 
     # New topics.
     for tid, row in by_id.items():
-        topic = topics.get(tid)
-        first = getattr(topic, "first_seen_at", None)
-        if first is None or first < start or n_of(tid) < MIN_N:
+        first = seen.of(tid)
+        if first is None or not seen.new(tid, window) or n_of(tid) < MIN_N:
             continue
         unresolved = share(tid, "o_unresolved")
         add(
@@ -1261,7 +1277,8 @@ def _cards_body(
             resolution = share(tid, "o_resolved")
             cost = row.get("cost")
             if (
-                n_of(tid) < MIN_N
+                # The units whose cost is known: what one costs is over them.
+                int((now.get(tid) or {}).get("cost_n") or 0) < MIN_N
                 or resolution < COST_RESOLUTION
                 or (row["share"] or 0) < COST_SHARE
                 or not cost
@@ -1313,7 +1330,7 @@ def _cards_body(
         if not n0:
             continue
         r = (n - n0) / n0
-        if abs(r) >= VOLUME_CHANGE:
+        if abs(r) >= VOLUME_CHANGE and (r < 0 or growth):
             volume.append((abs(r), tid, r, n, n0))
     volume.sort(key=lambda v: (-v[0], v[1]))
     for _, tid, r, n, n0 in volume[:1]:
@@ -1539,7 +1556,7 @@ def _cards_body(
                 )
             take(kind)
     else:
-        _mix_changed(candidates, project, lens, start, want_reads)
+        _mix_changed(candidates, project, lens, window, want_reads)
         read_drops_ahead(GENERIC_DROPS)
         take("regression", GENERIC_DROPS)
         peaks()
@@ -1724,7 +1741,7 @@ def _concentration_cards(
         )
 
 
-def _mix_changed(candidates, project, lens, start, want_reads: _WantReads):
+def _mix_changed(candidates, project, lens, window, want_reads: _WantReads):
     """Generic drops caused by a new request joining the topic: a want topic
     first seen in the window that is 10%+ of the topic's units."""
     drops = candidates.get("regression") or []
@@ -1732,15 +1749,18 @@ def _mix_changed(candidates, project, lens, start, want_reads: _WantReads):
         return
     from tracer.models.topics import Topic
 
-    new_want = {
-        str(t.id): t.name
-        for t in Topic.objects.filter(
+    # First seen when its first session started: never after the topic was
+    # stored, so one stored before the window is no candidate.
+    found = list(
+        Topic.objects.filter(
             project=project,
             lens="want",
-            first_seen_at__gte=start,
+            first_seen_at__gte=window[0],
             status__in=("active", "candidate"),
         )
-    }
+    )
+    seen = first_seen.read(project, "want", [t.id for t in found])
+    new_want = {str(t.id): t.name for t in found if seen.new(t.id, window)}
     if not new_want:
         return
     cross = want_reads.cross()

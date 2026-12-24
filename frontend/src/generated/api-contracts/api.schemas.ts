@@ -85709,6 +85709,7 @@ export interface TopicGridCellApi {
   /** @minLength 1 */
   y: string;
   sessions: number;
+  measured?: number;
   value: number;
   worse: boolean;
   too_few: boolean;
@@ -85997,6 +85998,8 @@ export interface TopicMapMetaApi {
   total: number;
   total_all: number;
   days: string[];
+  /** @minLength 1 */
+  starts_at?: string;
   window: TopicMapWindowApi;
   releases: TopicMapReleaseApi[];
   highlights: TopicMapHighlightApi[];
@@ -86726,6 +86729,7 @@ export interface OrgMoverApi {
   to: number;
   delta: number;
   improved: boolean;
+  significant?: boolean;
   sparkline: number[];
   from: number;
 }
@@ -86891,6 +86895,12 @@ export interface TopicOtherApi {
   sessions: number;
   /** @minLength 1 */
   label: string;
+  share: number;
+  users: number;
+  outcomes: OverviewTopicOutcomesApi;
+  feelings: TopicFeelingsApi;
+  measure: TopicRowMeasureApi;
+  cost: OverviewTopicCostApi;
 }
 
 export interface TopicNoProblemApi {
@@ -87476,6 +87486,7 @@ export interface SplitCellApi {
   /** @minLength 1 */
   v: string;
   sessions: number;
+  measured: number;
   value: number;
   worse: boolean;
   better: boolean;
@@ -87524,6 +87535,7 @@ export interface TopicSplitResultApi {
   note: string;
   values: SplitValueApi[];
   rows: SplitRowApi[];
+  other: SplitRowApi;
   quiet_count: number;
   sessions_total: number;
   floor: number;

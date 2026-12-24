@@ -501,3 +501,5 @@ def test_this_week_is_the_windows_week_when_it_ends_after_midnight(observe_proje
     assert item["daily"][6] == 1 and item["daily"][0] == 1
     assert out["extra"]["days"][-1] == "2026-12-08"
     assert len(out["extra"]["days"]) == 14
+    # A day's 24 hours start at 01:00 here, which its date alone can't say.
+    assert out["extra"]["starts_at"] == (end - timedelta(days=14)).isoformat()

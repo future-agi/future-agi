@@ -271,6 +271,41 @@ describe("live conversation map", () => {
     ).toBeNull();
   });
 
+  it("lists each group's change as its panel words it", () => {
+    const groupOf = (id, extra) => ({
+      ...payload.clusters.find((c) => c.id === id),
+      ...extra,
+    });
+    const weeks = semanticCloud(
+      {
+        ...payload,
+        clusters: [
+          groupOf("Refunds", { size: 150, prev_size: 100 }),
+          // Only a part of last week is there: no growth, and nothing new.
+          groupOf("Promo code", {
+            size: 84,
+            prev_size: 36,
+            flags: { part_before: true },
+          }),
+          groupOf("other", { size: 9, prev_size: 0 }),
+        ],
+        points: payload.points.filter((p) => p.cluster_id !== "sug:1"),
+      },
+      7,
+    );
+    view({ model: weeks, shown: weeks.groups.map((g) => g.topic) });
+    fireEvent.click(screen.getByRole("button", { name: "More map options" }));
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: /List groups/ }),
+    );
+    const list = screen.getByRole("listbox", { name: "Groups" });
+    expect(
+      within(list)
+        .getAllByRole("option")
+        .map((option) => option.title.split(" · ").at(-1)),
+    ).toEqual(["+50%", "–", "–"]);
+  });
+
   it("gives a group's panel its exact size, change and outcomes", () => {
     view();
     fireEvent.click(
@@ -291,6 +326,23 @@ describe("live conversation map", () => {
       within(panel).getByRole("img", { name: /Resolved 60%/ }),
     ).toBeInTheDocument();
     expect(within(panel).queryByText("Map only")).toBeNull();
+  });
+
+  // Where AI falls short draws only sessions a topic holds: the server's share
+  // is of those, and the panel called it a share of all sessions.
+  it("takes a shortfall's share of every session, as its table does", () => {
+    const meta = { ...payload.meta, lens: "short", total_all: 100000 };
+    const clusters = payload.clusters.map((c) => ({ ...c, share: 0.72 }));
+    const short = semanticCloud({ ...payload, meta, clusters }, 7);
+    view({ model: short, shown: short.groups.map((g) => g.topic) });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+    );
+    expect(
+      within(
+        screen.getByRole("complementary", { name: "Cluster details" }),
+      ).getByText("sessions", { exact: false }),
+    ).toHaveAttribute("title", "9% of all sessions this week");
   });
 
   it("offers no topic page for a group of What the AI did", () => {

@@ -69,7 +69,13 @@ import {
   settledDays,
 } from "../live/liveModel";
 import { useLiveCohort } from "../live/liveCohort";
-import { deltaText, metric, shortDay } from "../exploreModel";
+import {
+  UNPROVEN_CHANGE,
+  deltaText,
+  metric,
+  shortDay,
+  signedChange,
+} from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
 import { Choice, NoMatches, ScopeChips, ScopeFilter } from "../TopicsScope";
 import TopicTimeline from "../TopicTimeline";
@@ -147,9 +153,9 @@ function againstOf(compared, compare) {
 // A metric's change as a short chip, written as the topic lists write it
 // (deltaText): points for a rate ("↓ 31 pp"), the amount itself for money,
 // time and scores ("↑ $0.0070"), and the relative change for a count
-// ("↑ 6%"), so every chip carries its unit. Colour only when the server
-// calls the move significant; the colour says better or worse, not up or
-// down.
+// ("↑ 6%"), so every chip carries its unit. An arrow and a colour only when
+// the server calls the move significant (else a sign, "+6%"); the colour
+// says better or worse, not up or down.
 function changeOf(cell, against, fresh = false) {
   if (!cell) return null;
   // Nothing to compare with: a topic new in this time range says so where
@@ -198,12 +204,13 @@ function changeOf(cell, against, fresh = false) {
     : amountMoved != null && cell.unit !== "usd"
       ? deltaText(amountMoved, cell.unit)
       : `${down ? "↓" : "↑"} ${size}%`;
+  const proven = moved && Boolean(cell.significant);
+  const tip = `${moved ? `${down ? "Down" : "Up"} ${amount}${share}` : "No change"} vs ${against}${before}`;
   return {
-    label: moved ? label : "–",
-    color:
-      moved && cell.significant ? (worse ? "error" : "success") : "default",
+    label: moved ? (proven ? label : signedChange(label)) : "–",
+    color: proven ? (worse ? "error" : "success") : "default",
     moved,
-    tip: `${moved ? `${down ? "Down" : "Up"} ${amount}${share}` : "No change"} vs ${against}${before}`,
+    tip: moved && !proven ? `${tip}. ${UNPROVEN_CHANGE}` : tip,
   };
 }
 
@@ -1371,12 +1378,10 @@ function ScopedTopic({
     subject: { topic: true, name: topic.name, lens },
     ...(cohort && filters?.length ? { filters } : {}),
   };
-  // A topic first seen in this time range has nothing before it to compare.
-  const firstSeen = Date.parse(topic.first_seen_at);
-  const fresh =
-    compare !== "none" &&
-    ((topic.chips ?? []).includes("new") ||
-      (Number.isFinite(firstSeen) && firstSeen >= Date.parse(range.start)));
+  // A new topic has nothing before it to compare. The server says which is:
+  // where the project's own sessions start in this time range too, a topic
+  // first seen in it is only as old as they are.
+  const fresh = compare !== "none" && (topic.chips ?? []).includes("new");
   const strip = (data.metrics ?? []).map((cell) => {
     const change = changeOf(cell, against, fresh);
     // Under filters a saved explanation opens unfiltered, and says so.

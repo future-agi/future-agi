@@ -279,19 +279,26 @@ def unit_count(project, topic_id: str | None, lens: str, window) -> int:
     return count
 
 
-def current_value(
+def current_reading(
     project, topic_id: str | None, lens: str, measure_id: str, window
-) -> float | None:
+) -> tuple[float | None, int]:
     """The measure over the topic's units in ``window`` (every unit of the
-    lens when ``topic_id`` is None), from the store's facts."""
+    lens when ``topic_id`` is None), from the store's facts, and how many of
+    them have a reading of it."""
     try:
         from tracer.services.topics import measures, store
     except ImportError:
-        return None
+        return None, 0
     fact_ids = _rows(project, topic_id, lens, window).values_list("fact_id", flat=True)
     facts_qs = store.facts(project).filter(id__in=fact_ids)
-    value = measures.value(measure_id or DEFAULT_MEASURE, facts_qs)
-    return None if value is None else float(value)
+    value, measured = measures.reading(measure_id or DEFAULT_MEASURE, facts_qs)
+    return None if value is None else float(value), measured
+
+
+def current_value(
+    project, topic_id: str | None, lens: str, measure_id: str, window
+) -> float | None:
+    return current_reading(project, topic_id, lens, measure_id, window)[0]
 
 
 # ─── Rows (E39) ──────────────────────────────────────────────────────────────
@@ -853,8 +860,9 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         n = unit_count(project, topic_id, lens, window)
         if n < MIN_UNITS:
             return None
-        value = current_value(project, topic_id, lens, measure_id, window)
-        if value is None:
+        value, measured = current_reading(project, topic_id, lens, measure_id, window)
+        # As many with a reading of the measure: one vote is no level.
+        if value is None or measured < MIN_UNITS:
             return None
         # A level against a fixed line, not a step against the days before:
         # a change marked as expected does not mute it (the drop alert and
@@ -901,9 +909,9 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         # not a drop to send: it skips that step until it leaves them.
         if expected_step(project, topic_id, measure_id, base[0], now):
             return None
-        value = current_value(project, topic_id, lens, measure_id, window)
-        before = current_value(project, topic_id, lens, measure_id, base)
-        if value is None or before is None:
+        value, measured = current_reading(project, topic_id, lens, measure_id, window)
+        before, had = current_reading(project, topic_id, lens, measure_id, base)
+        if value is None or before is None or min(measured, had) < MIN_UNITS:
             return None
         drop = before - value
         if drop < threshold:

@@ -32,10 +32,10 @@ describe("a run that ended without a report", () => {
       skipped_count: 2,
     };
     expect(runOutcome(run, "failures")).toBe(
-      "11 analysed (4 had no failure) · 1 couldn't be read · 2 skipped",
+      "15 analysed (4 had no failure) · 1 couldn't be read · 2 skipped",
     );
     expect(runOutcome(run, "custom")).toBe(
-      "11 analysed (4 not relevant to the question) · 1 couldn't be read · 2 skipped",
+      "15 analysed (4 not relevant to the question) · 1 couldn't be read · 2 skipped",
     );
     expect(runOutcome({ analysed_count: 3, skipped_count: 0 })).toBe(
       "3 analysed · 0 skipped",

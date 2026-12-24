@@ -320,8 +320,19 @@ class TopicSampleSerializer(serializers.Serializer):
 
 
 class TopicOtherSerializer(serializers.Serializer):
+    """The sessions in no listed topic, as a row beside the topics: with no
+    problem, on Where AI falls short, they are ``no_problem`` instead. How they
+    ended, felt and measured is null where it isn't known (Where AI falls
+    short, a report's sample)."""
+
     sessions = serializers.IntegerField()
     label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
+    share = serializers.FloatField()
+    users = serializers.IntegerField(allow_null=True)
+    outcomes = TopicOutcomesSerializer(allow_null=True)
+    feelings = TopicFeelingsSerializer(allow_null=True)
+    measure = TopicRowMeasureSerializer(allow_null=True)
+    cost = TopicCostSerializer(allow_null=True)
 
 
 class TopicNoProblemSerializer(serializers.Serializer):

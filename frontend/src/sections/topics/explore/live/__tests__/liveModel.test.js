@@ -23,6 +23,7 @@ import {
   viewMenu,
   newTopicDays,
   opensSavedWhy,
+  otherRow,
   rankedHighlights,
   reportWindow,
   scopeParams,
@@ -464,6 +465,43 @@ describe("live Topics", () => {
       '"Completed","Partly resolved","Escalated","Unresolved"',
     );
     expect(row).toBe('"Fix CI",10,50,60,70,-10,6,1,1,2');
+  });
+
+  it("ends the CSV with the sessions in none of the topics", () => {
+    const source = {
+      other: {
+        sessions: 649,
+        label: "Other",
+        share: 0.63,
+        users: 40,
+        outcomes: { resolved: 400, unresolved: 249 },
+        measure: { value: 0.6, previous: 0.5, delta: 0.1 },
+      },
+    };
+    const split = {
+      values: [{ v: "mobile" }, { v: "web" }],
+      other: { cells: [{ v: "web", sessions: 600, value: 0.58 }] },
+    };
+    const model = { measure: overview.measure, splits: ["Mobile", "Web"] };
+    const last = (options) =>
+      liveCsv(model, [], otherRow(source, options)).split("\n").at(-1);
+    expect(last({ split })).toBe('"Other",649,63,60,50,10,,58,400,0,0,249');
+    // Basic reading has no outcomes to count.
+    expect(otherRow(source, { basic: true }).outcomes).toBeNull();
+    // None of them, or a read that doesn't say: no row.
+    expect(otherRow({ other: { sessions: 0 } })).toBeNull();
+    expect(otherRow({})).toBeNull();
+  });
+
+  it("calls no change strong that the server can't tell from noise", () => {
+    const up = { value: 0.71, previous: 0.5, delta: 0.21 };
+    expect(strongChange({ ...up, significant: true }, "pct")).toBe(true);
+    expect(strongChange({ ...up, significant: false }, "pct")).toBe(false);
+    // A saved report's change carries no verdict: by its size, as before.
+    expect(strongChange(up, "pct")).toBe(true);
+    const measure = { unit: "pct", higher_is_better: false };
+    expect(worsened({ ...up, significant: false }, measure)).toBe(false);
+    expect(worsened({ ...up, significant: true }, measure)).toBe(true);
   });
 
   it("opens scoped live actions without serializing customer filters", () => {

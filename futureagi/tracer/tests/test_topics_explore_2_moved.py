@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from tracer.services.topics.explore import moved
+from tracer.services.topics.first_seen import Seen
 
 WEEK = (datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 8, tzinfo=UTC))
 PRIOR = (datetime(2026, 11, 24, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC))
@@ -27,6 +28,7 @@ def row(key, n, v, **extra):
         "name": f"Topic {key}",
         "n": n,
         "v": v,
+        "measured": n if v is not None else 0,
         "hidden": False,
         "sorting": False,
         "expected_handoff": False,
@@ -110,6 +112,7 @@ def fakes(monkeypatch):
         why_error=None,
         matched=[],
         base=0.8,
+        seen=Seen(at={"c": WEEK[0]}, history=PRIOR[0] - timedelta(days=30)),
     )
 
     def gather(project, config, row_lens, window, unit_ids, measure_id, topic_id=None):
@@ -150,6 +153,7 @@ def fakes(monkeypatch):
 
     monkeypatch.setattr(moved, "load_config", lambda project: state.config)
     monkeypatch.setattr(moved, "load_topic", lambda project, topic_id: state.topic)
+    monkeypatch.setattr(moved, "load_seen", lambda project, lens, ids: state.seen)
     monkeypatch.setattr(moved, "gather_rows", gather)
     monkeypatch.setattr(
         moved, "project_value", lambda project, config, window, unit_ids, m: state.base
@@ -203,6 +207,20 @@ def test_decompose_steps_sum_to_the_change():
     # every step is its rate part plus its volume part
     for step in res["steps"]:
         assert step["d"] == pytest.approx(step["rate"] + step["volume"], abs=1e-12)
+
+
+def test_a_topic_weighs_as_many_sessions_as_have_a_reading():
+    """Votes on few sessions: the ends are the votes of every topic together,
+    as the list counts them, not a mean of the topics by their sessions."""
+    now = [row("a", 1000, 0.5, measured=40), row("b", 100, 0.1, measured=60)]
+    prev = [row("a", 100, 0.2, measured=10), row("b", 2000, 0.1, measured=30)]
+    res = moved.decompose(now, prev)
+    assert res["end"] == pytest.approx((20 + 6) / 100)
+    assert res["start"] == pytest.approx((2 + 3) / 40)
+    assert sum(s["d"] for s in res["steps"]) == pytest.approx(res["end"] - res["start"])
+    assert [(s["w"], s["w2"]) for s in res["steps"]] == [(0.4, 0.25), (0.6, 0.75)]
+    assert moved.pull(now)["end"] == pytest.approx(0.26)
+    assert moved.topic_pull(now, 0.3)["end"] == pytest.approx(0.26)
 
 
 def test_decompose_new_topic_has_no_volume_part():
@@ -495,6 +513,28 @@ def test_compare_mode_units_are_pinned(fakes):
     assert out["answer"]["tone"] == "bad"
 
 
+@pytest.mark.parametrize(
+    "seen",
+    [
+        # First seen 40 days ago, and quiet last week.
+        Seen(at={"c": WEEK[1] - timedelta(days=40)}, history=PRIOR[0]),
+        # First seen this week, in a project with three days before it.
+        Seen(at={"c": WEEK[0]}, history=WEEK[0] - timedelta(days=3)),
+    ],
+)
+def test_a_step_is_new_only_when_its_topic_is(fakes, seen):
+    """Its whole share of last week is missing all the same: ``before`` says
+    there was none."""
+    fakes.seen = seen
+    fakes.rows = {WEEK: [*NOW, other(50, 0.7)], PRIOR: PREV[:2]}
+    items = {i["name"]: i for i in run()["items"] if i["kind"] == "topic"}
+    step = items["Cancel subscription"]
+    assert step["is_new"] is False
+    assert step["before"] is None and step["prev_share"] == 0
+    assert step["parts"]["volume"] == 0
+    assert not any(item["is_new"] for item in items.values())
+
+
 def test_previous_30_days_starts_from_its_own_baseline(fakes, monkeypatch):
     # A seed whose sessions start a week before the window gives the same
     # start on prev7 and prev30; with 30 days of their own the start anchor
@@ -601,6 +641,61 @@ def test_topic_on_short_counts_sessions(fakes):
     assert sum(i["value"] for i in shown) == 90
     assert out["answer"]["text"].startswith("350 → 440 sessions (+26%)")
     assert all(g["topic_id"] == "t-short" for g in fakes.gathered)
+    # Three days of last week are held: more than in those is no growth, and
+    # fewer than in them are fewer all the same.
+    fakes.seen = Seen(history=PRIOR[1] - timedelta(days=3))
+    out = run(lens="short", topic_id="t-short", measure_id="ended_badly")
+    assert out["answer"]["text"] == "350 → 440 sessions"
+    assert out["answer"]["tone"] == "neutral"
+    fakes.rows = {WEEK: fakes.rows[PRIOR], PRIOR: fakes.rows[WEEK]}
+    out = run(lens="short", topic_id="t-short", measure_id="ended_badly")
+    assert out["answer"]["text"].startswith("440 → 350 sessions (−20%)")
+    assert out["answer"]["tone"] == "good"
+
+
+def test_a_count_is_set_against_the_days_the_30_hold(fakes, monkeypatch):
+    """Nine days before the week, as busy as it: the page's strip says so too."""
+    month = (WEEK[0] - timedelta(days=30), WEEK[0])
+    fakes.topic = SimpleNamespace(id="t-short", lens="short", status="active")
+    fakes.rows = {WEEK: [row("s1", 84, 0.2)], month: [row("s1", 108, 0.2)]}
+    fakes.seen = Seen(history=WEEK[0] - timedelta(days=9))
+    monkeypatch.setattr(
+        moved.analytics,
+        "compare_window",
+        lambda project, window, compare: {
+            "mode": compare,
+            "label": "Previous 30 days",
+            "start": month[0],
+            "end": month[1],
+            "marker": None,
+            "scale": 7 / 30,
+        },
+    )
+    monkeypatch.setattr(
+        moved.analytics,
+        "_held_scale",
+        lambda project, config, compared, window: {
+            **compared,
+            "scale": 7 / 9,
+            "days_with_data": 9,
+        },
+        raising=False,
+    )
+    out = run(
+        lens="short",
+        topic_id="t-short",
+        measure_id="ended_badly",
+        compare="prev30",
+    )
+    assert out["answer"]["text"] == "84 → 84 sessions (+0%)"
+    fakes.rows[WEEK] = [row("s1", 168, 0.2)]
+    out = run(
+        lens="short",
+        topic_id="t-short",
+        measure_id="ended_badly",
+        compare="prev30",
+    )
+    assert out["answer"]["text"].startswith("84 → 168 sessions (+100%)")
 
 
 def test_new_topic_pulls_from_the_project_average(fakes):

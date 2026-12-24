@@ -578,8 +578,13 @@ export default function MapGroupPanel({
   const failedTip = `${pct(bad)} failed (${(words.unresolved ?? "").toLowerCase()} or ${(words.escalated ?? "").toLowerCase()})`;
   const own = kind !== "selection" && topic ? colorOf(group) : null;
   // The share of all units this week: the server's, else from the total.
+  // Where AI falls short draws only sessions a topic holds, so its groups'
+  // own shares are of those: this one is of every session, as the table's is.
   let share = null;
-  if (kind === "cluster" && Number.isFinite(topic?.share)) share = topic.share;
+  if (kind === "cluster" && lens === "short" && meta.total_all > 0)
+    share = Number.isFinite(topic?.size) ? topic.size / meta.total_all : null;
+  else if (kind === "cluster" && Number.isFinite(topic?.share))
+    share = topic.share;
   else if (kind === "cluster" && meta.total > 0) share = sessions / meta.total;
   const sizeTip =
     share == null ? "" : `${formatPercent(share)} of all ${unit} this week`;

@@ -461,7 +461,7 @@ describe("Live Topics workspace", () => {
     setup();
     await ready();
     expect(screen.getByTestId("topics-status")).toHaveTextContent(
-      /^508 sessions$/,
+      /^508 sessions · 692 not read$/,
     );
     expect(screen.getByTestId("topics-status")).toHaveAccessibleDescription(
       /^Live: 508 of 1,200 sessions this week counted\. Counts update about every 10 minutes; new topics are proposed once a night and wait for your review\. · .*Basic/,
@@ -634,7 +634,7 @@ describe("Live Topics workspace", () => {
     setup();
     await ready();
     expect(screen.getByTestId("topics-status")).toHaveTextContent(
-      /^Paused · 508 sessions$/,
+      /^Paused · 508 sessions · 692 not read$/,
     );
     expect(screen.getByText(/Sorting paused/)).toBeVisible();
     openMenu();

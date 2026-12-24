@@ -739,6 +739,56 @@ describe("the status line", () => {
     expect(status()).toHaveTextContent(/^184k sessions$/);
   });
 
+  // Topics is behind by the sessions it has not read, which no count holds.
+  it("says how many of the week's sessions are not read", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 1024 });
+    serve({ overview: () => ok(week) });
+    setup({
+      config: { coverage: { sessions_sorted: 1024, sessions_total: 1026 } },
+    });
+    await table();
+    expect(status()).toHaveTextContent(/^1k sessions · 2 not read$/);
+    expect(status()).toHaveAccessibleDescription(
+      /^Live: 1,024 of 1,026 sessions this week counted\./,
+    );
+  });
+
+  it.each([
+    [null, "1,024 sessions this week counted."],
+    [1024, "all 1,024 sessions this week, every one counted."],
+  ])(
+    "calls every one counted only of a known total (%s)",
+    async (total, counted) => {
+      const week = overviewOf([REFUNDS], { sessions: 1024 });
+      serve({ overview: () => ok(week) });
+      setup({
+        config: { coverage: { sessions_sorted: 1024, sessions_total: total } },
+      });
+      await table();
+      expect(status()).toHaveTextContent(/^1k sessions$/);
+      expect(status()).toHaveAccessibleDescription(
+        expect.stringMatching(`^Live: ${counted.replaceAll(".", "\\.")} `),
+      );
+    },
+  );
+
+  // Read by choice: the rest are not waiting to be read.
+  it("does not call the sessions a chosen share leaves out unread", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 1024 });
+    serve({ overview: () => ok(week) });
+    setup({
+      config: {
+        coverage_rate: 0.1,
+        coverage: { sessions_sorted: 1024, sessions_total: 10240 },
+      },
+    });
+    await table();
+    expect(status()).toHaveTextContent(/^1k sessions$/);
+    expect(status()).toHaveAccessibleDescription(
+      /^Live: 1,024 of 10,240 sessions this week counted\..* 10% coverage$/,
+    );
+  });
+
   // Counts under 10,000 were exact ("6,233 runs"); the design compacts
   // from 1,000 up.
   it("compacts a count from a thousand up, as the design does", async () => {
@@ -1581,6 +1631,58 @@ describe("the toolbar's menus", () => {
   });
 });
 
+// The first run on real sessions put two thirds of them in no topic; the list,
+// its export and its empty state counted none of them.
+describe("the sessions in none of the topics", () => {
+  const OTHER = {
+    sessions: 649,
+    label: "Other",
+    share: 0.56,
+    users: 40,
+    outcomes: {
+      resolved: 400,
+      partial: 0,
+      escalated: 0,
+      unresolved: 249,
+      unclear: 0,
+    },
+    feelings: null,
+    measure: { value: 0.62, previous: null, delta: null, significant: false },
+    cost: null,
+  };
+  const withOther = (topics) => ({
+    ...overviewOf(topics, { sessions: 1157, matched_sessions: 1157 }),
+    other: OTHER,
+  });
+
+  it("end the list, and the search for a topic leaves them out", async () => {
+    serve({ overview: () => ok(withOther([REFUNDS])) });
+    setup();
+    await table();
+    expect(screen.getByTestId("other-row")).toHaveTextContent("Other · 56%");
+    expect(screen.getByTestId("other-row")).toHaveTextContent("649");
+    const find = { name: "Find a topic by name" };
+    fireEvent.click(screen.getByRole("button", find));
+    fireEvent.change(screen.getByRole("textbox", find), {
+      target: { value: "refund" },
+    });
+    await waitFor(() => expect(screen.queryByTestId("other-row")).toBeNull());
+    await table();
+  });
+
+  it("are never no sessions, when no topic has any", async () => {
+    const empty = { ...REFUNDS, sessions: 0, outcomes: null };
+    serve({ overview: () => ok(withOther([empty])) });
+    setup();
+    await table();
+    expect(screen.getByTestId("other-row")).toBeVisible();
+    expect(screen.queryByText("No sessions in this period")).toBeNull();
+    expect(
+      screen.getByText("None of the topics has sessions in this period"),
+    ).toBeVisible();
+  });
+});
+
 // How users feel was drawn as an ordinary grouping (four feelings, by
 // resolution rate); the design draws the requests split by feeling.
 describe("How users feel, by request", () => {
@@ -1614,13 +1716,14 @@ describe("How users feel, by request", () => {
     confused: 50,
     frustrated: 100,
   };
-  const answerFeel = () =>
+  const answerFeel = (other = null) =>
     state.get.mockImplementation((url, config) => {
       reads.push(url);
       const kind = url.split("/").filter(Boolean).pop();
       if (kind === "overview" && config?.params?.lens === "want")
-        return ok(
-          overviewOf(
+        return ok({
+          other,
+          ...overviewOf(
             [
               wantTopic("refunds", "Refunds", 0.3, {
                 satisfied: 200,
@@ -1641,7 +1744,7 @@ describe("How users feel, by request", () => {
               measure: { value: 0.2 },
             },
           ),
-        );
+        });
       if (kind === "overview")
         return ok({
           ...overviewOf([
@@ -1715,6 +1818,84 @@ describe("How users feel, by request", () => {
           config.params.sort === "measure",
       ),
     ).toBe(true);
+  });
+
+  // The rows read 7%, 0%, 0% under a 12% total: nearly every frustrated
+  // session was in no request, and no row said so.
+  it("ends with the sessions in none of the requests, never called out", async () => {
+    answerFeel({
+      sessions: 400,
+      label: "Other",
+      share: 0.29,
+      feelings: { satisfied: 100, neutral: 60, confused: 0, frustrated: 240 },
+      measure: { value: 0.6, previous: null, delta: null, significant: false },
+    });
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    const picture = await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    const last = await within(picture).findByTestId("feel-other");
+    expect(last).toHaveTextContent(/^Other400/);
+    expect(last).toHaveTextContent("60%");
+    expect(
+      within(last).getByRole("img", {
+        name: "Satisfied 25%, Neutral 15%, Confused 0%, Frustrated 60%",
+      }),
+    ).toBeInTheDocument();
+    expect(within(last).queryByTestId("feel-call-out")).toBeNull();
+    expect(last).not.toHaveAttribute("href");
+  });
+
+  // 506 sessions at the top, 1k in the status and 150 beside a share of 72:
+  // three totals on one page, none of them explained.
+  it("says how many sessions the shares are of, where not all have a feeling", async () => {
+    const quiet = wantTopic("quiet", "Say hello", 0.07, {
+      satisfied: 20,
+      neutral: 40,
+      confused: 7,
+      frustrated: 5,
+    });
+    state.get.mockImplementation((url, config) => {
+      const kind = url.split("/").filter(Boolean).pop();
+      const whole = {
+        sessions: 1024,
+        matched_sessions: 1024,
+        measure: { value: 0.12 },
+      };
+      if (kind === "overview" && config?.params?.lens === "want")
+        return ok(overviewOf([{ ...quiet, sessions: 150 }], whole));
+      if (kind === "overview")
+        return ok({
+          ...overviewOf([feelTopic("neu", "Neutral", 506)], whole),
+          feelings: {
+            satisfied: 87,
+            neutral: 323,
+            confused: 37,
+            frustrated: 59,
+          },
+        });
+      return answers[kind] ? answers[kind]() : fail();
+    });
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    const picture = await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    expect(
+      within(picture).getByText("506 of 1,024 sessions with a feeling"),
+    ).toHaveAttribute(
+      "title",
+      "In the other 518 the user gave no sign of how they felt, so no share counts them.",
+    );
+    const row = await within(picture).findByRole("link", {
+      name: "Say hello: 7% frustrated",
+    });
+    expect(within(row).getByTestId("feel-count")).toHaveTextContent(
+      /^72 of 150$/,
+    );
   });
 
   it("reads the other built-in groupings ahead once this one has landed", async () => {

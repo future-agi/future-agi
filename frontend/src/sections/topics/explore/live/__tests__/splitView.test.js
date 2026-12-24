@@ -83,6 +83,21 @@ describe("splitRows", () => {
     expect(orders.gapLabel).toBe("3-point spread");
   });
 
+  it("weighs the rest by the sessions with a value, not all of them", () => {
+    const cells = [
+      { v: "v2.4", sessions: 250, measured: 40, value: 0.6, worse: true },
+      { v: "v2.3", sessions: 200, measured: 30, value: 0.2 },
+      { v: "__other__", sessions: 5000, measured: 10, value: 0.6 },
+    ];
+    const [refunds] = splitRows(
+      { ...breakdown, rows: [{ ...breakdown.rows[0], cells }] },
+      topics,
+      { ...RATE, higher_is_better: false },
+    );
+    expect(refunds.worst.rest).toBeCloseTo((0.2 * 30 + 0.6 * 10) / 40);
+    expect(refunds.worst.gap).toBeCloseTo(-0.3);
+  });
+
   it("names the fold and marks the specials, never as worse", () => {
     const [refunds, orders] = splitRows(breakdown, topics, RATE);
     const fold = refunds.cells.find((cell) => cell.other);

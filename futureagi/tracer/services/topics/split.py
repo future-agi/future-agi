@@ -9,8 +9,9 @@ deterministic.
 
 - A value is clearly worse when it is WORSE_POINTS (rates) or WORSE_RELATIVE
   (other measures) worse than the other values of the same topic, on MIN_CELL
-  or more units. "Other" (the values past the top TOP_VALUES) and "Not set"
-  are drawn but never called out.
+  or more units with a reading of the measure (a vote, an eval's result), and
+  the others weigh as many units as have one. "Other" (the values past the
+  top TOP_VALUES) and "Not set" are drawn but never called out.
 - Numbers split at the quartiles of the whole split population, so every
   topic shares the same ranges.
 - On the bridge a split needs FLOOR_SESSIONS units in the (filtered) sample.
@@ -248,6 +249,9 @@ class _Read:
 class _Loaded:
     units: list = field(default_factory=list)
     truncated: bool = False
+    # As ``truncated``, of the units in no topic, which are read apart; None
+    # when they are not read.
+    rest_truncated: bool | None = None
 
 
 def _number(value) -> float | None:
@@ -520,6 +524,20 @@ def _counted_value_fn(measure: _Measure):
     return lambda members: _aggregate_counted(
         measure, [pair for u in members for pair in u["ms"]]
     )
+
+
+def _measured(measure: _Measure, members: list) -> int:
+    """How many of the units (each read, or counted in grouped rows) have a
+    reading of the measure: those their number is over (``_aggregate``)."""
+    pairs: list[tuple[Any, int]] = [
+        pair
+        for u in members
+        for pair in (u["ms"] if "ms" in u else [(u["m"], _weight(u))])
+    ]
+    if measure.agg == "eval":
+        passed = sum(c for v, c in pairs if v and v[0] is not None)
+        return passed or sum(c for v, c in pairs if v and v[1] is not None)
+    return sum(c for v, c in pairs if v is not None)
 
 
 def _degraded(reason: str) -> None:
@@ -1054,8 +1072,8 @@ def _rest(cells: list[dict], cell: dict, overall):
     for other in cells:
         if other is cell or other["value"] is None:
             continue
-        count += other["sessions"]
-        total += other["value"] * other["sessions"]
+        count += other["measured"]
+        total += other["value"] * other["measured"]
     return total / count if count else overall
 
 
@@ -1075,8 +1093,8 @@ def _better(cell, cells, measure, named_count) -> bool:
     for other in cells:
         if other is cell or other["worse"] or other["value"] is None:
             continue
-        count += other["sessions"]
-        total += other["value"] * other["sessions"]
+        count += other["measured"]
+        total += other["value"] * other["measured"]
     if not count:
         return False
     gap = _oriented(cell["value"], total / count, measure)
@@ -1107,6 +1125,9 @@ def _topic_rows(units, values, measure: _Measure, value_of) -> list[dict]:
                 {
                     "v": v,
                     "sessions": _size(group),
+                    # Those with a reading of the measure: what the value is
+                    # over, and what it is judged on.
+                    "measured": _measured(measure, group),
                     "value": value_of(group),
                     "special": v in special,
                 }
@@ -1116,7 +1137,7 @@ def _topic_rows(units, values, measure: _Measure, value_of) -> list[dict]:
         for cell in cells:
             cell["rest"] = _rest(cells, cell, overall)
             cell["gap"] = _oriented(cell["value"], cell["rest"], measure)
-            cell["too_few"] = cell["sessions"] < MIN_CELL
+            cell["too_few"] = cell["measured"] < MIN_CELL
             cell["trusted"] = not cell["too_few"] and not cell["special"]
             cell["worse"] = (
                 cell["trusted"]
@@ -1151,6 +1172,20 @@ def _topic_rows(units, values, measure: _Measure, value_of) -> list[dict]:
     return hot + quiet
 
 
+def _calm(row: dict) -> dict:
+    """The row of the units in no topic: they are many kinds of request, so
+    none of its values is called out."""
+    cells = [{**cell, "worse": False, "better": False} for cell in row["cells"]]
+    return {
+        **row,
+        "gap": None,
+        "gap_label": "",
+        "quiet": True,
+        "worst": None,
+        "cells": cells,
+    }
+
+
 def _row_out(row: dict) -> dict:
     return {
         "topic_id": row["topic_id"],
@@ -1163,6 +1198,7 @@ def _row_out(row: dict) -> dict:
             {
                 "v": c["v"],
                 "sessions": c["sessions"],
+                "measured": c["measured"],
                 "value": _r4(c["value"]),
                 "worse": bool(c["worse"]),
                 "better": bool(c["better"]),
@@ -1265,22 +1301,46 @@ def _live_topics(project, ids, keep=()) -> dict[str, str]:
     return out
 
 
-def _fact_topics(
-    project, *, lens: str, window, unit_ids, topic_ids, limit: int
-) -> tuple[dict, bool]:
-    """{fact id: the live topic it counts under} for the newest ``limit``
-    assignments of the scope, and whether older ones were left out. Those
-    that started at the same instant are taken in NEWEST_FIRST's order, as
-    ``_newest`` takes them."""
+def _split_scope(project, lens: str, *, window, unit_ids, topic_ids, unplaced: bool):
+    """The assignments a split reads at once: the units in a topic (a hidden
+    one too), or with ``unplaced`` those in none. Never both: they can be most
+    of a lens's units, and under one limit would take the topics' place."""
     from tracer.services.topics import store
 
-    assignments = store.assignments(
+    scope = store.assignments(
         project,
         lens,
         window=window,
         topic_ids=topic_ids,
         unit_ids=unit_ids,
-        include_other=False,
+        include_other=unplaced,
+    )
+    return scope.filter(topic__isnull=True) if unplaced else scope
+
+
+def _fact_topics(
+    project,
+    *,
+    lens: str,
+    window,
+    unit_ids,
+    topic_ids,
+    limit: int,
+    rest=None,
+    unplaced: bool = False,
+) -> tuple[dict, bool]:
+    """{fact id: the live topic it counts under} for the newest ``limit``
+    assignments of the scope (``_split_scope``), and whether older ones were
+    left out. Those that started at the same instant are taken in
+    NEWEST_FIRST's order, as ``_newest`` takes them. The units in no topic, or
+    in a hidden one, count under ``rest`` (None: they are left out)."""
+    assignments = _split_scope(
+        project,
+        lens,
+        window=window,
+        topic_ids=topic_ids,
+        unit_ids=unit_ids,
+        unplaced=unplaced,
     )
     rows = list(
         assignments.order_by(*NEWEST_FIRST).values_list(
@@ -1299,13 +1359,25 @@ def _fact_topics(
         if wanted and target not in wanted:
             sub_target = topic_of.get(str(sub_topic_id)) if sub_topic_id else None
             target = sub_target if sub_target in wanted else None
+        target = target or rest
         if target is not None:
             fact_topic[fact_id] = target
     return fact_topic, truncated
 
 
 def _joined_rows(
-    project, *, lens: str, unit: str, window, unit_ids, topic_ids, limit, fields, exprs
+    project,
+    *,
+    lens: str,
+    unit: str,
+    window,
+    unit_ids,
+    topic_ids,
+    limit,
+    fields,
+    exprs,
+    rest=None,
+    unplaced: bool = False,
 ) -> tuple[dict, list[dict]] | None:
     """The scope's units with their facts' ``fields`` and ``exprs`` (on the
     fact) in one joined read: ``({fact id: the live topic it counts
@@ -1318,13 +1390,13 @@ def _joined_rows(
 
     from tracer.services.topics import store
 
-    scope = store.assignments(
+    scope = _split_scope(
         project,
         lens,
         window=window,
         topic_ids=topic_ids,
         unit_ids=unit_ids,
-        include_other=False,
+        unplaced=unplaced,
     )
     # Counted on the assignments alone (and no further than the limit), so
     # a scope over it reads none of its facts here.
@@ -1353,6 +1425,7 @@ def _joined_rows(
             sub = row["sub_topic_id"]
             sub_target = topic_of.get(str(sub)) if sub else None
             target = sub_target if sub_target in wanted else None
+        target = target or rest
         if target is None:
             continue
         fact_topic[row["fact_id"]] = target
@@ -1393,6 +1466,8 @@ def _load_live(
     measure: _Measure,
     limit: int,
     with_attrs: bool = False,
+    rest: str | None = None,
+    unplaced: bool = False,
 ) -> _Loaded:
     from django.db.models.fields.json import KeyTransform
 
@@ -1434,6 +1509,8 @@ def _load_live(
         limit=limit,
         fields=fields,
         exprs=exprs("fact__"),
+        rest=rest,
+        unplaced=unplaced,
     )
     if joined is not None:
         fact_topic, rows = joined
@@ -1447,6 +1524,8 @@ def _load_live(
         unit_ids=unit_ids,
         topic_ids=topic_ids,
         limit=limit,
+        rest=rest,
+        unplaced=unplaced,
     )
     units = []
     for chunk in _chunks(list(fact_topic), FACT_CHUNK):
@@ -1678,11 +1757,14 @@ def _grouped_live(
     reads: list[_Read],
     measure: _Measure,
     limit: int,
+    rest: str | None = None,
+    unplaced: bool = False,
 ) -> _Grouped | None:
     """The live units of the scope ``_load_live`` reads, counted by topic,
     each read's value and the measure's reading, in one grouped read for
     every property in ``reads``. None for a measure with no grouped read
-    (``_group_plan``), or without a property to read."""
+    (``_group_plan``), or without a property to read. ``rest`` and
+    ``unplaced``: ``_fact_topics``."""
     from django.db import connections
     from django.db.models import F
 
@@ -1693,13 +1775,13 @@ def _grouped_live(
     width = max((len(cols) for cols in read_cols), default=0)
     if plan is None or not width:
         return None
-    scope = store.assignments(
+    scope = _split_scope(
         project,
         lens,
         window=window,
         topic_ids=topic_ids,
         unit_ids=unit_ids,
-        include_other=False,
+        unplaced=unplaced,
     )
     # Counted on the assignments alone, as the unit reads count them: a scope
     # over the limit reads only its newest assignments.
@@ -1763,6 +1845,7 @@ def _grouped_live(
             sub = row[1]
             sub_target = topic_of.get(str(sub)) if sub else None
             target = sub_target if sub_target in wanted else None
+        target = target or rest
         if target is None:
             continue
         j = row[head]
@@ -1969,8 +2052,8 @@ def _score(key, kind, value_type, units, measure: _Measure, value_of) -> dict | 
         for cell in row["cells"]:
             if cell["special"] or cell["value"] is None or cell["gap"] is None:
                 continue
-            weighted += cell["sessions"] * cell["gap"] ** 2
-            total += cell["sessions"]
+            weighted += cell["measured"] * cell["gap"] ** 2
+            total += cell["measured"]
             if cell["worse"] and (best is None or cell["gap"] < best[0] - EPS):
                 best = (
                     cell["gap"],
@@ -2464,6 +2547,7 @@ def _result(prop_out: dict, rule: str, **fields) -> dict:
         "note": None,
         "values": [],
         "rows": [],
+        "other": None,
         "quiet_count": 0,
         "sessions_total": 0,
         "floor": FLOOR_SESSIONS,
@@ -2528,9 +2612,13 @@ def split(
     source: str,
     run_id,
     filters: list,
+    with_other: bool = False,
 ) -> dict:
     """Each topic's units grouped by one property's values, every value set
-    against the rest of its topic (E14 result)."""
+    against the rest of its topic (E14 result). ``with_other``: a live split of
+    the whole lens also counts the units in none of its topics, in the values'
+    counts and in a row of their own (``other``), as the Topics list does;
+    under the lens's own Other topic when it has one."""
     prop = dict(prop or {})
     key, label, read, prop_out = _prop_parts(prop)
 
@@ -2587,33 +2675,38 @@ def split(
             )
         value_of = _value_fn(measure)
     else:
-        grouped = _grouped_live(
-            project,
-            lens=lens,
-            unit=unit,
-            window=window,
-            unit_ids=unit_ids,
-            topic_ids=topic_ids,
-            reads=[read],
-            measure=measure,
-            limit=SPLIT_MAX_UNITS,
-        )
-        if grouped is not None:
-            loaded = _Loaded(grouped.by_read[_read_id(read)], grouped.truncated)
-            value_of = _counted_value_fn(measure)
-        else:
-            loaded = _load_live(
-                project,
-                lens=lens,
-                unit=unit,
-                window=window,
-                unit_ids=unit_ids,
-                topic_ids=topic_ids,
-                read=read,
-                measure=measure,
-                limit=SPLIT_MAX_UNITS,
+        rest = None
+        if with_other and not topic_ids:
+            from tracer.services.topics import analytics
+
+            rest = analytics.catch_all(project, lens) or OTHER
+
+        def load(unplaced: bool) -> tuple[_Loaded, Callable]:
+            scope: dict[str, Any] = {
+                "lens": lens,
+                "unit": unit,
+                "window": window,
+                "unit_ids": unit_ids,
+                "topic_ids": topic_ids,
+                "measure": measure,
+                "limit": SPLIT_MAX_UNITS,
+                "rest": rest,
+                "unplaced": unplaced,
+            }
+            grouped = _grouped_live(project, reads=[read], **scope)
+            if grouped is None:
+                return _load_live(project, read=read, **scope), _value_fn(measure)
+            units = grouped.by_read[_read_id(read)]
+            return _Loaded(units, grouped.truncated), _counted_value_fn(measure)
+
+        # The topics' units are the same with and without the others beside
+        # them: each has a limit of its own.
+        loaded, value_of = load(unplaced=False)
+        if rest is not None:
+            others, _ = load(unplaced=True)
+            loaded = _Loaded(
+                [*loaded.units, *others.units], loaded.truncated, others.truncated
             )
-            value_of = _value_fn(measure)
     return _finish(
         prop_out,
         read,
@@ -2643,6 +2736,19 @@ def _prop_parts(prop: dict) -> tuple[str, str, _Read, dict]:
         "distinct": 0,
     }
     return key, label, read, prop_out
+
+
+def _cut_note(loaded: _Loaded, unit_many: str) -> str | None:
+    """What the split counts when a scope went over the limit: the newest units
+    of the topics, of those in no topic, or of each; None for all of them."""
+    many = f"{SPLIT_MAX_UNITS:,} {unit_many}"
+    if loaded.truncated and loaded.rest_truncated:
+        return f"Topics and {OTHER_LABEL}: newest {many} of each only"
+    if loaded.rest_truncated:
+        return f"{OTHER_LABEL}: newest {many} only"
+    if loaded.truncated and loaded.rest_truncated is not None:
+        return f"Topics: newest {many} only"
+    return f"Newest {many} only" if loaded.truncated else None
 
 
 def _finish(
@@ -2684,6 +2790,8 @@ def _finish(
     units, values, narrowed = _narrow(units, groups["values"], key, filters, label)
     values = _ordered_values(values, units, groups["kind"])
     rows = _topic_rows(units, values, measure, value_of)
+    other = next((_calm(r) for r in rows if r["topic_id"] == OTHER), None)
+    rows = [r for r in rows if r["topic_id"] != OTHER]
 
     related = [f for f in _wire(filters) if _related(f["column_id"], key)]
     named = [v for v in values if not _special(v) and v["sessions"] > 0]
@@ -2701,8 +2809,9 @@ def _finish(
         )
 
     notes = []
-    if loaded.truncated:
-        notes.append(f"Newest {SPLIT_MAX_UNITS:,} {unit_many} only")
+    cut = _cut_note(loaded, unit_many)
+    if cut:
+        notes.append(cut)
     if narrowed:
         notes.append(narrowed)
     if groups["note"]:
@@ -2713,8 +2822,9 @@ def _finish(
         note=". ".join(notes) if notes else None,
         values=[_value_out(v) for v in values],
         rows=[_row_out(r) for r in rows],
+        other=_row_out(other) if other else None,
         quiet_count=sum(1 for r in rows if r["quiet"]),
-        sessions_total=sum(r["sessions"] for r in rows),
+        sessions_total=_size(units),
     )
 
 

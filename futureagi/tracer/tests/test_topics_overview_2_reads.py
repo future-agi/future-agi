@@ -205,7 +205,7 @@ def world(observe_project):
         new,
         at(minutes=30),
         user="u8",
-        lens_readings={"short": {"answer": "", "label": ""}},
+        lens_readings={"short": {"answer": "none", "label": "none"}},
     )
     # The week before. Refunds 3 of 4, Billing 1 of 2, Old billing 1 of 1.
     fact(project, refunds, at(days=8), user="u1")
@@ -293,7 +293,11 @@ def test_the_list_counts_other_and_totals(world):
     result = overview(world)
 
     # The hidden topic's 2 units and Other's own 2.
-    assert result["other"] == {"sessions": 4, "label": "Other"}
+    other = result["other"]
+    assert (other["sessions"], other["label"]) == (4, "Other")
+    # All four topics' rows and Other's are every session.
+    assert other["sessions"] + sum(t["sessions"] for t in result["topics"]) == 16
+    assert other["outcomes"]["unresolved"] == 2 and other["users"] == 2
     assert result["totals"]["sessions"] == 16
     assert result["totals"]["matched_sessions"] == 16
     assert result["totals"]["measure"]["value"] == pytest.approx(9 / 16)
@@ -1018,9 +1022,10 @@ def test_a_page_looks_for_a_rare_vote_once(world, looked):
     assert cell(page, "measure")["value"] == 0.5
     assert cell(page, "measure")["previous"] == 1.0
     assert [sub["measure"]["value"] for sub in page["subtopics"]] == [0.0]
-    # Refunds 6 at 50%, Billing 5 at 100%; the week before, Refunds at 100%.
+    # The list's own total: 2 of the week's 3 votes, however many sessions
+    # each topic has; the week before, Refunds at 100%.
     steps = moved_view(world)["extra"]
-    assert (steps["start"]["value"], steps["end"]["value"]) == (1.0, 0.727)
+    assert (steps["start"]["value"], steps["end"]["value"]) == (1.0, 0.667)
     assert looked == [1]
 
 

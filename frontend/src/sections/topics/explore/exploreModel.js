@@ -62,6 +62,16 @@ export function deltaText(value, unit) {
   return `${value < 0 ? "↓" : "↑"} ${formatted}`;
 }
 
+/**
+ * A change's text with a sign for its arrow ("+2 pp", "−$0.0062"): how one
+ * the server can't tell from the usual ups and downs is written. Arrows and
+ * colours are kept for the ones it can.
+ */
+export const signedChange = (text) =>
+  text.replace(/^↓ /, "−").replace(/^↑ /, "+");
+/** Why such a change carries no arrow, for its tooltip. */
+export const UNPROVEN_CHANGE = "Within the usual ups and downs";
+
 const COMPACT_USD = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumSignificantDigits: 3,
@@ -103,10 +113,10 @@ export function anchorText(value, unit) {
 }
 
 // Worse or better when a topic is served worse or better; volume when more
-// or fewer people asked (a new topic is a new kind of request).
+// or fewer people asked (one with none before, new or not, is all of it more).
 function stepTone(item, step, { hib, mode }) {
   if (item.kind !== "others" && mode === "compare") {
-    if (item.is_new) return "volume";
+    if (item.is_new || item.before === null) return "volume";
     const rate = Math.abs(item.parts?.rate ?? step);
     const volume = Math.abs(item.parts?.volume ?? 0);
     if (volume > rate) return "volume";
@@ -253,6 +263,25 @@ export const shortDay = (day) =>
 
 const dateOf = (row) => row.time?.slice(0, 10);
 const DAY = 86400000;
+const clock = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "UTC",
+});
+/**
+ * One of a run of 24-hour days, for its bar's tooltip: its date, or the hours
+ * it covers where they don't start at midnight ("Dec 22, 12:00 – Dec 23,
+ * 12:00 UTC"). `startsAt` is when the first of `days` begins.
+ */
+export function daySpan(days, startsAt, i) {
+  const first = Date.parse(startsAt);
+  if (!Number.isFinite(first) || first % DAY === 0) return shortDay(days[i]);
+  const at = (day) => {
+    const time = new Date(first + day * DAY);
+    return `${labelDay.format(time)}, ${clock.format(time)}`;
+  };
+  return `${at(i)} – ${at(i + 1)} UTC`;
+}
 
 // Always anchor relative dates at the end of the saved report, not today.
 export function withinWindow(units, days, end, matches) {

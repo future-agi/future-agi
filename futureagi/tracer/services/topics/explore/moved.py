@@ -18,6 +18,11 @@ Units are pinned: for ``pct`` measures, steps and parts are in points with
 one decimal, while anchors and ``answer.value`` stay fractions (3 decimals).
 Other measures use their own unit throughout. ``extra.step_unit`` says which.
 
+A topic weighs as many sessions as have a reading of the measure (a vote, an
+eval's result, a cost), not all it has: the numbers at both ends are then the
+ones the Topics list and the topic's page show for the same sessions.
+``extra.measured`` counts them, beside ``extra.sessions``.
+
 Every fact and assignment read goes through ``tracer.services.topics.store``
 (C1). The DB reads sit in small functions (``load_config``, ``load_topic``,
 ``gather_rows``, ``project_value``) so the maths can be tested without them.
@@ -41,6 +46,7 @@ from tracer.models.topics import Topic, TopicConfig
 from tracer.serializers.topics import BUILTIN_LENSES
 from tracer.services.topics import (
     analytics,
+    first_seen,
     freshness,
     hour_counts,
     measures,
@@ -81,7 +87,9 @@ NO_SUBTOPICS_NOTE = "This topic has no sub-topics yet"
 GONE_NOTE = "This topic is no longer here"
 PROJECT_AVERAGE = "Project average"
 THIS_TOPIC = "This topic"
-NO_PROBLEM = "No problem found"
+# The sessions in none of Where AI falls short's topics: most had no problem,
+# the others fell short in a way none of the topics is.
+NO_PROBLEM = "No problem, or in no topic"
 OTHER = "Other"
 # A day's start step when the compare window has no label of its own: the
 # same day a week before, as analytics.compare_window names it. Previous 30
@@ -268,6 +276,10 @@ def load_topic(project, topic_id: str):
     return topic
 
 
+def load_seen(project, row_lens: str, topic_ids) -> first_seen.Seen:
+    return first_seen.read(project, row_lens, topic_ids)
+
+
 def project_value(project, config, window, unit_ids, measure_id) -> float | None:
     unit = getattr(config, "unit", None) or "sessions"
     facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
@@ -278,7 +290,7 @@ def project_value(project, config, window, unit_ids, measure_id) -> float | None
     return None if value is None else float(value)
 
 
-def _row(key, n, value, info, *, row_lens: str, sub: bool) -> dict:
+def _row(key, n, value, measured, info, *, row_lens: str, sub: bool) -> dict:
     if key is None:
         no_problem = row_lens == SHORT and not sub
         return {
@@ -287,6 +299,7 @@ def _row(key, n, value, info, *, row_lens: str, sub: bool) -> dict:
             "name": NO_PROBLEM if no_problem else OTHER,
             "n": n,
             "v": value,
+            "measured": measured,
             "hidden": False,
             "sorting": False,
             "expected_handoff": False,
@@ -302,6 +315,7 @@ def _row(key, n, value, info, *, row_lens: str, sub: bool) -> dict:
         "name": info.get("name") or "Topic",
         "n": n,
         "v": value,
+        "measured": measured,
         "hidden": status == "hidden",
         "sorting": status == "candidate"
         and bool(progress.get("started_at"))
@@ -314,15 +328,16 @@ def _row(key, n, value, info, *, row_lens: str, sub: bool) -> dict:
 
 def _value_reader(
     project, unit, window, asg, field, measure_id, groups
-) -> Callable[[list], float | None]:
+) -> Callable[[list], tuple[float | None, int]]:
     """``value(raws)``: the measure over the facts of the units ``asg`` sorts
     into some raw topics (or sub-topics, by ``field``; None is none), of one
-    unit kind. A rate the units add up to is summed off their counts
-    (``groups``); any other measure is read for every topic at once."""
+    unit kind, and how many of them have a reading of it. A rate the units
+    add up to is summed off their counts (``groups``); any other measure is
+    read for every topic at once."""
     facts = store.facts(project, unit=unit, window=window)
     measure = measures.resolve_thumbs(measures.parse_id(measure_id), facts)
     if measure is None:
-        return lambda raws: None
+        return lambda raws: (None, 0)
     mine: dict[str | None, dict] = {}
     for row in groups or []:
         if row["unit"] == unit:
@@ -344,14 +359,14 @@ def _value_reader(
                 for row in grouped.annotate(**measures.aggregates(measure, "fact__"))
             }
 
-    def value(raws: list) -> float | None:
+    def value(raws: list) -> tuple[float | None, int]:
         if groups is not None:
             row: dict = {}
             for raw in raws:
                 row = hour_counts.added(row, mine.get(raw, {}))
-            held, found = analytics.group_value(measure, row)
+            held, found, over = analytics.group_value(measure, row)
             if held:
-                return cast(float | None, found)
+                return found, over
         if len(raws) == 1:
             row = read().get(raws[0], {})
         elif measures.kind_of(measure) == measures.RATE:
@@ -361,7 +376,7 @@ def _value_reader(
             # A mean of several topics is no mean of theirs: read over them all.
             both = units().filter(**{f"{field}__in": raws})
             row = both.order_by().aggregate(**measures.aggregates(measure, "fact__"))
-        return cast(float | None, measures.from_aggregates(measure, row))
+        return measures.from_aggregates(measure, row), measures.readings(measure, row)
 
     return value
 
@@ -370,8 +385,9 @@ def gather_rows(
     project, config, row_lens, window, unit_ids, measure_id, topic_id=None
 ) -> list[dict]:
     """One row per topic of the lens (or per sub-topic of ``topic_id``) with
-    its units ``n`` and measure ``v`` in the window. Merged topics count
-    under the topic they went into. The units and a rate they add up to are
+    its units ``n``, its measure ``v`` in the window and how many of the units
+    have a reading of it (``measured``). Merged topics count under the topic they
+    went into. The units and a rate they add up to are
     summed from the hour counts (``analytics.topic_groups``), where those
     hold the window and no hub filter narrows it; else from the units, and
     any other measure, in one grouped read each (``_value_reader``)."""
@@ -420,12 +436,13 @@ def gather_rows(
     value_of = _value_reader(project, unit, window, asg, field, measure_id, groups)
     rows = []
     for key, group in topics.items():
-        value = value_of(group["raw"])
+        value, measured = value_of(group["raw"])
         rows.append(
             _row(
                 key,
                 group["n"],
                 None if value is None else float(value),
+                measured,
                 info.get(key),
                 row_lens=row_lens,
                 sub=bool(topic_id),
@@ -440,9 +457,10 @@ def gather_rows(
 
 
 def _live(rows: list[dict]) -> tuple[list[dict], int]:
-    """Rows with a measure and units: the only ones that carry weight."""
-    live = [r for r in rows if r.get("v") is not None and (r.get("n") or 0) > 0]
-    return live, sum(r["n"] for r in live)
+    """Rows with a measure, and the units with a reading of it: a row weighs
+    as many as it has."""
+    live = [r for r in rows if r.get("v") is not None and r.get("measured")]
+    return live, sum(r["measured"] for r in live)
 
 
 def _step(row, d, *, rate, volume, is_new, w, w2, now, before) -> dict:
@@ -468,19 +486,18 @@ def decompose(now: list[dict], prev: list[dict]) -> dict | None:
     The steps sum to V - V'. None when last week has no continuing rows.
     """
     live, total = _live(now)
-    cont = [p for p in prev if (p.get("n") or 0) > 0 and p.get("v") is not None]
-    prior_total = sum(p["n"] for p in cont)
+    cont, prior_total = _live(prev)
     if not total or not prior_total:
         return None
-    end = sum(r["n"] / total * r["v"] for r in live)
-    start = sum(p["n"] / prior_total * p["v"] for p in cont)
+    end = sum(r["measured"] / total * r["v"] for r in live)
+    start = sum(p["measured"] / prior_total * p["v"] for p in cont)
     before = {p["key"]: p for p in cont}
     steps = []
     for r in live:
-        w = r["n"] / total
+        w = r["measured"] / total
         p = before.get(r["key"])
         if p is not None:
-            w2 = p["n"] / prior_total
+            w2 = p["measured"] / prior_total
             worse = w * (r["v"] - p["v"])
             mix = (w - w2) * (p["v"] - start)
             steps.append(
@@ -515,7 +532,7 @@ def decompose(now: list[dict], prev: list[dict]) -> dict | None:
     for p in cont:
         if p["key"] in live_keys:
             continue
-        w2 = p["n"] / prior_total
+        w2 = p["measured"] / prior_total
         mix = -w2 * (p["v"] - start)
         gone = {**p, "n": 0}
         steps.append(
@@ -540,10 +557,10 @@ def pull(now: list[dict]) -> dict | None:
     live, total = _live(now)
     if not total:
         return None
-    average = sum(r["n"] / total * r["v"] for r in live)
+    average = sum(r["measured"] / total * r["v"] for r in live)
     steps = []
     for r in live:
-        w = r["n"] / total
+        w = r["measured"] / total
         d = w * (r["v"] - average)
         steps.append(
             _step(
@@ -567,10 +584,10 @@ def topic_pull(rows: list[dict], base: float | None) -> dict | None:
     live, total = _live(rows)
     if not total or base is None:
         return None
-    end = sum(r["n"] / total * r["v"] for r in live)
+    end = sum(r["measured"] / total * r["v"] for r in live)
     steps = []
     for r in live:
-        w = r["n"] / total
+        w = r["measured"] / total
         d = w * (r["v"] - base)
         steps.append(
             _step(
@@ -706,9 +723,12 @@ def answer_for(
     unit: str,
     hib: bool,
     unit_many: str = "sessions",
+    growth: bool = True,
 ) -> dict:
     """The one-line answer (explore.js:718-737). ``steps`` are the named
-    step items; ``start`` and ``end`` are the anchors in their item units."""
+    step items; ``start`` and ``end`` are the anchors in their item units.
+    ``growth``: whether more units than before are growth
+    (``first_seen.Seen.tells_growth``); else the two counts are named alone."""
     named = sorted(
         [s for s in steps if not s.get("np")], key=lambda s: -abs(s["value"])
     )
@@ -733,6 +753,8 @@ def answer_for(
         up = d >= 0
         top = max(named, key=lambda s: s["value"] if up else -s["value"], default=None)
         text = f"{start:,} → {end:,} {unit_many}"
+        if d > 0 and not growth:
+            return {"text": text, "value": d, "tone": "neutral"}
         if start:
             change = round(d / start * 100)
             text += f" ({'+' if change >= 0 else '−'}{abs(change)}%)"
@@ -1095,8 +1117,12 @@ def _compute(
                 scope_tag=scope_tag,
             )
         # A compare longer than the window (the 30 days before a week) is
-        # counted at the window's length, so the steps compare like for like.
+        # counted at the window's length, so the steps compare like for like:
+        # by the days of it that hold data, as the page's own count.
         scale = (cw or {}).get("scale") or 1
+        if cw and scale < 1:
+            cw = analytics._held_scale(project, config, cw, window)
+            scale = cw["scale"]
         if scale != 1:
             prev = [{**p, "n": round((p.get("n") or 0) * scale)} for p in prev]
         res, mode = count_steps(now, prev), "count"
@@ -1139,6 +1165,12 @@ def _compute(
             )
 
     assert res is not None
+    # A step with none before is of a new topic only when that was first seen
+    # in the window, as the Topics list says it.
+    fresh = [step for step in res["steps"] if step["is_new"]]
+    seen = load_seen(project, row_lens, [step["key"] for step in fresh if step["key"]])
+    for step in fresh:
+        step["is_new"] = seen.new(step["key"], window)
     decimals = DECIMALS[step_unit]
     items, named_items, numbers = assemble(
         res,
@@ -1168,6 +1200,8 @@ def _compute(
         unit="count" if count_mode else meta["unit"],
         hib=False if count_mode else hib,
         unit_many=many,
+        growth=not count_mode
+        or load_seen(project, row_lens, [tid]).tells_growth(cw or {}),
     )
     compare_range = None
     if cw and mode in ("compare", "count") and cw.get("start") and cw.get("end"):
@@ -1183,6 +1217,9 @@ def _compute(
         "thr": numbers["thr"],
         "delta": numbers["delta"],
         "sessions": sum(r.get("n") or 0 for r in now),
+        # Those of them with a reading of the measure, which the numbers are
+        # over (every one where the steps count sessions).
+        "measured": sum(r.get("n" if count_mode else "measured") or 0 for r in now),
         "compare": compare_range,
         "row_lens": row_lens,
         "higher_is_better": False if count_mode else bool(hib),

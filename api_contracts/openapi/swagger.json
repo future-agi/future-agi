@@ -394058,6 +394058,10 @@
                     "title": "Sessions",
                     "type": "integer"
                 },
+                "measured": {
+                    "title": "Measured",
+                    "type": "integer"
+                },
                 "value": {
                     "title": "Value",
                     "type": "number",
@@ -394836,6 +394840,11 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "starts_at": {
+                    "title": "Starts at",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "window": {
                     "$ref": "#/definitions/TopicMapWindow"
@@ -397085,6 +397094,10 @@
                     "title": "Improved",
                     "type": "boolean"
                 },
+                "significant": {
+                    "title": "Significant",
+                    "type": "boolean"
+                },
                 "sparkline": {
                     "type": "array",
                     "items": {
@@ -397618,7 +397631,13 @@
         "TopicOther": {
             "required": [
                 "sessions",
-                "label"
+                "label",
+                "share",
+                "users",
+                "outcomes",
+                "feelings",
+                "measure",
+                "cost"
             ],
             "type": "object",
             "properties": {
@@ -397630,6 +397649,27 @@
                     "title": "Label",
                     "type": "string",
                     "minLength": 1
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number"
+                },
+                "users": {
+                    "title": "Users",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "outcomes": {
+                    "$ref": "#/definitions/OverviewTopicOutcomes"
+                },
+                "feelings": {
+                    "$ref": "#/definitions/TopicFeelings"
+                },
+                "measure": {
+                    "$ref": "#/definitions/TopicRowMeasure"
+                },
+                "cost": {
+                    "$ref": "#/definitions/OverviewTopicCost"
                 }
             }
         },
@@ -399154,6 +399194,7 @@
             "required": [
                 "v",
                 "sessions",
+                "measured",
                 "value",
                 "worse",
                 "better",
@@ -399168,6 +399209,10 @@
                 },
                 "sessions": {
                     "title": "Sessions",
+                    "type": "integer"
+                },
+                "measured": {
+                    "title": "Measured",
                     "type": "integer"
                 },
                 "value": {
@@ -399294,6 +399339,7 @@
                 "note",
                 "values",
                 "rows",
+                "other",
                 "quiet_count",
                 "sessions_total",
                 "floor",
@@ -399330,6 +399376,9 @@
                     "items": {
                         "$ref": "#/definitions/SplitRow"
                     }
+                },
+                "other": {
+                    "$ref": "#/definitions/SplitRow"
                 },
                 "quiet_count": {
                     "title": "Quiet count",

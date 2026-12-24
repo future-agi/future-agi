@@ -64,7 +64,7 @@ from tracer.serializers.topics import BUILTIN_LENSES
 from tracer.services.topics import freshness, measures, pg_memory
 from tracer.services.topics.alerts import ALERT_ORDER
 from tracer.services.topics.alerts import status_of as alert_status
-from tracer.services.topics.measures import signal_q
+from tracer.services.topics.measures import error_q, signal_q
 from tracer.utils.skill_files_read import (
     RESERVED_KEY_MESSAGE,
     reserved_value_key,
@@ -95,7 +95,7 @@ DETAIL_CACHE_S = 600
 DETAIL_CACHE_PREFIX = "topics-detail:v2"
 # The scope's summary (every unit of the project in the window), shared by
 # every topic's page of the same window.
-SCOPE_CACHE_PREFIX = "topics-detail-scope:v1"
+SCOPE_CACHE_PREFIX = "topics-detail-scope:v2"
 # The page's first part (``part="head"``): the topic's row, its number strip
 # and its chips, read without the sections below them (the trend and its
 # release marks, the sub-topics, the other grouping and Which groups), so
@@ -466,11 +466,12 @@ def _local_value(measure_id: str, qs):
     if measure_id in _OUTCOME_RATES:
         return _share(qs, Q(outcome__in=_OUTCOME_RATES[measure_id]))
     if measure_id == "error_share":
-        return _share(qs, Q(failure_present=True) | Q(metrics__error_count__gt=0))
+        return _share(qs, error_q(""))
     if measure_id.startswith("signal_"):
         return _share(qs, signal_q("", measure_id[len("signal_") :]))
     if measure_id in _FEELING_SHARES:
-        return _share(qs, Q(feeling=_FEELING_SHARES[measure_id]))
+        felt = qs.exclude(feeling="")
+        return _share(felt, Q(feeling=_FEELING_SHARES[measure_id]))
     if measure_id == "cost_per_session":
         return _metric_avg(qs, "cost_usd")
     if measure_id == "latency_p50":
@@ -482,16 +483,31 @@ def _local_value(measure_id: str, qs):
     return None
 
 
-def measure_value(measure_id: str, qs):
-    """One number over a fact queryset: measures.value when installed,
-    else the built-in reading."""
+def _local_measured(measure_id: str, qs) -> int:
+    """How many of the facts ``_local_value`` is over."""
+    if measure_id in _FEELING_SHARES:
+        qs = qs.exclude(feeling="")
+    elif measure_id == "sentiment_avg":
+        qs = qs.exclude(sentiment=None)
+    elif measure_id in ("cost_per_session", "latency_p50", "latency_p95"):
+        key = "cost_usd" if measure_id == "cost_per_session" else "latency_ms"
+        qs = qs.annotate(mv=KeyTextTransform(key, "metrics")).exclude(mv=None)
+    n: int = qs.count()
+    return n
+
+
+def measure_reading(measure_id: str, qs) -> tuple[Any, int]:
+    """One number over a fact queryset and how many of the facts have a
+    reading of it: measures.reading when installed, else the built-in
+    reading."""
     measures = _optional("measures")
     if measures is not None:
         try:
-            return _number(measures.value(measure_id, qs))
+            value, measured = measures.reading(measure_id, qs)
+            return _number(value), measured
         except Exception:  # noqa: BLE001 - falls back to the built-in reading
             logger.warning("topic_detail_measure_value_failed", exc_info=True)
-    return _number(_local_value(measure_id, qs))
+    return _number(_local_value(measure_id, qs)), _local_measured(measure_id, qs)
 
 
 def delta_of(value, previous, unit: str):
@@ -522,7 +538,8 @@ def _rate_change(v1: float, n1: int, v0: float, n0: int) -> bool:
 
 def significant(unit: str, value, previous, n1: int, n0: int) -> bool:
     """A rate moved ≥3 points and significantly; money, time and scores
-    moved ≥8% on 30 or more units in both windows."""
+    moved ≥8% on 30 or more units in both windows. ``n1`` and ``n0`` are the
+    units with a reading of the measure, however many there are."""
     delta = delta_of(value, previous, unit)
     if delta is None:
         return False
@@ -697,7 +714,25 @@ class _Context:
     def cw(self) -> dict:
         if self.compare == "none":
             return _local_compare(self.window, "none")
-        return compare_window(self.project, self.window, self.compare)
+        cw = compare_window(self.project, self.window, self.compare)
+        if cw.get("scale", 1.0) >= 1.0:
+            return cw
+        # Set against the days the 30 hold, as the topic's row is.
+        try:
+            held: dict = _optional("analytics")._held_scale(
+                self.project, self.config, cw, self.window
+            )
+        except Exception:  # noqa: BLE001 - set against all 30 instead
+            logger.warning("topic_detail_held_days_unread", exc_info=True)
+            return cw
+        return held
+
+    def tells_growth(self, cw: dict) -> bool:
+        """Whether more units than in the compare window ``cw`` are growth, as
+        the topic's row says it (``first_seen.Seen.tells_growth``)."""
+        seen = (self.row_context or {}).get("seen") or _seen(self.topic)
+        told: bool = seen.tells_growth(cw)
+        return told
 
     @_read_once
     def prev_window(self):
@@ -926,7 +961,7 @@ class _Context:
         row = {**counts, "n": int(counts.get("_units") or 0)}
         values = _counted_values(row, [self.measure_id])
         if self.measure_id not in values and row["n"]:
-            values[self.measure_id] = self.own_value(
+            values[self.measure_id] = self.own_reading(
                 self.measure_id, self.window, self.scope_now
             )
         return {
@@ -965,56 +1000,71 @@ class _Context:
         n: int = self.summary_scope["n"]
         return n
 
-    def own_value(self, measure_id: str, window, facts):
+    def own_reading(self, measure_id: str, window, facts) -> tuple[Any, int]:
         """A measure over ``facts`` of the window, read by itself: of a
         measure stored under a key, from those that hold a reading of it
-        (``analytics.holding``)."""
+        (``analytics.holding``); with how many of them do."""
         analytics, measures = _optional("analytics"), _optional("measures")
         if analytics is not None and measures is not None:
             read = measures.resolve_thumbs(_parsed_measure(measure_id), facts)
             if read is not None:
                 facts = analytics.holding(facts, self.project, read, window)
-        return measure_value(measure_id, facts)
+        return measure_reading(measure_id, facts)
 
-    def value_now(self, measure_id: str):
+    def reading_now(self, measure_id: str) -> tuple[Any, int]:
         """A measure over the topic's facts in the window (None without
-        any): read in the page's one pass when it could be, else once."""
+        any), and how many of them have a reading of it: read in the page's
+        one pass when it could be, else once."""
         if measure_id == self.measure_id:
-            return self.measure_now
-        return self._value(measure_id, self.window, self.summary_now, self.facts_now)
+            own: tuple[Any, int] = self._own_now
+            return own
+        return self._reading(measure_id, self.window, self.summary_now, self.facts_now)
 
-    def value_prev(self, measure_id: str):
+    def reading_prev(self, measure_id: str) -> tuple[Any, int]:
         if measure_id == self.measure_id:
-            return self.measure_prev
-        return self._value(
+            own: tuple[Any, int] = self._own_prev
+            return own
+        return self._reading(
             measure_id, self.prev_window, self.summary_prev, self.facts_prev
         )
 
-    def _value(self, measure_id: str, window, summary: dict | None, facts):
+    def _reading(
+        self, measure_id: str, window, summary: dict | None, facts
+    ) -> tuple[Any, int]:
         """A measure from a summary of ``facts``, or read on its own when the
-        summary could not hold it; None over no units."""
+        summary could not hold it, and the units it is over; None over no
+        units."""
         if not summary or not summary["n"]:
-            return None
+            return None, 0
         if measure_id in summary["values"]:
-            return summary["values"][measure_id]
-        return self.own_value(measure_id, window, facts)
+            found: tuple[Any, int] = summary["values"][measure_id]
+            return found
+        return self.own_reading(measure_id, window, facts)
 
     @_read_once
-    def measure_now(self):
-        return self._value(
+    def _own_now(self) -> tuple[Any, int]:
+        return self._reading(
             self.measure_id, self.window, self.summary_now, self.facts_now
         )
 
     @_read_once
-    def measure_prev(self):
-        return self._value(
+    def _own_prev(self) -> tuple[Any, int]:
+        return self._reading(
             self.measure_id, self.prev_window, self.summary_prev, self.facts_prev
         )
 
+    @property
+    def measure_now(self):
+        return self._own_now[0]
+
+    @property
+    def measure_prev(self):
+        return self._own_prev[0]
+
     def sub_values(self, window, assignments, sub_ids) -> dict:
-        """``{sub-topic id: the measure}`` over the window's units of the
-        topic in each of ``sub_ids``, in one read: for a measure the topic's
-        counts have no part of."""
+        """``{sub-topic id: the measure and the units it is over}`` over the
+        window's units of the topic in each of ``sub_ids``, in one read: for a
+        measure the topic's counts have no part of."""
         analytics, measures = _optional("analytics"), _optional("measures")
         units = self.store.with_fact_scope(
             assignments.filter(sub_topic_id__in=sub_ids), self.project, window
@@ -1030,10 +1080,7 @@ class _Context:
             .values("sub_topic_id")
             .annotate(**measures.aggregates(read, "fact__"))
         )
-        return {
-            str(row["sub_topic_id"]): _number(measures.from_aggregates(read, row))
-            for row in rows
-        }
+        return {str(row["sub_topic_id"]): _read_of(read, row) for row in rows}
 
 
 def _outcomes(qs) -> dict:
@@ -1086,16 +1133,23 @@ def _measure_plan(measure_ids, prefix: str, facts) -> tuple[dict, dict]:
     return annotations, plans
 
 
-def _plan_values(row: dict, plans: dict) -> dict:
+def _read_of(measure_id: str, row: dict) -> tuple[Any, int]:
+    """A measure from a row of its aggregates, and how many units it is over."""
     measures = _optional("measures")
+    value = _number(measures.from_aggregates(measure_id, row))
+    return value, measures.readings(measure_id, row)
+
+
+def _plan_values(row: dict, plans: dict) -> dict:
+    """``{measure id: (value, the units it is over)}`` of planned measures."""
     values: dict = {}
     for measure_id, plan in plans.items():
         if plan is None:
-            values[measure_id] = None
+            values[measure_id] = None, 0
             continue
         parsed, tag = plan
         part = {k[len(tag) :]: v for k, v in row.items() if k.startswith(tag)}
-        values[measure_id] = _number(measures.from_aggregates(parsed, part))
+        values[measure_id] = _read_of(parsed, part)
     return values
 
 
@@ -1115,7 +1169,6 @@ def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
             users=Count("user_id", distinct=True, filter=~Q(user_id="")),
             escalated=_count_if(Q(outcome="escalated")),
             model_read=_count_if(~Q(reading_mode="basic")),
-            erroring=_count_if(Q(failure_present=True) | Q(metrics__error_count__gt=0)),
             # Logged an error, as the Topics list counts it for its silent
             # failures (a shortfall the reading saw is not one).
             errored=_count_if(Q(metrics__error_count__gt=0)),
@@ -1129,14 +1182,15 @@ def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
 
 
 def _counted_values(row: dict, measure_ids) -> dict:
-    """``{measure id: value}`` of the measures a row of counts holds; the
-    others are read on their own (``_Context.own_value``)."""
+    """``{measure id: (value, the units it is over)}`` of the measures a row
+    of counts holds; the others are read on their own
+    (``_Context.own_reading``)."""
     analytics = _optional("analytics")
     values = {}
     for measure_id in measure_ids:
-        held, value = analytics.group_value(_parsed_measure(measure_id), row)
+        held, value, measured = analytics.group_value(_parsed_measure(measure_id), row)
         if held:
-            values[measure_id] = _number(value)
+            values[measure_id] = _number(value), measured
     return values
 
 
@@ -1158,7 +1212,6 @@ def _counted_summary(groups: list[dict], unit: str, users: int, measure_ids) -> 
         "n": "n",
         "escalated": "o_escalated",
         "model_read": "model_read",
-        "erroring": "erroring",
         "errored": "errored",
         **{f"signal_{key}": f"s_{key}" for key in SIGNAL_KEYS},
     }
@@ -1252,9 +1305,11 @@ def _fallback_row(ctx) -> dict:
     leaves the topic out (a hidden topic may be)."""
     n = ctx.n_now
     total = ctx.n_scope
-    value = ctx.measure_now
-    previous = ctx.measure_prev
+    value, read_now = ctx.reading_now(ctx.measure_id)
+    previous, read_prev = ctx.reading_prev(ctx.measure_id)
     cost_total = _metric_sum(ctx.facts_now, "cost_usd") if n else None
+    # Each of the units whose cost is known, as the list's row says it.
+    cost_each = ctx.reading_now("cost_per_session")[0] if n else None
     return {
         "id": ctx.tid,
         "name": ctx.topic.name,
@@ -1273,13 +1328,13 @@ def _fallback_row(ctx) -> dict:
             "delta": _r4(delta_of(value, previous, ctx.measure["unit"])),
             "q": None,
             "significant": significant(
-                ctx.measure["unit"], value, previous, n, ctx.n_prev or 0
+                ctx.measure["unit"], value, previous, read_now, read_prev
             ),
         },
         "cost": (
             {
                 "total_usd": _r4(cost_total),
-                "per_session_usd": _r4(cost_total / n) if n else None,
+                "per_session_usd": _r4(cost_each),
             }
             if cost_total is not None
             else None
@@ -1332,6 +1387,18 @@ def _analytics_row(ctx):
     return None
 
 
+def _seen(topic):
+    from tracer.services.topics import first_seen
+
+    return first_seen.read(topic.project_id, topic.lens, [topic.id])
+
+
+def _seen_at(topic) -> str | None:
+    """When the topic was first seen: when its first session started."""
+    at = _seen(topic).of(topic.id)
+    return None if at is None else at.isoformat()
+
+
 def _topic_row(ctx) -> dict:
     # A topic being split reads its own and its parts' units (``member_ids``):
     # its row is built from those, as the list's one-topic read would see
@@ -1344,7 +1411,7 @@ def _topic_row(ctx) -> dict:
     root_cause = getattr(ctx.topic, "root_cause", None) or None
     row.update(
         description=ctx.topic.description or "",
-        first_seen_at=_iso(ctx.topic.first_seen_at),
+        first_seen_at=row.get("first_seen_at") or _seen_at(ctx.topic),
         origin_ref=_shown_ref(ctx.topic),
         merged_into=None,
         hidden=ctx.topic.status == TopicStatus.HIDDEN,
@@ -1390,7 +1457,7 @@ def _bare_row(topic, *, merged_into=None) -> dict:
         "sorting": None,
         "why": None,
         "description": topic.description or "",
-        "first_seen_at": _iso(topic.first_seen_at),
+        "first_seen_at": _seen_at(topic),
         "origin_ref": _shown_ref(topic),
         "merged_into": merged_into,
         "hidden": False,
@@ -1485,8 +1552,8 @@ def _cell(
 
 def _measure_cell(ctx, cell_id, label, measure_id, unit, higher, **extra) -> dict:
     compare_on = ctx.facts_prev is not None
-    value = ctx.value_now(measure_id)
-    previous = ctx.value_prev(measure_id) if compare_on else None
+    value, read_now = ctx.reading_now(measure_id)
+    previous, read_prev = ctx.reading_prev(measure_id) if compare_on else (None, 0)
     return _cell(
         cell_id,
         label,
@@ -1495,7 +1562,7 @@ def _measure_cell(ctx, cell_id, label, measure_id, unit, higher, **extra) -> dic
         unit,
         higher_is_better=higher,
         compare_on=compare_on,
-        is_significant=significant(unit, value, previous, ctx.n_now, ctx.n_prev or 0),
+        is_significant=significant(unit, value, previous, read_now, read_prev),
         **extra,
     )
 
@@ -1526,8 +1593,12 @@ def _metrics(ctx, row: dict) -> list[dict]:
     words = ctx.unit_label
     cells = []
 
-    # 1. Units: only a falls-short topic's volume takes a tone.
+    # 1. Units: only a falls-short topic's volume takes a tone. More than in a
+    # part of the period before is no change, of them or of their users.
     rel = (n_now / units_before - 1) if compare_on and units_before else None
+    growth = not rel or rel < 0 or ctx.tells_growth(ctx.cw)
+    if not growth:
+        rel = None
     cells.append(
         _cell(
             "sessions",
@@ -1585,6 +1656,7 @@ def _metrics(ctx, row: dict) -> list[dict]:
             "count",
             higher_is_better=True,
             compare_on=compare_on,
+            delta=_AUTO if growth else None,
         )
     )
     # 5. Escalated: the count, moved by its rate in points. A topic with no
@@ -1893,7 +1965,7 @@ def _goal_previous(ctx):
     facts = ctx._facts((start, end), ctx._assignments((start, end)))
     if not facts.exists():
         return None
-    return ctx.own_value(ctx.measure_id, (start, end), facts)
+    return ctx.own_reading(ctx.measure_id, (start, end), facts)[0]
 
 
 def _goal_before(ctx, changes) -> str:
@@ -1909,11 +1981,13 @@ def _goal_before(ctx, changes) -> str:
     return f"of the {COMPARE_DAYS[goal_compare(ctx.window)]} days before"
 
 
-def _count_previous(ctx):
+def _count_previous(ctx, per: float):
     """The topic's units a day in the window before, as the change cards
     count them: the compare window's, or with no compare the period the
-    goal reads (``goal_compare``). None with none before."""
+    goal reads (``goal_compare``). None with none before, or with fewer than
+    ``per`` in a part of it, which is no level to go back to."""
     if ctx.compare != "none":
+        cw = ctx.cw
         start, end = ctx.prev_window or (None, None)
         n = ctx.n_prev
     else:
@@ -1926,7 +2000,9 @@ def _count_previous(ctx):
         )
     if not n or start is None or end is None:
         return None
-    return n / max(1.0, (end - start).total_seconds() / 86400)
+    days = max(1.0, (end - start).total_seconds() / 86400)
+    previous = n / (cw.get("days_with_data") or days)
+    return previous if previous >= per or ctx.tells_growth(cw) else None
 
 
 def _count_goal(ctx, changes) -> dict | None:
@@ -1936,7 +2012,7 @@ def _count_goal(ctx, changes) -> dict | None:
         return None
     days = max(1.0, (ctx.window[1] - ctx.window[0]).total_seconds() / 86400)
     per = ctx.n_now / days
-    previous = _count_previous(ctx)
+    previous = _count_previous(ctx, per)
     goal = changes.count_goal(per, previous)
     if goal is None:
         return None
@@ -1971,7 +2047,9 @@ def _goal(ctx) -> dict:
     }
     if not ctx.n_now:
         return out
-    average = ctx._value(ctx.measure_id, ctx.window, ctx.summary_scope, ctx.scope_now)
+    average, _ = ctx._reading(
+        ctx.measure_id, ctx.window, ctx.summary_scope, ctx.scope_now
+    )
     out["measure_average"] = _r4(average)
     changes = _optional("changes")
     if changes is None:
@@ -2012,6 +2090,8 @@ def _outcome_labels(ctx) -> dict | None:
 def _sub_worse(
     n: int, value: float | None, topic_value: float | None, unit: str, higher: bool
 ) -> bool:
+    """Whether a sub-topic is clearly worse than its topic, on ``n`` units
+    with a reading of the measure."""
     if n < MIN_N or value is None or topic_value is None:
         return False
     gap = (topic_value - value) if higher else (value - topic_value)
@@ -2023,10 +2103,11 @@ def _sub_worse(
 
 
 def _sub_groups(asg, facts, sub_ids, measure_id: str) -> dict | None:
-    """{sub-topic id: {"n", "outcomes", "value"}} over one window in one
-    read: the sub-topics' assignments whose facts are the page's. A fact
-    has one live assignment a lens, so its rows count the facts. None when
-    the measure can't be read inside it (read per sub-topic instead)."""
+    """{sub-topic id: {"n", "outcomes", "value"}} (the value with the units
+    it is over) over one window in one read: the sub-topics' assignments
+    whose facts are the page's. A fact has one live assignment a lens, so its
+    rows count the facts. None when the measure can't be read inside it (read
+    per sub-topic instead)."""
     annotations, plans = _measure_plan([measure_id], "fact__", facts)
     if measure_id not in plans:
         return None
@@ -2052,7 +2133,7 @@ def _sub_groups(asg, facts, sub_ids, measure_id: str) -> dict | None:
         out[str(row["sub_topic_id"])] = {
             "n": n,
             "outcomes": outcomes,
-            "value": _plan_values(row, plans)[measure_id] if n else None,
+            "value": _plan_values(row, plans)[measure_id] if n else (None, 0),
         }
     return out
 
@@ -2103,7 +2184,7 @@ def _subtopics(ctx) -> list[dict]:
         if any("value" not in group for group in counted.values()):
             values = ctx.sub_values(window, asg, ids)
             for sub, group in counted.items():
-                group["value"] = values.get(sub)
+                group["value"] = values.get(sub, (None, 0))
         return counted
 
     # The window and the one before it, at once.
@@ -2125,12 +2206,12 @@ def _subtopics(ctx) -> list[dict]:
     for sub in subs:
         found = now.get(str(sub.id)) or {}
         n = int(found.get("n") or 0)
-        value = found.get("value") if n else None
+        value, measured = found["value"] if n else (None, 0)
         previous = None
         if before is not None:
             prior = before.get(str(sub.id)) or {}
             if prior.get("n"):
-                previous = prior.get("value")
+                previous, _ = prior["value"]
         out.append(
             {
                 "id": str(sub.id),
@@ -2141,7 +2222,7 @@ def _subtopics(ctx) -> list[dict]:
                     "value": _r4(value),
                     "delta": _r4(delta_of(value, previous, unit)),
                 },
-                "worse": _sub_worse(n, value, ctx.measure_now, unit, higher),
+                "worse": _sub_worse(measured, value, ctx.measure_now, unit, higher),
             }
         )
     out.sort(key=lambda item: (-item["sessions"], item["name"]))
@@ -2159,14 +2240,14 @@ def _subtopics_one_by_one(ctx, subs) -> list[dict]:
             id__in=ctx.asg_now.filter(sub_topic_id=sub.id).values("fact_id")
         )
         n = facts.count()
-        value = measure_value(ctx.measure_id, facts) if n else None
+        value, measured = measure_reading(ctx.measure_id, facts) if n else (None, 0)
         previous = None
         if ctx.facts_prev is not None:
             before = ctx.facts_prev.filter(
                 id__in=ctx.asg_prev.filter(sub_topic_id=sub.id).values("fact_id")
             )
             if before.exists():
-                previous = measure_value(ctx.measure_id, before)
+                previous, _ = measure_reading(ctx.measure_id, before)
         out.append(
             {
                 "id": str(sub.id),
@@ -2177,7 +2258,7 @@ def _subtopics_one_by_one(ctx, subs) -> list[dict]:
                     "value": _r4(value),
                     "delta": _r4(delta_of(value, previous, unit)),
                 },
-                "worse": _sub_worse(n, value, ctx.measure_now, unit, higher),
+                "worse": _sub_worse(measured, value, ctx.measure_now, unit, higher),
             }
         )
     out.sort(key=lambda item: (-item["sessions"], item["name"]))
@@ -2322,25 +2403,26 @@ def _page_chips(row: dict) -> list:
     return chips
 
 
-def _errors(ctx, silent: bool = False) -> int | None:
-    """How many of the topic's units logged an error (a failed step or an
-    error count), from the page's one pass: Close the loop's "N with
-    errors" line. On a silent failure only the units that logged one, the
-    count the silent rule reads (at most 2% of them), so the number agrees
-    with its "No errors" chip. None with no units."""
+def _errors(ctx) -> int | None:
+    """How many of the topic's units logged an error (a span that failed),
+    from the page's one pass: Close the loop's "N with errors" line, beside
+    Error Feed, which holds those. Never one the reading only judged to fall
+    short: nothing failed there, so Error Feed has nothing of it. The count the
+    silent rule reads, so the number agrees with its "No errors" chip. None
+    with no units."""
     if not ctx.n_now:
         return None
-    return int(ctx.summary_now["errored" if silent else "erroring"])
+    return int(ctx.summary_now["errored"])
 
 
 def _route(ctx, row: dict) -> dict | None:
     """A cheaper route for a well-served, high-volume request, by the change
     cards' cost rule (F279): a topic of What users want, resolved 85% or
     more, with 10% or more of the units, whose cheapest model already
-    serving it does as well (within 2 points) on 30 or more units for at
-    least 20% less. ``{model, cost, routed_cost, saving, resolution,
-    model_units, model_resolution, guard}`` (costs a unit, in USD), or
-    None."""
+    serving it does as well (within 2 points) on 30 or more units with a
+    known cost for at least 20% less. ``{model, cost, routed_cost, saving,
+    resolution, model_units, model_resolution, guard}`` (costs a unit, in
+    USD), or None."""
     changes = _optional("changes")
     if changes is None or ctx.lens != WANT or ctx.n_now < MIN_N:
         return None
@@ -2510,11 +2592,15 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
     unit = ctx.measure["unit"]
     higher = ctx.measure["higher_is_better"]
     values = []
+    # The units of each value with a reading of the measure, which the rest of
+    # the topic weighs by, as the split does.
+    measured = []
     for value in res.get("values") or []:
         cell = cells.get(value.get("v"))
         if not cell or not cell.get("sessions"):
             continue
         special = bool(value.get("is_other") or value.get("is_unset"))
+        measured.append(int(cell.get("measured") or 0))
         values.append(
             {
                 "v": str(value.get("v")),
@@ -2530,13 +2616,13 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
             }
         )
     for item in values:
-        others = [o for o in values if o is not item and o["value"] is not None]
-        weight = sum(o["sessions"] for o in others)
-        item["rest"] = (
-            _r4(sum(o["value"] * o["sessions"] for o in others) / weight)
-            if weight
-            else None
-        )
+        others = [
+            (o["value"], n)
+            for o, n in zip(values, measured, strict=True)
+            if o is not item and o["value"] is not None
+        ]
+        weight = sum(n for _, n in others)
+        item["rest"] = _r4(sum(v * n for v, n in others) / weight) if weight else None
     worst = None
     best_gap = None
     for item in values:
@@ -3294,7 +3380,7 @@ def _detail_body(ctx) -> dict:
         goal_behind=goal.get("goal_behind"),
         count_goal=goal.get("count_goal"),
         measure_average=goal.get("measure_average"),
-        errors=_safe("errors", None, _errors, ctx, late["silent_failure"]),
+        errors=_safe("errors", None, _errors, ctx),
         route=route,
         metrics=late["metrics"],
         series=late["series"],
@@ -3337,7 +3423,7 @@ def _detail_head(ctx) -> dict:
     row["silent_failure"] = late["silent_failure"]
     row["chips"] = _page_chips(row)
     result.update(
-        errors=_safe("errors", None, _errors, ctx, late["silent_failure"]),
+        errors=_safe("errors", None, _errors, ctx),
         route=route,
         metrics=late["metrics"],
         signals=signals,

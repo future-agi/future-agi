@@ -205,6 +205,8 @@ class TopicMapMetaSerializer(serializers.Serializer):
     total = serializers.IntegerField()
     total_all = serializers.IntegerField()
     days = serializers.ListField(child=serializers.CharField())
+    # Additive: when the first of the days begins (each is 24 hours from it).
+    starts_at = serializers.CharField(required=False)
     window = TopicMapWindowSerializer()
     releases = TopicMapReleaseSerializer(many=True)
     highlights = TopicMapHighlightSerializer(many=True)

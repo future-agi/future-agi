@@ -161,6 +161,10 @@ describe("the group panel's words", () => {
     );
     const fresh = sizeChange({ size: 9, prevSize: 0, flags: { new: true } });
     expect(fresh).toEqual({ label: "New", dir: "new" });
+    // Only a part of last week is there: more says nothing, fewer does.
+    const part = { prevSize: 36, flags: { part_before: true } };
+    expect(sizeChange({ ...part, size: 84 })).toBeNull();
+    expect(sizeChange({ ...part, size: 9 }).label).toBe("−75%");
   });
 });
 

@@ -89,7 +89,7 @@ import {
   WEEK,
   lateDouble,
   nextWindow,
-  windowLabel,
+  windowDates,
   withAdded,
   withoutIslands,
 } from "./live/mapLayers";
@@ -1632,10 +1632,14 @@ export function MapView({
   // The day the window ends on, while Play runs or the week is moved.
   const moved =
     playing || win.start + win.len !== days.length || win.len !== firstLen;
+  const [windowFrom, windowTo] = windowDates(
+    days,
+    win.start,
+    win.len,
+    meta.starts_at,
+  );
   const dayText =
-    win.len >= days.length
-      ? windowLabel(days, 0, days.length)
-      : formatDay(days[Math.min(days.length - 1, win.start + win.len - 1)]);
+    win.len >= days.length ? `${windowFrom} – ${windowTo}` : windowTo;
   const end = spatial && (
     <>
       {moved && !playing && days.length > 0 && (
@@ -2126,6 +2130,7 @@ export function MapView({
       {spatial ? (
         <MapScrubber
           days={days}
+          startsAt={meta.starts_at}
           start={win.start}
           length={win.len}
           onWindow={moveWindow}

@@ -55,7 +55,9 @@ import { Choice } from "../TopicsScope";
 import {
   anchorText,
   compactUsd,
+  daySpan,
   shortDay,
+  signedChange,
   stepText,
   waterfall,
 } from "../exploreModel";
@@ -635,8 +637,10 @@ WaterfallColumn.propTypes = {
 };
 
 // A step's tooltip: its change split into how the topic was served and how
-// many asked, then where a click goes.
-function stepTip(column, unit, mode) {
+// many asked, then where a click goes. With `some`, only some sessions have a
+// value of the measure (a vote): the second part is the topic's share of those,
+// which is not how many asked.
+function stepTip(column, unit, mode, some) {
   const item = column.item ?? {};
   if (column.kind === "others") {
     const names = item.childNames ?? [];
@@ -657,10 +661,20 @@ function stepTip(column, unit, mode) {
       column.value < 0 ? "Pulls the number down" : "Pulls the number up",
     );
   else if (item.is_new) lines.push("A new kind of request");
+  // There before, or there is too little before to say: only without a number
+  // in the period compared with (null, a count 0), for want of sessions or of
+  // a reading of the measure.
+  else if (item.before === null || (mode === "count" && item.before === 0))
+    lines.push("Nothing to compare with in the period before");
   else if (parts) {
+    const fewer = (parts.volume ?? 0) < 0;
     lines.push(`Got worse or better: ${stepText(parts.rate, unit)}`);
     lines.push(
-      `${(parts.volume ?? 0) < 0 ? "Fewer" : "More"} people asked: ${stepText(parts.volume, unit)}`,
+      `${
+        some
+          ? `${fewer ? "Smaller" : "Larger"} share of the sessions with a value`
+          : `${fewer ? "Fewer" : "More"} people asked`
+      }: ${stepText(parts.volume, unit)}`,
     );
   }
   if (item.expected_handoff) lines.push("Handing over is expected here");
@@ -838,7 +852,12 @@ function MovedView({ data, open, compare, filtered = false, units = null }) {
                         go: "Click to pick what to compare with",
                       }
                     : undefined
-                  : stepTip(shown, model.unit, model.mode)
+                  : stepTip(
+                      shown,
+                      model.unit,
+                      model.mode,
+                      data.extra?.measured < data.extra?.sessions,
+                    )
               }
             />
           );
@@ -881,18 +900,21 @@ const KIND_WORDS = {
   steady: "Steady",
 };
 
-function TrendTile({ item, days, now, before, short, onOpen }) {
+function TrendTile({ item, days, startsAt, now, before, short, onOpen }) {
   const daily = Array.isArray(item.daily) ? item.daily : [];
   const peak = Math.max(1, ...daily);
   const change = item.is_new ? null : item.pct_change;
-  const badge = Number.isFinite(change)
+  const amount = Number.isFinite(change)
     ? `${change < 0 ? "↓" : "↑"} ${Math.round(Math.abs(change) * 100) || "<1"}%`
     : null;
+  // An arrow only where the change is one: a steady topic's takes a sign.
+  const moving = ["grow", "fade"].includes(item.kind);
+  const badge = amount && !moving ? signedChange(amount) : amount;
   const kind = KIND_WORDS[item.kind];
   const bar = (n, j, color) => (
     <Box
       key={j}
-      title={`${days[j] ? `${shortDay(days[j])}: ` : ""}${formatCount(n)}`}
+      title={`${days[j] ? `${daySpan(days, startsAt, j)}: ` : ""}${formatCount(n)}`}
       sx={{
         flex: 1,
         height: n ? `${Math.max(4, (100 * n) / peak)}%` : "1px",
@@ -962,7 +984,9 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
           {formatCount(item.this_week)}
         </Typography>
         {badge && (
-          <Pill tone={short && change > 0 ? "bad" : "neutral"}>{badge}</Pill>
+          <Pill tone={short && moving && change > 0 ? "bad" : "neutral"}>
+            {badge}
+          </Pill>
         )}
       </Stack>
     </ButtonBase>
@@ -984,6 +1008,8 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
 TrendTile.propTypes = {
   item: PropTypes.object.isRequired,
   days: PropTypes.array.isRequired,
+  // When the first day begins (null: at midnight).
+  startsAt: PropTypes.string,
   now: PropTypes.string.isRequired,
   before: PropTypes.string.isRequired,
   short: PropTypes.bool,
@@ -1031,6 +1057,7 @@ function TrendsView({ data, items, open }) {
             key={item.topic_id}
             item={item}
             days={days}
+            startsAt={data.extra?.starts_at ?? null}
             now={item.kind === "new" || item.kind === "grow" ? moving : calm}
             before={before}
             short={short}
@@ -1519,6 +1546,8 @@ function hurtLines(item, short) {
   return [
     `${item.name} · ${groupOf(item)}`,
     Number.isFinite(n) ? `${formatCount(n)} sessions${share}` : null,
+    // The rates below are over these, where only some have a value.
+    item.measured < n ? `${formatCount(item.measured)} with a value` : null,
     Number.isFinite(lo) && Number.isFinite(hi)
       ? `95% range: ${fmt(lo)}–${fmt(hi)}`
       : null,
@@ -1967,10 +1996,11 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
   const ranked = items.filter((item) => item.ranked !== false);
   const notRanked =
     extra.not_ranked ?? items.filter((item) => item.ranked === false);
-  // Hidden topics' lost sessions add up in one "Others (N)" row.
-  const hiddenLost = Number(extra.hidden_lost ?? 0);
-  const hiddenCount = Number(extra.hidden_count ?? 0);
-  const peak = Math.max(1, hiddenLost, ...ranked.map((item) => item.lost ?? 0));
+  // The unresolved sessions in none of these topics add up in one row, Other,
+  // so the shares are of everything unresolved.
+  const otherLost = Number(extra.other_lost ?? 0);
+  const many = units?.many ?? "sessions";
+  const peak = Math.max(1, otherLost, ...ranked.map((item) => item.lost ?? 0));
   const worse = (item) => (item.chips ?? []).includes("got_worse");
   const shown = ranked;
   // The dashed rule sits under the rows the answer adds up: the top 2 on
@@ -2037,12 +2067,12 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
             )}
           </React.Fragment>
         ))}
-        {hiddenLost > 0 && (
+        {otherLost > 0 && (
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <RowTip
               lines={[
-                `Others (${formatCount(hiddenCount)})`,
-                `${formatCount(hiddenLost)} unresolved, added up across hidden topics`,
+                "Other",
+                `${formatCount(otherLost)} unresolved ${many} in none of the topics: not like enough to any of them, or in a hidden one`,
               ]}
               go={
                 onSort
@@ -2053,10 +2083,10 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
               <ButtonBase
                 onClick={onSort}
                 disabled={!onSort}
-                aria-label={`Others (${formatCount(hiddenCount)}): ${formatCount(hiddenLost)} unresolved in hidden topics`}
+                aria-label={`Other: ${formatCount(otherLost)} unresolved in none of the topics`}
                 sx={{ ...rowStyle(FIX_COLUMNS), flex: 1, minWidth: 0 }}
               >
-                <NameCell name={`Others (${formatCount(hiddenCount)})`} />
+                <NameCell name="Other" />
                 <Box
                   sx={{
                     ...trackCell,
@@ -2070,14 +2100,14 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
                       flexShrink: 0,
                       height: 10,
                       minWidth: 2,
-                      width: `${(80 * hiddenLost) / peak}%`,
+                      width: `${(80 * otherLost) / peak}%`,
                       borderRadius: "2px",
                       border: "1px dashed",
                       borderColor: "border.strong",
                     }}
                   />
                   <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                    {compactCount(hiddenLost)}
+                    {compactCount(otherLost)}
                   </Box>
                 </Box>
                 <Box sx={{ textAlign: "right", color: "text.secondary" }}>
@@ -2128,7 +2158,7 @@ FixFirstView.propTypes = {
   open: PropTypes.func.isRequired,
   // Ask these sessions for a topic, or null (filters are applied).
   ask: PropTypes.func,
-  // Opens the Outcome bars by most unresolved (the Others row).
+  // Opens the Outcome bars by most unresolved (the Other row).
   onSort: PropTypes.func,
   sessionsOf: PropTypes.func,
   units: PropTypes.object,
@@ -2194,8 +2224,9 @@ function spendChips(item, mostEscalated) {
   return chips.slice(0, 2);
 }
 
-function SpendView({ data, items, open }) {
+function SpendView({ data, items, open, units }) {
   const extra = data.extra ?? {};
+  const { other } = extra;
   const voice = Boolean(extra.voice);
   const spendOf = (item) => (voice ? item.call_hours : item.spend_usd);
   const unservedOf = (item) =>
@@ -2358,6 +2389,18 @@ function SpendView({ data, items, open }) {
           );
         })}
       </Box>
+      {/* The sessions the rows leave out, so the shares add up. */}
+      {other?.sessions > 0 && (
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          display="block"
+          data-testid="spend-other"
+          sx={{ mt: 1 }}
+        >
+          {`${extra.row_lens === "short" ? "No problem, or in no topic" : "Other"}: ${formatPercent(other.spend_share)} of ${what} for ${formatPercent(other.session_share)} of ${units?.many ?? "sessions"}`}
+        </Typography>
+      )}
     </>
   );
 }
@@ -2365,6 +2408,7 @@ SpendView.propTypes = {
   data: PropTypes.object.isRequired,
   items: PropTypes.array.isRequired,
   open: PropTypes.func.isRequired,
+  units: PropTypes.object,
 };
 
 // ---- Struggles with no error: errors to the left, the signal to the right
@@ -3706,9 +3750,9 @@ export default function LiveInsights({
   // says so while a view shows.
   const refusal = filterRefusal(query.error);
   // A view draws its rows; Fix first also draws when every lost unit is in
-  // hidden topics, as their Others row.
+  // no topic, as their Other row.
   const drawn =
-    rows.length > 0 || (view === "fixfirst" && Number(extra.hidden_lost) > 0);
+    rows.length > 0 || (view === "fixfirst" && Number(extra.other_lost) > 0);
   return (
     <Box sx={panel}>
       <Stack

@@ -82,6 +82,12 @@ def many(project, owner, n, resolved, *, started_at=THIS_WEEK, **fields):
     ]
 
 
+def weeks_ago(project, lens="want"):
+    """A session three weeks old, so that a topic first seen this week is one
+    the lens did not see before."""
+    return fact(project, None, lens=lens, started_at=NOW - timedelta(days=21))
+
+
 def rows_by_id(project, lens="want", **kwargs):
     kwargs.setdefault("window", WINDOW)
     kwargs.setdefault("compare", "prev7")
@@ -368,6 +374,31 @@ def test_rows_carry_outcomes_share_and_the_measure_change(observe_project):
     assert steady["measure"]["q"] >= row["measure"]["q"]
 
 
+def test_a_cost_that_was_nothing_before_did_not_get_worse(observe_project):
+    """Of a change from 0 nobody can say how much it is, on the list as on the
+    topic's page; one between two costs is told by its size."""
+    live(observe_project)
+    costs = {"Refunds": (0.0, 0.02), "Login": (0.01, 0.02)}
+    for name, (before, now) in costs.items():
+        owner = topic(observe_project, name)
+        cost = {"cost_usd": before}
+        many(observe_project, owner, 40, 40, started_at=LAST_WEEK, metrics=cost)
+        many(observe_project, owner, 40, 40, metrics={"cost_usd": now})
+    rows = analytics.topic_rows(
+        observe_project,
+        "want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="cost_per_session",
+        unit_ids=None,
+    )
+    found = {row["name"]: row for row in rows}
+    refunds, login = found["Refunds"]["measure"], found["Login"]["measure"]
+    assert (refunds["previous"], refunds["value"]) == pytest.approx((0, 0.02))
+    assert refunds["significant"] is False
+    assert login["significant"] is True
+
+
 def test_merged_topics_fold_into_their_target(observe_project):
     live(observe_project)
     target = topic(observe_project, "Refund status")
@@ -386,12 +417,16 @@ def test_merged_topics_fold_into_their_target(observe_project):
 
 def test_at_most_two_chips_in_priority_order(observe_project):
     live(observe_project)
-    fresh = topic(observe_project, "Gift cards", first_seen_at=NOW - timedelta(days=1))
-    many(observe_project, fresh, 60, 20, no_tool=True)
-    many(observe_project, fresh, 60, 58, started_at=LAST_WEEK, no_tool=True)
-    row = rows_by_id(observe_project)[str(fresh.id)]
-    # new, got_worse and no_tool all hold; only the first two show.
-    assert row["chips"] == ["new", "got_worse"]
+    weeks_ago(observe_project)
+    fresh = topic(observe_project, "Gift cards")
+    many(observe_project, fresh, 60, 20, no_tool=True, metrics={"cost_usd": 1.0})
+    old = topic(observe_project, "Refunds")
+    many(observe_project, old, 60, 20, no_tool=True)
+    many(observe_project, old, 40, 38, started_at=LAST_WEEK, no_tool=True)
+    rows = rows_by_id(observe_project)
+    # new, no_tool and costs_most all hold; only the first two show.
+    assert rows[str(fresh.id)]["chips"] == ["new", "no_tool"]
+    assert rows[str(old.id)]["chips"] == ["got_worse", "no_tool"]
 
 
 def test_a_sorting_topic_shows_sorting_first(observe_project):
@@ -554,7 +589,11 @@ def test_overview_counts_other_and_totals(observe_project):
     fact(observe_project, None)
     fact(observe_project, None, outcome="unresolved")
     result = overview(observe_project)
-    assert result["other"] == {"sessions": 2, "label": "Other"}
+    other = result["other"]
+    assert (other["sessions"], other["label"]) == (2, "Other")
+    assert other["share"] == pytest.approx(2 / 6)
+    assert other["outcomes"]["unresolved"] == other["outcomes"]["resolved"] == 1
+    assert other["measure"]["value"] == pytest.approx(0.5)
     assert result["totals"]["sessions"] == 6
     assert result["totals"]["matched_sessions"] == 6
     assert result["totals"]["measure"]["value"] == pytest.approx(3 / 6)
@@ -563,6 +602,58 @@ def test_overview_counts_other_and_totals(observe_project):
     assert result["compare"]["label"] == "Previous 7 days"
     assert result["no_problem"] is None and result["feelings"] is None
     assert result["outcome_labels"]["escalated"] == "Escalated"
+
+
+def test_the_other_row_carries_its_change_cost_and_feelings(observe_project):
+    live(observe_project)
+    topic(observe_project, "Refunds")
+    many(observe_project, None, 40, 10, metrics={"cost_usd": 0.5}, feeling="confused")
+    many(observe_project, None, 40, 30, started_at=LAST_WEEK)
+    other = overview(observe_project)["other"]
+    assert other["sessions"] == 40 and other["share"] == 1.0
+    assert other["measure"]["value"] == pytest.approx(0.25)
+    assert other["measure"]["previous"] == pytest.approx(0.75)
+    assert other["measure"]["significant"] is True
+    assert other["cost"] == {"total_usd": 20.0, "per_session_usd": 0.5}
+    assert other["feelings"]["confused"] == 40
+
+
+def test_a_session_the_lens_holds_no_row_of_is_in_no_topic(observe_project):
+    """One read in another embedding model waits for the nightly refit: the
+    rows still add up to every session, but while a sort is under way it is
+    only not sorted yet."""
+    config = live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    many(observe_project, refunds, 3, 3)
+    fact(observe_project, None, lens="feel")
+    result = overview(observe_project)
+    assert result["other"]["sessions"] == 1
+    assert result["totals"]["sessions"] == 4
+
+    config.backfill_progress = {"lenses": {"want": {"done": 1, "total": 9}}}
+    config.save()
+    assert overview(observe_project)["other"]["sessions"] == 0
+
+
+def test_on_short_other_fell_short_in_a_way_no_topic_is(observe_project):
+    """Most of the sessions in no topic there had no problem, and a row of
+    their own: Other is the rest, and the three rows are every session."""
+    live(observe_project)
+    broke = topic(observe_project, "Said done, tool failed", lens="short")
+    for answer in ("tool failed", "", "none", "gave the wrong year", "made it up"):
+        fact(
+            observe_project,
+            broke if answer == "tool failed" else None,
+            lens="short",
+            lens_readings={"short": {"answer": answer, "label": answer}},
+        )
+    result = overview(observe_project, lens="short", measure_id="ended_badly")
+    assert result["topics"][0]["sessions"] == 1
+    assert result["no_problem"]["sessions"] == 2
+    other = result["other"]
+    assert other["sessions"] == 2 and other["share"] == pytest.approx(0.4)
+    # Not told apart from those with no problem: said to be unknown.
+    assert other["outcomes"] is None and other["measure"] is None
 
 
 def test_a_hidden_topic_counts_under_the_lens_own_other_topic(observe_project):

@@ -19,6 +19,7 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
+import { sizeChange } from "./mapPanelModel";
 import { attrName, colorOptions } from "./mapScale";
 import { compactCount } from "./liveModel";
 
@@ -888,15 +889,12 @@ export function GroupList({ groups, onPick, onClose }) {
       }}
     >
       {rows.map((group) => {
-        const { size, prevSize, outcomeMix } = group.topic;
+        const { size, outcomeMix } = group.topic;
         // A group with no outcomes read yet says so, never "0%".
         const mixed = Object.values(outcomeMix ?? {}).some((n) => n > 0);
         const bad = mixed && size ? outcomeMix.unresolved / size : null;
         const unresolved = bad == null ? "–" : formatPercent(bad);
-        const change =
-          prevSize > 0
-            ? `${size >= prevSize ? "+" : "−"}${formatPercent(Math.abs(size - prevSize) / prevSize)}`
-            : "new";
+        const change = sizeChange(group.topic)?.label ?? "–";
         return (
           <ButtonBase
             key={group.topic.id}

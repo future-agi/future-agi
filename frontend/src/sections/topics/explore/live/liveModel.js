@@ -614,9 +614,6 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       card.value?.unit === overview.measure.unit &&
       (["regression", "mix_changed"].includes(card.kind) || hero);
     const day = card?.marker?.at?.slice(0, 10);
-    const cells = new Map(
-      (splitRows.get(topic.id)?.cells ?? []).map((c) => [c.v, c]),
-    );
     // A story that counts (falls short's "2× as often", or a peak the
     // server made the hero, framed in units a day): its number is units a
     // day against a count goal, not the measure.
@@ -675,19 +672,63 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       headline: (aligned || countStory) && card.title ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,
       facts: { cost: { per_session: topic.cost?.per_session_usd } },
-      cells: (split?.values ?? []).map(({ v }) => {
-        const cell = cells.get(v);
-        return cell
-          ? {
-              n: cell.sessions,
-              value: cell.too_few ? null : cell.value,
-              tooFew: cell.too_few,
-            }
-          : null;
-      }),
+      cells: splitCells(split, splitRows.get(topic.id)),
     };
   });
 }
+
+// A split row's cells in the order of the split's values, null where it has
+// none of a value.
+function splitCells(split, row) {
+  const cells = new Map((row?.cells ?? []).map((c) => [c.v, c]));
+  return (split?.values ?? []).map(({ v }) => {
+    const cell = cells.get(v);
+    return cell
+      ? {
+          n: cell.sessions,
+          value: cell.too_few ? null : cell.value,
+          tooFew: cell.too_few,
+        }
+      : null;
+  });
+}
+
+/**
+ * The sessions in none of the listed topics, as a row beside them, so the
+ * rows add up to every session: the read's `other` with a topic row's fields,
+ * empty where nothing is known. It is no topic: it opens nothing, is never
+ * ranked and never called out. Null when there are none, as on a grouping
+ * whose own topic named Other counts them. `split` gives its reading of each
+ * value; Basic reading (`basic`) has no outcomes.
+ */
+export function otherRow(source, { split = null, basic = false } = {}) {
+  const other = source?.other;
+  if (!(other?.sessions > 0)) return null;
+  return {
+    ...other,
+    id: "other",
+    is_other: true,
+    live: true,
+    name: other.label || "Other",
+    outcomes: basic ? null : other.outcomes ?? null,
+    feelings: other.feelings ?? null,
+    measure: other.measure ?? { value: null, previous: null, delta: null },
+    cost: other.cost ?? null,
+    units: source.unit_label?.many ? source.unit_label : null,
+    chips: [],
+    cells: splitCells(split, split?.other),
+    sparkline: [],
+    daily: [],
+  };
+}
+
+/** What the Other row holds, for its tooltip. */
+export function otherTip(lensId, units = "sessions") {
+  if (lensId === "short")
+    return `In these ${units} the AI fell short in a way none of the topics is`;
+  return `These ${units} are in none of the topics: not like enough to any of them, or in a hidden one`;
+}
+
 /**
  * The cards the server ranked, each with what Simulate found when it tried
  * its topic's fix (`simulation`: the newest run with a winning change), from
@@ -736,10 +777,13 @@ export function rankedHighlights(rows, payload, measureId) {
 }
 
 // A change big enough to show as a chip: 5 points or more on a rate, or a
-// tenth or more of the value before on any other measure.
+// tenth or more of the value before on any other measure. One the server
+// can't tell from the usual ups and downs (`significant` false: too few
+// sessions, or too small a move for as many) is never one, however big.
 export function strongChange(reading, unit) {
   const delta = reading?.delta;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return false;
+  if (reading.significant === false) return false;
   if (unit === "pct") return Math.abs(delta) >= 0.05 - 1e-9;
   const previous = reading?.previous;
   if (!Number.isFinite(previous)) return false;
@@ -1055,7 +1099,9 @@ const CSV_OUTCOMES = [
   ["unresolved", "Unresolved"],
 ];
 
-export function liveCsv(model, rows) {
+/** The list as a CSV: its rows, then Other when the page shows one. */
+export function liveCsv(model, topics, other = null) {
+  const rows = other ? [...topics, other] : topics;
   const { measure, splits = [] } = model;
   const suffix = { pct: " %", usd: " USD", ms: " ms" }[measure.unit] ?? "";
   // Rates in whole percents, as the page shows them (61, not 60.99).

@@ -13,7 +13,7 @@ import json
 import statistics
 import uuid
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -60,6 +60,14 @@ SYSTEM_DIMS = (
     "config_version",
 )
 ANNOTATION_PREFIX = "annotation."
+# Beside a unit's cost and tokens: that they are of all its spans. Numbers kept
+# without it (read from its roots alone, or while its spans could not be read)
+# are read again (``usage_refresh``).
+USAGE_OF = "usage_of"
+ALL_SPANS = "spans"
+# How long before a unit's first root a span of it is looked for: a span below a
+# root can carry another machine's clock.
+USAGE_SLACK = timedelta(days=1)
 # Attributes that carry the conversation, never a value to split by.
 _CONTENT_PREFIXES = (
     "input.",
@@ -452,10 +460,71 @@ def _iso(value: datetime | None) -> str | None:
     return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
 
 
-def unit_metrics(spans: list, unit: str) -> dict:
-    """A unit's numbers from its roots, oldest first."""
+def usage_for_units(
+    project_id: str, unit: str, unit_ids, *, since=None, deadline=None
+) -> dict[str, Any]:
+    """{unit id: ``SpanUsage``}: what each unit cost over all of its spans, as
+    Observe's Sessions and Trace lists count it, for a model call reports its
+    usage on its own span as often as on the root. ``since``: when the first of
+    the units started, so that no older day is read. One statement a batch; a
+    batch that can't be read leaves its units out, never at zero."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    deadline = deadline or _deadline()
+    found: dict[str, Any] = {}
+    for batch in _batches(unit_ids):
+        if _expired(deadline):
+            logger.warning("topics_unit_usage_deadline", project_id=str(project_id))
+            break
+        try:
+            with get_reader() as reader:
+                read = (
+                    reader.usage_by_trace_ids
+                    if unit == TRACES
+                    else reader.usage_by_session_ids
+                )
+                usage = read(
+                    batch,
+                    project_id=str(project_id),
+                    since=since and since - USAGE_SLACK,
+                    deadline=deadline,
+                )
+        except Exception:  # noqa: BLE001 - its units' usage is unknown, and read later
+            logger.warning(
+                "topics_unit_usage_unread", project_id=str(project_id), exc_info=True
+            )
+            continue
+        found.update((_canonical(unit_id), used) for unit_id, used in usage.items())
+    return found
+
+
+def usage_metrics(usage) -> dict:
+    """The part of a unit's numbers its usage gives, marked as read over all
+    of its spans. An unknown price is None, never a zero. Its errors are its
+    traces that hold a failed span: a tool that failed below a reply that did
+    not is an error on the way, and Error Feed holds it."""
+    return {
+        "cost_usd": None if usage.cost is None else round(usage.cost, 6),
+        "tokens": usage.tokens,
+        "error_count": usage.failed_traces,
+        USAGE_OF: ALL_SPANS,
+    }
+
+
+def unit_metrics(spans: list, unit: str, usage=None) -> dict:
+    """A unit's numbers: its times and turns from its roots, oldest first, its
+    cost, tokens and errors from its ``usage`` (``usage_for_units``). Without
+    it the first two are unknown, and the errors are its roots'."""
     latencies = [s.latency_ms for s in spans if getattr(s, "latency_ms", None)]
-    costs = [s.cost for s in spans if isinstance(getattr(s, "cost", None), int | float)]
+    used = (
+        {
+            "cost_usd": None,
+            "tokens": None,
+            "error_count": sum(1 for s in spans if _is_error(s)),
+        }
+        if usage is None
+        else usage_metrics(usage)
+    )
     first = spans[0].start_time
     ends = [s.end_time or s.start_time for s in spans]
     last_seen = max(ends) if ends else first
@@ -463,10 +532,8 @@ def unit_metrics(spans: list, unit: str) -> dict:
         (last_seen - first).total_seconds() * 1000 if first and last_seen else None
     )
     return {
-        "cost_usd": round(sum(costs), 6) if costs else None,
+        **used,
         "latency_ms": statistics.median(latencies) if latencies else None,
-        "tokens": sum(int(getattr(s, "total_tokens", 0) or 0) for s in spans),
-        "error_count": sum(1 for s in spans if _is_error(s)),
         "traces": len(spans),
         "turns": 1 if unit == TRACES else len(spans),
         "duration_ms": max(0.0, duration) if duration is not None else None,
@@ -481,9 +548,16 @@ def metrics_for_units(
     """{unit id: {cost_usd, latency_ms, tokens, error_count, traces, turns,
     duration_ms, started_at, last_seen_at}}; the two times are ISO strings
     (the drain reads them for readiness and re-reads)."""
-    roots = roots_for_units(project_id, unit, unit_ids, window)
+    deadline = _deadline()
+    roots = roots_for_units(project_id, unit, unit_ids, window, deadline=deadline)
+    since = min((s[0].start_time for s in roots.values() if s), default=None)
+    usage = usage_for_units(
+        project_id, unit, list(roots), since=since, deadline=deadline
+    )
     return {
-        unit_id: unit_metrics(spans, unit) for unit_id, spans in roots.items() if spans
+        unit_id: unit_metrics(spans, unit, usage.get(unit_id))
+        for unit_id, spans in roots.items()
+        if spans
     }
 
 

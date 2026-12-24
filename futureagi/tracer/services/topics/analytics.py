@@ -32,7 +32,14 @@ from django.core.cache import cache
 from django.db.models import Count, F, Max, Min, Q, Sum
 from django.db.models.functions import TruncDate
 
-from tracer.services.topics import freshness, hour_counts, measures, pg_memory, stats
+from tracer.services.topics import (
+    first_seen,
+    freshness,
+    hour_counts,
+    measures,
+    pg_memory,
+    stats,
+)
 
 # Kept here for the callers that read them from the analytics.
 short_of_memory = pg_memory.short_of_memory
@@ -61,13 +68,13 @@ TOTALS_DAYS = 7
 # its life only bounds what neither catches; the page says counts update
 # about every 10 minutes.
 OVERVIEW_CACHE_S = 600
-OVERVIEW_CACHE_PREFIX = "topics-ov:v3"
+OVERVIEW_CACHE_PREFIX = "topics-ov:v4"
 # The grouped reads a page's reads share (``shared_read``): the Topics list
 # and its change cards read the same lens over the same window, and a new
 # measure, compare or order reads only what it changes. The version moves with
 # the counts a kept row holds (one missing from an older copy would read as 0)
 # and with what a copy is kept under.
-SHARED_CACHE_PREFIX = "topics-shared:v3"
+SHARED_CACHE_PREFIX = "topics-shared:v5"
 # A read that finds the same read already running waits for its copy this
 # long (polling every SHARED_POLL_S) before reading by itself.
 SHARED_WAIT_S = 30.0
@@ -78,7 +85,7 @@ SHARED_LOCK_S = 120
 # read lately. Never one with anything in it read more than STALE_MAX_S ago
 # (``freshness``): a page nobody read for longer is built again before it is
 # shown.
-STALE_PREFIX = "topics-last:v2"
+STALE_PREFIX = "topics-last:v3"
 STALE_MAX_S = freshness.MAX_AGE_S
 # A last build begun less than this long ago is the page as it is: no other is
 # built for a batch read since. A page asked for again every few seconds while
@@ -1370,19 +1377,22 @@ def topic_groups(
     return hour_counts.merged(rows, more, keys=hour_counts.GROUP_KEYS)
 
 
-def group_value(measure_id: str, row: dict) -> tuple[bool, float | None]:
-    """``(held, value)``: a measure over the units a row of counts sums
-    (``topic_groups``, ``unit_counts``), as ``measures.aggregates`` reads it
-    from those units; not held for a measure the counts have no part of."""
+def group_value(measure_id: str, row: dict) -> tuple[bool, float | None, int]:
+    """``(held, value, readings)``: a measure over the units a row of counts
+    sums (``topic_groups``, ``unit_counts``), as ``measures.aggregates`` reads
+    it from those units, and how many of them have a reading of it; not held
+    for a measure the counts have no part of."""
+    held = dict(row)
     if derived_parts(measure_id):
-        held = dict(row)
         _derive([held], measure_id)
-        return True, measures.from_aggregates(measure_id, held)
-    if measure_id == "cost_per_session" and "cost_n" in row:
+    elif measure_id == "cost_per_session" and "cost_n" in row:
         n = int(row["cost_n"] or 0)
-        mean = float(row["cost_sum"] or 0) / n if n else None
-        return True, measures.from_aggregates(measure_id, {"m_v": mean})
-    return False, None
+        held["m_v"] = float(row["cost_sum"] or 0) / n if n else None
+        held["m_n"] = n
+    else:
+        return False, None, 0
+    value = measures.from_aggregates(measure_id, held)
+    return True, value, measures.readings(measure_id, held)
 
 
 def topic_users(
@@ -1774,13 +1784,11 @@ def topic_aggregates(
                 if None in raw:
                     scope = scope | qs.filter(topic_id__isnull=True)
                 scope = holding(scope, project, measure_id, window)
-                extra = scope.order_by().aggregate(
-                    **measures.aggregates(measure_id, "fact__")
+                group.update(
+                    scope.order_by().aggregate(
+                        **measures.aggregates(measure_id, "fact__")
+                    )
                 )
-                if kind == measures.EVAL:
-                    group["m_s"] = extra.get("m_s")
-                else:
-                    group["m_v"] = extra.get("m_v")
         group["value"] = (
             measures.from_aggregates(measure_id, group) if measure_id else None
         )
@@ -1794,6 +1802,16 @@ def _outcomes(group: dict) -> dict:
 def _feelings(group: dict) -> dict | None:
     counts = {f: int(group.get(f"f_{f}") or 0) for f in FEELING_KEYS}
     return counts if any(counts.values()) else None
+
+
+def _cost(group: dict) -> dict | None:
+    """What a group's units cost: all of them, and each of those whose cost is
+    known. None when none is."""
+    known = int(group.get("cost_n") or 0)
+    if not known:
+        return None
+    total = float(group.get("cost_sum") or 0)
+    return {"total_usd": total, "per_session_usd": total / known}
 
 
 def _signal_rates(group: dict) -> dict:
@@ -1861,9 +1879,12 @@ def _change(measure_id, now_group, prev_group, q):
                 q=q,
             )
         else:
-            n1 = int(now_group.get("n") or 0)
-            n0 = int(prev_group.get("n") or 0)
-            rel = abs(delta) / abs(previous) if previous else (1.0 if delta else 0.0)
+            # The units with a reading each side, however many there are.
+            n1 = measures.readings(measure_id, now_group)
+            n0 = measures.readings(measure_id, prev_group)
+            # From nothing there is no telling how much, as on the topic's page
+            # and its cards: a cost of 0 is often one that was not recorded.
+            rel = abs(delta) / abs(previous) if previous else 0.0
             significant = n1 >= MIN_N and n0 >= MIN_N and rel >= REL_CHANGE
     return {
         "value": value,
@@ -1915,7 +1936,7 @@ def is_worse(delta, hib: bool) -> bool:
 def _chips(
     topic,
     *,
-    start,
+    new: bool,
     now_group,
     prev_group,
     change,
@@ -1923,18 +1944,20 @@ def _chips(
     silent,
     costs_most,
     scale: float = 1.0,
+    growth: bool = True,
 ) -> list:
-    """The row's chips in CHIP_ORDER, at most MAX_CHIPS. ``scale`` sets the
+    """The row's chips in CHIP_ORDER, at most MAX_CHIPS. ``new``: the topic was
+    first seen in the window (``first_seen.Seen.new``). ``scale`` sets the
     compare window's count against the window's (a week against the 30 days
-    before it) for Grew and Fewer."""
+    before it) for Grew and Fewer; ``growth``: whether more units than there
+    are growth (``first_seen.Seen.tells_growth``)."""
     n = int(now_group.get("n") or 0) if now_group else 0
     found = set()
     if _sorting(topic):
         found.add("sorting")
     elif _unsorted(topic):
         found.add("unsorted")
-    first_seen = getattr(topic, "first_seen_at", None)
-    if first_seen is not None and first_seen >= start:
+    if new:
         found.add("new")
     if change["significant"] and is_worse(change["delta"], hib):
         found.add("got_worse")
@@ -1950,7 +1973,7 @@ def _chips(
     if prev_n >= MIN_N:
         expected = prev_n * scale
         jump = (n - expected) / expected
-        if jump >= VOLUME_CHANGE:
+        if growth and jump >= VOLUME_CHANGE:
             found.add("grew")
         elif jump <= -VOLUME_CHANGE:
             found.add("fewer")
@@ -2104,7 +2127,7 @@ def topic_rows(
     from tracer.models.topics import Topic
 
     config = (_context or {}).get("config") or _config(project)
-    start, end = window
+    end = window[1]
     measure_id = measures.parse_id(measure_id)
     agg_measure = resolved_measure(project, measure_id, window)
     hib = measures.higher_is_better(measure_id)
@@ -2239,6 +2262,8 @@ def topic_rows(
     q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
 
     series = read_series()
+    seen = first_seen.read(project, lens, ids)
+    growth = seen.tells_growth(compared)
     parents = {
         str(p)
         for p in Topic.objects.filter(
@@ -2264,7 +2289,6 @@ def topic_rows(
                 "q": None,
                 "significant": False,
             }
-        cost_n = int(now_group.get("cost_n") or 0)
         rows.append(
             {
                 "id": tid,
@@ -2279,15 +2303,7 @@ def topic_rows(
                 "outcomes": _outcomes(now_group),
                 "feelings": _feelings(now_group),
                 "measure": change,
-                "cost": (
-                    {
-                        "total_usd": float(now_group.get("cost_sum") or 0),
-                        "per_session_usd": float(now_group.get("cost_sum") or 0)
-                        / cost_n,
-                    }
-                    if cost_n
-                    else None
-                ),
+                "cost": _cost(now_group),
                 "sparkline": [
                     {"date": point["date"], "value": point["sessions"]}
                     for point in series.get(tid, [])
@@ -2309,7 +2325,7 @@ def topic_rows(
                 ),
                 "chips": _chips(
                     topic,
-                    start=start,
+                    new=seen.new(tid, window),
                     now_group=now_group,
                     prev_group=prev_group,
                     change=change,
@@ -2317,6 +2333,7 @@ def topic_rows(
                     silent=bool(silent_signal(now_group, lens_rates)),
                     costs_most=costs_most_id == tid,
                     scale=count_scale(compared),
+                    growth=growth,
                 ),
                 # The No errors chip's signal and its rates, for its words.
                 "silent": silent_detail(now_group, lens_rates),
@@ -2327,7 +2344,7 @@ def topic_rows(
                 # The row's name tooltip ("<description> · 7% of all
                 # sessions") and its New chip ("First seen Nov 26").
                 "description": getattr(topic, "description", "") or "",
-                "first_seen_at": _iso(getattr(topic, "first_seen_at", None)),
+                "first_seen_at": _iso(seen.of(tid)),
             }
         )
     _keep_split_counts(rows, topics, now, matched)
@@ -2344,6 +2361,7 @@ def topic_rows(
                 "agg_measure": agg_measure,
                 "matched": matched,
                 "series": series if with_measure else None,
+                "seen": seen,
             }
         )
     return rows
@@ -2417,6 +2435,52 @@ def sort_rows(rows: list[dict], sort: str | None, hib: bool) -> list[dict]:
         ordered = sorted(rows, key=by_sessions)
     others = [r for r in ordered if _is_other(r)]
     return [r for r in ordered if not _is_other(r)] + others
+
+
+def other_row(
+    lens: str,
+    now: dict,
+    prev: dict,
+    *,
+    measure_id: str | None,
+    matched: int,
+    unplaced: int = 0,
+    clean: int = 0,
+) -> dict:
+    """The window's units in none of the listed topics, as a row beside them,
+    so that the rows add up to every unit: unsorted or in a hidden topic
+    (``topic_aggregates``' None group), and the ``unplaced`` the lens holds no
+    row of. It is no kind of request, so its change is never tested with the
+    topics' own.
+
+    Where it falls short, most of them had no problem and have a row of their
+    own (``clean``): what is left fell short in a way none of the topics is.
+    Their outcomes and measure can't be told from the others' here, so the row
+    holds none."""
+    group = now.get(None) or {}
+    units = int(group.get("n") or 0) + unplaced
+    row: dict = {
+        "sessions": units,
+        "label": OTHER_LABEL,
+        "share": _ratio(units, matched) or 0.0,
+        "users": None,
+        "outcomes": None,
+        "feelings": None,
+        "measure": None,
+        "cost": None,
+    }
+    if lens == "short":
+        units = max(0, units - clean)
+        return {**row, "sessions": units, "share": _ratio(units, matched) or 0.0}
+    if group:
+        row.update(
+            users=int(group["users"]) if group.get("users") is not None else None,
+            outcomes=_outcomes(group),
+            feelings=_feelings(group),
+            measure=_change(measure_id, group, prev.get(None) or {}, None),
+            cost=_cost(group),
+        )
+    return row
 
 
 def _lens_sorting(config, lens: str) -> dict | None:
@@ -2605,6 +2669,26 @@ def unit_counts(project, unit: str, window, unit_ids) -> dict:
         return row
     rest = facts.filter(hour_counts.uncounted(found))
     return hour_counts.added(row, rest.order_by().aggregate(**counts))
+
+
+def fell_short(project, unit: str, window) -> int:
+    """The window's units the reading found something wrong in: all but those
+    with no problem, in a topic of Where it falls short or in none, as the
+    Topics list's rows and its Other add up to. Read as ``unit_counts``."""
+    facts = _store().facts(project, unit=unit, window=window)
+    counts = {
+        "_units": Count("id"),
+        "_clean": measures.count_if(measures.no_problem_q()),
+    }
+    found = _hours(project, hour_counts.EVERY_UNIT, window, None)
+    if found is None:
+        row = facts.order_by().aggregate(**counts)
+    else:
+        row = _counted_totals(project, "short", unit, found)
+        if found.stretches:
+            rest = facts.filter(hour_counts.uncounted(found))
+            row = hour_counts.added(row, rest.order_by().aggregate(**counts))
+    return max(0, int(row["_units"] or 0) - int(row["_clean"] or 0))
 
 
 def _fact_totals(
@@ -3006,7 +3090,25 @@ def _overview_body(
     compared = context["compare"]
     agg_measure = context["agg_measure"]
 
-    other_units = int((now.get(None) or {}).get("n") or 0)
+    sorting = _lens_sorting(config, lens) or store.sorting_progress(
+        project, config, lens
+    )
+    # Units the lens holds no row of (a reading in another embedding model
+    # waits for the nightly refit) are in no topic either; while a sort is
+    # under way they are only not sorted yet, as its progress says.
+    unplaced = 0
+    if sorting is None and not any(_is_other(row) for row in rows):
+        placed = sum(int(group.get("n") or 0) for group in now.values())
+        unplaced = max(0, matched - placed)
+    other = other_row(
+        lens,
+        now,
+        context["prev"],
+        measure_id=agg_measure,
+        matched=matched,
+        unplaced=unplaced,
+        clean=totals["clean"],
+    )
     no_problem = None
     if lens == "short":
         clean = totals["clean"]
@@ -3075,7 +3177,7 @@ def _overview_body(
             ),
         },
         "topics": rows,
-        "other": {"sessions": other_units, "label": OTHER_LABEL},
+        "other": other,
         "no_problem": no_problem,
         "feelings": feelings,
         "totals": {
@@ -3092,8 +3194,7 @@ def _overview_body(
             },
         },
         "filters_note": filters_note,
-        "sorting": _lens_sorting(config, lens)
-        or store.sorting_progress(project, config, lens),
+        "sorting": sorting,
         "updated_at": _iso(last_sorted_at),
     }
     return result, [row["id"] for row in rows]
@@ -3282,18 +3383,22 @@ def daily(
             continue
         day = row["day"]
         cell = cells.setdefault(
-            (tid, day), {"n": 0, "m_k": 0, "m_n": 0, "w": 0.0, "wn": 0, "m_v": None}
+            (tid, day), {"n": 0, "m_k": 0, "m_n": 0, "w": 0.0, "wn": 0}
         )
-        n = int(row.get("n") or 0)
-        cell["n"] += n
+        cell["n"] += int(row.get("n") or 0)
         if kind in (measures.RATE, measures.EVAL):
             cell["m_k"] += float(row.get("m_k") or 0)
             cell["m_n"] += int(row.get("m_n") or 0)
-            if row.get("m_s") is not None:
-                cell["m_s"] = row.get("m_s")
-        elif row.get("m_v") is not None:
-            cell["w"] += float(row["m_v"]) * n
-            cell["wn"] += n
+        # A mean of topics counted as one: each weighs as many units as have a
+        # reading of it.
+        mean, over = (
+            (row.get("m_s"), int(row.get("m_sn") or 0))
+            if kind == measures.EVAL
+            else (row.get("m_v"), int(row.get("m_n") or 0))
+        )
+        if mean is not None and over:
+            cell["w"] += float(mean) * over
+            cell["wn"] += over
     out: dict[str, list[dict]] = {}
     for tid in wanted:
         points = []
@@ -3301,11 +3406,12 @@ def daily(
             cell = cells.get((tid, day))
             value, readings = None, 0
             if cell and agg_measure:
+                mean = cell["w"] / cell["wn"] if cell["wn"] else None
                 if kind in (measures.RATE, measures.EVAL):
-                    value = measures.from_aggregates(agg_measure, cell)
-                    readings = cell["m_n"]
-                elif cell["wn"]:
-                    value = cell["w"] / cell["wn"]
+                    value = measures.from_aggregates(agg_measure, {**cell, "m_s": mean})
+                    readings = cell["m_n"] or cell["wn"]
+                else:
+                    value = mean
                     readings = cell["wn"]
             points.append(
                 {
@@ -3425,7 +3531,11 @@ def bridge_overview(
             "marker": None,
         },
         "topics": sort_rows(rows, sort, hib),
-        "other": {"sessions": len(grouped.get(None, [])), "label": OTHER_LABEL},
+        "other": {
+            **other_row(lens, {}, {}, measure_id=None, matched=matched),
+            "sessions": len(grouped.get(None, [])),
+            "share": _ratio(len(grouped.get(None, [])), matched) or 0.0,
+        },
         "no_problem": None,
         "feelings": None,
         "totals": {

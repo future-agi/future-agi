@@ -305,6 +305,98 @@ describe("live topics table", () => {
     expect(none).toHaveTextContent("72%");
   });
 
+  // The first run on real sessions had two thirds of them in no topic, and
+  // the list said nothing of them.
+  const other = {
+    id: "other",
+    is_other: true,
+    name: "Other",
+    sessions: 95800,
+    share: 0.63,
+    users: 4100,
+    outcomes: { resolved: 47900, partial: 0, escalated: 0, unresolved: 47900 },
+    measure: { value: 0.5, previous: 0.62, delta: -0.12, significant: true },
+    cost: { total_usd: 594, per_session_usd: 0.0062 },
+    chips: [],
+    cells: [],
+  };
+  const withOther = (view) =>
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter>
+          <Results
+            topics={topics}
+            model={{ measure, splits: [], source: "live" }}
+            view={view}
+            lens={lens}
+            topicPath={(t) => `/topics/${t.id}`}
+            onOpen={vi.fn()}
+            handoffs={{ live: true, busy: false, whyOn: false }}
+            other={other}
+            otherNote="These sessions are in none of the topics"
+          />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+  it("ends the bars with the sessions in none of the topics", async () => {
+    withOther("bars");
+    const last = screen.getByTestId("other-row");
+    expect(last).toHaveTextContent("Other · 63%");
+    expect(last).toHaveTextContent("95.8k");
+    expect(last).toHaveTextContent("50%");
+    // No topic: nothing to open, no change called out.
+    expect(within(last).queryByRole("link")).toBeNull();
+    expect(within(last).queryByText(/[↑↓]/)).toBeNull();
+    // On the topics' scale: the longest bar is the biggest row's.
+    expect(within(last).getByRole("img")).toHaveStyle({ width: "100%" });
+    expect(within(rowOf("Track an order")).getByRole("img")).toHaveStyle({
+      width: "50%",
+    });
+    // The key's shares are of every session drawn: 98,843 of 164,300.
+    expect(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    ).toHaveAccessibleDescription(/^Resolved 60%, Unresolved 40%$/);
+    fireEvent.mouseOver(within(last).getByText("Other · 63%"));
+    expect(
+      await screen.findByText("These sessions are in none of the topics"),
+    ).toBeInTheDocument();
+  });
+
+  it("ends the table with them too, with the same numbers", () => {
+    withOther("table");
+    const last = screen.getByTestId("other-table-row");
+    const texts = within(last)
+      .getAllByRole("cell")
+      .map((td) => td.textContent);
+    expect(texts.slice(0, 7)).toEqual([
+      "Other",
+      "95,800",
+      "63%",
+      "50%",
+      "−12 pp",
+      "4,100",
+      "$0.0062",
+    ]);
+    expect(within(last).queryByRole("link")).toBeNull();
+  });
+
+  // A topic 21 points up on a handful of sessions had a green arrow, while
+  // its explanation called it not a real change.
+  it.each(["bars", "table"])(
+    "draws no arrow or colour on a change the server can't tell from noise (%s)",
+    (view) => {
+      const small = row("write", "Write new content", 12, 0.71, 0.5);
+      small.measure.significant = false;
+      const real = row("refund", "Refund status", 12500, 0.61, 0.92);
+      real.measure.significant = true;
+      renderTable({ source: "live" }, [small, real], view);
+      expect(screen.getAllByText(/[↑↓]/)).toHaveLength(1);
+      expect(screen.getByText("↓ 31")).toBeVisible();
+      if (view === "table") expect(screen.getByText("+21 pp")).toBeVisible();
+    },
+  );
+
   it("names a row by its description and share, and its New chip's day", async () => {
     renderTable({ source: "live" }, [
       row("cancel", "Cancel subscription", 7200, 0.29, 0.29, {
