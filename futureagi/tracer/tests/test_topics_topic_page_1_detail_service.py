@@ -1014,6 +1014,24 @@ def test_many_values_draw_the_topics_own_top_ones(observe_project, config):
     assert (other["label"], other["sessions"], other["all"]) == ("Other", 7, 57)
 
 
+def test_an_attribute_of_nearly_unique_values_draws_no_bars(observe_project, config):
+    """An order id has one session per value: each bar would read 100% of it.
+    Only four of the 80 orders came back once more."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(observe_project, failed, 40, attrs=lambda i: {"order_id": f"o{i:02}"})
+    add_facts(observe_project, None, 44, attrs=lambda i: {"order_id": f"o{i + 36:02}"})
+    prop = {"key": "order_id", "type": "attribute", "value_type": "string"}
+
+    card = incidence(observe_project, failed, prop={**prop, "label": "Order id"})
+
+    assert card["values"] == []
+    assert card["note"] == "Nearly every value belongs to a single session"
+    # Once ten sessions more came back on one order, some do group: bars.
+    add_facts(observe_project, None, 10, attrs={"order_id": "o00"})
+    card = incidence(observe_project, failed, prop={**prop, "label": "Order id"})
+    assert card["note"] == "Top 10 of 80 values · rest in Other"
+
+
 def test_a_measure_card_draws_the_topics_own_top_values(
     observe_project, config, monkeypatch
 ):

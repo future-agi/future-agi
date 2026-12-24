@@ -141,6 +141,9 @@ MAX_CARDS = 3
 # cards' one batch.
 SPARE_ATTRIBUTES = 2
 TOP_VALUES = 10
+# With this many values for each unit that has one, project-wide, an attribute
+# (an order id, a ticket number) names units, not groups of them.
+OWN_VALUE_SHARE = 0.9
 HIGH_CARDINALITY = 50
 NUMBER_SAMPLE = 50_000
 INCIDENCE_RATIO = 2.0
@@ -2697,6 +2700,11 @@ def _incidence_card(ctx, prop: dict, *, most: int | None = None) -> dict:
         kept = present[:TOP_VALUES]
         folded_keys = [k for k in named if k not in kept]
         if len(present) > TOP_VALUES:
+            if len(named) >= OWN_VALUE_SHARE * sum(named.values()):
+                # Ten bars of one session each would all read 100%.
+                one = ctx.unit_label["one"]
+                own = f"Nearly every value belongs to a single {one}"
+                return _card("incidence", prop, note=own)
             note = f"Top {TOP_VALUES} of {len(named):,} values · rest in Other"
         groups = [
             (
