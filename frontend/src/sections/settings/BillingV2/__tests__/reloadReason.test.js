@@ -12,6 +12,7 @@ describe("why automatic reload is off or adds nothing", () => {
     ["settings_changed", /did not finish/],
     ["stale_claim_cleared", /did not finish/],
     ["payment_intent_canceled", /did not finish/],
+    ["stripe_refused_InvalidRequestError", /did not go through.*Check your/],
     ["card_declined", /card was declined/],
     ["expired_card", /card was declined/],
   ])("%s turned it off", (reason, words) => {
@@ -38,6 +39,15 @@ describe("why automatic reload is off or adds nothing", () => {
     expect(text(reason, true)).toMatch(
       /^Automatic reload is on but adds nothing because /,
     );
+  });
+
+  it("asks for a card where none is left", () => {
+    const words = reloadReasonText("payment_method_removed", {
+      enabled: false,
+      canTurnOn: true,
+      hasCard: false,
+    });
+    expect(words).toMatch(/was removed\. Add a card, then turn it on again\.$/);
   });
 
   it("never shows a code, and gives no advice that cannot be followed", () => {
