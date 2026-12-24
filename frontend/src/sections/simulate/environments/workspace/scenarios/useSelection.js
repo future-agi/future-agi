@@ -100,11 +100,9 @@ export default function useSelection(total = 0) {
     },
     [mode],
   );
-  // Stable refs so change handlers and effects call the latest clear or reset without adding them to their deps.
+  // A stable ref so effects call the latest clear without adding it to their deps.
   const clearRef = useRef(clear);
   clearRef.current = clear;
-  const resetRef = useRef(reset);
-  resetRef.current = reset;
 
   const count = useMemo(
     () => (mode === "all" ? Math.max(0, total - ids.size) : ids.size),
@@ -146,7 +144,6 @@ export default function useSelection(total = 0) {
     replaceAll,
     clearRef,
     reset,
-    resetRef,
     quietRef,
     pageState,
     payload,

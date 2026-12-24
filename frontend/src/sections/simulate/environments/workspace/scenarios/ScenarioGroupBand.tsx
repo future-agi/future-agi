@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   IconButton,
   Stack,
@@ -12,18 +13,20 @@ import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { SCENARIOS_COPY } from "./scenarios.constants";
 
 // The heading row above a group's scenarios.
-export default function ScenarioGroupBand({
+function ScenarioGroupBand({
+  groupId,
   label,
   count,
   colSpan,
   top,
   onHide,
 }: {
+  groupId: string;
   label: string;
   count: number;
   colSpan: number;
   top: number;
-  onHide?: () => void;
+  onHide?: (groupId: string) => void;
 }) {
   return (
     <TableRow className="group-band-row">
@@ -80,7 +83,7 @@ export default function ScenarioGroupBand({
               <IconButton
                 size="small"
                 aria-label={SCENARIOS_COPY.hideGroup}
-                onClick={onHide}
+                onClick={() => onHide(groupId)}
                 sx={{
                   color: "text.subtitle",
                   opacity: 0,
@@ -99,3 +102,5 @@ export default function ScenarioGroupBand({
     </TableRow>
   );
 }
+
+export default memo(ScenarioGroupBand);

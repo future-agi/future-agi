@@ -117,7 +117,7 @@ describe("LiveRunView", () => {
         listen: evidence.listen,
         isFinal: evidence.final,
         isLoading: false,
-        isFetching: false,
+        isRetrying: false,
         error: null,
         refetch: mockRefetch,
       };
@@ -402,7 +402,7 @@ describe("LiveRunView", () => {
       listen: null,
       isFinal: false,
       isLoading: true,
-      isFetching: true,
+      isRetrying: false,
       error: null,
       refetch: mockRefetch,
     });
@@ -429,7 +429,7 @@ describe("LiveRunView", () => {
       listen: null,
       isFinal: false,
       isLoading: false,
-      isFetching: false,
+      isRetrying: false,
       error: new Error("503 Service Unavailable"),
       refetch: mockRefetch,
     });
@@ -467,7 +467,7 @@ describe("LiveRunView", () => {
       listen: null,
       isFinal: true,
       isLoading: false,
-      isFetching: false,
+      isRetrying: false,
       error: null,
       refetch: mockRefetch,
     });
@@ -691,7 +691,7 @@ describe("LiveRunView", () => {
       listen: null,
       isFinal: false,
       isLoading: false,
-      isFetching: false,
+      isRetrying: false,
       error: new Error("Network failure"),
       refetch,
     });
@@ -762,7 +762,7 @@ describe("LiveRunView", () => {
       listen: null,
       isFinal: false,
       isLoading: false,
-      isFetching: false,
+      isRetrying: false,
       error: null,
       refetch: vi.fn(),
     });

@@ -38,6 +38,7 @@ import {
   resolveLiveTrialVerdict,
 } from "./liveScenarioList.constants";
 import { formatTrialAttemptLabel } from "./liveRunView.constants";
+import LiveScenarioFilterChip from "./LiveScenarioFilterChip";
 import useLiveTrialSelection from "./useLiveTrialSelection";
 
 const LiveScenarioRow = memo(function LiveScenarioRow({
@@ -301,7 +302,7 @@ function LoadingRows() {
  * memoized rows, and wires URL `?trial=` selection with auto-follow and a
  * "Back to the running call" return control.
  */
-export default function LiveScenarioList({
+function LiveScenarioList({
   trials = [],
   totalCount,
   selectedTrialId,
@@ -703,46 +704,15 @@ export default function LiveScenarioList({
             py: 1,
           }}
         >
-          {LIVE_SCENARIO_FILTER_OPTIONS.map((option) => {
-            const isFilterActive = activeFilter === option.id;
-            const optionCount = filterCounts[option.id] ?? 0;
-            return (
-              <Chip
-                key={option.id}
-                size="small"
-                clickable
-                variant={isFilterActive ? "filled" : "outlined"}
-                color={isFilterActive ? option.chipColor : "default"}
-                aria-pressed={isFilterActive}
-                data-testid={`live-scenario-filter-${option.id}`}
-                onClick={() => setActiveFilter(option.id)}
-                label={
-                  <Stack direction="row" alignItems="center" spacing={0.5}>
-                    <Box component="span">{option.label}</Box>
-                    <Box
-                      component="span"
-                      sx={{
-                        fontVariantNumeric: "tabular-nums",
-                        opacity: 0.75,
-                      }}
-                    >
-                      {optionCount}
-                    </Box>
-                  </Stack>
-                }
-                sx={{
-                  borderColor:
-                    isFilterActive && option.chipColor === "default"
-                      ? "border.strong"
-                      : undefined,
-                  color:
-                    isFilterActive && option.chipColor === "default"
-                      ? "text.primary"
-                      : undefined,
-                }}
-              />
-            );
-          })}
+          {LIVE_SCENARIO_FILTER_OPTIONS.map((option) => (
+            <LiveScenarioFilterChip
+              key={option.id}
+              option={option}
+              isActive={activeFilter === option.id}
+              count={filterCounts[option.id] ?? 0}
+              onSelect={setActiveFilter}
+            />
+          ))}
         </Box>
 
         {isSelectedTrialHidden && (
@@ -895,3 +865,5 @@ LiveScenarioList.propTypes = {
   loading: PropTypes.bool,
   sx: PropTypes.oneOfType([PropTypes.object, PropTypes.array]),
 };
+
+export default memo(LiveScenarioList);

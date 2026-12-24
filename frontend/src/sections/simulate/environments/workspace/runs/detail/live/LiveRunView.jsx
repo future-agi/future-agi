@@ -20,8 +20,10 @@ import LiveRunRightPane from "./LiveRunRightPane";
 import LiveScenarioList from "./LiveScenarioList";
 import useLiveTrialSelection from "./useLiveTrialSelection";
 import { LIVE_RUN_COPY } from "./liveRunView.constants";
-import { normalizeLiveCounts } from "./liveRunTiming";
+import { formatElapsedSeconds, normalizeLiveCounts } from "./liveRunTiming";
 import { useLiveRunClock, useLiveRunTime } from "./liveRunClock";
+
+const SCENARIO_LIST_SX = { borderRight: 0 };
 
 function resolveSlot(slot, context) {
   return typeof slot === "function" ? slot(context) : slot;
@@ -134,11 +136,19 @@ LiveRunLoadingShell.propTypes = {
   onBack: PropTypes.func,
 };
 
+function ElapsedTime({ clock }) {
+  return formatElapsedSeconds(useLiveRunTime(clock, "elapsedSeconds"));
+}
+
+ElapsedTime.propTypes = {
+  clock: PropTypes.object.isRequired,
+};
+
 function TimedHeader({ clock, ...header }) {
   return (
     <LiveRunHeader
       {...header}
-      elapsedSeconds={useLiveRunTime(clock, "elapsedSeconds")}
+      elapsed={<ElapsedTime clock={clock} />}
       isStalled={useLiveRunTime(clock, "isStalled")}
     />
   );
@@ -197,6 +207,8 @@ export default function LiveRunView({
     syncUrl: !isControlledSelection,
   });
 
+  const { selectTrial, returnToRunning, runningTrial } = trialSelection;
+
   const activeTrial = useMemo(() => {
     if (isControlledSelection) {
       if (selectedTrialId) {
@@ -221,32 +233,31 @@ export default function LiveRunView({
   const handleSelectTrial = useCallback(
     (callExecutionId) => {
       if (!isControlledSelection) {
-        trialSelection.selectTrial(callExecutionId);
+        selectTrial(callExecutionId);
       }
       if (onSelectTrial) {
         onSelectTrial(callExecutionId);
       }
     },
-    [isControlledSelection, onSelectTrial, trialSelection],
+    [isControlledSelection, onSelectTrial, selectTrial],
   );
 
   const handleReturnToRunning = useCallback(() => {
     if (!isControlledSelection) {
-      trialSelection.returnToRunning();
+      returnToRunning();
       return;
     }
-    if (trialSelection.runningTrial && onSelectTrial) {
-      onSelectTrial(trialSelection.runningTrial.call_execution_id);
+    if (runningTrial && onSelectTrial) {
+      onSelectTrial(runningTrial.call_execution_id);
     }
-  }, [isControlledSelection, onSelectTrial, trialSelection]);
+  }, [isControlledSelection, onSelectTrial, returnToRunning, runningTrial]);
 
   const canReturnToRunning = isControlledSelection
     ? Boolean(
-        trialSelection.runningTrial &&
+        runningTrial &&
           activeTrial &&
           activeTrial.state !== LIVE_TRIAL_STATE.RUNNING &&
-          activeTrial.call_execution_id !==
-            trialSelection.runningTrial.call_execution_id &&
+          activeTrial.call_execution_id !== runningTrial.call_execution_id &&
           onSelectTrial,
       )
     : trialSelection.canReturnToRunning;
@@ -322,7 +333,7 @@ export default function LiveRunView({
       evidence={trialEvidence.evidence}
       isLive={isActiveTrialLive}
       isLoading={trialEvidence.isLoading}
-      isFetching={trialEvidence.isFetching}
+      isFetching={trialEvidence.isRetrying}
       isEvidenceError={isEvidenceError}
       onRetryEvidence={trialEvidence.refetch}
       serverNow={serverNow}
@@ -374,7 +385,7 @@ export default function LiveRunView({
         onSelectTrial: handleSelectTrial,
         onReturnToRunning: handleReturnToRunning,
         canReturnToRunning,
-        runningTrial: trialSelection.runningTrial,
+        runningTrial,
         run,
       })
     ) : (
@@ -390,12 +401,12 @@ export default function LiveRunView({
             : trialSelection.isPinned
         }
         isFollowing={isControlledSelection ? false : trialSelection.isFollowing}
-        runningTrial={trialSelection.runningTrial}
+        runningTrial={runningTrial}
         canReturnToRunning={canReturnToRunning}
         trialNotFoundNotice={trialSelection.trialNotFoundNotice}
         onDismissTrialNotFound={trialSelection.dismissTrialNotFoundNotice}
         loading={isLoading && trials.length === 0}
-        sx={{ borderRight: 0 }}
+        sx={SCENARIO_LIST_SX}
       />
     );
 
@@ -406,7 +417,7 @@ export default function LiveRunView({
         evidence: trialEvidence.evidence,
         stageType: resolvedStage.stageType,
         isLoading: trialEvidence.isLoading,
-        isFetching: trialEvidence.isFetching,
+        isFetching: trialEvidence.isRetrying,
         isError: isEvidenceError,
         onRetry: trialEvidence.refetch,
       })
@@ -416,7 +427,7 @@ export default function LiveRunView({
         evidence={trialEvidence.evidence}
         stageType={resolvedStage.stageType}
         isLoading={trialEvidence.isLoading}
-        isFetching={trialEvidence.isFetching}
+        isFetching={trialEvidence.isRetrying}
         isError={isEvidenceError}
         onRetry={trialEvidence.refetch}
       />

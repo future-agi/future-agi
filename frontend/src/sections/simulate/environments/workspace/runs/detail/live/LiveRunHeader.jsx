@@ -17,7 +17,7 @@ import {
   STOPPABLE_LIVE_RUN_STATUSES,
   formatAgentSummary,
 } from "./liveRunView.constants";
-import { formatElapsedSeconds, normalizeLiveCounts } from "./liveRunTiming";
+import { normalizeLiveCounts } from "./liveRunTiming";
 
 const pulseDot = keyframes`
   0%, 100% { opacity: 1; }
@@ -180,7 +180,7 @@ export default function LiveRunHeader({
   run,
   envName = "",
   executionId,
-  elapsedSeconds = 0,
+  elapsed = null,
   isStalled = false,
   isPaused = false,
   onBack,
@@ -189,7 +189,6 @@ export default function LiveRunHeader({
   epochBarSlot,
 }) {
   const counts = normalizeLiveCounts(run?.counts);
-  const elapsedLabel = formatElapsedSeconds(elapsedSeconds);
   const versions = run?.versions ?? null;
   const agentSummary = formatAgentSummary(run?.agent);
   const metadataParts = [
@@ -317,14 +316,20 @@ export default function LiveRunHeader({
       statusChipBase
     );
 
-  const tooltipSummary = [
+  const countsSummary = [
     LIVE_RUN_COPY.header.doneSummary(counts.done, counts.total),
     `${counts.passed} ${LIVE_RUN_COPY.header.passedLabel}`,
     `${counts.failed} ${LIVE_RUN_COPY.header.failedLabel}`,
     LIVE_RUN_COPY.header.notScoredSummary(counts.not_scored),
-    elapsedLabel,
-    ...metadataParts,
   ].join(" · ");
+  const metadataSummary = metadataParts.map((part) => ` · ${part}`).join("");
+  const tooltipSummary = (
+    <>
+      {`${countsSummary} · `}
+      {elapsed}
+      {metadataSummary}
+    </>
+  );
 
   return (
     <>
@@ -444,10 +449,9 @@ export default function LiveRunHeader({
                   >
                     {counts.failed}
                   </Box>
-                  {` ${LIVE_RUN_COPY.header.failedLabel} · ${LIVE_RUN_COPY.header.notScoredSummary(counts.not_scored)} · ${elapsedLabel}`}
-                  {metadataParts.length > 0
-                    ? ` · ${metadataParts.join(" · ")}`
-                    : ""}
+                  {` ${LIVE_RUN_COPY.header.failedLabel} · ${LIVE_RUN_COPY.header.notScoredSummary(counts.not_scored)} · `}
+                  {elapsed}
+                  {metadataSummary}
                 </Typography>
               </Stack>
             </Tooltip>
@@ -503,7 +507,7 @@ LiveRunHeader.propTypes = {
   }),
   envName: PropTypes.string,
   executionId: PropTypes.string,
-  elapsedSeconds: PropTypes.number,
+  elapsed: PropTypes.node,
   isStalled: PropTypes.bool,
   isPaused: PropTypes.bool,
   onBack: PropTypes.func,

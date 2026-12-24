@@ -48,12 +48,13 @@ const AddNewVersionDrawer = ({
     getValues,
     trigger,
     clearErrors,
+    hasEdits,
   } = useAgentConfigForm(
     createAgentDefinitionSchema({ agentDefinitionId, agentKind }),
     agentDetails,
   );
 
-  const { errors, isSubmitting, isDirty } = formState;
+  const { errors, isSubmitting } = formState;
 
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
 
@@ -65,7 +66,7 @@ const AddNewVersionDrawer = ({
 
   const handleDrawerClose = () => {
     if (isSubmitting) return;
-    if (isDirty) {
+    if (hasEdits()) {
       setConfirmDialogOpen(true);
     } else {
       resetFormAndClose();
