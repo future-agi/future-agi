@@ -97,9 +97,12 @@ class _Target:
     @property
     def run_target_key(self) -> str:
         """The key its training runs are saved under."""
-        if self.lock is not None:
-            return f"env:{self.lock.environment_id}"
-        return f"release:{self.suite_release.id}"
+        from simulate.services.rl_training_runs import run_target_key
+
+        return run_target_key(
+            environment_id=getattr(self.lock, "environment_id", None),
+            suite_release_id=getattr(self.suite_release, "id", None),
+        )
 
 
 def _hosted_target(
