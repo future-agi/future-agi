@@ -183,7 +183,8 @@ class Command(BaseCommand):
             return self._check(versions, org_ids, cutoff)
         if not options["apply"]:
             return self._dry_run(org_ids, cutoff)
-        failed, self.unconfirmed = [], []
+        failed = []
+        self.unconfirmed: list[str] = []
         for org_id in org_ids:
             try:
                 self._migrate(Organization.objects.get(pk=org_id), cutoff)
