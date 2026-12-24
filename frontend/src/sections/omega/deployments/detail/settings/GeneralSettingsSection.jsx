@@ -677,6 +677,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
               label="Webhook secret (shown once)"
               value={webhookSecret}
               testId="github-webhook-secret-reveal"
+              secret
             />
           ) : null}
 

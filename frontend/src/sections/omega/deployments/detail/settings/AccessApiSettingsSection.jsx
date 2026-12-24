@@ -144,6 +144,7 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
           label={`Secret for ${mintedSecret.label} (shown once)`}
           value={mintedSecret.value}
           testId="access-key-secret-reveal"
+          secret
         />
       ) : null}
       {unavailable ? (
@@ -336,6 +337,7 @@ function LegacyAccessTokenCard({ deployment, canManage, onUpdated }) {
           label="New access token (shown once)"
           value={mintedToken}
           testId="legacy-token-reveal"
+          secret
         />
       ) : null}
       {previousUntil ? (
