@@ -70,6 +70,8 @@ def saved_changed(project_id) -> None:
             project_id=str(project_id),
             exc_info=True,
         )
+
+
 # Saved explanations a lookup reads: the newest of the last 30 days.
 SAVED_SINCE = timedelta(days=30)
 SAVED_LIMIT = 200
