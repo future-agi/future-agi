@@ -4,7 +4,8 @@ A topic's sessions, a few every hour, run one model after another, and the
 question is asked days later, read and decided as a run reads and decides it:
 a model taken back after two and a half days, or followed by another, good or
 bad, is named with nearly the whole move on whatever day the question is
-asked, and so is a prompt version or a release at whatever hour it ships; a
+asked, also when the return is recorded as a release or comes through another
+provider, and so is a prompt version or a release at whatever hour it ships; a
 switch on a Friday is not ruled out by a weekend with no session of its own;
 and a question that sets two weeks apart counts the whole second."""
 
@@ -16,7 +17,7 @@ from django.db import connection
 
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
-from tracer.models.why import WhyExplanation
+from tracer.models.why import ChangeMarker, WhyExplanation
 from tracer.services.why import explain, explanations, lanes, topic_series
 from tracer.services.why.collectors import agent as agent_lane
 from tracer.services.why.collectors import model as model_lane
@@ -102,11 +103,11 @@ def _topic(project, key, ran, passing, days=14):
     return topic_series.resolve(project, asked)
 
 
-def _models(ran, days):
+def _models(ran, days, served=lambda hour: "openai"):
     """The model lane's events over the first ``days``, read off the hours as
-    it reads the spans."""
+    it reads the spans, each hour's models from the provider ``served`` it."""
     rows = [
-        {"hour": _hour(hour), "provider": "openai", "model": value, "n": sessions}
+        {"hour": _hour(hour), "provider": served(hour), "model": value, "n": sessions}
         for hour in range(days * 24)
         for value, sessions in ran(hour)
     ]
@@ -176,6 +177,105 @@ def test_a_model_of_two_days_is_named_with_the_whole_move_on_any_day(
     assert {("hour", days) for days in range(10, 15)} | {("day", 10)} <= set(told)
     assert {(way, named) for way, named, _ in told.values()} == {("down", True)}, told
     assert min(part for _, _, part in told.values()) >= 0.9, told
+
+
+@pytest.mark.parametrize("sent", ["from the page", "by a deploy"])
+def test_a_release_rolled_back_is_named_once_the_rollback_is_recorded(
+    observe_project, sent
+):
+    """The team goes back to Agent 1.8 after two and a half days of 1.9, and
+    the release marker of the rollback is named for 1.8: the page's own says
+    it is a rollback, one that a pipeline sends for each deploy does not."""
+    old, new = "Agent 1.8", "Agent 1.9"
+    ran = _one_after_another((0, old), (SHIPPED, new), (GONE, old))
+    metric = _topic(observe_project, "service_version", ran, {old: 18, new: 12})
+    rollback = {"kind_note": "rollback", "previous": new, "current": old}
+    for name, hour, notes in (
+        (new, SHIPPED, {"previous": old, "current": new}),
+        (old, GONE, rollback if sent == "from the page" else {}),
+    ):
+        ChangeMarker.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            kind="release",
+            name=name,
+            at=_hour(hour),
+            source="ui" if name == old and notes else "api",
+            metadata=notes,
+        )
+    told = {}
+    for days in range(10, 15):
+        _, found = agent_lane.collect(observe_project, START, _hour(days * 24), None)
+        assert [event["label"] for event in found] == [new, old]
+        result = _asked(observe_project, metric, "agent", found, days, "hour")
+        compared = result["comparisons"][found[0]["id"]]
+        told[days] = (
+            result["cause_event_id"] == found[0]["id"],
+            round(_explained(result, found[0]), 2),
+            round(compared["effect"] or 0),
+        )
+    assert {named for named, _, _ in told.values()} == {True}, told
+    assert min(part for _, part, _ in told.values()) >= 0.9, told
+    assert {gap for _, _, gap in told.values()} == {-30}, told
+
+
+def test_a_model_gone_back_to_through_another_provider_keeps_the_comparison(
+    observe_project,
+):
+    """gpt-4o answers again after two and a half days, now served by Azure: the
+    model lane reads a new model, and the sessions read the old one."""
+    ran = _one_after_another((0, OLD), (SHIPPED, NEW), (GONE, OLD))
+    metric = _topic(observe_project, "model", ran, {OLD: 18, NEW: 12})
+    told = {}
+    for days in range(10, 15):
+        found = _models(ran, days, lambda hour: "azure" if hour >= GONE else "openai")
+        switch, back = found
+        assert back["ref"] == f"azure/{OLD}" and not model_lane.is_return(back)
+        result = _asked(observe_project, metric, "model", found, days, "hour")
+        told[days] = (
+            result["cause_event_id"] == switch["id"],
+            round(_explained(result, switch), 2),
+        )
+    assert {named for named, _ in told.values()} == {True}, told
+    assert min(part for _, part in told.values()) >= 0.9, told
+
+
+def test_what_ran_before_a_change_is_not_first_seen_after_it():
+    """A return is known by what recorded it, by an earlier change of the same
+    name, or by the model the change took the place of; a model's name counts
+    without its provider."""
+
+    def release(name, hour, **notes):
+        event = lanes.event(
+            "agent", name, _hour(hour), name, agent_lane.FROM_MARKERS, name
+        )
+        return {**event, "metadata": notes}
+
+    def model(ref, hour, **diff):
+        event = lanes.event("model", ref, _hour(hour), ref, "from spans", ref)
+        return {**event, "diff": {**diff, "model": ref} if diff else None}
+
+    def first_seen(event, *lane):
+        return [other["label"] for other in explanations._first_seen(event, lane)]
+
+    shipped = release("Agent 1.9", 10)
+    later = [release("Agent 1.8", 20), release("Agent 2.0", 30)]
+    assert first_seen(shipped, *later) == ["Agent 1.8", "Agent 2.0"]
+    assert first_seen(shipped, release("Agent 1.8", 1), *later) == ["Agent 2.0"]
+    rolled_back = release("Agent 1.8", 20, kind_note="rollback")
+    assert first_seen(shipped, rolled_back, later[1]) == ["Agent 2.0"]
+
+    switch = model("openai/gpt-5.1", 10, replaces="openai/gpt-4o")
+    azure, newer = model("azure/gpt-4o", 20), model("openai/gpt-5.2", 30)
+    assert first_seen(switch, azure, newer) == ["openai/gpt-5.2"]
+    back = model("openai/gpt-4.1", 20, change=model_lane.BACK)
+    assert first_seen(switch, back, newer) == ["openai/gpt-5.2"]
+    # A model an earlier change of the lane replaced ran before this one too.
+    before = model("openai/gpt-4o", 1, replaces="openai/gpt-4.1")
+    assert first_seen(switch, before, model("azure/gpt-4.1", 20), newer) == [
+        "openai/gpt-5.2"
+    ]
 
 
 @pytest.mark.parametrize("lane", ["prompt", "agent"])

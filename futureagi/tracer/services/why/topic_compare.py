@@ -159,6 +159,28 @@ def release_values(event: dict) -> set[str]:
     return {name} if name else set()
 
 
+def values_of(event: dict) -> set[str]:
+    """What names a change of the prompt, model or agent lane: a prompt
+    version's id, a model with and without its provider, a release's name."""
+    if event["kind"] == AGENT:
+        return release_values(event)
+    ref = str(event.get("ref") or "")
+    return model_values(ref) if event["kind"] == MODEL else {ref}
+
+
+def ran_before(project, metric, event: dict, start) -> set[str]:
+    """The values of a model or a release change's lane that the topic's
+    sessions held from ``start`` until the change landed."""
+    rows = (
+        topic_series._facts(project, metric, start, utc(event["at"]))
+        .annotate(level=KeyTextTransform(KEYS[event["kind"]], "attrs"))
+        .values_list("level", flat=True)
+        .order_by()
+        .distinct()
+    )
+    return {str(level) for level in rows if level}
+
+
 def later_values(kind: str, followers) -> set[str]:
     """The values a session holds when it ran a model or a release of
     ``followers``, the changes first seen after the one compared."""
