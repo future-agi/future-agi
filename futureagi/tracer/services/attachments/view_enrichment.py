@@ -31,9 +31,7 @@ def _request_scope(request, project_id):
         return None
 
 
-def _enrich_parents(
-    *, request, project_id, observations, reader, mark_trace_cut=False
-):
+def _enrich_parents(*, request, project_id, observations, reader, mark_trace_cut=False):
     """One bounded authorized batch of (response row, explicit parent) pairs.
 
     Missing explicit workspace fails closed, rather than adopting an older

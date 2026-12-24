@@ -968,9 +968,7 @@ def test_reader_trace_budget_cut_flags_no_span(setup, user, monkeypatch):
     reader = Reader(viewer_for(scope, user), spans)
     target_a = target_for(scope, rows_by_span[span_a][0])
     target_b = target_for(scope, rows_by_span[span_b][0])
-    target_c = ReadTarget(
-        scope, Parent(str(rows_by_span[span_a][0].trace_id), span_c)
-    )
+    target_c = ReadTarget(scope, Parent(str(rows_by_span[span_a][0].trace_id), span_c))
     page = reader.list_authorized(
         object(), (target_a, target_b, target_c), per_parent_limit=64
     )
@@ -1059,9 +1057,7 @@ def test_reader_shown_sentinel_fills_a_denied_slot(setup, user, monkeypatch):
     reader = Reader(viewer_for(scope, user), spans)
     page = reader.list_authorized(object(), (target,), per_parent_limit=64)
     assert len(page) == 64
-    assert any(
-        s.reference["occurrence_id"] == str(ordered[-1].client_id) for s in page
-    )
+    assert any(s.reference["occurrence_id"] == str(ordered[-1].client_id) for s in page)
     assert page.truncation.targets == frozenset()
     assert page.complete is False
 
