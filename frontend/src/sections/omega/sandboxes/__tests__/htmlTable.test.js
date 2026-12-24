@@ -108,8 +108,13 @@ describe("the table in the HTML of a result", () => {
     expect(table.more).toBe(30);
   });
 
-  it.each(["colspan", "rowspan"])("reads a long %s in no time", (name) => {
-    const table = `<table><tr><td>1</td></tr><tr><td ${name}=${" ".repeat(100_000)}>2</td></tr></table>`;
+  it.each([
+    ["colspan", " "],
+    ["rowspan", " "],
+    ["colspan", "\n"],
+    ["rowspan", "\n"],
+  ])("reads a long %s in no time (%j)", (name, blank) => {
+    const table = `<table><tr><td>1</td></tr><tr><td ${name}=${blank.repeat(100_000)}>2</td></tr></table>`;
     const from = performance.now();
     expect(tableOf(table).rows).toHaveLength(2);
     expect(performance.now() - from).toBeLessThan(1000);
