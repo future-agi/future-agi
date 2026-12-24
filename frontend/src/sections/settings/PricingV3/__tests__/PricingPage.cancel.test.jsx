@@ -284,7 +284,9 @@ describe("leaving a paid plan", () => {
     mockGet.mockResolvedValue(ENDING);
     await switchToDeveloper();
 
-    expect(await screen.findByTestId("pending-cancel-notice")).toHaveTextContent(
+    expect(
+      await screen.findByTestId("pending-cancel-notice"),
+    ).toHaveTextContent(
       "Your Team plan stays active until Nov 1, 2027 and does not renew.",
     );
   });
@@ -329,7 +331,9 @@ describe("leaving a paid plan", () => {
   it("shows the renewal, and no end, while the plan is not cancelled", async () => {
     await renderPlans(v2Reply("team"));
     expect(screen.getByText(/Renews 2027-11-01/)).toBeInTheDocument();
-    expect(screen.queryByTestId("pending-cancel-notice")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("pending-cancel-notice"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Keep my plan" }),
     ).not.toBeInTheDocument();

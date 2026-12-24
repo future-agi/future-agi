@@ -1404,9 +1404,9 @@ export default function PricingPage() {
   });
 
   const addonMutation = useMutation({
-    mutationFn: (plan) => axios.post(endpoints.settings.v2.addAddon, { plan }),
     meta: { errorHandled: true },
     onMutate: () => setCardProblem(null),
+    mutationFn: (plan) => axios.post(endpoints.settings.v2.addAddon, { plan }),
     onSuccess: (res) => {
       const result = res.data?.result;
       enqueueSnackbar(`${result?.plan || "Add-on"} add-on activated!`, {
@@ -1765,6 +1765,12 @@ export default function PricingPage() {
         />
       )}
 
+      {planChangeLocked && (
+        <Alert severity="info" sx={{ mb: 3 }}>
+          {planChangeLockedReason}
+        </Alert>
+      )}
+
       {/* Also with a contract, which hides the line of the current plan. */}
       {planIsEnding && !planChangeLocked && (
         <PendingCancelNotice
@@ -1788,12 +1794,6 @@ export default function PricingPage() {
           }
           sx={{ mb: 3 }}
         />
-      )}
-
-      {planChangeLocked && (
-        <Alert severity="info" sx={{ mb: 3 }}>
-          {planChangeLockedReason}
-        </Alert>
       )}
 
       {/* Custom pricing banner + details */}
