@@ -1401,6 +1401,31 @@ describe("What changed", () => {
     expect(screen.queryByText(UNEXPLAINED)).toBeNull();
   });
 
+  it("lists an answer of too few to tell under Not enough data, not as a run that broke", async () => {
+    const few = row({
+      id: "few",
+      family: null,
+      confidence: null,
+      headline: "Too few to tell",
+      window: NOV_18,
+    });
+    listed([few, ROWS[3]]);
+    server.details = {
+      few: snapshot(few, {
+        series: MOVED_SERIES([90, 90, 100, 100]),
+        change: { onset: null, segments: [{ mean: 90 }], is_noise: true },
+        sources: [],
+      }),
+    };
+    renderPage();
+    await screen.findByRole("region", { name: "Not enough data" });
+    const [answer] = rowsIn("Not enough data");
+    expect(within(answer).getByTestId("why-row-line")).toHaveTextContent(
+      "Too few to tell",
+    );
+    expect(rowsIn("In progress or failed")).toHaveLength(1);
+  });
+
   it("reads again a snapshot kept from before its run finished", async () => {
     listed([ROWS[0]]);
     const client = newClient();

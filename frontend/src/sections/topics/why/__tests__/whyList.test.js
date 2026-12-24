@@ -460,7 +460,30 @@ describe("readMove and the moved group", () => {
     );
     // Not read yet: it stays with the moves until its snapshot says.
     expect(ids(groups[GROUP.MOVED])).toEqual(["moved", "unread-yet"]);
-    expect(ids(groups[GROUP.UNFINISHED])).toEqual(["empty"]);
+    expect(ids(groups[GROUP.TOO_FEW])).toEqual(["empty"]);
+    expect(groups[GROUP.UNFINISHED]).toEqual([]);
+  });
+
+  it("keeps an answer of too few to tell apart from the runs that broke", () => {
+    const tooFew = {
+      result: {
+        family: null,
+        change: { ...moving.result.change, is_noise: true, thin: true },
+        verdict: { kind: "noise", headline: "Too few to tell" },
+      },
+    };
+    const groups = groupExplanations(
+      [
+        row({ id: "few", family: null, headline: "Too few to tell" }),
+        row({ id: "broke", status: "failed", family: null, headline: null }),
+        row({ id: "working", status: "running", family: null, headline: null }),
+      ],
+      null,
+      new Map([["few", tooFew]]),
+    );
+    expect(ids(groups[GROUP.TOO_FEW])).toEqual(["few"]);
+    expect(ids(groups[GROUP.UNFINISHED])).toEqual(["broke", "working"]);
+    expect(GROUP_TITLE[GROUP.TOO_FEW]).toBe("Not enough data");
   });
 
   it("counts the moves as the server's changes summary does", () => {
@@ -539,7 +562,7 @@ describe("readMove and the moved group", () => {
       "no-time",
       "filters-a",
     ]);
-    expect(ids(groups[GROUP.UNFINISHED])).toEqual(["unread"]);
+    expect(ids(groups[GROUP.TOO_FEW])).toEqual(["unread"]);
     expect(ids(groups[GROUP.NOISE])).toEqual(["noise"]);
   });
 });

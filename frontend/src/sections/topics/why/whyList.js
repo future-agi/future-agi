@@ -190,6 +190,7 @@ export const GROUP = Object.freeze({
   NO_EFFECT: "no_effect",
   UNEXPLAINED: "unexplained",
   NOISE: "noise",
+  TOO_FEW: "too_few",
   UNFINISHED: "unfinished",
   HISTORY: "history",
 });
@@ -202,6 +203,7 @@ export const GROUP_ORDER = [
   GROUP.NO_EFFECT,
   GROUP.UNEXPLAINED,
   GROUP.NOISE,
+  GROUP.TOO_FEW,
   GROUP.UNFINISHED,
   GROUP.HISTORY,
 ];
@@ -211,6 +213,7 @@ export const GROUP_TITLE = {
   [GROUP.NO_EFFECT]: "No effect found",
   [GROUP.UNEXPLAINED]: "Not tied to a number",
   [GROUP.NOISE]: "Not a real change",
+  [GROUP.TOO_FEW]: "Not enough data",
   [GROUP.UNFINISHED]: "In progress or failed",
   [GROUP.HISTORY]: "Saved history",
 };
@@ -219,6 +222,7 @@ export const GROUP_TITLE = {
 export const GROUP_TIP = {
   [GROUP.UNEXPLAINED]: "Changes no explanation names as moving a number",
   [GROUP.NOISE]: "Moves inside the normal range",
+  [GROUP.TOO_FEW]: "Finished with too few readings to say if the number moved",
 };
 
 /** The empty list's title when the days it covers had no change. */
@@ -294,9 +298,9 @@ export function readMove(snapshot) {
  * - "Moved your numbers": every other completed one, also one whose cause
  *   was not found (the number still moved), once its snapshot is read only
  *   when it read a number moving (readMove);
- * - "In progress or failed": still working, failed, or completed with no
- *   number read to explain ("No topic readings"), which has no number to
- *   show among the moves;
+ * - "Not enough data": completed with no number read to explain ("Too few to
+ *   tell", "No topic readings"), which has none to show among the moves;
+ * - "In progress or failed": still working, or failed;
  * - "Not tied to a number" holds the changes no explanation names as moving
  *   one. The list holds explanations, not changes, so nothing is put there:
  *   the page fills it from the change events.
@@ -323,7 +327,7 @@ export function groupExplanations(rows, since = null, snapshots = null) {
     } else if (row.family === "noise") {
       groups[GROUP.NOISE].push(row);
     } else if (snapshot && !readMove(snapshot)) {
-      groups[GROUP.UNFINISHED].push(row);
+      groups[GROUP.TOO_FEW].push(row);
     } else {
       moved.push(moveRun(row, snapshot, at));
     }

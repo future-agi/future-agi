@@ -1403,7 +1403,7 @@ export default function WhyListPage() {
         </Box>
       );
     }
-    if (group === GROUP.UNFINISHED) {
+    if (group === GROUP.UNFINISHED || group === GROUP.TOO_FEW) {
       return (
         <Box component="ul" sx={{ m: 0, p: 0 }}>
           {groups[group].map((row) => (
