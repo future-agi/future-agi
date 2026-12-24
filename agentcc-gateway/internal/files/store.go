@@ -1,28 +1,35 @@
 package files
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 // DefaultFileTTL is how long files are retained in a shared Redis store.
 const DefaultFileTTL = 7 * 24 * time.Hour
 
-// SharedLimits bounds what a Redis-backed store keeps. Every gateway replica
-// uses the same Redis, so one large file, or one organization's uploads, must
-// not be able to stall it or fill it for everyone else.
+// SharedLimits bounds what a store in Redis or in a folder keeps. Every gateway
+// replica uses the same Redis, so one large file, or one organization's uploads,
+// must not be able to stall it or fill it for everyone else.
 type SharedLimits struct {
-	// MaxFileBytes is the largest file the shared store accepts.
+	// MaxFileBytes is the largest file the store accepts.
 	MaxFileBytes int64
-	// MaxOrgBytes is the most file content one organization keeps in the
-	// shared store at once. Deleted and expired files no longer count.
+	// MaxOrgBytes is the most that one organization keeps in the store at
+	// once: file content in Redis, space on the disk in a folder. Deleted and
+	// expired files no longer count.
 	MaxOrgBytes int64
+	// MaxOrgFiles is the most files one organization keeps in a folder.
+	MaxOrgFiles int
 }
 
 // DefaultSharedLimits applies to NewRedisStore and NewRedisStoreWithTTL.
@@ -62,11 +69,21 @@ type StoredFile struct {
 	Content []byte
 }
 
-// Store is a thread-safe file store backed by either process memory or Redis.
+// OpenFile is a stored file to send: Content gives Size bytes, from the disk
+// piece by piece when the store keeps them there. The caller closes it.
+type OpenFile struct {
+	Meta    models.FileObject
+	Size    int64
+	Content io.ReadCloser
+}
+
+// Store is a thread-safe file store backed by process memory, a folder on disk
+// or Redis.
 type Store struct {
 	mu     sync.RWMutex
 	files  map[string]*StoredFile
 	redis  *redisBackend
+	dir    *statedir.Dir
 	limits SharedLimits
 }
 
@@ -105,12 +122,9 @@ func (s *Store) Shared() bool {
 	return s.redis != nil
 }
 
-// Limits returns the size limits a shared store enforces; an in-memory store
-// has none (zero values).
+// Limits returns the size limits the store enforces; an in-memory store has
+// none (zero values).
 func (s *Store) Limits() SharedLimits {
-	if s.redis == nil {
-		return SharedLimits{}
-	}
 	return s.limits
 }
 
@@ -121,8 +135,9 @@ func (s *Store) Upload(orgID, filename, purpose string, content []byte) *models.
 }
 
 // UploadErr stores a file and returns its metadata or a *StoreError on backend
-// failure. A shared store returns ErrFileTooLarge or ErrOrgStorageFull, and
-// stores nothing, when the file is over its limits.
+// failure. A store with limits returns ErrFileTooLarge, ErrOrgStorageFull,
+// ErrTooManyFiles or ErrStorageFull, and stores nothing, when the file is over
+// them.
 func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*models.FileObject, error) {
 	if s.redis != nil {
 		if s.limits.MaxFileBytes > 0 && int64(len(content)) > s.limits.MaxFileBytes {
@@ -133,7 +148,10 @@ func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*mod
 		}
 	}
 	id := generateFileID()
-	data := append([]byte(nil), content...)
+	data := content
+	if s.dir == nil {
+		data = bytes.Clone(content)
+	}
 	now := time.Now()
 
 	meta := models.FileObject{
@@ -158,6 +176,12 @@ func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*mod
 
 	if s.redis != nil {
 		if err := s.redis.upload(stored, s.limits.MaxOrgBytes); err != nil {
+			return nil, err
+		}
+		return &meta, nil
+	}
+	if s.dir != nil {
+		if err := s.uploadToDir(stored); err != nil {
 			return nil, err
 		}
 		return &meta, nil
@@ -189,23 +213,71 @@ func (s *Store) Get(id, orgID string) *StoredFile {
 	return f
 }
 
-// GetErr retrieves a file by ID with org isolation, returning a *StoreError on backend failure.
+// GetErr retrieves a file by ID with org isolation, returning a *StoreError on
+// backend failure. It reads the whole file: see MetaErr and OpenErr.
 func (s *Store) GetErr(id, orgID string) (*StoredFile, error) {
 	if s.redis != nil {
 		return s.redis.get(id, orgID)
 	}
+	f := s.inMemory(id, orgID)
+	if f == nil || s.dir == nil {
+		return f, nil
+	}
+	open, err := s.openFromDir(f)
+	if open == nil || err != nil {
+		return nil, err
+	}
+	defer open.Content.Close()
+	content, err := io.ReadAll(open.Content)
+	if err != nil {
+		return nil, fmt.Errorf("file store get: %w", err)
+	}
+	return &StoredFile{Meta: f.Meta, OrgID: f.OrgID, Content: content}, nil
+}
 
+// inMemory is what memory holds of a file that belongs to orgID exactly: all of
+// it, or without the content when that is in a folder.
+func (s *Store) inMemory(id, orgID string) *StoredFile {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if f := s.files[id]; f != nil && f.OrgID == orgID {
+		return f
+	}
+	return nil
+}
 
-	f := s.files[id]
+// MetaErr is GetErr for a file's details. Only Redis is asked for them.
+func (s *Store) MetaErr(id, orgID string) (*models.FileObject, error) {
+	var f *StoredFile
+	if s.redis == nil {
+		f = s.inMemory(id, orgID)
+	} else {
+		var err error
+		if f, err = s.redis.get(id, orgID); err != nil {
+			return nil, err
+		}
+	}
 	if f == nil {
 		return nil, nil
 	}
-	if f.OrgID != orgID {
+	meta := f.Meta
+	return &meta, nil
+}
+
+// OpenErr is GetErr for a file that is sent on: one in a folder is read as the
+// caller reads it.
+func (s *Store) OpenErr(id, orgID string) (*OpenFile, error) {
+	if s.dir != nil {
+		if f := s.inMemory(id, orgID); f != nil {
+			return s.openFromDir(f)
+		}
 		return nil, nil
 	}
-	return f, nil
+	f, err := s.GetErr(id, orgID)
+	if f == nil || err != nil {
+		return nil, err
+	}
+	return &OpenFile{Meta: f.Meta, Size: int64(len(f.Content)), Content: io.NopCloser(bytes.NewReader(f.Content))}, nil
 }
 
 // List returns the files that belong to orgID exactly ("" lists only no-org
@@ -251,15 +323,19 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 		return s.redis.delete(id, orgID)
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	f := s.files[id]
+	f := s.inMemory(id, orgID)
 	if f == nil {
 		return false, nil
 	}
-	if f.OrgID != orgID {
-		return false, nil
+	if s.dir != nil {
+		if err := s.dir.Delete(statedir.Name(id)); err != nil {
+			return false, fmt.Errorf("file store delete: %w", err)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.files[id] == nil {
+		return false, nil // another call deleted it meanwhile
 	}
 	delete(s.files, id)
 	return true, nil

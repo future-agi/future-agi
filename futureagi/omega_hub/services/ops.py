@@ -55,6 +55,16 @@ def alerts(*, now=None) -> list[dict]:
                 "bundles": int(current["omega_hub_bundle_locks_overdue"]),
             }
         )
+    if current["omega_hub_email_outbox_dead_1h"]:
+        result.append(
+            {
+                "id": "omega_hub_email_dead",
+                "severity": "warning",
+                "message": "Hub emails were given up after every attempt, so the people they are for were not told. List and replay them with `manage.py omega_hub_outbox`",
+                "lastHour": int(current["omega_hub_email_outbox_dead_1h"]),
+                "waitingForReplay": int(current["omega_hub_email_outbox_dead"]),
+            }
+        )
     oldest = (
         Report.objects.filter(reason=Report.Reason.SECURITY, status=Report.Status.OPEN)
         .order_by("created_at")

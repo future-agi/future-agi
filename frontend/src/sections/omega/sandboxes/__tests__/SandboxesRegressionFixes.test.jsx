@@ -342,11 +342,12 @@ describe("Omit null/undefined/unchanged gpu on resize and update", () => {
     // CLI preview must not show `--gpu none`
     expect(screen.queryByText(/--gpu none/i)).toBeNull();
 
+    fireEvent.mouseDown(screen.getByLabelText("Memory"));
+    fireEvent.click(screen.getByRole("option", { name: "8 GiB" }));
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     await waitFor(() => expect(resize).toHaveBeenCalledTimes(1));
     expect(resize).toHaveBeenLastCalledWith("sbx_cpu_only", {
-      cpu: 2,
-      memoryMb: 4096,
+      memoryMb: 8192,
     });
     expect("gpu" in resize.mock.calls[0][1]).toBe(false);
 
@@ -357,8 +358,6 @@ describe("Omit null/undefined/unchanged gpu on resize and update", () => {
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     await waitFor(() => expect(resize).toHaveBeenCalledTimes(2));
     expect(resize).toHaveBeenLastCalledWith("sbx_cpu_only", {
-      cpu: 2,
-      memoryMb: 4096,
       gpu: "A10G",
     });
   });
@@ -384,6 +383,8 @@ describe("Omit null/undefined/unchanged gpu on resize and update", () => {
     expect(panel.textContent).toContain("omega sandbox resize sbx_non_gpu");
 
     // Response with no server limits -> receipt does NOT fabricate requested limits or client billed rate
+    fireEvent.mouseDown(screen.getByLabelText("Memory"));
+    fireEvent.click(screen.getByRole("option", { name: "2 GiB" }));
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     const ackReceipt = await screen.findByTestId("resize-receipt");
     expect(ackReceipt).toHaveTextContent(/acknowledged/i);
@@ -429,7 +430,7 @@ describe("Omit null/undefined/unchanged gpu on resize and update", () => {
     });
     fireEvent.click(screen.getByTestId("resize-apply-button"));
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toEqual({ cpu: 2, memoryMb: 4096, gpu: null });
+    expect(bodies[0]).toEqual({ gpu: null });
 
     // Select H200 or B200 (both present) and hit 422 quota_exceeded
     fireEvent.change(screen.getByTestId("resize-gpu-select"), {

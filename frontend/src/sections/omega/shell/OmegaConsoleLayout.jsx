@@ -33,13 +33,17 @@ export default function OmegaConsoleLayout({ children }) {
 
   return (
     <OmegaConsoleChromeContext.Provider value={chrome}>
-      <TwoFactorBanner />
       <SosModeBanner />
+      {/* As tall as the window, and the page never scrolls: a notice above the
+          Console stands inside this column and takes its height from the
+          Console, never beside it. */}
       <Box
         data-testid="omega-console-layout"
         data-frame-shown={frameShown ? "true" : "false"}
         sx={{
           height: "100vh",
+          // Less a phone browser's own bars.
+          "@supports (height: 100dvh)": { height: "100dvh" },
           width: 1,
           minWidth: 0,
           display: "flex",
@@ -48,6 +52,7 @@ export default function OmegaConsoleLayout({ children }) {
           overflow: "hidden",
         }}
       >
+        <TwoFactorBanner />
         {!frameShown && (
           <Stack
             direction="row"
