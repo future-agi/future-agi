@@ -2,7 +2,11 @@
 import React from "react";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  QueryObserver,
+} from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { creditKeys } from "../api";
 import { useCheckoutReturn } from "../useCheckoutReturn";
@@ -115,6 +119,36 @@ describe("checkout return on the central ledger", () => {
       keys.forEach((key) =>
         expect(h.client.getQueryData(key)).toEqual({ refreshed: true }),
       );
+    },
+  );
+
+  it.each([
+    ["is read again", () => Promise.resolve({ invoices: ["paid"] })],
+    ["fails", () => Promise.reject(new Error("down"))],
+    ["never answers", () => new Promise(() => {})],
+  ])(
+    "reads the invoice list again and does not wait for it: it %s",
+    async (_what, answer) => {
+      const h = mount();
+      const queryKey = ["v2-invoices"];
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce({ invoices: [] })
+        .mockImplementation(answer);
+      const list = new QueryObserver(h.client, { queryKey, queryFn: read });
+      const stop = list.subscribe(() => {});
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      state.status.mockResolvedValue({ credited: true });
+      h.render();
+
+      await waitFor(() =>
+        expect(state.announce).toHaveBeenCalledWith(
+          "Credits added to your AI Gateway balance.",
+          { variant: "success" },
+        ),
+      );
+      expect(read).toHaveBeenCalledTimes(2);
+      stop();
     },
   );
 

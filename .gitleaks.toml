@@ -116,6 +116,7 @@ id = "aws-access-token"
 [[rules.allowlists]]
 description = "Synthetic AWS key fixtures in secret-redaction tests"
 paths = [
+    '''^agentcc-gateway/internal/guardrails/legacy_function_call_test\.go$''',
     '''^agentcc-gateway/internal/guardrails/request_tool_calls_test\.go$''',
     '''^agentcc-gateway/internal/privacy/credentials_test\.go$''',
 ]

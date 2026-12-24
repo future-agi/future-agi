@@ -117,7 +117,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
             }
           : row,
       ),
-    [config, mcpStatus, statusError, runtimeOff, mcpTools],
+    [config, mcpStatus, statusError, mcpTools, runtimeOff],
   );
   const shown = useMemo(() => filterServers(rows, filters), [rows, filters]);
   const open = rows.find((row) => row.id === openId) || null;

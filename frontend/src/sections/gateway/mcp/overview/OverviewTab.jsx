@@ -167,7 +167,8 @@ export default function OverviewTab({ gatewayId }) {
     () => (statusError ? null : toolCountsByServer(tools)),
     [statusError, tools],
   );
-  const toolsUnknown = statusError || toolsError;
+  // A list that was never read (the browser is offline) is no count of 0.
+  const toolsUnknown = statusError || toolsError || !Array.isArray(tools);
   // One page of the last day's calls: a full page is a floor ("100+").
   const since = useMemo(() => new Date(Date.now() - DAY_MS).toISOString(), []);
   const callsQuery = useMCPToolCalls(
@@ -279,7 +280,7 @@ export default function OverviewTab({ gatewayId }) {
             }),
             kpi({
               label: "Tools",
-              value: toolsUnknown ? COUNT_UNKNOWN : (tools || []).length,
+              value: toolsUnknown ? COUNT_UNKNOWN : tools.length,
               hint: toolsUnknown
                 ? "Refresh needed"
                 : `from ${plural(toolCounts?.size, "server")}`,
@@ -386,7 +387,12 @@ export default function OverviewTab({ gatewayId }) {
                       color="text.secondary"
                       sx={{ overflowWrap: "anywhere" }}
                     >
-                      {`${urlHost(configured[id]?.url)}${toolCount == null ? "" : ` · ${plural(toolCount, "tool")}`}`}
+                      {[
+                        urlHost(configured[id]?.url),
+                        toolCount !== null && plural(toolCount, "tool"),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </Typography>
                     {row?.last_error && (
                       <Typography

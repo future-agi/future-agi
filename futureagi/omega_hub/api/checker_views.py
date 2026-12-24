@@ -50,6 +50,7 @@ class JobContextView(CheckerView):
                 name=data.get("name"),
                 version=data.get("version"),
                 remix_of=data.get("remixOf"),
+                file_hashes=data.get("fileHashes"),
             )
         )
 

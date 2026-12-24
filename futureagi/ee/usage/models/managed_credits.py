@@ -67,6 +67,10 @@ class ManagedCreditEntryQuerySet(models.QuerySet):
     delete.queryset_only = True  # type: ignore[attr-defined]
 
 
+# The default low-balance level is this part of ``last_credit_micros``: 20%.
+LOW_BALANCE_DEFAULT_DIVISOR = 5
+
+
 class ManagedCreditAccount(models.Model):
     """Running totals for one org: ``available = granted - spent - held``.
 
@@ -86,7 +90,17 @@ class ManagedCreditAccount(models.Model):
     version = models.BigIntegerField(default=0)
     gateway_acked_version = models.BigIntegerField(default=0)
 
+    # The level an admin set; null uses the default, 20% of the last credit.
     low_balance_threshold_micros = models.BigIntegerField(null=True, blank=True)
+    # db_default: pods still on the old code insert accounts without it.
+    low_balance_alert_enabled = models.BooleanField(default=True, db_default=True)
+    # The mail for the present low period is sent. A balance back at the level
+    # clears it.
+    low_balance_alerted = models.BooleanField(default=False, db_default=False)
+    # The last top-up, or the last grant of an org that never topped up; 0 when
+    # there is neither. The ledger write keeps it, so a debit needs no query to
+    # know the default. NULL: an older account, not looked up yet.
+    last_credit_micros = models.BigIntegerField(null=True, blank=True)
     autoreload_enabled = models.BooleanField(default=False)
     autoreload_threshold_micros = models.BigIntegerField(null=True, blank=True)
     autoreload_amount_micros = models.BigIntegerField(null=True, blank=True)
@@ -155,6 +169,27 @@ class ManagedCreditAccount(models.Model):
                 name="managed_credit_account_billing_path",
             ),
         ]
+
+    @property
+    def low_balance_default_micros(self) -> int | None:
+        """The default low-balance level; None before the first credit."""
+        credit = self.last_credit_micros
+        if credit is None:
+            credit = self.find_last_credit_micros()
+        return credit // LOW_BALANCE_DEFAULT_DIVISOR or None
+
+    def find_last_credit_micros(self) -> int:
+        """``last_credit_micros`` from the ledger entries, for a NULL value."""
+        amounts = (
+            ManagedCreditEntry.objects.filter(organization_id=self.organization_id)
+            .order_by("-created_at", "-id")
+            .values_list("amount_micros", flat=True)
+        )
+        return (
+            amounts.filter(kind=ManagedCreditEntry.Kind.TOPUP).first()
+            or amounts.filter(kind=ManagedCreditEntry.Kind.GRANT).first()
+            or 0
+        )
 
     def __str__(self):
         return (
