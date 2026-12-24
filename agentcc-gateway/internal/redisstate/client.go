@@ -115,6 +115,8 @@ func NewResilientClient(cfg Config) (*Client, bool, error) {
 		DialTimeout:  cfg.Timeout,
 		ReadTimeout:  cfg.Timeout,
 		WriteTimeout: cfg.Timeout,
+		// As in NewClient: a store's own time limit ends its call.
+		ContextTimeoutEnabled: true,
 	})
 
 	cb := newCircuitBreaker(3, 15*time.Second)
@@ -150,8 +152,10 @@ func (c *Client) SetCooldown(d time.Duration) {
 // Redis returns the underlying go-redis client for direct use.
 func (c *Client) Redis() redis.UniversalClient { return c.rdb }
 
-// Available returns true if the circuit breaker is not open.
-func (c *Client) Available() bool { return c.breaker.allow() }
+// Available reports whether the next Do may reach Redis: the breaker is closed,
+// or its cooldown is over. Only Do takes the one probe that is let through
+// then, so a caller that asks first does not use up its own probe.
+func (c *Client) Available() bool { return !c.breaker.open() }
 
 // Do executes fn, recording success/failure in the circuit breaker.
 // Returns ErrCircuitOpen if the breaker is open.
@@ -286,8 +290,9 @@ func (cb *circuitBreaker) open() bool {
 	if cb == nil || cb.failures.Load() < cb.threshold {
 		return false
 	}
+	// Without an opening time (0) no cooldown runs yet: the next allow starts it.
 	opened := cb.openedAt.Load()
-	return opened == 0 || time.Since(time.Unix(0, opened)) < cb.cooldown
+	return time.Since(time.Unix(0, opened)) < cb.cooldown
 }
 
 func (cb *circuitBreaker) recordSuccess() {
