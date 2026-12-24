@@ -7,6 +7,7 @@ import {
   omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
   openOmegaStream as sharedOpenOmegaStream,
+  requireList,
 } from "src/sections/omega/shared";
 import {
   isCustomerSafe,
@@ -1200,7 +1201,9 @@ function attachAuthProxyMeta(body) {
         (body) => body.folder,
       ),
     snapshots: (id) =>
-      omegaJson(sandboxRoutes.snapshots(id)).then((body) => body.snapshots),
+      omegaJson(sandboxRoutes.snapshots(id)).then((body) =>
+        requireList(body, "snapshots"),
+      ),
     snapshot: (id, { idempotencyKey } = {}) =>
       post(sandboxRoutes.snapshots(id), undefined, idempotencyKey).then(
         (body) => body.snapshot,

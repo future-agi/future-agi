@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -12,7 +12,6 @@ import LoadingButton from "@mui/lab/LoadingButton";
 import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
-import { requireList } from "src/sections/omega/shared";
 
 import { useSandboxMutation } from "../api/queries";
 import { formatDateTime } from "../lib/format";
@@ -25,6 +24,7 @@ import {
   stillOld,
   wrongNumber,
 } from "../lib/oldSnapshots";
+import useStartOnce from "./useStartOnce";
 
 const wasOrWere = (n) => (n === 1 ? "was" : "were");
 /** Each different reason once. */
@@ -35,12 +35,15 @@ const reasons = (list) =>
 function failedLine({ failed, unknown, left, stopped }) {
   if (failed.length + unknown.length === 0)
     return `${countSnapshots(left)} ${wasOrWere(left)} not tried: ${sandboxErrorText(stopped)}`;
+  const why = stopped ? sandboxErrorText(stopped) : "";
+  const isSaid = reasons([...failed, ...unknown]).includes(why);
   return [
     failed.length > 0 &&
       `${countSnapshots(failed.length)} could not be deleted: ${reasons(failed)}`,
     unknown.length > 0 &&
       `It is not known whether ${countSnapshots(unknown.length)} ${wasOrWere(unknown.length)} deleted: ${reasons(unknown)}`,
-    left > 0 && `The other ${left} ${wasOrWere(left)} not tried.`,
+    left > 0 &&
+      `The other ${left} ${wasOrWere(left)} not tried${isSaid ? "." : `: ${why}`}`,
   ]
     .filter(Boolean)
     .join(" ");
@@ -62,17 +65,11 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
   // Null while the list is read, before anything is deleted.
   const [progress, setProgress] = useState(null);
   const [before, setBefore] = useState({ deleted: 0, unknown: false });
-  // A second click can come before the button is locked.
-  const running = useRef(false);
   // Never more than was chosen: a snapshot taken since is not added.
   const { targets } = stillOld(chosen, snapshots, numbers);
   const remove = useSandboxMutation(
     async (api) => {
-      const list = async () =>
-        requireList(
-          { snapshots: await api.snapshots(sandbox.id) },
-          "snapshots",
-        );
+      const list = () => api.snapshots(sandbox.id);
       setProgress(null);
       // The list on the page may be old, and this can't be undone.
       const now = stillOld(targets, await list(), numbers);
@@ -86,6 +83,8 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
       return { ...result, gone: result.gone + now.gone, kept: now.kept };
     },
     {
+      // Without a connection it fails now, and doesn't start by itself later.
+      networkMode: "always",
       onSuccess: (result) => {
         if (isUnfinished(result)) {
           setBefore(({ deleted }) => ({
@@ -101,15 +100,7 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
       },
     },
   );
-  const start = () => {
-    if (running.current) return;
-    running.current = true;
-    remove.mutate(undefined, {
-      onSettled: () => {
-        running.current = false;
-      },
-    });
-  };
+  const start = useStartOnce(remove);
   const unfinished = isUnfinished(remove.data);
   const oldest = targets[targets.length - 1];
   const total = countSnapshots(targets.length);
