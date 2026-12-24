@@ -348,6 +348,7 @@ var reservedMetadataKeys = setOf(
 	"stream_outcome", // Gateway-written cancelled stream marker
 	metadataErrorKey, // a malformed x-agentcc-metadata header's flag (parseMetadataHeader)
 	"endpoint_type", "endpoint_format", "translation_drops",
+	"responses_store", // canonical /v1/responses streaming store opt-out flag set by the handler
 
 	// Gmail connector trigger target keys (connectortriggers/gmail_poller.go):
 	// the gateway reads the mailbox user and label from them, so a caller
