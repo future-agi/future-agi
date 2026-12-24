@@ -22,7 +22,12 @@ from temporalio.testing import ActivityEnvironment
 
 from agentic_eval.core_evals.fi_utils import token_count_helper
 from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
-from model_hub.models.choices import DatasetSourceChoices, SourceChoices
+from model_hub.models.choices import (
+    CellStatus,
+    DatasetSourceChoices,
+    SourceChoices,
+    StatusType,
+)
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import AgentDefinition, Scenarios
 from simulate.models.scenario_graph import ScenarioGraph
@@ -482,6 +487,69 @@ def test_the_helper_flags_only_a_cost_that_is_unknown():
     assert activities._usage_cost(None) == (0, {})
     # A total of None with no source is a missing price, not a flagged one.
     assert activities._usage_cost({"total_cost": None}) == (0, {})
+
+
+SYNTHETIC_AGENT_MODULE = "ee.agenthub.synthetic_data_agent.synthetic_data_agent"
+
+
+def _create_dataset_scenario(world):
+    return activities._create_dataset_scenario_sync(
+        str(world.user.id),
+        str(world.scenario.id),
+        {"dataset_id": str(world.dataset.id), "source_type": "agent_definition"},
+    )
+
+
+@pytest.mark.integration
+def test_a_failed_dataset_scenario_leaves_nothing_loading(
+    usage_events, dataset_world, scenario_rows, monkeypatch
+):
+    scenario_rows.row = dataset_world.scenario
+
+    def no_provider(*args, **kwargs):
+        raise RuntimeError("The api_key client option must be set")
+
+    monkeypatch.setattr(
+        sys.modules[SYNTHETIC_AGENT_MODULE], "SyntheticDataAgent", no_provider
+    )
+
+    result = _create_dataset_scenario(dataset_world)
+
+    assert result["status"] == "FAILED"
+    copy = dataset_world.scenario.dataset
+    assert copy.id != dataset_world.dataset.id
+    statuses = dict(Column.objects.filter(dataset=copy).values_list("name", "status"))
+    assert statuses.pop("input") == StatusType.COMPLETED.value
+    assert statuses == dict.fromkeys(
+        ("persona", "situation", "outcome", "conversation_branch", "branch_category"),
+        StatusType.FAILED.value,
+    )
+    cells = Cell.objects.filter(dataset=copy)
+    assert not cells.filter(status=CellStatus.RUNNING.value).exists()
+    assert cells.get(column__name="input").status == CellStatus.PASS.value
+
+
+@pytest.mark.integration
+def test_a_branch_that_failed_leaves_nothing_loading_in_a_finished_scenario(
+    usage_events, dataset_world, scenario_rows, monkeypatch
+):
+    scenario_rows.row = dataset_world.scenario
+
+    async def refused(self, payload, **kwargs):
+        raise RuntimeError("The model refused")
+
+    monkeypatch.setattr(
+        sys.modules[SYNTHETIC_AGENT_MODULE].SyntheticDataAgent,
+        "generate_column_data",
+        refused,
+    )
+
+    result = _create_dataset_scenario(dataset_world)
+
+    assert result["status"] == "COMPLETED", result
+    cells = Cell.objects.filter(dataset=dataset_world.scenario.dataset)
+    assert not cells.filter(status=CellStatus.RUNNING.value).exists()
+    assert cells.get(column__name="persona").status == CellStatus.ERROR.value
 
 
 def _usage_event_senders():

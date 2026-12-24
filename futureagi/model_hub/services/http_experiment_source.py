@@ -1208,7 +1208,7 @@ def create_http_output_column(experiment, source):
     return column
 
 
-def bind_http_submission(experiment, admission_id, *, retry=False):
+def bind_http_submission(experiment, admission_id, *, retry=False, actor=None):
     """Called under the submit transaction, including explicit whole-run retries."""
     from model_hub.models.experiments import ExperimentDatasetTable
     from model_hub.services.experiment_submit import state_of
@@ -1268,6 +1268,7 @@ def bind_http_submission(experiment, admission_id, *, retry=False):
                 admission_id,
                 state_of(experiment),
                 generation=generation,
+                actor=actor,
             )
 
 
@@ -2369,7 +2370,9 @@ def _select_http_append_rows(experiment, selection):
     return rows
 
 
-def stage_http_mutation(experiment, data, workspace, execution_key, *, operation):
+def stage_http_mutation(
+    experiment, data, workspace, execution_key, *, operation, actor=None
+):
     """Caller holds source -> experiment locks. Admission commits before dispatch."""
     from model_hub.models.experiments import ExperimentDatasetTable
     from model_hub.services.experiment_submit import (
@@ -2472,7 +2475,9 @@ def stage_http_mutation(experiment, data, workspace, execution_key, *, operation
         http_only=True,
         max_concurrent_rows=min(data.get("max_concurrent_rows", 10), 32),
     )
-    bind_http_submission(experiment, state["admission_id"], retry=operation == "retry")
+    bind_http_submission(
+        experiment, state["admission_id"], retry=operation == "retry", actor=actor
+    )
     return state
 
 

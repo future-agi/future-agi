@@ -32,6 +32,8 @@ import { canViewerAddItemsToQueue, isPairwiseQueue } from "../constants";
 import { formatAddItemError } from "../items/add-items-results";
 import ConfirmPairDialog from "../items/confirm-pair-dialog";
 import { toPairSource } from "../items/pair-sources";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 
 const PAGE_SIZE = 8;
 const PAIR_NEEDS_TWO = "Pairwise. Select exactly two to add a pair.";
@@ -83,6 +85,12 @@ export default function AddToQueueDialog({
   itemMetadata = null,
 }) {
   const open = Boolean(anchorEl);
+  // Both a new queue and new items need workspace write access, whatever the
+  // role in the queue.
+  const { role } = useAuthContext();
+  const canWrite = role
+    ? Boolean(RolePermission.DATASETS[PERMISSIONS.CREATE][role])
+    : true;
   const [searchQuery, setSearchQuery] = useState("");
   const [focusIndex, setFocusIndex] = useState(0);
   const [page, setPage] = useState(0);
@@ -207,7 +215,7 @@ export default function AddToQueueDialog({
 
   const handleSelect = useCallback(
     (queue, confirmed = false) => {
-      if (isPending) return;
+      if (isPending || !canWrite) return;
       if (isPairwiseQueue(queue)) {
         // The pair dialog shows A and B, which also confirms the choice.
         if (isPairSelection) setPairQueue(queue);
@@ -256,6 +264,7 @@ export default function AddToQueueDialog({
     },
     [
       isPending,
+      canWrite,
       isPairSelection,
       requireConfirmation,
       maxItems,
@@ -444,7 +453,9 @@ export default function AddToQueueDialog({
                   key={queue.id}
                   selected={idx === focusIndex}
                   disabled={
-                    isPending || (isPairwiseQueue(queue) && !isPairSelection)
+                    isPending ||
+                    !canWrite ||
+                    (isPairwiseQueue(queue) && !isPairSelection)
                   }
                   onClick={() => handleSelect(queue)}
                   onMouseEnter={() => setFocusIndex(idx)}
@@ -518,8 +529,19 @@ export default function AddToQueueDialog({
 
           {/* Footer actions */}
           <Divider sx={{ my: 0.5 }} />
+          {!canWrite && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: "block", px: 0.5, py: 0.5 }}
+            >
+              Viewers can&apos;t create queues or add items to them. Ask a
+              workspace admin for Member access.
+            </Typography>
+          )}
           <MenuItem
             dense
+            disabled={!canWrite}
             onClick={() => {
               // Not closed yet: some screens drop this dialog, and the drawer
               // and the selection with it, as soon as it closes.

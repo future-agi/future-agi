@@ -342,6 +342,42 @@ describe("ShareDialog retry (R2, R3)", () => {
     expect(screen.getByText(/session has expired/i)).toBeInTheDocument();
   });
 
+  // What POST /tracer/shared-links/ answers a workspace Viewer, as the axios
+  // interceptor rejects with it. Their list read is allowed and empty.
+  it.each(["project", "trace", "error_feed_issue", "dashboard"])(
+    "tells a Viewer that sharing a %s needs edit access, without a Retry",
+    async (resourceType) => {
+      const ids = { resourceType, resourceId: `viewer-${resourceType}` };
+      mocks.useGetSharedLinks.mockReturnValue(linksState({ data: [] }));
+      emptyRead();
+      const view = render(dialog(ids));
+      await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
+      mocks.useCreateSharedLink.mockReturnValue(
+        createState({
+          isError: true,
+          error: {
+            status: false,
+            type: "permission_error",
+            code: "permission_denied",
+            detail: "Write access denied to this workspace",
+            message: "Write access denied to this workspace",
+            statusCode: 403,
+          },
+        }),
+      );
+      view.rerender(dialog(ids));
+
+      expect(
+        await screen.findByText(
+          "Sharing needs edit access to this workspace. Ask a workspace admin for Member access.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/can't be shared from here/i)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(createMutate).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("AC08: known statuses map to safe copy and server text is never rendered", () => {
     const serverText =
       "<script>alert('x')</script> token=abc https://evil.example";
@@ -369,7 +405,18 @@ describe("ShareDialog retry (R2, R3)", () => {
       }),
     );
     view.rerender(dialog());
+    expect(screen.getByText(/needs edit access/i)).toBeInTheDocument();
+
+    mocks.useGetSharedLinks.mockReturnValue(
+      linksState({
+        data: undefined,
+        isError: true,
+        error: { response: { status: 404 } },
+      }),
+    );
+    view.rerender(dialog());
     expect(screen.getByText(/can't be shared from here/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 
     mocks.useGetSharedLinks.mockReturnValue(
       linksState({

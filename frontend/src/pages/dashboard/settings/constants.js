@@ -19,8 +19,6 @@ export const defaultValues = {
   modelName: "",
   inputTokenCost: "",
   outputTokenCost: "",
-  matchPattern: "",
-  matchPriority: 0,
   key: "",
   apiBaseUrl: "",
   awsAccessKeyId: "",

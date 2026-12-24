@@ -13,6 +13,7 @@ import {
   Stack,
   Switch,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -86,6 +87,7 @@ CreateLabelDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   editLabel: PropTypes.object,
   onCreated: PropTypes.func,
+  canWrite: PropTypes.bool,
 };
 
 export default function CreateLabelDrawer({
@@ -93,6 +95,7 @@ export default function CreateLabelDrawer({
   onClose,
   editLabel,
   onCreated,
+  canWrite = true,
 }) {
   const isEdit = editLabel && editLabel.id && !editLabel._isDuplicate;
   const { mutate: createLabel, isPending: isCreating } =
@@ -232,7 +235,7 @@ export default function CreateLabelDrawer({
           }}
         >
           <Typography variant="h6">
-            {isEdit ? "Edit Label" : "Create Label"}
+            {!canWrite ? "View Label" : isEdit ? "Edit Label" : "Create Label"}
           </Typography>
           <IconButton onClick={onClose} size="small">
             <Iconify icon="solar:close-linear" />
@@ -290,9 +293,14 @@ export default function CreateLabelDrawer({
             )}
           </Box>
 
-          {/* Right: Form */}
+          {/* Right: Form. A Viewer reads the label here and changes nothing. */}
           <Box sx={{ flex: 1, overflow: "auto", px: 3, py: 2 }}>
-            <Stack spacing={2.5}>
+            <Stack
+              component="fieldset"
+              disabled={!canWrite}
+              spacing={2.5}
+              sx={{ border: 0, m: 0, p: 0, minWidth: 0 }}
+            >
               {/* Name */}
               <Controller
                 name="name"
@@ -470,15 +478,25 @@ export default function CreateLabelDrawer({
           >
             Cancel
           </Button>
-          <Button
-            color="primary"
-            type="submit"
-            variant="contained"
-            disabled={isPending}
-            sx={{ minWidth: 160 }}
+          <Tooltip
+            title={
+              !canWrite
+                ? "Viewers can't create or edit annotation labels. Ask a workspace admin for Member access."
+                : ""
+            }
           >
-            {isEdit ? "Save" : "Create"}
-          </Button>
+            <span>
+              <Button
+                color="primary"
+                type="submit"
+                variant="contained"
+                disabled={isPending || !canWrite}
+                sx={{ minWidth: 160 }}
+              >
+                {isEdit ? "Save" : "Create"}
+              </Button>
+            </span>
+          </Tooltip>
         </Stack>
       </Box>
     </Drawer>

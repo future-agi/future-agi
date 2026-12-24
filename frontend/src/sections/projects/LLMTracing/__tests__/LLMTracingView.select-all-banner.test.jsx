@@ -347,6 +347,7 @@ describe("LLMTracingView SelectAllBanner page-slice props", () => {
         harness.selectAllBannerProps.findLast((p) => p.noun === "trace"),
       ).toMatchObject({
         visible: true,
+        everyPageSelected: true,
         visibleCount: 24,
         pageRowCount: 25,
         hasMore: true,
@@ -374,6 +375,7 @@ describe("LLMTracingView SelectAllBanner page-slice props", () => {
         harness.selectAllBannerProps.findLast((p) => p.noun === "span"),
       ).toMatchObject({
         visible: true,
+        everyPageSelected: true,
         visibleCount: 24,
         pageRowCount: 25,
         hasMore: true,

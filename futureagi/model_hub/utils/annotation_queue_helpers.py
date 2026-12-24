@@ -4932,7 +4932,9 @@ def is_automation_rule_due(rule, now=None):
     from django.utils import timezone as tz
 
     now = now or tz.now()
-    return now - rule.last_triggered_at >= interval
+    # last_triggered_at is written when a run ends and the check comes once an
+    # hour, so a full interval is never over at the next check.
+    return now - rule.last_triggered_at >= interval - timedelta(minutes=30)
 
 
 def _organization_default_workspace(organization_id, *, using=None):
@@ -5602,6 +5604,33 @@ def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
     return total_matching, ids
 
 
+def _sample_queue_rule_ids(rule, source_ids):
+    """The ids a queue rule keeps at its sampling rate, and its error answer.
+
+    The same fixed decision per item as the rule's other destinations.
+    """
+    if getattr(rule, "sampling_rate", 100) >= 100:
+        return source_ids, None
+
+    from model_hub.services.automation_destinations import sample_rule_ids
+
+    try:
+        kept = set(sample_rule_ids(rule, source_ids))
+    except Exception as exc:  # noqa: BLE001 - the rule adds nothing and says why
+        logger.warning(
+            "automation_rule_queue_sampling_failed",
+            rule_id=str(rule.pk),
+            error_type=exc.__class__.__name__,
+        )
+        return [], {
+            "matched": 0,
+            "added": 0,
+            "duplicates": 0,
+            "error": _automation_rule_filter_error_message(exc),
+        }
+    return [value for value in source_ids if str(value) in kept], None
+
+
 def _add_source_ids_to_queue(
     rule, source_ids, total_matching, dry_run=False, project_id=None
 ):
@@ -5632,6 +5661,10 @@ def _add_source_ids_to_queue(
         }
 
     from model_hub.models.annotation_queues import QueueItem
+
+    source_ids, sampling_error = _sample_queue_rule_ids(rule, source_ids)
+    if sampling_error:
+        return sampling_error
 
     candidate_ids = list(dict.fromkeys(source_ids))
     existing_source_ids = {
@@ -5698,14 +5731,11 @@ def _add_source_ids_to_queue(
         _finalize_automation_items(rule, created_items)
 
     _update_rule_stats(rule, added=added)
-    result = {
+    return {
         "matched": total_matching,
         "added": added,
         "duplicates": duplicates,
     }
-    if total_matching > len(candidate_ids):
-        result["truncated"] = True
-    return result
 
 
 AUTOMATION_RULE_DATASET_SCOPE_ERROR = (
@@ -6390,6 +6420,12 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
             "truncated": True,
             "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
         }
+
+    kept, sampling_error = _sample_queue_rule_ids(rule, [obj.pk for obj in candidates])
+    if sampling_error:
+        return sampling_error
+    kept = set(kept)
+    candidates = [obj for obj in candidates if obj.pk in kept]
 
     added = 0
     duplicates = 0

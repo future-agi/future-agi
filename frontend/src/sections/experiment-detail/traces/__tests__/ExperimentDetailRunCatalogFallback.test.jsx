@@ -237,6 +237,7 @@ describe("fetchExperimentDetail run-catalog fallback for dev V2 responses", () =
         datasetId: DATASET_ID,
         experimentId: EXP_ID,
         runIds: [RUN_1, RUN_2],
+        runsLoading: false,
         baselineId: RUN_2,
       });
     });

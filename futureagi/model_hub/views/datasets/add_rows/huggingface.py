@@ -19,6 +19,7 @@ from model_hub.serializers.develop_dataset_contracts import (
 )
 from model_hub.services.dataset_job_writes import save_from_job
 from model_hub.services.dataset_schema import unchecked_rows_refusal
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.services.huggingface_access import HubAccessTokenNeeded
 from model_hub.services.huggingface_capability import (
     HUGGINGFACE_IMPORT_UNAVAILABLE,
@@ -283,6 +284,7 @@ class AddRowsFromHuggingFaceView(APIView):
                 rows[index] = str(
                     Row.objects.create(dataset=dataset, order=max_order + 1 + index).id
                 )
+            mark_dataset_updated(dataset.pk)
 
             # Start processing using Temporal
             # Import the activity to register it

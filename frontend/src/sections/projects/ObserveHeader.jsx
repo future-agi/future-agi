@@ -48,6 +48,14 @@ import {
   OBSERVE_PAGE_CHANGED_EVENT,
   PASSIVE_LIST_REFRESH_INTERVAL_MS,
 } from "./observeEvents";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import lazyWithRetry from "src/utils/lazyWithRetry";
+
+// The rule form brings the filter panels with it; people who may only read
+// the workspace never load it (the server refuses them the rules too).
+const ProjectAutomationRules = lazyWithRetry(
+  () => import("./project-automation-rules"),
+);
 
 const parseUrlFilterArray = (raw) => {
   if (!raw) return [];
@@ -98,6 +106,7 @@ const ObserveHeader = ({
     false,
   );
   const { observeId } = useParams();
+  const { canEdit } = useObserveProjectPermissions();
 
   const { data: projectDetail, isPlaceholderData: projectDetailIsPlaceholder } =
     useGetProjectDetails(observeId, false);
@@ -529,7 +538,7 @@ const ObserveHeader = ({
           display="flex"
           alignItems="center"
           gap={1.5}
-          flexWrap={isLLMTracingTab ? "wrap" : undefined}
+          flexWrap={isLLMTracingTab || canEdit ? "wrap" : undefined}
         >
           {/* Back button */}
           <Button
@@ -678,6 +687,14 @@ const ObserveHeader = ({
               projectName={projectDetail.name || currentProject?.label}
               linkedAgent={projectDetail.linked_agent ?? null}
             />
+          )}
+          {observeId && projectDetail && canEdit && (
+            <React.Suspense fallback={null}>
+              <ProjectAutomationRules
+                key={`automation-rules-${observeId}`}
+                projectId={observeId}
+              />
+            </React.Suspense>
           )}
 
           {isLLMTracingTab && observeId && projectDetail && (

@@ -103,6 +103,10 @@ vi.mock("../SharedComponents", () => {
   MockObserveIconButton.propTypes = { children: PropTypes.node };
   return { ObserveIconButton: MockObserveIconButton };
 });
+// The Automation rules button has its own test (ObserveHeader.automation-rules).
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: false, canDelete: false }),
+}));
 vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
 vi.mock("src/sections/project/TagEditor", () => ({ default: () => null }));
 vi.mock("../../project-detail/ConfigureProject", () => ({

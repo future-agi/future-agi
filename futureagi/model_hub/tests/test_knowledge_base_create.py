@@ -287,6 +287,41 @@ class TestLegacyKbCreateHappyPath:
         assert kb.organization_id == organization.id
         assert kb.size == 0
 
+    @pytest.mark.parametrize("body_format", ["json", "multipart"])
+    def test_kb_created_without_files_waits_for_them(
+        self, mocker, auth_client, allow_entitlements, body_format
+    ):
+        """``create_kb(name)`` of the SDK sends no files (as JSON); ``update_kb``
+        adds them later. Until then nothing is being processed."""
+        created = auth_client.post(KB_URL, {"name": "later"}, format=body_format)
+
+        assert created.status_code == status.HTTP_200_OK
+        assert created.json()["result"]["file_ids"] == []
+        kb_id = created.json()["result"]["kb_id"]
+        kb = KnowledgeBaseFile.objects.get(id=kb_id)
+        assert kb.status == StatusType.NOT_STARTED.value
+        table = auth_client.get(f"{KB_URL}get/").json()["result"]["table_data"]
+        assert [(row["status"], row["files_uploaded"]) for row in table] == [
+            ("NotStarted", 0)
+        ]
+        files = auth_client.post(f"{KB_URL}files/", {"kb_id": kb_id}, format="json")
+        assert files.json()["result"]["status"] == "NotStarted"
+        # Completed without files means "filled from a dataset": not this one.
+        ready = auth_client.get(f"{KB_URL}list/", {"status": "indexed"})
+        assert ready.json()["result"]["table_data"] == []
+
+        added = _existing_file("added-later.txt")
+        mocker.patch(
+            f"{VIEW}.create_files_and_upload",
+            return_value={"files": [str(added.id)], "file_metadata": {}},
+        )
+        updated = auth_client.patch(
+            KB_URL, {"kb_id": kb_id, "file": _upload()}, format="multipart"
+        )
+
+        assert updated.status_code == status.HTTP_200_OK
+        assert updated.json()["result"]["status"] == "Processing"
+
     def test_sdk_create_reports_kb_id_in_analytics_properties(
         self, mocker, auth_client, allow_entitlements, stub_upload_pipeline
     ):

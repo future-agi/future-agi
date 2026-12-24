@@ -426,6 +426,10 @@ def validate_model_working(model_name, api_key, provider):
             key_kwargs = {**payload, "api_key": api_key["key"]}
             if provider == "openai":
                 key_kwargs["model"] = "openai/" + key_kwargs["model"]
+                # An OpenAI-compatible server is checked at its own address,
+                # as at run time; its key never goes to api.openai.com.
+                if api_key.get("api_base"):
+                    key_kwargs["api_base"] = api_key["api_base"]
             else:
                 key_kwargs["custom_llm_provider"] = provider
             if provider == "bedrock":

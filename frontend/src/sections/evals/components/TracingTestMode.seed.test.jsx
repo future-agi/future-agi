@@ -123,9 +123,12 @@ const renderTracing = (props) => {
 
 describe("Tracing tab seeded from a saved version", () => {
   it("preselects the saved project in a picker the user can still change", async () => {
-    renderTracing({ seedProjectId: PROJECT_ID });
+    const { container } = renderTracing({ seedProjectId: PROJECT_ID });
     expect(await screen.findByDisplayValue("Support bot")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Search projects...")).toBeEnabled();
+    // An evaluator's parameters follow this box in one scroll area.
+    expect(container.firstChild).toHaveStyle({ flexDirection: "column" });
+    expect(container.firstChild).not.toHaveStyle({ height: "100%" });
   });
 
   it("reports the seeded project, row type and mapping for Save Version", async () => {

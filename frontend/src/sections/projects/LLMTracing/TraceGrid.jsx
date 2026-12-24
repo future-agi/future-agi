@@ -855,7 +855,8 @@ const TraceGrid = React.forwardRef(
       () => ({
         entityType: "trace",
         projectId,
-        canBookmark: true,
+        // The server refuses a Viewer's bookmark as it refuses a tag edit.
+        canBookmark: canEditTags,
         canEditTags,
         traceSkills,
         onAddSkillFilters: addSkillFilters,

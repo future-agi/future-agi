@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from secrets import choice
+from types import SimpleNamespace
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
@@ -11,6 +12,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from model_hub.models.annotation_queues import QueueItem
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.models.experiments import ExperimentRunItem, ExperimentsTable
@@ -366,12 +368,25 @@ def _flip(winner):
     return {"a": "b", "b": "a", "tie": "tie"}[winner]
 
 
-def _review_votes(pair, rows, job):
-    """Read the live review evidence, not a mirror that can outlive edits/clears."""
+def _review_votes(pair, rows, scope):
+    """The answers of the review queues as ``(example, winner, person)``.
+
+    Read the live review evidence, not a mirror that can outlive edits/clears.
+    ``scope`` names the organization, workspace and dataset version (a job does).
+    A person's later answer to the same row comes after the earlier one.
+    """
     dataset = pair["experiment"].dataset
+    # Only the rows in a review: the results page asks this of any dataset.
+    reviewed = QueueItem.no_workspace_objects.filter(
+        queue__dataset=dataset,
+        source_type="dataset_row",
+        deleted=False,
+        metadata__kind="experiment_review",
+    ).values("dataset_row_id")
     examples = dict(
         DatasetVersionItem.no_workspace_objects.filter(
-            dataset_version_id=job.dataset_version_id,
+            dataset_version_id=scope.dataset_version_id,
+            legacy_row_id__in=reviewed,
             example_id__in=rows,
             deleted=False,
             legacy_row__deleted=False,
@@ -379,41 +394,48 @@ def _review_votes(pair, rows, job):
         ).values_list("legacy_row_id", "example_id")
     )
     a, b = str(pair["run_a"].pk), str(pair["run_b"].pk)
-    scores = Score.no_workspace_objects.filter(
-        Q(
-            queue_item__metadata__run_a=a,
-            queue_item__metadata__run_b=b,
+    scores = (
+        Score.no_workspace_objects.filter(
+            Q(
+                queue_item__metadata__run_a=a,
+                queue_item__metadata__run_b=b,
+            )
+            | Q(
+                queue_item__metadata__run_a=b,
+                queue_item__metadata__run_b=a,
+            ),
+            Q(workspace_id=scope.workspace_id) | Q(workspace__isnull=True),
+            Q(label__workspace_id=scope.workspace_id)
+            | Q(label__workspace__isnull=True),
+            organization_id=scope.organization_id,
+            deleted=False,
+            score_source="human",
+            source_type="dataset_row",
+            dataset_row_id__in=examples,
+            dataset_row_id=F("queue_item__dataset_row_id"),
+            queue_item__source_type="dataset_row",
+            queue_item__organization_id=scope.organization_id,
+            queue_item__workspace_id=scope.workspace_id,
+            queue_item__deleted=False,
+            queue_item__metadata__kind="experiment_review",
+            queue_item__metadata__mode="pairwise",
+            queue_item__queue__organization_id=scope.organization_id,
+            queue_item__queue__workspace_id=scope.workspace_id,
+            queue_item__queue__dataset=dataset,
+            queue_item__queue__deleted=False,
+            label__organization_id=scope.organization_id,
+            label__deleted=False,
+            label__settings__kind="pairwise",
+            label__queue_memberships__queue_id=F("queue_item__queue_id"),
+            label__queue_memberships__deleted=False,
         )
-        | Q(
-            queue_item__metadata__run_a=b,
-            queue_item__metadata__run_b=a,
-        ),
-        Q(workspace_id=job.workspace_id) | Q(workspace__isnull=True),
-        Q(label__workspace_id=job.workspace_id) | Q(label__workspace__isnull=True),
-        organization_id=job.organization_id,
-        deleted=False,
-        score_source="human",
-        source_type="dataset_row",
-        dataset_row_id__in=examples,
-        dataset_row_id=F("queue_item__dataset_row_id"),
-        queue_item__source_type="dataset_row",
-        queue_item__organization_id=job.organization_id,
-        queue_item__workspace_id=job.workspace_id,
-        queue_item__deleted=False,
-        queue_item__metadata__kind="experiment_review",
-        queue_item__metadata__mode="pairwise",
-        queue_item__queue__organization_id=job.organization_id,
-        queue_item__queue__workspace_id=job.workspace_id,
-        queue_item__queue__dataset=dataset,
-        queue_item__queue__deleted=False,
-        label__organization_id=job.organization_id,
-        label__deleted=False,
-        label__settings__kind="pairwise",
-        label__queue_memberships__queue_id=F("queue_item__queue_id"),
-        label__queue_memberships__deleted=False,
-    ).values_list("dataset_row_id", "value", "queue_item__metadata__run_a")
+        .order_by("updated_at", "id")
+        .values_list(
+            "dataset_row_id", "value", "queue_item__metadata__run_a", "annotator_id"
+        )
+    )
     votes = []
-    for row, value, run_a in scores:
+    for row, value, run_a, person in scores:
         selected = value.get("selected") if isinstance(value, dict) else None
         if not isinstance(selected, list) or len(selected) != 1:
             continue
@@ -423,8 +445,43 @@ def _review_votes(pair, rows, job):
         winner = winner.lower()
         # The review buttons already submit canonical A/B, even when B is
         # displayed on the left. Only the run pair, not `left`, is inverted.
-        votes.append((examples[row], winner if run_a == a else _flip(winner)))
+        votes.append((examples[row], winner if run_a == a else _flip(winner), person))
     return votes
+
+
+def human_summary(pair, rows, user, workspace):
+    """Counts of the people's votes for this ordered pair, and the user's own.
+
+    A vote is given beside the results or as the answer in a review queue. Each
+    person has one per row: the one beside the results, which the person can
+    still change there, else the latest answer in a queue.
+    """
+    votes = {
+        (row, person): winner
+        for row, winner, person in _review_votes(
+            pair,
+            rows,
+            SimpleNamespace(
+                dataset_version_id=pair["run_a"].dataset_version_id,
+                organization_id=pair["experiment"].dataset.organization_id,
+                workspace_id=workspace.pk if workspace else None,
+            ),
+        )
+    }
+    votes |= {
+        (row, person): winner
+        for row, winner, person in PairwisePreference.objects.filter(
+            **pair, source="human", row_id__in=rows
+        ).values_list("row_id", "winner", "created_by_id")
+    }
+    return {
+        **_counts([(row, winner) for (row, _), winner in votes.items()]),
+        "mine": {
+            str(row): winner
+            for (row, person), winner in votes.items()
+            if person == user.pk
+        },
+    }
 
 
 def judge_summary(pair, rows, job):
@@ -438,7 +495,7 @@ def judge_summary(pair, rows, job):
     judge_votes = [
         (row, _flip(winner) if reverse else winner) for row, winner in judged
     ]
-    human_votes = _review_votes(pair, rows, job)
+    human_votes = [(row, winner) for row, winner, _ in _review_votes(pair, rows, job)]
     humans = PairwisePreference.objects.filter(
         Q(run_a_id=requested[0], run_b_id=requested[1])
         | Q(run_a_id=requested[1], run_b_id=requested[0]),

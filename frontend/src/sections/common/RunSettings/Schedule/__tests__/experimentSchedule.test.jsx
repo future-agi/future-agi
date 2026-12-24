@@ -159,18 +159,14 @@ describe("ExperimentSchedule", () => {
     const why =
       "Scheduled runs start in the name of the person who created the experiment, and that person can no longer edit here. Duplicate the experiment and schedule your copy.";
     put.mockRejectedValue({
-      response: {
-        status: 400,
-        data: {
-          status: false,
-          type: "validation_error",
-          code: "invalid",
-          detail: why,
-          message: why,
-          error: why,
-          result: why,
-        },
-      },
+      status: false,
+      type: "validation_error",
+      code: "invalid",
+      detail: why,
+      message: why,
+      error: why,
+      result: why,
+      statusCode: 400,
     });
     mountIt();
     await choose("daily");
@@ -199,12 +195,42 @@ describe("ExperimentSchedule", () => {
   });
 
   it("shows an inline message on a 403", async () => {
-    put.mockRejectedValue({ response: { status: 403 } });
+    // What src/utils/axios.js rejects with: the error body and `statusCode`.
+    const denied = "Write access denied to this workspace";
+    put.mockRejectedValue({
+      status: false,
+      type: "permission_error",
+      code: "permission_denied",
+      detail: denied,
+      message: denied,
+      result: denied,
+      statusCode: 403,
+    });
     mountIt();
     await choose("daily");
     fireEvent.click(screen.getByRole("button", { name: "Save schedule" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/owners and admins/i);
+  });
+
+  it("does not blame the role when the workspace is gone", async () => {
+    // authentication.py's workspace_unavailable, as axios.js marks it.
+    const denied = "Access denied to this workspace";
+    put.mockRejectedValue({
+      status: false,
+      type: "permission_error",
+      code: "workspace_unavailable",
+      detail: denied,
+      message: denied,
+      result: denied,
+      statusCode: 403,
+      handledBy: "workspace-recovery",
+    });
+    mountIt();
+    await choose("daily");
+    fireEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Your workspace changed. Try again.");
   });
 
   it("is read-only with a reason for users who cannot edit", async () => {

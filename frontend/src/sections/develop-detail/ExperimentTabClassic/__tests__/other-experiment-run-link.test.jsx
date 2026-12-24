@@ -158,6 +158,12 @@ vi.mock("src/sections/develop-detail/ExperimentTab/ExperimentTab", async () => {
 /* eslint-enable react/prop-types */
 
 import ExperimentTabSwitch from "../ExperimentTabSwitch";
+import { EXPERIMENT_TAB_SURFACE } from "../experimentTabView";
+import {
+  emptyLayout,
+  layoutKey,
+  setLayout,
+} from "src/sections/common/ux/oneview/layoutPrefs";
 
 const DATASET = "11111111-1111-4111-8111-111111111111";
 const MIXED = "00000000-0000-4000-8000-00000000000a";
@@ -230,6 +236,11 @@ beforeEach(() => {
   http.other.mockResolvedValue({ data: { count: 0, results: [] } });
   runsTab.runs = [...MIXED_RUNS, FULL_RUN];
   runsTab.group = null;
+  // The person opened the runs view earlier; the tab remembers it.
+  setLayout(layoutKey(null, EXPERIMENT_TAB_SURFACE), {
+    ...emptyLayout(),
+    extras: { view: "runs" },
+  });
 });
 afterEach(() => {
   cleanup();

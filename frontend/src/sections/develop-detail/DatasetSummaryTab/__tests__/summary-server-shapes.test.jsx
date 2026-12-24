@@ -405,4 +405,73 @@ describe("dataset comparison", () => {
     expect(screen.getByText("120.5")).toBeInTheDocument();
     expect(screen.queryByText("2000ms")).not.toBeInTheDocument();
   });
+
+  // compare-stats of datasets without an eval, and without a prompt column.
+  const noPrompts = { avg_tokens: 0, avg_cost: 0, avg_time: null, prompts: [] };
+  it.each([
+    ["evaluation", DatasetCompareEvalSummary, []],
+    ["prompt", DatasetComparePromptSummary, noPrompts],
+  ])(
+    "says that %s results are missing, not common columns",
+    async (kind, Summary, none) => {
+      compareStats({ d1: none, d2: none });
+      const { unmount } = mount(<Summary {...common} isCompare />);
+      expect(
+        await screen.findByText(`No ${kind} results to compare`),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/no common columns/i)).not.toBeInTheDocument();
+      unmount();
+
+      mount(
+        <Summary
+          {...common}
+          isCompare={false}
+          currentDataset="d2"
+          selectedIndex={1}
+        />,
+      );
+      expect(
+        await screen.findByText(`No ${kind} results for this dataset`),
+      ).toBeInTheDocument();
+    },
+  );
+
+  // A composite or numeric evaluation has results but no figures here, so
+  // running one again is no advice. compare-stats leaves it out; v1.68.0
+  // answered null for it.
+  it.each([
+    [true, []],
+    [false, []],
+    [true, [null]],
+    [false, [null]],
+  ])(
+    "names the kinds of evaluation it covers when none has figures (compare: %s, %j)",
+    async (isCompare, none) => {
+      compareStats({ d1: none, d2: none });
+      mount(
+        <DatasetCompareEvalSummary
+          {...common}
+          isCompare={isCompare}
+          currentDataset="d1"
+          selectedIndex={0}
+        />,
+      );
+      expect(
+        await screen.findByText(/^Pass\/fail, score and choice evaluations/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Run an evaluation/)).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["evaluations", DatasetCompareEvalSummary],
+    ["prompts", DatasetComparePromptSummary],
+  ])("does not call a failed read of the %s empty", async (label, Summary) => {
+    mocks.post.mockRejectedValue({ statusCode: 500 });
+    mount(<Summary {...common} isCompare />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      `Unable to load ${label} summary evidence.`,
+    );
+    expect(screen.queryByText(/results to compare/)).not.toBeInTheDocument();
+  });
 });

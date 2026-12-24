@@ -1,7 +1,11 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 
 import { render } from "src/utils/test-utils";
@@ -97,6 +101,40 @@ describe("WorkSpaceManagement create workspace", () => {
     );
     expect(allowed.length).toBeGreaterThan(0);
     Object.keys(payload).forEach((key) => expect(allowed).toContain(key));
+  });
+
+  it("shows the server's reason once when the name is refused", async () => {
+    // A 400 of WorkspaceManagementView.post as the API client passes it on.
+    const refusal = {
+      statusCode: 400,
+      result: "Workspace name can have at most 255 characters",
+    };
+    mocks.post.mockRejectedValueOnce(refusal);
+    // The app's own MutationCache shows the reason of a failed write.
+    const shown = vi.fn();
+    renderPage(
+      new QueryClient({ mutationCache: new MutationCache({ onError: shown }) }),
+    );
+
+    createWorkspace("x".repeat(256));
+
+    await waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
+    expect(shown.mock.calls[0][0]).toBe(refusal);
+    expect(mocks.enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("still says so when no answer came back", async () => {
+    mocks.post.mockRejectedValueOnce(new Error("Network Error"));
+    renderPage();
+
+    createWorkspace("Research");
+
+    await waitFor(() =>
+      expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
+        "Failed to create workspace",
+        { variant: "error" },
+      ),
+    );
   });
 
   it("refreshes the workspace switcher's list once the workspace exists", async () => {

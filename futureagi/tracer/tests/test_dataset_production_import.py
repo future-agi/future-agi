@@ -3,11 +3,13 @@
 import json
 import time
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 from clickhouse_connect.driver.exceptions import DatabaseError
+from django.db.models import F
 from django.utils import timezone
 from rest_framework import status
 
@@ -650,12 +652,27 @@ class TestProductionTraceDatasetImport:
                 }
             ],
         }
+        stored = Dataset.no_workspace_objects.filter(pk=dataset.pk)
+        long_ago = timezone.now() - timedelta(days=2)
+        stored.update(updated_at=long_ago)
         first = auth_client.post(
             "/tracer/dataset/add_to_existing_dataset/", payload, format="json"
         )
         assert first.status_code == status.HTTP_200_OK, first.json()
         assert get_result(first)["added"] == 1
         assert get_result(first)["skipped"] == 0
+        # The dataset list shows when rows were added...
+        assert stored.get().updated_at > long_ago + timedelta(days=1)
+
+        # ...and nothing when every row was already there.
+        stored.update(updated_at=long_ago)
+        payload.pop("new_mapping_config")
+        again = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/", payload, format="json"
+        )
+        assert again.status_code == status.HTTP_200_OK, again.json()
+        assert get_result(again)["added"] == 0
+        assert stored.get().updated_at == long_ago
 
         row_obj = Row.objects.get(dataset=dataset)
         notes_cell = Cell.objects.get(dataset=dataset, row=row_obj, column=notes_col)
@@ -682,6 +699,15 @@ class TestProductionTraceDatasetImport:
         assert res2["added"] == 1
         assert res2["skipped"] == 1
         assert Row.objects.filter(dataset=dataset, deleted=False).count() == 2
+
+        def orders():
+            return sorted(
+                Row.objects.filter(dataset=dataset).values_list("order", flat=True)
+            )
+
+        assert orders() == [0, 1]
+        # As a dataset exported from an annotation queue is stored: from order 1.
+        Row.objects.filter(dataset=dataset).update(order=F("order") + 1)
 
         session_col = Column.objects.get(dataset=dataset, name="session_id")
         bulk_res = import_spans_bulk(
@@ -710,7 +736,7 @@ class TestProductionTraceDatasetImport:
             source_context={"kind": "span", "project_id": str(observe_project.id)},
         )
         assert bulk_res == {"added": 1, "skipped": 1, "rows_created": 1}
-        assert Row.objects.filter(dataset=dataset, deleted=False).count() == 3
+        assert orders() == [1, 2, 3]
 
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_add_to_new_dataset_resolves_session_ids_without_explicit_span_ids(
@@ -837,6 +863,9 @@ class TestBackgroundDatasetDispatchAfterCommit:
         assert seen_on_separate_conn == [(dataset_id, 1, 1)]
 
         seen_on_separate_conn.clear()
+        stored = Dataset.no_workspace_objects.filter(pk=dataset_id)
+        long_ago = timezone.now() - timedelta(days=2)
+        stored.update(updated_at=long_ago)
         resp_existing = auth_client.post(
             "/tracer/dataset/add_to_existing_dataset/",
             {
@@ -852,3 +881,4 @@ class TestBackgroundDatasetDispatchAfterCommit:
         )
         assert resp_existing.status_code == status.HTTP_200_OK, resp_existing.json()
         assert seen_on_separate_conn == [(dataset_id, 1, 2)]
+        assert stored.get().updated_at > long_ago + timedelta(days=1)

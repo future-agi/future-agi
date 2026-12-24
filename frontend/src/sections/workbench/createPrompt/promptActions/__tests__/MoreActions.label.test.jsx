@@ -31,6 +31,14 @@ describe("MoreActions toggle name", () => {
     ).toBeInTheDocument();
   });
 
+  it("says that Compare saves a new draft", () => {
+    render(<MoreActions {...props(true)} />);
+    // The tooltip names its trigger with its text.
+    expect(screen.getByLabelText(/saves it as a new draft/)).toHaveTextContent(
+      "Compare",
+    );
+  });
+
   it('is named "Fewer actions" when open', () => {
     render(<MoreActions {...props(true)} />);
     expect(

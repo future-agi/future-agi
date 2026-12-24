@@ -13,6 +13,7 @@ import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { leaderboardGates } from "./leaderboardAccess";
 import { endpoints } from "src/utils/axios";
+import { isAgGridEnterpriseEnabled } from "src/utils/ag-grid-license";
 import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import { LeaderboardShell } from "./LeaderboardStates";
@@ -626,7 +627,9 @@ const ExperimentTab = forwardRef(({ setRowSelected, setCurrentTab }, ref) => {
                 catalog={catalog}
                 layout={layout}
                 group={view.group}
-                onGroup={view.setGroup}
+                onGroup={
+                  isAgGridEnterpriseEnabled() ? view.setGroup : undefined
+                }
                 context={context}
                 onSelectionChange={onSelectionChange}
                 onOpenRow={openRow}

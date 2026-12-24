@@ -814,7 +814,7 @@ def test_session_detail_returns_503_on_hydration_failure():
         ),
     ):
         queryset.return_value.get.return_value = SimpleNamespace(
-            project=SimpleNamespace(id="P1")
+            project=SimpleNamespace(id="P1"), name="Refund flow"
         )
         response = unwrap(TraceSessionView.retrieve)(view, request)
     assert response.status_code == 503

@@ -302,6 +302,82 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertEqual(response.data["results"][0]["id"], str(model2.id))
         self.assertEqual(response.data["results"][1]["id"], str(model1.id))
 
+    def test_list_custom_models_page_shape(self, mock_volume):
+        """AI Providers reads `limit` rows a page until `next` is empty.
+
+        frontend/src/api/model/__tests__/customModelPages.js copies this shape.
+        """
+        for number in range(11):
+            self.create_custom_model(user_model_id=f"model-{number}")
+
+        default = self.client.get(f"{BASE_URL}/custom-models/").data
+        self.assertEqual(len(default["results"]), 10)
+
+        first = self.client.get(f"{BASE_URL}/custom-models/?page=1&limit=6").data
+        second = self.client.get(f"{BASE_URL}/custom-models/?page=2&limit=6").data
+
+        self.assertEqual(
+            {key: value for key, value in first.items() if key != "results"},
+            {
+                "count": 11,
+                "next": "http://testserver/model-hub/custom-models/?limit=6&page=2",
+                "previous": None,
+                "total_pages": 2,
+                "current_page": 1,
+            },
+        )
+        self.assertIsNone(second["next"])
+        self.assertEqual(
+            [row["user_model_id"] for row in first["results"] + second["results"]],
+            [f"model-{number}" for number in range(10, -1, -1)],
+        )
+        self.assertEqual(
+            set(first["results"][0]),
+            {
+                "id",
+                "created_at",
+                "user_model_id",
+                "deleted",
+                "provider",
+                "input_token_cost",
+                "output_token_cost",
+                "config_json",
+                "user",
+                "updated_at",
+                "read_only",
+                "volume",
+                "total_count",
+            },
+        )
+
+    @patch("model_hub.views.custom_model.validate_model_working", return_value=True)
+    def test_model_without_a_configuration_gets_one_from_the_card(
+        self, mock_validate, mock_volume
+    ):
+        """An older row with no stored configuration: the card's Add sends the
+        same edit as its Edit."""
+        model = self.create_custom_model(user_model_id="older-model")
+        CustomAIModel.objects.filter(pk=model.pk).update(key_config=None)
+        row = self.client.get(f"{BASE_URL}/custom-models/").data["results"][0]
+        self.assertIsNone(row["config_json"])
+        self.assertFalse(row["read_only"])
+
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {
+                "id": row["id"],
+                "model_name": row["user_model_id"],
+                "input_token_cost": row["input_token_cost"],
+                "output_token_cost": row["output_token_cost"],
+                "config_json": {"key": "new-api-key"},
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = self.client.get(f"{BASE_URL}/custom-models/").data["results"][0]
+        self.assertEqual(set(row["config_json"]), {"key"})
+
     def test_list_custom_models_sort_order_asc(self, mock_volume):
         """Test sorting by user_model_id ascending."""
         self.create_custom_model(user_model_id="zebra-model")
@@ -1876,6 +1952,224 @@ class TestDeleteCustomModelView(CustomModelsAPITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 0)
+
+
+# The bodies the Add Model form of Settings > AI Providers sends, as captured by
+# frontend/src/pages/dashboard/settings/__tests__/AddCustomModal.patterns.test.jsx,
+# and the configuration a person then pastes into the model's card to change it.
+_AWS_CONFIG = {
+    "aws_access_key_id": "synthetic-access-key-id",
+    "aws_secret_access_key": "synthetic-secret-access-key",
+    "aws_region_name": "us-east-1",
+}
+SETTINGS_PAGE_MODELS = {
+    "openai": (
+        "openai",
+        "gpt-4o",
+        {"key": "synthetic-openai-key", "api_base": ""},
+        {"key": "synthetic-new-openai-key"},
+    ),
+    "openai_compatible": (
+        "openai",
+        "local-llama",
+        {
+            "key": "synthetic-openai-key",
+            "api_base": "https://llm.example.test/v1",
+        },
+        {
+            "key": "synthetic-new-openai-key",
+            "api_base": "https://llm.example.test/v1",
+        },
+    ),
+    "bedrock": (
+        "bedrock",
+        "anthropic.claude-3-5-sonnet-20240620-v1:0",
+        _AWS_CONFIG,
+        {**_AWS_CONFIG, "aws_region_name": "eu-west-1"},
+    ),
+    "sagemaker": (
+        "sagemaker",
+        "my-endpoint",
+        _AWS_CONFIG,
+        {**_AWS_CONFIG, "aws_region_name": "eu-west-1"},
+    ),
+    "vertex_ai": (
+        "vertex_ai",
+        "gemini-2.0-flash",
+        {**VERTEX_SERVICE_ACCOUNT, "location": "us-central1"},
+        {**VERTEX_SERVICE_ACCOUNT, "location": "europe-west4"},
+    ),
+    "azure_foundry": (
+        "azure",
+        "my-deployment",
+        {
+            "api_base": "https://my-resource.services.ai.azure.com",
+            "api_key": "synthetic-azure-key",
+            "azure_endpoint_type": "foundry",
+        },
+        {
+            "api_base": "https://my-resource.services.ai.azure.com",
+            "api_key": "synthetic-new-azure-key",
+            "azure_endpoint_type": "foundry",
+        },
+    ),
+    "azure_legacy": (
+        "azure",
+        "my-deployment",
+        {
+            "api_base": "https://my-resource.openai.azure.com",
+            "api_version": "2024-06-01",
+            "api_key": "synthetic-azure-key",
+            "azure_endpoint_type": "legacy",
+        },
+        {
+            "api_base": "https://my-resource.openai.azure.com",
+            "api_version": "2024-10-21",
+            "api_key": "synthetic-azure-key",
+            "azure_endpoint_type": "legacy",
+        },
+    ),
+    "custom": (
+        "custom",
+        "my-custom-model",
+        {
+            "headers": {"x_api_key": "synthetic-header-key"},
+            "api_base": "https://my-host.example.test/v1/chat/completions",
+            "custom_provider": True,
+        },
+        {
+            "headers": {"x_api_key": "synthetic-new-header-key"},
+            "api_base": "https://my-host.example.test/v1/chat/completions",
+            "custom_provider": True,
+        },
+    ),
+}
+
+
+@patch("model_hub.views.custom_model.validate_model_working", return_value="ok")
+class TestSettingsPageCustomModelFlow(CustomModelsAPITestCase):
+    """What Settings > AI Providers does with a custom model, from its own
+    requests: create, list, change prices, change the configuration, delete."""
+
+    def _only_row(self):
+        response = self.client.get(f"{BASE_URL}/custom-models/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        return response.data["results"][0]
+
+    def _follow(self, kind):
+        provider, name, config, new_config = SETTINGS_PAGE_MODELS[kind]
+        create = {
+            "model_name": name,
+            "model_provider": provider,
+            "input_token_cost": 0,
+            "output_token_cost": 1.5,
+            "config_json": config,
+        }
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/create/", create, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        row = self._only_row()
+        self.assertTrue(row["user_model_id"].endswith(name))
+        self.assertEqual(row["provider"], provider)
+        self.assertEqual((row["input_token_cost"], row["output_token_cost"]), (0, 1.5))
+        self.assertFalse(row["read_only"])
+        self.assertNotIn("synthetic", str(row["config_json"].values()))
+        # The page has no field for these: nothing would be priced by them.
+        self.assertNotIn("match_pattern", row)
+        self.assertNotIn("match_priority", row)
+
+        # Edit prices > Save prices.
+        prices = {"id": row["id"], "input_token_cost": 2, "output_token_cost": 5}
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/", prices, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = self._only_row()
+        self.assertEqual((row["input_token_cost"], row["output_token_cost"]), (2, 5))
+        response = self.client.get(f"{BASE_URL}/custom_models/{row['id']}/prices/")
+        self.assertEqual(
+            [
+                (price["input_token_cost"], price["output_token_cost"])
+                for price in response.data["result"]
+            ],
+            [(0, 1.5), (2, 5)],
+        )
+
+        # The pencil on the card's configuration > Save.
+        change = {
+            "model_name": row["user_model_id"],
+            "input_token_cost": row["input_token_cost"],
+            "output_token_cost": row["output_token_cost"],
+            "id": row["id"],
+            "config_json": new_config,
+        }
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/", change, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        saved = CustomAIModel.no_workspace_objects.get(id=row["id"])
+        self.assertEqual(saved.actual_json, new_config)
+        self.assertEqual(saved.user_model_id, row["user_model_id"])
+        self.assertEqual((saved.input_token_cost, saved.output_token_cost), (2, 5))
+        self.assertEqual(saved.price_history.count(), 2)
+
+        # The bin > Delete, after which the name is free again.
+        response = self.client.delete(
+            f"{BASE_URL}/custom_models/delete/", {"ids": [row["id"]]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.client.get(f"{BASE_URL}/custom-models/")
+        self.assertEqual(response.data["count"], 0)
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/create/", create, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_openai(self, _mock_validate):
+        self._follow("openai")
+
+    def test_openai_compatible_server(self, _mock_validate):
+        self._follow("openai_compatible")
+
+    def test_bedrock(self, _mock_validate):
+        self._follow("bedrock")
+
+    def test_sagemaker(self, _mock_validate):
+        self._follow("sagemaker")
+
+    def test_vertex_ai(self, _mock_validate):
+        self._follow("vertex_ai")
+
+    def test_azure_foundry(self, _mock_validate):
+        self._follow("azure_foundry")
+
+    def test_azure_legacy(self, _mock_validate):
+        self._follow("azure_legacy")
+
+    def test_configure_custom_model(self, _mock_validate):
+        self._follow("custom")
+
+    def test_model_saved_without_a_workspace_is_listed_read_only(self, _mock_validate):
+        """The card of such an old row offers no change: every one is refused."""
+        model = self.create_custom_model(user_model_id="old-org-model")
+        CustomAIModel.no_workspace_objects.filter(id=model.id).update(workspace=None)
+
+        row = self._only_row()
+        self.assertTrue(row["read_only"])
+        self.assertIsNone(row["config_json"])
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {"id": row["id"], "input_token_cost": 2},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        response = self.client.delete(
+            f"{BASE_URL}/custom_models/delete/", {"ids": [row["id"]]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
 class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):

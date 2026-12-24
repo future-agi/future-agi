@@ -706,6 +706,8 @@ class ScoreRecordingGate:
                 label_dist[lid] = {
                     "name": row["label__name"],
                     "type": row["label__type"],
+                    # "pairwise": its A and B name the two runs of a review.
+                    "kind": row["label__settings__kind"],
                     "values": {},
                 }
             served_value = self.serve_value(target, row["value"])

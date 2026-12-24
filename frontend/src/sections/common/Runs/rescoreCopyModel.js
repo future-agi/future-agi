@@ -15,6 +15,7 @@ import {
   usdText,
 } from "./rescoreWords";
 import { rescoreMessage } from "./rescoreMessage";
+import { evalIdOn } from "./rescoreTargets";
 
 export { rescoreMessage, rescoreResultOf, usdText };
 
@@ -121,7 +122,7 @@ function rescoreConfirmCore({
     : `the outputs of ${joinAnd(labels)}`;
   const into = nexts.length
     ? ` in ${nexts.length === 1 ? "a new run" : "new runs"} (${joinAnd(nexts)})`
-    : " in a new run";
+    : ` in ${runs.length > 1 ? "new runs" : "a new run"}`;
   // The plan found nothing to score: no new run is promised.
   if (nothing)
     return `Outputs stay as they are. ${what} already ${evalNames.length === 1 ? "reads" : "read"} this definition on ${joinAnd(labels)}, so no new run is made.`;
@@ -129,7 +130,7 @@ function rescoreConfirmCore({
   // outputs for the first time.
   if (adding)
     return `Outputs stay as they are. ${what} ${evalNames.length === 1 ? "joins" : "join"} the experiment and ${evalNames.length === 1 ? "scores" : "score"} ${scope}${into}; ${keepScores(labels)}`;
-  return `Outputs stay as they are. ${what} ${evalNames.length === 1 ? "scores" : "score"} ${scope} again${into}; ${keepScores(labels)} When no score moves, no run is made.`;
+  return `Outputs stay as they are. ${what} ${evalNames.length === 1 ? "scores" : "score"} ${scope} again${into}; ${keepScores(labels)}`;
 }
 
 /**
@@ -331,16 +332,17 @@ export function versionPlanGuard(plan, datasetVersion) {
  * Score with…'s eval list for one run: the run's own evals first (`Tone ·
  * this run's`), then the dataset's evals it does not carry yet (`Tone ·
  * new on this run`). Each choice names the id rerun-cells takes: the
- * run's experiment eval (R3 `metrics[].uem_ids`) or the dataset eval.
+ * run's experiment eval (rescoreTargets.evalIdOn) or the dataset eval.
  * @returns {{key, id, name, label}[]}
  */
 export function scoreWithChoices(run, { metrics = [], datasetEvals = [] }) {
   if (!run?.run_id) return [];
   const own = metrics
-    .filter((m) => m?.uem_ids?.[run.run_id])
+    .filter((m) => evalIdOn(m, run.run_id))
     .map((m) => ({
       key: m.key,
-      id: m.uem_ids[run.run_id],
+      id: evalIdOn(m, run.run_id),
+      def: m,
       name: m.name ?? m.key,
       label: `${m.name ?? m.key} · on ${run.label ?? "this run"}`,
     }));

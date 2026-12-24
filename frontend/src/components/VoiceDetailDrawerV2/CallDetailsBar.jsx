@@ -12,6 +12,9 @@ import TagInput from "src/components/traceDetail/TagInput";
 import { normalizeTags } from "src/components/traceDetail/tagUtils";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
 import VoiceActionsDropdown, { VOICE_ACTIONS } from "./VoiceActionsDropdown";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 
 // Action ids that operate strictly on the trace record (and therefore
 // no-op when the call isn't linked to a tracer trace).
@@ -84,6 +87,8 @@ const formatCost = (cost) => {
 const InlineTagsRow = ({ tags = [], traceId }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
+  // The server refuses a Viewer every change of the tags.
+  const isViewer = !useCanStartRuns();
 
   const normalized = useMemo(() => normalizeTags(tags), [tags]);
 
@@ -119,6 +124,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           name={tag.name}
           color={tag.color}
           size="small"
+          readOnly={isViewer}
           onRemove={() => persist(normalized.filter((_, i) => i !== idx))}
           onColorChange={(c) =>
             persist(
@@ -151,15 +157,18 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           />
         </Box>
       ) : (
-        <Button
-          size="small"
-          color="inherit"
-          onClick={() => setIsAdding(true)}
-          startIcon={<Iconify icon="solar:add-linear" width={11} />}
-          sx={{ color: "text.secondary" }}
-        >
-          tag
-        </Button>
+        <ViewerLock locked={isViewer} title={viewerCant("add tags")}>
+          <Button
+            size="small"
+            color="inherit"
+            disabled={isViewer}
+            onClick={() => setIsAdding(true)}
+            startIcon={<Iconify icon="solar:add-linear" width={11} />}
+            sx={{ color: "text.secondary" }}
+          >
+            tag
+          </Button>
+        </ViewerLock>
       )}
     </Stack>
   );

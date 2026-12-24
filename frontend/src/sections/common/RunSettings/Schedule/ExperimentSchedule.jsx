@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Alert, Button, Stack, TextField, Typography } from "@mui/material";
 import { useAuthContext } from "src/auth/hooks";
+import { isWorkspaceRecoveryHandled } from "src/contexts/workspaceRefusalHold";
 import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 import { fDateTime } from "src/utils/format-time";
 import { replayBlockProps } from "src/utils/replay-block";
@@ -40,7 +41,9 @@ export default function ExperimentSchedule({ experimentId }) {
     } catch (e) {
       // A 400 says why this experiment can't be scheduled, and what to do.
       setError(
-        e?.response?.status === 403
+        // A workspace the person lost has its own sentence.
+        (e?.statusCode ?? e?.response?.status) === 403 &&
+          !isWorkspaceRecoveryHandled(e)
           ? C.forbidden
           : getInlineActionErrorMessage(e, C.saveError),
       );

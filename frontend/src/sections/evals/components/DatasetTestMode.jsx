@@ -1592,13 +1592,13 @@ const DatasetTestMode = React.forwardRef(
       [handleRunTest, selectedDatasetId, selectedDataset, allMapped, mapping],
     );
 
+    // No full height: an evaluator's parameters follow in the same scroll area.
     return (
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
         }}
       >
         {/* Dataset selector — hidden when initialDatasetId or sourceColumns is provided */}

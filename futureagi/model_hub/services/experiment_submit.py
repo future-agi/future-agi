@@ -407,10 +407,13 @@ def native_graph_plan(native, snapshot, *, workspace=None):
             .order_by("id")
         )
         for link in prompts:
-            if (
-                link.prompt_version.deleted
-                or link.prompt_template_id != link.prompt_version.original_template_id
-            ):
+            if link.prompt_version.deleted:
+                raise RunWriteError(
+                    "This agent has a step whose prompt was deleted. Save a new "
+                    "version of the agent, which gives the step a prompt of its "
+                    "own, and use that version."
+                )
+            if link.prompt_template_id != link.prompt_version.original_template_id:
                 raise RunWriteError("native graph prompt definition is unavailable")
             _task_snapshot(
                 task_kind="prompt",
@@ -1091,9 +1094,15 @@ def _stage_http_evaluation_runs(
     metric_ids,
     *,
     parent=None,
+    parent_links=None,
     evaluator_version_ids=None,
+    actor=None,
 ):
-    """Bind stored HTTP outputs without preparing or resetting HTTP execution."""
+    """Bind stored HTTP outputs without preparing or resetting HTTP execution.
+
+    ``parent``: the binding of one selected run; ``parent_links`` are the rows
+    of it to score.
+    """
     from model_hub.models.choices import SourceChoices
     from model_hub.models.develop_dataset import Column
     from model_hub.models.experiments import ExperimentDatasetTable
@@ -1116,10 +1125,8 @@ def _stage_http_evaluation_runs(
     if snapshot is None:
         raise RunWriteError("Stored HTTP evaluation requires a canonical snapshot")
     if parent is not None:
-        from model_hub.services.native_run_binding import run_examples
-
         sources = [source for source in sources if source.pk == parent.variant_id]
-        links = run_examples(parent, parent.run)
+        links = parent_links
     else:
         links = _http_rows(snapshot)
     captured_version_ids = {
@@ -1185,6 +1192,7 @@ def _stage_http_evaluation_runs(
                 else None
             ),
             evaluator_version_ids=evaluator_version_ids,
+            actor=actor,
         )
         target_key = str(parent.run_id) if parent is not None else str(source.pk)
         contexts[target_key] = {
@@ -1219,7 +1227,7 @@ def stage_submission(
     evaluator_rows=None,
     evaluation_sources=None,
     http_plan=None,
-    http_evaluation_parent=None,
+    http_evaluation_parents=None,
     carry_plan=None,
     carry_source=None,
     actor=None,
@@ -1321,7 +1329,7 @@ def stage_submission(
             if native_eval_only and evaluation_sources is not None
             else selected_prompts
         )
-        if scoring_configs != [] and http_evaluation_parent is None:
+        if scoring_configs != [] and not http_evaluation_parents:
             native_runs, native_pending = _stage_native_prompt_runs(
                 experiment,
                 admission_id,
@@ -1407,16 +1415,19 @@ def stage_submission(
             != set(workflow_args.get("eval_template_ids", []))
         ):
             raise ValueError("Stored evaluation requires an evaluation-only dispatch")
-        native_runs.update(
-            _stage_http_evaluation_runs(
-                experiment,
-                admission_id,
-                authorized_workspace,
-                evaluator_metric_ids,
-                parent=http_evaluation_parent,
-                evaluator_version_ids=data.get("evaluator_version_ids"),
+        for parent, parent_links in http_evaluation_parents or [(None, None)]:
+            native_runs.update(
+                _stage_http_evaluation_runs(
+                    experiment,
+                    admission_id,
+                    authorized_workspace,
+                    evaluator_metric_ids,
+                    parent=parent,
+                    parent_links=parent_links,
+                    evaluator_version_ids=data.get("evaluator_version_ids"),
+                    actor=actor,
+                )
             )
-        )
         workflow_args = {**workflow_args, "native_runs": native_runs}
     # Which prompts and agents this admission runs or scores, and which of them
     # it records: the rest write their results to the cells only.
@@ -2226,7 +2237,10 @@ def stage_subset_submission(
     snapshot = Dataset.no_workspace_objects.select_for_update().get(
         pk=experiment.snapshot_dataset_id, deleted=False
     )
-    if data.get("evaluator_version_ids"):
+    if data.get("user_eval_metric_ids") and (
+        data.get("source_ids")
+        or any("run_id" in cell for cell in data.get("cells", []))
+    ):
         from model_hub.services.http_version_rescore import stage_http_version_rescore
 
         http_state = stage_http_version_rescore(
@@ -2234,6 +2248,7 @@ def stage_subset_submission(
             data,
             workspace,
             execution_key,
+            actor=actor,
         )
         if http_state is not None:
             return http_state
@@ -2365,6 +2380,7 @@ def stage_subset_submission(
             "subset",
             authorized_workspace=workspace,
             execution_key=execution_key,
+            actor=actor,
             native_eval_only=True,
             evaluator_metric_ids=sorted(metrics),
             eval_only=True,

@@ -58,7 +58,6 @@ import ExperimentDetailDrawer from "./ExperimentDetailDrawer";
 import ExperimentStatusBar from "./ExperimentStatusBar";
 import { toExcelLetters, shouldShowDiffModeButton } from "./Common";
 import RenderCellRunningOptions from "./RenderCellRunningOptions";
-import { useRerunColumnInExperimentStoreShallow } from "./states";
 import {
   createExperimentRowsActionBudget,
   readExperimentColumnConfig,
@@ -763,7 +762,7 @@ function ClassicExperimentDataViewInner() {
       if (
         target?.closest(".audio-control-btn") ||
         target?.closest(".wrapper") ||
-        target?.closest(".render-meta")
+        target?.closest(".render-meta-copy")
       ) {
         return;
       }
@@ -901,14 +900,6 @@ function ClassicExperimentDataViewInner() {
       ],
     }),
     [columnAvgs],
-  );
-
-  const selectedSourceId = useRerunColumnInExperimentStoreShallow(
-    (state: { selectedSourceId: string | null }) => state.selectedSourceId,
-  );
-  const setSelectedSourceId = useRerunColumnInExperimentStoreShallow(
-    (state: { setSelectedSourceId: (id: string | null) => void }) =>
-      state.setSelectedSourceId,
   );
 
   return (
@@ -1065,11 +1056,14 @@ function ClassicExperimentDataViewInner() {
       />
       <PdfPreviewDrawer />
       <RenderCellRunningOptions
-        sourceId={selectedSourceId}
-        open={Boolean(selectedSourceId)}
-        gridApiRef={gridApiRef}
-        onClose={() => {
-          setSelectedSourceId(null);
+        columns={columnConfig}
+        detail={experimentData}
+        onStarted={() => {
+          refreshGrid(null, true);
+          // The page's own read: its status, and what else may run now.
+          queryClient.invalidateQueries({
+            queryKey: ["experiment", experimentId],
+          });
         }}
       />
       <EditColumnName

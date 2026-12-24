@@ -72,6 +72,7 @@ from simulate.serializers.response.scenarios import (
 )
 from simulate.services.scenario_failure import (
     apply_failure_reason,
+    end_failed_generation,
     record_failure_reason,
     scenario_failure_reason,
 )
@@ -674,6 +675,10 @@ class ScenarioDetailView(APIView):
                 _readable_scenarios(request, getattr(request, "organization", None)),
                 id=scenario_id,
             )
+            if scenario.status == StatusType.FAILED.value and scenario.dataset_id:
+                # A scenario that failed on an earlier version still shows its
+                # table as loading. The page opens this before the table.
+                end_failed_generation(scenario.dataset_id)
 
             # Handle prompt-based scenarios (no agent_definition)
             if scenario.agent_definition:
@@ -1141,12 +1146,11 @@ class AddScenarioRowsView(APIView):
             )
 
             # Get the max order for new rows
-            max_order = (
-                Row.objects.filter(dataset=dataset, deleted=False).aggregate(
-                    Max("order")
-                )["order__max"]
-                or -1
-            )
+            last_order = Row.objects.filter(dataset=dataset, deleted=False).aggregate(
+                Max("order")
+            )["order__max"]
+            # Rows count from 0, so 0 is a row and not "no rows".
+            max_order = -1 if last_order is None else last_order
 
             # Bulk create new empty rows
             new_rows = []

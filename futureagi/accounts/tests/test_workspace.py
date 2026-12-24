@@ -660,6 +660,63 @@ class TestWorkspaceCreateAPI:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    def _create(self, client, name):
+        return client.post(
+            "/accounts/workspaces/",
+            {"name": name, "display_name": name, "emails": []},
+            format="json",
+        )
+
+    @pytest.mark.parametrize("field", ["name", "display_name"])
+    def test_too_long_workspace_name_says_the_limit(self, auth_client, field):
+        response = auth_client.post(
+            "/accounts/workspaces/",
+            {"name": "Short", field: "x" * 256, "emails": []},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["result"] == (
+            "Workspace name can have at most 255 characters"
+        )
+        assert self._create(auth_client, "x" * 255).status_code == 201
+
+    def test_name_shown_for_a_row_without_a_display_name_is_taken(
+        self, auth_client, second_workspace
+    ):
+        Workspace.objects.filter(pk=second_workspace.pk).update(display_name="")
+        response = self._create(auth_client, "Second Workspace")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_invitation_names_the_workspace_as_people_see_it(
+        self, auth_client, second_workspace, django_capture_on_commit_callbacks
+    ):
+        """Both routes that mail a new member from here, for a workspace whose
+        stored name differs from the shown one."""
+        Workspace.objects.filter(pk=second_workspace.pk).update(display_name="Research")
+        with (
+            patch("accounts.views.workspace.email_helper") as mail,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            added = auth_client.post(
+                f"/accounts/workspaces/{second_workspace.id}/members/",
+                {"users": [{"email": "a@example.com", "role": "workspace_member"}]},
+                format="json",
+            )
+            created = auth_client.post(
+                "/accounts/workspaces/",
+                {
+                    "name": "Third Workspace",
+                    "emails": ["b@example.com"],
+                    "role": "workspace_member",
+                },
+                format="json",
+            )
+        assert (added.status_code, created.status_code) == (201, 201)
+        assert [call.args[2]["workspace_name"] for call in mail.call_args_list] == [
+            "Research",
+            "Third Workspace",
+        ]
+
     def test_create_workspace_with_existing_member(self, auth_client, member_user):
         """Can create workspace and add existing organization member."""
         response = auth_client.post(
@@ -855,6 +912,17 @@ class TestWorkspaceUpdateAPI:
         # camelCase: displayName
         assert result["workspace"]["display_name"] == "Updated Display Name"
         assert result["message"] == "Workspace updated successfully"
+
+    def test_too_long_new_name_says_the_limit(self, auth_client, second_workspace):
+        response = auth_client.put(
+            f"/accounts/workspaces/{second_workspace.id}/",
+            {"display_name": "x" * 256},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["result"] == (
+            "Workspace name can have at most 255 characters"
+        )
 
     def test_update_workspace_as_admin(self, admin_client, second_workspace):
         """Admin can update workspace details."""
@@ -2377,6 +2445,80 @@ class TestWorkspaceInviteAPI:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestEditUserInfo:
+    """Members > Edit user info starts from the person's row in the list."""
+
+    @pytest.mark.parametrize(
+        ("stored_role", "stored_level", "shown_level"),
+        [
+            ("workspace_admin", Level.WORKSPACE_ADMIN, 8),
+            # Seats from before levels existed hold a role text only.
+            ("workspace_viewer", None, 1),
+            ("Workspace Admin", None, 8),
+            # An organization role text makes nobody Workspace Admin.
+            ("Owner", None, 3),
+            ("Owner", 15, 3),
+            ("Admin", 8, 3),
+        ],
+    )
+    def test_update_changes_only_the_named_access(
+        self,
+        auth_client,
+        member_user,
+        workspace,
+        second_workspace,
+        stored_role,
+        stored_level,
+        shown_level,
+    ):
+        seats = WorkspaceMembership.no_workspace_objects.filter(user=member_user)
+        seats.create(workspace=second_workspace, user=member_user, role=stored_role)
+        seats.filter(workspace=second_workspace).update(level=stored_level)
+        stored = set(seats.values_list("workspace_id", "role", "level", "is_active"))
+
+        listed = auth_client.get("/accounts/organization/members/").json()["result"]
+        row = next(r for r in listed["results"] if r["id"] == str(member_user.id))
+        shown = {ws["workspace_id"]: ws["ws_level"] for ws in row["workspaces"]}
+        assert shown == {
+            str(workspace.id): Level.WORKSPACE_MEMBER,
+            str(second_workspace.id): shown_level,
+        }
+        assert row["ws_level"] == max(shown.values())
+        # Edit workspace role starts from the workspace's own list.
+        listed = auth_client.get(f"/accounts/workspace/{second_workspace.id}/members/")
+        assert [
+            member["ws_level"]
+            for member in listed.json()["result"]["results"]
+            if member["id"] == row["id"]
+        ] == [shown_level]
+
+        def update(**access):
+            response = auth_client.post(
+                "/accounts/organization/members/role/",
+                {"user_id": row["id"], "org_level": row["org_level"], **access},
+                format="json",
+            )
+            assert response.status_code == status.HTTP_200_OK, response.json()
+
+        # Nothing about access was changed in the form: it leaves it out.
+        update()
+        after = set(seats.values_list("workspace_id", "role", "level", "is_active"))
+        assert after == stored
+
+        # The first workspace was taken out; the other keeps its own role.
+        update(
+            workspace_access=[
+                {"workspace_id": str(second_workspace.id), "level": shown_level}
+            ]
+        )
+        assert [
+            (seat.workspace_id, seat.level_or_legacy)
+            for seat in seats.filter(is_active=True)
+        ] == [(second_workspace.id, shown_level)]
 
 
 @pytest.mark.integration

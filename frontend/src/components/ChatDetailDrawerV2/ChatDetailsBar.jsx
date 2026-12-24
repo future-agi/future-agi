@@ -13,8 +13,9 @@ import TagChip from "src/components/traceDetail/TagChip";
 import TagInput from "src/components/traceDetail/TagInput";
 import { normalizeTags } from "src/components/traceDetail/tagUtils";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
-import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
-import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import VoiceActionsDropdown, {
   VOICE_ACTIONS,
 } from "src/components/VoiceDetailDrawerV2/VoiceActionsDropdown";
@@ -116,6 +117,8 @@ const formatCost = (cost) => formatExactMoney(cost, { missing: null });
 const InlineTagsRow = ({ tags = [], traceId }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
+  // The server refuses a Viewer every change of the tags.
+  const isViewer = !useCanStartRuns();
 
   const normalized = useMemo(() => normalizeTags(tags), [tags]);
 
@@ -150,6 +153,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           name={tag.name}
           color={tag.color}
           size="small"
+          readOnly={isViewer}
           onRemove={() => saveTags(normalized.filter((_, i) => i !== idx))}
           onColorChange={(c) =>
             saveTags(
@@ -182,15 +186,18 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           />
         </Box>
       ) : (
-        <Button
-          size="small"
-          color="inherit"
-          onClick={() => setIsAdding(true)}
-          startIcon={<Iconify icon="solar:add-linear" width={11} />}
-          sx={{ color: "text.secondary" }}
-        >
-          tag
-        </Button>
+        <ViewerLock locked={isViewer} title={viewerCant("add tags")}>
+          <Button
+            size="small"
+            color="inherit"
+            disabled={isViewer}
+            onClick={() => setIsAdding(true)}
+            startIcon={<Iconify icon="solar:add-linear" width={11} />}
+            sx={{ color: "text.secondary" }}
+          >
+            tag
+          </Button>
+        </ViewerLock>
       )}
     </Stack>
   );
@@ -201,7 +208,6 @@ InlineTagsRow.propTypes = {
 };
 
 const ChatDetailsBar = ({ data, onAction }) => {
-  const { role } = useSafeAuthContext();
   const chips = useMemo(() => {
     const out = [];
 
@@ -280,14 +286,11 @@ const ChatDetailsBar = ({ data, onAction }) => {
             onAction={onAction}
             // Tags are hidden when there's no real trace_id so the menu
             // doesn't render dead clicks. A dataset row comes from the trace
-            // or from the chat's own messages; a viewer or operator can't add
-            // one, since the server refuses the write.
+            // or from the chat's own messages. The menu itself switches off
+            // what a Viewer can't do.
             actions={VOICE_ACTIONS.filter((a) => {
               if (a.id === "dataset")
-                return (
-                  !READ_ONLY_ROLES.includes(role) &&
-                  Boolean(data?.trace_id || chatValues(data?.transcript))
-                );
+                return Boolean(data?.trace_id || chatValues(data?.transcript));
               return data?.trace_id || !TRACE_GATED_ACTION_IDS.has(a.id);
             })}
           />

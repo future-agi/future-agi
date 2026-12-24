@@ -18,6 +18,7 @@ from model_hub.serializers.develop_dataset_contracts import (
     DevelopDatasetMessageResponseSerializer,
 )
 from model_hub.services.dataset_share import SharingRefusal, require_saved_edit
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.services.knowledge_base_scope import (
     KnowledgeBaseUnavailable,
     knowledge_base_has_indexed_content,
@@ -419,6 +420,7 @@ class AddSyntheticData(APIView):
                     get_error_message("FAILED_TO_ADD_SYNTHETIC_DATA")
                 )
 
+            mark_dataset_updated(dataset.pk)
             return self._gm.success_response("Data Generation Started")
 
         except SharingRefusal as refused:

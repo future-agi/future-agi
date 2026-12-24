@@ -22,7 +22,7 @@ const EVALS = [
 describe("EvalsTabView error localization", () => {
   it("offers error localization on an expanded eval by default", async () => {
     const user = userEvent.setup();
-    render(<EvalsTabView evals={EVALS} showAddEvals={false} />);
+    render(<EvalsTabView evals={EVALS} />);
 
     await user.click(screen.getByText("tone_check"));
 
@@ -31,13 +31,7 @@ describe("EvalsTabView error localization", () => {
 
   it("leaves it out when the host turns it off", async () => {
     const user = userEvent.setup();
-    render(
-      <EvalsTabView
-        evals={EVALS}
-        showAddEvals={false}
-        showErrorLocalization={false}
-      />,
-    );
+    render(<EvalsTabView evals={EVALS} showErrorLocalization={false} />);
 
     await user.click(screen.getByText("tone_check"));
 

@@ -344,3 +344,35 @@ def test_row_comments_answer_access_for_workspace_people_and_those_mentioned(tea
     access = viewer.get(team["comments"]).json()["result"]["access"]
     assert access == {**here, str(elsewhere.id): False}
     assert str(another.id) not in access
+
+
+def test_unassigned_rows_are_counted_and_listed_without_walking_the_dataset(team):
+    """Every read counts them. Walking 100,000 rows for that took 0.7 to 2.3 s;
+    counting them takes 0.2 s in as many queries."""
+    client = _auth_client(team["people"]["owner"], team["workspace"])
+    rows = [team["row"]]
+    rows += [Row(dataset=team["dataset"], order=n) for n in range(1, 600)]
+    Row._base_manager.bulk_create(rows[1:])
+    taken = [rows[0], rows[2]]
+    saved = client.post(
+        team["assignments"],
+        {
+            "row_ids": [str(row.pk) for row in taken],
+            "assignee_id": str(team["people"]["assignee"].pk),
+        },
+        format="json",
+    )
+    assert saved.status_code == status.HTTP_201_CREATED, saved.content
+
+    for who, listed in {
+        # As many as one assignment takes, in the grid's order.
+        "nobody": [rows[1], *rows[3:502]],
+        "me": [],
+        "anyone": taken,
+    }.items():
+        response = client.get(team["assignments"], {"assignee": who})
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["counts"]["unassigned"] == len(rows) - len(taken)
+        assert result["limits"]["max_rows"] == 500
+        assert result["row_ids"] == [str(row.pk) for row in listed]

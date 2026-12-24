@@ -37,11 +37,18 @@ describe("chat Actions menu", () => {
   });
 
   it.each(["Viewer", "Operator", "workspace_viewer", "workspace_operator"])(
-    "does not offer it to the role %s, whose write the server refuses",
+    "switches off what the server refuses the role %s, as the voice menu does",
     (role) => {
-      const offered = openActions(CHAT, role);
-      expect(offered).not.toContain("Move to dataset");
-      expect(offered).toContain("Download raw data");
+      openActions(CHAT, role);
+      const off = screen
+        .getAllByRole("menuitem")
+        .filter((el) => el.getAttribute("aria-disabled") === "true")
+        .map((el) => el.textContent);
+      expect(off).toEqual([
+        "Add to annotation queue",
+        "Move to dataset",
+        "Add tags",
+      ]);
     },
   );
 

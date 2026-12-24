@@ -50,6 +50,7 @@ import PairwiseReviewPanel from "./pairwise-review-panel";
 import PairwiseVotePanel from "./pairwise-vote-panel";
 import { CollaborationDrawer } from "./discussion-panel";
 import ItemAssignmentPanel from "./item-assignment-panel";
+import { sidesSwapped, swapSides } from "./blindSides";
 import {
   ALL_ANNOTATORS,
   WORKSPACE_MODES,
@@ -647,6 +648,13 @@ export default function AnnotateWorkspaceView() {
   const isShownItemStale =
     String(detail?.item?.id || "") !== String(currentItemId || "");
   const submissions = itemSubmissions(detail);
+  // A blind review's A and B are the places on the page, not the runs that the
+  // stored answers name: exchanged here on the way in, and again on submit.
+  const swapped = sidesSwapped(detail?.item);
+  const shownAnnotations = useMemo(() => {
+    const annotations = detail?.annotations || [];
+    return swapped ? swapSides(annotations) : annotations;
+  }, [detail?.annotations, swapped]);
   const hasSubmittedAnnotations = submissions.length > 0;
   const canReviewCurrentItem = canReviewCurrentQueueItem({
     item: detail?.item,
@@ -1100,7 +1108,15 @@ export default function AnnotateWorkspaceView() {
 
       // First submit, then complete
       submitAnnotations(
-        { queueId, itemId: currentItemId, annotations, notes, itemNotes },
+        {
+          queueId,
+          itemId: currentItemId,
+          annotations: swapped
+            ? swapSides(annotations, detail?.labels)
+            : annotations,
+          notes,
+          itemNotes,
+        },
         {
           onSuccess: () => {
             completeItem(
@@ -1130,6 +1146,8 @@ export default function AnnotateWorkspaceView() {
     [
       queueId,
       currentItemId,
+      detail?.labels,
+      swapped,
       itemHistory,
       submitAnnotations,
       completeItem,
@@ -1805,7 +1823,7 @@ export default function AnnotateWorkspaceView() {
                     ) : (
                       <AnnotationComparisonPanel
                         item={detail?.item}
-                        annotations={detail?.annotations || []}
+                        annotations={shownAnnotations}
                         labels={detail?.labels || []}
                         spanNotes={detail?.span_notes || []}
                         annotators={queueAnnotators}
@@ -1898,7 +1916,7 @@ export default function AnnotateWorkspaceView() {
                   <AnnotationComparisonPanel
                     item={detail?.item}
                     labels={detail?.labels || []}
-                    annotations={detail?.annotations || []}
+                    annotations={shownAnnotations}
                     spanNotes={detail?.span_notes || []}
                     annotators={queueAnnotators}
                     currentUserId={currentUserId}
@@ -1918,7 +1936,8 @@ export default function AnnotateWorkspaceView() {
                   <LabelPanel
                     ref={labelPanelRef}
                     labels={detail?.labels || []}
-                    annotations={detail?.annotations || []}
+                    annotations={shownAnnotations}
+                    sidesSwapped={swapped}
                     initialItemNotes={detail?.existing_notes || ""}
                     reviewFeedback={detail?.item?.review_notes || ""}
                     reviewComments={detail?.review_comments || []}

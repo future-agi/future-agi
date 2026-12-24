@@ -12,6 +12,7 @@ import {
 import PropTypes from "prop-types";
 import { useState } from "react";
 import { useExperimentRunItems } from "src/api/develop/experiment-run-traces";
+import { failedEvalSentence } from "src/sections/experiment-detail/results/cells/cellCommon";
 import { formatTrendValue } from "./scoreTrendModel";
 
 const PAGE = 50;
@@ -99,7 +100,13 @@ const ExperimentRunItemsTable = ({ runId, bindings }) => {
                     ? "-"
                     : item.score_refs.map((ref, i) => (
                         <Box key={`${ref.metric_id}-${i}`} sx={longText}>
-                          {[scoreText(ref, bindings), ref.explanation]
+                          {[
+                            scoreText(ref, bindings),
+                            // A failed evaluation's stored text is raw.
+                            ref.status === "error"
+                              ? failedEvalSentence(ref.explanation)
+                              : ref.explanation,
+                          ]
                             .filter(Boolean)
                             .join(" · ")}
                         </Box>

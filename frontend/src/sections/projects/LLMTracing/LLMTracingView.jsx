@@ -255,6 +255,7 @@ import {
 } from "./skillFilters";
 import { formatDate } from "src/utils/report-utils";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
 import {
   OBSERVE_LINK_SORT_PARAM,
   SKILL_SOURCE_PARAM,
@@ -2397,7 +2398,20 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       if (!wasOnSavedView) return;
       // Back to default tab — viewMode lives in Zustand (no URL key) so
       // reset explicitly; AG Grid columnState also needs an imperative reset.
-      setExtraFilters((prev) => (prev.length === 0 ? prev : []));
+      // The filters saved on the tab come back, as they do on a page load.
+      let savedFilters = [];
+      try {
+        savedFilters = hydrateProjectFilterList(
+          JSON.parse(localStorage.getItem(filtersStorageKey))?.extra_filters,
+          getRandomId,
+        );
+      } catch {
+        /* ignore corrupted localStorage */
+      }
+      setExtraFiltersRaw((prev) =>
+        prev.length === 0 && savedFilters.length === 0 ? prev : savedFilters,
+      );
+      setFilterChipsSaved(savedFilters.length > 0);
       setViewMode(DEFAULT_DISPLAY_CONFIG.viewMode);
       setDisplayTemplate(null);
       pendingColumnStateRef.current = null;
@@ -2830,14 +2844,30 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     ? `user-filters-${userIdForUserMode}`
     : `observe-filters-${observeId}`;
 
+  // The stored filters are those of the default tab. Clearing while a saved
+  // view is open changes only what is shown there: null, nothing to delete.
+  const clearableFiltersKey = useCallback(
+    () => (readActiveViewTabId(isUserMode) ? null : filtersStorageKey),
+    [isUserMode, filtersStorageKey],
+  );
+  const dropStoredFilters = useCallback(() => {
+    const key = clearableFiltersKey();
+    if (!key) return;
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* noop */
+    }
+  }, [clearableFiltersKey]);
+
   // User-initiated clears (popover "Clear all" / chip-strip "Clear all").
   // Wipes the localStorage entry too — without this the saved filter
   // resurrects on the next project mount because the load effect for
   // `filtersStorageKey` restores any non-empty extraFilters it finds.
   const clearPrimaryExtraFilters = useCallback(() => {
     setExtraFilters([]);
-    localStorage.removeItem(filtersStorageKey);
-  }, [setExtraFilters, filtersStorageKey]);
+    dropStoredFilters();
+  }, [setExtraFilters, dropStoredFilters]);
   const handlePanelApplyExtraFilters = useCallback(
     (filters) => {
       startObserveFilterTimer("panel", filters?.length ?? 0);
@@ -2855,11 +2885,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       const next = removeExtraFiltersAndSyncStorage(
         extraFilters,
         [idx],
-        filtersStorageKey,
+        clearableFiltersKey(),
       );
       setExtraFilters(next);
     },
-    [extraFilters, setExtraFilters, filtersStorageKey],
+    [extraFilters, setExtraFilters, clearableFiltersKey],
   );
   const handleChipClearFilters = useCallback(() => {
     startObserveFilterTimer("chip_clear", 0);
@@ -2867,8 +2897,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   }, [setExtraFilters]);
   const clearCompareExtraFilters = useCallback(() => {
     setCompareExtraFilters([]);
-    localStorage.removeItem(filtersStorageKey);
-  }, [setCompareExtraFilters, filtersStorageKey]);
+    dropStoredFilters();
+  }, [setCompareExtraFilters, dropStoredFilters]);
 
   // The toolbar search is one reserved "input_output" contains leaf in the
   // graph's own filters, so chips, Clear all, saved views and the stored
@@ -3270,6 +3300,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     setActiveViewConfig,
   ]);
 
+  // A saved view is stored on the server, which refuses a Viewer; the default
+  // tab keeps its filters in this browser, so everyone may save there.
+  const canWrite = useCanStartRuns();
+  const canSaveFilters = canWrite || !activeViewTabId;
+
   // Filter-bar Save on a saved view. Moving the baseline on success keeps
   // Save view from staying visible for changes that were just saved.
   const saveFiltersToActiveView = useCallback(() => {
@@ -3483,13 +3518,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     } catch {
       /* noop */
     }
-    try {
-      localStorage.removeItem(filtersStorageKey);
-    } catch {
-      /* noop */
-    }
+    dropStoredFilters();
+    // Filters still applied are no longer the saved ones: offer Save again.
+    setFilterChipsSaved(false);
     enqueueSnackbar("View reset to defaults", { variant: "info" });
-  }, [selectedTab, displayStorageKey, filtersStorageKey]);
+  }, [selectedTab, displayStorageKey, dropStoredFilters]);
 
   const handleSetDefaultView = useCallback(() => {
     const configPayload = buildViewConfig();
@@ -4346,7 +4379,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         )}
       </Suspense>
       {/* Active filter chips — in compare mode, only show Clear/Save at top (chips are inline on each graph) */}
-      {!filterChipsSaved && !showCompare && (
+      {!showCompare && (
         <FilterChips
           extraFilters={extraFilters.map((f) => ({
             ...f,
@@ -4370,18 +4403,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             const next = removeExtraFiltersAndSyncStorage(
               extraFilters,
               indices,
-              filtersStorageKey,
+              clearableFiltersKey(),
             );
             setExtraFilters(next);
           }}
           onClearAll={() => {
             setExternalFilterAnchor(null);
             handleChipClearFilters();
-            try {
-              localStorage.removeItem(filtersStorageKey);
-            } catch {
-              /* noop */
-            }
+            dropStoredFilters();
           }}
           onAddFilter={(anchorEl) => {
             setFilterTarget("primary");
@@ -4393,31 +4422,36 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             setExternalFilterAnchor(anchorEl || null);
             setIsPrimaryFilterOpen(true);
           }}
-          onSave={() => {
-            setFilterChipsSaved(true);
-            if (activeViewTabId) {
-              saveFiltersToActiveView();
-            } else {
-              try {
-                localStorage.setItem(
-                  filtersStorageKey,
-                  JSON.stringify({
-                    tabType: selectedTab,
-                    filters: serializeTraceFiltersForPersistence(
-                      selectedTab === "trace"
-                        ? primaryTraceFilters
-                        : primarySpanFilters,
-                    ),
-                    extra_filters:
-                      serializeTraceFiltersForPersistence(extraFilters),
-                  }),
-                );
-              } catch {
-                /* quota exceeded */
-              }
-            }
-            enqueueSnackbar("Filters saved", { variant: "success" });
-          }}
+          // Saved filters stay visible and clearable; only Save goes.
+          onSave={
+            filterChipsSaved || !canSaveFilters
+              ? undefined
+              : () => {
+                  setFilterChipsSaved(true);
+                  if (activeViewTabId) {
+                    saveFiltersToActiveView();
+                  } else {
+                    try {
+                      localStorage.setItem(
+                        filtersStorageKey,
+                        JSON.stringify({
+                          tabType: selectedTab,
+                          filters: serializeTraceFiltersForPersistence(
+                            selectedTab === "trace"
+                              ? primaryTraceFilters
+                              : primarySpanFilters,
+                          ),
+                          extra_filters:
+                            serializeTraceFiltersForPersistence(extraFilters),
+                        }),
+                      );
+                    } catch {
+                      /* quota exceeded */
+                    }
+                  }
+                  enqueueSnackbar("Filters saved", { variant: "success" });
+                }
+          }
         />
       )}
       {/* Compare mode: show Clear/Save buttons at top when any graph has filters */}
@@ -4438,11 +4472,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               onClick={() => {
                 setExtraFilters([]);
                 setCompareExtraFilters([]);
-                try {
-                  localStorage.removeItem(filtersStorageKey);
-                } catch {
-                  /* noop */
-                }
+                dropStoredFilters();
               }}
               sx={{
                 color: "text.secondary",
@@ -4453,56 +4483,58 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             >
               Clear
             </Button>
-            <Button
-              size="small"
-              onClick={() => {
-                setFilterChipsSaved(true);
-                if (activeViewTabId) {
-                  saveFiltersToActiveView();
-                } else {
-                  try {
-                    localStorage.setItem(
-                      filtersStorageKey,
-                      JSON.stringify({
-                        tabType: selectedTab,
-                        showCompare: true,
-                        filters: serializeTraceFiltersForPersistence(
-                          selectedTab === "trace"
-                            ? primaryTraceFilters
-                            : primarySpanFilters,
-                        ),
-                        compare_filters: serializeTraceFiltersForPersistence(
-                          selectedTab === "trace"
-                            ? compareTraceFilters
-                            : compareSpansFilters,
-                        ),
-                        compare_date_filter:
-                          selectedTab === "trace"
-                            ? compareTraceDateFilter
-                            : compareSpansDateFilter,
-                        extra_filters:
-                          serializeTraceFiltersForPersistence(extraFilters),
-                        compare_extra_filters:
-                          serializeTraceFiltersForPersistence(
-                            compareExtraFilters,
+            {canSaveFilters && (
+              <Button
+                size="small"
+                onClick={() => {
+                  setFilterChipsSaved(true);
+                  if (activeViewTabId) {
+                    saveFiltersToActiveView();
+                  } else {
+                    try {
+                      localStorage.setItem(
+                        filtersStorageKey,
+                        JSON.stringify({
+                          tabType: selectedTab,
+                          showCompare: true,
+                          filters: serializeTraceFiltersForPersistence(
+                            selectedTab === "trace"
+                              ? primaryTraceFilters
+                              : primarySpanFilters,
                           ),
-                      }),
-                    );
-                  } catch {
-                    /* quota exceeded */
+                          compare_filters: serializeTraceFiltersForPersistence(
+                            selectedTab === "trace"
+                              ? compareTraceFilters
+                              : compareSpansFilters,
+                          ),
+                          compare_date_filter:
+                            selectedTab === "trace"
+                              ? compareTraceDateFilter
+                              : compareSpansDateFilter,
+                          extra_filters:
+                            serializeTraceFiltersForPersistence(extraFilters),
+                          compare_extra_filters:
+                            serializeTraceFiltersForPersistence(
+                              compareExtraFilters,
+                            ),
+                        }),
+                      );
+                    } catch {
+                      /* quota exceeded */
+                    }
                   }
-                }
-                enqueueSnackbar("Filters saved", { variant: "success" });
-              }}
-              sx={{
-                color: "text.link",
-                minWidth: "auto",
-                p: 0,
-                "&:hover": { bgcolor: "transparent" },
-              }}
-            >
-              Save
-            </Button>
+                  enqueueSnackbar("Filters saved", { variant: "success" });
+                }}
+                sx={{
+                  color: "text.link",
+                  minWidth: "auto",
+                  p: 0,
+                  "&:hover": { bgcolor: "transparent" },
+                }}
+              >
+                Save
+              </Button>
+            )}
           </Box>
         )}
       <Box
@@ -5935,6 +5967,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       effectiveAllTracesSelected &&
                       !effectiveFilterSelectionMode
                     }
+                    everyPageSelected
                     visibleCount={pageSelectedCount({
                       pageRows: tracePage.pageRows,
                       toggled: selectedTraces,
@@ -6052,6 +6085,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         allSpansSelected &&
                         !spanFilterSelectionMode
                       }
+                      everyPageSelected
                       visibleCount={pageSelectedCount({
                         pageRows: spanPage.pageRows,
                         toggled: selectedSpans,

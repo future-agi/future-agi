@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
+import { fDateTime } from "src/utils/format-time";
 import AutomationRulesTab from "../automation-rules-tab";
 
 const mocks = vi.hoisted(() => ({
@@ -77,5 +78,24 @@ describe("AutomationRulesTab Run Now", () => {
       <Actions data={{ ...mocks.rule, enabled: true }} context={context} />,
     );
     expect(screen.getByRole("button", { name: "Run Now" })).toBeEnabled();
+  });
+});
+
+describe("AutomationRulesTab Last Triggered", () => {
+  // The server writes last_triggered_at when a run completes, so a rule whose
+  // only runs failed answers null like one that never ran.
+  it("says that no run completed, not that none started", () => {
+    render(<AutomationRulesTab queueId="queue-1" queue={{ id: "queue-1" }} />);
+    const { cellRenderer: LastTriggered } = mocks.grid.columnDefs.find(
+      (column) => column.field === "last_triggered_at",
+    );
+
+    const { rerender } = render(<LastTriggered data={mocks.rule} />);
+    expect(screen.getByText("No completed run yet")).toBeInTheDocument();
+    expect(screen.queryByText("Never")).toBeNull();
+
+    const at = "2026-12-24T10:15:00Z";
+    rerender(<LastTriggered data={{ ...mocks.rule, last_triggered_at: at }} />);
+    expect(screen.getByText(fDateTime(at))).toBeInTheDocument();
   });
 });

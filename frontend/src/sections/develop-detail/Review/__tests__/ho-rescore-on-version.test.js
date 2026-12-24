@@ -48,7 +48,7 @@ describe("Re-score runs on vN", () => {
     });
     expect(b.body).toEqual({
       user_eval_metric_ids: ["u1"],
-      run_ids: ["a"],
+      source_ids: ["a"],
       dataset_version: 7,
     });
     const [plain] = rescoreBodies({

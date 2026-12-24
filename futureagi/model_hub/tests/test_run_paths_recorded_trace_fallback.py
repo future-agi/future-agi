@@ -389,6 +389,72 @@ def test_run_paths_otel_disabled_supports_compare_and_multi_span_graph_nodes(
 
 
 @pytest.mark.django_db
+@override_settings(OTEL_ENABLED=False)
+def test_run_paths_read_the_time_a_native_prompt_trial_records(
+    auth_client, organization, workspace, user
+):
+    """experiment_runner stores its two spans with ``duration_ms``: the whole
+    try, evaluators included, and the model's own call, which is the step."""
+    _, version, examples = _create_dataset_and_examples(
+        organization, workspace, user, name="run-paths-native-time"
+    )
+    binding = _binding()
+    run = _create_run(version, examples, binding)
+    items = _create_recorded_items(run, examples, binding)
+    for item, model_ms in zip(items, (56.25, 77.75), strict=True):
+        span = {
+            "start_time": "2026-12-24T16:52:21+00:00",
+            "duration_ms": 4463.75,
+            "status_code": "OK",
+            "span_attributes": {
+                "fi.experiment.run_id": str(run.id),
+                "fi.experiment.example_id": str(item.example_id),
+                "fi.experiment.trial": 1,
+            },
+        }
+        item.metadata = {
+            RECORDED_TRACE_METADATA_KEY: {
+                "run_id": str(run.id),
+                "example_id": str(item.example_id),
+                "trial_number": 1,
+                "trace_id": item.trace_id,
+                "root_span_id": item.root_span_id,
+                "root_span_name": DEFAULT_RECORDED_SPAN_NAME,
+                "start_time": span["start_time"],
+                "span_count": 2,
+                "spans": [
+                    {
+                        **span,
+                        "id": item.root_span_id,
+                        "parent_span_id": None,
+                        "name": DEFAULT_RECORDED_SPAN_NAME,
+                        "span_kind": "CHAIN",
+                    },
+                    {
+                        **span,
+                        "id": uuid.uuid4().hex[:16],
+                        "parent_span_id": item.root_span_id,
+                        "name": "gpt-4o",
+                        "span_kind": "LLM",
+                        "duration_ms": model_ms,
+                        "total_tokens": 14,
+                        "cost": 0.000087,
+                    },
+                ],
+            }
+        }
+        item.save(update_fields=["metadata"])
+
+    response = auth_client.get(_paths_url(run.id))
+    assert response.status_code == status.HTTP_200_OK
+    result = response.json()["result"]
+    assert [p["id"] for p in result["paths"]] == ["gpt-4o"]
+    step = next(n for n in result["graph"]["nodes"] if n["id"] == "gpt-4o")
+    assert step["avg_latency_ms"] == 67
+    assert step["total_tokens"] == 28
+
+
+@pytest.mark.django_db
 @override_settings(OTEL_ENABLED=True)
 def test_run_paths_otel_enabled_preserves_span_store_behavior(
     auth_client, organization, workspace, user, monkeypatch

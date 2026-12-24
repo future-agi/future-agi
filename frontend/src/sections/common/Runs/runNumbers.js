@@ -172,6 +172,114 @@ const labelOf = (matrix, id, labels) =>
   null;
 
 /**
+ * True when a try of the cell finished and has no Pass/fail result: one of
+ * the run's Pass/fail evaluations gave no score on it (past a plan limit,
+ * an evaluator error). That is not a fail, and not a try that never ran.
+ */
+const hasUnscoredTry = (cell) =>
+  trialsOf(cell).some(
+    (t, i) =>
+      (t === null || t === undefined) &&
+      cell?.trace_summary?.[i]?.status === "completed",
+  );
+
+/** Which side of a pair something holds for, or null for neither. */
+const sideOf = (candidate, baseline) => {
+  if (candidate && baseline) return "both";
+  if (candidate) return "candidate";
+  return baseline ? "baseline" : null;
+};
+const isOn = (side, who) => side === who || side === "both";
+
+/** Row numbers one side did not run; a row still without scores did run. */
+export const notRunBy = (compare, who) =>
+  (compare?.rows ?? [])
+    .filter((r) => isOn(r.missing, who) && !isOn(r.unscored, who))
+    .map((r) => r.n);
+
+/**
+ * Reads a row of a pair: each side's tries, as Success counts them. Where an
+ * evaluation gave no score on one side, that side has no outcome; both sides
+ * then count by the evaluations that scored the row in BOTH runs, so a fall
+ * on one of them is never hidden by a score missing on another. The tries
+ * stay without an outcome when no evaluation scored both.
+ * @param {object} matrix  R3 shape=matrix (its `summary.metrics` name the
+ *   evaluations two experiments share)
+ * @returns {(base: object, cand: object) => {base: Array, cand: Array}}
+ */
+export function pairTrials(matrix, baselineId, candidateId) {
+  const sharedKey = (runId) => {
+    const keys = new Map(
+      (matrix?.summary?.metrics ?? []).map((d) => [
+        d?.local_metric_ids?.[runId],
+        d?.key,
+      ]),
+    );
+    return (id) => keys.get(id) ?? id;
+  };
+  const baseKey = sharedKey(baselineId);
+  const candKey = sharedKey(candidateId);
+  // Per try: the evaluations with a Pass/fail result, and that result.
+  const results = (cell, key) =>
+    trialsOf(cell).map(
+      (_, i) =>
+        new Map([
+          ...(cell?.passed_evals?.[i] ?? []).map((id) => [key(id), true]),
+          ...(cell?.failed_evals?.[i] ?? []).map((id) => [key(id), false]),
+        ]),
+    );
+  const evalsOf = (tries) => new Set(tries.flatMap((m) => [...m.keys()]));
+  return (base, cand) => {
+    const raw = { base: trialsOf(base), cand: trialsOf(cand) };
+    if (rowPassRate(raw.base) != null && rowPassRate(raw.cand) != null)
+      return raw;
+    const b = results(base, baseKey);
+    const c = results(cand, candKey);
+    const inBase = evalsOf(b);
+    const both = new Set([...evalsOf(c)].filter((id) => inBase.has(id)));
+    if (!both.size) return raw;
+    const byBoth = (trials, tries) =>
+      trials.map((t, i) => {
+        const seen = [...tries[i]].filter(([id]) => both.has(id));
+        if (seen.length) return seen.every(([, passed]) => passed);
+        return t === "error" || t === "infra" ? t : null;
+      });
+    return { base: byBoth(raw.base, b), cand: byBoth(raw.cand, c) };
+  };
+}
+
+/** The words after a compare's row count: `24 tasks both ran`, or `1 row with
+ * scores in both runs` when a row left out ran and only waits for a score. */
+export const bothRanWords = (compare) =>
+  (compare?.rows ?? []).some((r) => r.missing && r.unscored)
+    ? "with scores in both runs"
+    : "both ran";
+
+/**
+ * `Not fully scored yet: 4 of 4 rows for Loud bot (#3)`, for each side of a
+ * compare whose rows wait for a score; null when none does.
+ * @param {object} compare  compareRuns() result
+ * @param {{candidate?: string, baseline?: string, noun?: string}} names
+ */
+export function unscoredText(
+  compare,
+  { candidate, baseline, noun = "row" } = {},
+) {
+  const rows = compare?.rows ?? [];
+  const clause = (who, name) => {
+    const n = rows.filter((r) => isOn(r.unscored, who)).length;
+    return n ? `${n} of ${plural(rows.length, noun)} for ${name}` : null;
+  };
+  const clauses = [
+    clause("candidate", candidate ?? compare?.candidate?.label),
+    clause("baseline", baseline ?? compare?.baseline?.label),
+  ].filter(Boolean);
+  return clauses.length
+    ? `Not fully scored yet: ${clauses.join(" and ")}`
+    : null;
+}
+
+/**
  * Compare a candidate with a baseline over a scope (D22).
  * - `all` (default): every row both ran. Rows the candidate carried over
  *   from its parent keep the parent's tries, so they come out `same`
@@ -184,7 +292,9 @@ const labelOf = (matrix, id, labels) =>
  * `significant` = diffRange95 over those rows (the one noise rule). `partial` = `{scored, total}`
  * over the candidate's tries in scope while any of them is unscored (else
  * null). `rows` = `[{id, n,
- * change: "better"|"worse"|"same"|"not_run", carried}]`.
+ * change: "better"|"worse"|"same"|"not_run", carried}]`; `missing` names the
+ * side without a result on the row, `unscored` the side that ran it and
+ * whose Pass/fail evaluations are not all in (never a fail).
  * @param {{matrix: object, baselineId: string, candidateId: string,
  *   scope?: "all"|"rerun"|string[], labels?: Object<string, string>,
  *   noun?: string, trialsPerRow?: number, candidateEnded?: boolean}} args
@@ -205,6 +315,9 @@ export function compareRuns({
   const counts = (runId) => passFailEvalsOf({ matrix, runId }) !== 0;
   const baseCounts = counts(baselineId);
   const candCounts = counts(candidateId);
+  // Only a run known to have a Pass/fail evaluation can wait for its result.
+  const waits = (runId, cell) =>
+    passFailEvalsOf({ matrix, runId }) > 0 && hasUnscoredTry(cell);
   const inScope = [];
   let carried = 0;
   let carriedFrom = null;
@@ -229,6 +342,7 @@ export function compareRuns({
   let scored = 0;
   let total = 0;
   const both = [];
+  const triesOf = pairTrials(matrix, baselineId, candidateId);
   const betterIds = [];
   const worseIds = [];
   const rowList = [];
@@ -246,8 +360,9 @@ export function compareRuns({
       });
       total += expected - trials.length;
     }
-    const rb = r.b && baseCounts ? rowPassRate(trialsOf(r.b)) : null;
-    const rc = r.c && candCounts ? rowPassRate(trialsOf(r.c)) : null;
+    const tries = triesOf(r.b, r.c);
+    const rb = r.b && baseCounts ? rowPassRate(tries.base) : null;
+    const rc = r.c && candCounts ? rowPassRate(tries.cand) : null;
     let change = "not_run";
     // IT-R2 G2 P3: which side has no result on a row neither compares.
     const missing =
@@ -260,7 +375,7 @@ export function compareRuns({
             : null;
     if (rb == null || rc == null) notRun += 1;
     else {
-      both.push(r);
+      both.push(tries);
       if (rc > rb + EPS) {
         better += 1;
         betterIds.push(r.id);
@@ -274,17 +389,19 @@ export function compareRuns({
         change = "same";
       }
     }
+    const unscored = sideOf(waits(candidateId, r.c), waits(baselineId, r.b));
     rowList.push({
       id: r.id,
       n: r.n,
       change,
       carried: r.isCarried,
       ...(missing ? { missing } : {}),
+      ...(unscored ? { unscored } : {}),
     });
   });
 
-  const cand = passAt1(both.map((r) => trialsOf(r.c)));
-  const base = passAt1(both.map((r) => trialsOf(r.b)));
+  const cand = passAt1(both.map((tries) => tries.cand));
+  const base = passAt1(both.map((tries) => tries.base));
   const range = diffRange95(cand.rate, base.rate, both.length);
   const candLabel = labelOf(matrix, candidateId, labels) ?? "the candidate";
   const baseLabel = labelOf(matrix, baselineId, labels) ?? "the baseline";
@@ -293,6 +410,7 @@ export function compareRuns({
   // says so (`across 24 tasks both ran`), never `across 30` next to a
   // confidence of 24 tasks.
   const both_ = n - notRun;
+  const bothWords = bothRanWords({ rows: rowList });
   let scopeText;
   if (scope === "rerun")
     scopeText = `on the ${plural(n, noun)} ${candLabel} reran`;
@@ -300,7 +418,7 @@ export function compareRuns({
   // IT-R1 G2 P1: `across 30 tasks`, never `on all 30 tasks` (it read as
   // "better on every task" next to `worse 2`).
   else
-    scopeText = `across ${plural(notRun ? both_ : n, noun)}${notRun ? " both ran" : ""}${
+    scopeText = `across ${plural(notRun ? both_ : n, noun)}${notRun ? ` ${bothWords}` : ""}${
       carried
         ? ` · ${carried} carried over from ${carriedFrom ?? baseLabel}`
         : ""
@@ -390,10 +508,6 @@ export function notRunText(
   const rows = (compare?.rows ?? []).filter((r) => r.change === "not_run");
   if (!rows.length) return null;
   const total = compare?.rows?.length ?? rows.length;
-  const side = (who) =>
-    rows
-      .filter((r) => r.missing === who || r.missing === "both")
-      .map((r) => r.n);
   // A short list names the rows (`T25–T30`); a long one counts them.
   const which = (ns) => {
     const text = rowRangesText(ns, datasetKind);
@@ -402,8 +516,8 @@ export function notRunText(
       : `${ns.length} of the ${plural(total, noun)}`;
   };
   const clauses = [];
-  const c = side("candidate");
-  const b = side("baseline");
+  const c = notRunBy(compare, "candidate");
+  const b = notRunBy(compare, "baseline");
   if (c.length)
     clauses.push(
       `${candidate ?? compare.candidate?.label ?? "the candidate"} did not run ${which(c)}`,
@@ -412,6 +526,9 @@ export function notRunText(
     clauses.push(
       `${baseline ?? compare.baseline?.label ?? "the baseline"} did not run ${which(b)}`,
     );
+  // A row that ran and has no result yet is named for what it is.
+  const waiting = unscoredText(compare, { candidate, baseline, noun });
+  if (waiting) clauses.push(waiting.replace(/^N/, "n"));
   return clauses.join("; ") || null;
 }
 

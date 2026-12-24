@@ -100,3 +100,30 @@ describe("Workspace panel: removing a member from their only workspace", () => {
     expect(screen.queryByText(KEYS_WARNING)).toBeNull();
   });
 });
+
+describe("Workspace panel under the table (no AG Grid licence)", () => {
+  beforeEach(() => {
+    h.auth = {
+      orgLevel: LEVELS.OWNER,
+      user: { email: "actor@example.test" },
+    };
+  });
+  const whose = "Sam Rivera (sam.rivera@example.test)";
+
+  it("says whose access it shows", () => {
+    render(<WorkspaceDetailPanel data={member} belowGrid />);
+    expect(screen.getByText(whose)).toBeVisible();
+  });
+
+  it("says it for a person without a workspace too", () => {
+    render(
+      <WorkspaceDetailPanel data={{ ...member, workspaces: [] }} belowGrid />,
+    );
+    expect(screen.getByText(whose)).toBeVisible();
+  });
+
+  it("does not repeat the name under the person's own row", () => {
+    render(<WorkspaceDetailPanel data={member} />);
+    expect(screen.queryByText(whose)).toBeNull();
+  });
+});

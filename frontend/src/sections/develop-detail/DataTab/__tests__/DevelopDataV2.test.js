@@ -9,6 +9,26 @@ describe("withSystemColumns", () => {
     expect(system.map((d) => d.colId)).toContain("system:order");
     expect(system.filter((d) => d.sortable !== false)).toEqual([]);
   });
+
+  // AG Grid redraws a cell with a `field` only when that field's own value
+  // changes, and no row has a field "system:splits".
+  it("gives the system columns no field", () => {
+    const defs = withSystemColumns([], {
+      dataset: "ds-1",
+      hasSplits: true,
+      collab: ["system:comments", "system:assigned", "system:tags"],
+    });
+    expect(defs.map((d) => d.colId)).toEqual([
+      "system:order",
+      "system:splits",
+      "system:source",
+      "system:updated",
+      "system:comments",
+      "system:assigned",
+      "system:tags",
+    ]);
+    expect(defs.filter((d) => d.field !== undefined)).toEqual([]);
+  });
 });
 
 // getAverageColumnConfig feeds AG Grid's `pinnedBottomRowData`. It must only

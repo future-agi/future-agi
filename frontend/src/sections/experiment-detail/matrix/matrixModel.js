@@ -30,6 +30,7 @@ import { runSpokenName } from "src/sections/common/Runs/runLabel";
 import { VOCAB } from "src/sections/common/vocab";
 import { baselineRoleOf } from "./verdictScope";
 import {
+  pairTrials,
   ptsDelta,
   SUCCESS_NEEDS_PASS_FAIL,
 } from "src/sections/common/Runs/runNumbers";
@@ -369,13 +370,15 @@ export function columnStats(matrix, runId, baselineId) {
   let worse = 0;
   const betterRows = [];
   const worseRows = [];
+  const triesOf = pairTrials(matrix, baselineId, runId);
   if (baselineId && baselineId !== runId && !noPassFail && baseCounts)
     rows.forEach((r) => {
       const a = r.cells?.[baselineId];
       const b = r.cells?.[runId];
       if (!a || !b) return;
-      const ra = rowPassRate(a.trials ?? []);
-      const rb = rowPassRate(b.trials ?? []);
+      const tries = triesOf(a, b);
+      const ra = rowPassRate(tries.base);
+      const rb = rowPassRate(tries.cand);
       if (ra == null || rb == null) return;
       if (rb > ra) {
         better += 1;
@@ -739,10 +742,12 @@ export function buildMatrixModel(matrix, opts = {}) {
     runIds.includes(opts.candidateId)
       ? opts.candidateId
       : null;
+  const triesOf = pairTrials(matrix, baselineId, candId);
   const candWorse = (r) => {
     if (!candId || !baselineId) return false;
-    const c = rateOf(r, candId);
-    const b = rateOf(r, baselineId);
+    const tries = triesOf(r.cells?.[baselineId], r.cells?.[candId]);
+    const c = rowPassRate(tries.cand);
+    const b = rowPassRate(tries.base);
     return c != null && b != null && c < b - 1e-9;
   };
   const ordered =

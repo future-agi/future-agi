@@ -373,9 +373,10 @@ def test_a_failed_cell_is_no_data_in_an_exported_dataset(
         dataset_id=_unwrap(resp.data)["dataset_id"]
     ).select_related("row", "column"):
         copied.setdefault(cell.row.order, {})[cell.column.name] = cell.value
+    # The rows of a dataset count from 0; the page shows order 0 as row 1.
     assert copied == {
-        1: {"question": "r0c0", "answer": "", "note": "r0c2"},
-        2: {"question": "", "answer": "", "note": ""},
+        0: {"question": "r0c0", "answer": "", "note": "r0c2"},
+        1: {"question": "", "answer": "", "note": ""},
     }
 
 

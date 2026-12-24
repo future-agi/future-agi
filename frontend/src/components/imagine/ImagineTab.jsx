@@ -28,6 +28,9 @@ import {
   stripTraceContent,
 } from "./consolidatePrompts";
 import { showsInView } from "./widgetOrigin";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 
 // Applies one Falcon widget event to a tab's widgets. A widget whose content
 // comes with the event is stamped with the trace and project its request was
@@ -108,6 +111,13 @@ export default function ImagineTab({
   const panelStore = useMemo(() => createFalconStore(), []);
   const { mutate: createSavedView, isPending: isSaving } =
     useCreateSavedView(projectId);
+  // The server refuses a Viewer a saved view and an analysis of its own.
+  const isViewer = !useCanStartRuns();
+  // Nor may a Viewer start a conversation: without a stored one the chat has
+  // nowhere to send. It stays shut, also when the view before this one had it
+  // open.
+  const chatOff = isViewer && !savedConversationId;
+  const chatOpen = showChat && !chatOff;
 
   // This tab's claim on its view's requests (see useImagineStore.viewOwners),
   // and whether it holds the view's own token or, opened beside another tab
@@ -343,10 +353,12 @@ export default function ImagineTab({
         visualizations from your trace data — charts, tables, graphs, anything.
       </Typography>
 
-      <SuggestedPrompts
-        onSelect={handlePromptSelect}
-        prompts={suggestedPrompts}
-      />
+      {!chatOff && (
+        <SuggestedPrompts
+          onSelect={handlePromptSelect}
+          prompts={suggestedPrompts}
+        />
+      )}
     </Box>
   );
 
@@ -375,55 +387,67 @@ export default function ImagineTab({
         }}
       >
         {/* Save View */}
-        <ButtonBase
-          onClick={handleSaveClick}
-          disabled={isSaving || !shownWidgets.length}
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 0.5,
-            px: 1,
-            py: 0.25,
-            borderRadius: "4px",
-            border: "1px solid",
-            borderColor: "border.hover",
-            fontSize: 11,
-            fontWeight: 500,
-            color: shownWidgets.length ? "text.primary" : "text.disabled",
-            "&:hover": {
-              bgcolor: "action.hover",
-              borderColor: "border.active",
-            },
-          }}
-        >
-          <Iconify icon="solar:diskette-linear" width={13} />
-          {isSaving ? "Saving..." : "Save View"}
-        </ButtonBase>
+        <ViewerLock locked={isViewer} title={viewerCant("save or share views")}>
+          <ButtonBase
+            onClick={handleSaveClick}
+            disabled={isViewer || isSaving || !shownWidgets.length}
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 1,
+              py: 0.25,
+              borderRadius: "4px",
+              border: "1px solid",
+              borderColor: "border.hover",
+              fontSize: 11,
+              fontWeight: 500,
+              color:
+                shownWidgets.length && !isViewer
+                  ? "text.primary"
+                  : "text.disabled",
+              "&:hover": {
+                bgcolor: "action.hover",
+                borderColor: "border.active",
+              },
+            }}
+          >
+            <Iconify icon="solar:diskette-linear" width={13} />
+            {isSaving ? "Saving..." : "Save View"}
+          </ButtonBase>
+        </ViewerLock>
 
         {/* Falcon toggle */}
-        <ButtonBase
-          onClick={() => setShowChat((prev) => !prev)}
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 0.5,
-            px: 1,
-            py: 0.25,
-            borderRadius: "4px",
-            border: "1px solid",
-            borderColor: showChat ? "primary.main" : "divider",
-            fontSize: 11,
-            fontWeight: 500,
-            color: showChat ? "primary.main" : "text.secondary",
-            bgcolor: showChat ? "action.hover" : "transparent",
-            "&:hover": {
-              bgcolor: showChat ? "action.selected" : "action.hover",
-            },
-          }}
+        <ViewerLock
+          locked={chatOff}
+          title={viewerCant("build views with Imagine")}
         >
-          <Iconify icon="solar:stars-minimalistic-linear" width={13} />
-          Chat
-        </ButtonBase>
+          <ButtonBase
+            onClick={() => setShowChat((prev) => !prev)}
+            disabled={chatOff}
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 1,
+              py: 0.25,
+              borderRadius: "4px",
+              border: "1px solid",
+              borderColor: chatOpen ? "primary.main" : "divider",
+              fontSize: 11,
+              fontWeight: 500,
+              color: chatOpen ? "primary.main" : "text.secondary",
+              bgcolor: chatOpen ? "action.hover" : "transparent",
+              "&:hover": {
+                bgcolor: chatOpen ? "action.selected" : "action.hover",
+              },
+              "&.Mui-disabled": { color: "text.disabled" },
+            }}
+          >
+            <Iconify icon="solar:stars-minimalistic-linear" width={13} />
+            Chat
+          </ButtonBase>
+        </ViewerLock>
       </Box>
 
       {/* Main content — horizontal split: canvas left, chat right */}
@@ -445,12 +469,13 @@ export default function ImagineTab({
             traceId={traceId}
             projectId={projectId}
             savedViewId={savedViewId}
-            onSaveView={!savedViewId ? handleSaveClick : undefined}
+            onSaveView={!savedViewId && !isViewer ? handleSaveClick : undefined}
+            canRerun={!isViewer}
           />
         </Box>
 
         {/* Chat panel — right side, toggleable */}
-        {showChat && (
+        {chatOpen && (
           <>
             {/* Resizable vertical divider */}
             <Box

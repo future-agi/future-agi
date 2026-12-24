@@ -1,6 +1,8 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { VIEWER_LEADERBOARD_REASON } from "src/sections/common/Leaderboards/useCanEditLeaderboards";
 import { cleanup, render, screen } from "src/utils/test-utils";
 import ByDatasetView from "../ByDatasetView";
 
@@ -80,5 +82,24 @@ describe("Save as leaderboard follows the leaderboards surface", () => {
       screen.queryByTestId("by-dataset-save-leaderboard"),
     ).not.toBeInTheDocument();
     expect(screen.queryByTestId("leaderboard-editor")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["workspace_viewer", false],
+    ["workspace_member", true],
+  ])("is open to those who can save a board only (%s)", (role, open) => {
+    render(
+      <AuthContext.Provider
+        value={{ authenticated: true, user: { id: "u1" }, role }}
+      >
+        {view()}
+      </AuthContext.Provider>,
+    );
+    const door = screen.getByTestId("by-dataset-save-leaderboard");
+    if (open) expect(door).toBeEnabled();
+    else expect(door).toBeDisabled();
+    expect(screen.queryAllByLabelText(VIEWER_LEADERBOARD_REASON)).toHaveLength(
+      open ? 0 : 1,
+    );
   });
 });

@@ -47,6 +47,16 @@ def content_filter(item):
     return col_type == "SYSTEM_METRIC" and key in ("input", "output")
 
 
+def trace_id_filter(item):
+    """The trace list's own Bookmarked scope: trace_id IN / NOT IN a bounded set."""
+    config = item.get("filter_config") or item.get("filterConfig") or {}
+    return (
+        (item.get("column_id") or item.get("columnId")) == "trace_id"
+        and (config.get("col_type") or "NORMAL") == "NORMAL"
+        and config.get("filter_op") in ("in", "not_in")
+    )
+
+
 _PARAM_REF = re.compile(r"%\((\w+)\)s")
 
 
@@ -109,7 +119,8 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
     ):
         """Exact global usage order, never a page-local/client-side sort.
 
-        Only project-scoped usage/time predicates are supported. The root time
+        Only project-scoped usage/time/content predicates and the list's own
+        Bookmarked trace scope are supported. The root time
         window selects trace identities, not child timestamps; FINAL and the
         existing request memory/deadline settings remain authoritative. Unlike
         the newest-first scanner this path cannot publish a partial prefix.
@@ -122,6 +133,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
             not self.is_datetime_filter(item)
             and not usage_column(item)
             and not content_filter(item)
+            and not trace_id_filter(item)
             for item in self.filters
         ):
             raise ValueError(
@@ -150,6 +162,13 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
         params.update(exclusion_params)
         time_condition = """start_time >= fromUnixTimestamp64Micro(%(usage_start_us)s)
             AND start_time < fromUnixTimestamp64Micro(%(usage_end_us)s)"""
+        # Bookmarked limits the root lookup, which the usage read is limited to.
+        trace_scope = ""
+        for index, item in enumerate(filter(trace_id_filter, self.filters)):
+            config = item.get("filter_config") or item.get("filterConfig") or {}
+            operator = "IN" if config["filter_op"] == "in" else "NOT IN"
+            params[f"usage_trace_ids_{index}"] = tuple(config["filter_value"])
+            trace_scope += f" AND trace_id {operator} %(usage_trace_ids_{index})s"
         sim_select = ""
         sim_having = ""
         if self.simulation_filter in (
@@ -239,7 +258,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                         AND trace_id IN (
                             SELECT trace_id FROM spans
                             PREWHERE {self.project_filter_sql()}
-                                AND {time_condition}
+                                AND {time_condition}{trace_scope}
                             WHERE parent_span_id IS NULL OR parent_span_id = ''
                         )
                     WHERE is_deleted = 0

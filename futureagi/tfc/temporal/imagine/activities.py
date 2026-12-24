@@ -136,7 +136,12 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
         "",
     ]
 
-    total_latency = sum(s.latency_ms or 0 for s in every_span)
+    # A root's time already holds its children's. Without a root the longest
+    # span is the nearest to the trace's own time.
+    roots = [s.latency_ms or 0 for s in every_span if not s.parent_span_id]
+    total_latency = (
+        sum(roots) if roots else max((s.latency_ms or 0 for s in every_span), default=0)
+    )
     total_tokens = sum(s.total_tokens or 0 for s in every_span)
     for i, s in enumerate(chspans):
         lat = s.latency_ms or 0

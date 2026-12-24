@@ -83,7 +83,7 @@ const FIXED_TABS = [
 // ---------------------------------------------------------------------------
 // Sortable wrapper for custom view tabs
 // ---------------------------------------------------------------------------
-const SortableViewTab = ({ tab, idx, ...tabProps }) => {
+const SortableViewTab = ({ tab, idx, canMove, ...tabProps }) => {
   const {
     attributes,
     listeners,
@@ -98,11 +98,15 @@ const SortableViewTab = ({ tab, idx, ...tabProps }) => {
     transition,
     opacity: isDragging ? 0.5 : 1,
     flexShrink: 0,
-    cursor: "grab",
+    ...(canMove && { cursor: "grab" }),
   };
 
   return (
-    <Box ref={setNodeRef} style={style} {...attributes} {...listeners}>
+    <Box
+      ref={setNodeRef}
+      style={style}
+      {...(canMove && { ...attributes, ...listeners })}
+    >
       <CustomViewTab
         view={tab.view}
         shortcut={idx + 4 <= 9 ? String(idx + 4) : undefined}
@@ -115,6 +119,7 @@ const SortableViewTab = ({ tab, idx, ...tabProps }) => {
 SortableViewTab.propTypes = {
   tab: PropTypes.object.isRequired,
   idx: PropTypes.number.isRequired,
+  canMove: PropTypes.bool,
 };
 
 // ---------------------------------------------------------------------------
@@ -614,8 +619,11 @@ const ObserveTabBar = ({
                   isDirty={isDirty}
                   isRenaming={editingTabId === tab.view.id}
                   onClick={onTabChange}
-                  onClose={handleClose}
-                  onContextMenu={handleContextMenu}
+                  // The server refuses a Viewer every change of a view, their
+                  // own included.
+                  canMove={canEdit}
+                  onClose={canEdit ? handleClose : undefined}
+                  onContextMenu={canEdit ? handleContextMenu : undefined}
                   onRenameSubmit={handleRenameSubmit}
                   onRenameCancel={handleRenameCancel}
                 />

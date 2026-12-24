@@ -1,5 +1,9 @@
 import { useAuthContext } from "src/auth/hooks";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  PERMISSIONS,
+  READ_ONLY_ROLES,
+  RolePermission,
+} from "src/utils/rolePermissionMapping";
 import { useIntegrationsScope } from "./scope";
 
 // Integrations belong to the organization. Adding, reconnecting, editing,
@@ -22,4 +26,14 @@ export function useCanManageIntegrations() {
   const { role } = useAuthContext();
   const scope = useIntegrationsScope();
   return scope ? scope.canManage : canManageIntegrations(role);
+}
+
+/**
+ * Whether Sync Now works for the signed-in user: the API starts a sync for
+ * everybody who may write in the workspace, so for all but its Viewers.
+ */
+export function useCanSyncIntegrations() {
+  const { role } = useAuthContext();
+  const scope = useIntegrationsScope();
+  return scope ? scope.canWrite !== false : !READ_ONLY_ROLES.includes(role);
 }

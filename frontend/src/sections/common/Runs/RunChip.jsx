@@ -465,8 +465,12 @@ const RunChip = ({
 
   return (
     <>
+      {/* Held closed, not left out, while the menu is open: without the
+          tooltip React builds the chip again, and the menu then hangs on the
+          old one, in the corner of the window. */}
       <CustomTooltip
-        show={!!tooltip && !anchor}
+        show={!!tooltip}
+        open={anchor ? false : undefined}
         title={tooltip}
         placement={tooltipPlacement}
         size="small"

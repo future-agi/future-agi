@@ -10,7 +10,6 @@ import { useRerunColumnInExperimentStoreShallow } from "./states";
 import { EXPERIMENT_COLUMN_STATUS } from "./constants";
 import { ScoredBeforeEditChip } from "./ScoredBeforeEdit";
 
-const COLUMN_RERUN_SHOWN = false;
 const iconStyle = {
   color: "text.secondary",
 };
@@ -26,6 +25,10 @@ export const CustomExperimentColumnHeader = (props) => {
 
   const setSelectedSourceId = useRerunColumnInExperimentStoreShallow(
     (state) => state?.setSelectedSourceId,
+  );
+  // Offered by the view that mounts the confirm, for its reader.
+  const canRerun = useRerunColumnInExperimentStoreShallow((state) =>
+    Boolean(state?.rerunSourceIds?.includes(col?.source_id)),
   );
   const renderIcon = () => {
     if (props?.isGrouped) {
@@ -150,11 +153,7 @@ export const CustomExperimentColumnHeader = (props) => {
           <Iconify icon="solar:menu-dots-vertical-linear" />
         </IconButton>
       )}
-      {/* L3: dev's column-level Re run dialog (rerun-cells source_ids) is not
-          walked for the launch and stays hidden (post-launch item). */}
-      <ShowComponent
-        condition={COLUMN_RERUN_SHOWN && originType === "experiment"}
-      >
+      <ShowComponent condition={canRerun && originType === "experiment"}>
         <Button
           className="rerun-button"
           startIcon={<SvgColor src="/assets/icons/navbar/ic_evaluate.svg" />}
@@ -171,9 +170,12 @@ export const CustomExperimentColumnHeader = (props) => {
           ].includes(col?.status)}
           sx={{
             display: "none",
+            flexShrink: 0,
             ":hover ": {
               display: "flex",
             },
+            // A touch screen has no hover.
+            "@media (hover: none)": { display: "flex" },
           }}
         >
           Re run

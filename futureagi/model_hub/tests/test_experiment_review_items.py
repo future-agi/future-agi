@@ -270,6 +270,60 @@ def test_the_queue_list_names_the_reviewed_runs_and_rows_are_added_to_it(
     assert (again["queue_id"], again["added"]) == (created["queue_id"], 1)
 
 
+def test_the_analytics_mark_the_preference_label(auth_client, workspace):
+    """Its A and B are the runs; a label added later can have an A of its own."""
+    dataset, items, runs = _runs(workspace, ["four", "five"], input={"question": "2+2"})
+    preference = _label(workspace, pairwise=True)
+    created = _start(auth_client, dataset, [items[0].example_id], runs, preference)
+    grade = AnnotationsLabels.no_workspace_objects.create(
+        name="Grade",
+        type="categorical",
+        settings={
+            "options": [{"label": "A"}, {"label": "B"}, {"label": "C"}],
+            "multi_choice": False,
+            "rule_prompt": "",
+            "auto_annotate": False,
+            "strategy": None,
+        },
+        **_scope(workspace),
+    )
+    queue = f"{QUEUES}{created['queue_id']}/"
+    added = auth_client.post(
+        f"{queue}add-label/", {"label_id": str(grade.pk)}, format="json"
+    )
+    assert added.status_code == 200, added.data
+    chosen = {"selected": ["A"]}
+    answered = auth_client.post(
+        f"{queue}items/{created['item_ids'][0]}/annotations/submit/",
+        {
+            "annotations": [
+                {"label_id": str(label.pk), "value": chosen}
+                for label in (preference, grade)
+            ]
+        },
+        format="json",
+    )
+    assert answered.status_code == 200, answered.data
+
+    analytics = auth_client.get(f"{queue}analytics/").json()["result"]
+
+    values = {str(chosen): 1}
+    assert analytics["label_distribution"] == {
+        str(preference.pk): {
+            "name": "Overall preference",
+            "type": "categorical",
+            "kind": "pairwise",
+            "values": values,
+        },
+        str(grade.pk): {
+            "name": "Grade",
+            "type": "categorical",
+            "kind": None,
+            "values": values,
+        },
+    }
+
+
 def test_a_review_has_rows_for_its_own_annotators_only(
     auth_client, user, organization, workspace
 ):

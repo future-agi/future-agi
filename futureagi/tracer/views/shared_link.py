@@ -1042,6 +1042,7 @@ def _resolve_resource(link):
 
 def _resolve_shared_call_execution(link):
     from simulate.utils.ended_reason import ended_reason_for_shared_link
+    from simulate.utils.recording_visibility import without_urls
     from simulate.views.run_results_v3 import build_call_execution_detail
 
     call = _get_shared_call_execution(
@@ -1062,6 +1063,14 @@ def _resolve_shared_call_execution(link):
     # it falls back to a generic sentence. Strip raw provider payloads and
     # prior rerun snapshots that shared screens do not display.
     data["ended_reason"] = ended_reason_for_shared_link(call)
+    # The outcome of a call its run cut off repeats the stored end reason (with
+    # its URLs cut out where recordings are withheld): hidden there, hidden here.
+    stored = (call.ended_reason or "").strip()
+    if data["ended_reason"] != call.ended_reason and data.get("outcome_reason") in (
+        stored,
+        without_urls(stored),
+    ):
+        data["outcome_reason"] = data["ended_reason"]
     data.pop("provider_call_data", None)
     if "rerun_snapshots" in data:
         data["rerun_snapshots"] = []

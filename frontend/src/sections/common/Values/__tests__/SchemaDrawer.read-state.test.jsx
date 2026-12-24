@@ -351,4 +351,49 @@ describe("SchemaDrawer mismatch choices", () => {
       ),
     );
   });
+
+  it("removes the schema after a confirmation and is back to none", async () => {
+    readDataset.mockResolvedValue({
+      ...STORED,
+      dataset_config: {
+        schema: {
+          ...STORED.dataset_config.schema,
+          enforce: "reject",
+          transforms: [{ column: "question", kind: "trim_whitespace" }],
+        },
+      },
+    });
+    // The server drops the whole `schema` key (test_dataset_schema_reject.py).
+    putSchema.mockImplementation(async () => {
+      readDataset.mockResolvedValue({ ...STORED, dataset_config: {} });
+      return {
+        data: {
+          status: true,
+          result: { declared: {}, enforce: "off", preset: "" },
+        },
+      };
+    });
+    openDrawer();
+    await choices();
+    fireEvent.click(screen.getByRole("button", { name: "Remove schema" }));
+    expect(screen.getByTestId("schema-remove-check")).toHaveTextContent(
+      "The transformations set on it are removed too.",
+    );
+    expect(putSchema).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove schema" }));
+    await waitFor(() =>
+      expect(putSchema).toHaveBeenCalledExactlyOnceWith(
+        `/model-hub/datasets/${DATASET_ID}/schema/`,
+        { declared: {}, enforce: "off", preset: "" },
+      ),
+    );
+    expect(
+      await screen.findByText(
+        "No schema yet. Pick a starting point and press Declare.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("textbox", { name: "Declared schema" }),
+    ).not.toBeInTheDocument();
+  });
 });

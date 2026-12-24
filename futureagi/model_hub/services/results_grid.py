@@ -1,6 +1,7 @@
 """Grid and full-row projections, with explicit missing evidence and bounds."""
 
 import json
+from collections import Counter
 from math import fsum, isfinite, ldexp, sqrt
 from typing import Any
 
@@ -219,6 +220,38 @@ def first_failure_message(evidence):
             if message:
                 return message
     return None
+
+
+def failed_scores(evidence):
+    """What a run that answered is missing, as progress keys: how many scores
+    its evaluators failed to give, and the usage refusal that is the reason
+    most often (None for any other: a stored text may be raw, and only the
+    cell's own read shows it). Empty for a run that is missing none."""
+    from tfc.utils.error_codes import get_error_message
+
+    refusals = {
+        get_error_message("RATE_LIMIT_REACHED"),
+        get_error_message("INSUFFICIENT_CREDITS"),
+    }
+    reasons = [
+        ref.get("explanation")
+        for item in evidence.values()
+        if item.status == "completed"
+        and item.error is None
+        and isinstance(item.score_refs, list)
+        for ref in item.score_refs
+        if isinstance(ref, dict) and ref.get("status") == "error"
+    ]
+    if not reasons:
+        return {}
+    told = Counter(
+        r.strip() for r in reasons if isinstance(r, str) and r.strip() in refusals
+    )
+    common = told.most_common(1)
+    return {
+        "scores_failed": len(reasons),
+        "scores_failed_reason": common[0][0] if common else None,
+    }
 
 
 def result_cell(trials):
@@ -447,8 +480,9 @@ def native_example_view(selection):
 def build_rows(selection):
     rows = []
     view = native_example_view(selection) if selection.runs else None
-    for position, example in enumerate(selection.examples):
+    for index, example in enumerate(selection.examples):
         eid = str(example.example_id)
+        position = selection.row_places.get(eid, index)
         results = {}
         for run in selection.runs:
             rid = str(run.id)
@@ -552,6 +586,7 @@ def progress_by_run(runs, *, items=None):
             "recorded_unit": "trials",
             # Lifted to the run's own first_error by project_run.
             "first_error": first_failure_message(evidence),
+            **failed_scores(evidence),
         }
         result[rid] = progress
         try:

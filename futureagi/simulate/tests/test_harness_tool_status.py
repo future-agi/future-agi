@@ -94,6 +94,21 @@ def test_a_stated_method_is_kept():
     assert tool_status(contract)[0]["runs_at"] == "GET /ping"
 
 
+def test_a_ready_release_answers_every_tool_it_lists():
+    # A release's contract names its tools and no entrypoint (`_contract_tools`).
+    contract = {"tools": [{"name": "verify_identity", "description": "Verify."}]}
+
+    assert tool_status(contract)[0]["status"] == "unknown"
+    [row] = tool_status(contract, released=True)
+    assert (row["status"], row["status_label"]) == ("simulated", "Simulated")
+    # Nothing in the contract says it, so it stays not known.
+    assert row["reset_between_trials"] is None
+
+
+def test_a_contract_with_entrypoints_is_read_as_it_says_even_on_a_release():
+    assert tool_status(CONTRACT, released=True) == tool_status(CONTRACT)
+
+
 def test_a_contract_that_is_not_one_has_no_tools():
     assert tool_status(None) == []
     assert fault_targets("nope", RULES, []) == []

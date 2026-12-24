@@ -1375,11 +1375,12 @@ function ScopedTopic({ cohort, filters, start, end }) {
               size="small"
               variant="contained"
               startIcon={<Iconify icon="solar:routing-2-linear" />}
-              onClick={() =>
-                document
-                  .getElementById(CLOSE_LOOP_ID)
-                  ?.scrollIntoView({ behavior: "smooth" })
-              }
+              onClick={() => {
+                const card = document.getElementById(CLOSE_LOOP_ID);
+                card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+                // The focus marks the card when it is already on the screen.
+                card?.focus?.({ preventScroll: true });
+              }}
             >
               Fix plan
             </Button>

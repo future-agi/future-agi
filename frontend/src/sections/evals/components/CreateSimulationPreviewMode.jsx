@@ -372,13 +372,13 @@ const CreateSimulationPreviewMode = React.forwardRef(
 
     const scenarioSummaries = previewData?.scenario_summaries || [];
 
+    // No full height: an evaluator's parameters follow in the same scroll area.
     return (
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
         }}
       >
         <Alert

@@ -12,6 +12,7 @@ from model_hub.models.experiments import ExperimentRunItem
 from model_hub.services.experiment_run_traces import _attributes, store_trace_id
 from model_hub.services.experiment_run_writes import RunWriteError, _planned
 from model_hub.services.persisted_run_comparison import _bindings
+from model_hub.services.result_row_order import in_dataset_order
 from model_hub.services.results_catalog import ResultsReadError, bounded_list
 from model_hub.services.results_grid import assessed_scores
 from model_hub.services.results_root_causes import pass_rule_keys
@@ -110,6 +111,9 @@ def _recorded_trace_spans(item):
             raw_obs = span.get("observation_type")
             if isinstance(raw_obs, str) and raw_obs.strip():
                 span["observation_type"] = raw_obs.strip().lower()
+            # Native prompt trials record a span's time as ``duration_ms``.
+            if span.get("latency_ms") is None:
+                span["latency_ms"] = span.get("duration_ms")
             normalized.append(span)
         return normalized
 
@@ -490,26 +494,25 @@ def _named(checks, names):
 
 def _row_labels(run):
     """Each planned example as the results grid names it (build_rows): its
-    external id, else its place among the planned examples by example id. Empty
-    when the grid could not show the run either."""
+    external id, else its row's number in the dataset. Empty when the grid could
+    not show the run either."""
     try:
         planned = {example_id for example_id, _ in _planned(run)}
     except RunWriteError:
         return {}
-    rows = list(
+    examples = bounded_list(
         DatasetVersionItem.no_workspace_objects.filter(
             dataset_version_id=run.dataset_version_id,
             example_id__in=planned,
             deleted=False,
-        )
-        .order_by("example_id")
-        .values_list("example_id", "external_id")
+        ).only("example_id", "external_id", "metadata", "legacy_row"),
+        ("metadata",),
     )
-    if len(rows) != len(planned):
+    if len(examples) != len(planned):
         return {}
     return {
-        str(example_id): external_id or str(place)
-        for place, (example_id, external_id) in enumerate(rows, 1)
+        str(example.example_id): example.external_id or str(place + 1)
+        for example, place in in_dataset_order(run.dataset_version_id, examples)
     }
 
 

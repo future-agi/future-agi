@@ -240,7 +240,7 @@ RemoveFromWorkspaceButton.propTypes = {
 };
 
 const WorkspaceDetailPanel = (props) => {
-  const { data, api } = props;
+  const { data, api, belowGrid } = props;
   const { orgLevel, user } = useAuthContext();
   const workspaces = data?.workspaces || [];
   const targetOrgLevel = data?.org_level;
@@ -258,9 +258,22 @@ const WorkspaceDetailPanel = (props) => {
     api?.refreshServerSide?.({});
   };
 
+  // Under the table the panel is away from its row, so it says whose it is.
+  const whose = belowGrid && (
+    <Typography
+      typography="s2"
+      fontWeight="fontWeightSemiBold"
+      color="text.primary"
+      sx={{ pb: 1 }}
+    >
+      {data?.name ? `${data.name} (${data.email})` : data?.email}
+    </Typography>
+  );
+
   if (workspaces.length === 0) {
     return (
       <Box sx={{ px: 4, py: 2 }}>
+        {whose}
         <Typography typography="s2" color="text.disabled">
           No workspace memberships
         </Typography>
@@ -270,6 +283,7 @@ const WorkspaceDetailPanel = (props) => {
 
   return (
     <Box sx={{ px: 4, py: 1.5, bgcolor: "background.default" }}>
+      {whose}
       <Box
         sx={{
           display: "grid",
@@ -391,6 +405,7 @@ const WorkspaceDetailPanel = (props) => {
 WorkspaceDetailPanel.propTypes = {
   data: PropTypes.object,
   api: PropTypes.object,
+  belowGrid: PropTypes.bool,
 };
 
 export default WorkspaceDetailPanel;

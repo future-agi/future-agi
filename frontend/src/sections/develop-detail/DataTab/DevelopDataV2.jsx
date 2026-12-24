@@ -94,7 +94,11 @@ import axios, { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import DataTabStatusBar from "./DataTabStatusBar";
-import { addParamAction, gridViewOnly, resolveDevelopDatasetAccess } from "./dataAccessGate";
+import {
+  addParamAction,
+  gridViewOnly,
+  resolveDevelopDatasetAccess,
+} from "./dataAccessGate";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import { useEvalsList } from "src/sections/common/EvaluationDrawer/getEvalsList";
@@ -738,9 +742,10 @@ export const withSystemColumns = (
   { dataset, hasSplits, wrap, collab = [] },
 ) => {
   const params = { datasetId: dataset };
-  const system = (field, headerName, extra) => ({
-    colId: field,
-    field,
+  // No `field`: these cells draw from the whole row, and AG Grid redraws a cell
+  // with a field only when that field's own value changes.
+  const system = (colId, headerName, extra) => ({
+    colId,
     headerName,
     headerComponent: SystemHeader,
     editable: false,
@@ -1120,13 +1125,15 @@ const DevelopDataV2 = ({
       cellClassRules: versionCellClassRules,
       tooltipValueGetter: versionCellTooltip,
       // R4 D25 (was G9 / MUST 6 / DG#30, versioned grid only): in every grid
-      // mode, while no cell is being edited every printable key, Enter and
-      // Space are shortcuts (they bubble to useShortcuts; `?` opens the
-      // sheet), never "start typing". Editing: F2, double-click, Edit.
+      // mode, while no cell is being edited every printable key and Enter
+      // are shortcuts (they bubble to useShortcuts; `?` opens the sheet),
+      // never "start typing". Editing: F2, double-click, Edit.
+      // Space stays with the grid: it ticks the row, as the grid announces.
       // Tab at the last editable cell of the last row commits and stays on
       // the cell instead of handing focus to the unsaved-changes bar.
       suppressKeyboardEvent: (params) =>
-        suppressTabAtGridEnd(params) || suppressGridTyping(params), // R4-F frozen line
+        suppressTabAtGridEnd(params) ||
+        (params.event?.key !== " " && suppressGridTyping(params)),
     }),
     [],
   );
@@ -1476,7 +1483,8 @@ const DevelopDataV2 = ({
     const locked = asOf.lockColumns(columnMap);
     // HO D7: an Expression column is computed (not edited in place) and
     // its header menu opens its own form.
-    if (!versioned) return toGridColumnDefs(locked.map(withExpressionColumnDef));
+    if (!versioned)
+      return toGridColumnDefs(locked.map(withExpressionColumnDef));
     // One menu per column (A1-10): the column's own actions, then the
     // one-view header items (Sort, Freeze, Move, Hide, Columns…, Reset),
     // then AG's autosize.
@@ -2344,7 +2352,7 @@ const DevelopDataV2 = ({
                       if (
                         target?.closest(".audio-control-btn") ||
                         target?.closest(".wrapper") ||
-                        target?.closest(".render-meta")
+                        target?.closest(".render-meta-copy")
                       ) {
                         return;
                       }

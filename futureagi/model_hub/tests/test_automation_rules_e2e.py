@@ -2376,17 +2376,18 @@ class TestAutomationRulesE2E:
         rule.last_triggered_at = None
         assert is_automation_rule_due(rule, now=now) is True
 
-        rule.last_triggered_at = now - timedelta(minutes=59)
+        rule.last_triggered_at = now - timedelta(minutes=29)
         assert is_automation_rule_due(rule, now=now) is False
 
-        rule.last_triggered_at = now - timedelta(hours=1, seconds=1)
+        # The hourly check after a run that ended a minute into its own check.
+        rule.last_triggered_at = now - timedelta(minutes=59)
         assert is_automation_rule_due(rule, now=now) is True
 
         rule.trigger_frequency = AutomationRuleTriggerFrequency.DAILY.value
-        rule.last_triggered_at = now - timedelta(hours=23, minutes=59)
+        rule.last_triggered_at = now - timedelta(hours=22, minutes=59)
         assert is_automation_rule_due(rule, now=now) is False
 
-        rule.last_triggered_at = now - timedelta(days=1, seconds=1)
+        rule.last_triggered_at = now - timedelta(hours=23, minutes=59)
         assert is_automation_rule_due(rule, now=now) is True
 
         rule.trigger_frequency = AutomationRuleTriggerFrequency.WEEKLY.value

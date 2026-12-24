@@ -4,49 +4,38 @@ import { enqueueSnackbar } from "notistack";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import ProjectAutomationRules from "../project-automation-rules";
 
-const { get, post, patch } = vi.hoisted(() => ({
+const {
+  get,
+  post,
+  patch,
+  delete: remove,
+} = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   patch: vi.fn(),
+  delete: vi.fn(),
 }));
-vi.mock("src/utils/axios", () => ({
-  default: { get, post, patch },
-  endpoints: {
-    project: {
-      automationRules: (projectId) => `/model-hub/projects/${projectId}/automation-rules/`,
-      automationRule: (projectId, id) =>
-        `/model-hub/projects/${projectId}/automation-rules/${id}/`,
-      automationRuleRun: (projectId, id) =>
-        `/model-hub/projects/${projectId}/automation-rules/${id}/evaluate/`,
-    },
-  },
+// The app's own endpoint table; only the requests are stubbed.
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get, post, patch, delete: remove },
 }));
 vi.mock(
   "src/api/annotation-queues/annotation-queues",
-  async (importOriginal) => {
-    const actual = await importOriginal();
-    return {
-      invalidateAutomationRuleDestination:
-        actual.invalidateAutomationRuleDestination,
-      useAnnotationQueuesList: () => ({ data: { results: [] } }),
-      extractErrorMessage: (_error, fallback) => fallback,
-    };
-  },
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useAnnotationQueuesList: () => ({
+      data: { results: [{ id: "queue", name: "Triage", mode: "item" }] },
+    }),
+  }),
 );
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/sections/annotations/queues/view/create-rule-dialog", () => ({
-  // eslint-disable-next-line react/prop-types -- test-only scope renderer
-  RuleScopePicker: ({ scope }) => <div>Project {scope.project_id}</div>,
   RuleFilterSection: () => <div>Canonical Observe filters</div>,
 }));
-vi.mock("src/sections/annotations/queues/view/rule-destination-fields", () => ({
-  defaultDestination: {
-    destination: "queue",
-    sampling_rate: 100,
-    column_span_mapping: [],
-  },
-  destinationReady: (value) => Boolean(value.dataset),
+vi.mock("src/sections/annotations/queues/view/rule-destination-fields", async (importOriginal) => ({
+  ...(await importOriginal()),
   default: ({ onChange }) => (
     <button
       onClick={() =>
@@ -74,8 +63,71 @@ function show(client = new QueryClient({
   fireEvent.click(screen.getByRole("button", { name: "Automation rules" }));
 }
 
+// The body of a refusal (custom_exception_handler), which the axios layer
+// rejects with.
+const refusal = (text, statusCode) => ({
+  status: false,
+  type: statusCode === 403 ? "permission_error" : "validation_error",
+  code: statusCode === 403 ? "permission_denied" : "invalid",
+  detail: text,
+  message: text,
+  error: text,
+  result: text,
+  statusCode,
+});
+
+// A rule as ProjectAutomationRuleSerializer answers it
+// (futureagi/model_hub/tests/test_project_automation_rules_window.py).
+const savedRule = (over) => ({
+  id: "rule",
+  name: "Route failures",
+  queue: null,
+  source_type: "observation_span",
+  conditions: {
+    operator: "and",
+    filter: [],
+    scope: { project_id: "project" },
+  },
+  enabled: true,
+  trigger_frequency: "hourly",
+  organization: "organization",
+  created_by: "user",
+  created_by_name: "Maya Chen",
+  last_triggered_at: null,
+  trigger_count: 0,
+  routed_count: 0,
+  destination: "queue",
+  dataset: null,
+  project: "project",
+  sampling_rate: 100,
+  column_span_mapping: [],
+  webhook_url: "",
+  has_webhook_secret: false,
+  action_config: {},
+  created_at: "2026-12-24T18:27:22.436942Z",
+  ...over,
+});
+const listed = (...results) =>
+  get.mockResolvedValue({
+    data: {
+      count: results.length,
+      next: null,
+      previous: null,
+      results,
+      total_pages: 1,
+      current_page: 1,
+    },
+  });
+const choose = async (action) => {
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Actions for Route failures" }),
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
+  remove.mockResolvedValue({ status: 204, data: "" });
   get.mockResolvedValue({ data: { results: [], next: null } });
   post.mockResolvedValue({ data: {} });
   patch.mockResolvedValue({ data: {} });
@@ -150,9 +202,14 @@ describe("run destination cache refresh", () => {
 
   it("does not invalidate destination data after a failed Run", async () => {
     const client = await prepareRun("dataset");
-    post.mockRejectedValue(new Error("forbidden"));
+    // ProjectAutomationRuleViewSet.evaluate answers its own 400.
+    const error = "Rule is disabled. Enable it before running.";
+    const counts = { matched: 0, added: 0, duplicates: 0 };
+    post.mockRejectedValue({ ...counts, error, statusCode: 400 });
     await runNow();
-    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalledWith("Could not update rule", { variant: "error" }));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(error, { variant: "error" }),
+    );
     for (const key of [...datasetCaches, ...queueCaches]) {
       expect(client.getQueryState(key).isInvalidated).toBe(false);
     }
@@ -231,7 +288,8 @@ describe("project automation entry", () => {
   });
 
   it("keeps server errors visible without claiming a successful save", async () => {
-    post.mockRejectedValue(new Error("forbidden"));
+    const limit = "You've reached the 5 automation rules limit";
+    post.mockRejectedValue(refusal(limit, 403));
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Create rule" }));
     fireEvent.change(screen.getByLabelText(/Rule name/), {
@@ -241,11 +299,120 @@ describe("project automation entry", () => {
       screen.getByRole("button", { name: "Choose dataset mapping" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not save rule",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(limit);
     expect(
       screen.getByRole("button", { name: "Save rule" }),
     ).toBeInTheDocument();
+  });
+
+  it("starts nothing by itself and says when a rule runs", async () => {
+    listed();
+    show();
+    expect(
+      await screen.findByText(/Nothing runs until you save a rule/),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Create rule" }));
+    expect(
+      screen.getByText(
+        "Runs hourly by itself while the rule is on, the first time within an hour of saving.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Without a condition, every span of this project matches/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByText(/Nothing runs until you save a rule/);
+    expect(get).toHaveBeenCalledWith(
+      "/model-hub/projects/project/automation-rules/",
+      { params: { page: 1, limit: 25 } },
+    );
+    [post, patch, remove].forEach((write) =>
+      expect(write).not.toHaveBeenCalled(),
+    );
+  });
+
+  it("names every destination and how often each rule runs", async () => {
+    listed(
+      savedRule({ id: "1", name: "one", trigger_frequency: "manual" }),
+      savedRule({ id: "2", name: "two", destination: "dataset" }),
+      savedRule({
+        id: "3",
+        name: "three",
+        destination: "webhook",
+        trigger_frequency: "daily",
+        last_triggered_at: "2026-12-24T18:27:24.104374Z",
+      }),
+      savedRule({ id: "4", name: "four", destination: "add_tags" }),
+    );
+    show();
+    const row = async (name) =>
+      (await screen.findByText(name)).closest("tr").textContent;
+    expect(await row("one")).toMatch(
+      /Annotation queue.*Manually.*No completed run yet/,
+    );
+    expect(await row("two")).toMatch(/Dataset.*Every hour/);
+    expect(await row("three")).toMatch(/Webhook.*Daily.*Last run .*2026/);
+    expect(await row("four")).toMatch(/Tags on traces/);
+  });
+
+  it("edits a webhook rule of a queue without its queue or its secret", async () => {
+    listed(
+      savedRule({
+        destination: "webhook",
+        queue: "queue",
+        webhook_url: "https://hooks.example.com/events",
+        has_webhook_secret: true,
+        action_config: { include_io: false, rate_limit_per_hour: 50 },
+      }),
+    );
+    show();
+    await choose("Edit");
+    fireEvent.change(await screen.findByLabelText(/Rule name/), {
+      target: { value: "Renamed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch).toHaveBeenCalledWith(
+      "/model-hub/projects/project/automation-rules/rule/",
+      {
+        name: "Renamed",
+        destination: "webhook",
+        sampling_rate: 100,
+        webhook_url: "https://hooks.example.com/events",
+        action_config: { include_io: false, rate_limit_per_hour: 50 },
+        source_type: "observation_span",
+        trigger_frequency: "hourly",
+        conditions: {
+          operator: "and",
+          filter: [],
+          scope: { project_id: "project" },
+        },
+      },
+    );
+  });
+
+  it("keeps a queue rule on its queue when it is edited", async () => {
+    listed(savedRule({ queue: "queue" }));
+    show();
+    await choose("Edit");
+    fireEvent.click(await screen.findByRole("button", { name: "Save rule" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0][1]).toMatchObject({
+      destination: "queue",
+      queue: "queue",
+    });
+  });
+
+  it("deletes a rule only after the person confirms", async () => {
+    listed(savedRule());
+    show();
+    await choose("Delete");
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(remove).toHaveBeenCalledWith(
+        "/model-hub/projects/project/automation-rules/rule/",
+      ),
+    );
   });
 });

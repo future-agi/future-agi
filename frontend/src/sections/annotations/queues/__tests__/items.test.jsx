@@ -291,7 +291,7 @@ describe("QueueItemsTable", () => {
     );
 
     expect(
-      screen.getByText("A: My Dataset - Row 0 · B: Hello trace"),
+      screen.getByText("A: My Dataset - Row 1 · B: Hello trace"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("A: Session 01234567 · B: Source deleted"),
@@ -315,7 +315,8 @@ describe("QueueItemsTable", () => {
     render(<QueueItemsTable {...tableProps} />);
     expect(screen.getByText("Dataset Row")).toBeInTheDocument();
     expect(screen.getByText("Trace")).toBeInTheDocument();
-    expect(screen.getByText(/My Dataset - Row 0/)).toBeInTheDocument();
+    // The first row (row_order 0) is Row 1 in the dataset's table.
+    expect(screen.getByText(/My Dataset - Row 1/)).toBeInTheDocument();
     expect(screen.getByText("Hello trace")).toBeInTheDocument();
   });
 

@@ -1,9 +1,11 @@
-// The experiment Review tab in this release: saving reviews isn't available.
-// The rubric card's Submit & next, the pairwise card's votes and the
-// correction card's Save correction stay on screen turned off, each card
-// says so once, no click or key sends a review request, and nothing on the
-// tab reads as saved. The end-of-queue summary shows the sentence in place
-// of a count, and its Review the skipped stays on screen turned off.
+// The experiment Review tab where it cannot save. The rubric card's Submit &
+// next and the correction card's Save correction never save here, and the
+// pairwise card's votes do not without an experiment's two-run view (the
+// Matrix, Compare; pair-votes-saved.test.jsx has the view that saves). All
+// stay on screen turned off, each card says once where it is done, no click
+// or key sends a request, and nothing on the tab reads as saved. The
+// end-of-queue summary shows the sentence in place of a count, and its
+// Review the skipped stays on screen turned off.
 /* eslint-disable react/prop-types */
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +21,6 @@ import {
 } from "src/utils/test-utils";
 import notify from "src/sections/common/ux/toast";
 import ReviewTab from "../ReviewTab";
-import { myPairVotes } from "../usePairVote";
 
 const { post, get } = vi.hoisted(() => ({
   post: vi.fn(() => Promise.resolve({ data: { result: {} } })),
@@ -92,7 +93,12 @@ vi.mock("src/api/develop/review", async (importOriginal) => ({
   }),
 }));
 
-const SENTENCE = "Saving reviews isn't available in this release.";
+const SENTENCE =
+  "To vote, open the experiment's Data tab with exactly two runs in view.";
+const RATE_ELSEWHERE =
+  "Ratings are given in a review queue, not here. Start one with Review › Rubric… above the results, or open Review in queue if this run has one.";
+const CORRECT_ELSEWHERE =
+  "This answer can't be corrected here. To correct the expected answer, choose Open in dataset in the row's ⋯ menu, then Suggest correction in the dataset's latest version.";
 const RUN = { run_id: "run-2b", label: "#2B", name: "Support bot v2" };
 const ROW = {
   example_id: "ex-12",
@@ -101,7 +107,9 @@ const ROW = {
 };
 
 const reviewRequests = () =>
-  post.mock.calls.filter(([url]) => String(url).includes("result-reviews"));
+  post.mock.calls.filter(([url]) =>
+    /result-reviews|pairwise/.test(String(url)),
+  );
 
 // One run in view: the rubric card.
 const renderRubric = (onNext = vi.fn()) =>
@@ -192,18 +200,17 @@ beforeEach(() => {
   post.mockClear();
   get.mockClear();
   notify.mockClear();
-  myPairVotes.clear();
   window.localStorage.clear();
 });
 
-describe("ReviewTab rubric card: saving reviews isn't available in this release", () => {
+describe("ReviewTab rubric card: ratings are given in a review queue", () => {
   it("Submit & next stays on screen, turned off, described by the sentence", async () => {
     await renderRated();
     const button = submitButton();
     expect(button).toBeVisible();
     expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription(SENTENCE);
-    expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
+    expect(button).toHaveAccessibleDescription(RATE_ELSEWHERE);
+    expect(screen.getAllByText(RATE_ELSEWHERE)).toHaveLength(1);
   });
 
   it("a click on Submit & next sends no review request", async () => {
@@ -248,11 +255,11 @@ describe("ReviewTab rubric card: saving reviews isn't available in this release"
     });
     expect(screen.queryByText(/\bsaved\b|saves to/i)).toBeNull();
     expect(screen.queryByText(/to submit$/)).toBeNull();
-    expect(screen.getByText(SENTENCE)).toBeInTheDocument();
+    expect(screen.getByText(RATE_ELSEWHERE)).toBeInTheDocument();
   });
 });
 
-describe("ReviewTab pairwise card: saving reviews isn't available in this release", () => {
+describe("ReviewTab pairwise card where no vote can be saved", () => {
   it("the three votes stay on screen, turned off, described by the sentence shown once", () => {
     renderPair();
     const votes = voteButtons();
@@ -278,24 +285,11 @@ describe("ReviewTab pairwise card: saving reviews isn't available in this releas
     expect(onNext).not.toHaveBeenCalled();
   });
 
-  it("a pick made on the row shows as the person's pick, never as saved; Clear choice and the comment send no request", async () => {
-    myPairVotes.set("run-a|run-b|ex-21", { choice: "B", notes: "", at: 1 });
+  it("offers no Clear choice and no Why? field: the server can neither take a vote back nor show its note", () => {
     renderPair();
-    expect(screen.getByText(/^Your vote: /)).not.toHaveTextContent(/saved/i);
-    const clear = screen.getByRole("button", { name: "Clear choice" });
-    expect(clear).toBeVisible();
-    expect(clear).toBeDisabled();
-    expect(clear).toHaveAccessibleDescription(SENTENCE);
-    fireEvent.click(clear);
-    fireEvent.click(screen.getByRole("button", { name: "+ Comment" }));
-    const field = screen.getByPlaceholderText(/^Why\?/);
-    expect(field.getAttribute("placeholder")).not.toMatch(/saved/i);
-    fireEvent.change(field, { target: { value: "B names the refund date" } });
-    fireEvent.blur(field);
-    await settle();
-    expect(reviewRequests()).toEqual([]);
-    expect(savedToasts()).toEqual([]);
-    expect(screen.queryByText(/\bsaved\b/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear choice" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "+ Comment" })).toBeNull();
+    expect(screen.queryByPlaceholderText(/^Why\?/)).toBeNull();
   });
 
   it("Auto-advance to the next row stays on screen as read, turned off, described by the sentence; a click writes no setting", () => {
@@ -322,7 +316,7 @@ describe("ReviewTab pairwise card: saving reviews isn't available in this releas
   });
 });
 
-describe("ReviewTab end-of-queue summary: saving reviews isn't available in this release", () => {
+describe("ReviewTab end-of-queue summary where no vote can be saved", () => {
   it("shows the sentence once in place of the count and the votes line", () => {
     renderQueueEnd();
     const panel = within(screen.getByTestId("review-queue-done"));
@@ -367,7 +361,7 @@ describe("ReviewTab end-of-queue summary: saving reviews isn't available in this
   });
 });
 
-describe("ReviewTab correction card: saving reviews isn't available in this release", () => {
+describe("ReviewTab correction card: corrections are made in the dataset", () => {
   it("Save correction stays on screen, turned off, described by the sentence shown once; a click sends no request", async () => {
     renderRubric();
     fireEvent.click(
@@ -380,8 +374,8 @@ describe("ReviewTab correction card: saving reviews isn't available in this rele
     const save = card.getByRole("button", { name: "Save correction" });
     expect(save).toBeVisible();
     expect(save).toBeDisabled();
-    expect(save).toHaveAccessibleDescription(SENTENCE);
-    expect(card.getAllByText(SENTENCE)).toHaveLength(1);
+    expect(save).toHaveAccessibleDescription(CORRECT_ELSEWHERE);
+    expect(card.getAllByText(CORRECT_ELSEWHERE)).toHaveLength(1);
     fireEvent.click(save);
     await settle();
     expect(reviewRequests()).toEqual([]);

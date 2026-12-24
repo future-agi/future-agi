@@ -271,7 +271,8 @@ export const generateCompareEvalData = (data) => {
 
   return Object.values(mergedMap).map((item) => {
     let averageValue = sharesMap[item.id] ?? item.totalChoicesAvg;
-    if (!item.totalChoicesAvg) {
+    // item is the first one's entry: null choices there say nothing of the rest.
+    if (!averageValue) {
       const arr = avgMap[item.id];
       averageValue = arr.length
         ? Number((arr.reduce((sum, v) => sum + v, 0) / arr.length).toFixed(2))

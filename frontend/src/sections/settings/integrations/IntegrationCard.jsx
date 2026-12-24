@@ -17,19 +17,30 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { fToNow } from "src/utils/format-time";
 import { fDateTime } from "src/utils/format-time";
-import {
-  useDeleteConnection,
-} from "src/api/integrations";
+import { useDeleteConnection } from "src/api/integrations";
 import PlatformLogo from "./PlatformLogo";
 import StatusBadge from "./StatusBadge";
 import RunStatusBadge from "src/components/status-badge/StatusBadge";
 import { INSTALL_FLOWS, SKIP_SYNC_SETTINGS_PLATFORMS } from "./constants";
 import useIntegrationOAuthWindow from "./useIntegrationOAuthWindow";
+import IntegrationAdminOnly from "./IntegrationAdminOnly";
+import { useCanManageIntegrations } from "./access";
+import { useAuthContext } from "src/auth/hooks";
+import { ROLES } from "src/utils/rolePermissionMapping";
 
 export default function IntegrationCard({ connection }) {
   const theme = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
+  const { role } = useAuthContext();
+  const mayManage = useCanManageIntegrations();
+  // A role not known yet holds nothing back. GitHub belongs to the whole
+  // organization: its Owner or Admin only (can_manage_org_github).
+  const canManage =
+    !role ||
+    (connection.platform === "github"
+      ? [ROLES.OWNER, ROLES.ADMIN].includes(role)
+      : mayManage);
   const isActionOnly = SKIP_SYNC_SETTINGS_PLATFORMS.includes(
     connection.platform,
   );
@@ -217,9 +228,8 @@ export default function IntegrationCard({ connection }) {
                   </Button>
                 }
               >
-                Your browser blocked the{" "}
-                {installFlow?.label || "integration"} authorization window. Allow
-                pop-ups and try again.
+                Your browser blocked the {installFlow?.label || "integration"}{" "}
+                authorization window. Allow pop-ups and try again.
               </Alert>
             )}
             {oauthWindow.status === "error" && (
@@ -252,25 +262,29 @@ export default function IntegrationCard({ connection }) {
               Cancel
             </Button>
             {installFlow && (
-              <Button
-                onClick={handleReconnect}
-                size="small"
-                disabled={reconnecting}
-              >
-                {reconnecting
-                  ? "Connecting…"
-                  : `Reconnect ${installFlow.label}`}
-              </Button>
+              <IntegrationAdminOnly allowed={canManage}>
+                <Button
+                  onClick={handleReconnect}
+                  size="small"
+                  disabled={reconnecting || !canManage}
+                >
+                  {reconnecting
+                    ? "Connecting…"
+                    : `Reconnect ${installFlow.label}`}
+                </Button>
+              </IntegrationAdminOnly>
             )}
-            <Button
-              onClick={handleDisconnect}
-              color="error"
-              variant="contained"
-              size="small"
-              disabled={deleting}
-            >
-              {deleting ? "Disconnecting…" : "Disconnect"}
-            </Button>
+            <IntegrationAdminOnly allowed={canManage}>
+              <Button
+                onClick={handleDisconnect}
+                color="error"
+                variant="contained"
+                size="small"
+                disabled={deleting || !canManage}
+              >
+                {deleting ? "Disconnecting…" : "Disconnect"}
+              </Button>
+            </IntegrationAdminOnly>
           </DialogActions>
         </ClosableDialog>
       )}

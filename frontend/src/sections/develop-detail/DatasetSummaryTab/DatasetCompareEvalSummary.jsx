@@ -19,6 +19,7 @@ import ColumnBarChart from "./ChartsContainer/ColumnBarChart";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import EvalsCardLoading from "./Loaders/EvalsCardLoading";
+import SummaryReadError from "./SummaryReadError";
 import { OutputTypes } from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 
 // selectedColumns for filter applied.
@@ -32,7 +33,7 @@ const DatasetCompareEvalSummary = (props) => {
     baseColumn,
   } = props;
 
-  const { data, isPending } = useQuery({
+  const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: [
       "prompt-compare-Summary",
       "evaluation",
@@ -111,6 +112,13 @@ const DatasetCompareEvalSummary = (props) => {
 
   if (isPending) {
     return <EvalsCardLoading isCompare />;
+  }
+
+  // A failed read is not an empty one.
+  if (isError && !data) {
+    return (
+      <SummaryReadError label="Evaluations" error={error} onRetry={refetch} />
+    );
   }
 
   return (
@@ -409,15 +417,18 @@ const DatasetCompareEvalSummary = (props) => {
             fontWeight={"fontWeightSemiBold"}
             color="status.info.fg"
           >
-            There are no common columns to compare
+            {isCompare
+              ? "No evaluation results to compare"
+              : "No evaluation results for this dataset"}
           </Typography>
           <Typography
             typography={"s3"}
             fontWeight={"fontWeightRegular"}
             color="status.info.fg"
           >
-            {"We've"} summarized each dataset. Please select one to view and
-            compare individually.
+            {isCompare
+              ? "Pass/fail, score and choice evaluations are compared here once they have run on these datasets. The Data tab compares the columns side by side."
+              : "Pass/fail, score and choice evaluations show here once they have run on it. The Data tab shows the compared columns."}
           </Typography>
         </Box>
       </ShowComponent>

@@ -188,7 +188,7 @@ export default function MoreActions({
 
           <CustomTooltip
             show
-            title="Compare prompts side-by-side by tweaking words, model settings, and other parameters "
+            title="Opens a copy beside this version and saves it as a new draft. To compare saved versions, open History and choose Select to compare."
             arrow
             size="small"
             type="black"

@@ -2162,7 +2162,7 @@ def _format_public_failure(
         else "We've logged this issue."
     ]
     if charge_waived:
-        parts.append("This build won't count toward your usage.")
+        parts.append("This won't count toward your usage.")
     if can_retry:
         parts.append("Retrying usually works.")
     actions = ["retry", "contact_support"] if can_retry else ["contact_support"]

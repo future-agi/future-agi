@@ -55,6 +55,10 @@ export const READ_ONLY_ROLES = [
   ROLES.WORKSPACE_VIEWER,
 ];
 
+// Said on a control those roles see switched off: viewerCant("add tags").
+export const viewerCant = (action) =>
+  `Viewers can't ${action}. Ask a workspace admin for Member access.`;
+
 export const RolePermission = {
   DATASETS: {
     [PERMISSIONS.CREATE]: {

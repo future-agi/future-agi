@@ -2676,6 +2676,58 @@ class TestExperimentComparisonWeights:
         assert comparison.total_tokens_weight == 1
         assert comparison.response_time_weight == 1
 
+    def test_a_cost_that_was_not_measured_does_not_win(self, experiment):
+        """The reference column and a variant without an answer have no tokens."""
+        from model_hub.views.experiments import rank_and_persist_comparisons
+
+        def row(name, tokens, seconds, score):
+            return {
+                "dataset_id": name,
+                "avg_completion_tokens": tokens,
+                "avg_total_tokens": tokens * 3,
+                "avg_response_time": seconds,
+                "avg_score": score,
+            }
+
+        metrics = [
+            row("cheap", 10, 1.0, 9),
+            row("dear", 40, 4.0, 8),
+            row("reference", 0, 0, None),
+            row("failed", 0, 0, 1),
+        ]
+        rank_and_persist_comparisons(str(experiment.id), metrics, {}, persist=False)
+
+        by_name = {m["dataset_id"]: m for m in metrics}
+        costs = ("completion_tokens", "total_tokens", "response_time")
+        for name, points in {
+            "cheap": 10,
+            "dear": 0,
+            "reference": 0,
+            "failed": 0,
+        }.items():
+            scores = by_name[name]["normalized_scores"]
+            assert [scores[key] for key in costs] == [points] * 3, name
+        assert by_name["cheap"]["rank"] == 1
+        assert by_name["dear"]["rank"] == 2
+
+    def test_costs_nobody_measured_change_no_rank(self, experiment):
+        from model_hub.views.experiments import rank_and_persist_comparisons
+
+        metrics = [
+            {
+                "dataset_id": name,
+                "avg_completion_tokens": 0,
+                "avg_total_tokens": 0,
+                "avg_response_time": None,
+                "avg_score": score,
+            }
+            for name, score in (("low", 2), ("high", 9))
+        ]
+        rank_and_persist_comparisons(str(experiment.id), metrics, {}, persist=False)
+
+        assert {m["dataset_id"]: m["rank"] for m in metrics} == {"high": 1, "low": 2}
+        assert {m["normalized_scores"]["response_time"] for m in metrics} == {5.0}
+
 
 # ==================== RunAdditionalEvaluationsView Tests ====================
 

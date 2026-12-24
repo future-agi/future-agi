@@ -112,6 +112,7 @@ unavailable rather than served.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import uuid
@@ -935,6 +936,39 @@ def strict_mode_payload(payload: dict) -> dict:
 
     withhold_span_payload(payload, urls=EVERY_URL_KEYS | recording_urls_in(payload))
     return withhold_every_url(payload)
+
+
+def served_alike_in_strict_mode(value: Any) -> bool:
+    """Whether strict mode leaves ``value`` as it is: ``strict_mode_payload``
+    of a copy of a dict, ``strict_mode_value`` of a copy of anything else,
+    equals it. Such a value is served the same whatever its trace's
+    recording verdict, so it needs none. A value too deep to copy or compare
+    needs one."""
+    try:
+        if isinstance(value, dict):
+            return bool(strict_mode_payload(copy.deepcopy(value)) == value)
+        return bool(strict_mode_value(copy.deepcopy(value)) == value)
+    except RecursionError:
+        return False
+
+
+def verdict_free_trace_keys(
+    rows: Iterable[tuple[TraceKey | None, bool]],
+) -> tuple[frozenset[TraceKey], bool]:
+    """From each row's ``(trace key, needs a verdict)``: the traces no row of
+    which needs a verdict, and whether any row needs one. A row with no trace
+    key always needs one: it is gated by its own links."""
+    free: set[TraceKey] = set()
+    held: set[TraceKey] = set()
+    any_needed = False
+    for key, needs_verdict in rows:
+        if key is None or needs_verdict:
+            any_needed = True
+            if key is not None:
+                held.add(key)
+        else:
+            free.add(key)
+    return frozenset(free - held), any_needed
 
 
 # --- The evidence read -----------------------------------------------------------
@@ -2393,6 +2427,59 @@ def read_trace_evidence(
         raise TraceEvidenceUnavailable("trace evidence unavailable") from exc
 
 
+def _names_a_call(evidence: TraceEvidence) -> bool:
+    return any(
+        element.links or _stripped(element.provider_call_id) or element.origin
+        for found in evidence.elements.values()
+        for element in found
+    )
+
+
+def read_page_trace_evidence(
+    spans: Iterable[tuple[Any, ...]],
+    page_keys: Iterable[Any],
+    verdict_free_keys: Iterable[Any] = (),
+    *,
+    execute: EvidenceExecute,
+    deadline: ReadDeadline,
+    missing: Literal["unavailable", "strict"] = "unavailable",
+    memo: dict | None = None,
+) -> TraceEvidence:
+    """The evidence of a page's traces (``read_trace_evidence``), leaving
+    out, where it can, the traces no row of which needs a verdict.
+
+    ``spans`` are the page's own rows, as ``spans_name_a_link`` reads them,
+    ``page_keys`` its traces and ``verdict_free_keys`` those every row of
+    which strict mode leaves as it is (``served_alike_in_strict_mode``).
+    Where a row of the page names a call or a mark, every trace is read in
+    one read, as without them. Otherwise the other traces are read first,
+    and the verdict-free ones in a second read, under the same deadline and
+    memo, only where the first names a call, a provider call id or an origin
+    mark: a mark on a verdict-free trace may then withhold a call another
+    row's trace names. A verdict-free trace left unread has no verdict, so
+    the gate serves its rows in strict mode, which leaves them as they are.
+    """
+    keys = _scope_keys(page_keys)
+    free = set(_scope_keys(verdict_free_keys))
+
+    def read(scope: list[TraceKey]) -> TraceEvidence:
+        return read_trace_evidence(
+            scope, execute=execute, deadline=deadline, missing=missing, memo=memo
+        )
+
+    if not free or spans_name_a_link(spans, provider_ids=True):
+        return read(keys)
+    first = read([key for key in keys if key not in free])
+    rest = [key for key in keys if key in free]
+    if not rest or not _names_a_call(first):
+        return first
+    second = read(rest)
+    return TraceEvidence(
+        elements={**first.elements, **second.elements},
+        strict={**first.strict, **second.strict},
+    )
+
+
 def read_resource_marked_traces(
     keys: Iterable[Any], *, execute: EvidenceExecute, deadline: ReadDeadline
 ) -> frozenset[TraceKey]:
@@ -2928,7 +3015,10 @@ def withhold_trace_headers(
     others do not start the read); elsewhere each row is gated by its own
     links. Where it is read, a row whose trace has no row in the trace store
     is served in strict mode. A withheld row is served with no URL at all
-    (``strict_mode_payload``). A read or a probe that fails raises
+    (``strict_mode_payload``). A row strict mode leaves as it is
+    (``served_alike_in_strict_mode``) needs no verdict: where every row is
+    one, nothing is read or asked, and elsewhere its trace is read only as
+    ``read_page_trace_evidence`` says. A read or a probe that fails raises
     ``TraceEvidenceUnavailable``. Changes the rows in place.
     """
     rows = [row for row in headers or () if isinstance(row, dict)]
@@ -2942,6 +3032,14 @@ def withhold_trace_headers(
         )
         for row in rows
     ]
+    # A row strict mode leaves as it is is served alike whatever its trace's
+    # verdict.
+    verdict_free, any_needed = verdict_free_trace_keys(
+        (key, key is None or not served_alike_in_strict_mode(row))
+        for row, key in zip(rows, keys, strict=True)
+    )
+    if not any_needed:
+        return
     metadata = [row.get("metadata") for row in rows]
     # One attributes object per row: the gate keeps each row's links, those
     # of its metadata included, by the object's identity.
@@ -2950,15 +3048,26 @@ def withhold_trace_headers(
     evidence: TraceEvidence | None = None
     # A trace marked only in the resource attributes of its spans names
     # nothing in its row: one bounded probe of the page's traces finds it, and
-    # is asked only where nothing else starts the read.
+    # is asked only where nothing else starts the read. A trace that needs no
+    # verdict is left out of it: here the organization has no call that a mark
+    # on it could withhold from another row.
     if trace_keys and (
         spans_may_link_a_call(
             organization, list(zip(attributes, metadata, strict=True)), memo
         )
-        or read_resource_marked_traces(trace_keys, execute=execute, deadline=deadline)
+        or read_resource_marked_traces(
+            [key for key in trace_keys if key not in verdict_free],
+            execute=execute,
+            deadline=deadline,
+        )
     ):
-        evidence = read_trace_evidence(
-            trace_keys, execute=execute, deadline=deadline, missing="strict"
+        evidence = read_page_trace_evidence(
+            list(zip(attributes, metadata, strict=True)),
+            trace_keys,
+            verdict_free,
+            execute=execute,
+            deadline=deadline,
+            missing="strict",
         )
     gate = TracePageRecordingGate(
         organization,

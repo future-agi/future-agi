@@ -1,4 +1,3 @@
-from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -15,7 +14,7 @@ from ai_tools.registry import register_tool
 
 
 class ListWorkspaceMembersInput(PydanticBaseModel):
-    workspace_id: Optional[UUID] = Field(
+    workspace_id: UUID | None = Field(
         default=None,
         description="Workspace UUID. Defaults to the current workspace.",
     )
@@ -133,9 +132,10 @@ class ListWorkspaceMembersTool(BaseTool):
             ["ID", "Email", "Name", "Role", "Invited By", "Joined"], rows
         )
 
+        workspace_name = workspace.display_name or workspace.name
         content = section(
             f"Workspace Members ({total})",
-            f"Workspace: **{workspace.name}** (`{workspace.id}`)\n\n"
+            f"Workspace: **{workspace_name}** (`{workspace.id}`)\n\n"
             f"Showing {len(rows)} of {total}\n\n{table}",
         )
 
@@ -148,7 +148,7 @@ class ListWorkspaceMembersTool(BaseTool):
             content=content,
             data={
                 "workspace_id": str(workspace.id),
-                "workspace_name": workspace.name,
+                "workspace_name": workspace_name,
                 "members": data_list,
                 "total": total,
             },

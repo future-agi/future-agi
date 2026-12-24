@@ -3614,6 +3614,29 @@ def test_blank_workspace_name_is_not_written(tool_context, name):
     assert (workspace.name, workspace.display_name, workspace.description) == original
 
 
+def test_create_workspace_trims_the_name_and_refuses_it_a_second_time(tool_context):
+    from accounts.models.workspace import Workspace
+
+    created = run_tool("create_workspace", {"name": " Beta "}, tool_context)
+
+    assert not created.is_error, created.content
+    assert created.data["name"] == "Beta"
+    workspace = Workspace.objects.get(pk=created.data["workspace_id"])
+    assert (workspace.name, workspace.display_name) == ("Beta", "Beta")
+    again = run_tool("create_workspace", {"name": "Beta"}, tool_context)
+    assert again.error_code == "VALIDATION_ERROR", again.content
+    assert "'Beta' already exists" in again.content
+
+
+def test_create_workspace_says_how_long_a_name_can_be(tool_context):
+    too_long = run_tool("create_workspace", {"name": "x" * 256}, tool_context)
+    assert too_long.error_code == "VALIDATION_ERROR", too_long.content
+    assert "at most 255 characters" in too_long.content
+
+    longest = run_tool("create_workspace", {"name": "x" * 255}, tool_context)
+    assert not longest.is_error, longest.content
+
+
 def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     from accounts.models.organization_membership import OrganizationMembership
     from ai_tools.base import ToolContext

@@ -28,6 +28,7 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
@@ -39,6 +40,9 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { useAuthContext } from "src/auth/hooks";
 import { paths } from "src/routes/paths";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { getErrorMessage } from "src/sections/settings/integrations/utils";
 import {
   useIntegrationConnections,
@@ -1541,6 +1545,7 @@ function SectionTitle({ step, title, subtitle }) {
 
 export default function ErrorFeedAlerts() {
   const navigate = useNavigate();
+  const canEdit = useCanTriageErrorFeed();
   const [returningDraft] = useState(readReturningDraft);
   useEffect(() => {
     if (!new URLSearchParams(window.location.search).has("resume_alert"))
@@ -1616,14 +1621,21 @@ export default function ErrorFeedAlerts() {
             Notify Slack or email when an issue matches your rule.
           </Typography>
         </Box>
-        <Button
-          size="small"
-          variant="contained"
-          startIcon={<Iconify icon="solar:add-linear" width={18} />}
-          onClick={() => setCreateOpen(true)}
-        >
-          Create alert
-        </Button>
+        {/* A disabled button fires no pointer events, so the reason a Viewer
+            can't create an alert sits on a wrapper. */}
+        <Tooltip title={canEdit ? "" : VIEWER_CANT_CREATE_ALERTS} arrow>
+          <span>
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={<Iconify icon="solar:add-linear" width={18} />}
+              onClick={() => setCreateOpen(true)}
+              disabled={!canEdit}
+            >
+              Create alert
+            </Button>
+          </span>
+        </Tooltip>
       </Stack>
       <Box
         sx={{
@@ -1652,9 +1664,13 @@ export default function ErrorFeedAlerts() {
                   color="primary"
                   size="small"
                   onClick={() => setCreateOpen(true)}
+                  disabled={!canEdit}
                 >
                   Create alert
                 </Button>
+              }
+              actionDisabledReason={
+                canEdit ? undefined : VIEWER_CANT_CREATE_ALERTS
               }
               sx={{ pt: 6, pb: 6 }}
             />
@@ -1806,6 +1822,7 @@ export default function ErrorFeedAlerts() {
                           <Switch
                             size="small"
                             checked={rule.enabled !== false}
+                            disabled={!canEdit}
                             inputProps={{
                               "aria-label": `Toggle ${rule.name || "alert"}`,
                             }}
@@ -1825,6 +1842,10 @@ export default function ErrorFeedAlerts() {
                         </Stack>
                       </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                        <Tooltip
+                          title={canEdit ? "" : viewerCant("change alerts")}
+                          describeChild
+                        >
                         <Stack
                           direction="row"
                           alignItems="center"
@@ -1834,6 +1855,7 @@ export default function ErrorFeedAlerts() {
                           <LoadingButton
                             size="small"
                             variant="outlined"
+                            disabled={!canEdit}
                             loading={
                               test.isPending &&
                               String(test.variables) === String(rule.id)
@@ -1851,6 +1873,7 @@ export default function ErrorFeedAlerts() {
                           <IconButton
                             size="small"
                             aria-label={`Edit ${rule.name || "alert"}`}
+                            disabled={!canEdit}
                             onClick={() => setEditing(rule)}
                           >
                             <SvgColor
@@ -1861,6 +1884,7 @@ export default function ErrorFeedAlerts() {
                           <IconButton
                             size="small"
                             aria-label={`Delete ${rule.name || "alert"}`}
+                            disabled={!canEdit}
                             onClick={() => {
                               if (
                                 window.confirm(
@@ -1876,6 +1900,7 @@ export default function ErrorFeedAlerts() {
                             />
                           </IconButton>
                         </Stack>
+                        </Tooltip>
                       </TableCell>
                     </TableRow>
                     );

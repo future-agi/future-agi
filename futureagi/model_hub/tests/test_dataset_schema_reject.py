@@ -128,6 +128,72 @@ def _edit(client, dataset, row, column, value):
 
 
 GOOD = {"question": "Where is my order?", "score": 0.5, "turns": [{"role": "user"}]}
+NO_SCHEMA = {"declared": {}, "enforce": "off", "preset": ""}
+
+
+@pytest.mark.parametrize("extra", [{}, {"preset": "chat"}])
+def test_a_removed_schema_is_as_if_never_declared(auth_client, dataset, usage, extra):
+    url = f"/model-hub/datasets/{dataset.id}/schema/"
+    stored = {
+        "declared": SCHEMA,
+        "enforce": "reject",
+        "transforms": [{"column": "question", "kind": "trim_whitespace"}],
+        **extra,
+    }
+    dataset.dataset_config = {"dismiss_banner": True, "schema": stored}
+    dataset.save()
+    _refused(_add(auth_client, dataset, {"score": 1}), "Row 1: question is required.")
+
+    removed = auth_client.put(url, {"declared": {}, "enforce": "off"}, format="json")
+
+    assert removed.status_code == 200, removed.data
+    assert removed.data["result"] == NO_SCHEMA
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == {"dismiss_banner": True}
+    assert auth_client.get(url).data["result"] == NO_SCHEMA
+    # What the page reads the schema from.
+    table = auth_client.get(f"/model-hub/develops/{dataset.id}/get-dataset-table/")
+    assert "schema" not in table.json()["result"]["dataset_config"]
+    assert _add(auth_client, dataset, {"score": 1}).status_code == 200
+
+
+@pytest.mark.parametrize("config", [None, {}])
+def test_removing_a_schema_never_declared_changes_nothing(auth_client, dataset, config):
+    Dataset.no_workspace_objects.filter(pk=dataset.pk).update(dataset_config=config)
+    url = f"/model-hub/datasets/{dataset.id}/schema/"
+
+    removed = auth_client.put(url, {"declared": {}, "enforce": "off"}, format="json")
+
+    assert removed.status_code == 200, removed.data
+    dataset.refresh_from_db()
+    assert not dataset.dataset_config
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"declared": {}, "enforce": "reject"},
+        {"declared": {}, "enforce": "check"},
+        {
+            "declared": {},
+            "enforce": "off",
+            "transforms": [{"column": "question", "kind": "trim_whitespace"}],
+        },
+        {"declared": None, "enforce": "off"},
+        {"declared": [], "enforce": "off"},
+        {"declared": {"type": "string"}, "enforce": "off"},
+        {"enforce": "off"},
+    ],
+)
+def test_only_an_empty_schema_that_is_off_removes_it(auth_client, dataset, body):
+    before = dataset.dataset_config
+    refused = auth_client.put(
+        f"/model-hub/datasets/{dataset.id}/schema/", body, format="json"
+    )
+
+    assert refused.status_code == 400, refused.data
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == before
 
 
 @pytest.mark.parametrize(

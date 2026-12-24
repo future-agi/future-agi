@@ -2,8 +2,13 @@ import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 
-export default function QueueItemsEmpty({ onAddClick, isPairwise = false }) {
+export default function QueueItemsEmpty({
+  onAddClick,
+  isPairwise = false,
+  canWrite = true,
+}) {
   return (
     <Stack
       alignItems="center"
@@ -42,14 +47,20 @@ export default function QueueItemsEmpty({ onAddClick, isPairwise = false }) {
           : "A queue manager can add items to this queue."}
       </Typography>
       {onAddClick && (
-        <Button
-          variant="contained"
-          color="primary"
-          startIcon={<Iconify icon="solar:add-linear" />}
-          onClick={onAddClick}
+        <ViewerLock
+          locked={!canWrite}
+          title="Viewers can't add items to a queue. Ask a workspace admin for Member access."
         >
-          {isPairwise ? "Add pair" : "Add Items"}
-        </Button>
+          <Button
+            variant="contained"
+            color="primary"
+            disabled={!canWrite}
+            startIcon={<Iconify icon="solar:add-linear" />}
+            onClick={onAddClick}
+          >
+            {isPairwise ? "Add pair" : "Add Items"}
+          </Button>
+        </ViewerLock>
       )}
     </Stack>
   );
@@ -58,4 +69,5 @@ export default function QueueItemsEmpty({ onAddClick, isPairwise = false }) {
 QueueItemsEmpty.propTypes = {
   onAddClick: PropTypes.func,
   isPairwise: PropTypes.bool,
+  canWrite: PropTypes.bool,
 };

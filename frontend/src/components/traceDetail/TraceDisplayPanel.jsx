@@ -170,6 +170,9 @@ const TraceDisplayPanel = ({
   onToggleAgentGraph,
   onResetView,
   onSetDefaultView,
+  // Why "Share with project" is off for this person (e.g. a Viewer), given
+  // instead of the handler, as on the Observe views' DisplayPanel.
+  setDefaultDisabledReason,
   hideSetDefault = false,
 }) => {
   const [spanTypeAnchor, setSpanTypeAnchor] = useState(null);
@@ -431,7 +434,7 @@ const TraceDisplayPanel = ({
           <CustomTooltip
             show
             describeChild
-            title={NOT_IN_RELEASE}
+            title={setDefaultDisabledReason || NOT_IN_RELEASE}
             placement="top"
             arrow
             size="small"
@@ -471,6 +474,7 @@ TraceDisplayPanel.propTypes = {
   onToggleAgentGraph: PropTypes.func,
   onResetView: PropTypes.func,
   onSetDefaultView: PropTypes.func,
+  setDefaultDisabledReason: PropTypes.string,
   hideSetDefault: PropTypes.bool,
 };
 

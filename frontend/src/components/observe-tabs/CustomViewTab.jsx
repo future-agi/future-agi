@@ -69,10 +69,13 @@ const CustomViewTab = ({
     >
       <ButtonBase
         onClick={() => onClick(tabKey)}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          onContextMenu(e.clientX, e.clientY, view.id);
-        }}
+        onContextMenu={
+          onContextMenu &&
+          ((e) => {
+            e.preventDefault();
+            onContextMenu(e.clientX, e.clientY, view.id);
+          })
+        }
         sx={{
           display: "inline-flex",
           alignItems: "center",
@@ -132,7 +135,7 @@ const CustomViewTab = ({
             {view.name}
           </Typography>
         )}
-        {!isRenaming && (
+        {!isRenaming && onClose && (
           <Iconify
             className="close-btn"
             icon="solar:close-linear"
@@ -196,8 +199,10 @@ CustomViewTab.propTypes = {
   isDirty: PropTypes.bool,
   isRenaming: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
-  onClose: PropTypes.func.isRequired,
-  onContextMenu: PropTypes.func.isRequired,
+  // Left out for a Viewer: closing a tab deletes its view, and the menu
+  // renames and changes it.
+  onClose: PropTypes.func,
+  onContextMenu: PropTypes.func,
   onRenameSubmit: PropTypes.func.isRequired,
   onRenameCancel: PropTypes.func.isRequired,
 };

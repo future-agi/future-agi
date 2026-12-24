@@ -9,10 +9,16 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from model_hub.models.annotation_queues import AnnotationQueue, AutomationRule
+from model_hub.models.annotation_queues import (
+    AnnotationQueue,
+    AutomationRule,
+    annotation_queue_effective_roles,
+)
+from model_hub.models.choices import AnnotatorRole
 from model_hub.serializers.annotation_queues import AutomationRuleSerializer
 from model_hub.services.automation_destinations import project_actor
 from model_hub.utils.annotation_queue_helpers import (
+    AUTOMATION_RULE_DISABLED_ERROR,
     automation_rule_entitlement_check,
     evaluate_rule,
 )
@@ -44,6 +50,9 @@ class ProjectAutomationRuleSerializer(AutomationRuleSerializer):
         )
 
     def validate(self, attrs):
+        # Switching a rule off never waits for its dataset or queue to exist.
+        if self.instance is not None and attrs == {"enabled": False}:
+            return attrs
         source_type = attrs.get(
             "source_type", getattr(self.instance, "source_type", None)
         )
@@ -53,6 +62,11 @@ class ProjectAutomationRuleSerializer(AutomationRuleSerializer):
             )
         attrs = super().validate(attrs)
         queue = attrs.get("queue", getattr(self.instance, "queue", None))
+        destination = attrs.get(
+            "destination", getattr(self.instance, "destination", "queue")
+        )
+        if destination == "queue" and not queue:
+            raise serializers.ValidationError({"queue": "Choose an annotation queue."})
         if queue:
             from model_hub.utils.annotation_queue_helpers import _automation_rule_actor
 
@@ -112,9 +126,25 @@ class ProjectAutomationRuleViewSet(viewsets.ModelViewSet):
         if instance.queue_id and self.request.method not in ("GET", "HEAD", "OPTIONS"):
             from model_hub.utils.annotation_queue_helpers import _automation_rule_actor
 
-            if not _automation_rule_actor(instance.queue, self.request.user):
+            if not _automation_rule_actor(
+                instance.queue, self.request.user
+            ) and not self._retires_rule_of_archived_queue(instance):
                 raise PermissionDenied("Only queue managers can change attached rules.")
         return instance
+
+    def _retires_rule_of_archived_queue(self, rule):
+        """An archived queue has no actor, but its rules still count for the plan
+        limit: its managers may switch them off and delete them, nothing else."""
+        method = self.request.method
+        return (
+            rule.queue.deleted
+            and (
+                method == "DELETE"
+                or (method == "PATCH" and self.request.data == {"enabled": False})
+            )
+            and AnnotatorRole.MANAGER.value
+            in annotation_queue_effective_roles(rule.queue, self.request.user)
+        )
 
     def get_serializer_context(self):
         if getattr(self, "swagger_fake_view", False):
@@ -148,5 +178,17 @@ class ProjectAutomationRuleViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def evaluate(self, request, **kwargs):
-        result = evaluate_rule(self.get_object(), user=request.user)
+        rule = self.get_object()
+        # As the scheduled run: no items from a rule its owner turned off.
+        if not rule.enabled:
+            return Response(
+                {
+                    "matched": 0,
+                    "added": 0,
+                    "duplicates": 0,
+                    "error": AUTOMATION_RULE_DISABLED_ERROR,
+                },
+                status=400,
+            )
+        result = evaluate_rule(rule, user=request.user)
         return Response(result, status=400 if result.get("error") else 200)

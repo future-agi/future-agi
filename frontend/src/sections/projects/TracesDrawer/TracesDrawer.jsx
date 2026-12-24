@@ -305,6 +305,14 @@ const TracesDrawer = ({
             handlePrevTrace={() => handleTraceNavigation("prev")}
             onClose={handleClose}
             rowData={sessionMetadata}
+            // The shown session's own name; without one, the list row's, only
+            // while that row's session is shown.
+            sessionName={
+              sessionMetadata?.name ??
+              (sessionMetadata?.session_id === rowData?.session_id
+                ? rowData?.session_name
+                : undefined)
+            }
             isNextLoading={isNextLoading}
             isPrevLoading={isPrevLoading}
           />

@@ -1,17 +1,19 @@
 """Bounded audit projections from existing durable records; no invented history."""
 
 from django.core import signing
-from django.db.models import CharField, F, Q, Value
-from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast, Coalesce, Concat
+from django.db.models import CharField, F, OuterRef, Q, Subquery, Value
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast, Coalesce, Concat, NullIf
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.experiments import ExperimentRun
 from model_hub.models.row_activity import RowActivity
+from model_hub.services.run_metadata_public import RUN_WRITE_METADATA_KEY
 from tfc.constants.levels import Level
 
 CURSOR_ERROR = "This audit cursor is invalid or expired."
@@ -232,6 +234,16 @@ def _sources(datasets, experiment, tenant, scope):
         )
         for action in retained_actions
     ]
+    # The database writes a run's start itself and knows no person.
+    logged_sources = [
+        (
+            action,
+            _with_starter(source, "target_id", tenant[0])
+            if action == AuditAction.EXPERIMENT_RUN_STARTED
+            else source,
+        )
+        for action, source in logged_sources
+    ]
     if scope["kind"] == "workspace":
         accounts = AuditLog.objects.filter(
             Q(changes__workspace_id=tenant[1]) | Q(metadata__workspace_id=tenant[1]),
@@ -260,10 +272,54 @@ def _sources(datasets, experiment, tenant, scope):
             ),
         ),
         ("dataset.rows_deleted", _normalized(rows, "row", "at", "actor_id", "actor")),
-        # A run has no durable initiating actor field. Do not misattribute it
-        # to the experiment's owner or read arbitrary model/metadata payloads.
-        ("experiment.run_started", _normalized(runs, "run", "started_at")),
+        (
+            "experiment.run_started",
+            _with_starter(_normalized(runs, "run", "started_at"), "pk", tenant[0]),
+        ),
     ]
+
+
+def _with_starter(queryset, run_id, organization_id):
+    """Name who started each run: the person the server wrote into the run.
+
+    A scheduled run starts in the name of the experiment's creator (see
+    experiment_schedules). Only an active member of the organization is named; a
+    run whose record has nobody (scores of a saved version) or somebody else's
+    name (a remote rescore copies its source's record) stays without a name.
+    """
+    creator = (
+        ExperimentRun.all_objects.filter(pk=OuterRef(run_id))
+        .exclude(metadata__has_key="remote_job_id")
+        .annotate(
+            creator=KeyTextTransform(
+                "created_by_id",
+                KeyTransform(
+                    "creation", KeyTransform(RUN_WRITE_METADATA_KEY, "metadata")
+                ),
+            )
+        )
+    )
+    member = (
+        OrganizationMembership.no_workspace_objects.filter(
+            organization_id=organization_id, is_active=True, deleted=False
+        )
+        .annotate(
+            member_id=Cast("user_id", CharField()),
+            member_name=Coalesce(
+                NullIf("user__name", Value("")),
+                "user__email",
+                output_field=CharField(),
+            ),
+        )
+        .filter(member_id=OuterRef("run_creator"))
+    )
+    return queryset.annotate(
+        run_creator=Subquery(creator.values("creator")[:1], output_field=CharField()),
+        audit_actor_id=Subquery(member.values("member_id")[:1]),
+        audit_actor_name=Subquery(
+            member.values("member_name")[:1], output_field=CharField()
+        ),
+    )
 
 
 def _scope(kind, obj):

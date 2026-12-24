@@ -563,9 +563,13 @@ def test_the_workspace_policy_closes_and_reopens_links(auth_client, dataset, pol
     assert held.json()["active_links"] == 1
     assert _open(link).status_code == 404
     assert _listed(auth_client, dataset)[0]["opens"] is False
+    # A rename changes display_name only.
+    Workspace.no_workspace_objects.filter(pk=policy.workspace_id).update(
+        display_name="Renamed"
+    )
     refused = _create(auth_client, dataset)
     assert refused.status_code == 403
-    assert "Public links are off" in refused.data["error"]
+    assert refused.data["error"] == "Public links are off for Renamed."
 
     auth_client.put(url, {"public_links": True}, format="json")
     assert _open(link).status_code == 200

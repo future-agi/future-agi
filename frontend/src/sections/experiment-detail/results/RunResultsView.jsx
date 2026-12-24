@@ -60,6 +60,11 @@ import { erroredTriesOf } from "./erroredTries";
 import useResultsUrlState from "./useResultsUrlState";
 import usePausedResults from "./usePausedResults";
 import { useRescore } from "src/sections/common/Runs/useRescore";
+import {
+  evalIdOn,
+  newestRuns,
+  rescoreAsk,
+} from "src/sections/common/Runs/rescoreTargets";
 import { useEvalVersionDoor } from "./headers/useEvalVersionDoor";
 import useResultsPrefs from "./useResultsPrefs";
 import {
@@ -456,7 +461,7 @@ const RunResultsView = ({
   }, [data, runCfg, baselineId, withControlState]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const rowIds = useMemo(() => rows.map((r) => r.example_id), [rows]);
-  // The header says `Completed · n evals not scored` when eval cells failed.
+  // The header says `Completed · n scores missing` when eval cells failed.
   const failures = useMemo(() => evalFailures(rows, runIds), [rows, runIds]);
   useEffect(() => {
     if (!shareId || resultsBlocked) return undefined;
@@ -696,11 +701,16 @@ const RunResultsView = ({
         sortBy: (sort) => patch({ sort }),
         openEvalDetails: (g) => setEvalDetails(g.def),
         rerunEval: (g) =>
-          requestRescore({
-            runs: rescoreRuns.filter((r) => g.def?.uem_ids?.[r.run_id]),
-            evalIdsOf: (r) => [g.def?.uem_ids?.[r.run_id]],
-            evalNames: [g.def?.name ?? g.key],
-          }),
+          requestRescore(
+            rescoreAsk({
+              // The newest run that has this evaluation: a run scored again
+              // holds only the evaluation it was scored with.
+              runs: newestRuns(
+                rescoreRuns.filter((r) => evalIdOn(g.def, r.run_id)),
+              ),
+              defs: [g.def],
+            }),
+          ),
         readOnly,
         mode,
       }),
@@ -1304,7 +1314,7 @@ const RunResultsView = ({
     if (n) leadNames.current[id] = n;
   });
   const taskWorse = useMemo(() => {
-    if (!multiRun || !lead || !primaryMetric?.name) return null;
+    if (!multiRun || !lead) return null;
     const base = runsById[baselineId]?.label ?? "the baseline";
     const label = `${lead.label} worse than ${base}`;
     const active = url.pills.some(
@@ -1313,16 +1323,18 @@ const RunResultsView = ({
     const names = lead.worseRows
       .map((id) => leadNames.current[id])
       .filter(Boolean);
-    // Step 24: the evaluator's display name (`Answer correctness`), the one
-    // the verdict and column header show, never its id.
-    const evalName = evaluatorLabel(primaryMetric) || primaryMetric.name;
+    // Step 24: the display name (`Answer correctness`) of the evaluator the
+    // verdict's worse rows are on, never its id and never the evaluator
+    // that is only shown first; no name when the verdict gives none.
+    const evalName = evaluatorLabel(lead.worseOn);
+    const onEval = evalName ? ` on ${evalName}` : "";
     return {
-      label: `${evalName} worse`,
+      label: evalName ? `${evalName} worse` : "Worse",
       count: lead.worse,
       active,
       tooltip: lead.worse
-        ? `${lead.label} passes fewer tries than ${base} on ${evalName}${names.length ? `: ${names.slice(0, 6).join(", ")}${names.length > 6 ? ` +${names.length - 6}` : ""}` : ""}. The verdict's number; click to show only these.`
-        : `No ${datasetKind === "task_suite" ? "task" : "row"} got worse on ${evalName} for ${lead.label}`,
+        ? `${lead.label} passes fewer tries than ${base}${onEval}${names.length ? `: ${names.slice(0, 6).join(", ")}${names.length > 6 ? ` +${names.length - 6}` : ""}` : ""}. The verdict's number; click to show only these.`
+        : `No ${datasetKind === "task_suite" ? "task" : "row"} got worse${onEval} for ${lead.label}`,
       onClick: () =>
         patch({
           filters: active
@@ -1349,7 +1361,6 @@ const RunResultsView = ({
   }, [
     multiRun,
     lead,
-    primaryMetric,
     runsById,
     baselineId,
     url.pills,
@@ -2049,7 +2060,6 @@ const RunResultsView = ({
               frozen={Boolean(paused)}
               onWorse={showWorse}
               onWhy={whyFirstWorse}
-              primaryName={primaryMetric?.name}
               onLead={setLead}
               worseAnyOf={worseAnyOf}
               incompleteEvidence={evidenceRefused}
@@ -2358,6 +2368,9 @@ const RunResultsView = ({
           baselineId={baselineId}
           summary={summary}
           readOnly={readOnly}
+          // The grid's Human preference column gets the same two.
+          experimentId={mode === "experiment" ? experimentId : undefined}
+          voteRunIds={runIds}
           url={url}
           mode={mode}
           rowIds={rowIds}

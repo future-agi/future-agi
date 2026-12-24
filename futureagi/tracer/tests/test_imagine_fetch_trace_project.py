@@ -134,6 +134,23 @@ def test_fetch_lists_the_first_spans_and_counts_them_all(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(("root_ms", "parent"), [(8483, ""), (8283, "not-sent")])
+def test_fetch_tells_the_traces_own_time_not_the_sum_of_nested_spans(
+    observe_project, organization, spans, readers, root_ms, parent
+):
+    trace = create_trace(observe_project)
+    spans.append(make_span(id="root", latency_ms=root_ms, parent_span_id=parent))
+    for number, latency_ms in enumerate((8000, 100)):
+        spans.append(
+            make_span(id=f"s{number}", latency_ms=latency_ms, parent_span_id="root")
+        )
+
+    context = run_fetch(str(trace.id), str(organization.id), str(observe_project.id))
+
+    assert f"Total: {root_ms}ms latency" in context
+
+
+@pytest.mark.django_db(transaction=True)
 def test_fetch_skips_trace_outside_view_project(
     observe_project,
     organization,

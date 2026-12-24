@@ -916,6 +916,12 @@ class WebSocketMessage:
     subscription_description: str
 
 
+@dataclass
+class RateLimitMessage(WebSocketMessage):
+    # One is sent per refused call, so the page keeps a closed one closed.
+    type: str = "rate_limit_notification"
+
+
 def insert_subscription_tier_entries(subscription_tier_entries):
     try:
         for tier in subscription_tier_entries:
@@ -1401,7 +1407,7 @@ def log_api_call(
                 source_id=source_id,
                 workspace=workspace,
             )
-            message = WebSocketMessage(
+            message = RateLimitMessage(
                 alert_title=get_error_message("API_ALERT_TITLE").format(
                     config.get("time").capitalize(),
                     config.get("title").capitalize(),
@@ -1571,7 +1577,7 @@ def log_and_deduct_cost_for_api_request(
                 source_id=source_id,
                 workspace=workspace,
             )
-            message = WebSocketMessage(
+            message = RateLimitMessage(
                 alert_title=get_error_message("API_ALERT_TITLE").format(
                     config.get("time").capitalize(),
                     config.get("title").capitalize(),

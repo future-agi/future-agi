@@ -88,7 +88,9 @@ const DevelopExperimentSelect = ({ experiment, maxWidth = 340 }) => {
     ? "summary"
     : pathname.endsWith("/matrix")
       ? "matrix"
-      : "data";
+      : pathname.endsWith("/paths")
+        ? "paths"
+        : "data";
   const datasetId = experiment?.dataset_id;
   const { data, isLoading } = useDatasetRuns(datasetId, { enabled: open });
   const experiments = useMemo(

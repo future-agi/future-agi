@@ -120,7 +120,7 @@ describe("BuildStoppedStrip attribution rendering", () => {
       code: "internal_error",
       title: "Something went wrong on our side",
       message:
-        "We've logged it as HX-7Q2M9KDA. This build won't count toward your usage. Retrying usually works.",
+        "We've logged it as HX-7Q2M9KDA. This won't count toward your usage. Retrying usually works.",
       actions: ["retry", "contact_support"],
       incident_ref: "HX-7Q2M9KDA",
       charge_waived: true,

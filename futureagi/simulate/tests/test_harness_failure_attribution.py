@@ -804,7 +804,8 @@ class TestSanitizeAndPublicFailure:
         pub = public_failure(job, attempt=attempt)
         assert pub is not None
         assert pub["charge_waived"] is True
-        assert "This build won't count toward your usage." in pub["message"]
+        # A run ends with this sentence too, so it doesn't say "build".
+        assert "This won't count toward your usage." in pub["message"]
 
 
 @pytest.mark.django_db

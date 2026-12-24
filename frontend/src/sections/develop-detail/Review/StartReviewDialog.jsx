@@ -26,6 +26,7 @@ import {
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import Iconify from "src/components/iconify";
 import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { useDatasetRuns } from "src/api/develop/runs";
 import {
   fetchNextReviewItemId,
@@ -88,6 +89,8 @@ const REVIEWABLE = new Set([
 const RUBRIC_DEFAULT = ["Correct?", "Quality"];
 const REVIEW_UNAVAILABLE =
   "Starting a review is not available on this server: it cannot keep which run each row came from.";
+const VIEWER_REVIEW_REASON =
+  "Viewers can't start a review or add rows to one. Ask a workspace admin for Member access.";
 
 /** `#2`, else the run's name: how a queue name says a run (never its id). */
 const runName = (run) => run?.label || runShortName(run) || "";
@@ -139,7 +142,10 @@ const StartReviewDialog = ({
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuthContext();
+  const { user, role } = useAuthContext();
+  const canWrite = role
+    ? Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role])
+    : true;
   // Depends on the server only, never on the props, so nothing changes
   // while the dialog fades out.
   const resultReview = !experimentReviewSupported();
@@ -276,6 +282,10 @@ const StartReviewDialog = ({
   const queueBlind = keepsBlind ? target?.metadata?.blind !== false : blind;
   const effectiveRows =
     rowsValue === "pending" && queueValue !== "existing" ? "all" : rowsValue;
+  // The rows still waiting in an active queue are opened without a write, so
+  // a Viewer who annotates in that queue goes on. All else writes.
+  const viewerOff =
+    !canWrite && !(effectiveRows === "pending" && target?.status === "active");
 
   // Labels: pairwise prefills Overall preference; rubric Correct? + Quality.
   const labelsQ = useAnnotationLabelsList(
@@ -950,6 +960,12 @@ const StartReviewDialog = ({
               : REVIEW_UNAVAILABLE}
           </Alert>
         </Box>
+      ) : viewerOff ? (
+        <Box sx={{ px: 2.5, pt: 1.25 }}>
+          <Alert severity="info" role="status" sx={{ py: 0.25 }}>
+            {VIEWER_REVIEW_REASON}
+          </Alert>
+        </Box>
       ) : null}
       {error ? (
         <Box sx={{ px: 2.5, pt: 1.25 }}>
@@ -979,7 +995,7 @@ const StartReviewDialog = ({
           variant="outlined"
           color="primary"
           onClick={() => submit(false)}
-          disabled={busy || reviewOff}
+          disabled={busy || reviewOff || viewerOff}
         >
           Add to queue
         </Button>
@@ -988,7 +1004,7 @@ const StartReviewDialog = ({
           variant="contained"
           color="primary"
           onClick={() => submit(true)}
-          disabled={busy || reviewOff}
+          disabled={busy || reviewOff || viewerOff}
           startIcon={
             busy ? <CircularProgress size={12} color="inherit" /> : null
           }

@@ -18,6 +18,7 @@ import EvalChip from "./EvalChip";
 import RunLinks from "./RunLinks";
 import { formatCost, formatLatency, runEvalVerdict } from "./runsModel";
 import RunCommentsSection from "src/sections/common/Collab/RunCommentsSection";
+import { failedEvalSentence } from "src/sections/experiment-detail/results/cells/cellCommon";
 
 const SMALL_TOGGLE = {};
 
@@ -154,7 +155,11 @@ const RowRunDetail = ({ run, rowId, datasetId, metrics, expected }) => {
                 color="text.secondary"
                 sx={{ pt: 0.375 }}
               >
-                {score.explanation ?? "No reason recorded."}
+                {/* A failed evaluation's stored text is raw: never shown as is. */}
+                {score.status === "error"
+                  ? failedEvalSentence(score.explanation) ??
+                    "The evaluation failed."
+                  : score.explanation ?? "No reason recorded."}
               </Typography>
             </Stack>
           );

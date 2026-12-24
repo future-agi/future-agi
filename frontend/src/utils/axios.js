@@ -1793,6 +1793,11 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/runs/", {
           dataset_id: datasetId,
         }),
+      // GET each evaluator's score over the finished runs, oldest first
+      trend: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/experiment-trend/", {
+          dataset_id: datasetId,
+        }),
       // GET one run by its id (Try on one row polls its status)
       run: (runId) =>
         apiPath("/model-hub/experiment-runs/{run_id}/", { run_id: runId }),
@@ -2011,13 +2016,19 @@ export const endpoints = {
           run_id: runId,
         }),
     },
-    // Served runner routes only (src/api/develop/r4.js).
+    // Served routes only (src/api/develop/r4.js).
     r4: {
       connectMachines: apiPath("/model-hub/r4/connect/machines/"),
       runActivity: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/activity/", { run_id: runId }),
       runControl: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
+      runPaths: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/paths/", { run_id: runId }),
+      voiceSummary: (datasetId) =>
+        apiPath("/model-hub/r4/datasets/{dataset_id}/voice-summary/", {
+          dataset_id: datasetId,
+        }),
     },
     // Dataset collaboration, review corrections, invites and public review links
     // (api/develop/row-collab.js, api/develop/review.js, api/develop/review-links.js).
@@ -2178,6 +2189,21 @@ export const endpoints = {
         project_id: projectId,
       }),
     runSummaries: () => apiPath("/tracer/project/run-summary/"),
+    // Automation rules of a project (project-automation-rules.jsx).
+    automationRules: (projectId) =>
+      apiPath("/model-hub/projects/{project_id}/automation-rules/", {
+        project_id: projectId,
+      }),
+    automationRule: (projectId, id) =>
+      apiPath("/model-hub/projects/{project_id}/automation-rules/{id}/", {
+        project_id: projectId,
+        id,
+      }),
+    automationRuleRun: (projectId, id) =>
+      apiPath(
+        "/model-hub/projects/{project_id}/automation-rules/{id}/evaluate/",
+        { project_id: projectId, id },
+      ),
     // Per-project OTLP trace forwarding (Owner or Admin).
     otlpForwarding: (projectId) =>
       apiPath("/tracer/project/{project_id}/otlp-forwarding/", {
@@ -3287,6 +3313,12 @@ export const endpoints = {
     endApiKeyGracePeriod: (id) =>
       apiPath("/agentcc/api-keys/{id}/end-grace-period/", { id: id }),
     syncApiKeys: apiPath("/agentcc/api-keys/sync/"),
+    // GET and PUT: what each agent key of the workspace may spend per period.
+    workspaceAgentKeyPolicy: (workspaceId) =>
+      apiPath(
+        "/agentcc/mcp/service/workspaces/{workspace_id}/agent-key-policy/",
+        { workspace_id: workspaceId },
+      ),
     guardrailPolicies: apiPath("/agentcc/guardrail-policies/"),
     guardrailPolicyDetail: (id) =>
       apiPath("/agentcc/guardrail-policies/{id}/", { id: id }),

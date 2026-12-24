@@ -211,7 +211,9 @@ class DatasetAssignmentsView(AssignmentScopeView):
         opened = [a for a in scoped if a.status == "open"]
         all_open = [a for a in all_assignments if a.status == "open"]
         taken = {identity_of(a) for a in all_open}
-        unassigned = [str(pk) for pk in population if pk not in taken]
+        # Every read shows this number: the database counts, no row is walked.
+        # The taken ones were filtered to this population above.
+        unassigned = population.count() - len(taken)
         people_by_id: dict[str, dict[str, Any]] = {}
         for assignment in all_open:
             entry = people_by_id.setdefault(
@@ -231,7 +233,10 @@ class DatasetAssignmentsView(AssignmentScopeView):
         selected = [a for a in scoped if selected_status in ("all", a.status)]
         row_ids = list(dict.fromkeys(str(identity_of(a)) for a in selected))
         if who == "nobody":
-            selected, row_ids = [], unassigned
+            # As many as one assignment takes; the count says how many there are.
+            first = population[: MAX_ROWS + len(taken)]
+            selected = []
+            row_ids = [str(pk) for pk in first if pk not in taken][:MAX_ROWS]
         zone = ZoneInfo(query["timezone"])
         today = timezone.localdate(timezone.now(), zone)
         return success(
@@ -246,7 +251,7 @@ class DatasetAssignmentsView(AssignmentScopeView):
                         for a in opened
                     ),
                     "done": sum(a.status == "done" for a in scoped),
-                    "unassigned": len(unassigned),
+                    "unassigned": unassigned,
                 },
                 "open_rows": len({identity_of(a) for a in opened}),
                 "people": sorted(people, key=lambda p: (-p["open"], p["name"])),

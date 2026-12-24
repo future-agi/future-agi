@@ -129,10 +129,11 @@ class GetUserTool(BaseTool):
         ws_rows = []
         ws_data = []
         for wm in ws_memberships:
+            workspace_name = wm.workspace.display_name or wm.workspace.name
             ws_rows.append(
                 [
                     f"`{str(wm.workspace.id)}`",
-                    wm.workspace.name,
+                    workspace_name,
                     wm.role or "—",
                     format_datetime(wm.created_at),
                 ]
@@ -140,7 +141,7 @@ class GetUserTool(BaseTool):
             ws_data.append(
                 {
                     "workspace_id": str(wm.workspace.id),
-                    "workspace_name": wm.workspace.name,
+                    "workspace_name": workspace_name,
                     "role": wm.role,
                 }
             )

@@ -517,7 +517,7 @@ EvalTableRow.propTypes = {
 /**
  * Main shared view. Renders:
  *  - summary bar (pass/fail counts, progress, optional "Fix with AI")
- *  - search + "Add Evals" toolbar
+ *  - search toolbar, with the caller's "Add Evals" button if it has one
  *  - sticky table header + scrollable rows
  */
 const EvalsTabView = ({
@@ -527,7 +527,8 @@ const EvalsTabView = ({
   showSpanColumn = true,
   onFixWithFalcon,
   showFixWithFalcon = true,
-  showAddEvals = true,
+  // The "Add Evals" button of a caller that has a place to add them.
+  addEvalsAction = null,
   showErrorLocalization = true,
 }) => {
   const [search, setSearch] = useState("");
@@ -643,6 +644,7 @@ const EvalsTabView = ({
         <Typography variant="body2" fontSize={11}>
           {emptyMessage || "No evaluations available"}
         </Typography>
+        {addEvalsAction && <Box sx={{ mt: 1.5 }}>{addEvalsAction}</Box>}
       </Box>
     );
   }
@@ -793,50 +795,7 @@ const EvalsTabView = ({
             }}
           />
         </Box>
-        {showAddEvals && (
-          <Box
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 0.5,
-              px: 1,
-              py: 0.35,
-              border: "1px dashed",
-              borderColor: "divider",
-              borderRadius: "4px",
-              bgcolor: "background.paper",
-              flexShrink: 0,
-              opacity: 0.7,
-            }}
-          >
-            <Iconify
-              icon="solar:add-circle-linear"
-              width={13}
-              color="text.disabled"
-            />
-            <Typography
-              sx={{ fontSize: 11, fontWeight: 500, color: "text.disabled" }}
-            >
-              Add Evals
-            </Typography>
-            <Box
-              sx={{
-                px: 0.6,
-                py: 0.1,
-                borderRadius: "4px",
-                bgcolor: (theme) => alpha(theme.palette.success.main, 0.16),
-                color: "success.dark",
-                fontSize: 11,
-                fontWeight: 600,
-                letterSpacing: 0.2,
-                lineHeight: 1.5,
-                whiteSpace: "nowrap",
-              }}
-            >
-              Coming soon
-            </Box>
-          </Box>
-        )}
+        {addEvalsAction}
       </Box>
 
       {/* Table */}
@@ -950,7 +909,7 @@ EvalsTabView.propTypes = {
   showSpanColumn: PropTypes.bool,
   onFixWithFalcon: PropTypes.func,
   showFixWithFalcon: PropTypes.bool,
-  showAddEvals: PropTypes.bool,
+  addEvalsAction: PropTypes.node,
   showErrorLocalization: PropTypes.bool,
 };
 

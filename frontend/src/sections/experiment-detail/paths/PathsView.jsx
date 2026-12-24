@@ -2,7 +2,7 @@
 // how often each way fails. Answer first (PathSentence: the path that
 // fails most, with where node identity comes from), then `Top paths` and
 // the run's aggregate graph (AgentGraph / AgentPath). `Compare with ▾`
-// adds per-run shares, `New in` / `Gone in` chips and the overlay graph.
+// adds per-run shares, `Only in` chips and the overlay graph.
 // URL: `prun`, `pcmp` (`none` = no compare), `pmode=graph|sankey|table`,
 // `pfail=1` (failing paths only). Keys (surface `paths`): J/K, Enter, G, I.
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -29,7 +29,10 @@ import EmptyState from "src/sections/common/ux/EmptyState";
 import ErrorState from "src/sections/common/ux/ErrorState";
 import useShortcuts from "src/sections/common/ux/useShortcuts";
 import { ItemsMenu, useLayoutPrefs } from "src/sections/common/ux/oneview";
-import { taskCompareHref } from "src/sections/common/Analysis/analysisLinks";
+import {
+  resultsGridHref,
+  taskCompareHref,
+} from "src/sections/common/Analysis/analysisLinks";
 import {
   comparePaths,
   featuredPath,
@@ -50,8 +53,23 @@ import { VIEWER_TIP } from "../iterate/IterateButton";
 import usePagePair from "./usePagePair";
 import { causeForPath, fixReasonOf, fixTargetOf, ownerNodeOf } from "./fixPath";
 
-export const NO_PATHS_TEXT = "This run has no traces, so there are no paths.";
+const count = (n) => Number(n).toLocaleString("en-US");
+/** Why a run has no paths: `scored` = its tries with a verdict. */
+const noPathsText = ({ scored }, label = "this run") =>
+  scored > 0
+    ? `None of the ${count(scored)} scored tries of ${label} has a trace that can be read, so there are no paths.`
+    : `No try of ${label} has a pass/fail result, so there are no paths.`;
+/** The scored tries the paths leave out, or null. */
+const leftOutText = (agg, label) => {
+  const n = (agg?.scored ?? 0) - (agg?.attempts ?? 0);
+  return n > 0 && agg.attempts > 0
+    ? `${label}: ${count(n)} of ${count(agg.scored)} scored tries left out, their trace can't be read.`
+    : null;
+};
 const TOP = 5;
+// The most paths listed, and steps drawn, at once: a run can take thousands.
+const MAX_ROWS = 200;
+const MAX_STEPS = 200;
 const WIDE = 1100;
 const MODES = ["graph", "sankey", "table"];
 const MODE_OPTIONS = {
@@ -92,14 +110,18 @@ const nameOf = (run) =>
     ? [runLabel(run), runShortName(run)].filter(Boolean).join(" ")
     : "";
 
-/** Paths containing the node (by name), for `I` / node click. */
 const NOT_IN_RELEASE = "Not available in this release";
-const throughNode = (steps, node) => (steps ?? []).some((s) => s.name === node);
+const END = "__end__";
+/** Paths containing the node (by name), for `I` / node click. Every path
+ * goes through End (the last row of `Steps compared`). */
+const throughNode = (steps, node) =>
+  node === END || (steps ?? []).some((s) => s.name === node);
 
 export default function PathsView({
   datasetId,
   experimentId,
   runIds = [],
+  runsLoading = false,
   baselineId: baselineProp,
 }) {
   const [sp, setSp] = useSearchParams();
@@ -167,10 +189,6 @@ export default function PathsView({
     const r = runOf(id);
     return r && !r.pending ? runLabel(r) : "";
   };
-  const labels = {
-    a: labelOf(prun) || "This run",
-    b: pcmp ? labelOf(pcmp) || "the other run" : null,
-  };
 
   // Keep the release line even with all-on visibility: a contract is no claim.
   const pathsHeld =
@@ -180,10 +198,16 @@ export default function PathsView({
   const B = useRunPaths(pcmp, { enabled: !pathsHeld && Boolean(pcmp) });
   const agg = pathsHeld || A.held ? null : A.data ?? null;
   const cmpAgg = !pathsHeld && !B.held && pcmp ? B.data ?? null : null;
-  const compare = Boolean(pcmp && cmpAgg);
-  // While the paths route is not in this release the tab is one notice that
-  // says what Paths will do and opens Matrix — no toolbar of dead controls.
+  // A run without paths has nothing to line up: the page says so instead of
+  // calling every path new.
+  const compare = Boolean(cmpAgg?.paths?.length);
+  // An older server without the paths route: one notice that opens Matrix,
+  // no toolbar of dead controls.
   const notInRelease = pathsHeld || Boolean(A.held);
+  const labels = {
+    a: labelOf(prun) || agg?.label || "This run",
+    b: pcmp ? labelOf(pcmp) || cmpAgg?.label || "the other run" : null,
+  };
 
   const [prefs, patchPrefs, resetPrefs] = useLayoutPrefs("paths");
   const optional = prefs.extras?.pathCols ?? [];
@@ -199,12 +223,12 @@ export default function PathsView({
   }, [agg, cmpAgg, compare]);
   const filtered = allRows.filter((r) => {
     const p = compare ? r.a ?? r.b : r;
-    if (failingOnly && !(compare ? (r.failA ?? r.failB) > 0 : r.failed > 0))
+    if (failingOnly && !(compare ? r.failA > 0 || r.failB > 0 : r.failed > 0))
       return false;
     if (node && !throughNode(p.steps, node)) return false;
     return true;
   });
-  const rows = showAll || node ? filtered : filtered.slice(0, TOP);
+  const rows = filtered.slice(0, showAll || node ? MAX_ROWS : TOP);
   const cur = Math.min(cursor, Math.max(0, rows.length - 1));
 
   // iterate r1 G3 (P1): `Fix this path` → Test a fix on the run the path
@@ -249,19 +273,29 @@ export default function PathsView({
     });
   };
 
+  // Side by side needs two runs. One run's example opens in its results: the
+  // answer, the scores and `View trace`.
+  const exampleHref = (rowId) =>
+    pcmp
+      ? taskCompareHref({
+          datasetId,
+          runIds: [prun, pcmp],
+          baselineId: pcmp,
+          rowId,
+          rail: "differ",
+        })
+      : resultsGridHref({
+          mode: experimentId ? "experiment" : "compare",
+          datasetId,
+          experimentId,
+          runIds,
+          baselineId: prun,
+          row: rowId,
+        });
   const openExamples = (r) => {
     const p = compare ? r?.a ?? r?.b : r;
     const first = p?.example_rows?.[0];
-    if (!first) return;
-    navigate(
-      taskCompareHref({
-        datasetId,
-        runIds: [prun, pcmp].filter(Boolean),
-        baselineId: pcmp ?? prun,
-        rowId: first,
-        rail: "differ",
-      }),
-    );
+    if (first) navigate(exampleHref(first));
   };
 
   useShortcuts(
@@ -351,15 +385,19 @@ export default function PathsView({
 
   // ------------------------------------------------------------ states
   let content;
-  if (!prun)
+  if (!prun && !runsLoading)
     content = (
       <EmptyState
         icon="solar:git-branch-linear"
         title="No runs to show paths for"
-        body="Run an experiment on this dataset; each run's paths show here."
+        body={
+          experimentId
+            ? "Paths need runs that record each try, and this experiment has none to show. Its results are on Data."
+            : "Run an experiment on this dataset; each run's paths show here."
+        }
       />
     );
-  else if (A.isError)
+  else if (A.isError && !agg)
     content = (
       <ErrorState
         thing="this run's paths"
@@ -368,7 +406,7 @@ export default function PathsView({
         requestId={A.error?.response?.headers?.["x-request-id"]}
       />
     );
-  else if (A.isLoading || !agg)
+  else if (!agg)
     content = (
       <Stack gap={1} sx={{ p: 2 }} data-testid="paths-loading">
         <Skeleton width="70%" height={24} />
@@ -383,12 +421,20 @@ export default function PathsView({
       <EmptyState
         icon="solar:graph-down-linear"
         title={`${labels.a} has no paths`}
-        body={NO_PATHS_TEXT}
+        body={noPathsText(agg)}
       />
     );
   else {
+    const nodeCount = Math.max(
+      agg.graph?.nodes?.length ?? 0,
+      compare ? cmpAgg.graph?.nodes?.length ?? 0 : 0,
+    );
     const graphPane =
-      mode === "table" ? null : compare && mode === "graph" ? (
+      mode === "table" ? null : nodeCount > MAX_STEPS ? (
+        <Typography typography="s2" color="text.secondary" sx={{ p: 2 }}>
+          {`More than ${MAX_STEPS} different steps are too many to draw. Choose Table to see the paths.`}
+        </Typography>
+      ) : compare && mode === "graph" ? (
         <PathsCompare
           // P4: the legend names the runs (`Only in #2D Claude Code`).
           names={{
@@ -425,11 +471,16 @@ export default function PathsView({
           {node ? (
             <Chip
               size="small"
-              label={`Through ${node}`}
+              label={`Through ${node === END ? "End" : node}`}
               onDelete={() => setNode(null)}
             />
           ) : null}
           <Box sx={{ flex: 1 }} />
+          {(showAll || node) && filtered.length > MAX_ROWS ? (
+            <Typography typography="s3" color="text.secondary">
+              {`First ${MAX_ROWS} of ${count(filtered.length)} paths`}
+            </Typography>
+          ) : null}
           {filtered.length > TOP && !node ? (
             <Button
               size="small"
@@ -439,7 +490,9 @@ export default function PathsView({
             >
               {showAll
                 ? `Top ${TOP} only`
-                : `Show all paths (${filtered.length})`}
+                : filtered.length > MAX_ROWS
+                  ? `Show ${MAX_ROWS} of ${count(filtered.length)} paths`
+                  : `Show all paths (${filtered.length})`}
             </Button>
           ) : null}
         </Stack>
@@ -453,6 +506,7 @@ export default function PathsView({
             cursor={cur}
             onCursor={setCursor}
             onOpen={openExamples}
+            sideBySide={Boolean(pcmp)}
             fixFor={fixFor}
             onFix={fixPath}
             fixDisabledReason={canEdit ? null : VIEWER_TIP}
@@ -476,6 +530,16 @@ export default function PathsView({
       (compare ? featured?.a ?? featured?.b : featured)?.example_rows?.length ??
         0,
     );
+    // What the numbers below leave out, and why there is no comparison.
+    const notes = [
+      leftOutText(agg, labels.a),
+      compare ? leftOutText(cmpAgg, labels.b) : null,
+      cmpAgg && !compare
+        ? `Nothing is compared. ${noPathsText(cmpAgg, labels.b)}`
+        : null,
+    ].filter(Boolean);
+    // Only beside a graph do the paths need a fixed height.
+    const paneHeight = compare && graphPane ? 440 : null;
     content = (
       <Stack
         sx={{
@@ -489,7 +553,7 @@ export default function PathsView({
       >
         <PathSentence
           agg={agg}
-          compareAgg={cmpAgg}
+          compareAgg={compare ? cmpAgg : null}
           label={labels.a}
           compareLabel={labels.b}
           action={
@@ -499,19 +563,43 @@ export default function PathsView({
                 variant="contained"
                 color="primary"
                 onClick={() => openExamples(featured)}
-                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
+                startIcon={
+                  <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+                }
                 sx={{ flexShrink: 0, ml: "auto", whiteSpace: "nowrap" }}
               >
-                {`Open ${exN} examples side by side`}
+                {pcmp
+                  ? `Open ${exN} ${exN === 1 ? "example" : "examples"} side by side`
+                  : "Open an example"}
               </Button>
             ) : null
           }
         />
+        {notes.map((note) => (
+          <Typography
+            key={note}
+            typography="s2"
+            color="text.secondary"
+            data-testid="paths-note"
+          >
+            {note}
+          </Typography>
+        ))}
+        {pcmp && B.isError && !B.held && !cmpAgg ? (
+          <Stack direction="row" alignItems="center" gap={1} role="alert">
+            <Typography typography="s2" color="text.secondary">
+              {`Couldn't load the paths of ${labels.b}, so nothing is compared.`}
+            </Typography>
+            <Button size="small" color="inherit" onClick={() => B.refetch()}>
+              Retry
+            </Button>
+          </Stack>
+        ) : null}
         <Box
           sx={{
             flex: compare ? "0 0 auto" : 1,
-            minHeight: compare ? 440 : 0,
-            height: compare ? 440 : undefined,
+            minHeight: paneHeight ?? 0,
+            height: paneHeight ?? undefined,
             display: "flex",
             flexDirection: wide ? "row" : "column",
             gap: 1.5,
@@ -545,16 +633,7 @@ export default function PathsView({
               onSelect={(id) => setNode(id === node ? null : id)}
               onOpenTries={(id) => {
                 const rowId = triesThrough([agg, cmpAgg], id)[0];
-                if (rowId)
-                  navigate(
-                    taskCompareHref({
-                      datasetId,
-                      runIds: [prun, pcmp].filter(Boolean),
-                      baselineId: pcmp ?? prun,
-                      rowId,
-                      rail: "differ",
-                    }),
-                  );
+                if (rowId) navigate(exampleHref(rowId));
               }}
             />
           </Box>
@@ -563,8 +642,8 @@ export default function PathsView({
     );
   }
 
-  // The published paths route is unclaimed: one plain notice, no request and
-  // no controls. Matrix (and Side by side from a Matrix row) answers today.
+  // The server has no paths route (an older one): one plain notice and no
+  // controls. Matrix (and Side by side from a Matrix row) answers there.
   if (notInRelease)
     return (
       <Stack
@@ -577,7 +656,7 @@ export default function PathsView({
           title={
             <span data-testid="paths-not-in-release">{NOT_IN_RELEASE}</span>
           }
-          body="Paths will group each run's tries by the steps they took. Today, Matrix shows every try, and Side by side from a Matrix row compares two tries step by step."
+          body="The server does not answer Paths. Matrix shows every try, and Side by side from a Matrix row compares two tries step by step."
           actions={[
             {
               label: "Open Matrix",
@@ -603,7 +682,7 @@ export default function PathsView({
           size="small"
           color="inherit"
           onClick={(e) => setMenu({ el: e.currentTarget, which: "prun" })}
-          disabled={Boolean(runsHeld && !cfg)}
+          disabled={!runIds.length || Boolean(runsHeld && !cfg)}
           endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           sx={{ typography: "s2", border: "1px solid", borderColor: "divider" }}
           data-testid="paths-run"
@@ -619,6 +698,7 @@ export default function PathsView({
             }}
           />
           {nameOf(runOf(prun)) ||
+            agg?.label ||
             (cfg ? "Pick a run" : runsHeld ? NOT_IN_RELEASE : "Loading runs…")}
         </Button>
         <Button
@@ -705,5 +785,7 @@ PathsView.propTypes = {
   datasetId: PropTypes.string,
   experimentId: PropTypes.string,
   runIds: PropTypes.arrayOf(PropTypes.string),
+  /** The runs are still being read, so an empty `runIds` says nothing yet. */
+  runsLoading: PropTypes.bool,
   baselineId: PropTypes.string,
 };

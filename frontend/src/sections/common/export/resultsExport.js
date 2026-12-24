@@ -382,7 +382,8 @@ export function resultsRecords({ rows, summary, layout = "row" }) {
 
   const records = (rows ?? []).map((r) => ({
     row_id: r.example_id,
-    row: Number.isFinite(r.row_order) ? r.row_order : null,
+    // The read counts rows from 0; the file names them as the page does.
+    row: Number.isFinite(r.row_order) ? r.row_order + 1 : null,
     splits: r.splits ?? [],
     inputs: r.inputs ?? {},
     expected: r.expected?.value ?? {},

@@ -135,11 +135,17 @@ function TierStrip({ tools }) {
   });
 }
 
-function Chips({ entries, openTool, onOpenTool, removal }) {
+function Chips({
+  entries,
+  openTool,
+  onOpenTool,
+  removal,
+  emptyLabel = C.noToolUsesIt,
+}) {
   if (!entries.length)
     return (
       <Typography sx={{ typography: "s3", color: "text.tertiary", pt: 0.25 }}>
-        {C.noToolUsesIt}
+        {emptyLabel}
       </Typography>
     );
   return (
@@ -163,9 +169,17 @@ Chips.propTypes = {
   openTool: PropTypes.string,
   onOpenTool: PropTypes.func,
   removal: REMOVAL,
+  emptyLabel: PropTypes.string,
 };
 
-function TableRow({ table, entries, openTool, onOpenTool, removal }) {
+function TableRow({
+  table,
+  entries,
+  openTool,
+  onOpenTool,
+  removal,
+  emptyLabel,
+}) {
   const [open, setOpen] = useState(false);
   const fields = table.fields || [];
   return (
@@ -243,6 +257,7 @@ function TableRow({ table, entries, openTool, onOpenTool, removal }) {
             openTool={openTool}
             onOpenTool={onOpenTool}
             removal={removal}
+            emptyLabel={emptyLabel}
           />
         </Box>
       </Box>
@@ -313,6 +328,7 @@ TableRow.propTypes = {
   openTool: PropTypes.string,
   onOpenTool: PropTypes.func,
   removal: REMOVAL,
+  emptyLabel: PropTypes.string,
 };
 
 export default function WorldCard({
@@ -327,6 +343,9 @@ export default function WorldCard({
   const { byTable, none } = placeTools(tables, tools);
   const rows =
     totalRows ?? tables.reduce((total, t) => total + (Number(t.rows) || 0), 0);
+  // A ready release names its tools without the tables they use.
+  const notRecorded =
+    tools.length > 0 && !tools.some((tool) => tool.tables?.recorded);
   return (
     <SectionCard
       roomy
@@ -361,6 +380,7 @@ export default function WorldCard({
           openTool={openTool}
           onOpenTool={onOpenTool}
           removal={removal}
+          emptyLabel={notRecorded ? C.notRecorded : undefined}
         />
       ))}
       {none.length > 0 && (
@@ -378,7 +398,7 @@ export default function WorldCard({
         >
           <Box />
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {C.noTable}
+            {notRecorded ? C.notRecorded : C.noTable}
           </Typography>
           <Box />
           <Box />

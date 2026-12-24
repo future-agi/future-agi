@@ -7,7 +7,6 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
   rerunCells,
   rerunExperiments,
-  uploadRunResults,
 } from "src/api/develop/experiment-run-actions";
 import { fetchExperimentDetail, readEnvelope } from "src/api/develop/runs";
 import {
@@ -24,6 +23,7 @@ import {
 } from "src/sections/common/ExperimentRunControl/runControlAvailability";
 import { confirmRunAction } from "src/sections/develop-detail/Experiment/runActionConfirm";
 import {
+  experimentText,
   rerunExperimentBody,
   rerunRunBody,
   startedRunsOf,
@@ -57,7 +57,7 @@ export function rescoreToast(result, label = "") {
  *
  * Frozen API (+ `rerunRun`, `labels` and `stopInList`, additive):
  *   const { stop, stopInList, resume, rerunAll, rerunRun, rerunFailed,
- *           rescore, simulateUpload, can: { edit }, pending,
+ *           rescore, can: { edit }, pending,
  *           labels: { resume } } = useRunActions(run);
  * rerunAll re-runs the run's whole experiment (POST re-run/
  * {experiment_ids}); rerunRun re-runs only this run (rerun-cells by source).
@@ -72,7 +72,6 @@ export default function useRunActions(run) {
   const { role } = useAuthContext();
   const [busy, setBusy] = useState(0);
   const experimentId = run?.experiment_id;
-  const ordinal = run?.experiment_ordinal ?? "";
   const runId = run?.run_id;
   const label = run?.label || "Run";
   const done = run?.progress?.done ?? 0;
@@ -455,9 +454,9 @@ export default function useRunActions(run) {
           () => rerunExperiments([experimentId]),
           (res) =>
             startedToast(startedRunsOf(res).labels) ||
-            `Re-running experiment #${ordinal}`,
+            `Re-running ${experimentText(run?.experiment_name)}`,
           {
-            title: `Re-run experiment #${ordinal}?`,
+            title: `Re-run ${experimentText(run?.experiment_name)}?`,
             content: rerunExperimentBody(),
             confirmLabel: "Re-run all",
           },
@@ -497,21 +496,6 @@ export default function useRunActions(run) {
           // L5 G1: the scorer says whether any definition changed.
           (res) => rescoreToast(res?.data?.result, label),
         ),
-      // Prototype only: plays every example's result in through E3.
-      simulateUpload: () =>
-        call(
-          () =>
-            uploadRunResults(experimentId, runId, {
-              results: [],
-              complete: true,
-            }),
-          (res) => {
-            const n = res?.data?.result?.accepted;
-            return n != null
-              ? `${label} · ${plural(n, "result")} received`
-              : `Results received for ${label}`;
-          },
-        ),
       can: {
         edit: Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]),
       },
@@ -541,7 +525,6 @@ export default function useRunActions(run) {
       stopUndo,
       stopOutcome,
       experimentId,
-      ordinal,
       runId,
       label,
       role,

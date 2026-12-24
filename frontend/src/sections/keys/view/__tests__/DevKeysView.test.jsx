@@ -123,6 +123,29 @@ describe("DevKeysView", () => {
     expect(shown("k6")).toBe("trainer keyActiveRL trainer key");
   });
 
+  it("shows each key as a card with its full name on a phone", async () => {
+    answerWith([
+      keyRow("k1", "ci key", "user", { scope: "observe:read" }),
+      keyRow("k3", "system_org_key", "system"),
+    ]);
+    const before = window.matchMedia;
+    window.matchMedia = (query) => ({
+      ...before(query),
+      matches: /max-width:\s*639/.test(query),
+    });
+    try {
+      renderView();
+      const cards = await screen.findAllByTestId("key-card");
+      expect(cards.map((card) => card.textContent)).toEqual([
+        expect.stringContaining("ci keyActiveRead-only (Observe)"),
+        expect.stringContaining("system_org_keyActiveSystem key"),
+      ]);
+      expect(screen.queryByTestId("keys-rows")).toBeNull();
+    } finally {
+      window.matchMedia = before;
+    }
+  });
+
   it("lists the keys without mounting the create dialog", async () => {
     renderView();
 

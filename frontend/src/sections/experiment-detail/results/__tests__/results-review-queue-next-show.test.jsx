@@ -26,6 +26,9 @@ const h = vi.hoisted(() => ({
   columns: { columns: [], visibleIds: [] },
   // The keys the page binds.
   keys: null,
+  // What the page hands the row drawer and the grid's vote column.
+  drawer: null,
+  grid: null,
 }));
 vi.mock("src/api/develop/run-results", async () => {
   const actual = await vi.importActual("src/api/develop/run-results");
@@ -141,7 +144,8 @@ vi.mock("../resultsColumns", () => ({
   scorePinFor: () => null,
 }));
 vi.mock("../ResultsGrid", () => ({
-  default: React.forwardRef(function Grid({ rows }, _ref) {
+  default: React.forwardRef(function Grid({ rows, ...props }, _ref) {
+    h.grid = props;
     return (
       <div data-testid="rows">
         {rows.map((r) => (
@@ -151,7 +155,12 @@ vi.mock("../ResultsGrid", () => ({
     );
   }),
 }));
-vi.mock("../ResultDrawer", () => ({ default: ({ grid }) => grid }));
+vi.mock("../ResultDrawer", () => ({
+  default: (props) => {
+    h.drawer = props;
+    return props.grid;
+  },
+}));
 vi.mock("../ResultsVerdict", () => ({ default: () => null }));
 // The toolbar's words for the shows, as on screen.
 vi.mock("../ResultsToolbar", () => ({
@@ -385,6 +394,15 @@ describe("The review queue's next show with Hide rows with no output off", () =>
   it("hands the toolbar the read's counts", () => {
     open();
     expect(h.toolbars.at(-1).showCounts).toEqual(COUNTED);
+  });
+});
+
+describe("The drawer's votes", () => {
+  it("are those of the grid's column: this experiment, its runs in their order", () => {
+    open();
+    const { experimentId } = props;
+    expect(h.drawer).toMatchObject({ experimentId, voteRunIds: RUNS });
+    expect(h.grid).toMatchObject({ experimentId, runIds: RUNS });
   });
 });
 

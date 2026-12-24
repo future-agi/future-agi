@@ -830,10 +830,9 @@ class AgentLoop:
         else:
             # Default: use PromptBuilder
             memories = await self._load_memories()
+            workspace = self.tool_context.workspace
             workspace_name = (
-                self.tool_context.workspace.name
-                if self.tool_context.workspace
-                else None
+                workspace.display_name or workspace.name if workspace else None
             )
             user_email = self.tool_context.user.email
 

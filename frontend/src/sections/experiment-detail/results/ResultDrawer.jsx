@@ -25,6 +25,7 @@ import RunChip from "src/sections/common/Runs/RunChip";
 import useValueViewMode from "src/sections/common/ValueViewer/useValueViewMode";
 import { useResultRow } from "src/api/develop/run-results";
 import { useRunConfigs } from "src/api/develop/r2";
+import { usePairwise } from "src/api/develop/pairwise";
 import { isInGrid, isTextInput } from "src/utils/keyboard-guards";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
 import { flattenTrace } from "src/sections/common/Align/normalize";
@@ -209,6 +210,10 @@ const ResultDrawer = ({
   baselineId,
   summary,
   readOnly,
+  // The experiment and the runs of the grid's Human preference column, in its
+  // order; absent where that column is not shown either.
+  experimentId,
+  voteRunIds,
   url,
   mode,
   grid,
@@ -234,6 +239,9 @@ const ResultDrawer = ({
   const moreMenu = useContextMenu();
   const [format, setFormat] = useValueViewMode();
   const open = !!url.row;
+  // The read and the count of that column (one cache entry for both), kept
+  // while the drawer is closed so a vote being saved still reaches the column.
+  const pairwise = usePairwise(experimentId, voteRunIds);
   const overlayTop = useOverlayTop(rootRef, open);
   // OME-146 R1: the element that opened the drawer (the grid cell), read as
   // the drawer opens; on close (Escape or Close) focus goes back to it.
@@ -1161,6 +1169,7 @@ const ResultDrawer = ({
                   onFocusRun={focusRun}
                   onOpenTab={(v, extra = {}) => pickTab(v, extra)}
                   readOnly={readOnly}
+                  pairwise={{ ...pairwise, runIds: voteRunIds }}
                   mode={mode}
                   link={link}
                   focusedRun={focusedRun}
@@ -1191,6 +1200,8 @@ ResultDrawer.propTypes = {
   baselineId: PropTypes.string,
   summary: PropTypes.object,
   readOnly: PropTypes.bool,
+  experimentId: PropTypes.string,
+  voteRunIds: PropTypes.arrayOf(PropTypes.string),
   url: PropTypes.object.isRequired,
   mode: PropTypes.string,
   grid: PropTypes.node.isRequired,

@@ -154,6 +154,34 @@ describe("Native observability and alerting integrations availability", () => {
     }
   });
 
+  // GitHub takes the organization's Owner or Admin (can_manage_org_github);
+  // the window also opens for an Admin of the workspace.
+  it("keeps a platform the user may not connect off, with the reason", () => {
+    const onSelectInstall = vi.fn();
+    renderWithProviders(
+      <AddIntegrationWizard
+        open
+        onClose={vi.fn()}
+        onSelectInstall={onSelectInstall}
+        canConnect={(platformId) => platformId !== "github"}
+        langfuseImportSupported
+      />,
+    );
+    const tile = (name) => screen.getByText(name).closest('[role="button"]');
+
+    expect(tile("GitHub")).toHaveAttribute("aria-disabled", "true");
+    expect(
+      tile("GitHub").closest('[aria-label="Owner or Admin only"]'),
+    ).not.toBeNull();
+    fireEvent.click(tile("GitHub"));
+    fireEvent.keyDown(tile("GitHub"), { key: "Enter" });
+    expect(onSelectInstall).not.toHaveBeenCalled();
+
+    expect(tile("Slack")).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(tile("Slack"));
+    expect(onSelectInstall).toHaveBeenCalledWith("slack");
+  });
+
   it("opens the four-step import wizard when runtime probe confirms Langfuse import is available", async () => {
     renderWithProviders(
       <AddIntegrationWizard

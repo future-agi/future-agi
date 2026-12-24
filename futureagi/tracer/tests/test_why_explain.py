@@ -791,6 +791,33 @@ def test_normal_ups_and_downs_name_no_cause():
     )
 
 
+@pytest.mark.parametrize(
+    ("unit", "lo", "hi", "latest", "limits"),
+    [
+        ("%", -42.0, 75.0, 0.0, "0 to 75"),
+        ("%", 60.0, 118.0, 90.0, "60 to 100"),
+        ("ms", -300.0, 1300.0, 500.0, "0 to 1300"),
+        # A share is only cut where its own level is possible.
+        ("%", 80.0, 140.0, 120.0, "80 to 140"),
+        # The user sentiment runs from 1 to 5.
+        ("score", 3.6, 5.4, 4.5, "3.6 to 5"),
+        ("score", 0.6, 1.8, 1.2, "1 to 1.8"),
+    ],
+)
+def test_the_normal_range_is_written_within_what_the_number_can_be(
+    unit, lo, hi, latest, limits
+):
+    band = {"lo": lo, "hi": hi, "method": "before_change"}
+    result = explain.explain(
+        {**NOISE, "normal_band": band}, sources(), [], latest=latest, unit=unit
+    )
+    assert check(result, "timing")["text"] == (
+        f"It stays within its normal range, {limits}."
+    )
+    # The chance of noise is still read from the whole range.
+    assert result["odds"] == explain._band_odds(band, latest)
+
+
 def test_a_lane_with_events_and_no_points_reads_its_last_change():
     empty = change_points.detect([])
     result = explain.explain(empty, sources(), [PROMPT])

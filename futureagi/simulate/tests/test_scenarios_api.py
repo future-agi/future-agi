@@ -567,6 +567,67 @@ class TestScenarioDetailView:
         assert str(col1.id) in config
         assert config[str(col1.id)] == {"name": "Age", "type": "integer"}
 
+    @pytest.mark.parametrize("scenario_status", ["Failed", "Processing"])
+    def test_opening_a_failed_scenario_ends_what_an_earlier_version_left_loading(
+        self, auth_client, scenario, user, scenario_status
+    ):
+        """Generation used to leave its columns and cells running when it failed."""
+        dataset = Dataset.no_workspace_objects.create(
+            name="Copy of hand-big",
+            organization=scenario.organization,
+            workspace=scenario.workspace,
+            user=user,
+            source=DatasetSourceChoices.SCENARIO.value,
+        )
+        row, added_row = Row.objects.bulk_create(
+            Row(dataset=dataset, order=order) for order in range(2)
+        )
+
+        def column(name, source=SourceChoices.OTHERS.value):
+            return Column.objects.create(
+                name=name,
+                data_type="text",
+                dataset=dataset,
+                source=source,
+                status=StatusType.RUNNING.value,
+            )
+
+        def running(column, row, value):
+            return Cell.objects.create(
+                dataset=dataset,
+                column=column,
+                row=row,
+                value=value,
+                status=CellStatus.RUNNING.value,
+            )
+
+        # Generation writes "", a row added later starts as None.
+        left, being_filled = column("persona"), column("situation")
+        prompt = column("summary", SourceChoices.RUN_PROMPT.value)
+        left_cells = [running(left, row, ""), running(being_filled, row, "")]
+        live_cells = [running(being_filled, added_row, None), running(prompt, row, "")]
+        scenario.dataset = dataset
+        scenario.status = scenario_status
+        scenario.save()
+
+        response = auth_client.get(f"/simulate/scenarios/{scenario.id}/")
+
+        assert response.status_code == 200, response.content
+        failed = scenario_status == StatusType.FAILED.value
+        for cell in left_cells:
+            cell.refresh_from_db()
+            assert cell.status == ("error" if failed else "running")
+        for cell in live_cells:
+            cell.refresh_from_db()
+            assert cell.status == "running"
+        for one, expected in (
+            (left, "Failed" if failed else "Running"),
+            (being_filled, "Running"),
+            (prompt, "Running"),
+        ):
+            one.refresh_from_db()
+            assert one.status == expected
+
     def test_get_scenario_detail_dataset_column_ordering(
         self, auth_client, scenario, user
     ):
@@ -1521,6 +1582,25 @@ class TestAddScenarioRowsView:
         data = response.json()
         assert data["num_rows"] == 10
         mock_workflow.assert_called_once()
+
+    @patch("simulate.views.scenarios.start_add_scenario_rows_workflow_sync")
+    def test_add_rows_after_a_single_row_uses_no_number_twice(
+        self, mock_workflow, auth_client, scenario, dataset_with_rows
+    ):
+        """The only row has the number 0, which is not "no rows"."""
+        Row.objects.filter(dataset=dataset_with_rows, order=1).delete()
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+
+        response = auth_client.post(
+            f"/simulate/scenarios/{scenario.id}/add-rows/",
+            {"num_rows": 10},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_202_ACCEPTED
+        orders = Row.objects.filter(dataset=dataset_with_rows, deleted=False)
+        assert sorted(orders.values_list("order", flat=True)) == list(range(11))
 
     def test_add_rows_unauthenticated(self, api_client, scenario):
         """Test adding rows without authentication returns 401/403."""

@@ -146,6 +146,8 @@ def matrix_results(selection, query):
                 # None for an uploaded example that never was a dataset row.
                 "legacy_row_id": _row_uuid(row.get("legacy_row_id")),
                 "label": row["row_label"],
+                # The row's number in its dataset: the page names the row by it.
+                "n": row["row_order"] + 1,
                 "expected": row.get("expected"),
                 "metadata": row.get("metadata"),
                 "group_values": group_values(row.get("metadata")),

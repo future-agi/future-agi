@@ -3704,6 +3704,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
         )
         started = time.monotonic()
         output, error, trace_id, root_span_id = None, None, None, None
+        model_ms = None
         value_info = {}
         response = ""
         sent = {}
@@ -3789,9 +3790,12 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                     else:
                         trace_id = uuid.uuid4().hex
                         root_span_id = uuid.uuid4().hex[:16]
+                    asked = time.monotonic()
                     response, value_info = prompt_response(
                         provider, experiment, row_id, column_id
                     )
+                    # The model's own time; ``latency`` also has the evaluators'.
+                    model_ms = (time.monotonic() - asked) * 1000
                 value_info = dict(value_info or {})
                 value_info["reason"] = value_info.get("data", {}).get("response")
                 output = response
@@ -3916,6 +3920,9 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                     evaluators[pin["metric_id"]].record_execution_failure(row_id)
                 )
         latency = (time.monotonic() - started) * 1000
+        # The results time the model, not the evaluators of the try. A run that
+        # only evaluates stored answers asked no model: no time, like its cost.
+        answer_ms = None if eval_only else latency if model_ms is None else model_ms
         # Record the prompt provider's reported usage and known price even when
         # evaluators are attached. Evaluator billing is separate, not a reason to
         # discard this execution evidence or invent a combined trial total.
@@ -3947,7 +3954,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                 status="failed" if error else "completed",
                 output=output,
                 error=error,
-                latency_ms=latency,
+                latency_ms=answer_ms,
                 trace_id=trace_id,
                 root_span_id=root_span_id,
                 token_usage=token_usage,
@@ -4007,7 +4014,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                             "name": _model_label,
                             "span_kind": "LLM",
                             "start_time": _now_iso,
-                            "duration_ms": latency,
+                            "duration_ms": answer_ms,
                             "total_tokens": _total_tok,
                             "cost": float(cost) if cost is not None else 0.0,
                             "status_code": "ERROR" if error else "OK",

@@ -268,6 +268,17 @@ describe("LC-03 real header duplicates without prototype history or transfer", (
       mocks.commands.find((c) => c.id === "dataset.duplicate").when(),
     ).toBe(false);
   });
+  it.each([
+    ["owner", true],
+    ["viewer", false],
+  ])("offers the %s Compare datasets: %s", (role, offered) => {
+    mocks.role = role;
+    openMenu();
+    const [door] = screen.getAllByRole("button", { name: "Compare datasets" });
+    expect(door.disabled).toBe(!offered);
+    const command = mocks.commands.find((c) => c.id === "dataset.compare");
+    expect(command.when()).toBe(offered);
+  });
   it("retains the rich dialog only for the prototype", () => {
     setRealBackendForTests(false);
     setLaunchOverrideForTest({ showUnreleased: false, launch: false });

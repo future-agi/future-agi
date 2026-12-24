@@ -10,6 +10,8 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SelectionBar from "src/components/selection-bar/SelectionBar";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 
 const DEFAULT_ACTIONS = [
   {
@@ -42,6 +44,13 @@ const DEFAULT_ACTIONS = [
   },
 ];
 
+// The actions that write, which the server refuses a Viewer.
+const VIEWER_OFF_ACTIONS = {
+  dataset: "move rows to a dataset",
+  tags: "add tags",
+  "annotation-queue": "add to an annotation queue",
+};
+
 const BulkActionsBar = ({
   selectedCount,
   onClearSelection,
@@ -53,19 +62,32 @@ const BulkActionsBar = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const anchorRef = useRef(null);
+  const isViewer = !useCanStartRuns();
 
   if (selectedCount <= 0) return null;
 
-  const visibleActions = actions.filter(
-    (a) =>
-      (!a.simulatorOnly || isSimulator) &&
-      (!a.requiresSingle ||
-        (!selectedCountIsLowerBound && !allMatching && selectedCount === 1)) &&
-      (a.requiresExactCount == null ||
-        (!selectedCountIsLowerBound &&
-          !allMatching &&
-          selectedCount === a.requiresExactCount)),
-  );
+  const visibleActions = actions
+    .filter(
+      (a) =>
+        (!a.simulatorOnly || isSimulator) &&
+        (!a.requiresSingle ||
+          (!selectedCountIsLowerBound &&
+            !allMatching &&
+            selectedCount === 1)) &&
+        (a.requiresExactCount == null ||
+          (!selectedCountIsLowerBound &&
+            !allMatching &&
+            selectedCount === a.requiresExactCount)),
+    )
+    .map((a) =>
+      isViewer && VIEWER_OFF_ACTIONS[a.id]
+        ? {
+            ...a,
+            disabled: true,
+            disabledReason: viewerCant(VIEWER_OFF_ACTIONS[a.id]),
+          }
+        : a,
+    );
 
   const formattedCount = `${selectedCountIsLowerBound ? "≥" : ""}${selectedCount.toLocaleString()}`;
 

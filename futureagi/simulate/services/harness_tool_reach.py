@@ -531,9 +531,11 @@ def _bound(bound: object, side: str) -> float | None:
     return limit
 
 
-def tool_status(contract: object) -> list[ToolStatus]:
+def tool_status(contract: object, *, released: bool = False) -> list[ToolStatus]:
     """Each contract tool as the Tools card shows it: its arguments, what it returns, when it refuses, where it runs
-    in a test, whether the world resets it between trials and what it changes."""
+    in a test, whether the world resets it between trials and what it changes. `released` is an environment that runs
+    a ready release: its contract names no entrypoints, because the tools are the release's and its world answers them.
+    """
     from simulate.services.browser_sites import needs_browser, needs_computer
 
     contract = contract if isinstance(contract, dict) else {}
@@ -559,6 +561,8 @@ def tool_status(contract: object) -> list[ToolStatus]:
             status = "surface"
         elif known:
             status = "in_process"
+        elif released and not entries:
+            status = "simulated"
         else:
             status = "unknown"
         statuses.append(

@@ -1,7 +1,7 @@
 // Paths · `Top paths` (D14): each path as step chips (`×2`
 // badges), share bar, tries, fail rate (red tint), example tasks
 // (`T1 T2 T11 +3`). Compare mode: `Share #2B · Share #3A` and the
-// `New in #3A` / `Gone in #3A` chips; Δ, fail per run and examples are one
+// `Only in #2B` / `Only in #3A` chips; Δ, fail per run and examples are one
 // click away under `Columns ▾`. Keyboard: the host moves the cursor (J/K)
 // and opens the cursor row's examples (Enter). iterate r1 G3 (P1): every
 // failing path gets `Fix this path` (Test a fix on the run it fails in).
@@ -272,6 +272,7 @@ export default function PathsTable({
   cursor,
   onCursor,
   onOpen,
+  sideBySide = true,
   fixFor,
   onFix,
   fixDisabledReason,
@@ -361,7 +362,7 @@ export default function PathsTable({
                   {r.chip ? (
                     <Chip
                       size="small"
-                      label={`${r.chip === "new" ? "New in" : "Gone in"} ${labels.b}`}
+                      label={`Only in ${r.chip === "new" ? labels.b : labels.a}`}
                       sx={{
                         typography: "s3",
                         color: "text.primary",
@@ -423,16 +424,22 @@ export default function PathsTable({
                 size="small"
                 type="black"
                 title={
-                  n
-                    ? `Open ${Math.min(3, n)} examples side by side (↵)`
-                    : "No example tasks"
+                  !n
+                    ? "No example tasks"
+                    : sideBySide
+                      ? `Open ${Math.min(3, n)} ${n === 1 ? "example" : "examples"} side by side (↵)`
+                      : "Open an example (↵)"
                 }
               >
                 <span>
                   <IconButton
                     size="small"
                     disabled={!n}
-                    aria-label="Open examples side by side"
+                    aria-label={
+                      sideBySide
+                        ? "Open examples side by side"
+                        : "Open an example"
+                    }
                     onClick={(e) => {
                       e.stopPropagation();
                       onOpen(r);
@@ -459,6 +466,8 @@ PathsTable.propTypes = {
   cursor: PropTypes.number,
   onCursor: PropTypes.func,
   onOpen: PropTypes.func,
+  /** `onOpen` opens two runs side by side, else the example of one run. */
+  sideBySide: PropTypes.bool,
   /** iterate r1 G3 (P1): `(row) => {label} | null` (the run it fixes). */
   fixFor: PropTypes.func,
   onFix: PropTypes.func,

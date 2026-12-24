@@ -11,6 +11,8 @@ import { compareSteps, stepCompareText } from "./stepCompare";
 const COLS =
   "minmax(140px,1.4fr) repeat(5, minmax(84px,1fr)) minmax(150px,1.6fr) 84px";
 const int = (v) => Math.round(v).toLocaleString("en-US");
+// The most steps listed at once: a run can take thousands.
+const MAX_ROWS = 200;
 
 function Pair({ a, b, f, delta, good }) {
   if (a == null && b == null)
@@ -95,7 +97,11 @@ export default function StepCompareTable({
           Steps compared
         </Typography>
         <Typography typography="s3" color="text.secondary">
-          {`${labels.base} → ${labels.cand} · per step, biggest change first`}
+          {`${labels.base} → ${labels.cand} · per step, biggest change first${
+            rows.length > MAX_ROWS
+              ? ` · first ${MAX_ROWS} of ${int(rows.length)}`
+              : ""
+          }`}
         </Typography>
       </Stack>
       <Box
@@ -118,7 +124,7 @@ export default function StepCompareTable({
         {head("Failing checks")}
         <span />
       </Box>
-      {rows.map((r) => (
+      {rows.slice(0, MAX_ROWS).map((r) => (
         <Box
           key={r.id}
           role="button"

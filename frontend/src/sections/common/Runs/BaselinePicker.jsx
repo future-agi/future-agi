@@ -169,8 +169,12 @@ const BaselinePicker = ({
 
   return (
     <>
+      {/* Held closed, not left out, while the list is open: without the
+          tooltip React builds the button again, and the list then hangs on
+          the old one, in the corner of the window. */}
       <CustomTooltip
-        show={!open}
+        show
+        open={open ? false : undefined}
         size="small"
         placement="bottom"
         describeChild

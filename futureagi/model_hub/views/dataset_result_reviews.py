@@ -502,7 +502,8 @@ class QueueReviewInvitesView(APIView):
         # The workspace's public links switch covers outside reviews too.
         policy = sharing_policy(queue.workspace_id)
         if policy is None or not policy.public_links:
-            raise PermissionDenied(f"Public links are off for {queue.workspace.name}.")
+            shown_name = queue.workspace.display_name or queue.workspace.name
+            raise PermissionDenied(f"Public links are off for {shown_name}.")
         if request.validated_data["expires_in_days"] > policy.max_days:
             raise ValidationError(
                 f"Public links last at most {policy.max_days} days here."

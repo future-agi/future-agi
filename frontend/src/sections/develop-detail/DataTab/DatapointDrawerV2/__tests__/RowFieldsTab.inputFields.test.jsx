@@ -138,6 +138,27 @@ describe("Row detail Input fields", () => {
   });
 });
 
+// The panel's Edit button and the key E can pick a field without a role.
+describe("Row detail field being edited in a folded section", () => {
+  const model = { ...MODEL, noRole: [field("n1", "notes", "free text")] };
+  const noRole = () => screen.getByTestId("row-section-no-role");
+
+  it("starts No role folded beside the other sections", () => {
+    show(model);
+    expect(within(noRole()).queryByText("free text")).toBeNull();
+  });
+
+  it("opens the section that holds the field", () => {
+    show(model, { ...mk(), editingId: "n1" });
+    expect(within(noRole()).getByDisplayValue("free text")).toBeInTheDocument();
+  });
+
+  it("leaves the section folded when another field is edited", () => {
+    show(model, { ...mk(), editingId: "c1" });
+    expect(within(noRole()).queryByTestId("field-card-notes")).toBeNull();
+  });
+});
+
 describe("Row detail field cards, filled and empty alike", () => {
   const withRoles = {
     ...MODEL,

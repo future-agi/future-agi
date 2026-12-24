@@ -84,7 +84,7 @@ export const RowHeaderActions = ({
     ) : null}
     {canEdit &&
       (labelled ? (
-        <KeyHintTooltip title="Edit the first expected field" action="edit">
+        <KeyHintTooltip title="Edit this row" action="edit">
           <Button
             size="small"
             variant="outlined"
@@ -100,7 +100,7 @@ export const RowHeaderActions = ({
       ) : (
         <PanelIconButton
           title={withKeyHint("Edit", "edit")}
-          hintTitle="Edit the first expected field"
+          hintTitle="Edit this row"
           action="edit"
           label="Edit"
           icon="solar:pen-linear"

@@ -58,3 +58,47 @@ def test_notification_failure_preserves_rate_limited_log(failure):
         post.assert_not_called()
     else:
         post.assert_called_once()
+
+
+def test_only_a_rate_limit_says_it_may_stay_closed():
+    """One alert is sent per refused call, so the page keeps a closed one closed.
+    A reached resource limit answers what the person just did: it names no type,
+    and the page shows it every time."""
+    organization = SimpleNamespace(id="00000000-0000-4000-8000-000000000001")
+    limited = {"time": "hourly", "title": "turing large evaluator", "duration": "hour"}
+    with (
+        patch.object(usage_entries, "check_audio_in_mappings", return_value=(False, 0)),
+        patch.object(usage_entries, "_connect_usage_databases"),
+        patch.object(usage_entries.APICallType.objects, "get"),
+        patch.object(
+            usage_entries,
+            "check_if_api_call_is_rate_limited",
+            return_value=(True, limited),
+        ),
+        patch.object(usage_entries.APICallLog.objects, "create"),
+        patch.object(usage_entries, "call_websocket") as sent,
+    ):
+        usage_entries.log_api_call("synthetic-evaluation", organization)
+        usage_entries.log_and_deduct_cost_for_api_request(
+            organization, "synthetic-evaluation"
+        )
+        usage_entries.send_dataset_limit_alert(organization, 3)
+
+    messages = [call.kwargs["message"] for call in sent.call_args_list]
+    assert [message.get("type") for message in messages] == [
+        "rate_limit_notification",
+        "rate_limit_notification",
+        None,
+    ]
+    assert messages[0] == {
+        "type": "rate_limit_notification",
+        "alert_title": "Hourly Turing large evaluator limit reached.",
+        "alert_description": (
+            "You have reached the hourly turing large evaluator limit. "
+            "Please Try again in 1 hour."
+        ),
+        "subscription_title": "Want to process more data per hour?",
+        "subscription_description": (
+            "Upgrade your plan or contact sales to increase your API limits."
+        ),
+    }

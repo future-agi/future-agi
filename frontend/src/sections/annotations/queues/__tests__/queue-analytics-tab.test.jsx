@@ -16,7 +16,9 @@ const {
   mockEnqueueSnackbar,
   mockWaitForExportJob,
   mockDownloadStoredExport,
+  mockUseDatasetRuns,
 } = vi.hoisted(() => ({
+  mockUseDatasetRuns: vi.fn(),
   mockAxiosGet: vi.fn(),
   mockCreateObjectURL: vi.fn(),
   mockRevokeObjectURL: vi.fn(),
@@ -43,6 +45,8 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
   downloadStoredExport: mockDownloadStoredExport,
 }));
 
+vi.mock("src/api/develop/runs", () => ({ useDatasetRuns: mockUseDatasetRuns }));
+
 vi.mock("src/utils/axios", () => ({
   default: {
     get: mockAxiosGet,
@@ -61,6 +65,7 @@ describe("QueueAnalyticsTab", () => {
     mockEnqueueSnackbar.mockReset();
     mockWaitForExportJob.mockReset();
     mockDownloadStoredExport.mockReset();
+    mockUseDatasetRuns.mockReset().mockReturnValue({ data: undefined });
     mockCreateObjectURL.mockReturnValue("blob:queue-export");
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
@@ -134,6 +139,113 @@ describe("QueueAnalyticsTab", () => {
       name: /Kartik\s+4/i,
     });
     expect(within(performanceRow).getByText("4")).toBeInTheDocument();
+  });
+
+  describe("the answers of an experiment's pairwise review", () => {
+    // `review` as test_the_queue_list_names_the_reviewed_runs_and_rows_are_added_to_it
+    // (model_hub/tests/test_experiment_review_items.py) reads it from the queue.
+    const review = {
+      kind: "experiment_review",
+      mode: "pairwise",
+      dataset_id: "dataset-1",
+      run_id: "run-plain",
+      run_a: "run-plain",
+      run_b: "run-loud",
+      blind: true,
+    };
+    // `label_distribution` as test_the_analytics_mark_the_preference_label, there.
+    const answers = (more = {}) =>
+      mockUseQueueAnalytics.mockReturnValue({
+        isLoading: false,
+        data: {
+          total: 5,
+          status_breakdown: { completed: 5 },
+          throughput: { avg_per_day: 0, daily: [] },
+          annotator_performance: [],
+          label_distribution: {
+            "label-1": {
+              name: "Overall preference",
+              type: "categorical",
+              kind: "pairwise",
+              values: {
+                "{'selected': ['A']}": 3,
+                "{'selected': ['B']}": 1,
+                "{'selected': ['Tie']}": 1,
+              },
+            },
+            ...more,
+          },
+        },
+      });
+
+    it("are counted under the name of the run", () => {
+      answers();
+      mockUseDatasetRuns.mockReturnValue({
+        data: {
+          results: [
+            { run_id: "run-loud", label: "#3", name: "Loud bot" },
+            { run_id: "run-plain", label: "#12", name: "Plain bot" },
+          ],
+        },
+      });
+      render(<QueueAnalyticsTab queueId="queue-1" review={review} isManager />);
+
+      expect(mockUseDatasetRuns).toHaveBeenCalledWith("dataset-1", {
+        enabled: true,
+      });
+      const count = (name) =>
+        screen.getByText(name).parentElement.lastElementChild.textContent;
+      expect(count("#12 Plain bot")).toBe("3");
+      expect(count("#3 Loud bot")).toBe("1");
+      expect(count("Tie")).toBe("1");
+      expect(screen.queryByText("A")).not.toBeInTheDocument();
+    });
+
+    it("do not name the runs to a blind reviewer", () => {
+      answers();
+      render(<QueueAnalyticsTab queueId="queue-1" review={review} />);
+      expect(mockUseDatasetRuns).toHaveBeenLastCalledWith("dataset-1", {
+        enabled: false,
+      });
+      expect(screen.getByText("Run 1")).toBeInTheDocument();
+      expect(screen.getByText("Run 2")).toBeInTheDocument();
+      // The page letters a blind review by place, so A would mislead here.
+      expect(screen.queryByText("A")).not.toBeInTheDocument();
+    });
+
+    it("leave the A of another label of the queue alone", () => {
+      answers({
+        "label-2": {
+          name: "Grade",
+          type: "categorical",
+          kind: null,
+          values: { "{'selected': ['A']}": 2 },
+        },
+      });
+      render(<QueueAnalyticsTab queueId="queue-1" review={review} isManager />);
+      expect(screen.getAllByText("Run 1")).toHaveLength(1);
+      expect(
+        screen.getByText("A").parentElement.lastElementChild,
+      ).toHaveTextContent("2");
+    });
+
+    it("keep the letter when the runs cannot be read, and in any other queue", () => {
+      answers();
+      const { unmount } = render(
+        <QueueAnalyticsTab
+          queueId="queue-1"
+          review={{ ...review, blind: false }}
+        />,
+      );
+      expect(screen.getByText("A")).toBeInTheDocument();
+      unmount();
+
+      render(<QueueAnalyticsTab queueId="queue-1" review={null} />);
+      expect(screen.getByText("A")).toBeInTheDocument();
+      expect(mockUseDatasetRuns).toHaveBeenLastCalledWith(undefined, {
+        enabled: false,
+      });
+    });
   });
 
   it("downloads CSV exports from the backend export endpoint", async () => {

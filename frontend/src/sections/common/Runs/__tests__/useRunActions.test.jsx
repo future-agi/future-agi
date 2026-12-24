@@ -56,7 +56,8 @@ const run = {
   run_id: "RUN_9B",
   label: "#9B",
   experiment_id: "EXP_9",
-  experiment_ordinal: 9,
+  // The server names the experiment; it sends no number of it.
+  experiment_name: "Two endpoints",
   progress: { done: 12, total: 48, errors: 2 },
 };
 const wrapper = ({ children }) => (
@@ -114,22 +115,22 @@ describe("useRunActions", () => {
       { source_ids: ["RUN_9B"] },
     ]);
     expect(calls.snack.map((s) => s[0])).toEqual([
-      "Re-running experiment #9",
+      "Re-running “Two endpoints”",
       "Re-running #9B on 48 examples",
     ]);
   });
 
-  it("resumes, retries failed rows, re-scores and simulates uploads", async () => {
+  it("resumes, retries failed rows, re-scores and simulates no upload", async () => {
     const { result } = renderHook(() => useRunActions(run), { wrapper });
     await act(() => result.current.resume());
     await act(() => result.current.rerunFailed());
     await act(() => result.current.rescore(["UEM_1"]));
-    await act(() => result.current.simulateUpload());
+    // It marked a customer's waiting run complete with no results.
+    expect(result.current).not.toHaveProperty("simulateUpload");
     expect(calls.api.map((c) => c[0])).toEqual([
       "resume",
       "rerunCells",
       "rerunCells",
-      "upload",
     ]);
     expect(calls.api[1][2]).toEqual({
       source_ids: ["RUN_9B"],
@@ -140,7 +141,6 @@ describe("useRunActions", () => {
       "#9B resumed · 36 rows left",
       "Retrying 2 failed examples of #9B",
       "Re-scoring #9B",
-      "#9B · 20 results received",
     ]);
   });
 });

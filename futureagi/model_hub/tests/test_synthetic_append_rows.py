@@ -1,9 +1,11 @@
 """Appending synthetic rows adds rows and changes nothing that is already there."""
 
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from model_hub.models.choices import (
@@ -176,11 +178,16 @@ def test_append_adds_rows_and_leaves_every_existing_row_and_column(
 ):
     old_rows = list(Row.objects.filter(dataset=grid.dataset).values_list("id", flat=1))
     before = _stored(grid.dataset, old_rows)
+    stored = Dataset.objects.filter(pk=grid.dataset.pk)
+    long_ago = timezone.now() - timedelta(days=2)
+    stored.update(updated_at=long_ago)
 
     response = _append(auth_client, grid.dataset, _payload())
 
     assert response.status_code == status.HTTP_200_OK, response.json()
     assert response.json()["result"] == "Data Generation Started"
+    # The dataset list shows when the rows were added.
+    assert stored.get().updated_at > long_ago + timedelta(days=1)
     # The three rows it has and the ten new ones: the limit is per dataset.
     assert allowed == [13]
     assert len(queued) == 1

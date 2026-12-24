@@ -73,6 +73,18 @@ describe("Choosing a project for a new alert", () => {
     expect(screen.queryByRole("link", { name: "Set up Observe" })).toBeNull();
   });
 
+  it("has one close button, which closes the dialog", async () => {
+    const user = userEvent.setup();
+    const props = renderDialog();
+
+    const unnamed = screen
+      .getAllByRole("button")
+      .filter((b) => !(b.getAttribute("aria-label") || b.textContent));
+    expect(unnamed).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("while the project list loads, does not say there are none", () => {
     h.projects = { data: undefined, isLoading: true };
     renderDialog();

@@ -1,5 +1,3 @@
-from typing import Optional
-
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
@@ -34,7 +32,7 @@ def _workspace_in_scope(key_workspace, active_workspace) -> bool:
 
 
 class ListApiKeysInput(PydanticBaseModel):
-    key_type: Optional[str] = Field(
+    key_type: str | None = Field(
         default=None,
         description=(
             "Filter by key type: 'system', 'user', 'mcp', "
@@ -128,7 +126,7 @@ class ListApiKeysTool(BaseTool):
                 status = "active" if key.enabled else "inactive"
             ws = key.workspace
             if ws is not None and _workspace_in_scope(ws, workspace):
-                workspace_name = ws.name
+                workspace_name = ws.display_name or ws.name
             else:
                 workspace_name = "—"
             owner = key.user or key.minted_by

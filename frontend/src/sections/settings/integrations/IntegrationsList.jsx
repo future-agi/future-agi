@@ -23,12 +23,10 @@ import PlatformLogo from "./PlatformLogo";
 import AddIntegrationWizard from "./AddIntegrationWizard";
 import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS } from "./constants";
 import useOfferedPlatforms from "./useOfferedPlatforms";
+import IntegrationAdminOnly from "./IntegrationAdminOnly";
+import { useCanManageIntegrations } from "./access";
 import { useAuthContext } from "src/auth/hooks";
-import {
-  PERMISSIONS,
-  ROLES,
-  RolePermission,
-} from "src/utils/rolePermissionMapping";
+import { ROLES } from "src/utils/rolePermissionMapping";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { fToNow } from "src/utils/format-time";
 import { getErrorMessage } from "./utils";
@@ -52,6 +50,18 @@ const CARD_GRID_SX = {
 
 export default function IntegrationsList() {
   const { role, user } = useAuthContext();
+  // A role not known yet holds nothing back: the server has the last word.
+  const mayManage = useCanManageIntegrations();
+  const canManage = !role || mayManage;
+  // GitHub is connected once for the whole organization, so the API takes it
+  // from the organization's Owner or Admin only (can_manage_org_github).
+  const canConnect = useCallback(
+    (platformId) =>
+      platformId === "github"
+        ? !role || [ROLES.OWNER, ROLES.ADMIN].includes(role)
+        : canManage,
+    [role, canManage],
+  );
   const theme = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -271,7 +281,7 @@ export default function IntegrationsList() {
       !autoStartedInstall.current
     ) {
       autoStartedInstall.current = true;
-      if (!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]) {
+      if (!canConnect(platformId)) {
         setInstallMessage({
           severity: "info",
           text: `You don't have permission to connect ${INSTALL_FLOWS[platformId].label}.`,
@@ -280,7 +290,7 @@ export default function IntegrationsList() {
       }
       startInstall(platformId, { sameTab: true });
     }
-  }, [startInstall, isLoading, location.search, role]);
+  }, [startInstall, isLoading, location.search, canConnect]);
 
   const selectPlatform = (platformId) => {
     if (INSTALL_FLOWS[platformId]) startInstall(platformId);
@@ -431,16 +441,18 @@ export default function IntegrationsList() {
         description="Connect external observability platforms to import traces"
         sx={{ mb: 3 }}
         actions={
-          <Button
-            variant="contained"
-            color="primary"
-            size="small"
-            startIcon={<Iconify icon="solar:add-circle-bold" />}
-            onClick={() => setSelectedPlatform("")}
-            disabled={!RolePermission.API_KEYS[PERMISSIONS.CREATE][role]}
-          >
-            Add Integration
-          </Button>
+          <IntegrationAdminOnly allowed={canManage}>
+            <Button
+              variant="contained"
+              color="primary"
+              size="small"
+              startIcon={<Iconify icon="solar:add-circle-bold" />}
+              onClick={() => setSelectedPlatform("")}
+              disabled={!canManage}
+            >
+              Add Integration
+            </Button>
+          </IntegrationAdminOnly>
         }
       />
 
@@ -493,16 +505,18 @@ export default function IntegrationsList() {
                 evaluations into Future AGI.
               </Typography>
             </Box>
-            <Button
-              variant="outlined"
-              size="small"
-              startIcon={<Iconify icon="solar:add-circle-linear" />}
-              onClick={() => setSelectedPlatform("")}
-              disabled={!RolePermission.API_KEYS[PERMISSIONS.CREATE][role]}
-              sx={{ flexShrink: 0 }}
-            >
-              Add Integration
-            </Button>
+            <IntegrationAdminOnly allowed={canManage}>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<Iconify icon="solar:add-circle-linear" />}
+                onClick={() => setSelectedPlatform("")}
+                disabled={!canManage}
+                sx={{ flexShrink: 0 }}
+              >
+                Add Integration
+              </Button>
+            </IntegrationAdminOnly>
           </Box>
         </Section>
       )}
@@ -520,74 +534,83 @@ export default function IntegrationsList() {
       </Typography>
       <Box sx={CARD_GRID_SX}>
         {offeredPlatforms.map((platform) => (
-          <Section
+          <IntegrationAdminOnly
             key={platform.id}
-            variant="panel"
-            fillBody
-            disabled={settled(platform.id)}
-            onClick={() => selectPlatform(platform.id)}
-            sx={{ display: "flex", flexDirection: "column" }}
+            block
+            allowed={settled(platform.id) || canConnect(platform.id)}
           >
-            <Box
-              display="flex"
-              alignItems="center"
-              gap={theme.spacing(1.5)}
-              flex={1}
+            <Section
+              variant="panel"
+              fillBody
+              disabled={settled(platform.id) || !canConnect(platform.id)}
+              onClick={() => selectPlatform(platform.id)}
+              sx={{ display: "flex", flexDirection: "column", height: "100%" }}
             >
-              <PlatformLogo platform={platform.id} size={28} />
-              <Box flex={1}>
-                <Box display="flex" alignItems="center" gap={theme.spacing(1)}>
-                  <Typography
-                    sx={{
-                      typography: "s2_1",
-                      fontWeight: "fontWeightSemiBold",
-                      color: "text.primary",
-                    }}
+              <Box
+                display="flex"
+                alignItems="center"
+                gap={theme.spacing(1.5)}
+                flex={1}
+              >
+                <PlatformLogo platform={platform.id} size={28} />
+                <Box flex={1}>
+                  <Box
+                    display="flex"
+                    alignItems="center"
+                    gap={theme.spacing(1)}
                   >
-                    {platform.name}
-                  </Typography>
-
-                  {platform.id === "github" && githubConnected && (
-                    <StatusBadge status="active" />
-                  )}
-                  {platform.id === "github" &&
-                    !githubConnected &&
-                    githubRequested && <StatusBadge status="requested" />}
-                </Box>
-                <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-                  {platform.id === "github" && githubRequested
-                    ? `Waiting for a GitHub organization owner to approve. Requested ${fToNow(githubRequest.requested_at)}.`
-                    : platform.description}
-                </Typography>
-                {platform.id === "github" &&
-                  githubRequested &&
-                  [ROLES.OWNER, ROLES.ADMIN].includes(
-                    user?.organization_role,
-                  ) && (
-                    <Button
-                      variant="text"
-                      size="small"
-                      disabled={cancelingGitHubRequest}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        cancelGitHubRequest();
+                    <Typography
+                      sx={{
+                        typography: "s2_1",
+                        fontWeight: "fontWeightSemiBold",
+                        color: "text.primary",
                       }}
-                      sx={{ mt: 0.5, ml: -1 }}
                     >
-                      Cancel request
-                    </Button>
-                  )}
+                      {platform.name}
+                    </Typography>
+
+                    {platform.id === "github" && githubConnected && (
+                      <StatusBadge status="active" />
+                    )}
+                    {platform.id === "github" &&
+                      !githubConnected &&
+                      githubRequested && <StatusBadge status="requested" />}
+                  </Box>
+                  <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
+                    {platform.id === "github" && githubRequested
+                      ? `Waiting for a GitHub organization owner to approve. Requested ${fToNow(githubRequest.requested_at)}.`
+                      : platform.description}
+                  </Typography>
+                  {platform.id === "github" &&
+                    githubRequested &&
+                    [ROLES.OWNER, ROLES.ADMIN].includes(
+                      user?.organization_role,
+                    ) && (
+                      <Button
+                        variant="text"
+                        size="small"
+                        disabled={cancelingGitHubRequest}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          cancelGitHubRequest();
+                        }}
+                        sx={{ mt: 0.5, ml: -1 }}
+                      >
+                        Cancel request
+                      </Button>
+                    )}
+                </Box>
+                {!settled(platform.id) && (
+                  <Iconify
+                    icon="solar:alt-arrow-right-linear"
+                    width={14}
+                    height={14}
+                    sx={{ color: "text.disabled" }}
+                  />
+                )}
               </Box>
-              {!settled(platform.id) && (
-                <Iconify
-                  icon="solar:alt-arrow-right-linear"
-                  width={14}
-                  height={14}
-                  sx={{ color: "text.disabled" }}
-                />
-              )}
-            </Box>
-          </Section>
+            </Section>
+          </IntegrationAdminOnly>
         ))}
       </Box>
 
@@ -596,6 +619,7 @@ export default function IntegrationsList() {
         open={wizardOpen}
         onClose={() => setSelectedPlatform(null)}
         initialPlatform={selectedPlatform || undefined}
+        canConnect={canConnect}
         onSelectInstall={(platformId) => {
           setSelectedPlatform(null);
           startInstall(platformId);

@@ -16,6 +16,7 @@ import {
   MasterDetailModule,
   MenuModule,
   RichSelectModule,
+  RowGroupingModule,
   ServerSideRowModelApiModule,
   ServerSideRowModelModule,
   StatusBarModule,
@@ -42,6 +43,9 @@ const ENTERPRISE_MODULES = [
   MenuModule,
   ClipboardModule,
   CellSelectionModule,
+  // The runs view of a dataset's Experiments tab groups its rows
+  // (LeaderboardGrid).
+  RowGroupingModule,
 ];
 
 export const AG_GRID_ENTERPRISE = isAgGridEnterpriseEnabled();

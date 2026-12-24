@@ -447,18 +447,22 @@ const RowView = ({ grid, suppressed = false }) => {
     revert: (id) => changeSet.revert(rowId, id),
   };
 
-  // Add row opens a blank row ready to type: the first input field (else
-  // the first expected one) is in edit, once per row.
+  // Add row opens a blank row ready to type: the first input field (else the
+  // first expected, no-role or metadata one) is in edit, once per row.
   const autoEdited = useRef(null);
   const blankNew = isNew && isBlankAddRow(findAddRowOp(changeSet.ops, rowId));
   useEffect(() => {
     if (!open || !blankNew || !canEdit || !columns.length) return;
     if (autoEdited.current === rowId) return;
-    const first = model.input[0]?.column.id ?? model.expected[0]?.column.id;
+    const first =
+      model.input[0] ??
+      model.expected[0] ??
+      model.noRole[0] ??
+      model.metadata[0];
     if (!first) return;
     autoEdited.current = rowId;
     if (url.rowTab !== "row") url.setRowTab("row");
-    setEditingId(first);
+    setEditingId(first.column.id);
   }, [open, blankNew, canEdit, columns.length, rowId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // `edit=expected` (one-shot link) opens the first Expected editor.
@@ -532,8 +536,13 @@ const RowView = ({ grid, suppressed = false }) => {
   const toggleRaw = () => url.setRowTab(url.rowTab === "raw" ? "row" : "raw");
   const startEdit = () => {
     if (url.rowTab !== "row") url.setRowTab("row");
-    const first = model.expected[0]?.column.id ?? model.input[0]?.column.id;
-    if (first) edit.start(first);
+    const first =
+      model.expected[0] ??
+      model.input[0] ??
+      model.noRole[0] ??
+      model.metadata[0];
+    if (first) edit.start(first.column.id);
+    else notify("This row has no field to edit.", { key: "row-edit-none" });
   };
   const copyRowId = async () => {
     if (isNew) {

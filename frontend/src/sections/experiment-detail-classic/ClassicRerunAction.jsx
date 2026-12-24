@@ -293,8 +293,7 @@ function VariantEditor({
     onError: (error) => {
       // A definitive client error did not admit work; an unknown outcome must
       // retry the identical request instead of appending a second variant.
-      const status = error?.response?.status;
-      if (status >= 400 && status < 500) setPendingBody(null);
+      if (!isUnknownRequestOutcome(error)) setPendingBody(null);
     },
   });
   const promptOptions =

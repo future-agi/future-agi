@@ -203,8 +203,10 @@ const RowFieldsTab = ({
   const [q, setQ] = useState("");
   // the interface contract (DE-02): Find covers every section (input, expected, generated,
   // evals, human labels, metadata, no role) by field name.
-  const match = (f) =>
+  const found = (f) =>
     !q || f.column.name.toLowerCase().includes(q.trim().toLowerCase());
+  // A search typed during an edit leaves the field with its editor in place.
+  const match = (f) => found(f) || f.column.id === edit.editingId;
 
   // IT-R1 G5 P10: what the row holds, in one line, above the cards.
   const summary = useMemo(() => rowSummaryParts(model), [model]);
@@ -260,6 +262,17 @@ const RowFieldsTab = ({
       ...s,
       [key]: !(s[key] ?? sectionDefaultOpen(key)),
     }));
+  // The panel's Edit can start on a field in a folded section (No role), or on
+  // one the search does not find.
+  useEffect(() => {
+    const isEdited = (f) => f.column.id === edit.editingId;
+    const key = ["input", "expected", "metadata", "noRole"].find((k) =>
+      model[k].some(isEdited),
+    );
+    if (!key) return;
+    setOpenSection((s) => ({ ...s, [key]: true }));
+    if (!found(model[key].find(isEdited))) setQ("");
+  }, [edit.editingId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const latest = row?.row_meta?.change?.latest_values ?? null;
   const userField = (f) => {
@@ -418,7 +431,12 @@ const RowFieldsTab = ({
 
   // Empty fields show as their own labelled field (unless editing), in
   // column order beside the filled ones.
-  const split = (fields) => fields.filter(match).map((f) => userField(f));
+  // Keyed by column: a search that hides the fields before an open editor
+  // must not mount that editor anew, its draft would be gone.
+  const keyedField = (f) => (
+    <React.Fragment key={f.column.id}>{userField(f)}</React.Fragment>
+  );
+  const split = (fields) => fields.filter(match).map(keyedField);
   // R4 (implementation, dt-5): the sticky section bar (only sections present).
   const mediaFields = [
     ...model.input,
@@ -473,6 +491,7 @@ const RowFieldsTab = ({
   };
   const inputs = split(model.input);
   const expecteds = split(model.expected);
+  const sideBySide = wide && inputs.length > 0 && expecteds.length > 0;
   const outputCount = model.outputs.length;
 
   return (
@@ -571,16 +590,20 @@ const RowFieldsTab = ({
         ) : null}
       </Box>
       <Stack gap={2.5} sx={{ px: 2, pt: 1.5, pb: 3 }}>
-        {(inputs.length > 0 || expecteds.length > 0) &&
-          (wide && inputs.length && expecteds.length ? (
-            <Box
-              sx={{
-                display: "grid",
-                gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)",
-                gap: 1.5,
-                alignItems: "start",
-              }}
-            >
+        {(inputs.length > 0 || expecteds.length > 0) && (
+          // One tree for both layouts: a search that hides one side keeps the
+          // open editor of the other side mounted.
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: sideBySide
+                ? "minmax(0,1fr) minmax(0,1fr)"
+                : "minmax(0,1fr)",
+              gap: sideBySide ? 1.5 : 2.5,
+              alignItems: "start",
+            }}
+          >
+            {inputs.length > 0 && (
               <RowSection
                 title="Input"
                 count={inputs.length}
@@ -592,6 +615,8 @@ const RowFieldsTab = ({
               >
                 {inputs}
               </RowSection>
+            )}
+            {expecteds.length > 0 && (
               <RowSection
                 title="Expected"
                 count={expecteds.length}
@@ -603,37 +628,9 @@ const RowFieldsTab = ({
               >
                 {expecteds}
               </RowSection>
-            </Box>
-          ) : (
-            <>
-              {inputs.length > 0 && (
-                <RowSection
-                  title="Input"
-                  count={inputs.length}
-                  open={sectionOpen("input")}
-                  onToggle={() => toggleSection("input")}
-                  copyJson={() => sectionJson(model.input)}
-                  copyCount={model.input.length}
-                  testId="row-section-input"
-                >
-                  {inputs}
-                </RowSection>
-              )}
-              {expecteds.length > 0 && (
-                <RowSection
-                  title="Expected"
-                  count={expecteds.length}
-                  open={sectionOpen("expected")}
-                  onToggle={() => toggleSection("expected")}
-                  copyJson={() => sectionJson(model.expected)}
-                  copyCount={model.expected.length}
-                  testId="row-section-expected"
-                >
-                  {expecteds}
-                </RowSection>
-              )}
-            </>
-          ))}
+            )}
+          </Box>
+        )}
 
         {model.outputs.some(match) && (
           <RowSection
@@ -768,7 +765,7 @@ const RowFieldsTab = ({
               <Stack gap={1} sx={{ mb: 1 }} data-testid="row-metadata-schema">
                 {model.metadata
                   .filter((f) => formSchemaOf(f.column) && match(f))
-                  .map(userField)}
+                  .map(keyedField)}
               </Stack>
             )}
             <MetadataSection

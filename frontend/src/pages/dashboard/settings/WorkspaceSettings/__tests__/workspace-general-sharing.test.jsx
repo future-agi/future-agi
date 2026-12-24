@@ -36,7 +36,7 @@ vi.mock("src/auth/hooks", () => ({
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({
-    currentWorkspaceId: "ws-1",
+    currentWorkspaceId: "ws-2",
     updateWorkspaceName: vi.fn(),
   }),
 }));
@@ -93,15 +93,19 @@ describe("Workspace settings, General: Sharing", () => {
     );
     const url = "/model-hub/workspaces/ws-1/sharing-policy/";
     const sharing = within(await screen.findByTestId("workspace-sharing-card"));
-    expect(h.get).toHaveBeenCalledWith(url);
+    // Another workspace is the current one, so the request names this one.
+    const inWorkspace = { headers: { "X-Workspace-Id": "ws-1" } };
+    expect(h.get).toHaveBeenCalledWith(url, inWorkspace);
     expect(sharing.queryByText(NOT_IN_RELEASE)).toBeNull();
     const publicLinks = sharing.getByRole("checkbox", { name: "Public links" });
     expect(publicLinks).not.toBeChecked();
     fireEvent.click(publicLinks);
     await waitFor(() =>
-      expect(h.put).toHaveBeenCalledExactlyOnceWith(url, {
-        public_links: true,
-      }),
+      expect(h.put).toHaveBeenCalledExactlyOnceWith(
+        url,
+        { public_links: true },
+        inWorkspace,
+      ),
     );
     await waitFor(() => expect(publicLinks).toBeChecked());
   });

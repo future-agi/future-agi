@@ -2735,7 +2735,11 @@ function TraceSelector({
             visible={
               simCallMeta.isAllOnPageSelected && voiceSelectAllState.hasMore
             }
-            visibleCount={simCallMeta.currentPageSize}
+            // The calls that are added: one without a trace id is not.
+            visibleCount={
+              simCallMeta.selectedCount ?? simCallMeta.currentPageSize
+            }
+            pageRowCount={simCallMeta.currentPageSize}
             totalMatching={voiceSelectAllState.totalCount}
             totalMatchingIsLowerBound={
               voiceSelectAllState.totalCountIsLowerBound
@@ -2752,6 +2756,12 @@ function TraceSelector({
                 projectVersionId: versionId || undefined,
                 filters: stripUiFilterKeys(validatedFilters || []),
               });
+              // Every call is selected now, not those "on this page": the
+              // banner goes, as it does over the other tables.
+              setSimCallMeta((meta) => ({
+                ...meta,
+                isAllOnPageSelected: false,
+              }));
             }}
           />
           <CallLogsGrid

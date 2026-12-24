@@ -766,10 +766,13 @@ def _resolve_ref_graph_version(
     return ref_version
 
 
-def _scoped_prompt_template_queryset(organization: Any, workspace: Any):
+def _scoped_prompt_template_queryset(
+    organization: Any, workspace: Any, *, deleted: bool = False
+):
     if organization is None:
         return PromptTemplate.no_workspace_objects.none()
-    qs = PromptTemplate.no_workspace_objects.filter(organization=organization)
+    # The base manager does not hide soft-deleted rows.
+    qs = PromptTemplate._base_manager.filter(organization=organization, deleted=deleted)
     if workspace is not None:
         if getattr(workspace, "is_default", False):
             qs = qs.filter(
@@ -786,6 +789,19 @@ def _scoped_prompt_template_queryset(organization: Any, workspace: Any):
         else:
             qs = qs.filter(workspace=workspace)
     return qs
+
+
+def deleted_prompt_template_ids(
+    template_ids: Iterable[UUID | str], organization: Any, workspace: Any
+) -> set[UUID]:
+    """Those of ``template_ids`` the caller could use before they were deleted."""
+    if not template_ids:
+        return set()
+    return set(
+        _scoped_prompt_template_queryset(organization, workspace, deleted=True)
+        .filter(pk__in=template_ids)
+        .values_list("pk", flat=True)
+    )
 
 
 def lock_prompt_templates(

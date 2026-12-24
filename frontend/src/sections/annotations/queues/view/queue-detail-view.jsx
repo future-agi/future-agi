@@ -51,6 +51,8 @@ import AutomationRulesTab from "./automation-rules-tab";
 import { paths } from "src/routes/paths";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import {
   QUEUE_ROLES,
   hasQueueRole,
@@ -86,7 +88,13 @@ export default function QueueDetailView() {
   const { queueId } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user } = useAuthContext();
+  const { user, role } = useAuthContext();
+  // Writing a dataset, changing the queue and adding or removing its items need
+  // workspace write access, whatever the queue role. Assigning and reviewing
+  // items do not (ANNOTATION_QUEUE_ROLE_SCOPED_WRITE_PATHS).
+  const canWrite = role
+    ? Boolean(RolePermission.DATASETS[PERMISSIONS.CREATE][role])
+    : true;
   const [filters, setFilters] = useState({
     status: ALL_STATUS_VALUES,
     source_type: ALL_SOURCE_VALUES,
@@ -431,14 +439,19 @@ export default function QueueDetailView() {
         {queue?.status && <StatusBadge status={queue.status} />}
         <Box sx={{ flex: "1 1 auto", minWidth: 0 }} />
         {isManager && queue?.status && queue.status !== "active" && (
-          <Button
-            variant="outlined"
-            disabled={isUpdatingStatus}
-            startIcon={<Iconify icon="solar:play-circle-linear" />}
-            onClick={() => updateStatus({ id: queueId, status: "active" })}
+          <ViewerLock
+            locked={!canWrite}
+            title="Viewers can't change a queue. Ask a workspace admin for Member access."
           >
-            Activate
-          </Button>
+            <Button
+              variant="outlined"
+              disabled={isUpdatingStatus || !canWrite}
+              startIcon={<Iconify icon="solar:play-circle-linear" />}
+              onClick={() => updateStatus({ id: queueId, status: "active" })}
+            >
+              Activate
+            </Button>
+          </ViewerLock>
         )}
         <Button
           variant="outlined"
@@ -458,10 +471,15 @@ export default function QueueDetailView() {
             <Iconify icon="solar:download-minimalistic-linear" sx={{ mr: 1 }} />
             Download
           </MenuItem>
-          <MenuItem onClick={handleOpenDatasetExport}>
-            <Iconify icon="solar:archive-linear" sx={{ mr: 1 }} />
-            Export to Dataset
-          </MenuItem>
+          <ViewerLock
+            locked={!canWrite}
+            title="Viewers can't add items to a dataset. Ask a workspace admin for Member access."
+          >
+            <MenuItem disabled={!canWrite} onClick={handleOpenDatasetExport}>
+              <Iconify icon="solar:archive-linear" sx={{ mr: 1 }} />
+              Export to Dataset
+            </MenuItem>
+          </ViewerLock>
         </Menu>
         {canOpenSubmissions && (
           <Button
@@ -585,7 +603,11 @@ export default function QueueDetailView() {
               canViewSubmissions={canViewSubmissions}
             />
           )}
-          <QueueAnalyticsTab queueId={queueId} />
+          <QueueAnalyticsTab
+            queueId={queueId}
+            review={queue?.review}
+            isManager={isManager}
+          />
         </Box>
       )}
       {currentTab === "agreement" && (
@@ -733,16 +755,21 @@ export default function QueueDetailView() {
                     >
                       Assign Selected ({selectedIds.size})
                     </LoadingButton>
-                    <LoadingButton
-                      color="error"
-                      variant="outlined"
-                      size="medium"
-                      onClick={handleBulkRemove}
-                      loading={isBulkRemoving}
-                      disabled={isAssigningItems}
+                    <ViewerLock
+                      locked={!canWrite}
+                      title="Viewers can't remove items from a queue. Ask a workspace admin for Member access."
                     >
-                      Remove Selected ({selectedIds.size})
-                    </LoadingButton>
+                      <LoadingButton
+                        color="error"
+                        variant="outlined"
+                        size="medium"
+                        onClick={handleBulkRemove}
+                        loading={isBulkRemoving}
+                        disabled={isAssigningItems || !canWrite}
+                      >
+                        Remove Selected ({selectedIds.size})
+                      </LoadingButton>
+                    </ViewerLock>
                   </>
                 )}
                 {canViewSubmissions && selectedReviewableItems.length > 0 && (
@@ -758,14 +785,20 @@ export default function QueueDetailView() {
                   </LoadingButton>
                 )}
                 {isManager && (
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    startIcon={<Iconify icon="solar:add-linear" />}
-                    onClick={() => setAddDialogOpen(true)}
+                  <ViewerLock
+                    locked={!canWrite}
+                    title="Viewers can't add items to a queue. Ask a workspace admin for Member access."
                   >
-                    {isPairwise ? "Add pair" : "Add Items"}
-                  </Button>
+                    <Button
+                      variant="contained"
+                      color="primary"
+                      disabled={!canWrite}
+                      startIcon={<Iconify icon="solar:add-linear" />}
+                      onClick={() => setAddDialogOpen(true)}
+                    >
+                      {isPairwise ? "Add pair" : "Add Items"}
+                    </Button>
+                  </ViewerLock>
                 )}
               </Stack>
             </Stack>
@@ -783,6 +816,7 @@ export default function QueueDetailView() {
             >
               <QueueItemsEmpty
                 isPairwise={isPairwise}
+                canWrite={canWrite}
                 onAddClick={
                   isManager ? () => setAddDialogOpen(true) : undefined
                 }
@@ -842,7 +876,7 @@ export default function QueueDetailView() {
               annotators={queueAnnotators}
               onAssign={isManager ? handleAssign : undefined}
               autoAssign={queue?.auto_assign ?? false}
-              canManageItems={isManager}
+              canManageItems={isManager && canWrite}
               canSelectItems={isManager || canViewSubmissions}
               addedSortDirection={
                 itemOrdering === "created_at" ? "asc" : "desc"

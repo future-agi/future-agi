@@ -36,9 +36,15 @@ export default function ImprovePromptDrawer({
   existingPrompt,
   onApplyPrompt,
   promptFor,
+  askForPrompt = false,
 }) {
   const { id } = useParams();
   const extractedPromptText = extractTextFromPrompt(existingPrompt);
+  // The server refuses to improve an empty prompt. With askForPrompt, a
+  // message without text gets a field for the prompt to improve; its text is
+  // kept until the window closes, so a failed run can be tried again.
+  const [typedPrompt, setTypedPrompt] = useState("");
+  const asksForPrompt = askForPrompt && !extractedPromptText.trim();
   const [showImrpovedPrompt, setShowImrpovedPrompt] = useState(false);
   const [openConfirmDialog, setOpenConfirmDialog] = useState(false);
   const [currentPrompt, setCurrentPrompt] = useState(0);
@@ -295,14 +301,25 @@ export default function ImprovePromptDrawer({
     },
   });
 
+  // Closing takes the message and the history away while the window still
+  // slides out: its form keeps the shape it had when it was open.
+  const promptFieldRef = useRef(false);
+  if (open)
+    promptFieldRef.current = asksForPrompt && promptHistory.length === 0;
+  const showPromptField = promptFieldRef.current;
+  const promptMissing = showPromptField && !typedPrompt.trim();
+
   const hadnleImprovePrompt = (data) => {
+    if (promptMissing) return;
     setErrorMessage("");
     setStreamedText("");
     setLoadingStage("generate_planning");
     setIsImprovingPrompt(true);
     const promptData = { ...data };
     if (promptHistory.length === 0) {
-      promptData["existingPrompt"] = extractedPromptText;
+      promptData["existingPrompt"] = asksForPrompt
+        ? typedPrompt.trim()
+        : extractedPromptText;
     } else {
       promptData["existingPrompt"] = promptHistory[currentPrompt];
     }
@@ -349,6 +366,7 @@ export default function ImprovePromptDrawer({
     setErrorMessage("");
     setPromptHistory([]);
     setIsImprovingPrompt(false);
+    setTypedPrompt("");
     reset();
   };
 
@@ -363,7 +381,12 @@ export default function ImprovePromptDrawer({
   };
 
   const handleSoftClose = () => {
-    if (isValid || isImprovingPrompt || promptHistory?.length > 0) {
+    if (
+      isValid ||
+      typedPrompt.trim() ||
+      isImprovingPrompt ||
+      promptHistory?.length > 0
+    ) {
       setOpenConfirmDialog(true);
     } else {
       handleClose();
@@ -443,7 +466,9 @@ export default function ImprovePromptDrawer({
             onSubmit={handleSubmit(hadnleImprovePrompt)}
             control={control}
             isImprovingPrompt={isImprovingPrompt}
-            isValid={isValid}
+            isValid={isValid && !promptMissing}
+            promptText={typedPrompt}
+            onPromptTextChange={showPromptField ? setTypedPrompt : undefined}
           />
           <Collapse in={showImrpovedPrompt} orientation="horizontal">
             <ImprovedPrompt
@@ -492,4 +517,5 @@ ImprovePromptDrawer.propTypes = {
   existingPrompt: PropTypes.string,
   onApplyPrompt: PropTypes.func,
   promptFor: PropTypes.number,
+  askForPrompt: PropTypes.bool,
 };

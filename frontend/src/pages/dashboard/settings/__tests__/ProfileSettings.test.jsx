@@ -152,6 +152,20 @@ describe("ProfileSettings", () => {
     await screen.findByText("Kartik");
   };
 
+  it("fits a phone: nothing is wider than the screen and the buttons wrap", async () => {
+    await openPage();
+    const card = screen.getByTestId("profile-details");
+    expect(card).toHaveStyle({ width: "670px", maxWidth: "100%" });
+    ["Full Name", "Email", "Password"].forEach((label) =>
+      expect(within(card).getByText(label).parentElement).toHaveStyle({
+        flexWrap: "wrap",
+      }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Change Password" }).parentElement,
+    ).toHaveStyle({ flexWrap: "wrap" });
+  });
+
   it("mails a set-password link to an account that never had a password", async () => {
     mocks.passwordFacts = { has_password: false, signs_in_with_sso: false };
     const message =

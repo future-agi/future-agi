@@ -175,6 +175,55 @@ class TestEvalListAndExperimentTableVisibility:
         assert "foreign-metric" not in returned_names
         assert "deleted-metric" not in returned_names
 
+    def test_get_evals_list_finds_a_tag_in_every_spelling(self):
+        """The chips send RED_TEAMING; built-ins store 'Red Teaming', evaluators
+        made on the page 'red_teaming'. A saved evaluator has no tags of its own:
+        its template's count."""
+        org, ws, user = _make_org_and_user("evtags")
+        dataset = Dataset.no_workspace_objects.create(
+            name="Tags", organization=org, workspace=ws, user=user
+        )
+        for name, owner, tags in (
+            ("built_in_red", OwnerChoices.SYSTEM.value, ["Red Teaming"]),
+            ("made_red", OwnerChoices.USER.value, ["red_teaming"]),
+            ("made_other", OwnerChoices.USER.value, ["RAG"]),
+        ):
+            built_in = owner == OwnerChoices.SYSTEM.value
+            template = EvalTemplate.no_workspace_objects.create(
+                name=f"evtags_{name}",
+                owner=owner,
+                organization=None if built_in else org,
+                workspace=None if built_in else ws,
+                visible_ui=True,
+                config={"output": "score", "required_keys": ["input"]},
+                eval_tags=tags,
+            )
+            UserEvalMetric.no_workspace_objects.create(
+                name=f"saved_{name}",
+                dataset=dataset,
+                template=template,
+                organization=org,
+                workspace=ws,
+                user=user,
+                show_in_sidebar=True,
+                config={"mapping": {"input": "col_1"}},
+            )
+
+        url = reverse("get-evals-list", kwargs={"dataset_id": dataset.id})
+        with _auth_client(user, org, ws) as client:
+            chips = client.get(url, {"eval_tags": ["RED_TEAMING"]})
+            saved = client.get(url, {"eval_type": "user", "eval_tags": "RED_TEAMING"})
+
+        assert chips.status_code == status.HTTP_200_OK, chips.content
+        names = {item["name"] for item in chips.json()["result"]["evals"]}
+        assert "evtags_built_in_red" in names
+        assert "evtags_made_other" not in names
+        assert saved.status_code == status.HTTP_200_OK, saved.content
+        assert {item["name"] for item in saved.json()["result"]["evals"]} == {
+            "saved_built_in_red",
+            "saved_made_red",
+        }
+
     def test_get_evals_list_experiment_scope_filters_unreadable_templates(self):
         org_a, ws_a1, user_a = _make_org_and_user("explist-a")
         ws_a2 = Workspace.objects.create(

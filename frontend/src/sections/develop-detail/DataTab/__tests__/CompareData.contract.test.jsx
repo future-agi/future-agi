@@ -1,10 +1,12 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "src/utils/test-utils";
+import { APP_CONSTANTS } from "src/utils/constants";
 import CompareData from "../CompareData";
 
-const { grid, post, deleteCompare } = vi.hoisted(() => ({
+const { grid, drawer, post, deleteCompare } = vi.hoisted(() => ({
   grid: { props: null },
+  drawer: { props: null },
   post: vi.fn(),
   deleteCompare: vi.fn(),
 }));
@@ -32,7 +34,10 @@ vi.mock(
   "../CompareDatasetDetailDrawer/CompareDatasetDetailDrawer",
   async (importOriginal) => ({
     ...(await importOriginal()),
-    default: () => null,
+    default: (props) => {
+      drawer.props = props;
+      return null;
+    },
   }),
 );
 
@@ -195,6 +200,36 @@ describe("dataset comparison canonical response", () => {
     ]);
     expect(props.api.showNoRowsOverlay).toHaveBeenCalled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // The server stored nothing: deleting this id on leaving would answer 404.
+    expect(props.compareId.current).toBeNull();
+  });
+
+  it("opens the clicked row, and ticks it from the selection column", () => {
+    mountComparison();
+    const inCell = (colId) => {
+      const cell = document.createElement("div");
+      cell.className = "ag-cell";
+      cell.setAttribute("col-id", colId);
+      return cell.appendChild(document.createElement("span"));
+    };
+    const node = { isSelected: () => false, setSelected: vi.fn() };
+    const click = (colId) =>
+      act(() =>
+        grid.props.onRowClicked({
+          data: rows[0],
+          rowIndex: 0,
+          node,
+          event: { target: inCell(colId) },
+        }),
+      );
+
+    click(APP_CONSTANTS.AG_GRID_SELECTION_COLUMN);
+    expect(node.setSelected).toHaveBeenCalledWith(true);
+    expect(drawer.props.open).toBe(false);
+
+    click("question-base");
+    expect(drawer.props.open).toBe(true);
+    expect(drawer.props.row.row_id).toBe("comparison-row-0");
   });
 
   it("reports flattened API failures instead of claiming zero matches and allows retry", async () => {
@@ -210,10 +245,15 @@ describe("dataset comparison canonical response", () => {
     expect(props.api.showNoRowsOverlay).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(props.api.refreshServerSide).toHaveBeenLastCalledWith({ purge: true });
+    expect(props.api.refreshServerSide).toHaveBeenLastCalledWith({
+      purge: true,
+    });
     post.mockResolvedValue(response());
     const retried = await loadPage();
-    expect(retried.success).toHaveBeenCalledWith({ rowData: rows, rowCount: 4 });
+    expect(retried.success).toHaveBeenCalledWith({
+      rowData: rows,
+      rowCount: 4,
+    });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 

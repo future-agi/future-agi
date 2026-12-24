@@ -182,11 +182,15 @@ def test_no_link_is_made_while_public_links_are_off(auth_client, workspace, stor
     if stored:
         _policy(workspace, public_links=False)
     queue_id = _review(auth_client, workspace)
+    # A rename changes display_name only.
+    Workspace.no_workspace_objects.filter(pk=workspace.pk).update(
+        display_name="Renamed"
+    )
 
     refused = _invite(auth_client, queue_id)
 
     assert refused.status_code == 403
-    assert refused.json()["result"] == f"Public links are off for {workspace.name}."
+    assert refused.json()["result"] == "Public links are off for Renamed."
     assert not ReviewInvite.objects.exists()
     listed = auth_client.get(_invites(queue_id))
     assert listed.status_code == 200

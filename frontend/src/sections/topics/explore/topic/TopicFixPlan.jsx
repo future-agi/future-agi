@@ -320,7 +320,8 @@ export default function TopicFixPlan({
     (picking && (read.isLoading || read.isError || !ids.length)) ||
     (active === "dataset" && !name.trim()) ||
     (active === "watch" &&
-      (!Number.isFinite(value) ||
+      (topic.hidden ||
+        !Number.isFinite(value) ||
         value <= 0 ||
         value > 100 ||
         (!alertId && !email && !webhook) ||
@@ -425,6 +426,8 @@ export default function TopicFixPlan({
         borderColor: "divider",
         borderRadius: 1,
         outline: "none",
+        // The page's Fix plan button brings the focus here.
+        "&:focus": { borderColor: "primary.main" },
       }}
     >
       <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>

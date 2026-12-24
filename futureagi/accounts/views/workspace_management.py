@@ -914,7 +914,8 @@ class WorkspaceInviteAPIView(APIView):
                                     {
                                         "org_name": organization.display_name
                                         or organization.name,
-                                        "workspace_name": first_workspace.name,
+                                        "workspace_name": first_workspace.display_name
+                                        or first_workspace.name,
                                         "invited_by": user.name,
                                         "email": email,
                                         "app_url": settings.APP_URL,
@@ -2086,9 +2087,12 @@ class ResendInviteAPIView(APIView):
 
                 # Add workspace information if available
                 if current_workspace:
-                    email_context["workspace_name"] = current_workspace.name
+                    shown_name = (
+                        current_workspace.display_name or current_workspace.name
+                    )
+                    email_context["workspace_name"] = shown_name
                     email_context["subject"] = (
-                        f"You are invited to join {organization.display_name or organization.name} - {current_workspace.name} - Future AGI"
+                        f"You are invited to join {organization.display_name or organization.name} - {shown_name} - Future AGI"
                     )
                 else:
                     email_context["subject"] = (
@@ -2363,7 +2367,7 @@ class DeleteUserAPIView(APIView):
 
                     return self._gm.success_response(
                         {
-                            "message": f"User removed from workspace '{current_workspace.name}' successfully",
+                            "message": f"User removed from workspace '{current_workspace.display_name or current_workspace.name}' successfully",
                             "user_id": str(target_user_id),
                             "workspace": current_workspace.name,
                             "level": "workspace",
@@ -2967,16 +2971,25 @@ class ManageTeamView(APIView):
                 workspace_description = workspace_data.get("description", "")
 
                 if workspace_name:
-                    # Check if workspace already exists
-                    try:
-                        workspace = Workspace.objects.get(
-                            name=workspace_name, organization=organization
-                        )
-                        # Update existing workspace
-                        workspace.display_name = workspace_display_name
-                        workspace.description = workspace_description
+                    # Check if workspace already exists, by the name it was
+                    # created with or else by the one a rename gave it, which
+                    # is the one people see.
+                    rows = Workspace.objects.filter(organization=organization)
+                    workspace = (
+                        rows.filter(name=workspace_name).first()
+                        or rows.filter(is_active=True, display_name=workspace_name)
+                        .order_by("created_at")
+                        .first()
+                    )
+                    if workspace:
+                        # Update existing workspace. Looking it up by its old
+                        # name does not take back a rename.
+                        if workspace_data.get("display_name"):
+                            workspace.display_name = workspace_display_name
+                        if "description" in workspace_data:
+                            workspace.description = workspace_description
                         workspace.save()
-                    except Workspace.DoesNotExist:
+                    else:
                         with transaction.atomic():
                             # Refuse past the plan / contract workspace
                             # limit (Cloud only); holds the org row lock.
@@ -3241,7 +3254,8 @@ class ManageTeamView(APIView):
                                 "email": member_data["email"],
                                 "uid": str(uidb64),
                                 "token": token,
-                                "workspace_name": workspace.name,
+                                "workspace_name": workspace.display_name
+                                or workspace.name,
                                 "app_url": settings.APP_URL,
                                 "ssl": ssl,
                             },
@@ -3447,7 +3461,7 @@ class ManageTeamView(APIView):
                     )
                     if workspace_membership is None:
                         return self._gm.bad_request(
-                            f"Member is not part of workspace '{workspace.name}'"
+                            f"Member is not part of workspace '{workspace.display_name or workspace.name}'"
                         )
                     target_rank = _effective_org_rank_level(member, organization)
                     if target_rank < Level.ADMIN and len(active_rows) <= 1:
@@ -3463,7 +3477,7 @@ class ManageTeamView(APIView):
                     ).update(enabled=False)
                 return self._gm.success_response(
                     {
-                        "message": f"Member removed from workspace '{workspace.name}' successfully.",
+                        "message": f"Member removed from workspace '{workspace.display_name or workspace.name}' successfully.",
                         "removed_from": "workspace_only",
                     }
                 )
@@ -3554,7 +3568,7 @@ class ManageTeamView(APIView):
                     )
                     if workspace_membership is None:
                         return self._gm.bad_request(
-                            f"Invited member is not part of workspace '{workspace.name}'"
+                            f"Invited member is not part of workspace '{workspace.display_name or workspace.name}'"
                         )
                     if (
                         locked_membership.level_or_legacy < Level.ADMIN
@@ -3572,7 +3586,7 @@ class ManageTeamView(APIView):
                     ).update(enabled=False)
                 return self._gm.success_response(
                     {
-                        "message": f"Invited member removed from workspace '{workspace.name}' successfully.",
+                        "message": f"Invited member removed from workspace '{workspace.display_name or workspace.name}' successfully.",
                         "removed_from": "workspace_only",
                     }
                 )

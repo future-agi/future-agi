@@ -48,6 +48,22 @@ const resetLimitText = (seconds) => {
   return `Password reset request limit reached. Please wait ${wait} before trying again.`;
 };
 
+// On a phone a row's value goes below its label.
+const DETAIL_ROW_SX = {
+  display: "flex",
+  flexWrap: "wrap",
+  justifyContent: "flex-start",
+  rowGap: 1,
+};
+const DETAIL_VALUE_SX = {
+  display: "flex",
+  justifyContent: "space-between",
+  gap: 1,
+  flex: "1 1 240px",
+  minWidth: 0,
+  overflowWrap: "anywhere",
+};
+
 const passwordText = ({ hasPassword, signsInWithSso }) => {
   if (signsInWithSso) return "Managed by your identity provider";
   return hasPassword ? "**********" : "Not set";
@@ -192,8 +208,10 @@ const ProfileSettings = () => {
         />
 
         <Box
+          data-testid="profile-details"
           sx={{
             width: "670px",
+            maxWidth: "100%",
             border: "1px solid",
             borderColor: "divider",
             borderRadius: theme.spacing(1),
@@ -203,8 +221,7 @@ const ProfileSettings = () => {
         >
           <Box
             sx={{
-              display: "flex",
-              justifyContent: "flex-start",
+              ...DETAIL_ROW_SX,
               borderBottom: "1px solid",
               borderColor: "divider",
               paddingBottom: theme.spacing(2.5),
@@ -220,13 +237,7 @@ const ProfileSettings = () => {
             >
               Full Name
             </Typography>
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                width: "70%",
-              }}
-            >
+            <Box sx={DETAIL_VALUE_SX}>
               <Typography
                 variant="s1"
                 sx={{
@@ -257,6 +268,7 @@ const ProfileSettings = () => {
                     cursor: "pointer",
                     width: "20px",
                     height: "20px",
+                    flexShrink: 0,
                   }}
                 />
               </Tooltip>
@@ -264,8 +276,7 @@ const ProfileSettings = () => {
           </Box>
           <Box
             sx={{
-              display: "flex",
-              justifyContent: "flex-start",
+              ...DETAIL_ROW_SX,
               borderBottom: "1px solid",
               borderColor: "background.neutral",
               marginTop: theme.spacing(2.5),
@@ -282,13 +293,7 @@ const ProfileSettings = () => {
             >
               Email
             </Typography>
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                width: "70%",
-              }}
-            >
+            <Box sx={DETAIL_VALUE_SX}>
               <Typography
                 variant="s1"
                 sx={{
@@ -312,8 +317,7 @@ const ProfileSettings = () => {
           </Box>
           <Box
             sx={{
-              display: "flex",
-              justifyContent: "flex-start",
+              ...DETAIL_ROW_SX,
               marginTop: theme.spacing(2.5),
             }}
           >
@@ -327,13 +331,7 @@ const ProfileSettings = () => {
             >
               Password
             </Typography>
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                width: "70%",
-              }}
-            >
+            <Box sx={{ ...DETAIL_VALUE_SX, flexWrap: "wrap" }}>
               <Typography
                 variant="s1"
                 sx={{
@@ -347,7 +345,13 @@ const ProfileSettings = () => {
               {/* With single sign-on the server neither changes a password nor
                   mails a reset link. */}
               {!signsInWithSso && (
-                <Box sx={{ display: "flex", gap: theme.spacing(1) }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: theme.spacing(1),
+                  }}
+                >
                   <Button
                     variant="contained"
                     color="primary"
@@ -389,6 +393,7 @@ const ProfileSettings = () => {
               display: "flex",
               alignItems: "center",
               width: "670px",
+              maxWidth: "100%",
               marginTop: theme.spacing(2),
               backgroundColor: "background.neutral",
               paddingX: theme.spacing(1.5),

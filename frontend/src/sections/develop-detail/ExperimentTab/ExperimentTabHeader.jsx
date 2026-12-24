@@ -38,6 +38,7 @@ import { useRunEvaluationStore } from "../states";
 import SelectionBar from "./SelectionBar";
 import { leaderboardGates } from "./leaderboardAccess";
 import { endpoints } from "src/utils/axios";
+import { isAgGridEnterpriseEnabled } from "src/utils/ag-grid-license";
 import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import LeaderboardFilters from "./LeaderboardFilters";
@@ -432,9 +433,12 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
     ],
   );
 
+  // Row groups need AG Grid Enterprise (useLeaderboardView lists runs flat
+  // without it), so the choice is offered only there.
+  const canGroup = isAgGridEnterpriseEnabled();
   const savedState = {
     q: view.q,
-    group: view.group,
+    group: canGroup ? view.group : "experiment",
     baseline: view.baseline?.source === "url" ? view.baseline.run_id ?? "" : "",
     filters: view.filters,
     version: view.version,
@@ -443,7 +447,7 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
   };
   const viewModified =
     !!view.q ||
-    view.group !== "experiment" ||
+    savedState.group !== "experiment" ||
     !!savedState.baseline ||
     view.filters.length > 0 ||
     view.version !== "all" ||
@@ -732,12 +736,14 @@ const ExperimentTabHeader = ({ tabRef, rowSelected = [], setRowSelected }) => {
             evalsAlert={noThreshold > 0}
             onEvals={() => setOpenRunEvaluation(true)}
             group={
-              <GroupBySelect
-                value={view.group}
-                onChange={view.setGroup}
-                onExpandAll={() => kb()?.expandAll?.()}
-                onCollapseAll={() => kb()?.collapseAll?.()}
-              />
+              canGroup ? (
+                <GroupBySelect
+                  value={view.group}
+                  onChange={view.setGroup}
+                  onExpandAll={() => kb()?.expandAll?.()}
+                  onCollapseAll={() => kb()?.collapseAll?.()}
+                />
+              ) : null
             }
             baseline={baselineControl}
             runs={

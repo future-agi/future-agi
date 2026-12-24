@@ -305,8 +305,10 @@ export default function DatasetHeaderBar({
             icon: "solar:columns-2-linear",
             tooltip:
               "Compare this dataset with up to 2 others, column by column",
-            disabled: blocked,
-            reason: "Add rows first",
+            disabled: blocked || !canEdit,
+            reason: !canEdit
+              ? "Viewers can't compare datasets"
+              : "Add rows first",
             run: () => {
               trackEvent(Events.datasetCompareClicked, {
                 [PropertyName.id]: dataset,

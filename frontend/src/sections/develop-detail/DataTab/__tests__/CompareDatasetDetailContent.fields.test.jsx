@@ -118,7 +118,7 @@ const row = {
   },
 };
 
-const renderContent = () =>
+const renderContent = (props) =>
   render(
     <CompareDatasetDetailContent
       onClose={vi.fn()}
@@ -132,6 +132,7 @@ const renderContent = () =>
       handleFetchNextRow={vi.fn()}
       handleFetchPrevRow={vi.fn()}
       isPending={false}
+      {...props}
     />,
   );
 
@@ -160,6 +161,21 @@ describe("CompareDatasetDetailContent reads the compare API's field names", () =
     expect(right.showDiff).toEqual(diffWords);
     expect(right.value.cellDiffValue).toEqual(diffWords);
     expect(right.indColsDifTracker).toEqual({ "out-b": false });
+  });
+
+  // The shared card shows a "float" as a percentage: 19.99 became 1999%.
+  it("does not let a card turn a dataset's own number into a percentage", () => {
+    renderContent({
+      columnConfig: columnConfig.map((col) =>
+        col.id === "out-a" ? { ...col, data_type: "float" } : col,
+      ),
+      row: { ...row, "out-a": { ...row["out-a"], cell_value: "19.99" } },
+    });
+
+    const left = cards
+      .filter((card) => card.value?.cell_value === "19.99")
+      .at(-1);
+    expect(left.column).toEqual({ dataType: "integer", headerName: "output" });
   });
 
   it("lists each dataset's evaluation columns and scores them", () => {
@@ -211,5 +227,25 @@ describe("StatusCellRenderer", () => {
     render(<StatusCellRenderer value={{ cell_value: "['Good', 'Kind']" }} />);
     expect(screen.getByText("Good")).toBeInTheDocument();
     expect(screen.getByText("+1")).toBeInTheDocument();
+  });
+
+  // value_infos.output is the evaluator's output (evaluations/engine/
+  // formatting.py); a cell without it is read as a score, as before.
+  it.each([
+    ["3", "choices", "3"],
+    ["28.4", "numeric", "28.4"],
+    ["0.42", "score", "42%"],
+    ["0.42", undefined, "42%"],
+  ])("shows %s of the output %s as %s", (cellValue, output, shown) => {
+    render(
+      <StatusCellRenderer
+        value={{
+          cell_value: cellValue,
+          status: "pass",
+          value_infos: { reason: "why", output },
+        }}
+      />,
+    );
+    expect(screen.getByText(shown)).toBeInTheDocument();
   });
 });

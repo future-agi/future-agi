@@ -23,6 +23,8 @@ import {
   useQueueAnalytics,
   waitForExportJob,
 } from "src/api/annotation-queues/annotation-queues";
+import { useDatasetRuns } from "src/api/develop/runs";
+import { runTitle } from "src/sections/common/Runs/runLabel";
 import { fDateTime } from "src/utils/format-time";
 import { importWithRecovery } from "src/utils/chunkRecovery";
 
@@ -143,7 +145,27 @@ function formatLabelValue(val) {
   return String(val);
 }
 
-function LabelDistribution({ labelDistribution }) {
+/**
+ * The runs that the stored A and B stand for in an experiment's pairwise
+ * review (`review` of the queue), as `{A: "#12 Plain bot", B: "#3 Loud bot"}`;
+ * empty for any other queue. A blind review names them to its managers only,
+ * who set it up; its page letters the answers by their place (blindSides.js),
+ * so the letters would mean something else here.
+ */
+function useReviewedRuns(review, isManager) {
+  const pairwise = review?.mode === "pairwise";
+  const named = pairwise && (isManager || !review.blind);
+  const { data } = useDatasetRuns(review?.dataset_id, { enabled: named });
+  if (!pairwise) return {};
+  const title = (id) =>
+    runTitle((data?.results ?? []).find((run) => run.run_id === id));
+  return {
+    A: title(review.run_a) || (review.blind ? "Run 1" : "A"),
+    B: title(review.run_b) || (review.blind ? "Run 2" : "B"),
+  };
+}
+
+function LabelDistribution({ labelDistribution, reviewedRuns }) {
   const labels = Object.entries(labelDistribution || {});
   if (!labels.length) return null;
 
@@ -181,7 +203,10 @@ function LabelDistribution({ labelDistribution }) {
                       variant="body2"
                       sx={{ minWidth: 120, fontSize: 11 }}
                     >
-                      {formatLabelValue(val)}
+                      {/* Another label can have an A of its own. */}
+                      {(label.kind === "pairwise" &&
+                        reviewedRuns[formatLabelValue(val)]) ||
+                        formatLabelValue(val)}
                     </Typography>
                     <LinearProgress
                       variant="determinate"
@@ -207,10 +232,12 @@ function LabelDistribution({ labelDistribution }) {
 
 LabelDistribution.propTypes = {
   labelDistribution: PropTypes.object,
+  reviewedRuns: PropTypes.object.isRequired,
 };
 
-export default function QueueAnalyticsTab({ queueId }) {
+export default function QueueAnalyticsTab({ queueId, review, isManager }) {
   const { data: analytics, isLoading } = useQueueAnalytics(queueId);
+  const reviewedRuns = useReviewedRuns(review, isManager);
   // Format of the export in flight ("json" / "csv"), or null when idle.
   const [exporting, setExporting] = useState(null);
 
@@ -418,7 +445,10 @@ export default function QueueAnalyticsTab({ queueId }) {
 
       {/* Label Distribution */}
       <Box sx={{ mb: 3 }}>
-        <LabelDistribution labelDistribution={labelDist} />
+        <LabelDistribution
+          labelDistribution={labelDist}
+          reviewedRuns={reviewedRuns}
+        />
       </Box>
 
       {/* Annotator Performance */}
@@ -469,4 +499,8 @@ export default function QueueAnalyticsTab({ queueId }) {
 
 QueueAnalyticsTab.propTypes = {
   queueId: PropTypes.string.isRequired,
+  /** The queue's `review`: what an experiment review queue is about. */
+  review: PropTypes.object,
+  /** Of this queue. */
+  isManager: PropTypes.bool,
 };

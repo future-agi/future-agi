@@ -104,7 +104,10 @@ const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
         </Box>
       </Box>
 
-      <Box sx={{ display: "flex", alignItems: "center" }}>
+      <Box
+        className="render-meta-copy"
+        sx={{ display: "flex", alignItems: "center" }}
+      >
         <Iconify
           icon="solar:copy-linear"
           width="13px"

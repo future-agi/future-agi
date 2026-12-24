@@ -254,6 +254,7 @@ from tracer.utils.annotations import build_annotation_subqueries
 from tracer.utils.bounded_csv import (
     BOUNDED_SPAN_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
+    id_column_names,
 )
 from tracer.utils.create_otel_span import (
     ID_REFUSAL,
@@ -6124,10 +6125,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         before the end publishes ``has_more`` so the CSV ends with the
         truncation row.
 
-        Returns ``(failure, rows, metadata)``; ``failure`` is the first page's
-        own error response when that page failed, and ``None`` otherwise. A
-        trajectory read error on the first page is raised for the global
-        handler, as the list itself raises it.
+        Returns ``(failure, rows, metadata, column_names)``; ``failure`` is the
+        first page's own error response when that page failed, and ``None``
+        otherwise. A trajectory read error on the first page is raised for the
+        global handler, as the list itself raises it.
         """
 
         max_rows = settings.TRACER_SPAN_EXPORT_MAX_ROWS
@@ -6136,6 +6137,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         columns: set[str] = set()
         text_chars = 0
         metadata: dict[str, Any] = {}
+        column_names: dict[str, str] = {}
         cursor = None
         stopped_early = False
         inexact = False
@@ -6174,7 +6176,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 # released. Other later failures keep the rows already read
                 # and end the CSV with the truncation row.
                 if cursor is None or page_response.status_code in _SCOPE_FAILURES:
-                    return page_response, [], {}
+                    return page_response, [], {}, {}
                 logger.warning(
                     "observation_span_export_page_failed",
                     status_code=page_response.status_code,
@@ -6184,6 +6186,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 break
             result = (page_response.data or {}).get("result", {})
             metadata = dict(result.get("metadata") or {})
+            column_names.update(id_column_names(result.get("config")))
             page_rows = result.get("table") or ()
             # An empty, unfinished scan checkpoint proves nothing about any
             # exported row, so its exactness is not the export's. Every other
@@ -6228,7 +6231,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         metadata.pop("ordering_exact", None)
         if inexact:
             metadata["query_exact"] = False
-        return None, rows, metadata
+        return None, rows, metadata, column_names
 
     @validated_request(
         query_serializer=SpanExportQuerySerializer,
@@ -6256,13 +6259,16 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             if not project:
                 return self._gm.bad_request("Project not found")
 
-            failure, rows, metadata = self._collect_span_export_pages(request)
+            failure, rows, metadata, column_names = self._collect_span_export_pages(
+                request
+            )
             if failure is not None:
                 # The first page failed: keep its typed status, not a CSV.
                 return failure
             return bounded_page_csv_response(
                 rows=rows,
                 metadata=metadata,
+                column_names=column_names,
                 filename=f"{project.name or 'project'}_spans.csv",
             )
 

@@ -19,7 +19,7 @@ import {
 // ── Component ────────────────────────────────────────────────────────
 
 const ExperimentTab = React.forwardRef(
-  ({ experimentSearch, setRowSelected, sdkRunShown }, ref) => {
+  ({ experimentSearch, setRowSelected, sdkRunShown, viewEntry }, ref) => {
     const { dataset } = useParams();
     const navigate = useNavigate();
 
@@ -149,6 +149,7 @@ const ExperimentTab = React.forwardRef(
           overflow: "hidden",
         }}
       >
+        {viewEntry}
         <DataTable
           columns={columns}
           data={rows}
@@ -193,6 +194,8 @@ ExperimentTab.propTypes = {
   setCurrentTab: PropTypes.func,
   // an SDK run's panel is shown above the table (the page's run= parameter)
   sdkRunShown: PropTypes.bool,
+  // the line that leads to the runs view, over the rows (ExperimentTabSwitch)
+  viewEntry: PropTypes.node,
 };
 
 export default ExperimentTab;

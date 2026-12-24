@@ -242,7 +242,7 @@ describe("WorldPanel", () => {
       ...builtEnv,
       toolStatus: builtEnv.toolStatus.map((t) => ({
         ...t,
-        tables: { recorded: false, read: [], changed: [], label: NOT_RECORDED },
+        tables: { recorded: true, read: [], changed: [], label: "" },
       })),
     });
     expect(screen.getAllByText("No tool uses it")).toHaveLength(2);
@@ -250,6 +250,35 @@ describe("WorldPanel", () => {
     expect(none.getByText("lookup_order")).toBeInTheDocument();
     expect(none.getByText("issue_refund")).toBeInTheDocument();
     expect(none.getByText("summarise")).toBeInTheDocument();
+  });
+
+  // The rows a ready release answers with (test_harness_environment_evidence.py):
+  // its world answers every tool, and which tables they use is not recorded.
+  it("says a ready release answers its tools, and not that nothing uses its tables", () => {
+    renderPanel({
+      ...builtEnv,
+      toolStatus: ["verify_identity", "get_balance"].map((tool) =>
+        status(tool, "simulated", {
+          status_label: "Simulated",
+          status_reason: null,
+          description: "Verify.",
+        }),
+      ),
+    });
+    expect(
+      screen.getByText(
+        "Your agent calls 2 tools; the world answers every one.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("All tools: Simulated")).toBeInTheDocument();
+    expect(screen.queryByText("No tool uses it")).toBeNull();
+    expect(screen.queryByText("No table")).toBeNull();
+    // Once per table, once beside the tools.
+    const notes = screen.getAllByText("Not recorded");
+    expect(notes).toHaveLength(3);
+    const tools = within(notes[2].parentElement);
+    expect(tools.getByText("verify_identity")).toBeInTheDocument();
+    expect(tools.getByText("get_balance")).toBeInTheDocument();
   });
 
   it("counts the tools in each tier above the tables", () => {

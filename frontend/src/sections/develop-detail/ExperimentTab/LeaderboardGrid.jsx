@@ -474,8 +474,12 @@ function rowMenuItems(node, data, ctx) {
         label: "Delete experiment",
         icon: "solar:trash-bin-trash-linear",
         danger: true,
-        disabled: !ctx.canDelete,
-        reason: ctx.canDelete ? undefined : deleteTip(ctx),
+        disabled: !ctx.canDelete || !first.experiment_id,
+        reason: !first.experiment_id
+          ? "No linked experiment"
+          : ctx.canDelete
+            ? undefined
+            : deleteTip(ctx),
         run: () =>
           ctx.requestDelete({
             ids: [first.experiment_id],
@@ -553,8 +557,12 @@ function rowMenuItems(node, data, ctx) {
       label: runCount > 1 ? `Delete experiment (${runCount} runs)` : "Delete",
       icon: "solar:trash-bin-trash-linear",
       danger: true,
-      disabled: !ctx.canDelete,
-      reason: ctx.canDelete ? undefined : deleteTip(ctx),
+      disabled: !ctx.canDelete || !data.experiment_id,
+      reason: !data.experiment_id
+        ? "No linked experiment"
+        : ctx.canDelete
+          ? undefined
+          : deleteTip(ctx),
       run: () =>
         ctx.requestDelete({
           ids: [data.experiment_id],
@@ -833,10 +841,15 @@ const LeaderboardGrid = forwardRef(
       [nameSize, nameFrozen],
     );
 
-    // G's header menu: `Group by` maps a column to its `group=` value.
+    // G's header menu: `Group by` maps a column to its `group=` value; with no
+    // `onGroup` the menu has no group rows.
     const groupColumn = columnOfGroup(group);
-    const handleGroup = useCallback(
-      (colId) => onGroup?.(colId ? GROUP_BY_COLUMN[colId] ?? "none" : "none"),
+    const handleGroup = useMemo(
+      () =>
+        onGroup
+          ? (colId) =>
+              onGroup(colId ? GROUP_BY_COLUMN[colId] ?? "none" : "none")
+          : undefined,
       [onGroup],
     );
     const shaping = useAgColumnShaping({

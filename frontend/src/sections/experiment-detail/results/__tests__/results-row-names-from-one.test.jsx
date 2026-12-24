@@ -334,6 +334,7 @@ beforeEach(() => {
     worse: 2,
     better: 0,
     worseRows: ["row-0", "row-1"],
+    worseOn: "Answer correctness",
   };
   useLiveCounts.setState({ byExperiment: {}, stateByExperiment: {} });
 });

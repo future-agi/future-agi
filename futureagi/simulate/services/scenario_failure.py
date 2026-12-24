@@ -13,7 +13,8 @@ import json
 
 import structlog
 
-from model_hub.models.choices import StatusType
+from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+from model_hub.models.develop_dataset import Cell, Column
 from simulate.models import Scenarios
 
 logger = structlog.get_logger(__name__)
@@ -215,6 +216,58 @@ def record_failure_reason(scenario_id, error=None) -> None:
         logger.warning(
             "scenario_failure_reason_not_recorded",
             scenario_id=str(scenario_id),
+            exc_info=True,
+        )
+
+
+# The columns generation adds to its copy of a dataset.
+_GENERATED_COLUMNS = (
+    "persona",
+    "situation",
+    "outcome",
+    "conversation_branch",
+    "branch_category",
+)
+
+
+def end_unfilled_cells(column_ids) -> None:
+    """Mark the cells that generation made in these columns and never filled as
+    errored, so they do not show as loading for good.
+
+    Generation makes its cells with an empty text. Rows and columns that a person
+    adds to the scenario start without a value and end on their own, so those
+    that are still being made are left alone.
+    """
+    Cell.no_workspace_objects.filter(
+        column_id__in=column_ids, status=CellStatus.RUNNING.value, value=""
+    ).update(status=CellStatus.ERROR.value)
+
+
+def end_failed_generation(dataset_id) -> None:
+    """End the columns and cells a failed generation left running in its dataset.
+
+    Never raises: it runs where a failure is recorded, and where a scenario that
+    failed on an earlier version is opened.
+    """
+    try:
+        running = Column.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            name__in=_GENERATED_COLUMNS,
+            source=SourceChoices.OTHERS.value,
+            status=StatusType.RUNNING.value,
+        )
+        column_ids = list(running.values_list("id", flat=True))
+        if not column_ids:
+            return
+        end_unfilled_cells(column_ids)
+        still_filled = Cell.no_workspace_objects.filter(
+            column_id__in=column_ids, status=CellStatus.RUNNING.value
+        ).values("column_id")
+        running.exclude(id__in=still_filled).update(status=StatusType.FAILED.value)
+    except Exception:
+        logger.warning(
+            "scenario_generation_not_ended",
+            dataset_id=str(dataset_id),
             exc_info=True,
         )
 

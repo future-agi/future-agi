@@ -65,6 +65,8 @@ export const useGetPromptVersionDetail = (versionId, options = {}) =>
     select: (res) => res.data,
     staleTime: 30 * 1000,
     enabled: !!versionId,
+    // PromptNameRow says it: a step may outlive its prompt.
+    meta: { errorHandled: true },
     ...options,
   });
 
@@ -155,5 +157,7 @@ export const useGetPromptVersionsInfinite = (templateId, options = {}) =>
     initialPageParam: 1,
     staleTime: 30 * 1000,
     enabled: !!templateId,
+    // PromptNameRow says it: a step may outlive its prompt.
+    meta: { errorHandled: true },
     ...options,
   });

@@ -138,11 +138,12 @@ function RoutedCountCellRenderer({ data }) {
 
 function LastTriggeredCellRenderer({ data }) {
   if (!data) return null;
+  // The server dates completed runs only: a failed one leaves no trace here.
   const date = data.last_triggered_at;
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       <Typography variant="body2" color="text.secondary">
-        {date ? fDateTime(date) : "Never"}
+        {date ? fDateTime(date) : "No completed run yet"}
       </Typography>
     </Box>
   );

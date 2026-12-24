@@ -128,7 +128,7 @@ export const TargetCell = (params) => {
         <Text color="text.secondary">{targetMix(leafRuns(node))}</Text>
       </Cell>
     );
-  if (!data) return null;
+  if (!data?.target_type) return null;
   return (
     <Cell gap={0.5}>
       <Iconify

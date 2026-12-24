@@ -28,6 +28,9 @@ export default function WidgetCanvas({
   projectId,
   savedViewId,
   onSaveView,
+  // Rerun drops the shown analysis first, so it is not offered to somebody
+  // whose new one the server refuses.
+  canRerun = true,
 }) {
   // Cache lookup function for dynamic analysis widgets
   const analysisCache = useImagineStore((s) => s.analysisCache);
@@ -152,7 +155,9 @@ export default function WidgetCanvas({
             <WidgetRenderer
               widget={widget}
               traceData={traceData}
-              onRunAnalysis={savedViewId ? handleRunAnalysis : undefined}
+              onRunAnalysis={
+                savedViewId && canRerun ? handleRunAnalysis : undefined
+              }
               onSaveView={!savedViewId ? onSaveView : undefined}
             />
           </Box>
@@ -175,4 +180,5 @@ WidgetCanvas.propTypes = {
   projectId: PropTypes.string,
   savedViewId: PropTypes.string,
   onSaveView: PropTypes.func,
+  canRerun: PropTypes.bool,
 };

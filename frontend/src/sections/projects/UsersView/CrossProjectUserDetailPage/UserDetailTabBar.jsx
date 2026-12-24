@@ -16,6 +16,8 @@ import FixedTab from "src/components/observe-tabs/FixedTab";
 import CustomViewTab from "src/components/observe-tabs/CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetWorkspaceSavedViews,
@@ -112,6 +114,7 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
   const { mutate: deleteSavedView } =
     useDeleteWorkspaceSavedView(USER_DETAIL_TAB_TYPE);
 
+  const readOnly = !useCanStartRuns();
   const [saveViewAnchor, setSaveViewAnchor] = useState(null);
   const [isSavingView, setIsSavingView] = useState(false);
   const [renamingId, setRenamingId] = useState(null);
@@ -370,8 +373,10 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
               seedUrlForView(subTab, view.config);
               onTabChange?.(key, subTab);
             }}
-            onClose={handleClose}
-            onContextMenu={(x, y, id) => setRenamingId(id)}
+            onClose={readOnly ? undefined : handleClose}
+            onContextMenu={
+              readOnly ? undefined : (x, y, id) => setRenamingId(id)
+            }
             onRenameSubmit={handleRenameSubmit}
             onRenameCancel={() => setRenamingId(null)}
           />
@@ -380,7 +385,9 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
 
       <CustomTooltip
         show
-        title="Save current view"
+        title={
+          readOnly ? viewerCant("save or share views") : "Save current view"
+        }
         placement="bottom"
         arrow
         size="small"
@@ -388,8 +395,13 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
       >
         <ButtonBase
           data-create-view-btn
-          onClick={(e) => setSaveViewAnchor(e.currentTarget)}
+          aria-disabled={readOnly || undefined}
+          disableRipple={readOnly}
+          onClick={(e) => {
+            if (!readOnly) setSaveViewAnchor(e.currentTarget);
+          }}
           sx={{
+            ...(readOnly && { opacity: 0.5, cursor: "not-allowed" }),
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",

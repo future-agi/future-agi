@@ -11,7 +11,7 @@ from typing import Any
 
 import structlog
 from django.db import DatabaseError, InterfaceError, close_old_connections, transaction
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from tfc.temporal import temporal_activity
@@ -951,7 +951,12 @@ def _write_span_rows_and_cells(
     rows_to_create = []
     cells_to_create = []
 
-    rows_count = Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
+    # After the last row, not after as many as there are: rows may have been
+    # deleted, and a dataset exported from a queue used to start at order 1.
+    last_order = Row.objects.filter(dataset_id=dataset_id, deleted=False).aggregate(
+        last=Max("order")
+    )["last"]
+    next_order = 0 if last_order is None else last_order + 1
 
     needs_child_spans = any(
         _mapping_field_name(m) == "child_spans" for m in column_span_mapping_data
@@ -1065,7 +1070,7 @@ def _write_span_rows_and_cells(
         row = Row(
             id=uuid.uuid4(),
             dataset_id=dataset_id,
-            order=rows_count + i,
+            order=next_order + i,
             metadata=metadata,
         )
         rows_to_create.append(row)

@@ -26,6 +26,7 @@ import AnnotationsPageLayout from "../../view/annotations-page-layout";
 import AnnotationQueueTable from "../annotation-queue-table";
 import AnnotationQueueEmpty from "../annotation-queue-empty";
 import CreateQueueDrawer from "../create-queue-drawer";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 
 const STATUS_OPTIONS = [
   { value: "", label: "All Statuses" },
@@ -261,15 +262,20 @@ export default function AnnotationQueuesView() {
             ))}
           </TextField>
           <Box sx={{ flex: 1 }} />
-          <Button
-            variant="contained"
-            color="primary"
-            startIcon={<Iconify icon="solar:add-linear" />}
-            onClick={handleCreateNew}
-            disabled={!canWrite}
+          <ViewerLock
+            locked={Boolean(role) && !canWrite}
+            title="Viewers can't create annotation queues. Ask a workspace admin for Member access."
           >
-            Create Queue
-          </Button>
+            <Button
+              variant="contained"
+              color="primary"
+              startIcon={<Iconify icon="solar:add-linear" />}
+              onClick={handleCreateNew}
+              disabled={!canWrite}
+            >
+              Create Queue
+            </Button>
+          </ViewerLock>
         </>
       }
     >

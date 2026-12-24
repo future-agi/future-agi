@@ -1064,6 +1064,66 @@ def test_call_shared_link_without_a_workspace_still_resolves(
     assert len(resolved.json()["data"]["transcript"]) == 1
 
 
+# A run that ended as a whole keeps its sentence on the calls it cut off, with no
+# source: the call's end reason and its outcome both say it, signed in.
+@pytest.mark.django_db
+@pytest.mark.parametrize("recordings_kept", [True, False])
+@pytest.mark.parametrize(
+    ("reason", "shown"),
+    [
+        (
+            "The environment blocked the request to crm.acme.example. "
+            "Only approved websites are allowed.",
+            "The call ended.",
+        ),
+        (
+            "Your agent's repository https://git.acme.example/bot at crm.acme.example "
+            "could not be read.",
+            "The call ended.",
+        ),
+        (
+            "The call stopped because of an error. Re-run it.",
+            "The call stopped because of an error. Re-run it.",
+        ),
+    ],
+)
+def test_call_shared_link_hides_the_reason_of_the_run_that_cut_the_call_off(
+    api_client,
+    auth_client,
+    shared_test_execution,
+    shared_scenario,
+    monkeypatch,
+    recordings_kept,
+    reason,
+    shown,
+):
+    from simulate.models.test_execution import CallExecution, TestExecution
+
+    monkeypatch.setattr(
+        "simulate.views.run_results_v3.call_recordings_kept",
+        lambda *_args: recordings_kept,
+    )
+    shared_test_execution.status = TestExecution.ExecutionStatus.FAILED
+    shared_test_execution.error_reason = reason
+    shared_test_execution.save()
+    call = CallExecution.objects.create(
+        test_execution=shared_test_execution,
+        scenario=shared_scenario,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        status=CallExecution.CallStatus.FAILED,
+        ended_reason=reason,
+    )
+    in_app = auth_client.get(f"/simulate/v3/call-executions/{call.id}/").json()
+    assert ("acme.example" in in_app["outcome_reason"]) == ("acme.example" in reason)
+
+    token = _share_call(auth_client, call).json()["result"]["token"]
+    data = api_client.get(f"/tracer/shared/{token}/").json()["data"]
+
+    assert data["ended_reason"] == shown
+    assert data["outcome_reason"] == shown
+    assert "acme.example" not in json.dumps(data)
+
+
 @pytest.mark.django_db
 def test_removed_invite_can_be_invited_again(
     api_client,

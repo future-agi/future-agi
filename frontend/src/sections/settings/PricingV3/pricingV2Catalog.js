@@ -82,6 +82,11 @@ export function securityPackFeatureLabels(addon, pricingV2) {
 const DEFAULT_CREDIT_SCOPE_LABEL =
   "Observe, Evals, Sandboxes, Deployments, Memory, AI Gateway, and RL Environments";
 
+// A month of a yearly price, to the cent as the server sends it
+// (annual_monthly_equivalent_usd). The year is charged at its own price, so
+// it is always named next to this one.
+const monthOfYearUsd = (annualUsd) => Math.round((annualUsd / 12) * 100) / 100;
+
 // Single quote source for a plan on either billing interval so cards, summaries,
 // comparison headers, and spend-cap basis labels always stay in sync.
 export function resolvePlanIntervalQuote(
@@ -107,7 +112,7 @@ export function resolvePlanIntervalQuote(
     Number.isFinite(Number(rawAnnualEquiv)) && Number(rawAnnualEquiv) > 0
       ? Number(rawAnnualEquiv)
       : annualTotalUsd > 0
-        ? annualTotalUsd / 12
+        ? monthOfYearUsd(annualTotalUsd)
         : 0;
   const isAnnual = requestedAnnual && annualTotalUsd > 0;
   const effectiveMonthlyMinUsd = isAnnual

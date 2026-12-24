@@ -26,10 +26,21 @@ class DatasetSchemaWriteSerializer(StrictInputSerializer):
     )
 
     def validate_declared(self, value):
-        return validate_definition(value)
+        # {} removes the stored schema (DatasetSchemaView.put).
+        return value if value == {} else validate_definition(value)
 
     def validate_transforms(self, value):
         return validate_transforms([dict(item) for item in value])
+
+    def validate(self, attrs):
+        if not attrs["declared"] and (
+            attrs["enforce"] != "off" or attrs.get("transforms")
+        ):
+            raise serializers.ValidationError(
+                "Checking rows and transformations need a schema. To remove the "
+                "schema, turn the check off and leave out the transformations."
+            )
+        return attrs
 
 
 class DatasetSchemaResultSerializer(serializers.Serializer):

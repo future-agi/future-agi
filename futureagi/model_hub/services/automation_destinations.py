@@ -14,6 +14,7 @@ from django.db.models import Q
 
 from model_hub.models.annotation_queues import AutomationRuleReceipt
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from tracer.models.project import Project
 
 logger = structlog.get_logger(__name__)
@@ -394,6 +395,8 @@ def write_dataset_spans(span_ids, dataset, mapping, project):
         for item, value in zip(mapping, values, strict=True)
     ]
     Cell.no_workspace_objects.bulk_create(cells, batch_size=1000)
+    if rows:
+        mark_dataset_updated(dataset.pk)
     return {
         "rows_created": len(rows),
         "cells_created": len(cells),

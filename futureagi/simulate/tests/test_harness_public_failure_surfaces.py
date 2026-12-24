@@ -504,7 +504,7 @@ def test_l7_call_execution_error_message_uses_public_sentence(
 
 # L8: CallExecution.ended_reason & TestExecution.error_reason get the public sentence.
 def test_l8_ended_reason_and_error_reason_use_public_sentence(
-    organization, workspace, settings
+    organization, workspace, settings, auth_client
 ):
     run_test = RunTest.objects.create(
         name="L8 Run", organization=organization, workspace=workspace
@@ -533,6 +533,81 @@ def test_l8_ended_reason_and_error_reason_use_public_sentence(
     assert "HX-7Q2M9KDA" in (execution.error_reason or "")
     _assert_clean_for_customer(call.ended_reason)
     _assert_clean_for_customer(execution.error_reason)
+
+    # The call's panel shows the outcome reason, so it says why too.
+    row = _served_call(auth_client, execution)
+    assert row["outcome"] == "error"
+    assert row["outcome_reason"] == execution.error_reason
+
+
+def _served_call(auth_client, execution):
+    response = auth_client.get(f"/simulate/v3/test-executions/{execution.id}/calls/")
+    assert response.status_code == 200, response.content
+    [row] = response.json()["results"]
+    return row
+
+
+def _cut_off_call(organization, workspace, ended_reason, error_reason):
+    """A call its run cut off, as the terminal projection stores it."""
+    run_test = RunTest.objects.create(
+        name="L8 stored run", organization=organization, workspace=workspace
+    )
+    scenario = Scenarios.objects.create(
+        name="S1", source="test", organization=organization, workspace=workspace
+    )
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.FAILED,
+        error_reason=error_reason,
+    )
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.FAILED,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        ended_reason=ended_reason,
+    )
+    return run_test, execution, call
+
+
+# A run from before public sentences, or with them switched off, kept the raw text.
+@pytest.mark.parametrize("raw", [POISON_TEXT, f"The run failed.\n{POISON_PATH}: boom"])
+def test_l8_a_stored_raw_reason_is_not_shown_on_the_call(
+    organization, workspace, auth_client, raw
+):
+    _run_test, execution, _call = _cut_off_call(organization, workspace, raw, raw)
+
+    row = _served_call(auth_client, execution)
+
+    assert row["outcome"] == "error"
+    assert row["outcome_reason"] is None
+
+
+# A re-run that fails clears the run's own reason; the call it cut off still has one.
+# A provider's code is not a reason.
+@pytest.mark.parametrize(
+    ("ended_reason", "shown"),
+    [
+        ("We've logged it as HX-7Q2M9KDA. Retrying usually works.", True),
+        ("assistant-ended-call", False),
+    ],
+)
+def test_l8_a_failed_re_run_says_why_on_the_call_it_cut_off(
+    organization, workspace, auth_client, ended_reason, shown
+):
+    run_test, execution, call = _cut_off_call(
+        organization, workspace, ended_reason, None
+    )
+    job, _attempt = _make_failed_job_and_attempt(
+        organization, workspace, run_test=run_test, execution=execution
+    )
+    HostedHarnessScenario.objects.create(
+        job=job, scenario_key="case-l8", name="Case L8", call_execution=call
+    )
+
+    row = _served_call(auth_client, execution)
+    assert row["outcome"] == "error"
+    assert row["outcome_reason"] == (ended_reason if shown else None)
 
 
 # L9: person_failure_message uses public_failure.message (no raw fallback, no guest suffix).

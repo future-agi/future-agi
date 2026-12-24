@@ -746,7 +746,7 @@ function ExperimentDataView() {
       if (
         target?.closest(".audio-control-btn") ||
         target?.closest(".wrapper") ||
-        target?.closest(".render-meta")
+        target?.closest(".render-meta-copy")
       ) {
         return;
       }

@@ -3150,7 +3150,10 @@ def _contract_section(
     # Which tools the world's door stands in front of: actors act and faults apply only on those.
     section["door_reach"] = door_reach(contract)
     section["production_only"] = production_only(contract)
-    section["tool_status"] = tool_status(contract)
+    metadata = (job.payload or {}).get("metadata") or {}
+    section["tool_status"] = tool_status(
+        contract, released=bool(metadata.get("release_composition"))
+    )
     section["fault_targets"] = fault_targets(contract, rules, cast)
     section["untestable_rules"] = _contract_untestable_rules(job, contract)
     return section

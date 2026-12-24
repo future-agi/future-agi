@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import { MD_UP, rulesOf } from "src/utils/__tests__/styleRules";
 import { copyToClipboard } from "src/utils/utils";
 import { enqueueSnackbar } from "notistack";
 import ErrorFeedDetailView from "../ErrorFeedDetailView";
@@ -92,6 +93,31 @@ vi.mock("src/hooks/useCapabilities", () => ({
 vi.mock("src/api/errorFeed/epochFromIssue", () => ({
   useIssueEpoch: () => ({ status: null, known: true }),
 }));
+
+describe("Error Feed detail: phone layout", () => {
+  it("stacks the issue and its Triage panel, side by side from 900 px", () => {
+    render(<ErrorFeedDetailView />);
+    const page = screen.getByTestId("issue-page");
+    const rules = rulesOf(page);
+    expect(rules.base["flex-direction"]).toBe("column");
+    expect(rules.base.overflow).toBe("auto");
+    expect(rules[MD_UP]["flex-direction"]).toBe("row");
+    expect(rules[MD_UP].overflow).toBe("hidden");
+    const main = rulesOf(page.firstElementChild);
+    expect(main.base.flex).toBe("none");
+    expect(main[MD_UP].flex).toBe("1");
+  });
+
+  it("gives the title its own line above the buttons on a phone", () => {
+    render(<ErrorFeedDetailView />);
+    const buttons = screen.getByTestId("issue-actions");
+    expect(rulesOf(buttons).base["flex-wrap"]).toBe("wrap");
+    expect(rulesOf(buttons)[MD_UP]["flex-wrap"]).toBe("nowrap");
+    const header = rulesOf(buttons.parentElement);
+    expect(header.base["flex-direction"]).toBe("column");
+    expect(header[MD_UP]["flex-direction"]).toBe("row");
+  });
+});
 
 describe("Error Feed detail: Copy cluster ID", () => {
   beforeEach(() => {

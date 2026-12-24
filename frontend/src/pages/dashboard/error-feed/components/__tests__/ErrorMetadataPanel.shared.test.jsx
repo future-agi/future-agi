@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
+import { MD_UP, rulesOf } from "src/utils/__tests__/styleRules";
 import ErrorMetadataPanel from "../ErrorMetadataPanel";
 import { SharedIssueContext } from "../../sharedIssueContext";
 import { useErrorFeedStore } from "../../store";
@@ -55,6 +56,23 @@ const shared = {
     co_occurring_issues: [],
   },
 };
+
+describe("ErrorMetadataPanel layout", () => {
+  it("takes the phone's width and stays a 268 px column from 900 px", () => {
+    const { container } = render(
+      <SharedIssueContext.Provider value={shared}>
+        <ErrorMetadataPanel error={error} />
+      </SharedIssueContext.Provider>,
+    );
+    const rules = rulesOf(container.firstElementChild);
+    expect(rules.base.width).toBe("100%");
+    expect(rules.base["overflow-y"]).toBe("visible");
+    expect(rules[MD_UP].width).toBe("268px");
+    expect(rules[MD_UP]["overflow-y"]).toBe("auto");
+    expect(rules.base["border-width"]).toBe("1px 0 0");
+    expect(rules[MD_UP]["border-width"]).toBe("0 0 0 1px");
+  });
+});
 
 describe("ErrorMetadataPanel on a shared issue", () => {
   it("shows triage and metadata as text with no editing or Linear actions", () => {

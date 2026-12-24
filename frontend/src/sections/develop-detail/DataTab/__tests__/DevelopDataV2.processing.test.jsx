@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { MemoryRouter, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AllCommunityModule, ModuleRegistry } from "ag-grid-community";
@@ -768,6 +768,109 @@ describe("DevelopDataV2 select all when the filters change", () => {
     });
     await advance(250);
     expect(stored()).toEqual(ALL_BUT_ONE);
+  });
+});
+
+describe("DevelopDataV2 cells of the dataset page", () => {
+  let rowMeta;
+  let search;
+  const Probe = () => {
+    [search] = useSearchParams();
+    return null;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    gridState.api = null;
+    server.requests = [];
+    server.columns = COLUMNS;
+    server.isDone = () => true;
+    server.delayMs = () => 0;
+    rowMeta = { status: "draft" };
+    getMock.mockReset();
+    // attach_row_meta (dataset_grid_rows.py) sets a row's status, splits,
+    // source and times there.
+    getMock.mockImplementation(async (url, config) => {
+      const answer = await detailResponse(url, config);
+      answer.data.result.table?.forEach((row, order) => {
+        Object.assign(row, { order, row_meta: { ...rowMeta } });
+      });
+      return answer;
+    });
+  });
+
+  afterEach(() => {
+    act(() => gridState.api?.deselectAll());
+    useDevelopSelectedRowsStore.setState({
+      selectAll: false,
+      toggledNodes: [],
+    });
+    vi.useRealTimers();
+  });
+
+  const openPage = async () => {
+    const client = createClient();
+    const view = renderGrid(client, { versioned: true, extra: <Probe /> });
+    await advance(1000);
+    const cell = (colId) =>
+      view.container.querySelector(`[row-id="row-1"] [col-id="${colId}"]`);
+    expect(cell("col-a")).not.toBeNull();
+    return { client, cell };
+  };
+
+  it("redraws the system cells of a row that was read again", async () => {
+    const { client, cell } = await openPage();
+    // Row is the one system cell this narrow test grid draws.
+    const shown = (status) =>
+      cell("system:order").querySelector(
+        `[data-testid="row-status-${status}"]`,
+      );
+    expect(shown("draft")).not.toBeNull();
+
+    rowMeta = { status: "needs_review" };
+    await client.invalidateQueries({ refetchType: "none" });
+    act(() => gridState.api.refreshServerSide({ purge: false }));
+    await advance(1000);
+    expect(gridState.api.getRowNode("row-1").data.row_meta).toEqual(rowMeta);
+    expect(shown("needs_review")).not.toBeNull();
+    expect(shown("draft")).toBeNull();
+  });
+
+  it("ticks the row with Space, and keeps letters from starting an edit", async () => {
+    const { cell } = await openPage();
+    const press = (key) => fireEvent.keyDown(cell("col-a"), { key });
+    act(() => {
+      // Cancelled: the page does not scroll.
+      expect(press(" ")).toBe(false);
+    });
+    expect(gridState.api.getRowNode("row-1").isSelected()).toBe(true);
+    act(() => {
+      press(" ");
+    });
+    expect(gridState.api.getRowNode("row-1").isSelected()).toBe(false);
+    act(() => {
+      press("a");
+    });
+    expect(gridState.api.getEditingCells()).toEqual([]);
+  });
+
+  // RenderMeta's strip: time, tokens and cost, then the copy icon.
+  it("opens the row from the time and tokens of a cell, not from their copy icon", async () => {
+    const { cell } = await openPage();
+    const strip = document.createElement("div");
+    strip.className = "render-meta";
+    const time = strip.appendChild(document.createElement("span"));
+    const copy = strip.appendChild(document.createElement("div"));
+    copy.className = "render-meta-copy";
+    cell("col-a").appendChild(strip);
+
+    fireEvent.click(copy);
+    await advance(500);
+    expect(search.get("row")).toBeNull();
+
+    fireEvent.click(time);
+    await advance(500);
+    expect(search.get("row")).toBe("row-1");
   });
 });
 

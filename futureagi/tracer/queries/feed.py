@@ -2437,9 +2437,10 @@ def _get_trace_totals(
 def _get_trace_totals_batch(
     trace_ids: list[str], project_id: str | None = None
 ) -> dict:
-    """Return {trace_id_str: (latency, prompt, completion)} aggregated from spans.
+    """Return {trace_id_str: (latency, prompt, completion)}: the root span's
+    latency and the spans' summed tokens.
 
-    Summed CH-side — three ints per trace come back, not the span payloads.
+    Worked out CH-side — three ints per trace come back, not the span payloads.
     ``project_id`` (optional) prunes the scan by primary-key prefix.
     """
     if not trace_ids:
@@ -3545,7 +3546,7 @@ def _fetch_traces_aggregates(
     if avg_score is None and member_session_ids:
         avg_score = _avg_session_eval_score(member_session_ids, project_id=project_id)
 
-    # Latency percentiles: sum(latency_ms) per trace via CH batch helper.
+    # Latency percentiles: each trace's root latency via CH batch helper.
     totals_by_trace = _get_trace_totals_batch(trace_ids, project_id)
     per_trace_latency: list[int] = [
         t[0] for t in totals_by_trace.values() if t[0] is not None

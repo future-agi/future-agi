@@ -9,10 +9,12 @@ import {
   generateCompareEvalData,
   getChartData,
   getPassFailChartData,
+  readCompareEvalStats,
 } from "src/sections/develop-detail/DatasetSummaryTab/chartData";
 import CompareDatasetSummaryIcon from "src/sections/develop-detail/DatasetSummaryTab/CompareDatasetSummaryIcon";
 import { useParams } from "react-router";
 import { useSelectedExecutionsStore } from "../states";
+import SummaryReadError from "src/sections/develop-detail/DatasetSummaryTab/SummaryReadError";
 import EvalsCardLoading from "src/sections/develop-detail/DatasetSummaryTab/Loaders/EvalsCardLoading";
 import { OutputTypes } from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import { buildRadarData } from "./radarData";
@@ -62,7 +64,7 @@ const TestAnalyticsEvalsCard = (props) => {
     [selectedExecutions],
   );
 
-  const { data, isPending } = useQuery({
+  const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: ["test-compare-summary", testId, executionIds],
     queryFn: () => {
       return axios.get(endpoints.testExecutions.compareSummary(testId), {
@@ -71,7 +73,7 @@ const TestAnalyticsEvalsCard = (props) => {
         },
       });
     },
-    select: (data) => data?.data?.result || {},
+    select: (data) => readCompareEvalStats(data?.data?.result),
     staleTime: 1000,
     refetchOnMount: true,
     enabled: executionIds?.length > 0,
@@ -82,10 +84,10 @@ const TestAnalyticsEvalsCard = (props) => {
       if (isCompare) {
         return generateCompareEvalData(data || {});
       } else {
-        return data?.[selectedExecutions[0].id] || [];
+        return data?.[selectedExecutions[selectedIndex]?.id] || [];
       }
     }
-  }, [data, isCompare, isPending]);
+  }, [data, isCompare, isPending, selectedExecutions, selectedIndex]);
 
   const redarChart = useMemo(
     () => buildRadarData({ data, graphData, isCompare }),
@@ -118,6 +120,15 @@ const TestAnalyticsEvalsCard = (props) => {
         }}
       >
         <EvalsCardLoading isCompare />
+      </Box>
+    );
+  }
+
+  // A failed read is not an empty one.
+  if (isError && !data) {
+    return (
+      <Box sx={{ flex: 1, padding: "12px" }}>
+        <SummaryReadError label="Evaluations" error={error} onRetry={refetch} />
       </Box>
     );
   }
@@ -336,10 +347,10 @@ const TestAnalyticsEvalsCard = (props) => {
                   name: item.name,
                   average:
                     item.output_type == "choices"
-                      ? item.total_choices_avg
+                      ? item.totalChoicesAvg
                       : item.output_type == "Pass/Fail"
-                        ? item.total_pass_rate || 0
-                        : item.total_avg || 0,
+                        ? item.totalPassRate || 0
+                        : item.totalAvg || 0,
                   isNumericEval:
                     item.output_type == OutputTypes.NUMERIC
                       ? true
@@ -413,15 +424,18 @@ const TestAnalyticsEvalsCard = (props) => {
                 fontWeight={"fontWeightSemiBold"}
                 color="status.info.fg"
               >
-                There are no common columns to compare
+                {isCompare
+                  ? "No evaluation results to compare"
+                  : "No evaluation results for this execution"}
               </Typography>
               <Typography
                 typography={"s3"}
                 fontWeight={"fontWeightRegular"}
                 color="status.info.fg"
               >
-                {"We've"} summarized each dataset. Please select one to view and
-                compare individually.
+                {isCompare
+                  ? "Run an evaluation on these executions to compare their scores here."
+                  : "Run an evaluation on it to see its scores here."}
               </Typography>
             </Box>
           </ShowComponent>

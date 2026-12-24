@@ -91,6 +91,42 @@ describe("AddVersionDialog", () => {
     );
   });
 
+  // `preflight_status` is null for a version made before versions were checked
+  // (test_harness_versioning_api.py): the server lets a checked one replace it.
+  it.each([
+    [null, /v3 becomes production as soon as its check passes/],
+    ["legacy", /then you can set it as production/],
+    ["passed", /then you can set it as production/],
+  ])(
+    "says who decides on production when the current version's check is %s",
+    async (status, words) => {
+      const { mapVersionDetail } = await vi.importActual(
+        "src/api/agents/agentDetail",
+      );
+      mockVersion.current = {
+        isLoading: false,
+        isError: false,
+        data: mapVersionDetail({
+          id: "ver-2",
+          version_number: 2,
+          status: "active",
+          is_active: true,
+          preflight_status: status,
+          configuration_snapshot: { description: "live prompt" },
+        }),
+      };
+      renderDialog(LIVE_AGENT);
+      expect(screen.getByText(words)).toBeInTheDocument();
+    },
+  );
+
+  it("says that the version becomes production when none is", () => {
+    renderDialog();
+    expect(
+      screen.getByText(/v3 becomes production as soon as its check passes/),
+    ).toBeInTheDocument();
+  });
+
   it("shows a spinner while the production version loads", () => {
     mockVersion.current = { isLoading: true, isError: false };
     renderDialog(LIVE_AGENT);
@@ -165,7 +201,11 @@ describe("AddVersionDialog", () => {
     const saveDraft = ({ upToDate = false } = {}) => {
       mockMutate.mockImplementation((_body, { onSuccess }) =>
         onSuccess({
-          version: { id: "ver-3", version_name_display: "v3", is_active: false },
+          version: {
+            id: "ver-3",
+            version_name_display: "v3",
+            is_active: false,
+          },
           up_to_date: upToDate,
         }),
       );
@@ -183,9 +223,9 @@ describe("AddVersionDialog", () => {
       const onClose = saveDraft();
 
       expect(onClose).not.toHaveBeenCalled();
-      expect(screen.getByTestId("add-version-not-production")).toHaveTextContent(
-        "v3 is not in production",
-      );
+      expect(
+        screen.getByTestId("add-version-not-production"),
+      ).toHaveTextContent("v3 is not in production");
       expect(forBuildsButton()).toBeEnabled();
       expect(mockSetProduction).not.toHaveBeenCalled();
     });
@@ -288,7 +328,11 @@ describe("AddVersionDialog", () => {
     it("keeps the choice when production changes while it is open", () => {
       mockMutate.mockImplementation((_body, { onSuccess }) =>
         onSuccess({
-          version: { id: "ver-3", version_name_display: "v3", is_active: false },
+          version: {
+            id: "ver-3",
+            version_name_display: "v3",
+            is_active: false,
+          },
           up_to_date: false,
         }),
       );
@@ -315,9 +359,9 @@ describe("AddVersionDialog", () => {
       );
 
       expect(screen.queryByRole("progressbar")).toBeNull();
-      expect(screen.getByTestId("add-version-not-production")).toHaveTextContent(
-        "v3 is not in production",
-      );
+      expect(
+        screen.getByTestId("add-version-not-production"),
+      ).toHaveTextContent("v3 is not in production");
       expect(forBuildsButton()).toBeEnabled();
       expect(onClose).not.toHaveBeenCalled();
     });
@@ -349,15 +393,19 @@ describe("AddVersionDialog", () => {
       );
       act(() =>
         finish.onSuccess({
-          version: { id: "ver-3", version_name_display: "v3", is_active: false },
+          version: {
+            id: "ver-3",
+            version_name_display: "v3",
+            is_active: false,
+          },
           up_to_date: false,
         }),
       );
 
       expect(screen.queryByRole("progressbar")).toBeNull();
-      expect(screen.getByTestId("add-version-not-production")).toHaveTextContent(
-        "v3 is not in production",
-      );
+      expect(
+        screen.getByTestId("add-version-not-production"),
+      ).toHaveTextContent("v3 is not in production");
       expect(forBuildsButton()).toBeEnabled();
       expect(onClose).not.toHaveBeenCalled();
     });
@@ -405,7 +453,9 @@ describe("AddVersionDialog", () => {
 
       fireEvent.click(forBuildsButton());
 
-      expect(mockSetProduction.mock.calls[0][0]).toEqual({ versionId: "ver-3" });
+      expect(mockSetProduction.mock.calls[0][0]).toEqual({
+        versionId: "ver-3",
+      });
       expect(onClose).toHaveBeenCalled();
       expect(mockSnackbar).toHaveBeenCalledWith(
         "v3 is now in production; builds use it",

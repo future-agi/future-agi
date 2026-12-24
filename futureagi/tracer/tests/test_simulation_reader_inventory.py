@@ -2562,8 +2562,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             BY_ID_ALONE,
             CHILDREN_ERROR_FEED_LATENCY,
             why=(
-                "error-feed latency sums every span of the given traces, children "
-                "included"
+                "error-feed tokens sum every span of the given traces, children "
+                "included; latency is the root span's"
             ),
         ),
         "CHSpanReader.trace_aggregate": _READS_THE_IDS_IT_IS_GIVEN,

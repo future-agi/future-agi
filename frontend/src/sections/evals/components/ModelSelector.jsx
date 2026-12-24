@@ -886,7 +886,10 @@ const ModelSelector = ({
   const { data: connectorsData } = useQuery({
     queryKey: ["eval-mcp-connectors", falconConnectorsAvailable],
     queryFn: () =>
-      fetchConnectors({ includeLegacy: falconConnectorsAvailable }),
+      fetchConnectors({
+        includeLegacy: falconConnectorsAvailable,
+        quiet: true,
+      }),
     staleTime: 60000,
     enabled: !isPrototypeMode(),
     placeholderData: (previousData) => previousData,

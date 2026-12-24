@@ -24,13 +24,15 @@ ActionLock.propTypes = {
  * them, or run saved evaluators. Each action shows only when its handler is
  * given; with none, nothing renders. Instant eval and Insights are
  * Enterprise: without them an action is marked and still opens, onto the
- * upgrade gate its page shows.
+ * upgrade gate its page shows. With `addEvaluatorsDisabledReason` that action
+ * stays listed, switched off, and says why in place of its detail.
  */
 export default function EvaluateMenu({
   unit,
   onAsk,
   onFindPatterns,
   onAddEvaluators,
+  addEvaluatorsDisabledReason,
   onScoreAnalytics,
 }) {
   const [anchor, setAnchor] = useState(null);
@@ -57,7 +59,10 @@ export default function EvaluateMenu({
       key: "evaluators",
       icon: "solar:list-check-linear",
       title: "Add evaluators",
-      detail: "Run saved evaluators on this view, once or continuously.",
+      detail:
+        addEvaluatorsDisabledReason ||
+        "Run saved evaluators on this view, once or continuously.",
+      disabled: Boolean(addEvaluatorsDisabledReason),
       onClick: onAddEvaluators,
     },
     onScoreAnalytics && {
@@ -111,7 +116,9 @@ export default function EvaluateMenu({
         {actions.map((action) => (
           <MenuItem
             key={action.key}
+            disabled={action.disabled}
             onClick={() => {
+              if (action.disabled) return;
               setAnchor(null);
               action.onClick();
             }}
@@ -166,5 +173,6 @@ EvaluateMenu.propTypes = {
   onAsk: PropTypes.func,
   onFindPatterns: PropTypes.func,
   onAddEvaluators: PropTypes.func,
+  addEvaluatorsDisabledReason: PropTypes.string,
   onScoreAnalytics: PropTypes.func,
 };

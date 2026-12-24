@@ -1,7 +1,7 @@
 // The one pairwise vote of the drawer (keys and key text).
 import { describe, expect, it } from "vitest";
 import { pairwiseOptions } from "src/sections/develop-detail/Review/reviewModel";
-import { myPairVotes, pairVoteKey, voteKeysBlocked } from "../usePairVote";
+import { voteKeysBlocked } from "../usePairVote";
 
 describe("pair vote", () => {
   it("keys 1 / 2 / 3 are baseline better / tie / candidate better (unblinded)", () => {
@@ -11,13 +11,6 @@ describe("pair vote", () => {
       ["2", "tie", "Tie"],
       ["3", "B", "#2B is better"],
     ]);
-  });
-  it("shares one session map between the Review and Compare tabs", () => {
-    const k = pairVoteKey("a", "b", "e1");
-    expect(k).toBe("a|b|e1");
-    myPairVotes.set(k, { choice: "B" });
-    expect(myPairVotes.get("a|b|e1").choice).toBe("B");
-    myPairVotes.delete(k);
   });
   it("never fires inside text fields or open lists", () => {
     const input = document.createElement("input");

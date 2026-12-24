@@ -134,6 +134,8 @@ const WorkbenchProvider = ({ children }) => {
     promptIdRef.current = id;
   }
   const createDraftPromiseRef = useRef(null);
+  // The folder the new prompt was started from.
+  const promptFolderRef = useRef(null);
   const mountedRef = useRef(false);
   // Own waits by column identity, not position: Compare can move the columns
   // or replace them while a draft is being created.
@@ -771,6 +773,9 @@ const WorkbenchProvider = ({ children }) => {
     }
     promptIdRef.current = "new";
     createDraftPromiseRef.current = null;
+    // Read now: writing the selected versions into the URL below drops
+    // location.state, long before the first edit creates the draft.
+    promptFolderRef.current = location.state?.promptFolder;
     setPromptName("");
     setSelectedVersions([
       {
@@ -820,7 +825,7 @@ const WorkbenchProvider = ({ children }) => {
       if (createDraftPromiseRef.current) {
         return createDraftPromiseRef.current;
       }
-      const promptFolder = location?.state?.promptFolder;
+      const promptFolder = promptFolderRef.current;
       const body = {
         ...createDraftPayload,
         ...(promptFolder &&

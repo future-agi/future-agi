@@ -40,7 +40,8 @@ import { joinAnd } from "./rescoreWords";
 
 /**
  * One rerun-cells body per experiment: the evals each run names
- * (`evalIdsOf(run)`), the runs, and the rows when it is a selection.
+ * (`evalIdsOf(run)`) and the stored runs (`source_ids`), or their cells when
+ * it is a selection of rows. The server refuses any other field.
  */
 export function rescoreBodies({
   runs = [],
@@ -48,7 +49,6 @@ export function rescoreBodies({
   rowIds,
   errorPolicy,
   datasetVersion,
-  storedOutputs = false,
 }) {
   const byExp = new Map();
   runs.forEach((r) => {
@@ -63,7 +63,7 @@ export function rescoreBodies({
     };
     ids.forEach((id) => cur.user_eval_metric_ids.add(id));
     cur.run_ids.push(r.run_id);
-    if (storedOutputs && rowIds) {
+    if (rowIds?.length) {
       cur.cells.push(
         ...rowIds.map((exampleId) => ({
           column_id: r.output_column_id,
@@ -76,26 +76,20 @@ export function rescoreBodies({
   });
   return [...byExp.entries()].map(([experimentId, b]) => ({
     experimentId,
-    body: storedOutputs
+    body: errorPolicy
       ? {
-          user_eval_metric_ids: [...b.user_eval_metric_ids],
-          ...(rowIds ? { cells: b.cells } : { source_ids: b.run_ids }),
+          eval_ids: [...b.user_eval_metric_ids],
+          run_ids: b.run_ids,
+          error_policy: errorPolicy,
         }
-      : errorPolicy
-        ? {
-            eval_ids: [...b.user_eval_metric_ids],
-            run_ids: b.run_ids,
-            error_policy: errorPolicy,
-          }
-        : {
-            user_eval_metric_ids: [...b.user_eval_metric_ids],
-            run_ids: b.run_ids,
-            ...(rowIds?.length ? { row_ids: rowIds } : {}),
-            // HO R6: score on the rows of a newer dataset version.
-            ...(Number.isInteger(datasetVersion)
-              ? { dataset_version: datasetVersion }
-              : {}),
-          },
+      : {
+          user_eval_metric_ids: [...b.user_eval_metric_ids],
+          ...(rowIds?.length ? { cells: b.cells } : { source_ids: b.run_ids }),
+          // HO R6: score on the rows of a newer dataset version.
+          ...(Number.isInteger(datasetVersion)
+            ? { dataset_version: datasetVersion }
+            : {}),
+        },
     // A policy change goes to run-evaluations (rerun-cells needs eval ids).
     path: errorPolicy ? "runEvaluation" : "reRunExperimentCell",
   }));
@@ -118,10 +112,16 @@ const post = (list, extra = {}) =>
  * server counts the judge calls, writes nothing), merged per experiment; a
  * re-score on vN goes ahead only when the plan is vN's (HO R6). A door that
  * must know first whether the server would do it (Re-score on vN) reads
- * the same plan.
+ * the same plan. A request whose route has no dry run (`estimate: false`)
+ * is left out: it would start. The key of a send is the send's own.
  */
 export const planRescore = (r) =>
-  post(r.posts ?? rescoreBodies(r), { dry_run: true }).then((res) =>
+  post(
+    (r.posts ?? rescoreBodies(r))
+      .filter((entry) => entry.estimate !== false)
+      .map(({ headers: _headers, ...entry }) => entry),
+    { dry_run: true },
+  ).then((res) =>
     versionPlanGuard(
       mergeRescorePlans(res.map((x) => x?.data?.result?.plan ?? null)),
       r.datasetVersion,
@@ -154,10 +154,7 @@ export function useRescore({ datasetId, onDone } = {}) {
   const settleRef = useRef(null);
   // Two quick presses of the confirm send one request.
   const sendingRef = useRef(false);
-  const bodies = useMemo(
-    () => (req ? req.posts ?? rescoreBodies(req) : []),
-    [req],
-  );
+  const bodies = useMemo(() => req?.posts ?? [], [req]);
   // The runs the confirm names: the caller's, else the plan's; once the
   // plan answers, each carries the label its new run will get.
   const shownRuns = useMemo(() => {
@@ -208,23 +205,31 @@ export function useRescore({ datasetId, onDone } = {}) {
 
   const request = useCallback(
     (r) => {
-      if (!r?.runs?.length && !r?.posts?.length)
-        return Promise.resolve({ cancelled: true });
-      if (r.storedOutputs && r.rowIds && !r.rowIds.length)
-        return Promise.resolve({ cancelled: true });
       // Freeze selection and identity once, including after an unknown outcome.
-      // The rerun endpoint has no side-effect-free estimate contract.
-      const next =
-        r.storedOutputs && !r.posts
-          ? {
-              ...r,
-              estimate: false,
-              posts: rescoreBodies(r).map((entry) => ({
-                ...entry,
-                headers: { "Idempotency-Key": crypto.randomUUID() },
-              })),
-            }
-          : r;
+      const posts = r?.posts ?? [
+        ...rescoreBodies(r ?? {}).map((entry) => ({
+          ...entry,
+          headers: { "Idempotency-Key": crypto.randomUUID() },
+        })),
+        ...(r?.uploads ?? []),
+      ];
+      // Nothing to send is said, never an unanswered click.
+      if (!posts.length || (r.rowIds && !r.rowIds.length)) {
+        notify(
+          r?.rowIds && !r.rowIds.length
+            ? "Select the rows to score first."
+            : r?.reason ?? "There is nothing to re-score on these runs.",
+          { variant: "info", key: "rescore" },
+        );
+        return Promise.resolve({ cancelled: true });
+      }
+      const next = {
+        ...r,
+        posts,
+        ...(posts.every((entry) => entry.estimate === false)
+          ? { estimate: false }
+          : {}),
+      };
       settle({ cancelled: true });
       return new Promise((resolve) => {
         settleRef.current = resolve;
@@ -397,6 +402,21 @@ export function useRescore({ datasetId, onDone } = {}) {
                     ? cost.text
                     : "Counting judge calls…"}
             </Typography>
+            {!noCount && bodies.some((entry) => entry.estimate === false) ? (
+              <Typography typography="s2" color="text.secondary">
+                Uploaded results are scored too; their judge calls can&apos;t be
+                counted before this starts.
+              </Typography>
+            ) : null}
+            {req.reason ? (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="rescore-left-out"
+              >
+                {`Left out: ${req.reason}`}
+              </Typography>
+            ) : null}
             {plan?.error && !refused ? (
               <Typography
                 typography="s2"

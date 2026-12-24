@@ -57,7 +57,9 @@ describe("knowledge base ProcessingStatusCell", () => {
   it("renders a Retry indexing button for failed rows when onRetry is supplied", () => {
     const onRetry = vi.fn();
     const row = { id: "file-1", error: "Embedding service unavailable" };
-    render(<ProcessingStatusCell value="Failed" data={row} onRetry={onRetry} />);
+    render(
+      <ProcessingStatusCell value="Failed" data={row} onRetry={onRetry} />,
+    );
 
     const retryBtn = screen.getByRole("button", { name: "Retry indexing" });
     fireEvent.click(retryBtn);
@@ -101,6 +103,16 @@ describe("knowledge base ProcessingStatusCell", () => {
 
     expect(screen.getByText("Some rows failed")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry indexing" })).toBeNull();
+  });
+
+  it("says that a knowledge base created without files has none yet", () => {
+    const row = listRow({ status: "NotStarted", error: null });
+    render(
+      <ProcessingStatusCell value="NotStarted" data={row} onRetry={vi.fn()} />,
+    );
+
+    expect(screen.getByText("No files yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("keeps the retry for a knowledge base with failed files", () => {

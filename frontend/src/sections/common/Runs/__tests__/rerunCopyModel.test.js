@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   RERUN_TOOLTIP,
+  experimentText,
   leaderboardRerunBody,
   leaderboardRerunFailedBody,
   nextRunLabel,
@@ -64,6 +65,29 @@ describe("W1-1 rerun copy", () => {
     ).toBe(
       "#1A run again on every row (20 rows) as new runs: #1A·2. #1A keeps its results. The other runs keep theirs: Future AGI cannot start them again.",
     );
+  });
+
+  it("runs named as the server does (#14) promise no number", () => {
+    const runs = [{ label: "#14" }, { label: "#13" }];
+    const [one] = runs;
+    const said = [
+      rerunAllBody({ allLine: "4 rows", runs }),
+      rerunSomeBody({ runs }),
+      rerunFailedBody({ runs }),
+      rerunFailedBody({ runs: [one] }),
+      rerunChangedBody({ runs }),
+      rerunRunBody(one),
+    ];
+    expect(said).toEqual([
+      "Every run runs again on every row (4 rows) as a new run. #14 and #13 keep their results.",
+      "#14 and #13 run again on every row as new runs. #14 and #13 keep their results. The other runs keep theirs: Future AGI cannot start them again.",
+      "Only the rows that failed a check or errored run again, in new runs. The rows that passed are carried over from #14 and #13, so the new runs are complete and #14 and #13 stay as they were.",
+      "Only the rows that failed a check or errored run again, in a new run. The rows that passed are carried over from #14, so the new run is complete and #14 stays as it was.",
+      "Each runs again on every row as a new run; the other runs keep their results.",
+      "Every example runs again in a new run. #14 keeps its results.",
+    ]);
+    expect(experimentText("Two endpoints")).toBe("“Two endpoints”");
+    expect(experimentText(" ")).toBe("this experiment");
   });
 
   it("the toasts", () => {

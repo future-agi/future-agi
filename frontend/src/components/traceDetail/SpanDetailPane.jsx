@@ -89,6 +89,10 @@ import ScoresListSection from "src/components/ScoresListSection/ScoresListSectio
 import { normalizeTags } from "./tagUtils";
 import TagChip from "./TagChip";
 import ProjectTagInput from "./ProjectTagInput";
+import AddEvalsButton from "./AddEvalsButton";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import EvalsTabView, { collectAllEvalsFromEntry } from "./EvalsTabView";
 import EvalRollupBreakdown from "./EvalRollupSection/EvalRollupBreakdown";
 import { openFixWithFalcon } from "src/sections/falcon-ai/helpers/openFixWithFalcon";
@@ -1262,6 +1266,8 @@ const InlineTagsRow = ({
 }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
+  // The server refuses a Viewer every change of the tags.
+  const isViewer = !useCanStartRuns();
 
   const normalized = useMemo(() => normalizeTags(tags), [tags]);
 
@@ -1304,7 +1310,7 @@ const InlineTagsRow = ({
           name={tag.name}
           color={tag.color}
           size="small"
-          readOnly={readOnly}
+          readOnly={readOnly || isViewer}
           onRemove={() => persist(normalized.filter((_, i) => i !== idx))}
           onColorChange={(c) =>
             persist(
@@ -1342,14 +1348,17 @@ const InlineTagsRow = ({
             />
           </Box>
         ) : (
-          <Button
-            size="small"
-            variant="text"
-            startIcon={<Iconify icon="solar:add-linear" width={11} />}
-            onClick={() => setIsAdding(true)}
-          >
-            tag
-          </Button>
+          <ViewerLock locked={isViewer} title={viewerCant("add tags")}>
+            <Button
+              size="small"
+              variant="text"
+              startIcon={<Iconify icon="solar:add-linear" width={11} />}
+              disabled={isViewer}
+              onClick={() => setIsAdding(true)}
+            >
+              tag
+            </Button>
+          </ViewerLock>
         ))}
     </Stack>
   );
@@ -2588,6 +2597,11 @@ const SpanDetailPane = ({
             emptyMessage="No evaluations for this span or its children"
             showErrorLocalization={!readOnly}
             showFixWithFalcon={!readOnly}
+            addEvalsAction={
+              readOnly ? null : (
+                <AddEvalsButton projectId={projectId} span={span} />
+              )
+            }
             onFixWithFalcon={({ level, ev, failingEvals, allEvals }) => {
               const traceId = span?.trace;
               if (level === "eval" && ev) {

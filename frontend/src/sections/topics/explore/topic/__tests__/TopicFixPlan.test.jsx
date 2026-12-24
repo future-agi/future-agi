@@ -315,6 +315,9 @@ describe("an alert already on the topic", () => {
         "This topic is hidden, so no alert can watch it. Show the topic first.",
       ),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Save alert" }),
+    ).toBeDisabled();
   });
 });
 

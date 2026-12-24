@@ -18,6 +18,8 @@ import { formatFileSize } from "src/utils/utils";
 import { NUMBER_OF_ROWS_THAT_CAN_BE_SELECTED } from "./utils";
 import logger from "src/utils/logger";
 import { APP_CONSTANTS } from "src/utils/constants";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 
 const cellCenterStyle = {
   display: "flex",
@@ -103,6 +105,10 @@ const SheetTableView = forwardRef((props, ref) => {
     [knowledgeId, retryFileIndexing],
   );
 
+  const { role } = useAuthContext();
+  const canWrite = role
+    ? Boolean(RolePermission.KNOWLEDGE_BASE[PERMISSIONS.UPDATE][role])
+    : true;
   const columnDefs = useMemo(
     () => [
       {
@@ -132,7 +138,7 @@ const SheetTableView = forwardRef((props, ref) => {
           <ProcessingStatusCell
             value={params.value}
             data={params.data}
-            onRetry={handleRetryFile}
+            onRetry={canWrite ? handleRetryFile : undefined}
             retrying={isRetryingFile}
           />
         ),
@@ -164,7 +170,7 @@ const SheetTableView = forwardRef((props, ref) => {
           data ? <DownloadFileCell file={data} knowledgeId={knowledgeId} /> : null,
       },
     ],
-    [handleRetryFile, isRetryingFile, knowledgeId],
+    [canWrite, handleRetryFile, isRetryingFile, knowledgeId],
   );
 
   const defaultColDef = useMemo(

@@ -19,6 +19,7 @@ import {
   formatValue,
   formatWhen,
   leadEventId,
+  possibleRange,
   rolloutFor,
   rolloutText,
   timeOf,
@@ -483,7 +484,11 @@ export function forkChartModel(
   let band = null;
   let bandLabel = "";
   let lastPoint = null;
-  const normal = result?.change?.normal_band;
+  const normal = possibleRange(
+    result?.change?.normal_band,
+    points.map((p) => p.y),
+    unitOf(result),
+  );
   if (!change && isNumber(normal?.lo) && isNumber(normal?.hi)) {
     // The same-weekday range is read for the last point's weekday and hour.
     const weekly = normal.method === "same_weekday_4w";

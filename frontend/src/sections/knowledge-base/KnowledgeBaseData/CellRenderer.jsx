@@ -30,6 +30,10 @@ export const ProcessingStatusCell = ({
   // A knowledge base made from a dataset has rows and no files (only the
   // list sends the count). Retry reads failed files only: none to offer.
   const noFiles = data?.files_uploaded === 0;
+  let label = kbStatusLabel(value);
+  if (noFiles && value === "PartialCompleted") label = "Some rows failed";
+  // Created without files (the SDK can), which are added later.
+  if (noFiles && value === "NotStarted") label = "No files yet";
 
   return (
     <Box
@@ -45,11 +49,7 @@ export const ProcessingStatusCell = ({
       <StatusBadge
         status={STATUS_KEY[status] || "queued"}
         role={STATUS_ROLE[status]}
-        label={
-          noFiles && value === "PartialCompleted"
-            ? "Some rows failed"
-            : kbStatusLabel(value)
-        }
+        label={label}
       />
       {status === "Failed" && data?.error && (
         <CustomTooltip show={true} title={data.error} arrow>

@@ -1,7 +1,13 @@
 import { Suspense } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { HelmetProvider } from "react-helmet-async";
-import { Navigate, matchRoutes } from "react-router-dom";
+import {
+  MemoryRouter,
+  Navigate,
+  Route,
+  Routes,
+  matchRoutes,
+} from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import RoleProtection from "../../components/role-protection";
@@ -13,6 +19,12 @@ import { dashboardRoutes } from "../dashboard";
 // the page a settings route loads.
 vi.mock("src/pages/dashboard/settings/AIProviders", () => ({
   default: () => "Settings AI Providers page",
+}));
+// A workspace's page shows it for the current workspace only
+// (WorkspaceAIProviders.scope.test.jsx).
+vi.mock("src/contexts/WorkspaceContext", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useWorkspace: () => ({ currentWorkspaceId: "ws-1", isReady: true }),
 }));
 
 const CATCH_ALL = { path: "*" };
@@ -76,7 +88,17 @@ describe("Settings > AI Providers routes", () => {
       const page = leafRoute(WS_USER, url).element.props.children;
       render(
         <HelmetProvider>
-          <Suspense fallback={<div>Loading page</div>}>{page}</Suspense>
+          <MemoryRouter initialEntries={[url]}>
+            <Suspense fallback={<div>Loading page</div>}>
+              <Routes>
+                <Route path={ORG_URL} element={page} />
+                <Route
+                  path="/dashboard/settings/workspace/:workspaceId/ai-providers"
+                  element={page}
+                />
+              </Routes>
+            </Suspense>
+          </MemoryRouter>
         </HelmetProvider>,
       );
       expect(

@@ -1,22 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { useApiKeysStatus } from "src/api/model/api-keys";
+import { customModelsQuery } from "src/api/model/custom-models";
 import { useAuthContext } from "src/auth/hooks";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useManagedModelsStatus } from "src/sections/gateway/models/hooks/useManagedModels";
 import { setupReadiness } from "src/sections/gateway/onboarding/setupReadiness";
-import axios, { endpoints } from "src/utils/axios";
 import { RoutesName, showRoleSpecific } from "src/utils/rolePermissionMapping";
 
 // The organization's custom models (they show as key cards on Add keys).
 export function useCustomModels(options = {}) {
   return useQuery({
-    queryKey: ["customModals"],
-    queryFn: async () => {
-      const { data } = await axios.get(
-        endpoints.settings.customModal.getCustomModal,
-      );
-      return data;
-    },
+    ...customModelsQuery,
     select: (d) => d?.results || [],
     ...options,
   });

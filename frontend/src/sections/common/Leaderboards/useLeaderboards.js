@@ -13,7 +13,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { datasetRunsParams, fetchDatasetRuns } from "src/api/develop/runs";
 import { runsCatalogFor } from "src/sections/common/filters/runsScope";
 import { assignCompetitionRanks } from "./boardStats";
-import { columnOptions } from "./leaderboardModel";
+import { columnOptions, tellApart } from "./leaderboardModel";
 
 export const LEADERBOARDS_KEY = ["w5", "leaderboards"];
 
@@ -164,6 +164,9 @@ export function useCreateLeaderboard() {
   const done = useInvalidate();
   return useMutation({
     mutationFn: (body) => axios.post(endpoints.develop.w5.leaderboards, body),
+    // The form and the board show the server's own words where the person is;
+    // the app-wide toast would add a bare "Something went wrong" to them.
+    meta: { errorHandled: true },
     onSuccess: done,
   });
 }
@@ -174,6 +177,7 @@ export function useUpdateLeaderboard() {
   return useMutation({
     mutationFn: ({ id, ...patch }) =>
       axios.patch(endpoints.develop.w5.leaderboard(id), patch),
+    meta: { errorHandled: true },
     // Keep the open board's version current at once, so an Edit opened before
     // the refetch lands is not refused for the user's own change. Its rows
     // (several pages) stay until the refetch replaces them. The save resolves
@@ -248,8 +252,11 @@ export const SYSTEM_DEFS = [
   higher_is_better: false,
 }));
 
-/** Column options and the runs catalogue for the chosen datasets (R1). */
-export function useBoardOptions(datasetIds) {
+/**
+ * Column options and the runs catalogue for the chosen datasets (R1), whose
+ * names come from `datasets` (useBoardDatasets).
+ */
+export function useBoardOptions(datasetIds, datasets = []) {
   const params = datasetRunsParams({ include: "metrics,config" });
   const results = useQueries({
     queries: (datasetIds ?? []).map((id) => ({
@@ -274,7 +281,13 @@ export function useBoardOptions(datasetIds) {
   );
   return useMemo(() => {
     const data = results.map((r) => r.data).filter(Boolean);
-    const columns = columnOptions(
+    const runs = results.flatMap((r, i) =>
+      (r.data?.results ?? []).map((run) => ({
+        dataset_id: datasetIds[i],
+        ...run,
+      })),
+    );
+    const options = columnOptions(
       data.map((d) =>
         [...(d.metric_defs ?? []), ...SYSTEM_DEFS]
           .filter(
@@ -287,11 +300,10 @@ export function useBoardOptions(datasetIds) {
           })),
       ),
     );
-    const runs = results.flatMap((r, i) =>
-      (r.data?.results ?? []).map((run) => ({
-        dataset_id: datasetIds[i],
-        ...run,
-      })),
+    const names = new Map(datasets.map((d) => [d.id, d.name]));
+    const columns = tellApart(
+      options,
+      runs.map((run) => ({ ...run, dataset: names.get(run.dataset_id) })),
     );
     return {
       runs,

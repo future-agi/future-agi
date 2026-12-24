@@ -157,8 +157,9 @@ export default function TracesTab({ error }) {
     ...(isVoiceProject && agg.avg_turns != null
       ? [{ label: "Avg turns", value: Number(agg.avg_turns).toFixed(1) }]
       : []),
-    { label: "P50 duration", value: formatDuration(agg.p50_latency) },
-    { label: "P95 duration", value: formatDuration(agg.p95_latency) },
+    // The server sends 0 when no linked trace has a duration.
+    { label: "P50 duration", value: formatDuration(agg.p50_latency || null) },
+    { label: "P95 duration", value: formatDuration(agg.p95_latency || null) },
   ];
 
   return (

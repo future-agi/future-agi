@@ -23,6 +23,7 @@ import requests
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import (
+    DEFAULT_DB_ALIAS,
     DatabaseError,
     InterfaceError,
     OperationalError,
@@ -297,6 +298,7 @@ from model_hub.services.dataset_table_snapshot import (
     decode_dataset_table_cursor,
     encode_dataset_table_cursor,
 )
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.services.dataset_validators import cleanup_annotation_metadata
 from model_hub.services.derived_variable_service import (
     cleanup_derived_variables_for_column,
@@ -306,8 +308,14 @@ from model_hub.services.derived_variable_service import (
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.huggingface_access import hub_headers, organization_hub_token
-from model_hub.services.knowledge_base_scope import with_indexed_content
-from model_hub.services.row_activity_writes import row_activity_requests
+from model_hub.services.knowledge_base_scope import (
+    shown_knowledge_base_status,
+    with_indexed_content,
+)
+from model_hub.services.row_activity_writes import (
+    row_activity_requests,
+    row_activity_write,
+)
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
@@ -406,7 +414,7 @@ from tfc.ee_gates import strip_turing_from_config_options
 from tfc.routers import primary_required, uses_db
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import (
     limit_to_readable_workspace,
@@ -936,6 +944,13 @@ def _comparison_in_request_scope(request: Any, metadata: object) -> bool:
 # =============================================================================
 
 
+def _stored_value_infos(cell: Cell) -> Any:
+    """A cell's details: JSON text, or an object where a failed step (a usage
+    limit, a synthetic value) stored one."""
+    value_infos = cell.value_infos or {}
+    return json.loads(value_infos) if isinstance(value_infos, str) else value_infos
+
+
 def _process_other_datasets_impl(
     base_val,
     col_name,
@@ -959,7 +974,7 @@ def _process_other_datasets_impl(
                 )
                 if col_obj.source in dynamic_sources:
                     return None
-                value_infos = json.loads(cell.value_infos) if cell.value_infos else {}
+                value_infos = _stored_value_infos(cell)
                 metadata = {}
                 if isinstance(value_infos, dict):
                     metadata = value_infos.get("metadata") or {}
@@ -1061,11 +1076,7 @@ def _prepare_compare_dataset_impl(
                 main_cells = data_by_dataset[main_ds_id][base_val]
                 main_cell = main_cells.get(base_column_name)
                 if main_cell:
-                    value_infos = (
-                        json.loads(main_cell.value_infos)
-                        if main_cell.value_infos
-                        else {}
-                    )
+                    value_infos = _stored_value_infos(main_cell)
                     metadata = value_infos.get("metadata") or {}
                     if isinstance(metadata, str):
                         metadata = json.loads(metadata)
@@ -1444,6 +1455,7 @@ class AddRowsFromFile(CreateAPIView):
                         resolve(index, column, record[column.name])
                 prepared.update((column.name, column.data_type) for column in pending)
 
+            mark_dataset_updated(dataset.pk)
             return self._gm.success_response(
                 f"{data.shape[0]} Row(s) added successfully"
             )
@@ -1528,6 +1540,28 @@ class CloneDatasetView(APIView):
             if source_dataset.dataset_config.get("eval_recommendations", None) is None:
                 get_recommendations(source_dataset)
 
+            new_dataset = self._write_copy(
+                request, source_dataset, new_dataset_name, source_rows
+            )
+            return self._gm.success_response(
+                {
+                    "message": "Dataset cloned successfully",
+                    "dataset_id": str(new_dataset.id),
+                    "dataset_name": new_dataset.name,
+                }
+            )
+
+        except Exception as e:
+            logger.exception(f"Error in cloning the dataset: {str(e)}")
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_CLONE_DATASET")
+            )
+
+    @staticmethod
+    def _write_copy(request, source_dataset, new_dataset_name, source_rows):
+        """Write the new dataset with its rows, or nothing at all."""
+        # One transaction for the whole copy, without a savepoint for every row.
+        with row_activity_write(DEFAULT_DB_ALIAS):
             # Create new dataset
             new_dataset_id = uuid.uuid4()
             new_dataset = Dataset.objects.create(
@@ -1623,19 +1657,7 @@ class CloneDatasetView(APIView):
                 if cells_to_create:
                     Cell.objects.bulk_create(cells_to_create)
 
-            return self._gm.success_response(
-                {
-                    "message": "Dataset cloned successfully",
-                    "dataset_id": str(new_dataset.id),
-                    "dataset_name": new_dataset.name,
-                }
-            )
-
-        except Exception as e:
-            logger.exception(f"Error in cloning the dataset: {str(e)}")
-            return self._gm.internal_server_error_response(
-                get_error_message("FAILED_TO_CLONE_DATASET")
-            )
+        return new_dataset
 
 
 @row_activity_requests
@@ -1761,6 +1783,60 @@ class AddAsNewDataset(APIView):
                     call_log_row.save()
             # ---------------------------------------------------------
 
+            if exp_dataset:
+                new_dataset = self._write_copy(
+                    request,
+                    source_dataset,
+                    new_dataset_name,
+                    columns,
+                    experiment_columns=experiment_columns,
+                )
+            else:
+                new_dataset = self._write_copy(
+                    request,
+                    source_dataset,
+                    new_dataset_name,
+                    columns,
+                    source_columns_by_id=source_columns_by_id,
+                    source_rows=source_rows,
+                )
+            # Asks a model, so not while the copy's transaction is open.
+            get_recommendations(new_dataset)
+
+            # insert_embeddings_task.delay(dataset_id=str(new_dataset.id))
+            return self._gm.success_response(
+                {
+                    "message": "Created New Dataset Successsfully",
+                    "dataset_id": str(new_dataset.id),
+                    "dataset_name": new_dataset.name,
+                }
+            )
+
+        except Exception as e:
+            logger.exception(f"Error in Adding as New Dataset: {str(e)}")
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_CLONE_DATASET")
+            )
+
+    @staticmethod
+    def _write_copy(
+        request,
+        source_dataset,
+        new_dataset_name,
+        columns,
+        *,
+        experiment_columns=None,
+        source_columns_by_id=None,
+        source_rows=None,
+    ):
+        """Write the new dataset with its rows, or nothing at all.
+
+        ``experiment_columns`` are the columns of an experiment's run; a dataset
+        gives ``source_columns_by_id`` and ``source_rows`` instead.
+        """
+        exp_dataset = experiment_columns is not None
+        # One transaction for the whole copy, without a savepoint for every row.
+        with row_activity_write(DEFAULT_DB_ALIAS):
             # Create new dataset
             new_dataset_id = uuid.uuid4()
             if exp_dataset:
@@ -1855,8 +1931,6 @@ class AddAsNewDataset(APIView):
                     # Bulk create cells for better performance
                     if cells_to_create:
                         Cell.objects.bulk_create(cells_to_create)
-
-                get_recommendations(new_dataset)
 
             else:
                 list(source_dataset.columns.all())
@@ -2121,25 +2195,11 @@ class AddAsNewDataset(APIView):
                                 },
                             )
 
-                get_recommendations(new_dataset)
                 new_dataset.column_order = column_order
                 new_dataset.column_config = column_config
                 new_dataset.save(update_fields=["column_order", "column_config"])
 
-            # insert_embeddings_task.delay(dataset_id=str(new_dataset.id))
-            return self._gm.success_response(
-                {
-                    "message": "Created New Dataset Successsfully",
-                    "dataset_id": str(new_dataset.id),
-                    "dataset_name": new_dataset.name,
-                }
-            )
-
-        except Exception as e:
-            logger.exception(f"Error in Adding as New Dataset: {str(e)}")
-            return self._gm.internal_server_error_response(
-                get_error_message("FAILED_TO_CLONE_DATASET")
-            )
+        return new_dataset
 
 
 class ColumnConfigView(APIView):
@@ -4253,6 +4313,8 @@ class GetRowDataView(APIView):
     permission_classes = [IsAuthenticated]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
+    # Opening a row only reads: the POST body carries the table's filters.
+    @read_only_post
     @validated_request(
         request_serializer=DatasetRowDataRequestSerializer,
         responses={
@@ -6070,6 +6132,7 @@ class AddEmptyRowsView(APIView):
                         value=None,
                     )
 
+            mark_dataset_updated(dataset.pk)
             return self._gm.success_response(
                 f"Successfully added {num_rows} empty row(s)"
             )
@@ -6539,6 +6602,7 @@ class AddDataRowsView(APIView):
                     if cells_to_create:
                         Cell.objects.bulk_create(cells_to_create)
 
+            mark_dataset_updated(dataset.pk)
             return self._gm.success_response(f"Successfully added {len(rows)} row(s)")
 
         except Exception as e:
@@ -7432,6 +7496,7 @@ class UpdateCellValueView(APIView):
                 cell.status = CellStatus.PASS.value
 
             cell.save()
+            mark_dataset_updated(dataset_pk)
             # insert_embeddings_task.delay(cell_id=cell.id)
             return self._gm.success_response("Cell value updated successfully")
 
@@ -8785,9 +8850,9 @@ class GetEvalsListView(APIView):
             )
 
         if validated_data.get("eval_tags"):
-            eval_templates = eval_templates.filter(
-                eval_tags__overlap=validated_data.get("eval_tags")
-            )
+            from model_hub.utils.eval_list import with_any_tag
+
+            eval_templates = with_any_tag(eval_templates, validated_data["eval_tags"])
 
         run_evals = []
         # Fetch the fields we need for the picker's display:
@@ -8917,8 +8982,10 @@ class GetEvalsListView(APIView):
             user_evals = user_evals.filter(normalize_search_for_name(search_text))
 
         if validated_data.get("eval_tags"):
-            user_evals = user_evals.filter(
-                eval_tags__overlap=validated_data.get("eval_tags")
+            from model_hub.utils.eval_list import with_any_tag
+
+            user_evals = with_any_tag(
+                user_evals, validated_data["eval_tags"], "template__eval_tags"
             )
 
         user_evals_list = list(user_evals)
@@ -9005,9 +9072,9 @@ class GetEvalsListView(APIView):
             )
 
         if validated_data.get("eval_tags"):
-            eval_templates = eval_templates.filter(
-                eval_tags__overlap=validated_data.get("eval_tags")
-            )
+            from model_hub.utils.eval_list import with_any_tag
+
+            eval_templates = with_any_tag(eval_templates, validated_data["eval_tags"])
 
         run_evals = []
         # For user evals we need the full model instance (not .values())
@@ -9068,9 +9135,9 @@ class GetEvalsListView(APIView):
             )
 
         if validated_data.get("eval_tags"):
-            eval_templates = eval_templates.filter(
-                eval_tags__overlap=validated_data.get("eval_tags")
-            )
+            from model_hub.utils.eval_list import with_any_tag
+
+            eval_templates = with_any_tag(eval_templates, validated_data["eval_tags"])
 
         run_evals = []
         eval_templates = list(
@@ -15077,6 +15144,7 @@ class DuplicateRowsView(APIView):
             # Bulk create all new rows and cells
             Row.objects.bulk_create(new_rows)
             Cell.objects.bulk_create(new_cells)
+            mark_dataset_updated(dataset.pk)
 
             return self._gm.success_response(
                 {
@@ -15557,6 +15625,7 @@ class MergeDatasetView(APIView):
                 if new_cells:
                     Cell.objects.bulk_create(new_cells)
 
+            mark_dataset_updated(target_dataset.pk)
             return self._gm.success_response(
                 {
                     "message": "Datasets merged successfully",
@@ -15876,7 +15945,10 @@ class GetCompareDatasetRow(APIView):
                     base_cell_value = row_data[
                         str(base_columns[metadata.get("base_dataset_id")].id)
                     ]["cell_value"]
-                    row_info = dataset_info[base_cell_value]
+                    # Stored as JSON, where the key None is "null".
+                    row_info = dataset_info[
+                        "null" if base_cell_value is None else base_cell_value
+                    ]
                     base_values = {}
                     for dyn_col in dynamic_columns:
                         current_cell = cell_lookup.get(
@@ -15888,11 +15960,11 @@ class GetCompareDatasetRow(APIView):
                         )
                         # current_cell = cells.get(dataset=ds, column__name=dyn_col.name, row_id=row_info[str(ds.id)])
                         if current_cell:
-                            value_infos = (
-                                json.loads(current_cell.value_infos)
-                                if current_cell.value_infos
-                                else {}
-                            )
+                            # JSON text, or an object when the evaluation
+                            # failed before it ran.
+                            value_infos = current_cell.value_infos or {}
+                            if isinstance(value_infos, str):
+                                value_infos = json.loads(value_infos)
                             current_cell_metadata = value_infos.get("metadata") or {}
                             if isinstance(metadata, str):
                                 current_cell_metadata = json.loads(
@@ -15909,6 +15981,7 @@ class GetCompareDatasetRow(APIView):
                                 if str(dyn_col.dataset.id)
                                 != metadata.get("base_dataset_id")
                                 and dyn_col.source == dynamic_sources[0]
+                                and dyn_col.name in base_values
                                 else None
                             )
                             row_data[str(dyn_col.id)] = {
@@ -16055,9 +16128,7 @@ class CompareDatasetsView(APIView):
                     ) or Column.objects.get(dataset=ds, name=col_name)
                     if col_obj.source in dynamic_sources:
                         return None
-                    value_infos = (
-                        json.loads(cell.value_infos) if cell.value_infos else {}
-                    )
+                    value_infos = _stored_value_infos(cell)
                     metadata = {}
                     if isinstance(value_infos, dict):
                         metadata = value_infos.get("metadata") or {}
@@ -16278,11 +16349,7 @@ class CompareDatasetsView(APIView):
                     main_cells = data_by_dataset[main_ds_id][base_val]
                     main_cell = main_cells.get(base_column_name)
                     if main_cell:
-                        value_infos = (
-                            json.loads(main_cell.value_infos)
-                            if main_cell.value_infos
-                            else {}
-                        )
+                        value_infos = _stored_value_infos(main_cell)
                         metadata = value_infos.get("metadata") or {}
                         if isinstance(metadata, str):
                             metadata = json.loads(metadata)
@@ -16579,7 +16646,13 @@ class CompareDatasetsView(APIView):
                     base_cell_value = row_data[
                         str(base_columns[str(comparison_datasets[0].id)].id)
                     ]["cell_value"]
-                    row_info = dataset_info[base_cell_value]
+                    # A stored comparison comes from JSON, where the key None is
+                    # "null"; a new one still has None.
+                    row_info = dataset_info[
+                        "null"
+                        if base_cell_value is None and None not in dataset_info
+                        else base_cell_value
+                    ]
                     og_cell = cell_lookup.get(
                         (base_ds.id, dyn.name, row_info.get(str(base_ds.id)))
                     )
@@ -17012,7 +17085,13 @@ class CompareDatasetsView(APIView):
             logger.info(
                 f"Time taken to prepare column config: {time.time() - start_time} seconds"
             )
-            compare_json = {}
+            # Without a matching row nothing is stored to read back; the page
+            # still needs the columns and an empty table.
+            compare_json: dict[str, Any] = (
+                {}
+                if common_base_values
+                else {"column_config": column_config, "table": []}
+            )
 
             if len(common_base_values) > 0:
                 # Use ThreadPoolExecutor directly for complex objects that can't be serialized
@@ -17748,6 +17827,10 @@ class GetCompareEvalsListView(APIView):
             if eval_type == "user":
                 if not dataset_ids:
                     return self._gm.bad_request(get_error_message("MISSING_DATASET_ID"))
+                if _request_lacks_compare_scope(
+                    request
+                ) or not _datasets_in_request_scope(request, dataset_ids):
+                    return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
                 return self._get_user_evals(
                     request, dataset_ids, search_text=search_text
                 )
@@ -18536,6 +18619,13 @@ class CreateKnowledgeBaseView(APIView):
                     name=final_kb_name,
                     size=updated_size,
                     workspace=dataset.workspace if dataset else None,
+                    # The SDK creates one without files and adds them later:
+                    # nothing is being processed until then.
+                    status=(
+                        StatusType.PROCESSING.value
+                        if dataset or uploaded_files
+                        else StatusType.NOT_STARTED.value
+                    ),
                 )
 
                 created_files: dict[str, Any]
@@ -18667,6 +18757,7 @@ class CreateKnowledgeBaseView(APIView):
 
             with transaction.atomic():
                 kb_instance.name = kb_name if kb_name else kb_instance.name
+                kb_instance.status = shown_knowledge_base_status(kb_instance)
                 if files:
                     # All files valid - create records and start S3 upload
                     created_files = self.create_files_and_upload(
@@ -18677,6 +18768,8 @@ class CreateKnowledgeBaseView(APIView):
                         *Files.objects.filter(id__in=created_files["files"])
                     )
                     kb_instance.size = updated_size
+                    if kb_instance.status == StatusType.NOT_STARTED.value:
+                        kb_instance.status = StatusType.PROCESSING.value
 
                     # Schedule ingestion after transaction commits
                     schedule_kb_ingestion_on_commit(
@@ -18823,6 +18916,8 @@ class GetKnowledgeBaseDetailsView(APIView):
 
                 response = {}
                 data = serializer.data
+                for kb, entry in zip(kbs, data, strict=True):
+                    entry["status"] = shown_knowledge_base_status(kb)
                 col_type = {
                     "name": DataTypeChoices.TEXT.value,
                     "files_uploaded": DataTypeChoices.INTEGER.value,
@@ -19131,7 +19226,7 @@ class ExistingKnowledgeBaseView(APIView):
                 kb_status = StatusType.COMPLETED.value
             else:
                 kb_status = (
-                    kb_obj.status if kb_obj is not None else None
+                    shown_knowledge_base_status(kb_obj) if kb_obj is not None else None
                 ) or StatusType.NOT_STARTED.value
 
             response = {

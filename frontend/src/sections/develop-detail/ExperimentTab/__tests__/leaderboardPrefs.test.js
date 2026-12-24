@@ -146,12 +146,11 @@ describe("column catalog", () => {
   it("maps header-menu Group by to the board's group values", () => {
     const cols = columnCatalog(defs, runs);
     const groupable = cols.filter((c) => c.groupable).map((c) => c.id);
-    expect(groupable).toEqual(
-      expect.arrayContaining(["experiment", "dataset", "target"]),
-    );
-    expect(GROUP_BY_COLUMN.dataset).toBe("dataset_version");
-    expect(columnOfGroup("target_type")).toBe("target");
-    expect(columnOfGroup("model")).toBe(null);
+    // The server's list of runs carries no target, creator or version number.
+    expect(groupable).toEqual(["experiment", "status"]);
+    expect(GROUP_BY_COLUMN.status).toBe("status");
+    expect(columnOfGroup("status")).toBe("status");
+    expect(columnOfGroup("iteration")).toBe(null);
   });
 });
 

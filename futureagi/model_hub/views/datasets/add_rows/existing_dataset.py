@@ -18,6 +18,7 @@ from model_hub.serializers.develop_dataset_contracts import (
 )
 from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_schema import copied_rows_refusal
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.views.utils.dataset_limit import dataset_row_add_refusal
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
@@ -296,6 +297,7 @@ class AddRowsFromExistingView(APIView):
                 if new_cells:
                     Cell.objects.bulk_create(new_cells)
 
+            mark_dataset_updated(target_dataset.pk)
             return self._gm.success_response(
                 {
                     "message": "Rows Imported successfully",

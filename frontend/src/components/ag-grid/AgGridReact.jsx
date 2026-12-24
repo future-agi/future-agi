@@ -581,14 +581,24 @@ const CommunityAgGridReact = forwardRef(
             caches.menusByColId.get(String(column.getColId())) ??
             current.defaultColDef?.mainMenuItems ??
             current.getMainMenuItems;
-          if (source === undefined) return false;
+          // A filterable column without items of its own keeps the Community
+          // filter popup; any other gets AG Grid's default menu, as on
+          // Enterprise, where a column that can't be sorted has no sort items.
+          if (source === undefined && column.isFilterAllowed?.()) return false;
           const params = {
             api: gridApi,
             context: gridApi.getGridOption("context"),
             column,
             defaultItems: [...COMMUNITY_DEFAULT_MENU_ITEMS],
           };
-          const items = typeof source === "function" ? source(params) : source;
+          const items =
+            typeof source === "function"
+              ? source(params)
+              : source ??
+                params.defaultItems.filter(
+                  (item) =>
+                    !item.startsWith("sort") || column.isSortable?.() !== false,
+                );
           const entries = toMenuEntries(items, gridApi, column);
           if (!entries.length) return false;
           setMenu({ anchor, api: gridApi, column, entries });
@@ -721,7 +731,11 @@ const CommunityAgGridReact = forwardRef(
             }}
           >
             <Detail
+              // One panel serves every row. A new row gets a new panel, so
+              // nothing it holds (a role choice) carries over to the next.
+              key={expanded.id}
               {...(props.detailCellRendererParams ?? {})}
+              belowGrid
               api={api}
               node={detailNode}
               data={detailData}

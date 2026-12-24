@@ -49,6 +49,7 @@ import {
   scopedVerdict,
   shipLineOf,
   verdictsAsText,
+  withUnscoredCandidate,
 } from "./verdictScope";
 import { copyText } from "src/sections/common/ux/CopyButton";
 import useShortcuts from "src/sections/common/ux/useShortcuts";
@@ -114,6 +115,7 @@ import { pageCandidateId, whoText } from "./pageShip";
 import { LegendHelp } from "./MatrixLegend";
 import { explainCoverage, whoFailsText } from "./explainCoverage";
 import { canRerunHere } from "src/sections/common/Runs/runKind";
+import { getRunStatus } from "src/sections/common/Runs/runStatus";
 import { mergeLedgers } from "src/sections/common/Runs/runLedger";
 import { canIterate } from "../iterate/iterateModel";
 import useMatrixRunActions from "src/sections/common/MatrixRuns/MatrixRunMenu";
@@ -977,7 +979,16 @@ const MatrixView = ({
     // IT-R3 G6 P1 (S6): the ship / don't-ship line is part of the verdict
     // (pinned under the lead line, never behind `+N more`).
     const ship = shipLineOf(
-      pageCompare ? scopedInputs.filter((v) => v.summary) : scopedInputs,
+      withUnscoredCandidate(
+        pageCompare ? scopedInputs.filter((v) => v.summary) : scopedInputs,
+        {
+          matrix: hasPagePair ? matrix : null,
+          baselineId: model.baselineId,
+          candId: leadCandidate,
+          noun: verdictNoun,
+          ended: getRunStatus(runsById[leadCandidate]).terminal,
+        },
+      ),
       {
         candId: leadCandidate,
         strictCandidate: mode === "compare",
@@ -1065,6 +1076,7 @@ const MatrixView = ({
     leadCandidate,
     mode,
     pageCompare,
+    hasPagePair,
     scopedInputs,
   ]);
   const foldItems = useMemo(() => {
@@ -1931,10 +1943,13 @@ const MatrixView = ({
 
   // IT-R4 G6 P6: `Why` is a visible outlined split button — the main part
   // opens the worst task (call) side by side, the caret opens the menu
-  // (Show the N that got worse · Explain).
+  // (Show the N that got worse · Explain). Beside the page candidate's own
+  // line it never opens another run's rows.
   const leadItem =
     verdictItems.find((i) => i.key === leadCandidate) ??
-    (mode === "compare" ? null : verdictItems[0]) ??
+    (mode === "compare" || (nextStepItem && leadCandidate)
+      ? null
+      : verdictItems[0]) ??
     null;
   const leadWhy = leadItem?.actions?.find((a) => a.label === "Why") ?? null;
   const whyUnit = voice ? "call" : verdictNoun;

@@ -62,6 +62,10 @@ import {
   unavailableSourcesCopy,
 } from "./leaderboardModel";
 import { useDeleteLeaderboard, useLeaderboardsList } from "./useLeaderboards";
+import useCanEditLeaderboards, {
+  VIEWER_LEADERBOARD_REASON,
+} from "./useCanEditLeaderboards";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import {
   LEADERBOARD_FILTER_FIELDS,
   LEADERBOARD_GROUP_OPTIONS,
@@ -192,6 +196,16 @@ function listEditDefinition(board, read) {
 function EditSources({ board, onEditSources }) {
   const { read } = useRowLeader(board);
   const definition = listEditDefinition(board, read);
+  const canEdit = useCanEditLeaderboards();
+  if (!canEdit)
+    return (
+      <ViewerLock locked title={VIEWER_LEADERBOARD_REASON}>
+        <EditDatasetsButton
+          disabled
+          data-testid="leaderboards-list-edit-sources"
+        />
+      </ViewerLock>
+    );
   // Open on Datasets here if the rule has loaded, or once the board loads.
   return definition?.id && onEditSources ? (
     <EditDatasetsButton
@@ -286,6 +300,7 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
   const [anchor, setAnchor] = useState(null);
   const { read } = useRowLeader(board);
   const definition = listEditDefinition(board, read);
+  const canEdit = useCanEditLeaderboards();
   const navigate = useNavigate();
   const close = () => setAnchor(null);
   return (
@@ -322,21 +337,24 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
           <ListItemText>Open</ListItemText>
         </MenuItem>
         {definition?.id && onEdit && (
-          <MenuItem
-            onClick={() => {
-              close();
-              onEdit(
-                definition,
-                board.unavailable_dataset_count ?? 0,
-                board.datasets,
-              );
-            }}
-          >
-            <ListItemIcon>
-              <Iconify icon="solar:pen-linear" width={14} />
-            </ListItemIcon>
-            <ListItemText>Edit</ListItemText>
-          </MenuItem>
+          <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+            <MenuItem
+              disabled={!canEdit}
+              onClick={() => {
+                close();
+                onEdit(
+                  definition,
+                  board.unavailable_dataset_count ?? 0,
+                  board.datasets,
+                );
+              }}
+            >
+              <ListItemIcon>
+                <Iconify icon="solar:pen-linear" width={14} />
+              </ListItemIcon>
+              <ListItemText>Edit</ListItemText>
+            </MenuItem>
+          </ViewerLock>
         )}
         <MenuItem
           onClick={() => {
@@ -355,20 +373,23 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
           <ListItemText>Copy link</ListItemText>
         </MenuItem>
         <Divider />
-        <MenuItem
-          data-testid="leaderboards-list-delete"
-          onClick={() => {
-            close();
-            onDelete(board);
-          }}
-        >
-          <ListItemIcon sx={{ color: "error.main" }}>
-            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
-          </ListItemIcon>
-          <ListItemText primaryTypographyProps={{ color: "error.main" }}>
-            Delete
-          </ListItemText>
-        </MenuItem>
+        <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+          <MenuItem
+            data-testid="leaderboards-list-delete"
+            disabled={!canEdit}
+            onClick={() => {
+              close();
+              onDelete(board);
+            }}
+          >
+            <ListItemIcon sx={{ color: "error.main" }}>
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText primaryTypographyProps={{ color: "error.main" }}>
+              Delete
+            </ListItemText>
+          </MenuItem>
+        </ViewerLock>
       </Menu>
     </>
   );
@@ -698,19 +719,23 @@ export default function LeaderboardsList() {
   // showing this one first made the primary action jump); a slow load shows it
   // beside the retry error.
   const showNew = !empty && !(isLoading && !slow);
+  const canEdit = useCanEditLeaderboards();
   const newButton = (
-    <Button
-      variant="contained"
-      color="primary"
-      size="small"
-      aria-label="New leaderboard"
-      data-testid="leaderboards-new"
-      startIcon={<Iconify icon="solar:add-linear" width={18} />}
-      onClick={() => openEditor(null)}
-      sx={{ typography: "body2", flexShrink: 0 }}
-    >
-      New leaderboard
-    </Button>
+    <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+      <Button
+        variant="contained"
+        color="primary"
+        size="small"
+        aria-label="New leaderboard"
+        data-testid="leaderboards-new"
+        disabled={!canEdit}
+        startIcon={<Iconify icon="solar:add-linear" width={18} />}
+        onClick={() => openEditor(null)}
+        sx={{ typography: "body2", flexShrink: 0 }}
+      >
+        New leaderboard
+      </Button>
+    </ViewerLock>
   );
   return (
     <Stack

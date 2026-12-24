@@ -8,6 +8,7 @@ import {
   TERMINAL_STATUSES,
   runOutcomeKey,
 } from "src/sections/common/Runs/runStatus";
+import { failedEvalSentence } from "src/sections/experiment-detail/results/cells/cellCommon";
 import { outputTextOrNull } from "src/sections/experiment-detail/results/outputText";
 
 /** About once a second: a try is one row, so it ends in seconds. */
@@ -66,7 +67,12 @@ export function quickTestAttemptOf(cell, summary) {
           name: m.name,
           type: m.type,
           passed: score?.passed ?? null,
-          reason: score?.explanation ?? null,
+          // A failed evaluation's stored text is raw: never shown as is.
+          reason:
+            score?.status === "error"
+              ? failedEvalSentence(score.explanation) ??
+                "The evaluation failed."
+              : score?.explanation ?? null,
         };
       }),
   };

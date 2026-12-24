@@ -34,6 +34,7 @@ import {
 } from "src/sections/common/Runs/rerunCopyModel";
 import { experimentUrl } from "./leaderboardModel";
 import { useRescore } from "src/sections/common/Runs/useRescore";
+import { rescoreAsk } from "src/sections/common/Runs/rescoreTargets";
 import { backoffLine } from "src/sections/common/Runs/errorCause";
 
 /**
@@ -262,7 +263,7 @@ export function useLeaderboardActions(
 
   // W1-2: Re-score goes through the one re-score door (useRescore): a
   // confirm with the judge's cost, then a new run per run (#2A·2) with the
-  // rows that flipped. It sends the dataset evals the runs carry.
+  // rows that flipped.
   const rescore = useRescore({ datasetId, onDone });
   const requestRerun = useCallback(
     (req) => {
@@ -270,23 +271,9 @@ export function useLeaderboardActions(
         setRerun(req);
         return;
       }
-      const keys = new Set(req.runs.flatMap((r) => r.metric_keys ?? []));
-      const evals = (metricDefs ?? []).filter((d) => d.user_eval_id);
-      const own = evals.filter((d) => keys.has(d.key));
-      const picked = own.length ? own : evals;
-      // L7c g5 (rs:leaderboard-row-menu): the runs' own evals (Task
-      // completion, Tool-call accuracy) have no judge to call again; the
-      // confirm names them as kept, so it says exactly what is re-scored.
-      const runOnly = (metricDefs ?? []).filter(
-        (d) => d.kind === "eval" && !d.user_eval_id && keys.has(d.key),
-      );
-      rescore.request({
-        runs: req.runs,
-        storedOutputs: true,
-        evalIdsOf: () => picked.map((d) => d.user_eval_id),
-        evalNames: picked.map((d) => d.name ?? d.key),
-        runOnlyEvals: runOnly.map((d) => d.name ?? d.key),
-      });
+      // Each experiment has its own copy of an evaluation, so every run names
+      // its own (`metric_defs[].local_metric_ids`).
+      rescore.request(rescoreAsk({ runs: req.runs, defs: metricDefs ?? [] }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [metricDefs, rescore.request],

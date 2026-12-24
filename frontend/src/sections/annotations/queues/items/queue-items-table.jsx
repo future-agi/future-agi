@@ -76,7 +76,10 @@ function getPreviewText(preview) {
 
   switch (preview.type) {
     case "dataset_row":
-      return `${preview.dataset_name || "Dataset"} - Row ${preview.row_order ?? ""}`;
+      // `row_order` counts from 0, the dataset's table from 1.
+      return `${preview.dataset_name || "Dataset"} - Row ${
+        preview.row_order == null ? "" : preview.row_order + 1
+      }`;
     case "trace":
       return preview.name || preview.input_preview || "Trace";
     case "observation_span":

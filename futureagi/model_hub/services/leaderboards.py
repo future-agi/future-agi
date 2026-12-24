@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from collections import Counter
 
 from django.core.serializers.json import DjangoJSONEncoder
 
@@ -28,6 +29,40 @@ class BoardInvalid(ValueError):
         super().__init__(message)
 
 
+def tell_apart(definitions, carriers, runs):
+    """Say where evaluators of one name ran (``ran_in``); others stay as they are.
+
+    Every experiment keeps evaluators of its own, so several of one name are
+    normal on a board. The experiment's name tells them apart, then the
+    dataset's where the runs come from several (each has experiment names and
+    run numbers of its own), then the run number. The editor names its options
+    by the same rule (leaderboardModel.js, tellApart).
+    """
+    by_id = {run["run_id"]: run for run in runs}
+    evals = {k: d for k, d in definitions.items() if d["kind"] == "eval"}
+    for field in ("experiment_name", "dataset", "label"):
+        if field == "dataset" and len({run.get(field) for run in runs}) < 2:
+            continue
+        titles = {
+            key: (
+                re.sub(r"[\W_]+", " ", d.get("name") or "").strip().casefold(),
+                d.get("ran_in"),
+            )
+            for key, d in evals.items()
+        }
+        counts = Counter(titles.values())
+        for key, definition in evals.items():
+            if counts[titles[key]] < 2:
+                continue
+            names = [by_id.get(i, {}).get(field) for i in carriers[key]]
+            names = list(dict.fromkeys(name for name in names if name))
+            if not names:
+                continue
+            more = f" and {len(names) - 1} more" if len(names) > 1 else ""
+            before = f"{definition['ran_in']}, " if definition.get("ran_in") else ""
+            definition["ran_in"] = f"{before}{names[0]}{more}"
+
+
 def read_sources(request, ids, *, allow_missing=False):
     ids = list(dict.fromkeys(str(value) for value in ids))
     datasets = {
@@ -40,6 +75,7 @@ def read_sources(request, ids, *, allow_missing=False):
         d["key"]: {**d, "kind": "system", "label": d["name"], "higher_is_better": False}
         for d in SYSTEM
     }
+    carriers: dict[str, list[str]] = {}
     for dataset_id in ids:
         if dataset_id not in datasets:
             continue
@@ -60,6 +96,7 @@ def read_sources(request, ids, *, allow_missing=False):
                 raise ResultsReadError("Runs changed while loading; retry", 409)
             for definition in page["metric_defs"]:
                 key = definition["key"]
+                carriers.setdefault(key, []).extend(definition.get("runs") or [])
                 definitions.setdefault(
                     key,
                     {
@@ -91,6 +128,7 @@ def read_sources(request, ids, *, allow_missing=False):
             if not page["results"] or page["next"] != offset + len(page["results"]):
                 raise ResultsReadError("Run catalog did not advance", 409)
             offset = page["next"]
+    tell_apart(definitions, carriers, runs)
     tags = {}
     for experiment_id, name in (
         ExperimentTag.objects.filter(

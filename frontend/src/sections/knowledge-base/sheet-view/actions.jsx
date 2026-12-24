@@ -8,6 +8,10 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { useAuthContext } from "src/auth/hooks";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+
+const VIEWER_REASON =
+  "Viewers can't change a knowledge base. Ask a workspace admin for Member access.";
 
 export default function Actions({
   sx,
@@ -28,6 +32,10 @@ export default function Actions({
   onUseInEnvironment,
 }) {
   const { role } = useAuthContext();
+  // A role not known yet holds nothing back: the server has the last word.
+  const canWrite = role
+    ? Boolean(RolePermission.KNOWLEDGE_BASE[PERMISSIONS.UPDATE][role])
+    : true;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const handleActionClick = (action) => {
@@ -104,31 +112,29 @@ export default function Actions({
             {
               label: "Delete",
               icon: "solar:trash-bin-trash-linear",
-              onClick: () => {
-                if (RolePermission.KNOWLEDGE_BASE[PERMISSIONS.DELETE][role]) {
-                  handleActionClick("Delete");
-                }
-              },
+              disabled: !canWrite,
+              tooltip: canWrite ? "" : VIEWER_REASON,
+              onClick: () => handleActionClick("Delete"),
             },
           ]}
         />
       ) : (
         <Stack direction={"row"} alignItems={"center"} gap={"16px"}>
           {/* <CustomTooltip show={true} title={"Edit Name"} arrow> */}
-          <IconButton
-            onClick={() => {
-              if (RolePermission.KNOWLEDGE_BASE[PERMISSIONS.UPDATE][role]) {
-                setOpenEditDialog(true);
-              }
-            }}
-            sx={{
-              padding: 0,
-              margin: 0,
-              width: "16px",
-            }}
-          >
-            <Box component={"img"} src="/assets/icons/ic_pen.svg" />
-          </IconButton>
+          <ViewerLock locked={!canWrite} title={VIEWER_REASON}>
+            <IconButton
+              disabled={!canWrite}
+              onClick={() => setOpenEditDialog(true)}
+              sx={{
+                padding: 0,
+                margin: 0,
+                width: "16px",
+                "&.Mui-disabled": { opacity: 0.4 },
+              }}
+            >
+              <Box component={"img"} src="/assets/icons/ic_pen.svg" />
+            </IconButton>
+          </ViewerLock>
           {/* </CustomTooltip> */}
           <Button
             disabled={status?.status !== "Completed"}
@@ -138,37 +144,37 @@ export default function Actions({
           >
             Use in Environment
           </Button>
-          <Button
-            disabled={status?.status !== "Completed"}
-            onClick={() => {
-              if (RolePermission.KNOWLEDGE_BASE[PERMISSIONS.CREATE][role]) {
-                handleActionClick("create-synthetic-data");
-              }
-            }}
-            sx={{
-              typography: "s1",
-            }}
-            variant="contained"
-            color="primary"
+          <ViewerLock
+            locked={!canWrite}
+            title="Viewers can't create datasets. Ask a workspace admin for Member access."
           >
-            Create Synthetic data
-          </Button>
-          <Button
-            type="button"
-            sx={{
-              typography: "s1",
-            }}
-            startIcon={<Iconify icon="solar:add-linear" />}
-            variant="outlined"
-            color="primary"
-            onClick={() => {
-              if (RolePermission.KNOWLEDGE_BASE[PERMISSIONS.UPDATE][role]) {
-                setOpenAddRow();
-              }
-            }}
-          >
-            Add docs
-          </Button>
+            <Button
+              disabled={status?.status !== "Completed" || !canWrite}
+              onClick={() => handleActionClick("create-synthetic-data")}
+              sx={{
+                typography: "s1",
+              }}
+              variant="contained"
+              color="primary"
+            >
+              Create Synthetic data
+            </Button>
+          </ViewerLock>
+          <ViewerLock locked={!canWrite} title={VIEWER_REASON}>
+            <Button
+              type="button"
+              sx={{
+                typography: "s1",
+              }}
+              startIcon={<Iconify icon="solar:add-linear" />}
+              variant="outlined"
+              color="primary"
+              disabled={!canWrite}
+              onClick={() => setOpenAddRow()}
+            >
+              Add docs
+            </Button>
+          </ViewerLock>
         </Stack>
       )}
     </Stack>

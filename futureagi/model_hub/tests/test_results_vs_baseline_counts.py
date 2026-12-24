@@ -80,7 +80,13 @@ def test_counts_use_shared_rows_and_pinned_rules(
             if run in selected:
                 cells[run.id] = grid.result_cell(trials)
         rows.append(
-            {"example_id": eid, "row_label": eid, "values": {}, "results": cells}
+            {
+                "example_id": eid,
+                "row_order": len(rows),
+                "row_label": eid,
+                "values": {},
+                "results": cells,
+            }
         )
     plans = {
         run.id: [(str(i), n) for i in range(len(pairs)) for n in (1, 2)] for run in runs

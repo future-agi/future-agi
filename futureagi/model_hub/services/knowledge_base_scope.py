@@ -111,6 +111,18 @@ def resolve_scoped_knowledge_base(
     return kb
 
 
+def shown_knowledge_base_status(kb: KnowledgeBaseFile) -> str:
+    """The status to show for ``kb``: one that never got a file is not started.
+
+    Up to v1.68.0 a knowledge base created without files was stored as
+    Processing, and no run ever changed that. Only those have neither a file
+    nor a size: one that is being filled from a dataset has its cells' size.
+    """
+    if kb.status == StatusType.PROCESSING.value and not kb.size and not kb.files.all():
+        return StatusType.NOT_STARTED.value
+    return kb.status
+
+
 def knowledge_base_has_indexed_content(kb: KnowledgeBaseFile) -> bool:
     """Return True when a knowledge base has at least one indexed file ready for use."""
     active_files = kb.files.filter(deleted=False)

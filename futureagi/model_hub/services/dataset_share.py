@@ -197,7 +197,11 @@ def access_view(request, dataset):
     return {
         "dataset_id": str(dataset.pk),
         "dataset_name": dataset.name,
-        "workspace": {"id": str(workspace.pk), "name": workspace.name},
+        "workspace": {
+            "id": str(workspace.pk),
+            # A rename changes display_name only.
+            "name": workspace.display_name or workspace.name,
+        },
         "workspace_level": workspace_level,
         "levels": levels[1:],
         "grant_levels": levels,
@@ -286,7 +290,7 @@ def update_access(request, dataset, data):
         fail(
             409,
             "Access levels for a single dataset can't be set in this version. "
-            f"Everyone in {workspace.name} has access to this dataset, "
+            f"Everyone in {workspace.display_name or workspace.name} has access to this dataset, "
             "as their workspace role allows.",
         )
     rec, _ = DatasetAccessRecord.objects.get_or_create(dataset=dataset)
@@ -392,7 +396,7 @@ def request_access(request, dataset, permission):
             "actor": request.user.name,
             "dataset": dataset.name,
             "permission": permission,
-            "workspace": workspace.name,
+            "workspace": workspace.display_name or workspace.name,
         }
         transaction.on_commit(
             lambda: email_helper(
@@ -421,7 +425,7 @@ def policy_view(request, workspace):
     choices = sorted({1, max_days} | ({7} if max_days >= 7 else set()))
     result = {
         "workspace_id": str(workspace.pk),
-        "workspace_name": workspace.name,
+        "workspace_name": workspace.display_name or workspace.name,
         "public_links": policy.public_links if policy else False,
         "max_days": max_days,
         "max_days_limit": 30,

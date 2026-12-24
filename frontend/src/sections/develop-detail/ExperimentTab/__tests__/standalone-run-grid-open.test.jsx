@@ -85,6 +85,10 @@ describe("grid context Open", () => {
     "for an unlinked row goes to the run page, and a group row has none (group: %s)",
     (grouped) => {
       const open = openItem(run, grouped);
+      // Without an experiment there is nothing to delete either.
+      expect(
+        openMenu.mock.lastCall[1].find((item) => item.id === "delete"),
+      ).toMatchObject({ disabled: true, reason: "No linked experiment" });
       if (grouped) {
         expect(open).toMatchObject({
           disabled: true,

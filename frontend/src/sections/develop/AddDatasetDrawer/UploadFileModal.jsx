@@ -222,7 +222,9 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
     if (!currentName && file?.name) {
       const nameWithoutExtension = file.name.replace(/\.[^/.]+$/, "");
       const cleanedName = nameWithoutExtension
-        .replace(/[^a-zA-Z0-9\s-_]/g, "")
+        // A Mac names "ü" as "u" and a separate mark.
+        .normalize("NFC")
+        .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "")
         .replace(/\s+/g, " ")
         .trim();
       if (cleanedName) {

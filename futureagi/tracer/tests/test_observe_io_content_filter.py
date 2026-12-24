@@ -315,6 +315,28 @@ def test_usage_sort_without_content_filter_is_unchanged():
     assert not any(k.startswith("content_") for k in params)
 
 
+@pytest.mark.parametrize(("op", "operator"), [("in", "IN"), ("not_in", "NOT IN")])
+@pytest.mark.parametrize("kwargs", [{"include_total": True}, {"count_only": True}])
+def test_usage_sort_keeps_the_bookmarked_scope(op, operator, kwargs):
+    """Bookmarked reaches the sorted list as the server's own trace_id leaf."""
+    trace_id = "00000000-0000-4000-8000-0000000000aa"
+    bookmark = {
+        "column_id": "trace_id",
+        "filter_config": {
+            "col_type": "NORMAL",
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": [trace_id],
+        },
+    }
+    with pinned_read_state(NOT_READY):
+        sql, params = _usage_builder(bookmark).build_usage_sorted_query(
+            COST_SORT, **kwargs
+        )
+    assert f"AND trace_id {operator} %(usage_trace_ids_0)s" in sql
+    assert params["usage_trace_ids_0"] == (trace_id,)
+
+
 def test_usage_sort_still_rejects_other_filters():
     other = {
         "column_id": "model",

@@ -94,7 +94,7 @@ vi.mock("src/sections/projects/observeHandoff", async (importOriginal) => {
 vi.mock("../TopicFixPlan", () => ({
   default: (props) => {
     h.plan(props);
-    return <section aria-label="Close the loop" />;
+    return <section id="fix-plan" tabIndex={-1} aria-label="Close the loop" />;
   },
 }));
 vi.mock("../CloseLoop", () => ({ CLOSE_LOOP_ID: "fix-plan" }));
@@ -484,6 +484,16 @@ describe("live topic page header", () => {
     );
     expect(h.why).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Fix plan" })).toBeVisible();
+  });
+
+  it("moves the focus to the fix plan card from its button", () => {
+    mount();
+    const card = screen.getByRole("region", { name: "Close the loop" });
+    const scroll = vi.fn();
+    card.scrollIntoView = scroll;
+    fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(card).toHaveFocus();
   });
 
   it("names a saved explanation of a move for the better Why it improved", () => {

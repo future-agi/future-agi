@@ -1117,10 +1117,17 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
   const chart = chartData?.chart || [];
   const evalsList = chartData?.evals || [];
   const logItems = logsData?.results || [];
-  const totalLogs = logsData?.count || 0;
-  const logsCountIsLowerBound = !!logsData?.count_is_lower_bound;
   const summaryIsSampled = !!stats.runs_period_is_lower_bound;
   const lowerBoundSuffix = summaryIsSampled ? "+" : "";
+  // The table's read counts only up to the row after its page. The chart's
+  // read of the same period and evaluation counted every run, unless sampled.
+  const summaryHasTotal =
+    !!logsData?.count_is_lower_bound &&
+    !summaryIsSampled &&
+    stats.runs_period >= logsData.count;
+  const totalLogs = summaryHasTotal ? stats.runs_period : logsData?.count || 0;
+  const logsCountIsLowerBound =
+    !!logsData?.count_is_lower_bound && !summaryHasTotal;
   const hasMoreLogs = !!logsData?.has_more;
   const pageLimitReached = !!logsData?.page_limit_reached;
   // The server flags only its last allowed page, so the runs browsed up to

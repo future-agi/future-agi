@@ -32,7 +32,7 @@ import Iconify from "src/components/iconify";
 import logger from "src/utils/logger";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router";
-import { APP_CONSTANTS } from "src/utils/constants";
+import { APP_CONSTANTS, RESPONSE_CODES } from "src/utils/constants";
 import { useCreateWorkspace } from "src/api/workspaces/create";
 import { useSnackbar } from "notistack";
 import { useOrganization } from "src/contexts/OrganizationContext";
@@ -109,10 +109,10 @@ const WorkSpaceManagement = () => {
       gridApiRef?.current?.api?.refreshServerSide({ purge: true });
     },
     onError: (err) => {
-      enqueueSnackbar(
-        err?.response?.data?.message || "Failed to create workspace",
-        { variant: "error" },
-      );
+      // The app's shared error message already gives the server's reason.
+      if (err?.result || err?.statusCode === RESPONSE_CODES.PAYMENT_REQUIRED)
+        return;
+      enqueueSnackbar("Failed to create workspace", { variant: "error" });
     },
   });
 

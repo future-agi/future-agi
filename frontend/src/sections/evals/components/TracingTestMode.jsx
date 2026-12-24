@@ -1999,13 +1999,13 @@ const TracingTestMode = React.forwardRef(
       [handleRunTest],
     );
 
+    // No full height: an evaluator's parameters follow in the same scroll area.
     return (
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
         }}
       >
         {/* Project selector — hidden when pre-selected (e.g. task flow) */}

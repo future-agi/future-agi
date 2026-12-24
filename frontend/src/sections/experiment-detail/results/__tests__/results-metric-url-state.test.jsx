@@ -105,9 +105,7 @@ vi.mock("../../compareSummary", () => ({
 vi.mock("../ResultsVerdict", () => ({
   default: (props) => {
     h.verdictProps.push(props);
-    return (
-      <div data-testid="mock-results-verdict">{props.primaryName ?? ""}</div>
-    );
+    return <div data-testid="mock-results-verdict" />;
   },
 }));
 vi.mock("../ResultsGrid", async () => {
@@ -329,9 +327,9 @@ describe("Results URL metric parameter consumption and preservation", () => {
     // Originating non-default metric is displayed and selected instead of default Task success.
     const chip = screen.getByTestId("results-focused-metric-chip");
     expect(chip).toHaveTextContent("Metric: Groundedness");
-    expect(screen.getByTestId("mock-results-verdict")).toHaveTextContent(
-      "Groundedness",
-    );
+    // The verdict counts rows over every Pass/fail evaluation and names the
+    // ones they are on itself: it is never told the metric in view.
+    expect(Object.values(h.verdictProps.at(-1))).not.toContain("Groundedness");
     expect(h.columnsHookProps.at(-1)?.primaryKey).toBe("eval:groundedness");
     expect(h.gridProps.at(-1)?.context?.primaryMetricKey).toBe(
       "eval:groundedness",
@@ -345,9 +343,6 @@ describe("Results URL metric parameter consumption and preservation", () => {
     expect(
       screen.queryByTestId("results-focused-metric-chip"),
     ).not.toBeInTheDocument();
-    expect(screen.getByTestId("mock-results-verdict")).toHaveTextContent(
-      "Task success",
-    );
     expect(h.columnsHookProps.at(-1)?.primaryKey).toBe("eval:task_success");
   });
 });

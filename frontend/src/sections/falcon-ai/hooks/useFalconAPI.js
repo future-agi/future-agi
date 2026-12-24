@@ -73,7 +73,14 @@ function extractOrgMcpServers(orgPayload) {
   return mcp.servers && typeof mcp.servers === "object" ? mcp.servers : null;
 }
 
-export async function fetchConnectors({ includeLegacy = true } = {}) {
+/**
+ * @param {{includeLegacy?: boolean, quiet?: boolean}} [options]  `quiet`: the
+ *   page reads chat's own list on opening, so a refused licence shows no error
+ */
+export async function fetchConnectors({
+  includeLegacy = true,
+  quiet = false,
+} = {}) {
   const hasConnectorCatalogEndpoint = Boolean(
     endpoints.gateway?.connectorCatalog,
   );
@@ -98,7 +105,10 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
         })
       : Promise.resolve(null),
     fetchLegacy
-      ? axiosInstance.get(endpoints.falconAI.connectors)
+      ? axiosInstance.get(
+          endpoints.falconAI.connectors,
+          ...(quiet ? [{ upgradeRefusalHandled: true }] : []),
+        )
       : Promise.resolve(null),
     hasOrgConfigEndpoint
       ? axiosInstance.get(endpoints.gateway.orgConfig.active)
@@ -209,7 +219,16 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
     }
     merged.push(conn);
   }
-  return { status: true, results: merged, byId, partial, catalogUnsupported };
+  return {
+    status: true,
+    results: merged,
+    byId,
+    partial,
+    // Chat's own list was refused or did not answer: none in `results` then
+    // says nothing about what is stored.
+    legacyFailed,
+    catalogUnsupported,
+  };
 }
 
 export const falconAIQueryKeys = {

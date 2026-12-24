@@ -9,6 +9,7 @@ import {
 import PropTypes from "prop-types";
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import SvgColor from "src/components/svg-color";
+import { PROMPT_START } from "src/sections/workbench/constant";
 import { CREATE_PROMPT_OPTIONS } from "../common";
 import { useNavigate, useParams } from "react-router";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
@@ -105,7 +106,8 @@ export default function CreateNewPrompt({ open, onClose, isLoading }) {
       [PropertyName.type]: itemId,
     });
     switch (itemId) {
-      case "gen_ai":
+      case PROMPT_START.GENERATE:
+      case PROMPT_START.IMPROVE:
       case "start_from_scratch":
         handleOpenLazyDraft(itemId);
         break;

@@ -524,6 +524,8 @@ export default function CloseLoop({
         borderColor: "divider",
         borderRadius: 1,
         outline: "none",
+        // The page's Fix plan button brings the focus here.
+        "&:focus": { borderColor: "primary.main" },
       }}
     >
       <Stack

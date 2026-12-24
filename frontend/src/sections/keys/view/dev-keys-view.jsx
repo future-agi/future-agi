@@ -1,4 +1,4 @@
-import { Box, Avatar, Typography } from "@mui/material";
+import { Box, Avatar, Typography, useMediaQuery } from "@mui/material";
 import React, { Suspense, useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -15,6 +15,7 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 import ActionMenu from "./ActionMenu";
 import SecretKeyRenderer from "./SecretKeyRenderer";
 import KeyAccessChip from "./KeyAccessChip";
+import KeyCards from "./KeyCards";
 import KeyExpiryStatus, { KeyStatusChip } from "./KeyExpiryStatus";
 import stringAvatar from "src/utils/stringAvatar";
 import { ROW_HEIGHT } from "src/theme/sizes";
@@ -33,6 +34,8 @@ export default function DevKeysView() {
   const [openCreateApiKey, setOpenCreateApiKey] = useState(false);
   // Stays true after the first open so the dialog keeps its close transition.
   const [createApiKeyMounted, setCreateApiKeyMounted] = useState(false);
+  // The columns do not fit below this width (as in Settings > Developer).
+  const phone = useMediaQuery("(max-width:639.95px)");
 
   const handleSearchQueryChange = useCallback((value) => {
     setSearchQuery(value);
@@ -222,17 +225,25 @@ export default function DevKeysView() {
       />
       {hasData ? (
         <>
-          <DataTable
-            columns={columns}
-            data={rows}
-            isLoading={isLoading}
-            rowCount={total}
-            sorting={sorting}
-            onSortingChange={setSorting}
-            getRowId={(row) => row.id}
-            rowHeight={ROW_HEIGHT.default}
-            emptyMessage="No keys found"
-          />
+          {phone ? (
+            <KeyCards
+              rows={rows}
+              isLoading={isLoading}
+              onRefresh={handleRefresh}
+            />
+          ) : (
+            <DataTable
+              columns={columns}
+              data={rows}
+              isLoading={isLoading}
+              rowCount={total}
+              sorting={sorting}
+              onSortingChange={setSorting}
+              getRowId={(row) => row.id}
+              rowHeight={ROW_HEIGHT.default}
+              emptyMessage="No keys found"
+            />
+          )}
           <DataTablePagination
             page={page}
             pageSize={pageSize}

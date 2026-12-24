@@ -49,14 +49,14 @@ describe("Experiment header with evals that failed", () => {
   it("says next to Completed how many evals were not scored and why", () => {
     const f = evalFailures(rows, [RUN]);
     expect(withEvalFailures("Completed", f)).toBe(
-      "Completed · 3 evals not scored",
+      "Completed · 3 scores missing",
     );
     expect(withEvalFailures("Completed", { count: 1 })).toBe(
-      "Completed · 1 eval not scored",
+      "Completed · 1 score missing",
     );
     expect(withEvalFailures("Completed", { count: 0 })).toBe("Completed");
     expect(evalFailuresTip(f)).toBe(
-      `3 evals failed and were not scored. ${SANDBOX} Hover a cell on the Data tab for its reason.`,
+      `3 scores are missing. ${SANDBOX} Get them on the experiment's Data tab: open the menu of the evaluator's column and choose Re-score this eval.`,
     );
   });
 });

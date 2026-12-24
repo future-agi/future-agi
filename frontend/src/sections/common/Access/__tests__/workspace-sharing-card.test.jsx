@@ -25,6 +25,9 @@ import WorkspaceSharingCard from "../WorkspaceSharingCard";
 // Flipped to served, it is the working card it always was.
 
 const POLICY_URL = "/model-hub/workspaces/ws-1/sharing-policy/";
+// The server answers for the workspace in this header only, and the page may
+// be open for another workspace than the current one.
+const IN_WORKSPACE = { headers: { "X-Workspace-Id": "ws-1" } };
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
@@ -219,7 +222,7 @@ describe("Sharing with production defaults", () => {
     const publicLinks = await screen.findByRole("checkbox", {
       name: "Public links",
     });
-    expect(h.get).toHaveBeenCalledWith(POLICY_URL);
+    expect(h.get).toHaveBeenCalledWith(POLICY_URL, IN_WORKSPACE);
     expect(publicLinks).toBeEnabled();
     expect(publicLinks).toBeChecked();
     expect(
@@ -229,7 +232,11 @@ describe("Sharing with production defaults", () => {
 
     fireEvent.click(publicLinks);
     await waitFor(() =>
-      expect(h.put).toHaveBeenCalledWith(POLICY_URL, { public_links: false }),
+      expect(h.put).toHaveBeenCalledWith(
+        POLICY_URL,
+        { public_links: false },
+        IN_WORKSPACE,
+      ),
     );
     await waitFor(() => expect(publicLinks).not.toBeChecked());
     await waitFor(() =>
@@ -256,7 +263,9 @@ describe("Sharing with production defaults", () => {
 
   it("renders nothing, as before, while no policy has arrived", async () => {
     showCard();
-    await waitFor(() => expect(h.get).toHaveBeenCalledWith(POLICY_URL));
+    await waitFor(() =>
+      expect(h.get).toHaveBeenCalledWith(POLICY_URL, IN_WORKSPACE),
+    );
     expect(screen.queryByTestId("workspace-sharing-card")).toBeNull();
   });
 });
@@ -270,7 +279,7 @@ describe("Sharing in a launch/production build", () => {
     const publicLinks = await screen.findByRole("checkbox", {
       name: "Public links",
     });
-    expect(h.get).toHaveBeenCalledWith(POLICY_URL);
+    expect(h.get).toHaveBeenCalledWith(POLICY_URL, IN_WORKSPACE);
     expect(publicLinks).toBeEnabled();
     expect(publicLinks).toBeChecked();
     expect(screen.queryByText(NOT_IN_RELEASE)).toBeNull();

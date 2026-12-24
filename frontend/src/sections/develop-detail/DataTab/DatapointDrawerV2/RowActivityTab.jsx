@@ -38,7 +38,6 @@ import {
   activityErrorReason,
   activityListExpired,
   collabActivityCounts as activityCounts,
-  commentStatusCounts,
   filterCollabActivity as filterActivity,
   groupActivity,
   threadStatusCounts,
@@ -185,7 +184,8 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
   const q = useRowActivity(
     datasetId,
     rowId,
-    historyShown && isDevelopEndpointOffered(endpoints?.develop?.datasetRows?.activity)
+    historyShown &&
+      isDevelopEndpointOffered(endpoints?.develop?.datasetRows?.activity)
       ? {}
       : { enabled: false },
   );
@@ -201,11 +201,11 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
   const refreshFailed =
     historyShown && Boolean(q.isRefetchError) && !q.isFetching;
   const expired = olderFailed && activityListExpired(q.error);
-  // Comments without the history: the Open · Resolved · All counts come
-  // from the threads (the same read as the Row view's, so no extra call).
+  // The history lists row and cell changes only, so comments are counted from
+  // the threads (the same read as the Row view's, so no extra call).
   const threads = useRowComments(datasetId, rowId, {
     runId: ALL_RUN_THREADS,
-    ...(commentsOnly ? {} : { enabled: false }),
+    ...(commentsShown ? {} : { enabled: false }),
   });
   const { data: columns } = useRowColumns(datasetId);
   const anchorOptions = useMemo(() => fieldAnchorOptions(columns), [columns]);
@@ -217,12 +217,10 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
     return commentsShown ? all : all.filter((e) => e?.type !== "comment");
   }, [q.data, historyShown, commentsShown]);
   const counts = useMemo(() => activityCounts(events), [events]);
+  // null until the threads are read: then no number, instead of 0.
   const statusCounts = useMemo(
-    () =>
-      commentsOnly
-        ? threadStatusCounts(threads.data?.threads)
-        : commentStatusCounts(events),
-    [commentsOnly, threads.data, events],
+    () => (threads.data ? threadStatusCounts(threads.data.threads) : null),
+    [threads.data],
   );
   const commentStatus = COMMENT_STATUS_FILTERS.some((f) => f.key === view.rcs)
     ? view.rcs
@@ -256,20 +254,20 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
           sx={{ flexWrap: "wrap", mb: 0.5 }}
         >
           {chips.map((f) => {
-            const n = counts[f.key] ?? 0;
+            const comments = f.key === "comments";
+            const n = (comments ? statusCounts?.all : counts[f.key]) ?? 0;
+            const known = comments ? Boolean(statusCounts) : historyKnown;
             const on = active === f.key;
             // W4-1: Comments stays clickable at 0 (that is where you start one).
-            const always = f.key === "all" || f.key === "comments";
+            const always = f.key === "all" || comments;
             // Counts wait for the history; with older pages unread they
             // are a floor (`All 50+`) and an empty chip may still fill.
             const off = historyKnown && !n && !always && !more;
-            const floor = more && f.key !== "comments" ? "+" : "";
+            const floor = more && !comments ? "+" : "";
             const chip = (
               <Chip
                 size="small"
-                label={
-                  historyKnown ? `${f.label} ${fmtCount(n)}${floor}` : f.label
-                }
+                label={known ? `${f.label} ${fmtCount(n)}${floor}` : f.label}
                 variant={on ? "filled" : "outlined"}
                 color={on ? "primary" : "default"}
                 disabled={off}
@@ -341,7 +339,11 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
                 <Chip
                   key={f.key}
                   size="small"
-                  label={`${f.label} ${fmtCount(statusCounts[f.key] ?? 0)}`}
+                  label={
+                    statusCounts
+                      ? `${f.label} ${fmtCount(statusCounts[f.key])}`
+                      : f.label
+                  }
                   variant={on ? "filled" : "outlined"}
                   color={on ? "primary" : "default"}
                   aria-pressed={on}

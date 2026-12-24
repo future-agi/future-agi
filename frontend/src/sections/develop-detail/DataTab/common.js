@@ -1205,9 +1205,13 @@ export const normalizeEvalResult = (value, outputType) => {
   return { kind: "empty" };
 };
 
-export const getLabel = (value) => {
+export const getLabel = (value, output) => {
   const v = parsePythonReprIfNeeded(value);
   if (Array.isArray(v) && v[0]) return v[0];
+  // Only a score is a percentage: a choice named "3" stays 3.
+  if (typeof v === "string" && ["choices", "numeric"].includes(output)) {
+    return v;
+  }
 
   if (v && typeof v === "object") {
     const arr = extractChoiceArray(v);

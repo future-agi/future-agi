@@ -1575,6 +1575,27 @@ describe("oddsTiles", () => {
     ]);
   });
 
+  // The server's range is a mean ± 2 standard deviations, with no limit.
+  it.each([
+    ["%", [0, 40], -42, 120, "0%–100%"],
+    ["USD", [0.1, 0.9], -0.3, 1.5, "$0–$1.5"],
+    // An eval's score can itself be below 0% or above 100%.
+    ["%", [-20, 130], -90, 200, "-20%–130%"],
+    // The user sentiment runs from 1 to 5.
+    ["score", [4.2, 4.8], 3.6, 5.4, "3.6–5"],
+    ["score", [1, 1.4], 0.6, 1.8, "1–1.8"],
+  ])("keeps a normal range in %s to values the number can have", (...row) => {
+    const [unit, seen, lo, hi, shown] = row;
+    const result = {
+      series: { unit, points: seen.map((value) => ({ value })) },
+      odds: { p: 0.4, bucket: "1 in 2", lo, hi, inside: true },
+    };
+    expect(oddsTiles(result)[1]).toMatchObject({
+      value: shown,
+      label: "Normal range",
+    });
+  });
+
   it.each([null, undefined, "1 in 20", {}])("shows nothing for %j", (odds) => {
     expect(oddsTiles({ odds })).toEqual([]);
   });

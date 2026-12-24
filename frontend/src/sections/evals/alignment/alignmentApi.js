@@ -8,6 +8,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { customModelsQuery } from "src/api/model/custom-models";
 import { customPricesOf } from "src/sections/develop-detail/Experiment/estimateInputs";
 import { COPY_INSTRUCTIONS, copyNameOf } from "./editableCopy";
 
@@ -96,10 +97,8 @@ export function useRefreshAgreement() {
  */
 export function useCustomPrices() {
   const q = useQuery({
-    queryKey: ["w7-custom-prices"],
-    queryFn: () => axios.get(endpoints.model.list),
-    select: (res) =>
-      customPricesOf(res?.data?.results ?? res?.data?.result?.results ?? []),
+    ...customModelsQuery,
+    select: (data) => customPricesOf(data?.results),
     staleTime: 0,
   });
   return {

@@ -10,6 +10,7 @@ import CompareDatasetSummaryIcon from "./CompareDatasetSummaryIcon";
 import axios, { endpoints } from "src/utils/axios";
 import { useQuery } from "@tanstack/react-query";
 import PromptCardLoading from "./Loaders/PromptCardLoading";
+import SummaryReadError from "./SummaryReadError";
 import { ShowComponent } from "src/components/show";
 
 const headerOptions = [
@@ -56,7 +57,7 @@ const DatasetComparePromptSummary = (props) => {
     selectedDatasetData,
   } = props;
 
-  const { data, isPending } = useQuery({
+  const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: [
       "prompt-compare-Summary",
       "run_prompt",
@@ -124,6 +125,10 @@ const DatasetComparePromptSummary = (props) => {
 
   if (isPending) {
     return <PromptCardLoading isCompare />;
+  }
+  // A failed read is not an empty one.
+  if (isError && !data) {
+    return <SummaryReadError label="Prompts" error={error} onRetry={refetch} />;
   }
   return (
     <Box display={"flex"} gap={2} flexDirection={"column"} height="97%">
@@ -271,15 +276,18 @@ const DatasetComparePromptSummary = (props) => {
             fontWeight={"fontWeightSemiBold"}
             color="status.info.fg"
           >
-            There are no common columns to compare
+            {isCompare
+              ? "No prompt results to compare"
+              : "No prompt results for this dataset"}
           </Typography>
           <Typography
             typography={"s3"}
             fontWeight={"fontWeightRegular"}
             color="status.info.fg"
           >
-            {"We've"} summarized each dataset. Please select one to view and
-            compare individually.
+            {isCompare
+              ? "Run a prompt on these datasets to compare its tokens, response time and cost here. The Data tab compares the columns side by side."
+              : "Run a prompt on it to see its tokens, response time and cost here."}
           </Typography>
         </Box>
       </ShowComponent>

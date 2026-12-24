@@ -1,14 +1,12 @@
 import { formatExactMoney } from "src/sections/common/format/money";
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useId, useMemo } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Button,
   FormControlLabel,
-  Link,
   Stack,
   Switch,
-  TextField,
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
@@ -183,11 +181,10 @@ ResponseColumn.propTypes = {
 /**
  * Pairwise card (§3.11 Review tab): baseline run (A) vs the focused
  * candidate (B) on one row. Blind mode shows `Response 1/2` on seeded sides
- * and hides names, scores and cost. Saving reviews isn't available in this
- * release: the votes (left / tie / right) and Auto-advance stay on screen
- * turned off, described by the sentence the card shows once. `Your vote`
- * and Clear choice show only for a pick held in the session's map, which
- * nothing in the app writes; Clear choice then shows turned off the same way.
+ * and hides names, scores and cost. The votes (left / tie / right) save the
+ * vote of the `Human preference` column; `note` says that it counts, or why
+ * or where to vote when they are off. A saved vote is changed by another one:
+ * the server keeps one per person and row and has no way to take it back.
  */
 export default function PairwiseCard({
   runA,
@@ -200,12 +197,15 @@ export default function PairwiseCard({
   left,
   preference,
   myChoice,
-  comment,
-  onCommentChange,
+  canVote,
+  busy,
+  note,
+  onChoose,
   autoAdvance,
+  onAutoAdvanceChange,
   mode,
 }) {
-  const unavailableId = useId();
+  const noteId = useId();
   const labelA = runLabel(runA);
   const labelB = runLabel(runB);
   const options = pairwiseOptions({ left, blind, labelA, labelB });
@@ -224,12 +224,6 @@ export default function PairwiseCard({
   const fromTeam = !myChoice && !blind && preference.choice;
   const teamVotes =
     preference.votes.A + preference.votes.B + preference.votes.tie;
-
-  const [commentOpen, setCommentOpen] = useState(Boolean(comment));
-  const commentRef = useRef(null);
-  useEffect(() => {
-    if (comment) setCommentOpen(true);
-  }, [comment]);
 
   const judgeLine = useMemo(() => {
     if (blind || !preference.judge?.choice) return null;
@@ -326,8 +320,9 @@ export default function PairwiseCard({
               size="medium"
               variant="outlined"
               color="inherit"
-              disabled
-              aria-describedby={unavailableId}
+              disabled={!canVote || busy}
+              onClick={() => onChoose?.(opt.choice)}
+              aria-describedby={noteId}
               aria-pressed={active}
               // Blind buttons name the sides the card shows; the visible label
               // is the side (it fits a third of the drawer), the accessible
@@ -358,60 +353,26 @@ export default function PairwiseCard({
           );
         })}
       </Stack>
-      <Typography id={unavailableId} typography="s2" color="text.secondary">
-        Saving reviews isn&apos;t available in this release.
+      <Typography
+        id={noteId}
+        role="status"
+        typography="s2"
+        color="text.secondary"
+      >
+        {note}
       </Typography>
 
-      <Stack direction="row" alignItems="center" gap={1} sx={{ minHeight: 24 }}>
-        <Typography typography="s2" color="text.secondary" sx={{ flex: 1 }}>
-          {myChoice
-            ? `Your vote: ${blind ? blindName(myChoice) : choiceText(myChoice, { labelA, labelB })}`
-            : fromTeam
-              ? `Current choice from ${teamVotes} ${teamVotes === 1 ? "reviewer" : "reviewers"}: ${choiceText(preference.choice, { labelA, labelB })}.`
-              : blind && teamVotes > 0
-                ? `${teamVotes} ${teamVotes === 1 ? "reviewer has" : "reviewers have"} voted; their choice stays hidden while Blind is on.`
-                : "Not reviewed yet."}
-        </Typography>
-        {myChoice ? (
-          <Link
-            component="button"
-            type="button"
-            typography="s2"
-            underline="hover"
-            disabled
-            aria-describedby={unavailableId}
-          >
-            Clear choice
-          </Link>
-        ) : null}
-      </Stack>
-
-      {commentOpen ? (
-        <TextField
-          inputRef={commentRef}
-          size="small"
-          multiline
-          minRows={2}
-          placeholder="Why?"
-          value={comment}
-          onChange={(e) => onCommentChange(e.target.value)}
-          fullWidth
-        />
-      ) : (
-        <Link
-          component="button"
-          type="button"
-          typography="s2"
-          underline="hover"
-          sx={{ alignSelf: "flex-start" }}
-          onClick={() => {
-            setCommentOpen(true);
-            window.requestAnimationFrame(() => commentRef.current?.focus());
-          }}
-        >
-          + Comment
-        </Link>
-      )}
+      <Typography typography="s2" color="text.secondary">
+        {myChoice
+          ? `Your vote: ${blind ? blindName(myChoice) : choiceText(myChoice, { labelA, labelB })}`
+          : fromTeam
+            ? `Current choice from ${teamVotes} ${teamVotes === 1 ? "reviewer" : "reviewers"}: ${choiceText(preference.choice, { labelA, labelB })}.`
+            : blind && teamVotes > 0
+              ? `${teamVotes} ${teamVotes === 1 ? "reviewer has" : "reviewers have"} voted; their choice stays hidden while Blind is on.`
+              : canVote
+                ? "You haven't voted on this row yet."
+                : ""}
+      </Typography>
 
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <FormControlLabel
@@ -419,9 +380,12 @@ export default function PairwiseCard({
           control={
             <Switch
               size="small"
-              checked={autoAdvance}
-              disabled
-              inputProps={{ "aria-describedby": unavailableId }}
+              checked={Boolean(autoAdvance)}
+              disabled={!canVote}
+              onChange={(e) => {
+                if (canVote) onAutoAdvanceChange?.(e.target.checked);
+              }}
+              inputProps={{ "aria-describedby": noteId }}
             />
           }
           label={
@@ -454,8 +418,11 @@ PairwiseCard.propTypes = {
     judge: PropTypes.object,
   }).isRequired,
   myChoice: PropTypes.string,
-  comment: PropTypes.string,
-  onCommentChange: PropTypes.func.isRequired,
+  canVote: PropTypes.bool,
+  busy: PropTypes.bool,
+  note: PropTypes.string,
+  onChoose: PropTypes.func,
   autoAdvance: PropTypes.bool,
+  onAutoAdvanceChange: PropTypes.func,
   mode: PropTypes.string,
 };

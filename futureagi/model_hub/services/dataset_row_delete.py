@@ -12,6 +12,7 @@ from model_hub.services.bounded_dataset_read import (
 )
 from model_hub.services.dataset_read_columns import readable_columns
 from model_hub.services.dataset_row_state import shown_rows
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 
 ID_BATCH = 10_000
 # Rows may arrive or go between the page's count and the delete: 1% of the
@@ -203,4 +204,6 @@ def delete_dataset_rows(
             .order_by()
             .values("id"),
         ).update(deleted=True, deleted_at=now)
+    if deleted:
+        mark_dataset_updated(dataset.pk)
     return deleted

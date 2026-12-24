@@ -37,6 +37,7 @@ const KeySection = ({ setCurrentLabel }) => {
     return filterAndSortProviders(data, "json", "");
   }, [data]);
   const {
+    deleteNoun,
     openDeleteModal,
     setOpenDeleteModal,
     handleDeleteApiKey,
@@ -160,7 +161,7 @@ const KeySection = ({ setCurrentLabel }) => {
         )}
       </Box>
       <ConfirmDialog
-        content="Are you sure you want to delete this API key?"
+        content={`Are you sure you want to delete this ${deleteNoun}?`}
         action={
           <LoadingButton
             loading={isDeleting}
@@ -182,7 +183,7 @@ const KeySection = ({ setCurrentLabel }) => {
         }
         open={!!openDeleteModal}
         onClose={() => setOpenDeleteModal(null)}
-        title="Delete API key"
+        title={`Delete ${deleteNoun}`}
       />
     </Box>
   );

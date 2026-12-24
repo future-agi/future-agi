@@ -161,6 +161,7 @@ from model_hub.services.prompt_placeholder import (
     validate_placeholder_bindings,
 )
 from model_hub.services.prompt_service import (
+    agents_using_prompt,
     delete_prompt_template,
     set_default_prompt_version,
 )
@@ -264,6 +265,30 @@ def _requested_run(value):
         if normalized in _IS_RUN_MODES:
             return normalized
     return False
+
+
+def _compares_without_run(request):
+    """Whether this comparison only reads the saved versions.
+
+    Only an absent, null or literal false ``is_run`` counts. Any other value,
+    text included, keeps the workspace write check: a run calls a paid model.
+    """
+    try:
+        data = request.data
+    except Exception:  # noqa: BLE001 - whatever breaks, the write check stays
+        # This runs during sign-in. A body that can't be read (broken, too large)
+        # is for the view to refuse, not a bad token.
+        return False
+    if not isinstance(data, dict):
+        return False
+    is_run = data.get("is_run")
+    return is_run is None or is_run is False
+
+
+def _read_unless_run(handler):
+    """Let a Viewer compare versions; the write check still refuses a run."""
+    handler._workspace_write_exempt_when = _compares_without_run
+    return handler
 
 
 # Module-level ThreadPoolExecutor for background tasks that use instance methods
@@ -1248,6 +1273,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         error_message = cached_data.get("error") or error_message
 
             response.data["error_message"] = error_message
+            # The delete dialog names them: deleting the prompt changes them.
+            response.data["used_by_agents"] = agents_using_prompt(
+                instance, getattr(request, "workspace", None)
+            )
             return response
 
         except (PermissionDenied, Http404):
@@ -1426,6 +1455,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             logger.exception(f"Error getting next version: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_GET_NEXT_VERSION"))
 
+    @_read_unless_run
     @action(detail=True, methods=["post"], url_path="compare-versions")
     def compare_versions(self, request, pk=None):
         """

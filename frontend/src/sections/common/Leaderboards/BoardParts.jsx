@@ -91,9 +91,13 @@ export function NoDataChip({ def }) {
         </Box>
       </Tooltip>
     );
+  // Another eval of that name has scores of its own.
+  const others = def.ran_in
+    ? " Other evals of the same name count separately."
+    : "";
   return (
     <Tooltip
-      title={`This run has no ${title} scores, so it isn't ranked by ${title}.`}
+      title={`This run has no ${title} scores, so it isn't ranked by ${title}.${others}`}
     >
       <Box
         component="span"
@@ -109,9 +113,19 @@ export function NoDataChip({ def }) {
           color: "text.secondary",
           typography: "s3",
           whiteSpace: "nowrap",
+          // A long experiment name is cut here, sooner on a phone, where the
+          // title beside the chip has it whole; the tooltip has it too.
+          ...(def.ran_in && {
+            display: "inline-block",
+            lineHeight: "18px",
+            maxWidth: { xs: 130, sm: 240 },
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            verticalAlign: "middle",
+          }),
         }}
       >
-        Not scored on this run
+        {def.ran_in ? `Not scored by ${title}` : "Not scored on this run"}
       </Box>
     </Tooltip>
   );

@@ -882,7 +882,11 @@ class OrgTwoFactorAffectedKeysView(APIView):
             if user is None:
                 continue
             workspace = key.workspace
-            workspace_name = workspace.name if workspace is not None else None
+            workspace_name = (
+                (workspace.display_name or workspace.name)
+                if workspace is not None
+                else None
+            )
             rows.append(
                 {
                     "id": key.id,
@@ -1045,7 +1049,11 @@ class OrgTwoFactorAffectedKeysView(APIView):
                     "type": key.type,
                     "api_key": mask_key(key.api_key),
                     "workspace_id": key.workspace_id,
-                    "workspace_name": workspace.name if workspace is not None else None,
+                    "workspace_name": (
+                        (workspace.display_name or workspace.name)
+                        if workspace is not None
+                        else None
+                    ),
                     "created_at": key.created_at,
                     "expires_at": key.expires_at,
                     "minted_by_id": minter.id if minter is not None else None,

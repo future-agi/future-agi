@@ -1,5 +1,11 @@
 import React from "react";
-import { act, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SessionsView from "../Sessions-view";
@@ -16,6 +22,8 @@ const harness = vi.hoisted(() => ({
   toolbarProps: [],
   user: {},
   grid: { toggledNodes: [], selectAll: false },
+  setGrid: vi.fn(),
+  replay: vi.fn(),
   observeHeader: {
     activeViewConfig: null,
     registerGetViewConfig: vi.fn(),
@@ -69,12 +77,20 @@ vi.mock("src/sections/projects/LLMTracing/FilterChips", () => ({
   default: () => null,
 }));
 vi.mock("src/sections/projects/LLMTracing/SelectAllBanner", () => ({
-  default: () => null,
+  default: (props) => {
+    harness.bannerProps = props;
+    return null;
+  },
 }));
 vi.mock("src/sections/projects/LLMTracing/CustomColumnDialog", () => ({
   default: () => null,
 }));
-vi.mock("../Session-grid", () => ({ default: () => null }));
+vi.mock("../Session-grid", () => ({
+  default: (props) => {
+    harness.gridProps = props;
+    return null;
+  },
+}));
 vi.mock(
   "src/sections/project-detail/ColumnDropdown/ColumnConfigureDropDown",
   () => ({ default: () => null }),
@@ -99,7 +115,10 @@ vi.mock("src/sections/projects/SessionsView/ReplaySessions/store", () => ({
     }),
   useSessionsGridStore: Object.assign(
     (selector) => selector({ toggledNodes: [], setToggledNodes: vi.fn() }),
-    { getState: () => ({ setToggledNodes: vi.fn() }) },
+    {
+      getState: () => ({ setToggledNodes: vi.fn() }),
+      setState: harness.setGrid,
+    },
   ),
   useSessionsGridStoreShallow: (selector) =>
     selector({ ...harness.grid, setToggledNodes: vi.fn() }),
@@ -111,7 +130,7 @@ vi.mock("src/sections/simulate/environments/evidence/ObserveHandoff", () => ({
   },
 }));
 vi.mock("src/api/project/replay-sessions", () => ({
-  useCreateReplaySessions: () => ({ mutate: vi.fn(), isPending: false }),
+  useCreateReplaySessions: () => ({ mutate: harness.replay, isPending: false }),
 }));
 vi.mock("src/api/project/saved-views", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -167,6 +186,49 @@ describe("Sessions replay for an org restricted to Environments", () => {
       "replay",
       "annotation-queue",
     ]);
+  });
+});
+
+describe("Sessions replay", () => {
+  const replay = async () => {
+    await lastBulkActions();
+    act(() => harness.toolbarProps.at(-1).onBulkAction("replay", {}));
+  };
+
+  beforeEach(() => {
+    harness.toolbarProps = [];
+    harness.user = { restrict_simulate_to_environments: false };
+    harness.replay.mockClear();
+  });
+
+  it("starts at once for picked sessions", async () => {
+    harness.grid = { toggledNodes: ["s1"], selectAll: false };
+    renderView();
+    await replay();
+    expect(harness.replay.mock.calls[0][0]).toMatchObject({
+      ids: ["s1"],
+      select_all: false,
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // The server (_build_trace_query) takes the whole project for a select-all.
+  it("asks before it replays the whole project", async () => {
+    harness.grid = { toggledNodes: ["s7"], selectAll: true };
+    renderView();
+    await replay();
+    expect(
+      await screen.findByText(/every session of the project/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(harness.replay).not.toHaveBeenCalled();
+
+    await replay();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Replay all sessions" }),
+    );
+    expect(harness.replay).toHaveBeenCalledTimes(1);
+    expect(harness.replay.mock.calls[0][0]).toMatchObject({ select_all: true });
   });
 });
 
@@ -243,11 +305,45 @@ describe("Sessions create environment test", () => {
     expect(harness.handoffProps.selection).toBeUndefined();
   });
 
+  // Community tables (communityCompat.js) mark the loaded rows as selected
+  // during a select-all; Enterprise reports none. Neither was unticked.
+  it.each([
+    ["Community", [{ data: { session_id: "s1" } }], []],
+    ["Enterprise", [], []],
+    ["Community, s2 unticked", [{ data: { session_id: "s1" } }], ["s2"]],
+  ])(
+    "leaves out of a select-all only the rows unticked: %s",
+    async (_, selectedNodes, toggledNodes) => {
+      renderView();
+      await lastBulkActions();
+      act(() =>
+        harness.gridProps.onSelectionChanged({
+          api: {
+            getServerSideSelectionState: () => ({
+              selectAll: true,
+              toggledNodes,
+            }),
+            getSelectedNodes: () => selectedNodes,
+          },
+        }),
+      );
+      expect(harness.setGrid).toHaveBeenLastCalledWith(
+        expect.objectContaining({ selectAll: true, toggledNodes }),
+      );
+    },
+  );
+
   it("hands a select-all over as the grid's filter, minus the rows left out", async () => {
     harness.grid = { toggledNodes: ["s7"], selectAll: true };
     harness.handoffProps = null;
     renderView();
     await evidenceAction();
+    // The banner says so too, not "on this page selected".
+    expect(harness.bannerProps).toMatchObject({
+      visible: true,
+      everyPageSelected: true,
+      noun: "session",
+    });
     act(() =>
       harness.toolbarProps.at(-1).onBulkAction(EVIDENCE_ACTION_ID, {
         currentTarget: document.createElement("button"),

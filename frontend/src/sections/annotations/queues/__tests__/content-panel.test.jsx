@@ -824,10 +824,10 @@ describe("Annotation queue ContentPanel", () => {
       expect(screen.getByText("question")).toBeVisible();
       expect(screen.getByText("2 + 2")).toBeVisible();
       expect(screen.getByText("the number 4")).toBeVisible();
-      expect(screen.getByText("Dataset: Golden set · Row #0")).toBeVisible();
+      expect(screen.getByText("Dataset: Golden set · Row #1")).toBeVisible();
     });
 
-    it("names two answers by the letters of the label, in the order sent", () => {
+    it("letters two answers by their place, whichever run comes first", () => {
       renderWithQuery(
         <ContentPanel
           item={review({
@@ -843,8 +843,8 @@ describe("Annotation queue ContentPanel", () => {
       );
       const heads = screen.getAllByText(/^Response [AB]$/);
       expect(heads.map((head) => head.textContent)).toEqual([
-        "Response B",
         "Response A",
+        "Response B",
       ]);
       expect(heads[0].parentElement).toHaveTextContent("five");
       expect(heads[1].parentElement).toHaveTextContent("four");

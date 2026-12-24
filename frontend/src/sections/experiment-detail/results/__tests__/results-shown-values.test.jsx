@@ -208,11 +208,16 @@ describe("The downloads", () => {
     });
     const json = JSON.parse(file.data);
     return {
+      row: [flat.row, json.rows[0].row],
       cell: (key) => flat[`#1 e:${key}`],
       run: json.rows[0].runs["#1"],
       meta: json.meta,
     };
   };
+
+  it("name the row by its number on the page: `row_order` counts from 0", async () => {
+    expect((await read(ONE_TRY)).row).toEqual([1, 1]);
+  });
 
   it("say Failed and the picked labels, and keep a number that is a score", async () => {
     const { cell, run } = await read(ONE_TRY);

@@ -47,9 +47,14 @@ export function groupByDay(entries = [], now = Date.now()) {
   return groups;
 }
 
-/** "Maya Chen changed access". */
+/**
+ * "Maya Chen changed access". A run start without a name (the person left the
+ * organization, or no person started it) points at nobody.
+ */
 export const sentenceOf = (e) =>
-  `${e.actor?.name ?? "Someone"} ${e.action_label ?? e.action}`;
+  !e.actor?.name && e.action === "experiment.run_started"
+    ? "A run was started"
+    : `${e.actor?.name ?? "Someone"} ${e.action_label ?? e.action}`;
 
 /** Before / after rows: the server's `diff`, else derived from `changes`. */
 export function diffRows(e) {

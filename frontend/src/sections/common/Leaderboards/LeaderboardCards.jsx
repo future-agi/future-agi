@@ -192,6 +192,7 @@ function RunCard({
                 <Typography
                   typography="s3"
                   color={sorted ? "text.primary" : "text.secondary"}
+                  sx={{ overflowWrap: "anywhere" }}
                 >
                   {metricTitle(c)}
                 </Typography>

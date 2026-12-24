@@ -7,10 +7,15 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  fetchAllAudit,
+  useAuditInfinite,
+} from "src/api/develop/dataset-access";
 import { AuditLogPanel } from "../AuditDrawer";
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
@@ -68,14 +73,10 @@ afterEach(() => {
   client.clear();
 });
 
-function renderPanel({ enabled = true } = {}) {
+function renderPanel({ enabled = true, scope = "dataset:d1" } = {}) {
   return render(
     <QueryClientProvider client={client}>
-      <AuditLogPanel
-        scope="dataset:d1"
-        title="Golden set"
-        enabled={enabled}
-      />
+      <AuditLogPanel scope={scope} title="Golden set" enabled={enabled} />
     </QueryClientProvider>,
   );
 }
@@ -87,6 +88,66 @@ async function chooseFilter(label, option) {
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument(),
   );
 }
+
+describe("the workspace an audit read names", () => {
+  // The server answers for the workspace in X-Workspace-Id only
+  // (model_hub/views/dataset_audit.py), and the tab's own header names the
+  // current workspace, which may be another one.
+  const inWorkspace = { headers: { "X-Workspace-Id": "ws-2" } };
+
+  it("is the audited workspace, on every page", async () => {
+    get
+      .mockResolvedValueOnce({
+        data: { ...page([ENTRY]).data, total: 2, next_cursor: "more" },
+      })
+      .mockResolvedValueOnce(page([{ ...ENTRY, id: "audit-2" }]));
+    const { result } = renderHook(
+      () => useAuditInfinite({ scope: "workspace:ws-2" }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    await waitFor(() => expect(result.current.hasNextPage).toBe(true));
+    await act(async () => {
+      await result.current.fetchNextPage();
+    });
+    expect(get.mock.calls).toEqual([
+      [
+        "/model-hub/audit/",
+        { params: { scope: "workspace:ws-2" }, ...inWorkspace },
+      ],
+      [
+        "/model-hub/audit/",
+        {
+          params: { scope: "workspace:ws-2", cursor: "more" },
+          ...inWorkspace,
+        },
+      ],
+    ]);
+  });
+
+  it("is the audited workspace in the panel and in its export", async () => {
+    get.mockResolvedValue(page([ENTRY]));
+    renderPanel({ scope: "workspace:ws-2" });
+    await screen.findByTestId("audit-entry");
+    expect(get.mock.calls[0]).toEqual([
+      "/model-hub/audit/",
+      {
+        params: { scope: "workspace:ws-2", since: expect.any(String) },
+        ...inWorkspace,
+      },
+    ]);
+
+    get.mockClear();
+    await fetchAllAudit({ scope: "workspace:ws-2" });
+    expect(get).toHaveBeenCalledExactlyOnceWith("/model-hub/audit/", {
+      params: { scope: "workspace:ws-2", page_size: 100 },
+      ...inWorkspace,
+    });
+  });
+});
 
 describe("audit read recovery", () => {
   it.each([403, 404, 503])(

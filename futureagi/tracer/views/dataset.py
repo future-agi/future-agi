@@ -20,6 +20,7 @@ from model_hub.models.choices import (
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.services.dataset_schema import rejecting_schema
 from model_hub.services.dataset_share import SharingRefusal, require_saved_edit
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.utils.dataset_limit import DatasetLimitOutcome
 from model_hub.views.utils.dataset_limit import (
     DatasetLimitCheckFailed,
@@ -463,6 +464,8 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     scope=scope,
                 )
 
+            if not bulk_sync or bulk_result["added"]:
+                mark_dataset_updated(dataset.pk)
             if bulk_sync:
                 return self._gm.success_response(
                     {

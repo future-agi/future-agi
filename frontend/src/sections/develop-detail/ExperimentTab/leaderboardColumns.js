@@ -195,13 +195,10 @@ export const gridRoomFor = (mainWidth, windowWidth) =>
  */
 export const GROUP_BY_COLUMN = Object.freeze({
   experiment: "experiment",
-  dataset: "dataset_version",
-  target: "target_type",
   status: "status",
-  created_by: "created_by",
 });
 
-/** The column a `group=` value belongs to (null for model, temperature…). */
+/** The column a `group=` value belongs to (null for iteration, none). */
 export const columnOfGroup = (group) =>
   Object.entries(GROUP_BY_COLUMN).find(([, g]) => g === group)?.[0] ?? null;
 

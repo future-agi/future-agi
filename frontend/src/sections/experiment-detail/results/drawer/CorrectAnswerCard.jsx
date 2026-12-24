@@ -1,7 +1,7 @@
 // W4 §9 (M6): "Correct this answer" under the answer being reviewed.
 // The reviewer edits the run's output and may tick "Also set as expected".
-// Saving reviews isn't available in this release: Save correction stays on
-// screen turned off, described by the sentence the card shows once.
+// Corrections are saved in the dataset's row view, not here: Save correction
+// stays on screen turned off, described by the sentence that says where.
 import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -13,6 +13,9 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+
+const CORRECT_ELSEWHERE =
+  "This answer can't be corrected here. To correct the expected answer, choose Open in dataset in the row's ⋯ menu, then Suggest correction in the dataset's latest version.";
 
 const asText = (v) =>
   typeof v === "string" ? v : v == null ? "" : JSON.stringify(v, null, 2);
@@ -67,7 +70,7 @@ export default function CorrectAnswerCard({
         label="Also set as expected"
       />
       <Typography id={unavailableId} typography="s2" color="text.secondary">
-        Saving reviews isn&apos;t available in this release.
+        {CORRECT_ELSEWHERE}
       </Typography>
       <Stack direction="row" spacing={1}>
         <Button

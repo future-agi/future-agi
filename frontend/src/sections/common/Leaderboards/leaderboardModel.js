@@ -45,6 +45,38 @@ export function columnOptions(defsByDataset) {
   return [...byKey.values()];
 }
 
+/**
+ * Evals of one name say where they ran (`ran_in`, shown by metricTitle): every
+ * experiment keeps evaluators of its own, so a board can be offered several of
+ * one name. The experiment's name tells them apart, then the dataset's where
+ * the runs come from several (each has experiment names and run numbers of its
+ * own), then the run number. The server names a saved board's columns by the
+ * same rule (leaderboards.py, tell_apart).
+ * @param {object[]} defs column options, each with the ids of its `runs`
+ * @param {object[]} runs the runs of the chosen datasets (R1 rows), each with
+ *   its dataset's name as `dataset`
+ */
+export function tellApart(defs, runs) {
+  const byId = new Map(runs.map((r) => [r.run_id, r]));
+  const several = new Set(runs.map((r) => r.dataset)).size > 1;
+  const fields = ["experiment_name", ...(several ? ["dataset"] : []), "label"];
+  return fields.reduce((list, field) => {
+    const titles = list.map((d) =>
+      d.kind === "eval" ? metricTitle(d).toLowerCase() : null,
+    );
+    return list.map((d, i) => {
+      const title = titles[i];
+      if (!title || titles.indexOf(title) === titles.lastIndexOf(title))
+        return d;
+      const names = (d.runs ?? []).map((id) => byId.get(id)?.[field]);
+      const [first, ...rest] = new Set(names.filter(Boolean));
+      if (!first) return d;
+      const part = rest.length ? `${first} and ${rest.length} more` : first;
+      return { ...d, ran_in: d.ran_in ? `${d.ran_in}, ${part}` : part };
+    });
+  }, defs);
+}
+
 /** The direction a column ranks in: best first. */
 export const bestFirstDir = (def) =>
   def?.higher_is_better === false ? "asc" : "desc";

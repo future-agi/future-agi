@@ -846,7 +846,6 @@ export default function ChatCallDrawer({
                 emptyMessage="No evaluations ran on this call."
                 showSpanColumn={false}
                 showFixWithFalcon={false}
-                showAddEvals={false}
               />
             )}
             {side === "evals" && !attempt && (
@@ -864,7 +863,18 @@ export default function ChatCallDrawer({
               />
             )}
 
-            {side === "messages" && (
+            {side === "messages" &&
+              !turns.length &&
+              (isLoading || switching ? (
+                <TranscriptSkeleton />
+              ) : (
+                <Typography
+                  sx={{ p: 2, typography: "s2", color: "text.subtitle" }}
+                >
+                  No messages captured for this conversation.
+                </Typography>
+              ))}
+            {side === "messages" && turns.length > 0 && (
               <Box
                 component="pre"
                 sx={{

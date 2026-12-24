@@ -210,7 +210,9 @@ function ExperimentGroupName({ node, context }) {
     ? sources.slice(shownSources.length).map((x) => x.name)
     : [];
   // A blank name still names the group (groupOf's words).
-  const experimentName = first.experiment_name || "Unnamed experiment";
+  const experimentName =
+    first.experiment_name ||
+    (first.experiment_id ? "Unnamed experiment" : "No experiment");
   return (
     <Stack
       sx={{ minWidth: 0, py: 0.5, flex: "1 1 auto", width: "100%" }}
@@ -224,14 +226,16 @@ function ExperimentGroupName({ node, context }) {
       >
         {/* The group row says what it is: `Experiment #4 name`, so the
             header reads as the experiment its runs belong to. */}
-        <Typography
-          typography="s3"
-          color="text.secondary"
-          data-testid="lb-group-kind"
-          sx={{ flexShrink: 0 }}
-        >
-          Experiment
-        </Typography>
+        {first.experiment_id ? (
+          <Typography
+            typography="s3"
+            color="text.secondary"
+            data-testid="lb-group-kind"
+            sx={{ flexShrink: 0 }}
+          >
+            Experiment
+          </Typography>
+        ) : null}
         {/* The Results run list has no experiment number: the name alone
             labels the group then, never a bare `#`. */}
         {first.experiment_ordinal != null ? (

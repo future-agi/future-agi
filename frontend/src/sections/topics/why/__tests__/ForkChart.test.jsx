@@ -190,6 +190,24 @@ describe("readoutAt", () => {
     ]);
   });
 
+  it("draws a share's normal range between 0% and 100%", () => {
+    const base = noise();
+    const model = forkChartModel({
+      ...base,
+      change: {
+        ...base.change,
+        normal_band: { lo: -42, hi: 175, method: "before_change" },
+      },
+    });
+    expect(model.band).toEqual({ lo: 0, hi: 100, at: null });
+    const drawn = model.series.find((line) => line.role === "normal");
+    expect(drawn.data.every(({ y }) => y[0] === 0 && y[1] === 100)).toBe(true);
+    expect(labels(readoutAt(model, at(26), "%"))[1]).toEqual([
+      "Normal range",
+      "0%–100%",
+    ]);
+  });
+
   it("reads a same-weekday range only at the last point's weekday and hour", () => {
     // A week before the last point, then the last days: the range was read
     // for Thursdays at 00:00 UTC, the last point's weekday and hour.

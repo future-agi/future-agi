@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -28,13 +28,18 @@ export function datasetDetailsError(error) {
     : "Couldn't save dataset details. Try again.";
 }
 
-function SettingsForm({ datasetId, details, onClose, canEdit }) {
+function SettingsForm({ datasetId, details, onClose, canEdit, changed }) {
   // Keep legacy rename; only the DSX description/tag controls follow this hold.
   const extendedDetails = isSurfaceShown("dataset.settings");
   const [name, setName] = useState(details.name);
   const [description, setDescription] = useState(details.description);
   const [tags, setTags] = useState(details.tags);
   const [tagInput, setTagInput] = useState("");
+  changed.current =
+    name !== details.name ||
+    description !== details.description ||
+    tags !== details.tags ||
+    tagInput !== "";
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: (body) =>
@@ -168,6 +173,7 @@ export default function DatasetSettingsDialog({ datasetId, onClose }) {
   const canEdit = Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
   // Wait for this opening's read, not a cached list row or stale detail response.
   const ready = query.isFetchedAfterMount && !query.isError;
+  const changed = useRef(false);
   return (
     <ClosableDialog
       open
@@ -175,9 +181,11 @@ export default function DatasetSettingsDialog({ datasetId, onClose }) {
       maxWidth="sm"
       closeLabel="Close dialog"
       aria-labelledby="dataset-settings-title"
-      disableEscapeKeyDown
       onClose={(_, reason) => {
-        if (reason !== "backdropClick") onClose();
+        // A click beside the window or a stray Esc never drops typed text.
+        if (reason === "backdropClick") return;
+        if (reason === "escapeKeyDown" && changed.current) return;
+        onClose();
       }}
     >
       <DialogTitle id="dataset-settings-title">Dataset settings</DialogTitle>
@@ -188,6 +196,7 @@ export default function DatasetSettingsDialog({ datasetId, onClose }) {
           details={query.data}
           onClose={onClose}
           canEdit={canEdit}
+          changed={changed}
         />
       ) : (
         <>
@@ -222,6 +231,7 @@ SettingsForm.propTypes = {
   }).isRequired,
   onClose: PropTypes.func.isRequired,
   canEdit: PropTypes.bool.isRequired,
+  changed: PropTypes.shape({ current: PropTypes.bool }).isRequired,
 };
 DatasetSettingsDialog.propTypes = {
   datasetId: PropTypes.string.isRequired,

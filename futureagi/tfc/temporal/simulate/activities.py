@@ -32,6 +32,8 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
 )
 from simulate.services.scenario_failure import (
     apply_failure_reason,
+    end_failed_generation,
+    end_unfilled_cells,
     record_failure_reason,
 )
 
@@ -1326,6 +1328,7 @@ def _create_dataset_scenario_sync(
     from django.db import close_old_connections, transaction
     from django.shortcuts import get_object_or_404
 
+    new_dataset = None
     try:
         close_old_connections()
 
@@ -1917,6 +1920,9 @@ def _create_dataset_scenario_sync(
                     cells_to_update, ["value", "status"], batch_size=500
                 )
 
+        # A branch that failed left its rows unfilled
+        end_unfilled_cells([col.id for col in scenario_columns])
+
         # Update column statuses to COMPLETED
         Column.objects.filter(
             dataset=new_dataset,
@@ -2011,6 +2017,8 @@ def _create_dataset_scenario_sync(
             scenario.save()
         except Exception:
             pass
+        if new_dataset is not None:
+            end_failed_generation(new_dataset.id)
         return {
             "scenario_id": scenario_id,
             "status": "FAILED",

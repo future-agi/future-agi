@@ -1231,11 +1231,13 @@ export default function ErrorMetadataPanel({ error }) {
   return (
     <Box
       sx={{
-        width: 268,
+        // A column beside the issue; under it, at full width, on a phone.
+        width: { xs: "100%", md: 268 },
         flexShrink: 0,
-        borderLeft: "1px solid",
+        borderStyle: "solid",
+        borderWidth: { xs: "1px 0 0", md: "0 0 0 1px" },
         borderColor: "divider",
-        overflowY: "auto",
+        overflowY: { xs: "visible", md: "auto" },
         display: "flex",
         flexDirection: "column",
       }}

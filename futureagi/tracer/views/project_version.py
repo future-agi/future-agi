@@ -1,6 +1,5 @@
 import ast
 import io
-import json
 import statistics
 from itertools import islice
 
@@ -40,6 +39,7 @@ from model_hub.serializers.develop_annotations import (
     AnnotationProjectVersionMapperSerializer,
 )
 from tfc.routers import primary_required, uses_db
+from tfc.utils.api_contracts import read_only_post
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     no_rows_q,
@@ -717,6 +717,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error updating Project Version Winner: {get_error_message('ERROR_UPDATING_PROJECT_VERSION_WINNNER')}"
             )
 
+    # The CSV of the runs the page already shows; nothing is stored.
+    @read_only_post
     @action(detail=False, methods=["post"])
     def get_export_data(self, request, *args, **kwargs):
         # The CSV has no row count or next page to show that rows are missing, so

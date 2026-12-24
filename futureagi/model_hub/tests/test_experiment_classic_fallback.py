@@ -11,6 +11,7 @@ from concurrent.futures import Future
 from contextlib import contextmanager
 from copy import deepcopy
 from importlib import import_module
+from time import sleep
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -811,6 +812,47 @@ def test_the_worker_scores_with_a_built_in_evaluator(
     assert (cell.status, cell.value) == (CellStatus.PASS.value, "Passed")
 
 
+@override_settings(OTEL_ENABLED=False)
+def test_paths_time_the_model_without_the_evaluators(
+    auth_client, dataset, prompt_version, built_in_evaluator, worker
+):
+    from model_hub.views.eval_runner import NativeEvaluationRunner
+
+    with patch(START, return_value="wf") as start:
+        response = auth_client.post(
+            CREATE, _payload(dataset, prompt_version, built_in_evaluator), format="json"
+        )
+    assert response.status_code == 200, response.data
+    experiment = ExperimentsTable.objects.get(id=response.data["result"]["id"])
+    evaluate = NativeEvaluationRunner.evaluate_native_row
+
+    def model(*_args):
+        sleep(0.05)
+        return '{"a": 1}', {"metadata": {}}
+
+    def slow_evaluator(self, *args, **kwargs):
+        sleep(1)
+        return evaluate(self, *args, **kwargs)
+
+    with (
+        _provider(""),
+        patch(PROVIDER, side_effect=model),
+        patch.object(NativeEvaluationRunner, "evaluate_native_row", slow_evaluator),
+    ):
+        _work(experiment, start)
+
+    (run,) = _runs(experiment)
+    (item,) = ExperimentRunItem.objects.filter(run=run)
+    whole, call = item.metadata["recorded_trace"]["spans"]
+    assert whole["duration_ms"] >= 1050 > 1000 > call["duration_ms"] >= 50
+    # So do the results: "Latency" is the model's time, as before this version.
+    assert 50 <= item.latency_ms < 1000
+    response = auth_client.get(f"/model-hub/r4/runs/{run.id}/paths/")
+    assert response.status_code == 200, response.data
+    nodes = {node["id"]: node for node in response.data["result"]["graph"]["nodes"]}
+    assert 50 <= nodes["gpt-4o"]["avg_latency_ms"] < 1000
+
+
 def test_the_worker_scores_an_evaluation_added_later(
     auth_client, dataset, prompt_version, built_in_evaluator, saved_evaluator, worker
 ):
@@ -828,6 +870,12 @@ def test_the_worker_scores_an_evaluation_added_later(
         _work(experiment, start)
 
     assert _scores(auth_client, experiment, metric) == [("assessed", 0), None]
+    # The added evaluation asked no model: it has no answer time and no cost.
+    added = ExperimentRunItem.objects.get(
+        run__experiment=experiment,
+        run__metadata__native_identity__execution_mode="eval_only",
+    )
+    assert (added.latency_ms, added.cost) == (None, None)
 
 
 def test_an_evaluation_group_is_scored_in_a_recorded_run(
@@ -2169,6 +2217,166 @@ def without_recorded_runs():
         return_value=False,
     ):
         yield
+
+
+def _output_column(experiment, variant, value):
+    """The variant's output column as a finished run leaves it."""
+    column = variant.columns.filter(source=SourceChoices.EXPERIMENT.value).first()
+    if column is None:
+        column = Column.objects.create(
+            name=f"output {variant.id}",
+            dataset=experiment.snapshot_dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EXPERIMENT.value,
+            source_id=str(variant.id),
+        )
+        variant.columns.add(column)
+    Column.objects.filter(pk=column.pk).update(status=StatusType.COMPLETED.value)
+    for row in Row.objects.filter(dataset_id=experiment.snapshot_dataset_id):
+        Cell.objects.update_or_create(
+            dataset_id=experiment.snapshot_dataset_id,
+            column=column,
+            row=row,
+            defaults={"value": value, "status": CellStatus.PASS.value},
+        )
+    return column
+
+
+@pytest.mark.parametrize("before_recorded_runs", [True, False])
+def test_rerun_of_one_column_runs_only_it_and_keeps_the_original_view(
+    auth_client,
+    dataset,
+    prompt_version,
+    built_in_evaluator,
+    composite_evaluator,
+    request,
+    before_recorded_runs,
+):
+    """Re run on a column of the original results view: an experiment from
+    v1.68.0, which records no runs, and one whose newest results are only in the
+    cells."""
+    if before_recorded_runs:
+        request.getfixturevalue("without_recorded_runs")
+    payload = _payload(dataset, prompt_version, built_in_evaluator)
+    payload["prompt_config"].append(_prompt(prompt_version, model="gpt-4o-mini"))
+    experiment = _create(auth_client, payload)
+    if not before_recorded_runs:
+        _add_evaluation(auth_client, experiment, composite_evaluator)
+        _finish(experiment)
+    experiment.refresh_from_db()
+    chosen, other = experiment.experiment_datasets.order_by("created_at", "id")
+    chosen_column = _output_column(experiment, chosen, "chosen answer")
+    other_column = _output_column(experiment, other, "other answer")
+
+    def original_view():
+        return (
+            _detail(auth_client, experiment)["opens_in_full_results"],
+            _listed(auth_client, experiment)["opens_in_full_results"],
+        )
+
+    def state(column):
+        column.refresh_from_db()
+        return column.status, list(
+            Cell.objects.filter(column=column).values_list("status", "value")
+        )
+
+    assert original_view() == (False, False)
+    # What the web page reads to offer the column and to name it.
+    columns = auth_client.get(
+        f"{CREATE}{experiment.id}/rows/", {"column_config_only": True}
+    ).data["result"]["column_config"]
+    (offered,) = [c for c in columns if c["id"] == str(chosen_column.id)]
+    assert (offered["origin_type"], offered["source_id"]) == (
+        "experiment",
+        str(chosen.id),
+    )
+
+    with patch(START_CELLS, return_value="wf-column") as start:
+        response = auth_client.post(
+            f"{CREATE}{experiment.id}/rerun-cells/",
+            {"source_ids": [str(chosen.id)], "failed_only": False},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["workflow_id"] == "wf-column"
+    start.assert_called_once()
+    sent = start.call_args.kwargs
+    assert sent["prompt_config_ids"] == [str(chosen.prompt_config.id)]
+    assert sent["agent_config_ids"] == []
+    assert sent["row_ids"] == []
+    assert not sent.get("native_runs")
+    running = StatusType.RUNNING.value
+    assert state(chosen_column) == (running, [(CellStatus.RUNNING.value, "")])
+    assert state(other_column) == (
+        StatusType.COMPLETED.value,
+        [(CellStatus.PASS.value, "other answer")],
+    )
+    # Neither while it runs nor after it: no older recorded run takes its place.
+    assert original_view() == (False, False)
+    _finish(experiment)
+    assert original_view() == (False, False)
+
+
+@pytest.mark.parametrize("before_recorded_runs", [True, False])
+@pytest.mark.parametrize("verdict", ["Failed", "Passed"])
+def test_rerun_of_the_failed_rows_of_a_column_counts_failed_checks(
+    auth_client,
+    dataset,
+    prompt_version,
+    built_in_evaluator,
+    composite_evaluator,
+    request,
+    before_recorded_runs,
+    verdict,
+):
+    """'Run only the rows that errored or failed a check': an answer that is
+    there and whose check said Failed runs again, with no error in any cell."""
+    if before_recorded_runs:
+        request.getfixturevalue("without_recorded_runs")
+    experiment = _create(
+        auth_client, _payload(dataset, prompt_version, built_in_evaluator)
+    )
+    metric = experiment.user_eval_template_ids.get()
+    if not before_recorded_runs:
+        _add_evaluation(auth_client, experiment, composite_evaluator)
+        _finish(experiment)
+    variant = experiment.experiment_datasets.get()
+    output = _output_column(experiment, variant, "an answer")
+    check, _ = Column.objects.update_or_create(
+        dataset=experiment.snapshot_dataset,
+        source_id=f"{variant.id}-{output.id}-sourceid-{metric.id}",
+        defaults={
+            "name": "check",
+            "data_type": DataTypeChoices.BOOLEAN.value,
+            "source": SourceChoices.EXPERIMENT_EVALUATION.value,
+            "status": StatusType.COMPLETED.value,
+        },
+    )
+    row = Row.objects.get(dataset_id=experiment.snapshot_dataset_id)
+    Cell.objects.update_or_create(
+        dataset_id=experiment.snapshot_dataset_id,
+        column=check,
+        row=row,
+        defaults={"value": verdict, "status": CellStatus.PASS.value},
+    )
+
+    with patch(START_CELLS, return_value="wf-failed") as start:
+        response = auth_client.post(
+            f"{CREATE}{experiment.id}/rerun-cells/",
+            {"source_ids": [str(variant.id)], "failed_only": True},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.data
+    if verdict == "Passed":
+        assert response.data["result"] == {"message": "No failed rows to rerun."}
+        start.assert_not_called()
+        return
+    assert response.data["result"]["workflow_id"] == "wf-failed"
+    assert start.call_args.kwargs["row_ids_by_config"] == {
+        str(variant.prompt_config.id): [str(row.id)]
+    }
 
 
 def test_create_and_edit_start_only_after_the_save(

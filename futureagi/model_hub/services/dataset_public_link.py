@@ -122,7 +122,10 @@ def create(request, data):
         fail(403, "Only workspace admins can create a public link.")
     policy = _policy(workspace.pk)
     if policy is None or not policy.public_links:
-        fail(403, f"Public links are off for {workspace.name}.")
+        fail(
+            403,
+            f"Public links are off for {workspace.display_name or workspace.name}.",
+        )
     days = data["expires_in_days"]
     if days > policy.max_days:
         fail(400, f"Public links last at most {policy.max_days} days here.")

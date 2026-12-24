@@ -2,6 +2,7 @@
 // `#undefined`. The experiment read carries no experiment number, so the
 // switcher names the experiment by its name; a number shows only when known.
 import React from "react";
+import { useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -23,6 +24,9 @@ vi.mock("src/components/iconify", async (importOriginal) => ({
 }));
 
 const DATASET = "11111111-1111-4111-8111-111111111111";
+const Where = () => (
+  <output data-testid="where">{useLocation().pathname}</output>
+);
 
 const datasetRun = (experimentId, experimentName, extra = {}) => ({
   run_id: `${experimentId}-run`,
@@ -89,5 +93,22 @@ describe("W33-SUMMARY-NAMES experiment switcher number", () => {
     const numbered = items.find((item) => item.textContent.includes("Support agent v3"));
     expect(within(numbered).getByText("#4")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/#undefined/);
+  });
+
+  it("stays on Paths when another experiment is picked there", () => {
+    renderWithRouter(
+      <>
+        <DevelopExperimentSelect
+          experiment={{ id: "exp-old", name: "dsx33-exp", dataset_id: DATASET }}
+        />
+        <Where />
+      </>,
+      { route: "/dashboard/develop/experiment/exp-old/paths" },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Switch experiment" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Support agent v3/ }));
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      "/dashboard/develop/experiment/exp-new/paths",
+    );
   });
 });

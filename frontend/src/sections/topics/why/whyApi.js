@@ -1188,6 +1188,26 @@ const NOISE_TIP =
 const RANGE_TIP = "Where the real gap most likely sits, 95 times in 100.";
 const BAND_TIP = "Where this number sits on ordinary days.";
 
+// What a number can be, by its unit; "score" is the user sentiment, 1 to 5.
+const UNIT_LIMITS = { "%": [0, 100], score: [1, 5] };
+
+/**
+ * A normal range cut to what the number can be, for showing it: not below 0,
+ * or within its unit's limits. The range itself is a mean ± 2 standard
+ * deviations and can pass them. The number's own `values` past a limit move
+ * it (an eval's score can).
+ */
+export function possibleRange(range, values, unit) {
+  if (!isNumber(range?.lo) || !isNumber(range?.hi)) return range;
+  const seen = values.filter(isNumber);
+  const [floor, ceiling] = UNIT_LIMITS[unit] ?? [0, Infinity];
+  return {
+    ...range,
+    lo: Math.max(range.lo, Math.min(floor, ...seen)),
+    hi: Math.min(range.hi, Math.max(ceiling, ...seen)),
+  };
+}
+
 /**
  * The two "how sure" tiles from `result.odds`: the chance of noise, and the
  * likely range of the gap (or, with no change, the normal range). No odds,
@@ -1214,9 +1234,12 @@ export function oddsTiles(result) {
       tooltip: RANGE_TIP,
     });
   } else if (isNumber(odds.lo) && isNumber(odds.hi)) {
+    const points = result.series?.points;
+    const values = Array.isArray(points) ? points.map((p) => p?.value) : [];
+    const { lo, hi } = possibleRange(odds, values, unit);
     tiles.push({
       key: "range",
-      value: `${formatValue(odds.lo, unit)}–${formatValue(odds.hi, unit)}`,
+      value: `${formatValue(lo, unit)}–${formatValue(hi, unit)}`,
       label: "Normal range",
       tooltip: BAND_TIP,
     });

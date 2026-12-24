@@ -149,6 +149,7 @@ from model_hub.services.bulk_selection import (
     resolve_filtered_span_ids,
     resolve_filtered_trace_ids,
 )
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.utils.annotation_queue_experiment_results import (
     resolve_source_content,
 )
@@ -4901,6 +4902,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "label__id",
                 "label__name",
                 "label__type",
+                "label__settings__kind",
                 "value",
                 "source_type",
                 "observation_span_id",
@@ -5227,12 +5229,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             dataset.column_config = column_config
             dataset.save(update_fields=["column_order", "column_config"])
 
-        max_order = (
-            Row.objects.filter(dataset=dataset, deleted=False)
-            .order_by("-order")
-            .values_list("order", flat=True)
-            .first()
-        ) or 0
+        # Rows are counted from 0; the page shows order 0 as row 1.
+        last_order = Row.objects.filter(dataset=dataset, deleted=False).aggregate(
+            last=Max("order")
+        )["last"]
+        next_order = 0 if last_order is None else last_order + 1
 
         rows_to_create = []
         item_runtime = {}
@@ -5294,7 +5295,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             rows_to_create.append(
                 Row(
                     dataset=dataset,
-                    order=max_order + i + 1,
+                    order=next_order + i,
                     metadata={
                         "queue_id": str(queue.id),
                         "queue_item_id": str(item.id),
@@ -5374,6 +5375,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             ]
             if backfill_cells:
                 Cell.objects.bulk_create(backfill_cells, batch_size=500)
+
+        if rows_to_create:
+            mark_dataset_updated(dataset.pk)
 
         if call_log_row_add is not None and APICallStatusChoices is not None:
             call_log_row_add.status = APICallStatusChoices.SUCCESS.value
@@ -5793,13 +5797,22 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             ).values_list("queue_id", flat=True)
         )
 
-        # Also include default queues (open to all org members)
+        # Also include default queues (open to all org members). The session
+        # window asks for a session alone and names its project: that project's
+        # default queue is listed in any state, as a score saved there goes to it
+        # in any state (resolve_default_queue_for_source).
+        default_queue_state = Q(status=AnnotationQueueStatusChoices.ACTIVE.value)
+        session_project_id = query_params.get("project_id")
+        if session_project_id and all(
+            src["source_type"] == "trace_session" for src in sources
+        ):
+            default_queue_state |= Q(project_id=session_project_id)
         default_queue_ids = set(
             AnnotationQueue.objects.filter(
+                default_queue_state,
                 is_default=True,
                 deleted=False,
                 organization=request.organization,
-                status=AnnotationQueueStatusChoices.ACTIVE.value,
             ).values_list("id", flat=True)
         )
 
@@ -6130,6 +6143,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                             ).items()
                         }
 
+            # A session lives in one project. When the drawer names it, the
+            # other projects' default queues cost no ClickHouse read each.
+            _session_pin = query_params.get("project_id")
+
             for dq in missing_defaults:
                 if dq.id in seen_queues:
                     continue
@@ -6173,7 +6190,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                                 session_exists,
                             )
 
-                            exists = session_exists(dq.project_id, sid)
+                            exists = _session_pin in (
+                                None,
+                                dq.project_id,
+                            ) and session_exists(dq.project_id, sid)
                         else:
                             exists = False
 
@@ -6260,7 +6280,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                                 observability_providers__agent_definition=dq.agent_definition_id,
                             ).values_list("id", flat=True)
                             exists = any(
-                                session_exists(_pid, sid) for _pid in _ad_project_ids
+                                session_exists(_pid, sid)
+                                for _pid in _ad_project_ids
+                                if _session_pin in (None, _pid)
                             )
                         else:
                             exists = False

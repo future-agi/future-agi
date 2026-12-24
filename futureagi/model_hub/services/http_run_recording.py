@@ -266,8 +266,12 @@ def bind_http_run(
     generation=None,
     parent_sources=None,
     evaluator_version_ids=None,
+    actor=None,
 ):
-    """Called in the submission transaction, before admission or dispatch."""
+    """Called in the submission transaction, before admission or dispatch.
+
+    ``actor`` is the person who asked for the run (see stage_submission).
+    """
     eval_only = evaluator_metric_ids is not None
     existing = NativeRunBinding.objects.filter(
         variant=source, execution_id=admission_id
@@ -404,7 +408,7 @@ def bind_http_run(
     run = create_experiment_run(
         run_id=uuid5(NAMESPACE_URL, f"futureagi:http-run:{source.pk}:{admission_id}"),
         dataset_version=generation,
-        created_by=experiment.user,
+        created_by=actor or experiment.user,
         task_kind="external",
         experiment=experiment,
         expected_items=[(link.version_item.example_id, 1) for link in links],

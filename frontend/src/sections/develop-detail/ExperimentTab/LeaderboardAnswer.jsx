@@ -25,6 +25,7 @@ import { useRegisterCommands } from "src/sections/common/CommandPalette/commandR
 import {
   compareRuns,
   diffRange95,
+  notRunBy,
   notRunText,
   rowLabelOf,
   rowRangesText,
@@ -533,6 +534,8 @@ export default function LeaderboardAnswer({
       candidateId: cand.run_id,
       labels,
       noun: numbers.noun ?? "task",
+      // A run that ended has no try still to score (the Data page's rule).
+      candidateEnded: getRunStatus(cand).terminal,
     });
     // The compare carries the served verdict, so verdictOfCompare and
     // answerLines decide with the Summary's interval.
@@ -560,9 +563,8 @@ export default function LeaderboardAnswer({
   // version, or fewer tasks) — the first sentence says so.
   const partialRun = useMemo(() => {
     if (!compare || compare.partial || !cand || !base) return null;
-    const skipped = compare.rows
-      .filter((r) => r.missing === "candidate" || r.missing === "both")
-      .map((r) => r.n);
+    // A row that ran and waits for a score was run.
+    const skipped = notRunBy(compare, "candidate");
     if (!skipped.length) return null;
     const cov = coverageOf(cand, base);
     const ran = cov.sameVersion

@@ -142,17 +142,6 @@ export const customModelValidation = (currentTab) =>
       modelName: z.string().min(1, "Model name is required"),
       inputTokenCost: tokenCostValidation("Input token cost"),
       outputTokenCost: tokenCostValidation("Output token cost"),
-      matchPattern: z
-        .string()
-        .max(200)
-        .refine((value) => !/[\s?[\]]/.test(value))
-        .optional(),
-      matchPriority: z.coerce
-        .number()
-        .int()
-        .min(-2147483648)
-        .max(2147483647)
-        .optional(),
       key: z.string().optional(),
       apiBaseUrl: z.string().optional(),
       awsAccessKeyId: z.string().optional(),

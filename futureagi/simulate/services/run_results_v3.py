@@ -1152,6 +1152,28 @@ def _errored_reason(outcome: str, error_message: str | None) -> str | None:
     return reason[:1].upper() + reason[1:] or None
 
 
+def _cut_off_reason(
+    execution: TestExecution,
+    call: CallExecution,
+    harness_scenario: HostedHarnessScenario | None,
+    receipt: Mapping[str, Any],
+) -> str | None:
+    """What a run that ended as a whole said on a call it cut off: the run's own reason,
+    or the sentence on a harness call that got no receipt (a failed re-run clears the
+    run's). Any other ``ended_reason`` is a provider's code. Raw text, which runs kept
+    before public sentences, is not shown."""
+    from simulate.services.harness_failure_attribution import sanitize_public_text
+
+    reason = (call.ended_reason or "").strip()
+    if not reason or "\n" in reason:
+        return None
+    if call.ended_reason != execution.error_reason and (
+        harness_scenario is None or receipt or " " not in reason
+    ):
+        return None
+    return reason if sanitize_public_text(reason, limit=0) == reason else None
+
+
 def _background_noise_fields(
     call: CallExecution, harness_scenario: HostedHarnessScenario | None
 ) -> dict[str, Any]:
@@ -1369,6 +1391,11 @@ def build_call_rows(
                 )
                 or _concurrency_limit_reason(call)
                 or _errored_reason(outcome, call.error_message)
+                or (
+                    _cut_off_reason(execution, call, harness_scenario, receipt)
+                    if outcome == "error"
+                    else None
+                )
                 or (
                     SILENT_AGENT_SKIP_REASON
                     if silent_agent and outcome != "failed"

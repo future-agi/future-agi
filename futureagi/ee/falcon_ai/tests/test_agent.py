@@ -343,6 +343,36 @@ class TestAgentRun:
         ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("display_name", "shown"), [("Shown name", "Shown name"), ("", "stored-name")]
+    )
+    async def test_the_prompt_names_a_renamed_workspace_as_shown(
+        self, falcon_context, conversation, display_name, shown
+    ):
+        workspace = falcon_context.workspace
+        workspace.name, workspace.display_name = "stored-name", display_name
+        agent = AgentLoop(falcon_context, conversation)
+        prompts = []
+
+        async def record(messages, tools=None):
+            prompts.append(messages[0]["content"])
+            yield {
+                "choices": [{"delta": {"content": "Ok."}, "finish_reason": "stop"}],
+                "model": "test-model",
+            }
+
+        agent.llm_client.stream_completion = record
+
+        await agent.run("Hi", [], AsyncMock())
+
+        [line] = [
+            line
+            for line in prompts[0].splitlines()
+            if line.startswith("Current workspace")
+        ]
+        assert shown in line
+
+    @pytest.mark.asyncio
     async def test_title_generation_tokens_are_accumulated(
         self, falcon_context, conversation
     ):

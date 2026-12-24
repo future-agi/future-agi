@@ -12,6 +12,10 @@ import {
   runProgressOf,
 } from "src/sections/common/Runs/runStatus";
 import { canResumeRun } from "src/sections/common/Runs/runResume";
+import {
+  missingScoresOf,
+  missingScoresText,
+} from "src/sections/experiment-detail/results/evalFailureShare";
 import { HeldRunAction } from "src/sections/common/ExperimentRunControl/RunControlHeld";
 import { otherRunsGoing } from "src/sections/common/ExperimentRunControl/runControlAvailability";
 import { mostActiveRun } from "./leaderboardModel";
@@ -193,6 +197,7 @@ const RunStatusCell = (params) => {
     );
   }
   if (!data) return null;
+  const missing = missingScoresText(missingScoresOf([data]));
   return (
     <Stack
       justifyContent="center"
@@ -212,7 +217,18 @@ const RunStatusCell = (params) => {
           othersGoing={otherRunsGoing(context.allRuns, data)}
         />
       )}
-      {!node.rowPinned && <RunProgressLine run={data} />}
+      {missing ? (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          noWrap
+          data-testid="run-missing-scores"
+        >
+          {missing}
+        </Typography>
+      ) : (
+        !node.rowPinned && <RunProgressLine run={data} />
+      )}
     </Stack>
   );
 };

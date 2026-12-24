@@ -2934,6 +2934,9 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        # Switching a rule off never waits for its dataset or project to exist.
+        if self.instance is not None and attrs == {"enabled": False}:
+            return attrs
         source_type = attrs.get(
             "source_type", getattr(self.instance, "source_type", None)
         )

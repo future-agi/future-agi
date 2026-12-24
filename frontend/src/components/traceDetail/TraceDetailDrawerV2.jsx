@@ -61,6 +61,8 @@ import {
   takesOverSharedDefault,
 } from "./sharedDrawerView";
 import { useAuthContext } from "src/auth/hooks";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { useResponsive } from "src/hooks/use-responsive";
 import SpanTreeTimeline from "./SpanTreeTimeline";
 import SpanDetailPane from "./SpanDetailPane";
@@ -185,6 +187,17 @@ const ACTION_ITEMS = [
     icon: "solar:list-plus-linear",
   },
 ];
+
+// The actions that write, which the server refuses a Viewer: they stay
+// listed, switched off, and say why. Annotate also reads what others noted,
+// so it opens for everyone.
+const VIEWER_OFF_ACTIONS = {
+  dataset: "move traces to a dataset",
+  workbench: "create prompts",
+  playground: "create agents",
+  tags: "add tags",
+  queue: "add to an annotation queue",
+};
 
 // A call whose recording is an attachment (LiveKit, Pipecat) can also open
 // as the Voice Observability left panel. The tab is pinned beside Trace and
@@ -572,6 +585,9 @@ const TraceDetailDrawerV2 = ({
 }) => {
   const navigate = useNavigate();
   const canDeleteTraces = useCanDeleteTraces();
+  // The person's role, unlike `readOnly`: a drawer opened as a shared view.
+  const isViewer = !useCanStartRuns();
+  const viewReason = isViewer ? viewerCant("save or share views") : undefined;
   const [deleteTraceOpen, setDeleteTraceOpen] = useState(false);
   const deletable = Boolean(allowDelete && !readOnly && traceId && projectId);
 
@@ -1082,6 +1098,10 @@ const TraceDetailDrawerV2 = ({
   const rawSpans = data?.observation_spans;
   const summary = data?.summary;
   const graph = data?.graph;
+  // A trace kept with an experiment's result (experiment_run_traces.py) is in
+  // no project, so nothing that acts on a stored trace finds it: no link, tag,
+  // annotation, queue or dataset row can be made from it here.
+  const locked = readOnly || data?.trace?.metadata?.source === "recorded_trace";
 
   // Only an open, writable drawer outside a shared link, scoped to a project
   // UUID, offers the Conversation view, and only for a call recorded as an
@@ -1545,7 +1565,7 @@ const TraceDetailDrawerV2 = ({
           }
           isFullscreen={isFullscreen}
           onOpenNewTab={
-            readOnly || initialFullscreen || hideOpenInNewTab
+            locked || initialFullscreen || hideOpenInNewTab
               ? undefined
               : () => {
                   if (traceId && projectId) {
@@ -1571,7 +1591,7 @@ const TraceDetailDrawerV2 = ({
               enqueueSnackbar("Trace downloaded", { variant: "success" });
             }
           }}
-          onShare={readOnly ? undefined : () => setShareDialogOpen(true)}
+          onShare={locked ? undefined : () => setShareDialogOpen(true)}
           onDelete={deletable ? () => setDeleteTraceOpen(true) : undefined}
           canDelete={canDeleteTraces}
           deleteDisabledReason={TRACE_DELETE_NOTICE}
@@ -1584,7 +1604,8 @@ const TraceDetailDrawerV2 = ({
           readOnly={readOnly}
           onTabChange={handleToolbarTabChange}
           onCloseTab={handleCloseTab}
-          onCreateTab={handleCreateView}
+          onCreateTab={isViewer ? undefined : handleCreateView}
+          createTabDisabledReason={viewReason}
           onCreateImagineTab={handleCreateImagineTab}
           onReorderTabs={(orderedIds) => {
             // orderedIds are the new order for imagine tabs only. Merge with the
@@ -1631,7 +1652,8 @@ const TraceDetailDrawerV2 = ({
             showAgentGraph={showAgentGraph}
             onToggleAgentGraph={() => setShowAgentGraph((prev) => !prev)}
             onResetView={handleResetView}
-            onSetDefaultView={handleSetDefaultView}
+            onSetDefaultView={isViewer ? undefined : handleSetDefaultView}
+            setDefaultDisabledReason={viewReason}
             hideSetDefault={readOnly}
           />
         )}
@@ -1945,8 +1967,8 @@ const TraceDetailDrawerV2 = ({
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
-                    onAction={readOnly ? undefined : handleAction}
-                    readOnly={readOnly}
+                    onAction={locked ? undefined : handleAction}
+                    readOnly={locked}
                     onSelectSpan={handleViewSpan}
                     initialEvalFocus={initialEvalFocus}
                     drawerOpen={open}
@@ -2106,8 +2128,8 @@ const TraceDetailDrawerV2 = ({
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
-                    onAction={readOnly ? undefined : handleAction}
-                    readOnly={readOnly}
+                    onAction={locked ? undefined : handleAction}
+                    readOnly={locked}
                     onSelectSpan={handleViewSpan}
                     initialEvalFocus={initialEvalFocus}
                     drawerOpen={open}
@@ -2184,6 +2206,8 @@ const TraceDetailDrawerV2 = ({
               },
             },
           }}
+          // Arrow keys reach a Viewer's switched-off items and their reason.
+          MenuListProps={{ disabledItemsFocusable: isViewer }}
         >
           {ACTION_ITEMS.filter((item) => {
             if (!item.spanTypes) return true;
@@ -2192,11 +2216,40 @@ const TraceDetailDrawerV2 = ({
             return item.spanTypes.includes(type);
           }).map((item) => {
             const span = selectedSpanData ? getSpan(selectedSpanData) : null;
+            const opensSavedPrompt =
+              item.id === "workbench" &&
+              Boolean(span?.prompt_template_id || span?.promptTemplateId);
+            const viewerOff = VIEWER_OFF_ACTIONS[item.id];
+            if (isViewer && viewerOff && !opensSavedPrompt) {
+              // aria-disabled keeps the item focusable and under the pointer,
+              // so its reason can be read; a click or Enter does nothing.
+              return (
+                <Tooltip
+                  key={item.id}
+                  title={viewerCant(viewerOff)}
+                  placement="left"
+                  describeChild
+                >
+                  <MenuItem
+                    aria-disabled="true"
+                    disableRipple
+                    sx={{
+                      opacity: (theme) => theme.palette.action.disabledOpacity,
+                      cursor: "default",
+                      "&:hover": { backgroundColor: "transparent" },
+                    }}
+                  >
+                    <Iconify icon={item.icon} width={14} />
+                    {item.label}
+                  </MenuItem>
+                </Tooltip>
+              );
+            }
             // A saved prompt template opens as is; otherwise the prompt would
             // be seeded from an input that is only a shortened preview.
             const workbenchInputUnavailable =
               item.id === "workbench" &&
-              !(span?.prompt_template_id || span?.promptTemplateId) &&
+              !opensSavedPrompt &&
               isSideUnavailable(span, "input");
             // A disabled MenuItem has pointer-events: none; re-enable them on
             // the marker so its tooltip can explain why. A click on it bubbles
@@ -2346,7 +2399,7 @@ const TraceDetailDrawerV2 = ({
         />
 
         {/* Add Tags Popover */}
-        {!readOnly && (
+        {!locked && (
           <AddTagsPopover
             anchorEl={tagsAnchorEl}
             open={Boolean(tagsAnchorEl)}

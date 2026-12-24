@@ -35,6 +35,10 @@ import {
 // HO R8 (W5 B-H7): Save as leaderboard… (W5 C2's editor and page).
 import LeaderboardEditor from "src/sections/common/Leaderboards/LeaderboardEditor";
 import { leaderboardHref } from "src/sections/common/Leaderboards/leaderboardModel";
+import useCanEditLeaderboards, {
+  VIEWER_LEADERBOARD_REASON,
+} from "src/sections/common/Leaderboards/useCanEditLeaderboards";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import { runAxisValues } from "./workbenchPivot";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 
@@ -64,6 +68,7 @@ const ByDatasetView = ({
   const [chosen, setChosen] = useState({});
   const [anchor, setAnchor] = useState(null);
   const [boardDraft, setBoardDraft] = useState(null);
+  const canEditBoards = useCanEditLeaderboards();
   // The same gate as the leaderboards nav entry and route.
   const leaderboardsShown = isSurfaceShown("exp.leaderboards");
   const by = useByDataset({});
@@ -207,15 +212,23 @@ const ByDatasetView = ({
           <>
             {/* Shown exactly where the leaderboards surface is shown. */}
             {leaderboardsShown && draft && (
-              <Button
-                size="small"
-                startIcon={<Iconify icon="solar:cup-star-linear" width={14} />}
-                onClick={() => setBoardDraft(draft)}
-                data-testid="by-dataset-save-leaderboard"
-                sx={{ flexShrink: 0 }}
+              <ViewerLock
+                locked={!canEditBoards}
+                title={VIEWER_LEADERBOARD_REASON}
               >
-                Save as leaderboard…
-              </Button>
+                <Button
+                  size="small"
+                  startIcon={
+                    <Iconify icon="solar:cup-star-linear" width={14} />
+                  }
+                  disabled={!canEditBoards}
+                  onClick={() => setBoardDraft(draft)}
+                  data-testid="by-dataset-save-leaderboard"
+                  sx={{ flexShrink: 0 }}
+                >
+                  Save as leaderboard…
+                </Button>
+              </ViewerLock>
             )}
             {others.length > 0 && (
               <>

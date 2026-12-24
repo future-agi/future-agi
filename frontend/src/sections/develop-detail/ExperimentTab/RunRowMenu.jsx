@@ -19,8 +19,6 @@ import {
 import { useExperimentDetail } from "src/api/develop/runs";
 import { rerunPauseReason } from "src/sections/common/ExperimentRunControl/rerunPauseGuard";
 import { canResumeRun } from "src/sections/common/Runs/runResume";
-import { SimulatedTag } from "src/sections/common/RunSources/TodayStatus";
-import { WAIT_FOR } from "src/sections/develop-detail/Experiment/waitingModel";
 import { openRerunWithChanges } from "src/sections/common/RunSources/rerunBus";
 import {
   sideBySideDisabledReason,
@@ -364,20 +362,6 @@ function RunMenuItems({
         disabled={!agentPlaygroundUrl(run)}
         onClick={go(() => context.navigate(agentPlaygroundUrl(run)))}
       />
-    ) : external && status.waiting ? (
-      // options-truth L7b G4 (upload:how-to-upload): uploading from your
-      // code is absent, so a run waiting for results offers the labelled
-      // stand-in that plays them in (the same path as the waiting banner);
-      // a finished upload run offers nothing here.
-      <Item
-        key="simulateUpload"
-        icon="solar:cloud-upload-linear"
-        label={WAIT_FOR.upload.label}
-        disabled={!canRun}
-        tip={canRun ? undefined : runTip(context)}
-        tag={<SimulatedTag event={WAIT_FOR.upload.event} />}
-        onClick={go(actions.simulateUpload)}
-      />
     ) : null,
     <Divider key="d2" />,
     <Item
@@ -442,6 +426,9 @@ function experimentItems({
   context,
   close,
 }) {
+  // Runs without an experiment (uploaded results) share one group row, which
+  // has nothing to edit, duplicate or delete.
+  if (!experimentId) return [];
   const go = (fn) => () => {
     close();
     fn();

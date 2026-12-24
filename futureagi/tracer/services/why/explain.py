@@ -351,6 +351,28 @@ def _band_odds(band: dict, value: float | None) -> dict | None:
     return _chance(p, lo=lo, hi=hi, inside=lo <= value <= hi)
 
 
+# What a number can be, by its unit; "score" is the user sentiment, 1 to 5.
+_UNIT_LIMITS = {
+    "": (-math.inf, math.inf),
+    "%": (0.0, 100.0),
+    "score": (1.0, 5.0),
+}
+
+
+def _band_limits(band: dict, unit: str) -> str:
+    """The normal band as text, cut to what the number can be: mean ± 2 sd can
+    pass its limits. A level that is itself past a limit is not cut there, nor
+    is a number with no unit known."""
+    lo, hi = band["lo"], band["hi"]
+    centre = (lo + hi) / 2
+    floor, ceiling = _UNIT_LIMITS.get(unit, (0.0, math.inf))
+    if centre >= floor:
+        lo = max(lo, floor)
+    if centre <= ceiling:
+        hi = min(hi, ceiling)
+    return f"{_num(lo)} to {_num(hi)}"
+
+
 def _tangled(
     fits: list[dict], roles: dict, comparisons: dict, loose=NOT_GROUPED_KINDS
 ) -> list[dict]:
@@ -773,7 +795,7 @@ def _checks(
     if kind == NOISE:
         state, text = FAIL, "It stays within its normal ups and downs."
         if band:
-            limits = f"{_num(band['lo'])} to {_num(band['hi'])}"
+            limits = _band_limits(band, unit)
             text = f"It stays within its normal range, {limits}."
             if not band["inside"]:
                 state = PASS

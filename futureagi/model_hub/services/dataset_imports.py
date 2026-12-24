@@ -32,6 +32,7 @@ from model_hub.services.dataset_schema import (
     check_edited_cells,
 )
 from model_hub.services.dataset_share import require_saved_edit
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.services.row_generation import (
     encode_value,
     for_dataset,
@@ -1722,6 +1723,8 @@ def execute_import_job(job_id):
                     "added": len(items),
                     **({"skipped_duplicates": len(skipped)} if skipped else {}),
                 }
+            if job.result["rows_created"] or job.result.get("rows_updated"):
+                mark_dataset_updated(dataset.pk)
             job.state, job.done, job.error = "done", job.total, None
             job.save(update_fields=["state", "done", "result", "error"])
             return job.result

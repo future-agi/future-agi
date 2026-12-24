@@ -77,9 +77,15 @@ export function humanMetricName(name) {
  * The name a column shows: the metric's own `name` (an identifier such as
  * `answer_correctness` reads as words), else a stored label that is not just
  * the raw key, else the humanized key. A bare id never shows: it reads
- * "Unknown evaluator" (callers put the id in a tooltip).
+ * "Unknown evaluator" (callers put the id in a tooltip). A leaderboard's eval
+ * that shares its name says where it ran (`ran_in`): "Tone (Prompt versions)".
  */
 export function metricTitle(def) {
+  const title = ownTitle(def);
+  return title && def.ran_in ? `${title} (${def.ran_in})` : title;
+}
+
+function ownTitle(def) {
   if (!def) return "";
   const name = typeof def.name === "string" ? def.name.trim() : "";
   if (name && !isBareId(name)) return readable(humanMetricName(name));

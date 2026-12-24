@@ -6,7 +6,11 @@ import {
   pickHeadline,
   shipLine,
 } from "src/sections/develop-detail/ExperimentTab/leaderboardHeadline";
-import { rowLabelOf } from "src/sections/common/Runs/runNumbers";
+import {
+  notRunBy,
+  rowLabelOf,
+  unscoredText,
+} from "src/sections/common/Runs/runNumbers";
 import { runSpokenName } from "src/sections/common/Runs/runLabel";
 import { fmtCount, fmtPct } from "src/sections/common/format/fmt";
 import { pageCandidate } from "../results/pageCandidate";
@@ -43,12 +47,6 @@ export function pageCandidateId({ cand, runIds, baselineId, runs }) {
   return pageCandidate({ runs: inView, runIds: ids, baselineId }).id ?? null;
 }
 
-/** Rows of a compare the candidate did not run. */
-const skippedByCandidate = (compare) =>
-  (compare?.rows ?? []).filter(
-    (r) => r.missing === "candidate" || r.missing === "both",
-  ).length;
-
 /**
  * The ship line of one compare, through G2's `shipLine`:
  * `Don't ship Claude Code (#2D) yet: it fails T25, which Support Agent v3
@@ -59,7 +57,7 @@ const skippedByCandidate = (compare) =>
  */
 export function pageShipLine(compare, o = {}) {
   if (!compare) return null;
-  const partial = skippedByCandidate(compare) > 0;
+  const partial = notRunBy(compare, "candidate").length > 0;
   const noun = o.noun ?? "task";
   const s = shipLine(compare, {
     cand: o.cand,
@@ -75,6 +73,16 @@ export function pageShipLine(compare, o = {}) {
   // the neutral level sentence, so the header, Matrix, Data and Summary
   // never call a within-noise dip a regression.
   if (s.tone === "worse" && !dropBeyondNoise(compare)) {
+    // While rows wait for a score the rates are not the runs' own: name the
+    // rows that failed and the rows still to score, with no ship advice.
+    if (unscoredText(compare, { noun }) && s.parts) {
+      const parts = [
+        { t: "text", text: `${o.cand} fails ` },
+        ...s.parts.slice(1),
+      ];
+      const text = parts.map((p) => p.text).join("");
+      return { ...s, text, tone: "tie", level: "noise", parts };
+    }
     const r = noiseRangeOf(compare);
     const text = levelSentence({
       cand: o.cand,

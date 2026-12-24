@@ -42,6 +42,7 @@ import { formatBalance } from "src/sections/settings/BillingV2/gateway-credits/f
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
+import { fMoney } from "./usage-pricing";
 import { formatTierRange, formatUsageUnit } from "./usage-units";
 
 // ── Config ────────────────────────────────────────────────────────────────
@@ -147,10 +148,12 @@ export function foldSimulationDimensions(dimensions) {
     ) ||
     simDims[0];
 
-  const totalCost = simDims.reduce(
-    (sum, d) => sum + Number(d.estimated_cost || 0),
-    0,
-  );
+  // Each cost comes in whole cents, their float sum does not:
+  // 1.1 + 2.2 = 3.3000000000000003.
+  const totalCost =
+    Math.round(
+      simDims.reduce((sum, d) => sum + Number(d.estimated_cost || 0), 0) * 100,
+    ) / 100;
   const hasActivity = simDims.some(
     (d) => Number(d.current_usage || 0) > 0 || Number(d.estimated_cost || 0) > 0,
   );
@@ -1249,7 +1252,8 @@ export default function UsageSummaryV2({ credits = null }) {
           },
           {
             label: "Free tier savings",
-            value: freeTierSavings > 0 ? fCurrency(freeTierSavings) : "$0",
+            // Computed here, so to the cent: fCurrency keeps every digit.
+            value: freeTierSavings > 0 ? fMoney(freeTierSavings) : "$0",
             hint: "included with your plan",
             tooltip: "How much you're saving from free tier allowances",
           },

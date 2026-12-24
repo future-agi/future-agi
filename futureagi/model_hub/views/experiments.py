@@ -175,7 +175,7 @@ from model_hub.utils.workspace_scope import request_workspace
 from model_hub.views.experiment_runner import ExperimentRunner
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.routers import primary_required
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin, no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.functions import calculate_column_average
@@ -891,20 +891,17 @@ def rank_and_persist_comparisons(
     """
     weights = _normalize_experiment_comparison_weights(weights)
 
+    def cost_range(key):
+        # 0 says that nothing was measured: the reference column runs no model,
+        # and a variant may have no call that succeeded.
+        measured = [d[key] for d in dataset_metrics if d[key]]
+        return {"min": min(measured, default=0), "max": max(measured, default=0)}
+
     # Calculate metrics range
     metrics_range = {
-        "completion_tokens": {
-            "min": min((d["avg_completion_tokens"] or 0) for d in dataset_metrics),
-            "max": max((d["avg_completion_tokens"] or 0) for d in dataset_metrics),
-        },
-        "total_tokens": {
-            "min": min((d["avg_total_tokens"] or 0) for d in dataset_metrics),
-            "max": max((d["avg_total_tokens"] or 0) for d in dataset_metrics),
-        },
-        "response_time": {
-            "min": min((d["avg_response_time"] or 0) for d in dataset_metrics),
-            "max": max((d["avg_response_time"] or 0) for d in dataset_metrics),
-        },
+        "completion_tokens": cost_range("avg_completion_tokens"),
+        "total_tokens": cost_range("avg_total_tokens"),
+        "response_time": cost_range("avg_response_time"),
         "score": {
             "min": min(
                 (d["avg_score"] for d in dataset_metrics if d["avg_score"] is not None),
@@ -924,10 +921,15 @@ def rank_and_persist_comparisons(
 
         # Latency and token consumption are costs: lower is better. Normalize
         # first; scaling both a value and its range would cancel its weight.
+        # Next to measured costs, one that was not measured earns no points.
         normalized_scores = {
-            key: 10
-            - normalize_score(
-                value, metrics_range[key]["min"], metrics_range[key]["max"]
+            key: (
+                10
+                - normalize_score(
+                    value, metrics_range[key]["min"], metrics_range[key]["max"]
+                )
+                if value or not metrics_range[key]["max"]
+                else 0.0
             )
             for key, value in (
                 ("completion_tokens", ct),
@@ -2494,6 +2496,8 @@ class GetRowDiffV2View(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
+    # The experiment's row panel reads its cells here; nothing is stored.
+    @read_only_post
     @validated_request(
         request_serializer=DatasetRowDiffRequestSerializer,
         responses={
@@ -5997,6 +6001,7 @@ class ExperimentsTableV2View(APIView):
                     workspace,
                     request.headers.get("Idempotency-Key"),
                     operation="append",
+                    actor=request.user,
                 )
                 _build_and_save_v2_column_order(experiment, experiment.snapshot_dataset)
                 response = self._gm.success_response(
@@ -8365,7 +8370,9 @@ class ExperimentRerunV2View(APIView):
                         http_source_ids(experiment)
                         and state_of(experiment).get("admission_id") == admission_id
                     ):
-                        bind_http_submission(experiment, admission_id, retry=True)
+                        bind_http_submission(
+                            experiment, admission_id, retry=True, actor=request.user
+                        )
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
         except ExecutionKeyConflict as error:
@@ -9439,6 +9446,7 @@ class ExperimentRerunCellsV2View(APIView):
                     workspace,
                     request.headers.get("Idempotency-Key"),
                     operation="retry",
+                    actor=request.user,
                 )
         except (Dataset.DoesNotExist, ExperimentsTable.DoesNotExist):
             return self._gm.not_found("Experiment not found")

@@ -6,6 +6,7 @@
 import { useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { customModelsQuery } from "src/api/model/custom-models";
 import { withEngineInputs } from "./estimateInputs";
 
 export function useEngineCostInputs(promptConfig) {
@@ -29,18 +30,16 @@ export function useEngineCostInputs(promptConfig) {
       staleTime: 60_000,
     })),
   });
-  const custom = useQuery({
-    queryKey: ["estimate", "custom-models"],
-    queryFn: () => axios.get(endpoints.model.list),
-    select: (res) => res.data?.result?.results ?? res.data?.results ?? [],
+  const { data: customModels } = useQuery({
+    ...customModelsQuery,
+    select: (data) => data?.results,
     staleTime: 60_000,
   });
   const versions = details.map((d) => d.data).filter(Boolean);
   const versionKey = versions.map((v) => v.id).join("|");
-  const customKey = (custom.data ?? []).map((m) => m.id).join("|");
   return useMemo(
-    () => withEngineInputs(cards, { versions, customModels: custom.data }),
+    () => withEngineInputs(cards, { versions, customModels }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cards, versionKey, customKey],
+    [cards, versionKey, customModels],
   );
 }

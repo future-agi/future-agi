@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback, useRef } from "react";
 import { causesText } from "src/sections/common/Runs/errorCause";
 import {
   ledgerNounOf,
@@ -33,6 +33,7 @@ import { canRerunHere, runKindOf } from "src/sections/common/Runs/runKind";
 import { settingsText } from "src/sections/common/Runs/provenanceModel";
 import ExperimentSchedule from "src/sections/common/RunSettings/Schedule/ExperimentSchedule";
 import RunSourceBlock, { useRunWithConfig } from "./RunSourceBlock";
+import { missingScoresOf, withEvalFailures } from "./evalFailureShare";
 import { promptDoorState } from "src/sections/workbench/createPrompt/workbenchPrefill";
 import { compareUrl } from "src/sections/develop-detail/ExperimentTab/leaderboardModel";
 import { amendmentLines } from "./drawer/cellHistoryModel";
@@ -107,6 +108,22 @@ const evalText = (metric, runId) => {
 // it can't run the customer's own code again.
 const EXPERIMENT_SCHEDULE_OFFERED = true;
 
+// A Popover measures itself when it opens, not when its content grows later
+// (the schedule form, a run's config that arrives): place it again then, so
+// its end never stays below the window.
+const usePlaceAgain = () => {
+  const action = useRef(null);
+  const watcher = useRef(null);
+  const content = useCallback((node) => {
+    watcher.current?.disconnect();
+    watcher.current = node
+      ? new ResizeObserver(() => action.current?.updatePosition())
+      : null;
+    watcher.current?.observe(node);
+  }, []);
+  return { action, content };
+};
+
 /**
  * Run details (PRODUCT-SPEC §3.10.11, 360 px, from a run chip's menu):
  * Dataset · Target · Evals · Run params · Metadata · ID.
@@ -121,6 +138,7 @@ const RunDetailsPopover = ({
   const navigate = useNavigate();
   const run = withRecordedTarget(shownRun);
   const { full } = useRunWithConfig(run);
+  const { action, content } = usePlaceAgain();
   if (!run) return null;
   // R2 kinds (My code, Traces, Harness) are described by Source alone.
   const r2Kind = ["code", "traces", "harness"].includes(runKindOf(full));
@@ -140,6 +158,7 @@ const RunDetailsPopover = ({
   return (
     <>
       <Popover
+        action={action}
         open={!!anchorEl}
         anchorEl={anchorEl}
         onClose={onClose}
@@ -147,12 +166,12 @@ const RunDetailsPopover = ({
         transformOrigin={{ vertical: "top", horizontal: "left" }}
         slotProps={{ paper: { sx: { width: 360, mt: 0.5, borderRadius: 1 } } }}
       >
-        <Stack spacing={1.5} sx={{ p: 2 }}>
+        <Stack ref={content} spacing={1.5} sx={{ p: 2 }}>
           <Stack direction="row" alignItems="center" gap={1}>
             <RunChip run={run} color={color} size="medium" />
           </Stack>
           <Typography typography="s2" color="text.secondary">
-            {`${run.experiment_name ?? ""} · ${status.label}${run.created_by?.name ? ` · ${run.created_by.name}` : ""}${run.created_at ? ` · ${fToNowStrict(run.created_at)}` : ""}`}
+            {`${run.experiment_name ?? ""} · ${withEvalFailures(status.label, missingScoresOf([full ?? run]))}${run.created_by?.name ? ` · ${run.created_by.name}` : ""}${run.created_at ? ` · ${fToNowStrict(run.created_at)}` : ""}`}
           </Typography>
           <Divider />
 

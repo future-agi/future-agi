@@ -22,6 +22,14 @@ describe("auditModel", () => {
       }),
     ).toBe("Maya Chen changed access");
     expect(sentenceOf({ actor: null, action: "x.y" })).toBe("Someone x.y");
+    const start = {
+      action: "experiment.run_started",
+      action_label: "started a run",
+    };
+    expect(sentenceOf({ ...start, actor: { name: "Maya Chen" } })).toBe(
+      "Maya Chen started a run",
+    );
+    expect(sentenceOf({ ...start, actor: null })).toBe("A run was started");
     const server = [{ field: "Access", before: "Edit and run", after: "View" }];
     expect(diffRows({ diff: server })).toBe(server);
     expect(

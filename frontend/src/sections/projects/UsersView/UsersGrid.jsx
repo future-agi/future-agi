@@ -11,6 +11,7 @@ import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import useUsersStore from "./Store/usersStore";
+import { userDetailPath } from "./userDetailPath";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import {
   getUsersColumnConfig,
@@ -814,7 +815,7 @@ const UsersGrid = React.forwardRef(
         // All user-detail navigation goes through the cross-project page.
         // It accepts a single user id and shows that user's traces +
         // sessions across every project in the org.
-        navigate(`/dashboard/users/${encodeURIComponent(userId)}`);
+        navigate(userDetailPath(userId, "sessions", window.location.search));
       },
       [navigate],
     );

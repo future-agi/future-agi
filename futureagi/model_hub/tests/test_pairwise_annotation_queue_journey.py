@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import pytest
 from django.db import connection
+from django.db.models import F
 from django.test.utils import CaptureQueriesContext
 
 from accounts.models.organization_membership import OrganizationMembership
@@ -1226,6 +1227,27 @@ def test_votes_and_sources_are_exported_to_a_dataset(space, voted):
     assert row["Preferred side annotation 1 score"] == "A"
     assert row["Preferred side annotation 2 score"] == "B"
     assert row["Preferred side annotation 2 notes"] == "B it is"
+
+
+def test_exported_rows_are_numbered_from_one_and_go_on_without_a_gap(space, voted):
+    def export(**target):
+        response = space.call(
+            "post", f"{voted.queue.pk}/export-to-dataset/", data=target
+        )
+        assert response.status_code == 200, response.data
+        dataset_id = response.data["result"]["dataset_id"]
+        rows = Row.no_workspace_objects.filter(dataset_id=dataset_id, deleted=False)
+        # The page shows order 0 as row 1.
+        orders = rows.values_list("order", flat=True)
+        return dataset_id, sorted(order + 1 for order in orders)
+
+    dataset_id, numbers = export(dataset_name=f"Votes {uuid.uuid4().hex[:6]}")
+    assert numbers == [1, 2]
+    assert export(dataset_id=dataset_id)[1] == [1, 2, 3, 4]
+
+    # A dataset exported before this kept its numbers, which start at 2.
+    Row.no_workspace_objects.filter(dataset_id=dataset_id).update(order=F("order") + 1)
+    assert export(dataset_id=dataset_id)[1] == [2, 3, 4, 5, 6, 7]
 
 
 def test_the_export_fields_of_a_pair_name_both_sides(space, voted):

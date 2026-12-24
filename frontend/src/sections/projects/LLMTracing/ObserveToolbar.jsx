@@ -48,6 +48,8 @@ import {
 import { pillSx } from "./toolbarStyles";
 import { useTabStoreShallow } from "./tabStore";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { observePresetDateFilter } from "../timeWindowPresets";
 import {
   apiFiltersToPanelRows,
@@ -194,7 +196,7 @@ const ObserveToolbar = ({
   // How many filters are applied, when the caller knows; the phone Filter
   // icon shows it.
   activeFilterCount,
-  canSaveView,
+  canSaveView: canSaveViewHere,
   onSaveView,
   isFilterOpen,
   onFilterToggle,
@@ -285,6 +287,13 @@ const ObserveToolbar = ({
   // Spans view — swaps "Trace Name" filter label to "Span Name"
   isSpansView = false,
 }) => {
+  // A Viewer reads every list; the server refuses them the writes offered
+  // here: saving or sharing a view, and an evaluation task.
+  const isViewer = !useCanStartRuns();
+  const canSaveView = canSaveViewHere && !isViewer;
+  const addEvalsDisabledReason = isViewer
+    ? viewerCant("add evaluators")
+    : undefined;
   // Traces, Sessions and project Users draw a Compare graph with its own
   // date and filters. The standalone users page (no observeId, as in
   // DisplayPanel) and a view with a compareDisabledReason draw none, so they
@@ -735,10 +744,16 @@ const ObserveToolbar = ({
               />
             )}
             {onAddEvals && (
-              <ListItemButton onClick={actFromSheet(onAddEvals)}>
+              <ListItemButton
+                disabled={isViewer}
+                onClick={actFromSheet(onAddEvals)}
+              >
                 <ListItemText
                   primary="Add evaluators"
-                  secondary="Run saved evaluators on this view, once or continuously."
+                  secondary={
+                    addEvalsDisabledReason ||
+                    "Run saved evaluators on this view, once or continuously."
+                  }
                 />
               </ListItemButton>
             )}
@@ -1112,8 +1127,12 @@ const ObserveToolbar = ({
             isCompareActive={isGraphCompareActive}
             compareDisabledReason={compareDisabledReason}
             onResetView={onResetView}
-            onSetDefaultView={onSetDefaultView}
-            setDefaultDisabledReason={setDefaultDisabledReason}
+            onSetDefaultView={isViewer ? undefined : onSetDefaultView}
+            setDefaultDisabledReason={
+              isViewer && onSetDefaultView
+                ? viewerCant("save or share views")
+                : setDefaultDisabledReason
+            }
             setDefaultLabel={setDefaultLabel}
             isSimulator={isSimulator}
             excludeSimulationCalls={excludeSimulationCalls}
@@ -1154,6 +1173,7 @@ const ObserveToolbar = ({
               onAsk={canAsk ? onInstantEval : undefined}
               onFindPatterns={canAsk && !isSpansView ? onInsights : undefined}
               onAddEvaluators={onAddEvals}
+              addEvaluatorsDisabledReason={addEvalsDisabledReason}
               onScoreAnalytics={onScoreAnalytics}
             />
           )}

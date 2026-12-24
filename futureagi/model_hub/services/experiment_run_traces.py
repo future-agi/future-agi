@@ -25,7 +25,7 @@ import re
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
@@ -33,6 +33,7 @@ from django.db.models import Q
 
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
 from model_hub.services.results_ops import _tokens
+from model_hub.services.run_metadata_public import RUN_WRITE_METADATA_KEY
 
 if TYPE_CHECKING:
     from tracer.services.clickhouse.v2.trace_root_reads import TraceRoot
@@ -53,6 +54,8 @@ _OTEL_TRACE_ID = re.compile(r"[0-9a-fA-F]{32}")
 RECORDED_TRACE_METADATA_KEY = "recorded_trace"
 _RECORDED_TRACE_NAMESPACE = uuid.UUID("7f3b5e1d-9c4a-4b82-9e6a-2b1c4d8e0f31")
 DEFAULT_RECORDED_SPAN_NAME = "native.prompt.trial"
+# What the runner writes in the model's place when there was none to name.
+_NO_MODEL = ("native.prompt.eval", "llm.call")
 
 
 def is_otel_enabled() -> bool:
@@ -324,103 +327,176 @@ def resolve_recorded_trace_detail(
     if recorded is None:
         return None
 
-    root_span_id = str(
-        recorded.get("root_span_id")
-        or item.root_span_id
-        or deterministic_recorded_trace_ids(
-            item.run_id, item.example_id, item.trial_number
-        )[1]
-    )
-    root_span_name = str(recorded.get("root_span_name") or DEFAULT_RECORDED_SPAN_NAME)
-    is_error = str(
-        recorded.get("status") or item.status
-    ).lower() == ExperimentRunItem.Status.FAILED or bool(
-        recorded.get("error") or item.error
-    )
-    error_val = (
-        recorded.get("error") if recorded.get("error") is not None else item.error
-    )
-    error_msg = (
-        error_val.get("message")
-        if isinstance(error_val, dict)
-        else (str(error_val) if error_val else None)
-    )
-    input_val = recorded["input"] if "input" in recorded else item.input
-    output_val = recorded["output"] if "output" in recorded else item.output
-    start_time = _iso(recorded.get("start_time") or getattr(item, "created_at", None))
-    end_time = _iso(recorded.get("end_time") or getattr(item, "updated_at", None))
-    latency_ms = recorded.get("latency_ms", item.latency_ms)
-    span_attrs = (
-        dict(recorded.get("attributes") or {})
-        if isinstance(recorded.get("attributes"), dict)
-        else {}
-    )
-    span_attrs.setdefault(RUN_ID_ATTRIBUTE, str(item.run_id))
-    span_attrs.setdefault(EXAMPLE_ATTRIBUTE, str(item.example_id))
-    span_attrs.setdefault(TRIAL_ATTRIBUTE, item.trial_number)
-    span_count = int(recorded.get("span_count") or 1)
-    total_tokens = (
-        item.token_usage.get("total_tokens")
-        if isinstance(item.token_usage, dict)
-        else None
+    # The answer has the shape of tracer's own trace detail
+    # (TraceDetailHandlerV2), so every reader of that one reads this one too.
+    from tracer.services.clickhouse.query_builders.trace_detail import (
+        compute_trace_summary_and_graph,
     )
 
+    entries = _recorded_span_entries(item, recorded, trace_id=canonical_tid)
+    summary, graph = compute_trace_summary_and_graph(entries)
+    if item.cost is None:
+        summary["total_cost"] = None  # unknown, which is not free
+    root = entries[0]["observation_span"]
     return {
         "trace": {
             "id": canonical_tid,
             "project": recorded.get("project_id"),
             "project_version": None,
-            "name": root_span_name,
+            "name": root["name"],
             "metadata": {
                 "source": RECORDED_TRACE_METADATA_KEY,
                 "experiment_run_id": str(item.run_id),
                 "example_id": str(item.example_id),
                 "trial_number": item.trial_number,
             },
-            "input": input_val,
-            "output": output_val,
-            "error": is_error,
+            "input": root["input"],
+            "output": root["output"],
+            "error": summary["error_count"] > 0,
             "session": None,
             "external_id": None,
             "tags": [],
         },
-        "observation_spans": [
-            {
-                "id": root_span_id,
-                "trace_id": canonical_tid,
-                "parent_span_id": None,
-                "name": root_span_name,
-                "observation_type": "LLM",
-                "start_time": start_time,
-                "end_time": end_time,
-                "latency_ms": latency_ms,
-                "model": recorded.get("model"),
-                "input": input_val,
-                "output": output_val,
-                "status": "ERROR" if is_error else "OK",
-                "status_message": error_msg,
-                "span_attributes": span_attrs,
-                "metadata": {"source": RECORDED_TRACE_METADATA_KEY},
-            }
-        ],
-        "summary": {
-            "span_count": span_count,
-            "error_count": 1 if is_error else 0,
-            "latency_ms": latency_ms,
-            "total_tokens": total_tokens,
-            "total_cost": item.cost,
-        },
-        "graph": {
-            "nodes": [
-                {
-                    "id": root_span_id,
-                    "name": root_span_name,
-                    "type": "LLM",
-                }
-            ],
-            "edges": [],
-        },
+        "observation_spans": entries,
+        "summary": summary,
+        "graph": graph,
     }
+
+
+def _named_values(value: Any) -> Any:
+    """An example's ``{"values": {column id: value}}`` under the column names."""
+    values = value.get("values") if isinstance(value, dict) else None
+    if not isinstance(values, dict) or set(value) != {"values"}:
+        return value
+    from model_hub.models.develop_dataset import Column
+
+    ids = []
+    for key in values:
+        try:
+            ids.append(uuid.UUID(str(key)))
+        except ValueError:
+            return value
+    names = {
+        str(pk): name
+        for pk, name in Column.all_objects.filter(id__in=ids).values_list("id", "name")
+    }
+    shown = {names.get(str(key), str(key)): val for key, val in values.items()}
+    return shown if len(shown) == len(values) else value
+
+
+def _sent_messages(item: ExperimentRunItem) -> list | None:
+    """The rendered messages of the call, kept in the attempt's sealed receipt."""
+    receipt = (item.metadata or {}).get(RUN_WRITE_METADATA_KEY)
+    receipt = receipt.get("result_receipt") if isinstance(receipt, dict) else None
+    evidence = receipt.get("prompt_evidence") if isinstance(receipt, dict) else None
+    messages = evidence.get("messages") if isinstance(evidence, dict) else None
+    return messages if isinstance(messages, list) else None
+
+
+def _end_time(start: str | None, latency_ms: Any, fallback: str | None) -> str | None:
+    try:
+        return (
+            datetime.fromisoformat(str(start)) + timedelta(milliseconds=latency_ms)
+        ).isoformat()
+    except (TypeError, ValueError, OverflowError):
+        return fallback
+
+
+def _recorded_span_entries(
+    item: ExperimentRunItem, recorded: dict[str, Any], *, trace_id: str
+) -> list[dict[str, Any]]:
+    """The recorded spans as tracer's tree, ``{"observation_span", "children"}``.
+
+    Two shapes are stored: one span described by the payload's own keys
+    (build_recorded_trace_payload), and a ``spans`` list (a native prompt trial:
+    the attempt and the model call in it). A listed span has no input or output
+    of its own; the attempt's are the ones on the item.
+    """
+    error = recorded["error"] if recorded.get("error") is not None else item.error
+    failed = bool(error) or (
+        str(recorded.get("status") or item.status).lower()
+        == ExperimentRunItem.Status.FAILED
+    )
+    message = error.get("message") if isinstance(error, dict) else error
+    usage = item.token_usage if isinstance(item.token_usage, dict) else {}
+    usage = {
+        key: usage.get(key)
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+    }
+    given = _named_values(recorded["input"] if "input" in recorded else item.input)
+    answer = recorded["output"] if "output" in recorded else item.output
+    started = _iso(recorded.get("start_time") or getattr(item, "created_at", None))
+    stored = [
+        span
+        for span in recorded.get("spans") or []
+        if isinstance(span, dict) and span.get("id")
+    ] or [
+        {
+            "id": recorded.get("root_span_id")
+            or item.root_span_id
+            or deterministic_recorded_trace_ids(
+                item.run_id, item.example_id, item.trial_number
+            )[1],
+            "name": recorded.get("root_span_name") or DEFAULT_RECORDED_SPAN_NAME,
+            "span_kind": recorded.get("observation_type") or "llm",
+            "model": recorded.get("model"),
+            "duration_ms": recorded.get("latency_ms", item.latency_ms),
+            "end_time": _iso(
+                recorded.get("end_time") or getattr(item, "updated_at", None)
+            ),
+            "span_attributes": recorded.get("attributes"),
+        }
+    ]
+    roots: list[dict[str, Any]] = []
+    entries: dict[str, dict[str, Any]] = {}
+    for span in stored:
+        kind = str(span.get("observation_type") or span.get("span_kind") or "unknown")
+        kind = kind.strip().lower()
+        # The attempt's tokens and cost are those of its one model call.
+        calls_model = kind == "llm"
+        attrs = span.get("span_attributes")
+        attrs = dict(attrs) if isinstance(attrs, dict) else {}
+        attrs.setdefault(RUN_ID_ATTRIBUTE, str(item.run_id))
+        attrs.setdefault(EXAMPLE_ATTRIBUTE, str(item.example_id))
+        attrs.setdefault(TRIAL_ATTRIBUTE, item.trial_number)
+        model = span.get("model") or attrs.get("llm.model_name")
+        start = _iso(span.get("start_time")) or started
+        latency_ms = span.get("latency_ms", span.get("duration_ms"))
+        parent = span.get("parent_span_id")
+        # A parent is listed before its children.
+        above = entries.get(str(parent)) if parent else None
+        entry: dict[str, Any] = {
+            "observation_span": {
+                "id": str(span["id"]),
+                "project": recorded.get("project_id"),
+                "project_version": None,
+                "trace": trace_id,
+                "parent_span_id": str(parent) if parent else None,
+                "name": str(span.get("name") or DEFAULT_RECORDED_SPAN_NAME),
+                "observation_type": kind,
+                "start_time": start,
+                "end_time": _end_time(start, latency_ms, _iso(span.get("end_time"))),
+                "latency_ms": latency_ms,
+                # What a stored answer that was only scored has for a model.
+                "model": model if model not in _NO_MODEL else None,
+                "input": (_sent_messages(item) if calls_model else None) or given,
+                "output": answer,
+                **(usage if calls_model else dict.fromkeys(usage)),
+                "cost": item.cost if calls_model else None,
+                "status": "ERROR" if failed else "OK",
+                "status_message": str(message) if message else None,
+                "tags": [],
+                "metadata": {"source": RECORDED_TRACE_METADATA_KEY},
+                "span_events": [],
+                "span_attributes": attrs,
+            },
+            "children": [],
+            "eval_scores": [],
+            "annotations": [],
+        }
+        entries[str(span["id"])] = entry
+        (roots if above is None else above["children"]).append(entry)
+    return roots
 
 
 def store_trace_id(recorded: str) -> str:

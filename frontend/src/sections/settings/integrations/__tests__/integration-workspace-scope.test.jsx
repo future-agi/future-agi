@@ -17,9 +17,10 @@ import {
   useUpdateConnection,
   useValidateCredentials,
 } from "src/api/integrations";
+import IntegrationDetail from "../IntegrationDetail";
 import IntegrationsWorkspaceScope from "../IntegrationsWorkspaceScope";
 import { IntegrationsScopeContext } from "../scope";
-import { useCanManageIntegrations } from "../access";
+import { useCanManageIntegrations, useCanSyncIntegrations } from "../access";
 
 // A workspace's own Integrations pages stand for the workspace in their URL,
 // whichever workspace is current: every integrations request they send names
@@ -139,6 +140,31 @@ describe("A workspace's own Integrations pages", () => {
     },
   );
 
+  it.each([
+    [`/dashboard/settings/workspace/${WS}/integrations/${ID}`, WS],
+    [`/dashboard/settings/integrations/${ID}`, undefined],
+  ])("open a connection's page at %s", async (url, workspace) => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={[url]}>
+          <Routes>
+            {["workspace/:workspaceId/integrations", "integrations"].map(
+              (path) => (
+                <Route
+                  key={path}
+                  path={`/dashboard/settings/${path}/:connectionId`}
+                  element={<IntegrationDetail />}
+                />
+              ),
+            )}
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(headerOf(mockGet.mock.calls[0][1])).toBe(workspace);
+  });
+
   it("keep their list apart from the current workspace's", async () => {
     const client = new QueryClient();
     const current = ({ children }) => (
@@ -167,10 +193,10 @@ describe("A workspace's own Integrations pages", () => {
 });
 
 describe("Who manages a workspace's integrations", () => {
-  const canManageAt = () => {
+  const readAt = (useAccess) => {
     let value;
     const Probe = () => {
-      value = useCanManageIntegrations();
+      value = useAccess();
       return null;
     };
     render(
@@ -200,6 +226,15 @@ describe("Who manages a workspace's integrations", () => {
   ])("%s: %s", (_who, orgRole, role, wsLevel, manages) => {
     // The current role (here another workspace's) does not decide.
     Object.assign(h, { orgRole, role, wsLevel });
-    expect(canManageAt()).toBe(manages);
+    expect(readAt(useCanManageIntegrations)).toBe(manages);
+  });
+
+  it.each([
+    ["an organization Owner", "Owner", "Owner", null, true],
+    ["a Member of that workspace", "Member", "workspace_viewer", 3, true],
+    ["a Viewer of that workspace", "Member", "workspace_member", 1, false],
+  ])("%s may sync: %s", (_who, orgRole, role, wsLevel, syncs) => {
+    Object.assign(h, { orgRole, role, wsLevel });
+    expect(readAt(useCanSyncIntegrations)).toBe(syncs);
   });
 });

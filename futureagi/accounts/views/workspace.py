@@ -277,6 +277,12 @@ def enforce_workspace_plan_limit(organization) -> None:
     )
 
 
+WORKSPACE_NAME_MAX_LENGTH = 255
+WORKSPACE_NAME_TOO_LONG = (
+    f"Workspace name can have at most {WORKSPACE_NAME_MAX_LENGTH} characters"
+)
+
+
 def _deliver_workspace_emails(
     pending_emails: list[tuple[str, str, dict, list[str], str]],
     *,
@@ -467,6 +473,9 @@ class WorkspaceManagementView(APIView):
         workspace_name = request.validated_data.get("name")
         if not workspace_name:
             return self._gm.bad_request("Workspace name is required")
+        shown_name = request.validated_data.get("display_name") or workspace_name
+        if max(len(workspace_name), len(shown_name)) > WORKSPACE_NAME_MAX_LENGTH:
+            return self._gm.bad_request(WORKSPACE_NAME_TOO_LONG)
 
         # Check if workspace already exists
         if Workspace.objects.filter(
@@ -559,9 +568,7 @@ class WorkspaceManagementView(APIView):
                     )
                 workspace = Workspace.objects.create(
                     name=workspace_name,
-                    display_name=request.validated_data.get(
-                        "display_name", workspace_name
-                    ),
+                    display_name=shown_name,
                     description=request.validated_data.get("description", ""),
                     organization=organization,
                     created_by=user,
@@ -770,7 +777,7 @@ class WorkspaceManagementView(APIView):
                                     {
                                         "org_name": organization.display_name
                                         or organization.name,
-                                        "workspace_name": workspace.name,
+                                        "workspace_name": workspace.display_name,
                                         "invited_by": user.name,
                                         "email": email,
                                         "app_url": settings.APP_URL,
@@ -883,6 +890,8 @@ class WorkspaceManagementView(APIView):
 
         # Update workspace fields
         if "display_name" in request.validated_data:
+            if len(request.validated_data["display_name"]) > WORKSPACE_NAME_MAX_LENGTH:
+                return self._gm.bad_request(WORKSPACE_NAME_TOO_LONG)
             workspace.display_name = request.validated_data["display_name"]
         if "description" in request.validated_data:
             workspace.description = request.validated_data["description"]
@@ -1571,7 +1580,8 @@ class WorkspaceMembershipView(APIView):
                                         {
                                             "org_name": organization.display_name
                                             or organization.name,
-                                            "workspace_name": workspace.name,
+                                            "workspace_name": workspace.display_name
+                                            or workspace.name,
                                             "invited_by": user.name,
                                             "email": user_email,
                                             "app_url": settings.APP_URL,

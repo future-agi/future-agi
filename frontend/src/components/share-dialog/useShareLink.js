@@ -15,6 +15,7 @@ import {
 } from "./createGuard";
 import {
   describeLinkError,
+  isAccessRefusal,
   isActiveLinkConflict,
   isIssuanceSuperseded,
   isLinkActive,
@@ -461,13 +462,16 @@ export default function useShareLink({
   } else if (linksError) {
     notice = {
       message: describeLinkError(linksErrorDetail, "load"),
-      action: "Retry",
+      action: isAccessRefusal(linksErrorDetail) ? null : "Retry",
     };
   } else if (createError) {
     // A 409 means the resource already has an active link: reread, not retry.
+    const retryAction = isActiveLinkConflict(createMutation.error)
+      ? "Recheck"
+      : "Retry";
     notice = {
       message: describeLinkError(createMutation.error, "create"),
-      action: isActiveLinkConflict(createMutation.error) ? "Recheck" : "Retry",
+      action: isAccessRefusal(createMutation.error) ? null : retryAction,
     };
   } else if (createSettledSeq !== null) {
     notice = {

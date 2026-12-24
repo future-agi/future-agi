@@ -207,6 +207,7 @@ from tracer.services.user_filter_capabilities import is_native_user_id_filter
 from tracer.utils.bounded_csv import (
     BOUNDED_SESSION_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
+    id_column_names,
 )
 from tracer.utils.filters import FilterEngine, apply_created_at_filters
 from tracer.utils.helper import (
@@ -1685,11 +1686,15 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             try:
                 trace_session = self.get_queryset().get(id=trace_session_id)
                 project_id = trace_session.project.id
+                name = trace_session.name
             except TraceSession.DoesNotExist:
                 session_fields = _resolve_ch_session_fields(request, trace_session_id)
                 if not session_fields:
                     return self._gm.bad_request("Session not found.")
                 project_id = session_fields["project_id"]
+                name = session_fields.get("display_name") or session_fields.get(
+                    "external_session_id"
+                )
 
             return self._retrieve_clickhouse(
                 request,
@@ -1697,6 +1702,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 project_id,
                 analytics,
                 query_data,
+                name=name or None,
             )
         except OperationalError as e:
             logger.exception(
@@ -1740,6 +1746,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         project_id,
         analytics,
         query_data,
+        *,
+        name=None,
     ):
         """Retrieve session detail from ClickHouse."""
         page_number = query_data["page_number"]
@@ -1800,6 +1808,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         session_metadata = {
             "session_id": str(trace_session_id),
+            "name": name,
             "duration": duration,
             "total_cost": agg.get("total_cost", 0),
             "total_traces": agg.get("total_traces", 0),
@@ -4790,6 +4799,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             return bounded_page_csv_response(
                 rows=rows,
                 metadata=result.get("metadata"),
+                column_names=id_column_names(result.get("config")),
                 filename=f"{project.name or 'project'}_sessions.csv",
             )
 

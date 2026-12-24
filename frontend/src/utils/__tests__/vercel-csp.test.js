@@ -64,6 +64,17 @@ describe("vercel.json security headers", () => {
     },
   );
 
+  // The knowledge base preview holds the file as a blob: address and reads it.
+  it("lets the page read a file it holds itself", () => {
+    expect(directive(nginxPolicy(), "connect-src")).toBe(
+      "connect-src 'self' blob: http: https: ws: wss:",
+    );
+    // The development server sends the same directive.
+    expect(read("vite.config.js")).toContain(
+      `"${directive(nginxPolicy(), "connect-src")}"`,
+    );
+  });
+
   it("keeps the policy's core directives", () => {
     const policy = nginxPolicy();
     for (const directive of [

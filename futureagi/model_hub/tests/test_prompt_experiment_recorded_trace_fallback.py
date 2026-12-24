@@ -57,6 +57,7 @@ from model_hub.views.experiment_runner import (
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.trace import Trace
+from tracer.serializers.trace import TraceDetailResponseSerializer
 from tracer.services.clickhouse.v2.trace_root_reads import TraceRoot
 from tracer.views.trace import TraceView, _resolve_recorded_experiment_trace
 
@@ -266,9 +267,30 @@ def test_two_row_prompt_experiment_runner_resolves_recorded_traces_with_otel_dis
     body_0 = resp_0.data["result"]
     assert body_0["trace"]["id"] == tid_0
     assert body_0["trace"]["output"] == {"response": "otel-off-row-1"}
-    assert body_0["observation_spans"][0]["id"] == sid_0
-    assert body_0["summary"]["span_count"] == 1
-    assert body_0["summary"]["error_count"] == 0
+    # One recorded span, in the shape of tracer's own trace detail.
+    assert TraceDetailResponseSerializer(data=resp_0.data).is_valid()
+    (entry_0,) = body_0["observation_spans"]
+    span_0 = entry_0["observation_span"]
+    assert (span_0["id"], span_0["trace"], entry_0["children"]) == (sid_0, tid_0, [])
+    assert (span_0["observation_type"], span_0["model"]) == (
+        "llm",
+        "acme/test-chat-model",
+    )
+    ((message,),) = span_0["input"].values()
+    assert message["role"] == "user" and "row 0 prompt" in str(message["content"])
+    assert span_0["output"] == {"response": "otel-off-row-1"}
+    assert (span_0["prompt_tokens"], span_0["total_tokens"]) == (5, 12)
+    assert (span_0["latency_ms"], span_0["cost"]) == (42.5, 0.001)
+    assert body_0["summary"] == {
+        "total_spans": 1,
+        "total_duration_ms": 42.5,
+        "total_tokens": 12,
+        "total_prompt_tokens": 5,
+        "total_completion_tokens": 7,
+        "total_cost": 0.001,
+        "error_count": 0,
+        "span_type_counts": {"llm": 1},
+    }
 
     resp_1 = _call_trace_retrieve(
         uuid.UUID(tid_1).hex,
@@ -280,7 +302,7 @@ def test_two_row_prompt_experiment_runner_resolves_recorded_traces_with_otel_dis
     body_1 = resp_1.data["result"]
     assert body_1["trace"]["id"] == tid_1
     assert body_1["trace"]["output"] == {"response": "otel-off-row-2"}
-    assert body_1["observation_spans"][0]["id"] == sid_1
+    assert body_1["observation_spans"][0]["observation_span"]["id"] == sid_1
 
 
 @pytest.mark.django_db

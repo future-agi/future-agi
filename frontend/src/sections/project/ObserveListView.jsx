@@ -70,6 +70,10 @@ function formatLastActive(value, { hourly = false } = {}) {
   const parsed = toValidDate(value);
   if (!parsed) return null;
   if (hourly && isCurrentUtcHour(parsed)) return "Within the last hour";
+  // An hourly value is the start of the hour that holds the newest trace: in
+  // the hour after it, that trace can be minutes old.
+  if (hourly && differenceInHours(new Date(), parsed) < 2)
+    return "Within the last 2 hours";
   return formatDistanceToNow(parsed, { addSuffix: true });
 }
 

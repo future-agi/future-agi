@@ -2980,8 +2980,12 @@ class CHSpanReader:
     def totals_by_trace_ids(
         self, trace_ids: list[str], project_ids: list[str] | None = None
     ) -> dict[str, tuple[int | None, int | None, int | None]]:
-        """{trace_id: (latency_ms, prompt_tokens, completion_tokens)} summed
-        in CH — replaces materializing every span just to add three ints.
+        """{trace_id: (latency_ms, prompt_tokens, completion_tokens)} worked out
+        in CH — replaces materializing every span for three ints.
+
+        A parent span's time already contains its children's, so the latency is
+        the root span's (of several, the newest: the one the trace list shows)
+        and None without one. The tokens are the spans' sum.
 
         No FINAL: analytics-aggregate convention (matches the dashboard query
         builders) — an unmerged duplicate inflates a sum until the merge runs,
@@ -2998,7 +3002,9 @@ class CHSpanReader:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
         rows = self._client.query(
-            "SELECT trace_id, sum(latency_ms) AS lat, "
+            "SELECT trace_id, "
+            "argMaxIf(latency_ms, tuple(start_time, _version), "
+            "parent_span_id IS NULL OR parent_span_id = '') AS lat, "
             "sum(prompt_tokens) AS pt, sum(completion_tokens) AS ct "
             "FROM spans "
             f"WHERE {' AND '.join(where)} "

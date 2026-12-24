@@ -1,11 +1,13 @@
 import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render } from "src/utils/test-utils";
+import { cleanup, render, screen, userEvent } from "src/utils/test-utils";
 import { datasetListColumns } from "../datasetListColumns";
+import { normalizeDatasetRow } from "../hooks/useDatasetsList";
 
 afterEach(cleanup);
 
-const updatedCell = (row) => {
+const updatedCell = (answer) => {
+  const row = normalizeDatasetRow(answer);
   const col = datasetListColumns({ real: true, rowActions: {} }).find(
     (c) => c.id === "updatedAt",
   );
@@ -16,17 +18,29 @@ const updatedCell = (row) => {
   ).container;
 };
 
+// The times as get-datasets answers them: Created to the minute and without a
+// zone, Updated as the full time.
+const CREATED = "2026-12-24 11:00";
+
 describe("Updated column", () => {
-  const now = new Date().toISOString();
-  it("says Not changed when the dataset was never changed after it was created", () => {
-    const c = updatedCell({ createdAt: now, updated_at: now });
-    expect(c.textContent).toBe("Not changed");
+  it("claims nothing when no change is recorded: older edits never were", async () => {
+    const c = updatedCell({
+      created_at: CREATED,
+      updated_at: "2026-12-24T11:00:05.123456Z",
+    });
+    expect(c.textContent).toBe("—");
+    await userEvent.hover(screen.getByText("—"));
+    expect(
+      await screen.findByText("No change recorded since it was created"),
+    ).toBeInTheDocument();
   });
 
   it("shows the time once it differs from Created", () => {
-    const old = new Date(Date.now() - 3 * 3600_000).toISOString();
-    const c = updatedCell({ createdAt: old, updated_at: now });
-    expect(c.textContent).not.toBe("Not changed");
+    const c = updatedCell({
+      created_at: CREATED,
+      updated_at: new Date().toISOString(),
+    });
+    expect(c.textContent).not.toBe("—");
     expect(c.textContent).toMatch(/now|ago|min/i);
   });
 });

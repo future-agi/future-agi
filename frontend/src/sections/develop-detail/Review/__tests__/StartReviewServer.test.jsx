@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   capability: { modes: ["rubric"] },
   loading: false,
   generic: false,
+  role: undefined,
 }));
 vi.mock("../resultReviewApi", () => ({
   useResultReviewCapabilities: () => ({
@@ -41,7 +42,7 @@ vi.mock("src/api/develop/runs", () => ({
   }),
 }));
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ user: { id: "reviewer" } }),
+  useAuthContext: () => ({ user: { id: "reviewer" }, role: mocks.role }),
 }));
 vi.mock("src/api/annotation-labels/annotation-labels", () => ({
   annotationLabelEndpoints: {},
@@ -88,6 +89,7 @@ beforeEach(() => {
   mocks.queues = [];
   mocks.loading = false;
   mocks.generic = false;
+  mocks.role = undefined;
   mocks.capability = { modes: ["rubric"] };
   mocks.submit.mockResolvedValue({
     queue_id: "queue",
@@ -208,5 +210,70 @@ describe("server-backed review dialog", () => {
     mount();
     expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+});
+
+describe("the review dialog by role", () => {
+  const REASON =
+    "Viewers can't start a review or add rows to one. Ask a workspace admin for Member access.";
+  const queue = (status) => ({
+    id: "existing",
+    name: "Saved review",
+    status,
+    item_count: 2,
+    completed_count: 0,
+    labels: [{ id: "binding", label_id: "quality" }],
+    metadata: {
+      kind: "experiment_review",
+      mode: "rubric",
+      dataset_id: "dataset",
+      run_id: "run",
+    },
+  });
+  const start = () => screen.getByRole("button", { name: "Start reviewing" });
+
+  it.each(["workspace_viewer", "Viewer"])(
+    "keeps a new review off for %s, with the reason",
+    (role) => {
+      mocks.role = role;
+      mount();
+      expect(start()).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Add to queue" }),
+      ).toBeDisabled();
+      expect(screen.getByText(REASON)).toBeInTheDocument();
+    },
+  );
+
+  it("keeps reopening a paused queue off for a Viewer", () => {
+    mocks.role = "workspace_viewer";
+    mocks.queues = [queue("paused")];
+    mount();
+    expect(start()).toBeDisabled();
+    expect(screen.getByText(REASON)).toBeInTheDocument();
+  });
+
+  it("lets a Viewer review the rows waiting in an active queue, without a write", async () => {
+    mocks.role = "workspace_viewer";
+    mocks.queues = [queue("active")];
+    const close = mount();
+    expect(screen.queryByText(REASON)).not.toBeInTheDocument();
+    fireEvent.click(start());
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(mocks.status).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["workspace_member", "Member"])("lets %s start one", async (role) => {
+    mocks.role = role;
+    const close = mount();
+    expect(screen.queryByText(REASON)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Queue Name"), {
+      target: { value: "Quality review" },
+    });
+    fireEvent.click(start());
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(mocks.submit).toHaveBeenCalledTimes(1);
   });
 });

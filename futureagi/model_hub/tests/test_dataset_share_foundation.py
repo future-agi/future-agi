@@ -2,6 +2,7 @@
 
 import uuid
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from django.http import Http404
@@ -158,6 +159,41 @@ def test_access_view_gives_the_workspace_admin_manage(user, dataset, workspace):
     assert view["me"]["perms"] == dict.fromkeys(
         ["view", "download", "edit", "run", "manage"], True
     )
+
+
+@pytest.mark.parametrize("display_name", ["Renamed", ""], ids=["renamed", "old-row"])
+def test_sharing_names_the_workspace_as_people_see_it(
+    user,
+    member,
+    dataset,
+    workspace,
+    display_name,
+    django_capture_on_commit_callbacks,
+):
+    """A rename changes only display_name; an old row can have none."""
+    Workspace.no_workspace_objects.filter(pk=workspace.pk).update(
+        display_name=display_name
+    )
+    workspace.refresh_from_db()
+    dataset = Dataset.no_workspace_objects.get(pk=dataset.pk)
+    shown = display_name or workspace.name
+
+    view = dataset_share.access_view(_request(user), dataset)
+    assert view["workspace"]["name"] == shown
+    policy = dataset_share.policy_view(_request(user), workspace)
+    assert policy["workspace_name"] == shown
+    with pytest.raises(dataset_share.SharingRefusal) as refused:
+        dataset_share.update_access(
+            _request(user), dataset, {"workspace_level": "none"}
+        )
+    assert f"Everyone in {shown} has access" in refused.value.detail["error"]
+    DatasetAccessRecord.objects.create(dataset=dataset, workspace_level="view")
+    with (
+        patch("tfc.utils.email.email_helper") as mail,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        dataset_share.request_access(_request(member), dataset, "edit")
+    assert mail.call_args.args[2]["workspace"] == shown
 
 
 def test_update_access_refuses_a_grant_to_another_organizations_user(

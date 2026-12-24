@@ -1511,8 +1511,11 @@ const DevelopView = () => {
                 label: "Compare datasets",
                 icon: "solar:transfer-horizontal-linear",
                 onClick: () => setCompareOpen(true),
+                disabled: !canEdit,
                 hidden: selectedItems.length < 2 || isPrototypeMode(),
-                tooltip: "Compare these datasets column by column",
+                tooltip: canEdit
+                  ? "Compare these datasets column by column"
+                  : "Viewers can't compare datasets",
               },
               {
                 label: "Organize",

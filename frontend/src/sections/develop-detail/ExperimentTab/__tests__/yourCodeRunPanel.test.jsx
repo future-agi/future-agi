@@ -216,12 +216,30 @@ describe("a run whose results name no trace", () => {
           output_truncated: true,
           score_refs: [{ metric_id: METRIC, status: "error", value: null }],
         }),
+        // The stored text of a refused score names a plan.
+        item(3, {
+          score_refs: [
+            {
+              metric_id: METRIC,
+              status: "error",
+              value: null,
+              explanation:
+                "Rate limit reached. Please try again later or upgrade your plan.",
+            },
+          ],
+        }),
       ]),
     );
     renderPanel();
     expect(await rows()).toEqual([
       ["44444441", "1", "answer 1", "0.75 · Close"],
       ["44444442", "1", '{"reply": "a long…', "Could not be scored"],
+      [
+        "44444443",
+        "1",
+        "answer 3",
+        "Could not be scored · The evaluation failed: Rate limit reached. Try again later.",
+      ],
     ]);
     expect(experimentRunItemsList).toHaveBeenCalledWith(
       RUN,

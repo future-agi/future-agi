@@ -376,7 +376,7 @@ def load_resource_contents(
             "workspace": (
                 {
                     "id": str(workspace.id),
-                    "name": workspace.name,
+                    "name": workspace.display_name or workspace.name,
                     "is_default": bool(workspace.is_default),
                 }
                 if workspace is not None

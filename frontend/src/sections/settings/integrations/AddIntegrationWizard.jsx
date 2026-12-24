@@ -37,6 +37,7 @@ function WizardContent({
   onClose,
   initialPlatform,
   onSelectInstall,
+  canConnect,
   langfuseImportSupported,
   langfuseImportLoading,
 }) {
@@ -140,6 +141,7 @@ function WizardContent({
             onUpdate={updateData}
             onNext={handleNext}
             onSelectInstall={onSelectInstall}
+            canConnect={canConnect}
             langfuseImportSupported={langfuseImportSupported}
             langfuseImportLoading={langfuseImportLoading}
           />
@@ -262,6 +264,7 @@ WizardContent.propTypes = {
   onClose: PropTypes.func.isRequired,
   initialPlatform: PropTypes.string,
   onSelectInstall: PropTypes.func.isRequired,
+  canConnect: PropTypes.func,
   langfuseImportSupported: PropTypes.bool,
   langfuseImportLoading: PropTypes.bool,
 };
@@ -271,6 +274,7 @@ export default function AddIntegrationWizard({
   onClose,
   initialPlatform,
   onSelectInstall,
+  canConnect,
   langfuseImportSupported,
 }) {
   const theme = useTheme();
@@ -324,6 +328,7 @@ export default function AddIntegrationWizard({
         onClose={onClose}
         initialPlatform={initialPlatform}
         onSelectInstall={onSelectInstall}
+        canConnect={canConnect}
         langfuseImportSupported={resolvedLangfuseImportSupported}
         langfuseImportLoading={resolvedLangfuseImportLoading}
       />
@@ -336,5 +341,7 @@ AddIntegrationWizard.propTypes = {
   onClose: PropTypes.func.isRequired,
   initialPlatform: PropTypes.string,
   onSelectInstall: PropTypes.func.isRequired,
+  // Whether the signed-in user may connect a platform, by its id.
+  canConnect: PropTypes.func,
   langfuseImportSupported: PropTypes.bool,
 };

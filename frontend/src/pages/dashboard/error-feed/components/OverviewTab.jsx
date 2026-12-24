@@ -340,8 +340,10 @@ SparkRow.propTypes = {
   borderBottom: PropTypes.bool,
 };
 
-// ── Events & Users over time chart ────────────────────────────────────────────
-function EventsUsersChart({
+// ── Events over time chart ────────────────────────────────────────────────────
+// The Overview read does not count users by day (its `users` is always 0): the
+// header names the issue's users, and Trends counts them for each day.
+function EventsChart({
   flat = false,
   data = null,
   deployMarkers: deployMarkersProp = null,
@@ -357,20 +359,11 @@ function EventsUsersChart({
     x: new Date(d.date).getTime(),
     y: d.errors,
   }));
-  const usersSeries = eventsData.map((d) => ({
-    x: new Date(d.date).getTime(),
-    y: d.users ?? Math.round(d.errors * 0.37),
-  }));
   const totalEvents = eventsData.reduce((s, d) => s + d.errors, 0);
-  const totalUsers = eventsData.reduce(
-    (s, d) => s + (d.users ?? Math.round(d.errors * 0.37)),
-    0,
-  );
 
   const axisLabelColor = theme.palette.text.tertiary;
   const gridColor = theme.palette.divider;
   const evtColor = seriesColor(theme, 1);
-  const usrColor = isDark ? "rgba(99,155,245,0.18)" : "rgba(147,197,253,0.55)";
 
   useEffect(() => {
     if (!eventsData?.length || !chartRef.current) return;
@@ -386,21 +379,15 @@ function EventsUsersChart({
         animations: { enabled: false },
         zoom: { enabled: false },
       },
-      series: [
-        { name: "Events", type: "line", data: evtSeries },
-        { name: "Users", type: "bar", data: usersSeries },
-      ],
+      series: [{ name: "Events", type: "line", data: evtSeries }],
       stroke: {
-        width: [2.5, 0],
+        width: 2.5,
         curve: "smooth",
       },
-      colors: [evtColor, usrColor],
+      colors: [evtColor],
       fill: {
-        type: ["solid", "solid"],
-        opacity: [1, 1],
-      },
-      plotOptions: {
-        bar: { columnWidth: "88%", borderRadius: 0 },
+        type: "solid",
+        opacity: 1,
       },
       dataLabels: { enabled: false },
       markers: { size: 0 },
@@ -432,11 +419,6 @@ function EventsUsersChart({
           },
           axisBorder: { show: false },
           axisTicks: { show: false },
-        },
-        {
-          seriesName: "Users",
-          opposite: true,
-          show: false,
         },
       ],
       grid: {
@@ -509,48 +491,38 @@ function EventsUsersChart({
         gap={2.5}
         sx={{ px: 2, pt: 1.25, pb: 0.5, flexShrink: 0 }}
       >
-        {[
-          { label: "Events", total: totalEvents, color: evtColor },
-          { label: "Users", total: totalUsers, color: usrColor },
-        ].map((item) => (
-          <Stack
-            key={item.label}
-            direction="row"
-            alignItems="baseline"
-            gap={0.75}
-          >
-            <Stack direction="row" alignItems="center" gap={0.5}>
-              <Box
-                sx={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: "2px",
-                  bgcolor: item.color,
-                  flexShrink: 0,
-                }}
-              />
-              <Typography
-                fontSize="11px"
-                color="text.secondary"
-                sx={{ textTransform: "none", letterSpacing: 0 }}
-              >
-                {item.label}
-              </Typography>
-            </Stack>
-            {loading ? (
-              <Skeleton width={28} height={14} sx={{ borderRadius: "4px" }} />
-            ) : (
-              <Typography
-                fontSize="12px"
-                fontWeight={600}
-                color="text.primary"
-                sx={{ fontFeatureSettings: "'tnum'", lineHeight: 1 }}
-              >
-                {item.total.toLocaleString()}
-              </Typography>
-            )}
+        <Stack direction="row" alignItems="baseline" gap={0.75}>
+          <Stack direction="row" alignItems="center" gap={0.5}>
+            <Box
+              sx={{
+                width: 8,
+                height: 8,
+                borderRadius: "2px",
+                bgcolor: evtColor,
+                flexShrink: 0,
+              }}
+            />
+            <Typography
+              fontSize="11px"
+              color="text.secondary"
+              sx={{ textTransform: "none", letterSpacing: 0 }}
+            >
+              Events
+            </Typography>
           </Stack>
-        ))}
+          {loading ? (
+            <Skeleton width={28} height={14} sx={{ borderRadius: "4px" }} />
+          ) : (
+            <Typography
+              fontSize="12px"
+              fontWeight={600}
+              color="text.primary"
+              sx={{ fontFeatureSettings: "'tnum'", lineHeight: 1 }}
+            >
+              {totalEvents.toLocaleString()}
+            </Typography>
+          )}
+        </Stack>
       </Stack>
 
       {/* Chart — full width */}
@@ -585,7 +557,7 @@ function EventsUsersChart({
     </Box>
   );
 }
-EventsUsersChart.propTypes = {
+EventsChart.propTypes = {
   flat: PropTypes.bool,
   data: PropTypes.array,
   deployMarkers: PropTypes.array,
@@ -2948,6 +2920,8 @@ export default function OverviewTab({
         ref={containerRef}
         sx={{
           display: "flex",
+          // On a phone the traces stand above the one that is open.
+          flexDirection: { xs: "column", md: "row" },
           gap: 0,
           minHeight: 540,
           flex: 1,
@@ -2956,8 +2930,10 @@ export default function OverviewTab({
         }}
       >
         <Stack
+          data-testid="issue-traces"
           sx={{
-            width: leftWidth,
+            width: { xs: "100%", md: leftWidth },
+            maxHeight: { xs: 480, md: "none" },
             flexShrink: 0,
             overflow: "hidden",
             border: "1px solid",
@@ -2966,10 +2942,11 @@ export default function OverviewTab({
             bgcolor: "background.paper",
           }}
         >
-          {/* Show chart only when enough volume; otherwise a clean 1-line 7d summary */}
+          {/* Show chart only when enough volume; otherwise a clean 1-line summary
+              of the issue's whole life, which is what both counts are. */}
           <Box sx={{ flexShrink: 0 }}>
             {totalEventsInWindow >= 5 ? (
-              <EventsUsersChart
+              <EventsChart
                 flat
                 data={eventsOverTime}
                 deployMarkers={[]}
@@ -2978,12 +2955,14 @@ export default function OverviewTab({
             ) : (
               <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 1.5, pt: 1.25, pb: 0.5 }}>
                 <Typography typography="s3" color="text.tertiary">
-                  Last 7 days
+                  All time
                 </Typography>
                 <Typography typography="s3" fontWeight={500} color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
-                  {repTotal.toLocaleString()} {repTotal === 1 ? "event" : "events"} ·{" "}
-                  {(currentError?.users_affected ?? 1).toLocaleString()}{" "}
-                  {(currentError?.users_affected ?? 1) === 1 ? "user" : "users"}
+                  {repTotal.toLocaleString()} {repTotal === 1 ? "trace" : "traces"}
+                  {currentError?.users_affected > 0 &&
+                    ` · ${currentError.users_affected.toLocaleString()} ${
+                      currentError.users_affected === 1 ? "user" : "users"
+                    }`}
                 </Typography>
               </Stack>
             )}
@@ -3083,6 +3062,7 @@ export default function OverviewTab({
             document.body.style.userSelect = "none";
           }}
           sx={{
+            display: { xs: "none", md: "block" },
             width: 8,
             flexShrink: 0,
             cursor: "col-resize",

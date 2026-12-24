@@ -2,7 +2,7 @@
 // (nothing to press on a touch screen); wider windows keep it.
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,7 @@ const { h, Null } = vi.hoisted(() => ({
     keys: null,
     hasPending: false,
     setRowTab: vi.fn(),
+    notify: vi.fn(),
   },
   Null: () => null,
 }));
@@ -62,7 +63,7 @@ vi.mock("src/sections/common/ux/CopyId", () => ({ default: Null }));
 vi.mock("src/sections/common/ux/CopyButton", () => ({
   copyText: async () => true,
 }));
-vi.mock("src/sections/common/ux/toast", () => ({ notify: () => {} }));
+vi.mock("src/sections/common/ux/toast", () => ({ notify: h.notify }));
 vi.mock("src/sections/common/ux/ConfirmDialog", () => ({ default: Null }));
 vi.mock("src/sections/common/ux/oneview/Hint", () => ({
   default: ({ children }) => <div data-testid="keys-hint">{children}</div>,
@@ -99,7 +100,7 @@ vi.mock("../../Versions/changeSetStore", () => ({
 }));
 vi.mock("../../Versions/pendingRows", () => ({
   findAddRowOp: () => null,
-  isBlankAddRow: () => false,
+  isBlankAddRow: () => h.nav.isPending,
   isImportedRowId: () => false,
 }));
 vi.mock("src/api/develop/dataset-versions", () => ({
@@ -266,6 +267,82 @@ describe("Row view Cmd+S", () => {
     h.hasPending = true;
     render(ui());
     expect(h.keys.onSaveVersion).toBeTypeOf("function");
+  });
+});
+
+// The server sends `role: null` for a column without a role
+// (stored_column_role); earlier answers had no `role` at all.
+describe("Row view Edit and E", () => {
+  const column = (id, extra) => ({
+    id,
+    name: id,
+    origin_type: "OTHERS",
+    data_type: "text",
+    ...extra,
+  });
+  const evaluation = column("judge", {
+    origin_type: "evaluation",
+    data_type: "boolean",
+    role: null,
+  });
+  const show = (columns) => {
+    phone(false);
+    client.setQueryData(["dataset-detail-average", "ds-1"], {
+      data: { result: { column_config: columns } },
+    });
+    render(ui());
+  };
+  const pressE = (columns) => {
+    show(columns);
+    h.notify.mockClear();
+    act(() => h.keys.onEdit());
+    return h.bodyProps.edit.editingId;
+  };
+  afterEach(() => client.clear());
+
+  it.each([
+    ["no role", [evaluation, column("a", { role: null }), column("b")], "a"],
+    ["no role key", [column("a"), column("b")], "a"],
+    ["only Metadata", [evaluation, column("m", { role: "metadata" })], "m"],
+    [
+      "Expected first",
+      [
+        column("a", { role: null }),
+        column("i", { role: "input" }),
+        column("e", { role: "expected" }),
+      ],
+      "e",
+    ],
+  ])("edits a field of a row with %s", (_label, columns, field) => {
+    expect(pressE(columns)).toBe(field);
+    expect(h.notify).not.toHaveBeenCalled();
+  });
+
+  it("says so when the row has no field to edit", () => {
+    expect(pressE([evaluation])).toBeNull();
+    expect(h.notify).toHaveBeenCalledWith(
+      "This row has no field to edit.",
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    ["no role", [evaluation, column("a", { role: null }), column("b")], "a"],
+    ["no role key", [column("a"), column("b")], "a"],
+    ["only Metadata", [evaluation, column("m", { role: "metadata" })], "m"],
+    [
+      "Input first",
+      [
+        column("a", { role: null }),
+        column("e", { role: "expected" }),
+        column("i", { role: "input" }),
+      ],
+      "i",
+    ],
+  ])("starts a blank new row with %s in edit", (_label, columns, field) => {
+    h.nav = navWith({ row_id: "R" }, { isPending: true });
+    show(columns);
+    expect(h.bodyProps.edit.editingId).toBe(field);
   });
 });
 

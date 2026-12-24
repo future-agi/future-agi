@@ -99,13 +99,17 @@ export default function PromptNodeForm({ nodeId }) {
     );
   }, [messages, templateFormat, validateVariable]);
 
-  // Check if prompt versions are still loading (React Query deduplicates with PromptNameRow)
+  // Wait for the first answer about the prompt's versions only. The versions of
+  // a deleted prompt are refused, and PromptNameRow asks again when it mounts:
+  // waiting for that too would never let the form open.
   const promptTemplateId = useWatch({ name: "prompt_template_id" });
-  const { isLoading: isLoadingVersions } =
+  const { isLoading: isLoadingVersions, isFetched: isVersionsAnswered } =
     useGetPromptVersionsInfinite(promptTemplateId);
 
   const isFormLoading =
-    isLoadingQueries || isLoadingVariables || isLoadingVersions;
+    isLoadingQueries ||
+    isLoadingVariables ||
+    (isLoadingVersions && !isVersionsAnswered);
 
   // Builds the API-shaped prompt_template payload from the current (possibly
   // unsaved) form values, mirroring what the Save button would PATCH — but

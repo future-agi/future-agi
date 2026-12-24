@@ -94,9 +94,7 @@ afterEach(() => {
 });
 
 describe("Unmocked PathsView + r4.js + axios endpoints", () => {
-  it("renders PathsView cleanly without throwing when endpoints.develop.r4.runPaths is absent on dev", async () => {
-    expect(endpoints.develop.r4.runPaths).toBeUndefined();
-
+  it("reads the paths of both runs from the served route", async () => {
     render(
       <TestProviders
         initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}
@@ -110,55 +108,48 @@ describe("Unmocked PathsView + r4.js + axios endpoints", () => {
       </TestProviders>,
     );
 
-    expect(screen.getByTestId("paths-view")).toBeInTheDocument();
-    expect(screen.getByTestId("paths-not-in-release")).toHaveTextContent(
-      /Not available in this release/i,
+    const pathsCalls = () =>
+      mockGet.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.includes("/paths"));
+    await waitFor(() =>
+      expect(pathsCalls()).toEqual([
+        "/model-hub/r4/runs/run-2/paths/",
+        "/model-hub/r4/runs/run-1/paths/",
+      ]),
+    );
+    expect(screen.queryByTestId("paths-not-in-release")).toBeNull();
+  });
+
+  it("falls back cleanly to unsupported state when an older server answers 404", async () => {
+    mockGet.mockImplementation((url) =>
+      String(url).includes("/paths/")
+        ? // What the axios layer rejects with for a 404 without an error body.
+          Promise.reject({ statusCode: 404 })
+        : Promise.resolve({ data: { result: { results: [] } } }),
+    );
+
+    render(
+      <TestProviders
+        initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}
+      >
+        <PathsView
+          datasetId="ds-1"
+          experimentId="exp-1"
+          runIds={["run-1"]}
+          baselineId="run-1"
+        />
+      </TestProviders>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("paths-not-in-release")).toHaveTextContent(
+        /Not available in this release/i,
+      ),
     );
     expect(
       screen.getByRole("link", { name: /Open Matrix/i }),
     ).toBeInTheDocument();
-
-    const pathsCalls = mockGet.mock.calls.filter(([url]) =>
-      String(url).includes("/paths"),
-    );
-    expect(pathsCalls).toHaveLength(0);
-  });
-
-  it("falls back cleanly to unsupported state when a configured runPaths endpoint returns 404", async () => {
-    endpoints.develop.r4.runPaths = (runId) =>
-      `/model-hub/r4/runs/${encodeURIComponent(String(runId))}/paths/`;
-
-    mockGet.mockImplementation((url) => {
-      if (String(url).includes("/paths/")) {
-        const err = new Error("Not Found");
-        err.response = { status: 404 };
-        return Promise.reject(err);
-      }
-      return Promise.resolve({ data: { result: { results: [] } } });
-    });
-
-    try {
-      render(
-        <TestProviders
-          initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}
-        >
-          <PathsView
-            datasetId="ds-1"
-            experimentId="exp-1"
-            runIds={["run-1"]}
-            baselineId="run-1"
-          />
-        </TestProviders>,
-      );
-
-      await waitFor(() =>
-        expect(screen.getByTestId("paths-not-in-release")).toHaveTextContent(
-          /Not available in this release/i,
-        ),
-      );
-    } finally {
-      delete endpoints.develop.r4.runPaths;
-    }
   });
 });
 

@@ -1192,26 +1192,27 @@ ContentSection.propTypes = {
 /**
  * What an experiment review asks about: the row's input, the run's answer (or
  * the two answers to compare) and the expected answer. The answers carry the
- * letters of the preference label (A, Tie, B), in the order the server sent.
+ * letters of the preference label (A, Tie, B), in the order the server sent:
+ * the first is always A, whichever run it is of (blindSides.js).
  */
 function ReviewContent({ review, source }) {
   const pairwise = review.mode === "pairwise";
+  const candidates = (review.candidates ?? []).map((candidate, i) => ({
+    ...candidate,
+    side: "AB"[i],
+  }));
   return (
     <Stack spacing={2} sx={{ p: 3, overflow: "auto", height: "100%" }}>
       {source?.dataset_name ? (
         <Typography variant="body2" color="text.secondary">
-          {`Dataset: ${source.dataset_name} · Row #${source.row_order}`}
+          {`Dataset: ${source.dataset_name} · Row #${source.row_order + 1}`}
         </Typography>
       ) : null}
       <ReviewSection title="Input">
         <Fields values={review.input} />
       </ReviewSection>
       <ReviewSection title={pairwise ? "Which answer is better?" : "Answer"}>
-        <Answers
-          candidates={review.candidates ?? []}
-          pairwise={pairwise}
-          bySide
-        />
+        <Answers candidates={candidates} pairwise={pairwise} bySide />
       </ReviewSection>
       {review.expected == null ? null : (
         <ReviewSection title="Expected">
@@ -1231,7 +1232,8 @@ function DatasetRowContent({ content }) {
   const fields = content?.fields || {};
   const fieldTypes = content?.field_types || {};
   const datasetName = content?.dataset_name;
-  const rowOrder = content?.row_order;
+  // `row_order` counts from 0, the dataset's table from 1.
+  const rowNumber = content?.row_order == null ? null : content.row_order + 1;
   // canonicalKeys strips legacy camelCase aliases
   // adds next to any user-authored snake_case column names so a column
   // like `user_email` doesn't render twice in the annotation panel.
@@ -1240,11 +1242,11 @@ function DatasetRowContent({ content }) {
 
   return (
     <Stack spacing={1}>
-      {(datasetName || rowOrder != null) && (
+      {(datasetName || rowNumber != null) && (
         <Typography variant="body2" color="text.secondary">
           {datasetName && `Dataset: ${datasetName}`}
-          {datasetName && rowOrder != null && " \u00b7 "}
-          {rowOrder != null && `Row #${rowOrder}`}
+          {datasetName && rowNumber != null && " \u00b7 "}
+          {rowNumber != null && `Row #${rowNumber}`}
         </Typography>
       )}
       {hasAnyData && <Divider />}
