@@ -225,6 +225,7 @@ from tracer.services.eval_tasks.recalculate import (
     KEPT,
     LEFT_RETIRED,
     RESTORED,
+    SEVERAL_TASK_RESULTS,
     RecalculationRefused,
     abandon_recalculation,
     begin_recalculation,
@@ -2993,16 +2994,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             except CustomEvalConfig.DoesNotExist:
                 raise Exception("Custom eval config not found")  # noqa: B904
 
-            try:
-                # Primary: the result the user gives feedback on is shown from
-                # ClickHouse and may be newer than a lagging replica.
-                EvalLogger.objects.using("default").get(
+            # Primary: the result the user gives feedback on is shown from
+            # ClickHouse and may be newer than a lagging replica. Two tasks
+            # sharing the config may each hold a live result for the span.
+            if (
+                not EvalLogger.objects.using("default")
+                .filter(
                     observation_span=observation_span,
                     custom_eval_config_id=custom_eval_config_id,
                     deleted=False,
                 )
-            except EvalLogger.DoesNotExist:
-                raise Exception("No eval associated with this span ")  # noqa: B904
+                .exists()
+            ):
+                raise Exception("No eval associated with this span ")
 
             eval_template = custom_eval_config.eval_template
 
@@ -3164,19 +3168,24 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         request finishes it, or the eval-task sweep does if the request dies.
         """
         feedback_id = str(feedback.id)
-        try:
-            # Primary: the live result may be newer than a lagging
-            # replica (a fresh eval, or the previous recalculate's).
-            eval_logger = EvalLogger.objects.using("default").get(
+        # Primary: the live result may be newer than a lagging
+        # replica (a fresh eval, or the previous recalculate's).
+        rows = list(
+            EvalLogger.objects.using("default").filter(
                 observation_span=observation_span,
                 custom_eval_config=custom_eval_config,
                 deleted=False,
-            )
-        except EvalLogger.DoesNotExist:
+            )[:2]
+        )
+        if len(rows) > 1:
+            # The request cannot say which result to recompute.
+            raise RecalculationRefused(SEVERAL_TASK_RESULTS)
+        if not rows:
             # Retired by a Recalculate of a result with no task that is still
             # evaluating: say so, rather than that the span has no eval.
             refuse_while_untasked_runs(observation_span.id, custom_eval_config.id)
-            raise Exception("No eval associated with this span")  # noqa: B904
+            raise Exception("No eval associated with this span")
+        eval_logger = rows[0]
         task_id = eval_logger.eval_task_id
         # Classed by its task link alone: a task's entry on a span that also
         # has a project_version is still that task's entry, and must not be
