@@ -314,11 +314,17 @@ def test_a_model_that_took_over_is_credited_the_same_whatever_the_hour(hour):
     assert result["cause_event_id"] == switch["id"]
     [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
     assert part["d"] == pytest.approx(26.5, abs=0.2)
-    # A change that took no other's place keeps its share of the same days.
-    switch["diff"] = None
-    result = explain.explain(moved, sources, [switch], {switch["id"]: found}, unit="%")
-    [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
-    assert part["d"] == pytest.approx(27 * (24 - hour) / 24, abs=0.3)
+    # A change that took no other's place keeps its share of the same days: a
+    # model with no diff, or a prompt version, whose diff is a list of lines.
+    lines = [{"kind": "add", "text": "Check the policy first."}]
+    for kind, diff in (("model", None), ("prompt", lines)):
+        other = {**switch, "kind": kind, "diff": diff}
+        connected = lanes.source_states({kind: "from spans"})
+        result = explain.explain(
+            moved, connected, [other], {other["id"]: found}, unit="%"
+        )
+        [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
+        assert part["d"] == pytest.approx(27 * (24 - hour) / 24, abs=0.3)
 
 
 def test_session_rows_are_counted_but_left_out_of_the_groups_and_the_whole():

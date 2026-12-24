@@ -359,7 +359,9 @@ def _weight(cmp: dict, event: dict | None = None) -> float:
     A model that took another's place (``diff.replaces``) holds what it held
     on the days after the switch (``later_share``): on the one day both ran,
     its share says only at what hour the switch fell."""
-    if ((event or {}).get("diff") or {}).get("replaces"):
+    diff = event.get("diff") if event else None
+    # A prompt version's diff is the lines that changed, not named fields.
+    if isinstance(diff, dict) and diff.get("replaces"):
         later = _fraction(cmp.get("later_share"))
         if later is not None:
             return later
