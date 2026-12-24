@@ -110,7 +110,8 @@ each batch that has to run.
   had removed by then are gone: run the command again to finish. `--skip-gateway`
   is for an install that has no gateway.
 - For an hour after that the gateway takes no new file of the organization, with
-  Redis on every replica.
+  Redis on every replica. When the erase did not happen and the gateway may go on
+  refusing files, the command says so, and which call ends it.
 - The command calls the gateway with `AGENTCC_ADMIN_TOKEN`. A Standalone install
   without that value in its `.env` makes a new one at every start, which the
   command cannot know: set it and restart first.
@@ -149,9 +150,13 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestStoredContentWithAFileTheStartCouldNotRead`,
 `TestStoredContentIsTakenAgainAfterAResume`,
 `TestRedisStore_NoReplicaTakesFilesOfARemovedOrganization`,
+`TestRedisStore_RemovalAtEachStepOfAnUpload`,
+`TestStoredContentWhenRedisDoesNotTakeTheRefusal`,
 `test_hard_erase_organization_needs_the_gateway`,
 `test_hard_erase_organization_asks_the_database_before_the_gateway`,
 `test_hard_erase_organization_tells_a_later_fault_from_a_failed_commit`,
+`test_hard_erase_organization_resumes_the_gateway_after_a_failed_commit`,
+`test_hard_erase_organization_does_not_guess_while_the_commit_goes_on`,
 `test_a_refused_erase_leaves_the_sign_ins_of_the_organization`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume

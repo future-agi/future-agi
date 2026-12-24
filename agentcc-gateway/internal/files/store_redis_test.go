@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -516,6 +517,10 @@ func TestRedisStore_NoReplicaTakesFilesOfARemovedOrganization(t *testing.T) {
 	if err := a.RefuseOrg("acme", true); err != nil {
 		t.Fatal(err)
 	}
+	ends := client.Redis().PTTL(t.Context(), a.redis.refusedKey("acme")).Val()
+	if ends <= statedir.RefuseFor-time.Minute || ends > statedir.RefuseFor {
+		t.Errorf("the refusal ends in %v, want %v", ends, statedir.RefuseFor)
+	}
 	removed, _, err := a.RemoveOrg("acme")
 	if err != nil || removed == 0 {
 		t.Fatalf("removed %d, %v", removed, err)
@@ -534,5 +539,111 @@ func TestRedisStore_NoReplicaTakesFilesOfARemovedOrganization(t *testing.T) {
 	}
 	if _, err := b.UploadErr("acme", "f.txt", "batch", []byte("words")); err != nil {
 		t.Fatalf("after the refusal has ended: %v", err)
+	}
+}
+
+// A removal before each step of an upload, which may end at any step: the keys
+// agree afterwards.
+func TestRedisStore_RemovalAtEachStepOfAnUpload(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	const steps = 5 // count, store, list, look at the refusal, prune
+	for removeAt := 0; removeAt <= steps; removeAt++ {
+		for endAt := 0; endAt <= steps; endAt++ {
+			t.Run(fmt.Sprintf("removal at %d, end at %d", removeAt, endAt), func(t *testing.T) {
+				ns := fmt.Sprintf("%s%d:%d:", prefix, removeAt, endAt)
+				a, b := NewRedisStore(client, ns), NewRedisStore(client, ns)
+				if _, err := a.UploadErr("other", "f.txt", "batch", []byte("theirs")); err != nil {
+					t.Fatal(err)
+				}
+				removed := -1
+				remove := func() {
+					t.Helper()
+					a.List("acme", "") // a look at the list changes nothing
+					if err := a.RefuseOrg("acme", true); err != nil {
+						t.Fatal(err)
+					}
+					var err error
+					if removed, _, err = a.RemoveOrg("acme"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				step := 0
+				b.redis.exec = func(fn func(redis.UniversalClient) error) error {
+					if step == removeAt {
+						remove()
+					}
+					if step == endAt {
+						panic("the upload ends here")
+					}
+					step++
+					return client.Do(fn)
+				}
+				var err error
+				func() {
+					defer func() { _ = recover() }()
+					_, err = b.UploadErr("acme", "f.txt", "batch", []byte("words"))
+				}()
+				if removed < 0 {
+					remove()
+				}
+				if endAt == steps && (removeAt < 4) != errors.Is(err, statedir.ErrOwnerRemoved) {
+					t.Errorf("the upload: %v", err)
+				}
+				want := 0
+				if min(removeAt, endAt) >= 2 {
+					want = 1
+				}
+				if removed != want {
+					t.Errorf("removed %d files, want %d", removed, want)
+				}
+				for _, key := range client.Redis().Keys(t.Context(), ns+"*").Val() {
+					if owner := client.Redis().HGet(t.Context(), key, "org_id").Val(); strings.HasSuffix(key, ":meta") && owner != "other" ||
+						strings.HasSuffix(key, ":data") && client.Redis().Get(t.Context(), key).Val() != "theirs" {
+						t.Errorf("unexpected key %s", key)
+					}
+				}
+				if left := client.Redis().Exists(t.Context(), a.redis.usageKeys("acme")...).Val(); left != 0 {
+					t.Errorf("%d keys still count files of the organization", left)
+				}
+				listed := func() int64 { return client.Redis().ZCard(t.Context(), a.redis.orgIndexKey("acme")).Val() }
+				// Only an upload that ends right after it was listed leaves its id.
+				if left := listed(); left != 0 && (removeAt != 2 || endAt != 3) {
+					t.Errorf("%d ids are still listed", left)
+				}
+				if remove(); listed() != 0 {
+					t.Error("the next removal leaves an id listed")
+				}
+				if got := a.List("other", ""); len(got) != 1 {
+					t.Errorf("the other organization has %d files, want 1", len(got))
+				}
+			})
+		}
+	}
+}
+
+// A gateway before the limits listed its files and did not count them.
+func TestRedisStore_RemovalFindsAFileThatIsNotCounted(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix)
+	meta, err := store.UploadErr("acme", "f.txt", "batch", []byte("words"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Redis().Del(t.Context(), store.redis.usageKeys("acme")...).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if removed, _, err := store.RemoveOrg("acme"); err != nil || removed != 1 {
+		t.Fatalf("removed %d files, %v, want 1", removed, err)
+	}
+	if left := client.Redis().Exists(t.Context(), store.redis.metaKey(meta.ID), store.redis.dataKey(meta.ID)).Val(); left != 0 {
+		t.Errorf("%d keys of the file, want none", left)
 	}
 }
