@@ -25,26 +25,12 @@ function noLegacy(calls) {
 }
 
 describe("replacementPayload", () => {
-  it("copies the key's name, owner, project and limits for server validation", () => {
-    expect(replacementPayload(OLD)).toEqual({
-      name: "support-bot", owner: "fixture-owner", project_id: "proj-1",
-      allowed_models: ["fixture-model"], allowed_providers: ["fixture-provider"],
-      rate_limit_rpm: 60, allowed_ips: ["10.0.0.0/8", "192.168.1.4"],
-      log_content: "metadata_only", metadata: { env: "fixture" },
-    });
-  });
-  it("copies the IP addresses the gateway applies, not the metadata's old copy", () => {
-    const ips = (allowedIps) => replacementPayload({ ...OLD, allowedIps });
-    expect(ips(["198.51.100.42"]).allowed_ips).toEqual(["198.51.100.42"]);
-    expect(replacementPayload({ name: "n", allowedIps: ["198.51.100.42"] }).allowed_ips)
-      .toEqual(["198.51.100.42"]);
-    expect(ips([])).not.toHaveProperty("allowed_ips");
-    expect(ips([]).metadata).toEqual({ env: "fixture" });
-  });
-  it("leaves out settings the old key did not have", () => {
-    expect(replacementPayload({ name: "n", metadata: { org_id: "o" } })).toEqual({
-      name: "n", owner: "", allowed_models: [], allowed_providers: [], metadata: {},
-    });
+  // The create API takes a setting that is left out from the old key, and one
+  // that is sent, also an empty one, from the request. This page's copy can be
+  // older than the key.
+  it("leaves every setting to the server", () => {
+    expect(replacementPayload({ ...OLD, allowedIps: ["198.51.100.42"] }))
+      .toEqual({ name: "support-bot" });
   });
 });
 

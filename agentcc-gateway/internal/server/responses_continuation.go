@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -113,6 +115,9 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 			return nil
 		}
 		lastErr = err
+		if errors.Is(err, responses.ErrPayloadTooLarge) {
+			break
+		}
 		if attempt == responseStoreMaxAttempts {
 			break
 		}

@@ -34,7 +34,9 @@ import {
   formatCompactNumber,
   useMcpAnalytics,
 } from "./mcpAnalyticsData";
+import { HELD_FOR_APPROVAL } from "./toolCalls";
 import { PageLink } from "../../components/frame";
+import { READ_TIMEOUT_CODE } from "../../analytics/analyticsPageError";
 
 const NUM = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
@@ -479,6 +481,10 @@ function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
               const id = call.id || String(idx);
               const callStatus = call.outcome || call.status || "unknown";
               const isOk = callStatus === "success" || callStatus === "ok";
+              const failedTone =
+                callStatus === HELD_FOR_APPROVAL.value
+                  ? HELD_FOR_APPROVAL.tone
+                  : "error";
               const target = {
                 connectorId: call.connector_id || call.server_id || undefined,
                 callId: call.id || undefined,
@@ -524,7 +530,7 @@ function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
                   </TableCell>
                   <TableCell>
                     <GatewayStatusChip
-                      tone={isOk ? "healthy" : "error"}
+                      tone={isOk ? "healthy" : failedTone}
                       label={
                         isOk
                           ? "Success"
@@ -670,10 +676,8 @@ export default function McpAnalyticsDashboard({
     );
   };
 
-  const { data, isLoading, isError, isFetching, refetch } = useMcpAnalytics(
-    gatewayId,
-    { range, scope, connectorId },
-  );
+  const { data, isLoading, isError, error, isFetching, refetch } =
+    useMcpAnalytics(gatewayId, { range, scope, connectorId });
   const { data: allAppsData } = useMcpAnalytics(gatewayId, {
     range,
     scope,
@@ -813,8 +817,9 @@ export default function McpAnalyticsDashboard({
             </Button>
           }
         >
-          MCP analytics could not be loaded. Check your gateway connection and
-          try again.
+          {error?.code === READ_TIMEOUT_CODE
+            ? error.detail
+            : "MCP analytics could not be loaded. Check your gateway connection and try again."}
         </Alert>
       )}
 
