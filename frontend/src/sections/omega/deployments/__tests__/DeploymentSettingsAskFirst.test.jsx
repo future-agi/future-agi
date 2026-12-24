@@ -28,7 +28,9 @@ afterEach(() => {
 const deployment = detailView({
   name: "greeter",
   liveRevision: 2,
-  previousTokenExpiresAt: "2027-01-01T00:00:00Z",
+  url: "https://greeter.example.com",
+  urlReach: "network",
+  previousTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
   privateRegistry: {
     scope: "@acme",
     host: "npm.example.com",
@@ -156,9 +158,9 @@ const BUTTONS = [
   ],
   [
     "access",
-    "legacy-token-stop-previous-btn",
+    "earlier-token-stop",
     "stopPreviousToken",
-    "Programs that still use it can no longer call greeter. The new token goes on working.",
+    "Programs that still use it can no longer call greeter. The current token goes on working.",
   ],
   [
     "access",
