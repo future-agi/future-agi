@@ -221,7 +221,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                 scope_kwargs["project_id"] = initial.get("project_id")
                 scope_kwargs["dataset_id"] = initial.get("dataset_id")
                 scope_kwargs["agent_definition_id"] = initial.get("agent_definition_id")
-            qs = AnnotationQueue.objects.filter(
+            qs = AnnotationQueue.no_workspace_objects.filter(
                 name__iexact=value,
                 organization=organization,
                 deleted=False,

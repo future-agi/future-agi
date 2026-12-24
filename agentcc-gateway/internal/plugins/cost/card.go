@@ -3,6 +3,7 @@ package cost
 import (
 	"encoding/json"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -114,8 +115,7 @@ func withoutUnusedImageLine(rc *models.RequestContext, card models.PriceCard, us
 	if (card.InputImage || card.AlsoInputImage) && !carriesNoImage(rc) {
 		return card
 	}
-	card.Image = 0
-	return card
+	return card.WithoutImage()
 }
 
 // answersNoImage reports whether the answer to rc, which reported usage, is
@@ -224,7 +224,7 @@ func endpointSetCard(rc *models.RequestContext, a *models.Attempt, serving bool)
 		for _, ref := range set {
 			if strings.EqualFold(strings.TrimSpace(ref.UpstreamProvider), strings.TrimSpace(served)) ||
 				(ref.ProviderName != "" && strings.EqualFold(strings.TrimSpace(ref.ProviderName), strings.TrimSpace(served))) {
-				if matched != nil && *matched != ref.Price {
+				if matched != nil && !reflect.DeepEqual(*matched, ref.Price) {
 					ambiguous = true
 				}
 				card := ref.Price
@@ -407,6 +407,15 @@ func scaleCard(c models.PriceCard, f float64) models.PriceCard {
 	}
 	c.Prompt, c.Completion, c.CacheRead, c.CacheWrite = c.Prompt*f, c.Completion*f, c.CacheRead*f, c.CacheWrite*f
 	c.Request, c.Image, c.WebSearch, c.Reasoning = c.Request*f, c.Image*f, c.WebSearch*f, c.Reasoning*f
+	c.CacheWrite1h, c.Audio, c.AudioCache = c.CacheWrite1h*f, c.Audio*f, c.AudioCache*f
+	c.ImageToken, c.ImageOutput, c.AudioOutput = c.ImageToken*f, c.ImageOutput*f, c.AudioOutput*f
+	if c.Steps != nil {
+		steps := slices.Clone(c.Steps.List)
+		for i := range steps {
+			steps[i].Card = scaleCard(steps[i].Card, f)
+		}
+		c.Steps = &models.PriceSteps{List: steps}
+	}
 	return c
 }
 

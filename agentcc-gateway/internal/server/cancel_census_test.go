@@ -58,7 +58,7 @@ var cancelCensus = map[string]int{
 	"server/handlers_ocr.go Handlers.OCR time limit":                                1,
 	"server/handlers_rerank.go Handlers.Rerank time limit":                          1,
 	"server/handlers_search.go Handlers.Search time limit":                          1,
-	"server/handlers_speech.go Handlers.relaySpeech time limit":                     1,
+	"server/handlers_speech.go Handlers.relaySpeech time limit":                     2, // session pipeline + upstream WebSocket dial
 	"server/handlers_vector_stores.go Handlers.proxyVectorStoresChecked time limit": 1,
 	// The routes that can stream (chat, completions, Messages, generateContent,
 	// Responses, speech streams and Assistants runs) take theirs from this one:
@@ -113,10 +113,6 @@ var cancelCensus = map[string]int{
 	"server/handlers_completion.go Handlers.handleCompletionStream cancel":           1,
 	"server/handlers_anthropic.go Handlers.handleAnthropicStreamViaCanonical cancel": 1,
 	"server/handlers_genai.go Handlers.handleGenAIStreamViaCanonical cancel":         1,
-	// The length of a whole voice session, cancelled when its handler returns.
-	// No record site reads it, and the context that connects to the provider is
-	// not a child of it.
-	"server/handlers_speech.go Handlers.relaySpeech cancel": 1,
 	// Idempotency store calls on the trusted service path: each time limit
 	// bounds one Redis claim, release or finish and is never the request's
 	// context or an ancestor of it, so no provider record site reads it.

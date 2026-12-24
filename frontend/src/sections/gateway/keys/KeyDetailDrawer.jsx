@@ -70,7 +70,6 @@ const METADATA_LABELS = {
   log_content: "Log content",
   rate_limit_rpm: "Rate limit (requests per minute)",
   rate_limit_tpm: "Rate limit (tokens per minute)",
-  allowed_ips: "Allowed IP addresses",
 };
 const LOG_CONTENT_WORDS = { metadata_only: "Metadata only" };
 
@@ -87,6 +86,8 @@ function metadataRowsFor(metadata) {
     .filter(
       ([name, value]) =>
         name !== "org_id" &&
+        // Shown as Allowed IP addresses, from the list the gateway applies.
+        name !== "allowed_ips" &&
         !RESERVED_KEY_METADATA.has(name) &&
         value !== null &&
         value !== undefined &&
@@ -463,6 +464,11 @@ const KeyDetailDrawer = ({
               emptyText="All providers"
             />
           </DetailSection>
+          {keyData.allowedIps && (
+            <DetailSection title="Allowed IP addresses">
+              <ChipList items={keyData.allowedIps} emptyText="Any address" />
+            </DetailSection>
+          )}
 
           {metadataRows.length > 0 && (
             <DetailSection title="Settings">

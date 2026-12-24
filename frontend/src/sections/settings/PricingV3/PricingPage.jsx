@@ -11,7 +11,7 @@
 
 import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -43,7 +43,6 @@ import {
   ListItem,
   ListItemIcon,
   ListItemText,
-  Tooltip,
 } from "@mui/material";
 import Section from "src/components/section";
 import SideDrawer from "src/components/side-drawer";
@@ -54,17 +53,28 @@ import ConfirmDowngrade from "src/pages/dashboard/settings/ConfirmDowngrade";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import lazyWithRetry from "src/utils/lazyWithRetry";
 import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
+import PendingCancelNotice from "src/sections/settings/BillingV2/PendingCancelNotice";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
+import CardProblemNotice from "./CardProblemNotice";
 import SalesPlanCard from "./SalesPlanCard";
 import {
   ENTERPRISE_SALES_URL,
   findCatalogPlan,
   isSalesOnlyPlan,
 } from "./salesPlan";
+import ExactChargeSummary from "./ExactChargeSummary";
+import {
+  OUTCOME_UNKNOWN,
+  agreedCharge,
+  isRefusal,
+  refusalReason,
+  useExactCharge,
+} from "./exactCharge";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
@@ -74,10 +84,18 @@ import {
   getV2FeatureGroups,
   PLAN_ALIAS_MAP,
   SKIP_FEATURE_PREFIXES,
+  ADDON_UNAVAILABLE_REASON,
   addonUnavailableReason,
   isAddonPurchaseEnabled,
   isWarmPoolAddonKey,
 } from "./constants";
+import { isTeamPack, planNames } from "./packs";
+import {
+  LEGACY_ADDON_KEYS,
+  billingDay,
+  downgradeNotice,
+  errorReason,
+} from "./planChange";
 import {
   annualPlanSavings,
   annualSavingsLabel,
@@ -86,6 +104,8 @@ import {
   resolvePlanIntervalQuote,
   securityPackFeatureLabels,
 } from "./pricingV2Catalog";
+import YearlyChangeDialog from "./YearlyChangeDialog";
+import { yearlyChangeOffer } from "./yearlyChange";
 
 function formatCompact(n) {
   if (n == null) return "—";
@@ -113,8 +133,33 @@ function storageBillingNote(storage) {
 
 // ── Pricing V2 catalog helpers ─────────────────────────────────────────────
 
+// For a window without an amount. A saved payment method is charged at once;
+// only without one does Stripe's page open first.
+const CHARGED_ON_CONFIRM =
+  "The exact amount cannot be shown here right now. Your saved payment method is charged as soon as you confirm.";
+const CHARGED_ON_CONFIRM_IF_SAVED =
+  "The exact amount cannot be shown here right now. If you have a saved payment method, it is charged as soon as you confirm. If not, Stripe shows the amount before you pay.";
+
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
+const ADDON_CHARGE_ID = "addon-exact-charge";
+
+// The bank wants the customer to confirm the payment, so nothing has changed
+// yet. Sends them to the confirmation page, or passes on the server's message
+// when there is none. True when the reply was such a request.
+function handlePaymentConfirmation(result) {
+  if (result?.requires_action !== true) return false;
+  const confirmUrl = result.checkout_url || result.hosted_invoice_url;
+  if (confirmUrl) {
+    window.location.href = confirmUrl;
+  } else {
+    enqueueSnackbar(
+      result.message || "Your bank needs you to confirm this payment.",
+      { variant: "warning" },
+    );
+  }
+  return true;
+}
 
 function isV2AddonKey(key, pricingV2) {
   if (!key) return false;
@@ -276,6 +321,8 @@ function V2PlanCard({
   plan,
   pricingV2,
   isCurrent,
+  yearlyChange = null,
+  onPayYearly,
   isAnnual,
   currentRank,
   onUpgrade,
@@ -337,9 +384,31 @@ function V2PlanCard({
   let action;
   if (isCurrent) {
     action = (
-      <Button variant="outlined" fullWidth disabled>
-        Current plan
-      </Button>
+      <>
+        {yearlyChange?.canChange ? (
+          <Button
+            variant="outlined"
+            fullWidth
+            onClick={() => onPayYearly({ planKey: tier.key, planName: name })}
+          >
+            Change to yearly payment
+          </Button>
+        ) : (
+          <Button variant="outlined" fullWidth disabled>
+            Current plan
+          </Button>
+        )}
+        {yearlyChange && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            component="p"
+            mt={1}
+          >
+            {yearlyChange.note}
+          </Typography>
+        )}
+      </>
     );
   } else if (isDeveloper || isLower) {
     action = (
@@ -402,6 +471,11 @@ V2PlanCard.propTypes = {
   plan: PropTypes.object,
   pricingV2: PropTypes.object,
   isCurrent: PropTypes.bool,
+  yearlyChange: PropTypes.shape({
+    canChange: PropTypes.bool,
+    note: PropTypes.string,
+  }),
+  onPayYearly: PropTypes.func,
   isAnnual: PropTypes.bool,
   currentRank: PropTypes.number,
   onUpgrade: PropTypes.func.isRequired,
@@ -409,6 +483,9 @@ V2PlanCard.propTypes = {
 };
 
 // ── Add-on Card (Boost / Scale / Enterprise) ───────────────────────────────
+
+// Loaded only when our team has set up a pack.
+const PackCards = lazyWithRetry(() => import("./PackCards"));
 
 const ADDON_ELIGIBLE_PLANS = [
   "payg",
@@ -421,11 +498,13 @@ const ADDON_ELIGIBLE_PLANS = [
 
 function AddonCard({
   addon,
+  plans,
   pricingV2,
   isCurrent,
   isIncluded,
   currentPlan,
   pendingCancel,
+  endsWithPlan = false,
   cancelAt,
   onAdd,
   onRemove,
@@ -437,12 +516,26 @@ function AddonCard({
   const monthlyFee = addon.platform_fee_monthly;
   const bullets =
     ADDON_DESCRIPTIONS[addon.key] || v2AddonBullets(addon, pricingV2);
-  const canPurchase = ADDON_ELIGIBLE_PLANS.includes(currentPlan);
+  // The plans that ee sells this add-on on; the older add-ons name none.
+  const eligiblePlans = addon.features?.eligible_plans?.length
+    ? addon.features.eligible_plans
+    : null;
+  const canPurchase = eligiblePlans
+    ? eligiblePlans.includes(PLAN_ALIAS_MAP[currentPlan] || currentPlan)
+    : ADDON_ELIGIBLE_PLANS.includes(currentPlan);
   const purchaseEnabled = isAddonPurchaseEnabled(addon);
-  const disabledReason =
-    currentPlan === "custom"
-      ? "Custom plans manage add-ons separately — contact support."
-      : "Upgrade to Pay-as-you-go to enable add-ons.";
+  let blockedReason = null;
+  if (!purchaseEnabled) {
+    blockedReason = canPurchase
+      ? addonUnavailableReason(addon.key)
+      : ADDON_UNAVAILABLE_REASON;
+  } else if (currentPlan === "custom") {
+    blockedReason = "Custom plans manage add-ons separately — contact support.";
+  } else if (!canPurchase) {
+    blockedReason = eligiblePlans
+      ? `Available on ${planNames(eligiblePlans, plans)}.`
+      : "Upgrade your plan to enable add-ons.";
+  }
 
   return (
     <Section
@@ -460,7 +553,13 @@ function AddonCard({
     >
       {isCurrent && (
         <Chip
-          label={pendingCancel ? "Cancelling" : "Active"}
+          label={
+            endsWithPlan
+              ? "Ends with your plan"
+              : pendingCancel
+                ? "Cancelling"
+                : "Active"
+          }
           size="small"
           color={pendingCancel ? "warning" : "primary"}
           sx={{
@@ -529,11 +628,11 @@ function AddonCard({
 
       <Box sx={{ mt: "auto" }}>
         {isCurrent ? (
-          pendingCancel ? (
+          pendingCancel && !endsWithPlan ? (
             <Stack spacing={1}>
               <Typography variant="caption" color="warning.main">
                 {cancelAt
-                  ? `Inactive on ${new Date(cancelAt).toLocaleDateString()}`
+                  ? `Inactive on ${billingDay(cancelAt)}`
                   : "Scheduled to cancel at period end"}
               </Typography>
               <Button
@@ -557,25 +656,11 @@ function AddonCard({
               Remove add-on
             </Button>
           )
-        ) : isIncluded ? (
+        ) : isIncluded && purchaseEnabled ? (
           <Button variant="outlined" size="small" fullWidth disabled>
             Included in your plan
           </Button>
-        ) : !canPurchase ? (
-          <Tooltip title={disabledReason}>
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
-                size="small"
-                fullWidth
-                disabled
-              >
-                Add {addon.display_name}
-              </Button>
-            </span>
-          </Tooltip>
-        ) : !purchaseEnabled ? (
+        ) : blockedReason ? (
           <Stack spacing={1}>
             <Button
               variant="contained"
@@ -584,14 +669,16 @@ function AddonCard({
               fullWidth
               disabled
             >
-              Temporarily unavailable
+              {purchaseEnabled
+                ? `Add ${addon.display_name}`
+                : "Temporarily unavailable"}
             </Button>
             <Typography
               variant="caption"
               color="text.secondary"
               data-testid={`addon-unavailable-${addon.key}`}
             >
-              {addonUnavailableReason(addon.key)}
+              {blockedReason}
             </Typography>
           </Stack>
         ) : (
@@ -615,12 +702,15 @@ AddonCard.propTypes = {
     key: PropTypes.string,
     display_name: PropTypes.string,
     platform_fee_monthly: PropTypes.number,
+    features: PropTypes.object,
   }).isRequired,
+  plans: PropTypes.array,
   pricingV2: PropTypes.object,
   isCurrent: PropTypes.bool,
   isIncluded: PropTypes.bool,
   currentPlan: PropTypes.string,
   pendingCancel: PropTypes.bool,
+  endsWithPlan: PropTypes.bool,
   cancelAt: PropTypes.string,
   onAdd: PropTypes.func.isRequired,
   onRemove: PropTypes.func.isRequired,
@@ -1152,6 +1242,8 @@ export default function PricingPage() {
     open: false,
     plan: null,
   });
+  // The current plan while its change to yearly payment is being confirmed.
+  const [yearlyDialog, setYearlyDialog] = useState(null);
   const [ratesDrawerOpen, setRatesDrawerOpen] = useState(false);
   const [previewState, setPreviewState] = useState({
     loading: false,
@@ -1160,6 +1252,17 @@ export default function PricingPage() {
     unavailable: false,
   });
   const [downgradeOpen, setDowngradeOpen] = useState(false);
+  const [cardProblem, setCardProblem] = useState(null);
+
+  // 402: the card was declined or there is none, so the customer needs another
+  // one. True when it was that.
+  const showChangeError = (err, fallback) => {
+    const reason = errorReason(err, fallback);
+    const needsCard = err?.statusCode === 402;
+    if (needsCard) setCardProblem(reason);
+    else enqueueSnackbar(reason, { variant: "error" });
+    return needsCard;
+  };
 
   const fetchPlanPreview = useCallback(async (targetPlan, interval) => {
     const previewEndpoint = getBillingV2Endpoint("planPreview");
@@ -1266,6 +1369,7 @@ export default function PricingPage() {
             );
             return;
           }
+          if (handlePaymentConfirmation(result)) return;
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
@@ -1275,10 +1379,7 @@ export default function PricingPage() {
         })
         .catch((err) => {
           if (cancelled) return;
-          enqueueSnackbar(
-            err?.response?.data?.result || "Failed to confirm upgrade",
-            { variant: "error" },
-          );
+          showChangeError(err, "Failed to confirm upgrade");
         })
         .finally(() => {
           // Clean URL params
@@ -1324,6 +1425,21 @@ export default function PricingPage() {
     staleTime: 30_000,
   });
 
+  // The Security Pack is charged to the saved payment method at once, so its
+  // window shows the amount first and cannot be confirmed without it.
+  const isAddingSecurityPack =
+    addonDialog.open &&
+    addonDialog.action === "add" &&
+    addonDialog.plan === "security_pack";
+  const securityPackCharge = useExactCharge({
+    url: getBillingV2Endpoint("addonPreview"),
+    request: { addon: "security_pack" },
+    enabled: isAddingSecurityPack,
+    accepts: agreedCharge,
+  });
+  const [chargeNotice, setChargeNotice] = useState(null);
+  const isAddonSent = useRef(false);
+
   const closeDialog = () => {
     setAddonDialog({ open: false, plan: null, action: null });
     setPreviewState({
@@ -1354,8 +1470,14 @@ export default function PricingPage() {
       }
       return result;
     },
+    meta: { errorHandled: true },
+    onMutate: () => setCardProblem(null),
     onSuccess: (result) => {
       if (result?.checkout_url) return;
+      if (handlePaymentConfirmation(result)) {
+        closeUpgradeDialog();
+        return;
+      }
       // A 202 for a contract plan (Enterprise): the plan did not change, so
       // pass on the server's message instead of a success.
       if (result?.contact_sales === true) {
@@ -1372,18 +1494,56 @@ export default function PricingPage() {
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeUpgradeDialog();
     },
-    onError: (err) =>
-      enqueueSnackbar(
-        err?.response?.data?.result || err?.message || "Upgrade failed",
-        { variant: "error" },
-      ),
+    onError: (err) => {
+      if (showChangeError(err, "Upgrade failed")) closeUpgradeDialog();
+    },
   });
 
   const addonMutation = useMutation({
-    mutationFn: (plan) => axios.post(endpoints.settings.v2.addAddon, { plan }),
-    onSuccess: (res) => {
+    meta: { errorHandled: true },
+    onMutate: () => setCardProblem(null),
+    // Without a connection it fails and does not wait for one: by then the
+    // person can have changed their mind.
+    networkMode: "always",
+    mutationFn: async ({ plan, agreed }) => {
+      try {
+        return await axios.post(endpoints.settings.v2.addAddon, {
+          plan,
+          ...agreed,
+        });
+      } catch (err) {
+        if (!isRefusal(err)) return { askAgainBecause: OUTCOME_UNKNOWN };
+        // The amount is not what was shown, or somebody else changes the plan
+        // right now: an answer, not a failure.
+        const reason = refusalReason(err);
+        if (agreed && reason && err?.statusCode === 409)
+          return { askAgainBecause: reason };
+        throw err;
+      }
+    },
+    onSuccess: (res, { plan, agreed }) => {
+      if (res.askAgainBecause) {
+        // The plan can have the add-on by now.
+        queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+        queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+        queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+        if (agreed) {
+          setChargeNotice(res.askAgainBecause);
+          securityPackCharge.askAgain();
+        } else {
+          enqueueSnackbar(res.askAgainBecause, { variant: "warning" });
+          closeDialog();
+        }
+        return;
+      }
       const result = res.data?.result;
-      enqueueSnackbar(`${result?.plan || "Add-on"} add-on activated!`, {
+      if (handlePaymentConfirmation(result)) {
+        closeDialog();
+        return;
+      }
+      // The reply's own `plan` is the plan the add-on sits on.
+      const addonName = data?.addons?.find((a) => a.key === plan)?.display_name;
+      enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
         variant: "success",
       });
       if (result?.hard_cap_warning?.message) {
@@ -1396,15 +1556,19 @@ export default function PricingPage() {
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeDialog();
     },
-    onError: () => {
-      enqueueSnackbar("Failed to add add-on", { variant: "error" });
+    onError: (err) => {
+      showChangeError(err, "Failed to add add-on");
       closeDialog();
+    },
+    onSettled: () => {
+      isAddonSent.current = false;
     },
   });
 
   const removeMutation = useMutation({
     mutationFn: (plan) =>
       axios.post(endpoints.settings.v2.removeAddon, { plan }),
+    meta: { errorHandled: true },
     onSuccess: (res, plan) => {
       const action = res?.data?.result?.action;
       const removedImmediately =
@@ -1427,39 +1591,57 @@ export default function PricingPage() {
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeDialog();
     },
-    onError: () => {
-      enqueueSnackbar("Failed to remove add-on", { variant: "error" });
+    onError: (err) => {
+      enqueueSnackbar(errorReason(err, "Failed to remove add-on"), {
+        variant: "error",
+      });
       closeDialog();
     },
   });
 
+  // Also after an error: the server can have done it although its answer got
+  // lost, or somebody else did it in another tab.
+  const readPlanAgain = () => {
+    queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+  };
+
   const reinstateMutation = useMutation({
     mutationFn: () => axios.put(endpoints.settings.v2.reinstateAddon),
+    meta: { errorHandled: true },
     onSuccess: () => {
-      enqueueSnackbar("Add-on reinstated. Your plan stays active.", {
-        variant: "success",
-      });
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
-    },
-    onError: (err) =>
       enqueueSnackbar(
-        err?.response?.data?.result || "Failed to reinstate add-on",
-        { variant: "error" },
-      ),
-  });
-
-  const downgradeMutation = useMutation({
-    mutationFn: () => axios.post(endpoints.settings.v2.downgradeToFree, {}),
-    onSuccess: () => {
-      enqueueSnackbar("Downgraded to Developer plan", { variant: "success" });
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+        isOnV2Plan
+          ? "Your plan stays active and renews as before."
+          : "Add-on reinstated. Your plan stays active.",
+        { variant: "success" },
+      );
     },
     onError: (err) =>
-      enqueueSnackbar(err?.response?.data?.result || "Downgrade failed", {
+      enqueueSnackbar(errorReason(err, "Failed to undo the cancellation"), {
         variant: "error",
       }),
+    onSettled: readPlanAgain,
+  });
+
+  // Team and Business end through the plan change, the same call that starts
+  // them. The older Pay-as-you-go plan has its own call and ends at once.
+  const downgradeMutation = useMutation({
+    mutationFn: () =>
+      isOnV2Plan
+        ? axios.post(endpoints.settings.v2.upgradeToPayg, { plan: "developer" })
+        : axios.post(endpoints.settings.v2.downgradeToFree, {}),
+    meta: { errorHandled: true },
+    onSuccess: (res) => {
+      const { message, variant } = downgradeNotice(res?.data?.result);
+      enqueueSnackbar(message, { variant });
+    },
+    onError: (err) =>
+      enqueueSnackbar(errorReason(err, "Downgrade failed"), {
+        variant: "error",
+      }),
+    onSettled: readPlanAgain,
   });
 
   const handleUpgrade = (plan) => {
@@ -1492,6 +1674,9 @@ export default function PricingPage() {
     !previewState.loading &&
     !previewState.error &&
     (Boolean(previewState.data) || previewState.unavailable);
+  const canConfirmAddon = isAddingSecurityPack
+    ? Boolean(securityPackCharge.charge)
+    : canConfirmPreview;
 
   const handleUpgradeConfirm = () => {
     if (!canConfirmPreview) return;
@@ -1503,19 +1688,22 @@ export default function PricingPage() {
 
   const handleDowngradeConfirm = () => {
     if (!canConfirmPreview) return;
-    if (currentPlan !== "free" && currentPlan !== "payg") {
-      removeMutation.mutate(currentPlan);
-    } else if (currentPlan === "payg") {
+    // The plan decides what ends. An active V2 add-on is not the plan, and
+    // leaving the plan must never turn into removing the add-on.
+    if (legacyAddonKey) {
+      removeMutation.mutate(legacyAddonKey);
+    } else if (planKey !== "free" && planKey !== "developer") {
       downgradeMutation.mutate();
     }
     setDowngradeOpen(false);
   };
 
-  // Plan-preview only accepts subscription plans, not standalone V2 add-ons;
-  // show the static Stripe summary for V2 add-ons so Confirm stays enabled,
-  // and keep monthly preview for legacy tier add-ons.
+  // Plan-preview only accepts subscription plans, not standalone V2 add-ons.
+  // The Security Pack asks for its own amount (securityPackCharge); the other
+  // V2 add-ons have none, and legacy tier add-ons keep the monthly preview.
   const handleAddAddon = useCallback(
     (plan) => {
+      setChargeNotice(null);
       setAddonDialog({ open: true, plan, action: "add" });
       if (isV2AddonKey(plan, data?.pricing_v2)) {
         setPreviewState({
@@ -1540,14 +1728,29 @@ export default function PricingPage() {
   }, [reinstateMutation]);
 
   const handleDialogConfirm = useCallback(() => {
-    if (addonDialog.action === "add" && !canConfirmPreview) return;
+    if (addonDialog.action === "add" && !canConfirmAddon) return;
     const { plan, action } = addonDialog;
     if (action === "add") {
-      addonMutation.mutate(plan);
+      // A double click comes before the button is drawn as disabled.
+      if (isAddonSent.current) return;
+      isAddonSent.current = true;
+      setChargeNotice(null);
+      addonMutation.mutate({
+        plan,
+        agreed: isAddingSecurityPack
+          ? agreedCharge(securityPackCharge.charge)
+          : null,
+      });
     } else if (action === "remove") {
       removeMutation.mutate(plan);
     }
-  }, [addonDialog.plan, addonDialog.action, canConfirmPreview]); // eslint-disable-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    addonDialog.plan,
+    addonDialog.action,
+    canConfirmAddon,
+    securityPackCharge.charge,
+  ]);
 
   const { data: customBilling } = useCustomBillingSummary(
     Boolean(!isLoading && !data?.custom_contract && !data?.scoped_credits),
@@ -1580,7 +1783,8 @@ export default function PricingPage() {
   }
 
   const tiers = data?.tiers || [];
-  const addons = data?.addons || [];
+  const addons = (data?.addons || []).filter((addon) => !isTeamPack(addon));
+  const packs = (data?.addons || []).filter(isTeamPack);
   const rawCurrentPlan = data?.current_plan || "free";
   const isCustomPricing =
     data?.isCustomPricing ?? data?.is_custom_pricing ?? false;
@@ -1633,6 +1837,11 @@ export default function PricingPage() {
   const currentAddon = hasExplicitCurrentFlags
     ? explicitCurrentAddon
     : addons.find((a) => a.key === currentPlan);
+  // The plan itself, never an add-on on top of it.
+  const planKey = explicitCurrentTier?.key || v2PlanKey || currentPlan;
+  const legacyAddonKey = LEGACY_ADDON_KEYS.includes(currentAddon?.key)
+    ? currentAddon.key
+    : null;
   // The plan named in the "Current:" banner. A V2 org's plan is its current
   // tier (Team, Business); an active Security Pack or Warm Pool is an add-on
   // on top of it, never the plan itself.
@@ -1687,6 +1896,10 @@ export default function PricingPage() {
   } else if (statusPlan?.platform_fee_monthly > 0) {
     statusFeeLabel = `${fCurrency(statusPlan.platform_fee_monthly)}/mo`;
   }
+  // The old Enterprise add-on shares its key with the new plan, but a removed
+  // add-on ends on Pay-as-you-go, not on Developer.
+  const isOnV2Plan = hasV2Tiers && statusPlanIsV2 && !legacyAddonKey;
+  const planIsEnding = isOnV2Plan && data?.pending_cancel === true;
   const pageDescription = hasV2Tiers
     ? "Start on Developer for $0, or move to Team, Business or Enterprise. Add the Security Pack or a Dedicated Warm Pool when you need them."
     : "Start free or pay as you go. Add Boost, Scale, or Enterprise for advanced features and higher limits.";
@@ -1698,6 +1911,8 @@ export default function PricingPage() {
         description={pageDescription}
         sx={{ mb: 3 }}
       />
+
+      {cardProblem && <CardProblemNotice reason={cardProblem} />}
 
       {(customContract || hasScopedCredits) && (
         <CustomContractAndCreditsCard
@@ -1711,6 +1926,31 @@ export default function PricingPage() {
         <Alert severity="info" sx={{ mb: 3 }}>
           {planChangeLockedReason}
         </Alert>
+      )}
+
+      {/* Also with a contract, which hides the line of the current plan. */}
+      {planIsEnding && !planChangeLocked && (
+        <PendingCancelNotice
+          overview={{
+            pending_cancel: true,
+            cancel_at: data?.cancel_at,
+            plan_display_name: statusPlan.display_name,
+            is_v2_subscription: true,
+          }}
+          hasAddons={Boolean(explicitCurrentAddon)}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              disabled={reinstateMutation.isPending}
+              onClick={handleReinstateAddon}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              Keep my plan
+            </Button>
+          }
+          sx={{ mb: 3 }}
+        />
       )}
 
       {/* Custom pricing banner + details */}
@@ -1922,7 +2162,7 @@ export default function PricingPage() {
                     <Chip label={statusFeeLabel} size="small" sx={{ ml: 1 }} />
                   )}
                 </Typography>
-                {data?.billing_interval && (
+                {data?.billing_interval && !planIsEnding && (
                   <Typography variant="caption" color="text.secondary">
                     Billed {data.billing_interval}
                     {data?.billing_period_end &&
@@ -2015,6 +2255,16 @@ export default function PricingPage() {
                     plan={catalogPlan}
                     pricingV2={data?.pricing_v2}
                     isCurrent={isActiveTier}
+                    yearlyChange={
+                      isActiveTier
+                        ? yearlyChangeOffer({
+                            data,
+                            hasYearlyPrice: Number(catalogPlan?.annual_usd) > 0,
+                            isAnnual,
+                          })
+                        : null
+                    }
+                    onPayYearly={setYearlyDialog}
                     isAnnual={isAnnual}
                     currentRank={currentPlanRank}
                     onUpgrade={handleUpgrade}
@@ -2068,20 +2318,27 @@ export default function PricingPage() {
                   ? 0
                   : planOrder[currentPlan] || 0;
               const addonRank = planOrder[addon.key] || 0;
+              // `currentPlan` names an active add-on before the plan under it.
+              const planInForce = explicitCurrentTier?.key || currentPlan;
               const isIncluded =
                 !isAddonCurrent &&
-                Object.hasOwn(planOrder, addon.key) &&
-                Object.hasOwn(planOrder, currentPlan) &&
-                addonRank < currentRank;
+                ((Object.hasOwn(planOrder, addon.key) &&
+                  Object.hasOwn(planOrder, currentPlan) &&
+                  addonRank < currentRank) ||
+                  Boolean(
+                    addon.features?.included_plans?.includes(planInForce),
+                  ));
               return (
                 <AddonCard
                   key={addon.key}
                   addon={addon}
+                  plans={tiers}
                   pricingV2={data?.pricing_v2}
                   isCurrent={isAddonCurrent}
                   isIncluded={isIncluded}
-                  currentPlan={currentPlan}
+                  currentPlan={planInForce}
                   pendingCancel={isAddonCurrent && !!data?.pending_cancel}
+                  endsWithPlan={isAddonCurrent && planIsEnding}
                   cancelAt={data?.cancel_at}
                   onAdd={handleAddAddon}
                   onRemove={handleRemoveAddon}
@@ -2090,6 +2347,11 @@ export default function PricingPage() {
               );
             })}
           </Stack>
+          {packs.length > 0 && (
+            <React.Suspense fallback={null}>
+              <PackCards packs={packs} plans={tiers} />
+            </React.Suspense>
+          )}
         </Stack>
       )}
 
@@ -2444,12 +2706,19 @@ export default function PricingPage() {
             </Stack>
           ) : (
             <Alert severity="info" sx={{ my: 1 }}>
-              {previewState.error ||
-                "The exact amount, including any proration, is shown by Stripe before you pay."}
+              {previewState.error || CHARGED_ON_CONFIRM_IF_SAVED}
             </Alert>
           )}
         </DialogContent>
       </CustomDialog>
+
+      {yearlyDialog && (
+        <YearlyChangeDialog
+          planKey={yearlyDialog.planKey}
+          planName={yearlyDialog.planName}
+          onClose={() => setYearlyDialog(null)}
+        />
+      )}
 
       {/* All usage rates drawer (OME-1838) */}
       <SideDrawer
@@ -2527,9 +2796,10 @@ export default function PricingPage() {
             ? `Add for ${fCurrency(dialogAddon?.platform_fee_monthly || 0)}/mo`
             : "Remove"
         }
+        actionDescribedBy={isAddingSecurityPack ? ADDON_CHARGE_ID : undefined}
         color={addonDialog.action === "remove" ? "error" : "primary"}
         onClickAction={handleDialogConfirm}
-        isData={addonDialog.action === "add" ? canConfirmPreview : true}
+        isData={addonDialog.action === "add" ? canConfirmAddon : true}
         loading={
           isDialogLoading ||
           (addonDialog.action === "add" && previewState.loading)
@@ -2567,17 +2837,32 @@ export default function PricingPage() {
                   );
                 }}
               />
-              <Box
-                sx={{
-                  borderRadius: 1,
-                  bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
-                  border: (theme) =>
-                    `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
-                  p: 1.5,
-                  my: 2,
-                }}
-              >
-                {previewState.data ? (
+              {isAddingSecurityPack && (
+                <Box my={2}>
+                  <ExactChargeSummary
+                    id={ADDON_CHARGE_ID}
+                    charge={securityPackCharge.charge}
+                    isChanged={securityPackCharge.isChanged}
+                    isLoading={securityPackCharge.isLoading}
+                    problem={securityPackCharge.problem}
+                    notice={chargeNotice}
+                    onAskAgain={securityPackCharge.askAgain}
+                    onShowChanged={securityPackCharge.showChanged}
+                    every="month"
+                  />
+                </Box>
+              )}
+              {!isAddingSecurityPack && previewState.data && (
+                <Box
+                  sx={{
+                    borderRadius: 1,
+                    bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
+                    border: (theme) =>
+                      `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
+                    p: 1.5,
+                    my: 2,
+                  }}
+                >
                   <Stack spacing={0.5} data-testid="addon-proration-preview">
                     <Typography variant="body2" fontWeight={600}>
                       Estimated charge today:{" "}
@@ -2592,13 +2877,17 @@ export default function PricingPage() {
                       </Typography>
                     )}
                   </Stack>
-                ) : (
-                  <Alert severity="info" data-testid="addon-preview-fallback">
-                    The exact amount, including any proration, is shown by
-                    Stripe before you pay.
-                  </Alert>
-                )}
-              </Box>
+                </Box>
+              )}
+              {!isAddingSecurityPack && !previewState.data && (
+                <Alert
+                  severity="info"
+                  data-testid="addon-preview-fallback"
+                  sx={{ my: 2 }}
+                >
+                  {previewState.error || CHARGED_ON_CONFIRM}
+                </Alert>
+              )}
             </>
           )}
           {addonDialog.action === "remove" && (

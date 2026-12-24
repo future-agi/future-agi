@@ -1,0 +1,20 @@
+case_key: openhands_sdk
+name: OpenHands SDK multi-file archive agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: openhands-sdk
+  source_fingerprint: d1f77571e9a8de9843f3d9866bcba4a0ab8e1d30420b59f80b86600bf608ccfc
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: archive_agents/openhands-sdk
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+authorization: futureagi
+expect:
+  outcome: completed

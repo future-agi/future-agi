@@ -635,8 +635,8 @@ func TestTranslateMessage_ToolResult(t *testing.T) {
 
 	bm := translateMessage(msg)
 
-	if bm.Role != "tool" {
-		t.Errorf("role = %q, want %q", bm.Role, "tool")
+	if bm.Role != "user" {
+		t.Errorf("role = %q, want %q", bm.Role, "user")
 	}
 
 	var blocks []bedrockContentBlock
@@ -1770,11 +1770,10 @@ func TestExtractTextContent(t *testing.T) {
 // ===========================================================================
 
 func TestTranslateRequest_MergesConsecutiveToolMessages(t *testing.T) {
-	// translate.go merges by role only; it does not rewrite "tool" to "user"
-	// (that's a separate concern owned by the Messages API path, which is
-	// defensive — Converse is the primary). What we assert here is that the
-	// two consecutive same-role messages collapse into one, with both
-	// tool_result blocks preserved.
+	// translate.go merges consecutive tool results by role. A tool result is sent
+	// as a user message (the Messages API has no tool role), and the two
+	// consecutive results collapse into one message with both tool_result blocks
+	// preserved.
 	req := &models.ChatCompletionRequest{
 		Model: "claude-3-sonnet",
 		Messages: []models.Message{
@@ -1881,10 +1880,9 @@ func TestTranslateRequest_DoesNotMergeUserFollowingToolResult(t *testing.T) {
 
 	br, _ := translateRequest(req)
 
-	// Expect: user(do X), assistant(tool_use), tool(tool_result), user(and now Y)
-	// Note: translate.go does not rewrite "tool" to "user", so tool stays
-	// distinct. The key invariant is that the trailing user turn is NOT
-	// merged into the tool message.
+	// Expect: user(do X), assistant(tool_use), user(tool_result), user(and now Y)
+	// The key invariant is that the trailing user turn is NOT merged into the
+	// tool-result message.
 	if len(br.Messages) != 4 {
 		t.Fatalf("expected 4 messages (no bundling of trailing user turn), got %d", len(br.Messages))
 	}
@@ -1966,5 +1964,32 @@ func TestBuildConverseRequest_MergesConsecutiveToolMessages(t *testing.T) {
 	}
 	if len(cr.Messages[2].Content) != 2 {
 		t.Errorf("merged content blocks = %d, want 2", len(cr.Messages[2].Content))
+	}
+}
+
+func TestTranslateRequest_ToolResultIsSentAsAUserMessage(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-3-sonnet",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"do X"`)},
+			{Role: "assistant", ToolCalls: []models.ToolCall{
+				{ID: "call_1", Type: "function", Function: models.FunctionCall{Name: "f", Arguments: `{}`}},
+			}},
+			{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
+		},
+	}
+
+	br, _ := translateRequest(req)
+
+	if len(br.Messages) != 3 {
+		t.Fatalf("expected 3 messages, got %d", len(br.Messages))
+	}
+	for i, m := range br.Messages {
+		if m.Role != "user" && m.Role != "assistant" {
+			t.Errorf("message[%d] role = %q, want user or assistant", i, m.Role)
+		}
+	}
+	if br.Messages[2].Role != "user" || !messageContentHasToolResult(br.Messages[2].Content) {
+		t.Errorf("message[2] = %+v, want a user message holding the tool_result", br.Messages[2])
 	}
 }
