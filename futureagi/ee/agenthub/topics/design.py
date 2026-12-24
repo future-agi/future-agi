@@ -8,11 +8,14 @@ the same and none is made of leftovers; ``choose`` then sorts the answers
 into them. ``existing`` topics are named to it when more are needed for the
 answers none of them took.
 
-Silence is no topic: answers that only say there was nothing to see or tell
-("the user gave no reaction") are no answer to a lens's question. The model
-puts them in a draft of their own, which says so whatever it is called and in
+Silence is no topic: answers that only say that nothing was observed ("the
+user gave no reaction") are no answer to a lens's question. The model puts
+them in a draft of their own, which says so whatever it is called and in
 whatever language (``Draft.silent``): they are sorted into it like any other,
-and it then becomes no topic (``discover.folded``).
+and it then becomes no topic (``discover.folded``). An agent that stays silent
+is something observed, and a topic like any other. Of a lens that only holds
+what was observed, the model is not asked for such a draft
+(``may_be_silent``).
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from dataclasses import dataclass, field
 
 from ee.agenthub.insights.llm import THINKING, Spend, chat_json
 from ee.agenthub.insights.summary import model_list
+from ee.agenthub.topics import summarise
 from ee.agenthub.topics.naming import is_leftover
 
 # Fewer answers than this say too little to design topics from.
@@ -36,8 +40,9 @@ MAX_NEW = 4
 MAX_TOKENS = 8000
 # The share of the answers a topic must hold.
 MIN_SHARE = 0.01
-# What a draft gathers, beside "theme".
-SILENCE = "silence"
+# What a draft gathers, beside "theme". The model is not shown the word
+# "silence": an agent's own would seem to be meant.
+SILENCE = "unobserved"
 LEFTOVER = "leftover"
 
 _SYSTEM = (
@@ -60,6 +65,13 @@ def least(count: int) -> int:
     return max(3 if count >= 30 else 2, math.ceil(count * MIN_SHARE))
 
 
+def may_be_silent(lens_id: str) -> bool:
+    """Whether an answer of the lens can say that nothing was observed. Where
+    the agent falls short none does: only sessions that show it take part
+    (``assign.takes_part``)."""
+    return summarise.BUILT_IN.get(lens_id) != "failures"
+
+
 def _how_many(count: int, more: bool) -> str:
     if more:
         return f"At most {MAX_NEW} new"
@@ -69,9 +81,24 @@ def _how_many(count: int, more: bool) -> str:
 
 
 def _prompt(
-    statements: list[str], context: str, existing: list[Draft], holding: int | None
+    statements: list[str],
+    context: str,
+    existing: list[Draft],
+    holding: int | None,
+    silence: bool,
 ) -> str:
     count = len(statements)
+    rule = kind = ""
+    if silence:
+        rule = (
+            "- Statements that only say that nothing was observed about the report "
+            "question (no visible reaction, no request made, no feedback given) are "
+            "no answer to it. If there are any, put them all in one more topic "
+            f'without sub-topics, of kind "{SILENCE}". An agent that stays silent, '
+            "does not answer or stops replying was observed: statements of that "
+            "belong in a topic of what went wrong.\n"
+        )
+        kind = f' "{SILENCE}" (see above),'
     listed = "\n".join(
         f"- {' '.join(text.split())[:STATEMENT_CHARS]}" for text in statements
     )
@@ -100,10 +127,7 @@ def _prompt(
         "which one it goes in.\n"
         "- No leftover topic (Mixed, Miscellaneous, General, Other, Various): "
         "statements without a shared theme are left out.\n"
-        "- Statements that only say there was nothing to see or tell (no reaction, "
-        "no feedback, nothing said) are no answer to the report question. If there "
-        "are any, put them all in one more topic without sub-topics, of kind "
-        f'"{SILENCE}".\n'
+        f"{rule}"
         "- A name is specific, at most 6 words, Title Case, and does not list its "
         "sub-topics.\n"
         "- A description is one or two sentences: what belongs there, and what goes "
@@ -111,34 +135,42 @@ def _prompt(
         "- Never include personal data.\n"
         'Return {"topics": [{"name": "...", "description": "...", "kind": "theme", '
         '"subtopics": [{"name": "...", "description": "...", "kind": "theme"}]}]}. '
-        f'"kind" is "theme", "{SILENCE}" (see above), or "{LEFTOVER}" for one that '
+        f'"kind" is "theme",{kind} or "{LEFTOVER}" for one that '
         "only gathers what fits no other, whatever its name."
     )
 
 
-def _drafts(entries, taken: set[str], limit: int, *, nested: bool) -> list[Draft]:
+def _drafts(
+    entries, taken: set[str], limit: int, *, nested: bool, silence: bool
+) -> list[Draft]:
     """The named topics of a reply, ``limit`` at most and each name once; a
-    leftover is dropped, and so is a part that gathers silence."""
+    leftover is dropped, and so is a part that gathers silence, where there
+    can be any (``silence``)."""
     drafts: list[Draft] = []
     for entry in model_list(entries):
         if not isinstance(entry, dict):
             continue
         name = " ".join(str(entry.get("name") or "").split())[:NAME_CHARS]
         kind = str(entry.get("kind") or "").strip().casefold()
+        silent = silence and kind == SILENCE
         # The one of silence is no topic: it is kept beside a full list.
         themes = sum(not draft.silent for draft in drafts)
-        if themes >= limit and kind != SILENCE:
+        if themes >= limit and not silent:
             continue
         if not name or is_leftover(name) or name.casefold() in taken:
             continue
-        if kind == LEFTOVER or (kind == SILENCE and not nested):
+        if kind == LEFTOVER or (silent and not nested):
             continue
         taken.add(name.casefold())
         description = " ".join(str(entry.get("description") or "").split())
-        draft = Draft(name, description[:DESCRIPTION_CHARS], silent=kind == SILENCE)
-        if nested and not draft.silent:
+        draft = Draft(name, description[:DESCRIPTION_CHARS], silent=silent)
+        if nested and not silent:
             draft.subtopics = _drafts(
-                entry.get("subtopics"), taken, MAX_SUBTOPICS, nested=False
+                entry.get("subtopics"),
+                taken,
+                MAX_SUBTOPICS,
+                nested=False,
+                silence=silence,
             )
         drafts.append(draft)
     return drafts
@@ -151,18 +183,20 @@ def design(
     spend: Spend | None = None,
     existing: list[Draft] | None = None,
     holding: int | None = None,
+    silence: bool = True,
 ) -> list[Draft]:
     """The topics ``statements`` fall into, for the report question in
     ``context``; beside ``existing`` ones, only new topics. Each holds at
-    least ``holding`` of them, ``least`` of their number when not given. []
-    when there are too few to tell or the model names none.
-    InsightModelError when it can't be asked."""
+    least ``holding`` of them, ``least`` of their number when not given. One
+    more may gather silence, unless ``silence`` says that there is none
+    (``may_be_silent``). [] when there are too few to tell or the model names
+    none. InsightModelError when it can't be asked."""
     if len(statements) < MIN_STATEMENTS:
         return []
     existing = list(existing or [])
     raw = chat_json(
         _SYSTEM,
-        _prompt(statements, context, existing, holding),
+        _prompt(statements, context, existing, holding, silence),
         tier=THINKING,
         max_tokens=MAX_TOKENS,
         spend=spend,
@@ -172,4 +206,4 @@ def design(
         draft.name.casefold() for top in existing for draft in (top, *top.subtopics)
     }
     limit = MAX_NEW if existing else MAX_TOPICS
-    return _drafts(raw.get("topics"), taken, limit, nested=True)
+    return _drafts(raw.get("topics"), taken, limit, nested=True, silence=silence)

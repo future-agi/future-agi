@@ -309,7 +309,7 @@ def _offered(picker, *names):
 def test_silence_gets_no_topic(project, refunds, monkeypatch):
     add(project, 60, "reaction", E2)
     add(project, 60, "card", E3)
-    silent = {"name": "No reaction", "kind": "silence"}
+    silent = {"name": "No reaction", "kind": design.SILENCE}
     prompts = models(
         monkeypatch,
         {"reaction": "No reaction", "card": "Cards"},

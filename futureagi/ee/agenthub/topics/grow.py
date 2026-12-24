@@ -242,6 +242,7 @@ def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, 
                 for choice in there
                 if not choice.under
             ],
+            silence=design.may_be_silent(lens_id),
         )
     if any(not draft.silent for draft in drafts):
         new = [

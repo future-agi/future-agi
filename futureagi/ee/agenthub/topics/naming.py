@@ -45,9 +45,9 @@ LEFTOVER_FIRST = frozenset(
 )
 # Said to the namer beside its own rule for a group without a theme.
 NO_THEME = (
-    "Statements that only say there was nothing to see or tell (no reaction, no "
-    'feedback, nothing said) share no theme. Write "Mixed" as it stands, never '
-    "translated."
+    "Statements that only say that nothing was observed (no visible reaction, no "
+    "request made, no feedback given) share no theme; that the agent stays silent "
+    'or does not answer is one. Write "Mixed" as it stands, never translated.'
 )
 
 

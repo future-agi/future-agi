@@ -216,7 +216,9 @@ class TestNaming:
         # ``is_leftover`` knows, whatever language names are written in.
         context = f"Support bot\n{naming.NO_THEME}"
         assert seen == [(["refund status"], OUTSIDE, context)]
-        assert "no reaction" in naming.NO_THEME and '"Mixed"' in naming.NO_THEME
+        assert '"Mixed"' in naming.NO_THEME and "no visible reaction" in naming.NO_THEME
+        # An agent that does not answer is a theme.
+        assert "the agent stays silent or does not answer is one" in naming.NO_THEME
 
     def test_a_blank_model_name_falls_back_to_words(self, monkeypatch):
         monkeypatch.setattr(clustering, "name_cluster", lambda *a, **k: ("  ", "x"))

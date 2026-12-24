@@ -480,20 +480,26 @@ def choices_of(drafts: list[design.Draft]) -> list[choose.Choice]:
 
 
 def _designed(
-    items, context: str, question: str, spend: Spend, chosen_for: set | None = None
+    items,
+    context: str,
+    question: str,
+    spend: Spend,
+    chosen_for: set | None = None,
+    silence: bool = True,
 ):
     """[(topic node, its subtopic nodes)] of the topics the model designs for
     the items, each holding the items the model sorts into it; None when it
     can't or finds none. An item may be in no topic. A subtopic that takes
     too few is folded into its topic, a topic that does is given up. The keys
     of the items the model sorted, into a topic or none, are added to
-    ``chosen_for``."""
+    ``chosen_for``. ``silence``: whether an answer may say that nothing was
+    observed (``design.may_be_silent``)."""
     by_text: dict[str, list[str]] = {}
     for item in items:
         by_text.setdefault(item.text, []).append(item.key)
     every = [item.text for item in items]
     try:
-        drafts = design.design(every, context=context, spend=spend)
+        drafts = design.design(every, context=context, spend=spend, silence=silence)
         if not drafts:
             return None
         chosen = _chosen(drafts, every, question, spend)
@@ -512,6 +518,7 @@ def _designed(
                 existing=drafts,
                 # Counted over the whole sample, as ``folded`` does.
                 holding=design.least(len(items)),
+                silence=silence,
             )
             if not more:
                 break
@@ -545,12 +552,14 @@ def folded(drafts: list[design.Draft], held: dict, least: int) -> list[tuple]:
     what each holds under its ``choices_of`` key. A subtopic holding fewer
     than ``least`` is folded into its topic, a topic holding fewer is left
     out, and one subtopic alone is too: it says nothing its topic doesn't. The
-    draft that gathers silence is no topic."""
+    draft that gathers silence is no topic; the log says how much was left out
+    under which name."""
     kept = []
     for t, top in enumerate(drafts):
-        if top.silent:
-            continue
         members = list(held.get(str(t), []))
+        if top.silent:
+            logger.info("topics_silence_left_out", topic=top.name, held=len(members))
+            continue
         subs = []
         for s, sub in enumerate(top.subtopics):
             mine = held.get(f"{t}.{s}", [])
@@ -623,17 +632,18 @@ def _cluster(
     basic_only=False,
     pinned=None,
     chosen_for: set | None = None,
+    silence: bool = True,
 ):
     """([(topic node, its subtopic nodes)], {item key: vector}, embed_model,
     {node id: named_by}) for one lens's items: the topics the model designs
-    for them (``chosen_for``: ``_designed``), else the groups their vectors
-    make."""
+    for them (``chosen_for``, ``silence``: ``_designed``), else the groups
+    their vectors make."""
     vectors, embed_model = _vectors(
         [item.text for item in items], local_only=basic_only, pinned=pinned
     )
     by_key = {item.key: vectors[index] for index, item in enumerate(items)}
     if not basic_only:
-        nodes = _designed(items, context, question, spend, chosen_for)
+        nodes = _designed(items, context, question, spend, chosen_for, silence)
         if nodes is not None:
             named_by = {n.id: MODEL for top, subs in nodes for n in (top, *subs)}
             return nodes, by_key, embed_model, named_by
@@ -779,6 +789,7 @@ def _lens_topics(
             basic_only=basic_only,
             pinned=pinned,
             chosen_for=chosen_for,
+            silence=design.may_be_silent(lens["id"]),
         )
     topics = []
     for top, children in nodes:

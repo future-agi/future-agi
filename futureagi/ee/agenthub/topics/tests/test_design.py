@@ -8,6 +8,7 @@ its readings and embeddings. The designing and the sorting models are stubs."""
 from types import SimpleNamespace
 
 import pytest
+from structlog.testing import capture_logs
 
 from ee.agenthub.insights import clustering
 from ee.agenthub.insights.llm import InsightModelError
@@ -181,12 +182,12 @@ def test_a_draft_says_what_it_gathers_in_any_language(monkeypatch):
                 "kind": "theme",
                 "subtopics": [
                     late,
-                    {"name": "Keine Antwort", "kind": "silence"},
+                    {"name": "Keine Antwort", "kind": design.SILENCE},
                     {"name": "Rest", "kind": "leftover"},
                 ],
             },
             {"name": "Sonstiges", "kind": "Leftover"},
-            {"name": "Keine Reaktion", "kind": "silence", "subtopics": [late]},
+            {"name": "Keine Reaktion", "kind": "Unobserved", "subtopics": [late]},
         ],
     )
     refunds, silent = design.design(["Geld zurück"] * 8, context="")
@@ -194,10 +195,31 @@ def test_a_draft_says_what_it_gathers_in_any_language(monkeypatch):
     assert silent == design.Draft("Keine Reaktion", silent=True)
 
 
+def test_an_agent_that_does_not_answer_is_a_topic(world, monkeypatch):
+    """Only sessions that show a shortfall are in that lens, so none of its
+    answers says that nothing was observed, whatever the model calls a group.
+    Of the others, the model is told that such an agent is a theme."""
+    reply = _reply(0)
+    reply["lenses"]["short"] = {"label": "", "answer": "Agent stopped replying."}
+    world.reply = lambda i: reply
+    quiet = {"name": "Agent stays silent", "kind": design.SILENCE}
+    designer = designs(monkeypatch, [quiet], [quiet])
+    monkeypatch.setattr(choose, "chat_json", Picker({"stopped": quiet["name"]}))
+
+    (topic,) = _lens(_run(lenses=["short"]), "short")
+
+    # One session in five holds the words that show it.
+    assert topic["name"] == "Agent stays silent" and topic["sessions"] == 100
+    assert design.SILENCE not in designer.prompts[0]
+    assert design.design(["x"] * 8, context="")[0].silent
+    assert "An agent that stays silent" in designer.prompts[1]
+    assert f'of kind "{design.SILENCE}"' in designer.prompts[1]
+
+
 @pytest.mark.parametrize(("existing", "most"), [([], 12), ([design.Draft("Old")], 4)])
 def test_no_more_topics_are_taken_than_asked_for(monkeypatch, existing, most):
     parts = [{"name": f"Part {n}"} for n in range(20)]
-    silent = {"name": "No reaction", "kind": "silence"}
+    silent = {"name": "No reaction", "kind": design.SILENCE}
     named = [
         {"name": f"Topic {n}", "subtopics": parts if n == 0 else []} for n in range(20)
     ]
@@ -218,11 +240,15 @@ def test_no_more_topics_are_taken_than_asked_for(monkeypatch, existing, most):
 def test_silence_is_no_topic(world, monkeypatch):
     """What says nothing was sorted, so no more topics are designed for it, and
     is in none."""
-    silent = {"name": "Cancellations", "kind": "silence"}
+    silent = {"name": "Cancellations", "kind": design.SILENCE}
     designer = designs(monkeypatch, [ORDERS, ACCOUNT, silent])
 
-    found = _run(lenses=["want"], keep=True)
+    with capture_logs() as logs:
+        found = _run(lenses=["want"], keep=True)
 
+    # The log says what was left out.
+    (left,) = [log for log in logs if log["event"] == "topics_silence_left_out"]
+    assert (left["topic"], left["held"]) == ("Cancellations", 125)
     assert len(designer.prompts) == 1
     want = _lens(found, "want")
     assert {topic["name"] for topic in want} == {"Orders", "Account access"}
