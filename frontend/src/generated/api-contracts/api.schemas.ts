@@ -76934,6 +76934,7 @@ export interface OverviewResponseApi {
   pattern_summary: PatternSummaryApi;
   representative_traces: RepresentativeTraceApi[];
   representative_total?: number;
+  users_in_window?: number;
   /** @minLength 1 */
   voice_provider?: string;
 }

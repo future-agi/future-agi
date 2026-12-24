@@ -396,6 +396,7 @@ class OverviewResponseSerializer(serializers.Serializer):
     pattern_summary = PatternSummarySerializer()
     representative_traces = RepresentativeTraceSerializer(many=True)
     representative_total = serializers.IntegerField(default=0)
+    users_in_window = serializers.IntegerField(default=0)
     voice_provider = serializers.CharField(
         allow_null=True, required=False, default=None
     )

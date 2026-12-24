@@ -308,6 +308,8 @@ class OverviewResponse:
     # Total members in the cluster — representative_traces is capped by
     # rep_limit, so the FE needs this to render "showing N of M".
     representative_total: int = 0
+    # Distinct end users across events_over_time's window.
+    users_in_window: int = 0
     voice_provider: str | None = None
 
 

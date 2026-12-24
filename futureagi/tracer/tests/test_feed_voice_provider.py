@@ -130,7 +130,7 @@ def test_overview_exposes_project_voice_provider(
     cluster = _make_cluster(project, f"S-OV-{uuid.uuid4().hex[:8]}")
 
     with (
-        patch.object(feed, "_fetch_events_over_time", return_value=[]),
+        patch.object(feed, "_fetch_events_over_time", return_value=([], 0)),
         patch.object(
             feed, "_fetch_pattern_summary", return_value=feed.PatternSummary()
         ),
