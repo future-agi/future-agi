@@ -66,7 +66,7 @@ func (s *spendSeeder) recountUntilSure() {
 // before it, and those of the others stay there. It reports false when that cannot
 // be done now.
 func (s *spendSeeder) recount() bool {
-	resume, sure := s.waiting.pause(s.ctx) // sends the logs in question
+	resume, sure := s.waiting.pause(s.ctx, true) // sends the logs in question
 	resume()
 	if !sure {
 		return false

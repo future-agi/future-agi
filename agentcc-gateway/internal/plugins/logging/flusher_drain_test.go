@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -669,4 +670,94 @@ func TestWhichSpooledLogsTheWebhookMayHave(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Close's time runs out while a flush sends its batches, which the webhook has by
+// then. All of them wait in the spool after it, and the logs that came later too.
+func TestAStopThatCutsAFlushOffKnowsWhatTheWebhookMayHave(t *testing.T) {
+	bothSpools(t, func(t *testing.T, store logspool.Spool) {
+		var sends atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			sends.Add(1)
+			<-r.Context().Done()
+		}))
+		t.Cleanup(srv.Close)
+		f := spooledFlusher(t, srv.URL, store, 5000)
+		for _, id := range logIDs("sent", 2500) {
+			f.Enqueue(spoolRecord(id))
+		}
+		done := make(chan struct{})
+		go func() { f.flush(); close(done) }()
+		waitUntil(t, "the webhook has the flush", func() bool { return sends.Load() == 3 })
+		for _, id := range logIDs("later", 1000) {
+			f.Enqueue(spoolRecord(id))
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		f.Close(ctx)
+		<-done
+		if n, may := pending(t, store), uncertain(t, store); n != 4 || may != 3 {
+			t.Errorf("%d batches wait, and the webhook may have %d of them, want 4 and 3", n, may)
+		}
+	})
+}
+
+// The last sends of a stop are sends like the others.
+func TestWhichLogsOfAStopTheWebhookMayHave(t *testing.T) {
+	prevAttempts, prevWait := finalFlushAttempts, finalFlushRetryWait
+	finalFlushAttempts, finalFlushRetryWait = 2, time.Millisecond
+	t.Cleanup(func() { finalFlushAttempts, finalFlushRetryWait = prevAttempts, prevWait })
+	for name, tc := range map[string]struct {
+		answer http.HandlerFunc
+		may    int
+	}{
+		"answers too late": {func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, 1},
+		"no answer":        {func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, 1},
+		"500":              {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }, 1},
+		"503":              {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				tc.answer(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			bothSpools(t, func(t *testing.T, store logspool.Spool) {
+				f := spooledFlusher(t, srv.URL, store, 100)
+				f.Enqueue(spoolRecord("one"))
+				ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+				defer cancel()
+				f.Close(ctx)
+				if n, may := pending(t, store), uncertain(t, store); n != 1 || may != tc.may {
+					t.Errorf("%d batches wait, and the webhook may have %d of them, want 1 and %d", n, may, tc.may)
+				}
+			})
+		})
+	}
+}
+
+// What the webhook may have is known for each log. One flush that it takes says
+// nothing of a log that waited meanwhile, and that log nothing of the others.
+func TestALogStaysUncertainUntilItIsSent(t *testing.T) {
+	bothSpools(t, func(t *testing.T, store logspool.Spool) {
+		wh := newSpoolWebhook(t, http.StatusBadGateway)
+		f := spooledFlusher(t, wh.URL, store, 100)
+		f.Enqueue(spoolRecord("may be there"))
+		f.flush()
+		waits := f.take()
+		wh.set(http.StatusOK, "")
+		f.Enqueue(spoolRecord("taken"))
+		f.flush()
+		spoolLogs(t, f, "never sent")
+		if n := uncertain(t, store); n != 0 {
+			t.Fatalf("%d batches are uncertain that were never sent", n)
+		}
+		if left, err := f.spoolRecords(waits, nil); err != nil || len(left) != 0 || uncertain(t, store) != 1 {
+			t.Errorf("%d logs left (%v), %d batches uncertain; want the one whose send got no answer", len(left), err, uncertain(t, store))
+		}
+		if len(f.unanswered) != 0 {
+			t.Errorf("%d logs are remembered that are no longer here", len(f.unanswered))
+		}
+	})
 }

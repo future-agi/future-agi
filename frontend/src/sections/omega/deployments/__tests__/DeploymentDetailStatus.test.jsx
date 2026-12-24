@@ -277,6 +277,7 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
           liveRevision: null,
           url: null,
           health: null,
+          test: { available: true, needsToken: false },
         })}
       />,
       { api: fakeApi({ invokeEndpoint }) },
