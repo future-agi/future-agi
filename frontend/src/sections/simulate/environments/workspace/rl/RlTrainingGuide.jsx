@@ -64,12 +64,13 @@ Bar.propTypes = {
   height: PropTypes.number,
 };
 
-export function TextLink({ children, onClick }) {
+export function TextLink({ children, onClick, expanded }) {
   return (
     <Box
       component="button"
       type="button"
       onClick={onClick}
+      aria-expanded={expanded}
       sx={{
         border: 0,
         p: 0,
@@ -87,7 +88,11 @@ export function TextLink({ children, onClick }) {
     </Box>
   );
 }
-TextLink.propTypes = { children: PropTypes.node, onClick: PropTypes.func };
+TextLink.propTypes = {
+  children: PropTypes.node,
+  onClick: PropTypes.func,
+  expanded: PropTypes.bool,
+};
 
 const labelOf = (versions, id) =>
   (versions || []).find((version) => version.id === id)?.label;
@@ -255,8 +260,11 @@ export default function RlTrainingGuide({
     },
   ];
 
+  const endpoint = locked
+    ? [RL_COPY.facts.endpoint, lock?.baseUrl || "—", true]
+    : [RL_COPY.facts.endpoint, RL_COPY.facts.endpointAfterLock];
   const facts = [
-    [RL_COPY.facts.endpoint, loading ? null : lock?.baseUrl || "—", true],
+    loading ? [RL_COPY.facts.endpoint, null] : endpoint,
     [RL_COPY.facts.toolFormat, RL_COPY.facts.toolFormatValue],
   ];
 
@@ -278,6 +286,8 @@ export default function RlTrainingGuide({
             <Stack spacing={0.75} sx={{ py: 0.25 }}>
               <Bar width="45%" />
               <Bar width="80%" height={12} />
+              {!ready && <Bar width="90%" height={11} />}
+              {!ready && <Bar width="35%" height={11} />}
             </Stack>
           ) : (
             <>
@@ -293,14 +303,23 @@ export default function RlTrainingGuide({
               </Typography>
               {locked ? (
                 // One line, as its skeleton holds, so big task counts don't push the steps down.
-                <OverflowTooltip title={lockedLine}>
-                  <Typography
-                    noWrap
-                    sx={{ typography: "s1", color: "text.tertiary" }}
-                  >
-                    {lockedLine}
-                  </Typography>
-                </OverflowTooltip>
+                <>
+                  <OverflowTooltip title={lockedLine}>
+                    <Typography
+                      noWrap
+                      sx={{ typography: "s1", color: "text.tertiary" }}
+                    >
+                      {lockedLine}
+                    </Typography>
+                  </OverflowTooltip>
+                  {!ready && (
+                    <Typography
+                      sx={{ typography: "s1", color: "text.tertiary" }}
+                    >
+                      {RL_COPY.lock.newestLine}
+                    </Typography>
+                  )}
+                </>
               ) : (
                 <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
                   {preview?.canLock

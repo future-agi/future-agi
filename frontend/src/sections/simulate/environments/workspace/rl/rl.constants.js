@@ -149,6 +149,8 @@ export const RL_COPY = {
       at ? `Trains on ${label}, locked ${at}` : `Trains on ${label}`,
     lockedLine: (train, test, reward) =>
       `Train ${train.toLocaleString()} · Test ${test.toLocaleString()} · Reward ${reward}. Test tasks never reach your trainer.`,
+    newestLine:
+      "Training always uses the newest locked version. Locking a newer one moves new attempts to it, so finish a run before locking again.",
     openTitle: "Lock versions first",
     openLine:
       "Locking fixes the tasks, the train/test split and the scorer, so rewards stay comparable.",
@@ -206,6 +208,7 @@ export const RL_COPY = {
   },
   facts: {
     endpoint: "Endpoint",
+    endpointAfterLock: "Shows once you lock versions",
     toolFormat: "Tool format",
     toolFormatValue:
       "ORS by default · OpenAI tools, Anthropic tools or MCP with ?format=",

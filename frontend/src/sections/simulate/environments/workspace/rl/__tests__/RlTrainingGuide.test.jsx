@@ -150,6 +150,7 @@ describe("RlTrainingGuide", () => {
     expect(
       screen.getByText("These versions can't be locked yet."),
     ).toBeInTheDocument();
+    expect(screen.getByText("Shows once you lock versions")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "View checks" }));
     expect(onGo).toHaveBeenCalledWith("overview");
   });
