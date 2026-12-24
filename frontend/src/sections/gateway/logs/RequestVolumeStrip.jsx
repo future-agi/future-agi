@@ -41,8 +41,8 @@ import {
 // read is one quiet line, never a toast next to the table.
 
 const CHART_HEIGHT = 88;
-// The smallest part a bar draws, of the tallest bar: about 2 px of the plot.
-const SMALLEST_PART = 0.04;
+// The smallest part a bar draws, of the tallest bar: 2 to 3 px of the plot.
+const SMALLEST_PART = 0.08;
 
 function LegendItem({ color, label }) {
   return (

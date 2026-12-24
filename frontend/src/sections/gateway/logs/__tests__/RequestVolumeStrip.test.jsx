@@ -249,7 +249,7 @@ describe("Logs request volume strip", () => {
     render(<RequestVolumeStrip filters={{}} />);
     const { options, series } = charts.props;
     expect(options.stroke).toEqual({ show: false, width: 0 });
-    expect(series[1].data[0].y).toBeGreaterThanOrEqual(1250 * 0.04);
+    expect(series[1].data[0].y).toBe(1250 * 0.08);
     expect(series[0].data[0].y + series[1].data[0].y).toBe(1250);
     const read = (seriesIndex) =>
       options.tooltip.y.formatter(series[seriesIndex].data[0].y, {
