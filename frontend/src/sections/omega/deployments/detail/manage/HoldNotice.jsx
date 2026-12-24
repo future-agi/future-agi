@@ -12,6 +12,7 @@ import {
   holdFailureOf,
   holdOf,
   isDown,
+  startWaitOf,
 } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
 import { manageAction } from "./manageActions";
@@ -43,6 +44,14 @@ function wordsOf(hold, deployment) {
     ? ""
     : "Its settings, revisions and stored runs are kept.";
   const failed = holdFailureOf(deployment);
+  const waits = startWaitOf(deployment);
+  if (waits)
+    return {
+      title: `${name} is down`,
+      // The server's own words say what it does about it.
+      text: `${waits} Until it runs, it answers no calls.`,
+      severity: "warning",
+    };
   if (!hold) {
     if (failed?.kind !== "pause") return null;
     return {
@@ -110,7 +119,8 @@ function wordsOf(hold, deployment) {
 /**
  * On every tab of a deployment that answers no calls although its last change
  * succeeded: what happened, what is kept, and the button that undoes it. Also
- * a delete that did not finish, which leaves the deployment in the list.
+ * one that is down and that the server starts again, and a delete that did not
+ * finish, which leaves the deployment in the list.
  */
 export default function HoldNotice({ deployment, onDeleted }) {
   const canManage = useCanManageDeployments();
@@ -146,6 +156,7 @@ export default function HoldNotice({ deployment, onDeleted }) {
           action={words.action ? button(words.action) : null}
           data-testid="hold-notice"
           data-hold={hold?.kind}
+          data-waiting={startWaitOf(deployment) ? "true" : undefined}
         >
           <AlertTitle>{words.title}</AlertTitle>
           {words.text}
