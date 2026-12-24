@@ -141,9 +141,13 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	var session *speech.Session
 	var upstream *websocket.Conn
 	var speechPolicy *guardrails.RealtimePolicy
+	// A session goes on after the time to connect, and after the time that an
+	// ordinary request has.
+	whole, endWhole := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer endWhole()
 	dialCtx, cancel := context.WithTimeout(r.Context(), speechDialTimeout)
 	defer cancel()
-	err := h.engine.Process(dialCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	err := h.engine.Process(models.WithWholeRequest(dialCtx, whole), rc, func(ctx context.Context, rc *models.RequestContext) error {
 		relayer, providerID, isOrgProvider, err := h.resolveSpeechRelayProvider(ctx, rc, orgID, orgCfg, vendor)
 		if err != nil {
 			return err

@@ -67,6 +67,9 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 		tenantStore: tenantStore,
 		dialer:      dialer,
 		sender:      alertpkg.NewSender(),
+		inProgress: requestsInProgress{
+			since: time.Now(), byOrg: map[string]traffic{}, begun: map[*models.RequestContext]*begunRequest{},
+		},
 	}
 }
 
@@ -126,14 +129,24 @@ func (p *Plugin) WatchesQuiet() bool {
 	}
 }
 
-// requestsInProgress counts the requests that began and have not ended. A rule
-// counts a request only when it ends, so without this a request longer than the
-// rule's window reads as no traffic.
+// requestsInProgress knows which requests began and have not ended, and since
+// when an org has none. A rule counts a request only when it ends, so without
+// this a request longer than the rule's window reads as no traffic.
 type requestsInProgress struct {
 	mu    sync.Mutex
-	byOrg map[string]int // "" counts every request
+	since time.Time          // no request is known from before
+	byOrg map[string]traffic // "" is every request
 	begun map[*models.RequestContext]*begunRequest
 }
+
+type traffic struct {
+	running int
+	idle    time.Time // when the last request ended, while none runs
+}
+
+// pauses is how long there was no request before one began: of all, and of its
+// org. 0 while another one was running.
+type pauses struct{ all, org time.Duration }
 
 type begunRequest struct {
 	orgID string
@@ -141,18 +154,18 @@ type begunRequest struct {
 }
 
 // begin counts rc until end, or until ctx ends: a request that never reaches
-// end does not count for ever.
-func (q *requestsInProgress) begin(ctx context.Context, rc *models.RequestContext) {
-	if ctx.Done() == nil {
-		return
-	}
+// end does not count for ever, so one whose ctx never ends is not counted. It
+// returns the pauses that rc ends.
+func (q *requestsInProgress) begin(ctx context.Context, rc *models.RequestContext) pauses {
 	r := &begunRequest{orgID: rc.Metadata[tenant.MetadataKeyOrgID]}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.begun == nil {
-		q.byOrg, q.begun = make(map[string]int), make(map[*models.RequestContext]*begunRequest)
-	}
 	q.remove(rc, q.begun[rc])
+	ended := q.pausesUntil(r.orgID, time.Now())
+	if ctx.Done() == nil {
+		q.add(r.orgID, 0)
+		return ended
+	}
 	q.begun[rc] = r
 	q.add(r.orgID, 1)
 	r.stop = context.AfterFunc(ctx, func() {
@@ -160,21 +173,46 @@ func (q *requestsInProgress) begin(ctx context.Context, rc *models.RequestContex
 		defer q.mu.Unlock()
 		q.remove(rc, r)
 	})
+	return ended
 }
 
-func (q *requestsInProgress) end(rc *models.RequestContext) {
+// end takes rc out. A request that is not in, because it was refused before it
+// came to begin or its context has ended, is traffic from its start until now:
+// it returns the pauses that such a request ended.
+func (q *requestsInProgress) end(rc *models.RequestContext) pauses {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if r := q.begun[rc]; r != nil {
 		r.stop()
 		q.remove(rc, r)
+		return pauses{}
 	}
+	orgID := rc.Metadata[tenant.MetadataKeyOrgID]
+	ended := q.pausesUntil(orgID, rc.StartTime)
+	q.add(orgID, 0)
+	return ended
 }
 
 func (q *requestsInProgress) any(orgID string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return q.byOrg[orgID] > 0
+	return q.byOrg[orgID].running > 0
+}
+
+// pausesUntil is how long there was no request before now. The caller holds the
+// lock.
+func (q *requestsInProgress) pausesUntil(orgID string, now time.Time) pauses {
+	pause := func(id string) time.Duration {
+		t, known := q.byOrg[id]
+		switch {
+		case !known:
+			return now.Sub(q.since)
+		case t.running > 0:
+			return 0
+		}
+		return now.Sub(t.idle)
+	}
+	return pauses{all: pause(""), org: pause(orgID)}
 }
 
 // remove takes r out if rc still stands for it. The caller holds the lock.
@@ -185,11 +223,29 @@ func (q *requestsInProgress) remove(rc *models.RequestContext, r *begunRequest) 
 	}
 }
 
+// add changes how many run, and notes the time when none is left. The caller
+// holds the lock.
 func (q *requestsInProgress) add(orgID string, n int) {
 	for _, id := range slices.Compact([]string{"", orgID}) {
-		if q.byOrg[id] += n; q.byOrg[id] == 0 {
-			delete(q.byOrg, id)
+		t := q.byOrg[id]
+		if t.running += n; t.running == 0 {
+			t.idle = time.Now()
 		}
+		q.byOrg[id] = t
+	}
+}
+
+// reportPauses sends the alerts of the quiet rules for the pauses that rc ends.
+func (p *Plugin) reportPauses(rc *models.RequestContext, ended pauses) {
+	if p.enabled && p.manager != nil {
+		p.sender.EvaluatePause("", p.manager, ended.all)
+	}
+	orgID := rc.Metadata[tenant.MetadataKeyOrgID]
+	if p.tenantStore == nil || orgID == "" {
+		return
+	}
+	if cfg := p.tenantStore.Get(orgID); cfg != nil && hasQuietRule(cfg.Alerting) {
+		p.sender.EvaluatePause(orgID, p.getOrgManager(orgID, cfg.Alerting), ended.org)
 	}
 }
 
@@ -244,23 +300,21 @@ func (p *Plugin) Name() string         { return "alerting" }
 func (p *Plugin) Priority() int        { return 997 }
 func (p *Plugin) IsPostParallel() bool { return true } // Metrics recording, safe to parallelize.
 
-// ProcessRequest notes the request as in progress, where a timer asks for it.
+// ProcessRequest notes the request as in progress and reports the pause before
+// it.
 func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	if p.quietEnded != nil {
-		p.inProgress.begin(ctx, rc)
-	}
+	p.reportPauses(rc, p.inProgress.begin(models.WholeRequest(ctx), rc))
 	return pipeline.ResultContinue()
 }
 
 // ProcessResponse records request metrics and evaluates alert rules (global + per-org).
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	p.inProgress.end(rc)
+	p.reportPauses(rc, p.inProgress.end(rc))
 	// Collect metrics once.
 	metrics := p.collectMetrics(rc)
 
 	// Global alerting.
 	if p.enabled && p.manager != nil {
-		p.sender.EvaluatePause("", p.manager, alertpkg.Request{}, metrics, rc.Elapsed())
 		for metric, value := range metrics {
 			p.manager.Record(metric, value)
 		}
@@ -275,9 +329,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 			if orgCfg != nil && orgCfg.Alerting != nil && orgCfg.Alerting.Enabled {
 				orgMgr := p.getOrgManager(orgID, orgCfg.Alerting)
 				if orgMgr != nil {
-					facts := requestFacts(rc)
-					p.sender.EvaluatePause(orgID, orgMgr, facts, metrics, rc.Elapsed())
-					orgMgr.RecordRequest(facts, metrics)
+					orgMgr.RecordRequest(requestFacts(rc), metrics)
 					p.sender.Evaluate(orgID, orgMgr)
 				}
 			} else {

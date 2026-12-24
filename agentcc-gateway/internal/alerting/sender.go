@@ -58,16 +58,16 @@ func (s *Sender) EvaluateQuiet(owner string, m *Manager) {
 	s.evaluate(owner, m, func(*Rule) bool { return true })
 }
 
-// EvaluatePause is EvaluateQuiet for the pause that a request ends. It is called
-// just before that request is counted, and checks the rules that are true now
-// and not once it is counted: where no timer runs, nothing else reports them. A
-// request that ran for the whole window (took) says that traffic had not
-// stopped.
-func (s *Sender) EvaluatePause(owner string, m *Manager, req Request, metrics map[string]float64, took time.Duration) {
-	s.evaluate(owner, m, func(r *Rule) bool {
-		value, _ := r.value()
-		return took < r.Window && r.Filter.Matches(req) && !conditionMet(value+metrics[r.Metric], r.Condition, r.Threshold)
-	})
+// pauseWindows is how many windows a pause lasts before the request that ends it
+// reports it. One window without a request is no sign on one of several
+// gateways, which gets only its share of them.
+const pauseWindows = 2
+
+// EvaluatePause is EvaluateQuiet for a pause without any request that has just
+// ended: it is called when the next request begins, before that is counted.
+// Where no timer runs, nothing else reports the pause.
+func (s *Sender) EvaluatePause(owner string, m *Manager, pause time.Duration) {
+	s.evaluate(owner, m, func(r *Rule) bool { return pause >= pauseWindows*r.Window })
 }
 
 func (s *Sender) evaluate(owner string, m *Manager, paused func(*Rule) bool) {

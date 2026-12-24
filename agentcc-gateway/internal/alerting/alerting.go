@@ -275,9 +275,9 @@ func (r *Rule) value() (value float64, ok bool) {
 
 // quiet reports whether r asks for too little: a window without a request
 // meets it. Such a rule comes true while nothing is counted, so it is also
-// checked on a timer (Sender.EvaluateQuiet) and before the request that ends the
-// pause is counted (Sender.EvaluatePause), and only over a whole window of
-// counts: until then a low count says when the counting began.
+// checked on a timer (Sender.EvaluateQuiet) and when a request ends a pause
+// (Sender.EvaluatePause), and only over a whole window of counts: until then a
+// low count says when the counting began.
 func (r *Rule) quiet() bool {
 	switch r.Condition {
 	case "<", "<=", "==":

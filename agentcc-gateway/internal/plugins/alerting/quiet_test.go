@@ -120,22 +120,123 @@ func operatorRule(hook *bodyRecorder) *alertpkg.Manager {
 	})
 }
 
-// Without the timer (a gateway with Redis) a pause is reported when it ends.
+// Without the timer (a gateway with Redis) a pause of two windows is reported by
+// the request that ends it, when that begins. The rules here have a window of one
+// second, and a pause sends three alerts: two channels of the org and one of the
+// operator.
 func TestAPauseIsReportedWithTheRequestThatEndsIt(t *testing.T) {
-	org, operator := newBodyRecorder(t), newBodyRecorder(t)
-	store := tenant.NewStore()
-	store.Set("org-a", r7OrgAlerting(t, noTraffic, org.srv.URL, org.srv.URL))
-	p := New(operatorRule(operator), true, store, egressGuard(t, org.hostPort()))
-	failedRequests(p, "org-a", 1)
-	if got := len(org.Bodies()) + len(operator.Bodies()); got != 0 {
-		t.Fatalf("%d alerts with the first request", got)
+	type run struct {
+		begin func() *models.RequestContext
+		end   func(*models.RequestContext)
+		alone func(took time.Duration) // one request with nothing beside it
 	}
-	time.Sleep(1100 * time.Millisecond)
-	failedRequests(p, "org-a", 1)
+	tests := []struct {
+		name   string
+		steps  func(run)
+		alerts int
+	}{
+		{"a pause of two windows", func(r run) {
+			r.alone(0)
+			time.Sleep(2300 * time.Millisecond)
+			r.begin()
+		}, 3},
+		{"a pause of little more than one window", func(r run) {
+			r.alone(0)
+			time.Sleep(1300 * time.Millisecond)
+			r.alone(0)
+		}, 0},
+		{"long answers with short gaps", func(r run) {
+			r.alone(1500 * time.Millisecond)
+			time.Sleep(900 * time.Millisecond)
+			r.alone(1500 * time.Millisecond)
+		}, 0},
+		{"a request while a long one runs", func(r run) {
+			long := r.begin()
+			time.Sleep(2300 * time.Millisecond)
+			r.alone(0)
+			r.end(long)
+		}, 0},
+		{"the first request after the pause is long, and others end before it", func(r run) {
+			r.alone(0)
+			time.Sleep(2300 * time.Millisecond)
+			long := r.begin()
+			r.alone(0)
+			time.Sleep(1200 * time.Millisecond)
+			r.alone(0)
+			r.end(long)
+		}, 3},
+		{"a request that was refused before the alerts saw it begin", func(r run) {
+			r.alone(0)
+			time.Sleep(2300 * time.Millisecond)
+			r.end(newTestRC())
+		}, 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			org, operator := newBodyRecorder(t), newBodyRecorder(t)
+			store := tenant.NewStore()
+			store.Set("org-a", r7OrgAlerting(t, noTraffic, org.srv.URL, org.srv.URL))
+			p := New(operatorRule(operator), true, store, egressGuard(t, org.hostPort()))
+			var r run
+			r.begin = func() *models.RequestContext {
+				rc := newTestRC()
+				rc.Metadata[tenant.MetadataKeyOrgID] = "org-a"
+				p.ProcessRequest(t.Context(), rc)
+				return rc
+			}
+			r.end = func(rc *models.RequestContext) {
+				rc.Metadata[tenant.MetadataKeyOrgID] = "org-a"
+				p.ProcessResponse(t.Context(), rc)
+			}
+			r.alone = func(took time.Duration) {
+				rc := r.begin()
+				time.Sleep(took)
+				r.end(rc)
+			}
+			tt.steps(r)
+			settle(t, p)
+			if got := len(org.Bodies()) + len(operator.Bodies()); got != tt.alerts {
+				t.Fatalf("%d alerts, want %d", got, tt.alerts)
+			}
+		})
+	}
+}
+
+// The context of a request can end long before the request does: the caller went
+// away, or a route gives the plugins a context for one step only.
+func TestARequestWhoseContextEndedIsNoPause(t *testing.T) {
+	hook := newBodyRecorder(t)
+	p := New(operatorRule(hook), true, nil, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	rc := newTestRC()
+	p.ProcessRequest(ctx, rc)
+	cancel()
+	time.Sleep(2300 * time.Millisecond)
+	p.ProcessResponse(t.Context(), rc)
 	settle(t, p)
-	if o, op := len(org.Bodies()), len(operator.Bodies()); o != 2 || op != 1 {
-		t.Fatalf("a pause of a window sent %d alerts of the org and %d of the operator, want one for each channel (2 and 1)", o, op)
+	if got := len(hook.Bodies()); got != 0 {
+		t.Fatalf("%d alerts, though the request ran all the time", got)
 	}
+}
+
+// A voice session goes on after the time to connect.
+func TestWatchQuietWaitsForTheWholeRequest(t *testing.T) {
+	hook := newBodyRecorder(t)
+	p := New(operatorRule(hook), true, nil, nil)
+	p.WatchQuiet(20 * time.Millisecond)
+	session, endSession := context.WithCancel(t.Context())
+	defer endSession()
+	connect, connected := context.WithCancel(session)
+	p.ProcessRequest(models.WithWholeRequest(connect, session), newTestRC())
+	connected()
+	time.Sleep(1300 * time.Millisecond)
+	if got := len(hook.Bodies()); got != 0 {
+		t.Fatalf("%d alerts while the session was open", got)
+	}
+	endSession()
+	waitFor(t, "the alert after the session", func() bool { return len(hook.Bodies()) == 1 })
+	settle(t, p)
 }
 
 func TestWatchQuietChecksTheOperatorsRules(t *testing.T) {
