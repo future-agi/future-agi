@@ -26,6 +26,7 @@ import {
   isFeatureUnavailable,
   metadataVersionOf,
 } from "./SettingsPrimitives";
+import GithubPushNotice from "./GithubPushNotice";
 
 function MetadataCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
@@ -633,6 +634,13 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
               </>
             ) : null}
           </Box>
+          <GithubPushNotice
+            deployment={deployment}
+            source={source}
+            canManage={canManage}
+            onSource={setSource}
+            onLive={onUpdated}
+          />
           {webhookSecret ? (
             <CopyableValue
               label="Webhook secret (shown once)"

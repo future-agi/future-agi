@@ -1205,7 +1205,7 @@ describe("Access token", () => {
     return { ...made, accepts: (t) => t === current || t === previous };
   }
   const bodies = (state) => state.writes.map((write) => write.body);
-  const CUT_OFF = "Programs that still use the token from before stop at once.";
+  const CUT_OFF = /The access token from before, which .+, stops at once/;
 
   it("says that a second new token within a day cuts off programs on the first", async () => {
     const { api, state, accepts } = publicTokens();
@@ -1220,8 +1220,11 @@ describe("Access token", () => {
 
     dialog = await choose("token");
     const confirm = await ready(dialog);
-    expect(dialog).toHaveTextContent(CUT_OFF);
+    // Two tokens stop, and the text tells which is which.
     expect(dialog).toHaveTextContent("The current token stops working at once");
+    expect(dialog).toHaveTextContent(
+      "The access token from before, which the current one replaced, stops at once too.",
+    );
     expect(dialog).not.toHaveTextContent("24 hours");
     expect(within(dialog).queryByTestId("keep-old-token")).toBeNull();
     await userEvent.click(confirm);
@@ -1241,9 +1244,8 @@ describe("Access token", () => {
     await userEvent.click(await ready(dialog));
     await within(dialog).findByTestId("token-lost", undefined, SLOW);
     expect(accepts("token-0")).toBe(true);
-    expect(dialog).toHaveTextContent(CUT_OFF);
     expect(dialog).toHaveTextContent(
-      "If you do not make another token now, that one works until",
+      "The access token from before, which your programs use now, stops at once. If you do not make another token now, that one works until",
     );
     expect(dialog).not.toHaveTextContent("24 hours");
     expect(within(dialog).queryByTestId("keep-old-token")).toBeNull();

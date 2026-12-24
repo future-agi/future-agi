@@ -186,13 +186,11 @@ function DetailBody({ id, tab }) {
   const panels = {
     overview: (
       <DeploymentOverview deployment={deployment} healthProbe={healthProbe}>
-        {offersTest && (
-          <TestAgentPanel
-            deployment={deployment}
-            run={testRun}
-            healthProbe={healthProbe}
-          />
-        )}
+        <TestAgentPanel
+          deployment={deployment}
+          run={testRun}
+          healthProbe={healthProbe}
+        />
       </DeploymentOverview>
     ),
     logs: <LogsTab deployment={deployment} />,
@@ -310,17 +308,19 @@ function DetailBody({ id, tab }) {
               {testRun.isGoing ? "Test running" : "Test"}
             </Button>
           )}
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            disabled={!canRedeploy}
-            onClick={() => setRedeployOpen(true)}
-            data-testid="deployment-redeploy-btn"
-          >
-            Redeploy
-          </Button>
-          {previousRevision && (
+          {canManage && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!canRedeploy}
+              onClick={() => setRedeployOpen(true)}
+              data-testid="deployment-redeploy-btn"
+            >
+              Redeploy
+            </Button>
+          )}
+          {canManage && previousRevision && (
             <Button
               size="small"
               variant="outlined"
