@@ -1886,6 +1886,21 @@ Proof: `TestStoreAloneRecoversFromAnOutage`,
 Redis came back without its data, calls on prepaid keys are still refused until
 the gateway restarts. That is the same as before.
 
+### A caller's own time limit no longer counts as a Redis failure
+
+When Redis fails, the gateway stops calling it for a while. A call to Redis that
+its own caller ended, because the client went away or its time limit passed, no
+longer counts as such a failure. A Redis that does not answer in time still does.
+
+When Redis does not answer, the gateway can now stop calling it a little later
+than before.
+
+Proof: `TestCommandEndedByItsCallerDoesNotCount`, `TestTheStoresOwnLimitCounts`,
+`TestSilentRedisOpensTheBreaker`,
+`TestProbeEndedByItsCallerStillClosesTheBreaker`.
+
+**Who notices:** operators of a gateway with Redis. **What to do:** nothing.
+
 ### Revoking a key holds when the gateway breaks the connection
 
 When the gateway closed or reset the connection in the middle of its answer,
