@@ -500,8 +500,9 @@ describe("variables between cells", () => {
       }),
     );
     expect(screen.getByTestId("code-interpreter-error")).toHaveTextContent(
-      /still running another cell/,
+      /still running a cell: .* or this one if the connection broke just now/,
     );
+    expect(screen.queryByText(/not run/)).toBeNull();
     expect(api.exec).not.toHaveBeenCalled();
     expect(screen.queryByTestId("code-interpreter-cell")).toBeNull();
     expect(screen.getByLabelText("Code interpreter cell")).toHaveValue(
@@ -523,9 +524,13 @@ describe("variables between cells", () => {
     expect(status()).toHaveTextContent("exit 0");
   });
 
-  it.each(["kernel_failed", "timeout", "no_answer"])(
-    "offers to restart Python when it did not start (%s)",
-    async (reason) => {
+  it.each([
+    ["kernel_failed", /did not start in this sandbox, so the cell was not run/],
+    ["timeout", /did not answer, so it is not known whether the cell ran/],
+    ["no_answer", /did not answer, so it is not known whether the cell ran/],
+  ])(
+    "offers to restart Python when it did not come up (%s)",
+    async (reason, says) => {
       const { api, last } = python();
       show(api);
       await runCell("x = 1");
@@ -538,7 +543,7 @@ describe("variables between cells", () => {
         ),
       );
       expect(screen.getByTestId("code-interpreter-error")).toHaveTextContent(
-        /Python did not start in this sandbox/,
+        says,
       );
       expect(screen.queryByText(/context/)).toBeNull();
       expect(

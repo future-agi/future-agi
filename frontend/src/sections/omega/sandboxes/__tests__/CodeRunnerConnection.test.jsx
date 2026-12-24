@@ -1,5 +1,11 @@
 import React from "react";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createSandboxesApi } from "../api/sandboxesApi";
@@ -69,6 +75,37 @@ async function runCell(language, code) {
 }
 
 describe("a cell whose connection is lost", () => {
+  it("is over after a restart of Python, also when nothing says so", async () => {
+    const { api, calls } = connection();
+    renderSandboxes(
+      <CodeInterpreterPanel sandbox={sandboxView()} caps={CAPS} />,
+      { api },
+    );
+    await runCell("Python 3", "train()");
+    await calls[0].send("started", { execId: "exec_1" });
+    fireEvent.click(screen.getByTestId("code-interpreter-restart"));
+    const later = vi.spyOn(globalThis, "setTimeout");
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Restart Python",
+      }),
+    );
+    await screen.findByTestId("code-interpreter-restarted");
+    const [end] = later.mock.calls.find(([, ms]) => ms === 3000);
+    later.mockRestore();
+    expect(screen.getByTestId("code-cell-status")).toHaveTextContent("Running");
+    act(() => end());
+    await waitFor(() =>
+      expect(screen.getByTestId("code-cell-status")).toHaveTextContent(
+        "no exit status",
+      ),
+    );
+    expect(screen.getByTestId("code-cell-note")).toHaveTextContent(
+      "The cell does not run any more, but how it ended did not arrive here.",
+    );
+    expect(screen.getByTestId("code-interpreter-run")).toBeEnabled();
+  });
+
   it.each(["Python 3", "Bash"])(
     "%s: keeps its output, says why, and does not offer to run it again",
     async (language) => {

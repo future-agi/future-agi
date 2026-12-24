@@ -372,6 +372,9 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
     try {
       await api.restartCode(id);
       update(() => ({ problem: null, restarted: true }));
+      // Its Python is gone, also when nothing says so on a lost connection.
+      if (live?.kernel)
+        setTimeout(() => runs.get(live.id)?.abort("over"), END_WAIT_MS);
     } catch (error) {
       asked(false);
       update(() => ({ problem: restartProblem(error), restarted: false }));

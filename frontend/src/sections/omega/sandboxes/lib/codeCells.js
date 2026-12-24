@@ -389,9 +389,12 @@ export const hasNoSession = (error) =>
 export const keepsNoVariables = (error) =>
   hasNoSession(error) || error?.status === 404 || error?.status === 405;
 
+/** The one reason that says for sure that no code ran. */
+const NOT_STARTED = "kernel_failed";
+
 /** Python was asked, and did not come up or did not answer. */
 const PYTHON_FAILED = new Set([
-  "kernel_failed",
+  NOT_STARTED,
   "bridge_failed",
   "timeout",
   "no_answer",
@@ -419,13 +422,15 @@ export function runProblem(error) {
     return {
       kind: "busy",
       message:
-        "Python in this sandbox is still running another cell: in another window, or one that did not stop yet. This cell was not run, unless the connection broke just now: then it may be the one that runs.",
+        "Python in this sandbox is still running a cell: in another window, one that did not stop yet, or this one if the connection broke just now.",
     };
   if (PYTHON_FAILED.has(reason))
     return {
       kind: "broken",
       message:
-        "Python did not start in this sandbox, so the cell was not run. Try again, or restart Python if it keeps failing.",
+        reason === NOT_STARTED
+          ? "Python did not start in this sandbox, so the cell was not run. Try again, or restart Python if it keeps failing."
+          : "Python in this sandbox did not answer, so it is not known whether the cell ran. Look for what it was to do before you try again, or restart Python if it keeps failing.",
     };
   if (error?.status === 409 && error.detail?.state === "hibernated")
     return {
