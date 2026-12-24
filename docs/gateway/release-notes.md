@@ -1490,6 +1490,28 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
 
+### An MCP token sent with a whole config goes into the credential vault
+
+- `POST /agentcc/gateways/{id}/update-config/` and `POST /agentcc/org-configs/`
+  store a new MCP token or API key in the MCP credential vault, as
+  `update-mcp-server` does. The org config keeps only a reference.
+- `auth: {"type": "none"}` revokes the stored one. A server that `update-config`
+  sets to `null` is removed with its credentials, as with `remove-mcp-server`.
+- These answer 400, and nothing is saved: a token for a server that is signed in
+  over OAuth, a new secret in `credential.secret`, and a token when no usable
+  `INTEGRATION_ENCRYPTION_KEY` is set.
+- A server that moves to another scheme, host or port needs its token again, as
+  with `update-mcp-server`.
+- `gateway_synced` is `false` when the gateway did not confirm that it dropped a
+  replaced or revoked token.
+- A `POST /agentcc/org-configs/` that leaves a server or the `mcp` section out
+  revokes nothing, so the version before can be activated again.
+
+Proof: `agentcc/tests/test_mcp_general_routes_token.py`.
+
+**Who notices:** API clients that send MCP tokens through these two routes.
+**What to do:** nothing, when the token is in `auth.token` or `auth.key`.
+
 ### A connector's own key goes into the credential vault
 
 - A key that you type when you add a connector from the catalog is kept in the MCP
