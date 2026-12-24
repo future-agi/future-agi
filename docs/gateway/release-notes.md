@@ -258,19 +258,23 @@ running. **What to do:** nothing, or save another timeout for the whole id.
   the exact name counted. The Fallbacks page offers the plain names and the
   model pages show the ids with the provider, so such a request got the
   provider's error and no other model was tried.
-- A chain saved for the whole id still wins, and an empty one there still means
-  no chain. `deepseek/deepseek-r1` on OpenRouter is a name of its own, as for
-  model timeouts above.
+- A chain saved for the whole id still wins. `deepseek/deepseek-r1` on OpenRouter
+  is a name of its own, as for model timeouts above.
+- `POST /v1/messages` under the whole id keeps going to an Anthropic provider as
+  written when the request holds what only that provider can read, such as a
+  cached system prompt, thinking or a beta header. Such a request has no fallback,
+  as before.
 - The models a chain may reach do not change: the key's models, providers,
   groups and budgets are checked on every one of them, as before.
 
 Proof: `TestFallbackChainCoversTheModelNamedWithItsProvider`,
-`TestModelFallbackServesTheModelNamedWithItsProvider`
+`TestModelFallbackServesTheModelNamedWithItsProvider`,
+`TestMessagesUnderTheFullIDKeepWhatOnlyPassThroughCarries`
 
 **Who notices:** an organization with a chain that calls the model as
 `provider/model`: when that provider fails, the next model answers and its
-price applies. **What to do:** nothing. To keep a whole id without a fallback,
-save an empty chain for it.
+price applies. **What to do:** nothing. To send a chat request without a
+fallback, add the header `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
 ### Failover and fallback models follow the provider's own status
 
