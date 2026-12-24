@@ -195,7 +195,14 @@ describe("A test that goes on after its call", () => {
 
     await pass(5_100);
     expect(dialog.getByTestId("test-open")).toHaveTextContent(
-      "The agent did not answer just now. This page asks again.",
+      "The agent is busy.",
+    );
+    // No word from the agent: neither an end nor a run that surely goes on.
+    expect(dialog.getByTestId("test-open")).toHaveTextContent(
+      "The test may still be running",
+    );
+    expect(dialog.getByTestId("test-open")).not.toHaveTextContent(
+      "Still running",
     );
     await pass(5_100);
     expect(testRun).toHaveBeenCalledTimes(3);

@@ -19,6 +19,9 @@ import { studioPageHref } from "../lib/reach";
 import { useAccessToken } from "../lib/useAccessToken";
 import DeployIcon from "./DeployIcon";
 
+const TOKEN_OR_NEW =
+  "this deployment's access token. If you no longer have it, make a new one under Settings.";
+
 /**
  * "Open in Studio": the Studio tab, connected to this deployment's server
  * with its access token, handed over in memory (lib/links.js openInStudio),
@@ -37,9 +40,6 @@ import DeployIcon from "./DeployIcon";
  * so: copy the token from Access token above, or make a new one under Settings
  * when this tab no longer holds it (DEMO-FIX-2 item 1).
  */
-const TOKEN_OR_NEW =
-  "this deployment's access token. If you no longer have it, make a new one under Settings.";
-
 /**
  * The line beside the Studio page link: that page asks for the access token,
  * and where to get it. Without a token in this tab, Open in Studio (when it

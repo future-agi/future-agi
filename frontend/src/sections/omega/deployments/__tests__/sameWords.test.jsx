@@ -129,6 +129,15 @@ describe("One change, the same words in the list and on the page", () => {
     expect(chip()).toHaveTextContent(/^Updating$/);
   });
 
+  it("does not name a change that has ended since the list was read", async () => {
+    const get = vi.fn(async () => live);
+    openList([RESTART.row], { get });
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(chip()).toHaveTextContent(/^Live · Update deploying$/),
+    );
+  });
+
   it("reads no deployment whose row says enough", async () => {
     const get = vi.fn();
     openList(

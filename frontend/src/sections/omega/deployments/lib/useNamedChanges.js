@@ -2,10 +2,13 @@ import { useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
-import { deploymentKeys, retryRead, useScope } from "../api/queries";
+import {
+  deploymentKeys,
+  detailPollInterval,
+  retryRead,
+  useScope,
+} from "../api/queries";
 import { isBusy } from "./format";
-
-const ASK_AGAIN_MS = 3_000;
 
 /**
  * Whether a row leaves open which change runs. A new version has a higher
@@ -32,9 +35,10 @@ export function useNamedChanges(list) {
       // Only the change is kept: a reply may carry more than a list may hold.
       queryFn: async () => {
         const { operation } = await api.get(id);
-        return operation ? { id, operation } : null;
+        // One that has ended meanwhile is not what the row speaks of.
+        return isBusy(operation?.status) ? { id, operation } : null;
       },
-      refetchInterval: ASK_AGAIN_MS,
+      refetchInterval: detailPollInterval,
       retry: retryRead,
       // The next change of this deployment must not start with this one's name.
       gcTime: 0,

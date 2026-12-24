@@ -134,6 +134,10 @@ export default function NewTokenDialog({ deployment, onClose }) {
     old = plan.cutsOff
       ? ""
       : `The token from before no longer works, so every program that calls ${name} needs the new one.`;
+  // Two tokens stop, so the text tells the older one from the current one.
+  const before = plan.lost
+    ? "The access token from before, which your programs use now, stops at once."
+    : "The access token from before, which the current one replaced, stops at once too.";
   const consequence = plan.live
     ? `${name} restarts with the new token and answers no calls for a short time. ${old}`
     : `Nothing is running yet: ${name} starts with the new token.`;
@@ -184,7 +188,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
                 variant="outlined"
                 data-testid="token-from-before"
               >
-                Programs that still use the token from before stop at once.
+                {before}
                 {plan.earlier &&
                   ` If you do not make another token now, that one works until ${absoluteTime(plan.earlier)}.`}
               </Alert>
