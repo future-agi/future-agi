@@ -14,6 +14,7 @@ import pytest
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
 from tracer.models.why import COMPLETED, WhyExplanation
+from tracer.services.topics import transcript
 from tracer.services.why import (
     events,
     explanations,
@@ -285,6 +286,65 @@ def test_the_other_side_marks_its_reply_to_the_same_tool(pairs_story, monkeypatc
     assert before["trace_id"] == f"t-{k}-a-1"
     marked = [turn for turn in example["after"]["turns"] if turn["differs"]]
     assert [turn["text"] for turn in marked] == ["Done, I've refunded you."]
+
+
+REFUNDED, PENDING = (
+    "Done, I've refunded you.",
+    "It is pending and settles in 2 days.",
+)
+
+
+@pytest.mark.parametrize(
+    ("quoted", "asked_the_tool", "marked"),
+    [
+        (REFUNDED, True, (PENDING, REFUNDED)),
+        # No reply of the failing call is quoted.
+        ("Where is my refund?", True, None),
+        # The other call never got to the refund tool.
+        (REFUNDED, False, None),
+    ],
+)
+def test_two_calls_are_compared_where_the_failing_one_broke(
+    pairs_story, monkeypatch, quoted, asked_the_tool, marked
+):
+    """A recorded call is one exchange that most often ends with a goodbye:
+    two goodbyes are never the example."""
+    units = pairs_story["units"]
+    failing = [units[(k, "b")] for k in WORSE]
+    TopicSessionFact.no_workspace_objects.filter(unit_id__in=failing).update(
+        broke_turn=1, quotes=[{"quote": quoted, "turn": 1}]
+    )
+    run, texts = _loaded(pairs_story, set(units.values()))
+    by_id = {unit: key for key, unit in units.items()}
+
+    def calls(project, unit, unit_ids):
+        found = texts(project, unit, unit_ids)
+        for uid in unit_ids:
+            side = by_id[uid][1]
+            said = [transcript.CALL_NOTE, "[Turn 1] User: Where is my refund?"]
+            if side == "b" or asked_the_tool:
+                said.append('Tool refund.create {} -> {"status": "pending"}')
+            said += [
+                f"Assistant: {REFUNDED if side == 'b' else PENDING}",
+                "User: Thanks.",
+                "Tool survey.send {} -> ok",
+                "Assistant: Thank you for calling, goodbye.",
+            ]
+            text = {**vars(found[uid]), "content": "\n\n".join(said)}
+            found[uid] = SimpleNamespace(**text)
+        return found
+
+    monkeypatch.setattr(topic_pairs, "_texts", calls)
+    example = _compare(pairs_story, run)["example_pair"]
+    if marked is None:
+        assert example is None
+        return
+    assert marked == tuple(
+        turn["text"]
+        for side in ("before", "after")
+        for turn in example[side]["turns"]
+        if turn["differs"]
+    )
 
 
 def test_a_pair_whose_spans_are_gone_is_passed_over(pairs_story, monkeypatch):

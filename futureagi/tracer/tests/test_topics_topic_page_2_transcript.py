@@ -405,6 +405,31 @@ def test_e12_an_unsorted_unit_has_no_topic(
 
 
 @pytest.mark.django_db
+def test_e12_a_call_broke_at_the_reply_its_reading_quotes(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    fact = _reading(observe_project, SID, broke_turn=1)
+    fact.quotes = [{"quote": "You get 90 back.", "turn": 1}]
+    fact.save(update_fields=["quotes"])
+    call = [
+        transcript.CALL_NOTE,
+        "User: Where is my refund?",
+        "Assistant: You get 90 back.",
+        "User: No, I paid 40.",
+        "Assistant: Thank you for calling, goodbye.",
+    ]
+    _loaded(monkeypatch, {SID: "\n\n".join(call)})
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert [t["status"] for t in result["timeline"]] == ["ok", "broke", "ok", "ok"]
+    assert [t["text"] for t in result["turns"] if t["broke"]] == ["You get 90 back."]
+
+
+@pytest.mark.django_db
 def test_e12_a_unit_with_no_text_is_not_found(
     topics_on, auth_client, observe_project, monkeypatch
 ):

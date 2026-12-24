@@ -252,6 +252,56 @@ class TestFeelingAndBrokeTurn:
         assert [m["turn"] for m in shown if m["text"]] == [1] * 4 + [2] * 2
 
     @pytest.mark.parametrize(
+        ("quotes", "broke"),
+        [
+            (["You get 90 back,", "No, I paid 40."], 2),
+            # What shows a mistake may come first, or be the agent's own words.
+            (["No, I paid 40.", "You get 90 back,"], 2),
+            (["You get 90 back,", "You are right, 40."], 2),
+            # A value that was redacted before the call was read.
+            (["back, sent to <EMAIL_ADDRESS>."], 2),
+            (["You get 90 back, sent to <EMAIL_ADD"], 2),
+            # Words the agent only repeats are the caller's, and what a person
+            # on the line says is no reply of the agent.
+            (["my refund"], None),
+            (["I can take it from here."], None),
+            (["No, I paid 40."], None),
+            (["<PHONE_NUMBER>", ""], None),
+            ([], None),
+        ],
+    )
+    def test_a_call_broke_at_the_reply_its_reading_quotes(self, quotes, broke):
+        """All of a call is one exchange, and its last reply is most often a
+        goodbye, whatever went wrong before it."""
+        said = [
+            {"role": "agent", "message": "Hi, how can I help?"},
+            {"role": "user", "message": "Where is my refund?"},
+            {"role": "agent", "message": "You get 90 back, sent to jo@example.com."},
+            {"role": "user", "message": "No, I paid 40."},
+            {"role": "agent", "message": "You are right, 40. That is my refund rule."},
+            {"role": "supervisor", "message": "I can take it from here."},
+            {"role": "agent", "message": "Thank you for calling, goodbye."},
+        ]
+        roots, _ = seed.spans("c1", [(seed.call_input(said), [], "", "")])
+        text = units._conversation(roots, {}, numbered=False)
+        turns = transcript.parse_turns(
+            text,
+            unit="traces",
+            broke_turn=1,
+            quotes=[{"quote": quote, "turn": 1} for quote in quotes],
+        )
+        assert [m["index"] for m in turns if m["broke"]] == (
+            [] if broke is None else [broke]
+        )
+        assert transcript.holds_call(text)
+        reply = "" if broke is None else said[broke]["message"]
+        assert transcript.ask_and_reply(turns, call=True) == (
+            "Where is my refund?",
+            reply,
+            None if broke is None else 1,
+        )
+
+    @pytest.mark.parametrize(
         "angry",
         [
             "This is the third time I call!",
