@@ -7,6 +7,66 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### After a restart, budgets of every period wait for their recorded spend
+
+- At start the gateway reads what was already spent, so that a used-up budget
+  stays used up. It did so with retries for its default budget period only. The
+  spend of another period, such as a daily budget next to a monthly default, was
+  read once. When that failed, the gateway's own budgets of that period counted
+  from zero until the period ended. An organization's did so when the read of its
+  own spend failed too, until a later one worked.
+- Each period is now read until its spend is known, side by side with the others.
+  Until then a call held to a blocking budget of that period answers 503
+  `budget_state_unavailable` ("Retry shortly"), as one of the default period does.
+  A period that cannot be read does not hold the others, and an organization's
+  budgets stop waiting as soon as its own spend is read.
+- The reason in the metadata of that answer is now `spend_not_read`. It was
+  `redis_unavailable`, which still means that the gateway has lost its Redis.
+- With Redis, request logs that wait to be sent to the control plane count as
+  spent. They were counted twice when they were sent while the gateway was still
+  reading the spend. That is cured for every period, the default one too: while a
+  gateway reads the spend after its start, none of the gateways on that Redis
+  sends waiting logs, and they take turns when a read takes long. Logs of new
+  calls are sent as always.
+- A spend summary of the day, week or month before, as when the period ends
+  during the read, is read again and not counted in the new period. This too
+  holds for every period.
+- An organization with `budgets.fail_mode: open` and budgets that only warn or
+  throttle are not held, as before. A period that only they use is not reported
+  as held, and its failed reads are not logged as errors.
+- The app no longer sends its own model calls (prompt runs, evaluations) to the
+  provider directly when a budget holds them for this reason: they fail, and can
+  be run again.
+- `/readyz`, `/-/health` and the log name the periods that are held. `/readyz`
+  stays 200.
+- Not changed: the control plane sends no spend by team or tag. Such a budget
+  waits like the others, and then counts from zero after a restart without Redis.
+
+Proof: `TestUsedUpDailyBudgetIsHeldAfterARestartUntilItsSpendIsRead`,
+`TestAPeriodWhoseReadFailsTwiceIsReadByTheThirdTry`,
+`TestAPeriodThatCannotBeReadDoesNotHoldTheOthers`,
+`TestAHangingReadDelaysNoOtherPeriod`,
+`TestAnOrgsOwnReadEndsTheHoldForItAlone`,
+`TestLateOrgWithABudgetOfAnotherPeriodIsHeldUntilItsSpendIsRead`,
+`TestTheSeedDoesNotEndBeforeTheFullListOfSettings`,
+`TestNodeBudgetOfAnotherPeriodIsHeldUntilRead`,
+`TestWaitingLogsAreCountedOnceInEveryPeriod`,
+`TestCallsAreServedWhileManyWaitingLogsAreDelivered`,
+`TestReadsLeaveTheDeliveriesTheirTurn`,
+`TestSpendOfThePeriodBeforeIsReadAgain`,
+`TestAPeriodOfBudgetsThatOnlyWarnIsNotReportedAsHeld`,
+`test_fail_closed_gateway_policy_refusals_do_not_fall_back`.
+
+**Who notices:** callers with a blocking daily, weekly or total budget, in the
+first moments after a gateway starts, and for as long as the control plane does
+not answer. A budget with room left waits too, as the gateway cannot know that it
+has. So does one on a gateway with Redis: its counters survive the restart, and
+the budgets still wait for the read. Also a client that matches the reason
+`redis_unavailable` for such a call. **What to do:** nothing in the usual case.
+Match `spend_not_read` where you matched the old reason. Alert on
+`agentcc_budget_held_seconds`, and see the "Budget spend seed runbook" in the
+gateway README when it stays above zero.
+
 ### A webhook says when the cost of a request is not known
 
 - `cost` in the payload of a gateway webhook is now `null` when no price is
@@ -65,14 +125,34 @@ match the new ones.
   taken yet. Before, a gateway without Redis had them in memory: a kill lost
   the last seconds, and a restart while the control plane was down lost all
   that waited, with their spend.
-- After a restart the gateway counts these logs against budgets, then sends
-  them. The control plane keeps one log for each request, also when one is sent
-  twice.
-- The copy has no request or answer text and no headers, so a log that comes
-  back this way shows none, as with Redis. Webhook events of guardrails and
-  budgets that waited for the same send are not kept over a kill.
-- The logs may take a fifth of `AGENTCC_STATE_DIR_MAX_MB`. When that is full,
-  the oldest are dropped, and the gateway's log says so.
+- After a restart the budgets count the recorded spend and that of the logs that
+  wait, also when the control plane comes back late. While the gateway reads the
+  recorded spend it sends no waiting logs, but for those that it was sending when
+  it was killed. They go first, as the control plane may have them already: it
+  keeps one log for each request, also when one is sent twice. When it does not
+  take them at that moment, the budgets do not wait for it. Such a log can then
+  count twice until the next restart, and the gateway's log says so. With Redis
+  too.
+- The copy has no request or answer body and no headers, so a log that comes
+  back this way shows none, as with Redis. It does hold the client's address,
+  the user id, the key's name, metadata, and the text of errors and guardrail
+  results.
+- Records of tool calls (MCP) and their usage, of feedback and outcomes, and
+  the notice of unusual spend wait for the same send, but have no copy: a kill,
+  or a stop while the control plane is down, still loses them.
+- The logs may take a fifth of `AGENTCC_STATE_DIR_MAX_MB`, which all
+  organizations share. When that is full, the oldest are dropped, and the
+  gateway's log says so. After a restart, the spend of dropped logs counts
+  against budgets of the default period only. A full disk drops none that are
+  there already.
+- A batch that the control plane refuses with 400 or 413 no longer holds the
+  others up: it is sent in parts. Only a log that the control plane calls
+  malformed on its own (`invalid_log_batch`) is given up, with one error in the
+  gateway's log. With a state folder it is kept in `logs-refused`. The others
+  wait and are sent again, less and less often. A gateway that stops with
+  thousands of waiting logs saves them in batches that the control plane takes.
+  All of this holds with Redis too.
+- A slow disk holds a call up by at most a tenth of a second.
 - A power cut can still lose the last seconds: the copy is not forced to the
   disk for each request.
 
@@ -80,7 +160,15 @@ Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
 `TestTheCopyOfALogEndsWithTheLog`,
 `TestFolderSpoolKeepsItsBatchesOverARestart`,
 `TestFullFolderSpoolDropsTheOldestAndKeepsItsSpend`,
-`TestSeedCountsWhatWaitedInAKilledGateway`.
+`TestSeedCountsWhatWaitedInAKilledGateway`,
+`TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate`,
+`TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce`,
+`TestLogsThatArrivedBeforeTheKillCountOnce`,
+`TestWaitingLogsGoAlthoughTheSpendCannotBeRead`,
+`TestALogTheWebhookCallsMalformedDoesNotHoldTheOthersUp`,
+`TestALogTheWebhookRefusesWaitsAndDoesNotHoldTheOthersUp`,
+`TestTheStopSpoolsBatchesThatTheWebhookTakes`,
+`TestTheJournalDoesNotHoldCallsUp`.
 
 **Who notices:** nobody, unless the gateway is killed or the control plane is
 down. **What to do:** nothing.
@@ -93,9 +181,18 @@ down. **What to do:** nothing.
 - The Standalone install does this from this release on, in `/data/gateway` on
   its `app-data` volume. It needs no change to your compose file.
 - The folder takes at most 4,096 MB (`AGENTCC_STATE_DIR_MAX_MB`). Files may use
-  half of it, and one organization a quarter. An upload past that answers
-  `file_storage_full`, with 413 for the organization and 507 for the gateway.
-  Such files do not expire: delete the ones you no longer need.
+  half of it, and one organization a quarter and 50,000 files. An upload past
+  that answers `file_storage_full`, with 413 for the organization and 507 for
+  the gateway or a full disk. Such files do not expire: delete the ones you no
+  longer need.
+- Responses may use a fifth, and one organization a tenth. One that does not fit
+  is kept in memory, as before.
+- With Redis the folder is not used. A move to Redis does not take its files
+  and responses along.
+- Erasing an organization in the app does not remove its files and responses
+  from the folder. The gateway's README, State without Redis, says how to.
+- A download is sent from the disk as it is read. Before, the gateway held the
+  whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
   stayed until a restart.
 - A background response that was not finished when the gateway stopped answers
@@ -103,9 +200,13 @@ down. **What to do:** nothing.
 
 Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestDirStore_LimitsOneOrganizationAndTheWholeStore`,
+`TestDirStore_LimitsTheNumberOfFilesOfOneOrganization`,
 `TestDirStore_ARestartKeepsResponses`,
-`TestDirStore_ExpiredResponsesLeaveTheDisk`,
-`TestStateDirKeepsFilesAndResponsesOverARestart`.
+`TestDirStore_OneOrganizationTakesHalfAtMost`,
+`TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
+`TestStateDirDownloadIsNotReadIntoMemory`,
+`TestStateDirKeepsFilesAndResponsesOverARestart`,
+`TestARunningGatewayKeepsItsStateFolderToItself`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.
@@ -5667,17 +5768,14 @@ neither served nor named is dropped, as before.
 - **The gateway checks a budget against its own count of the spend.** The
   Budgets page's bars read the request logs; the gateway counts spend as it
   answers, and when it starts it reads this period's spend from the request
-  logs for its default budget period (monthly unless the gateway's config
-  sets another). Its count can be lower than the bar in these cases (the
-  page says it can be lower after a restart or a change of period):
-  - After a restart, a budget over another period (a daily or weekly
-    budget on a monthly gateway, or a monthly budget on a daily one)
-    counts from the restart. The logs count
-    spend by key id and by the body's user or the key's owner; key budgets
-    count by key name and user budgets by the request's user (C54), so a
-    key budget, and a user budget for a user named only in
-    `x-agentcc-user-id`, is not seeded either. The organization level is
-    seeded for every organization, its budgets on or off.
+  logs for each period that a budget uses. Its count can be lower than the bar
+  in these cases (the page says it can be lower after a restart or a change of
+  period):
+  - After a restart: the control plane sends the spend by key name and by the
+    body's user or the key's owner. So a budget for a user named only in
+    `x-agentcc-user-id` (C54), or for a key named by its ID or prefix, is not
+    seeded. Nor is a team or tag budget. The organization level is seeded for
+    every organization, its budgets on or off.
   - A budget whose period changes can count less than the new period's
     spend until that period next starts: the gateway counts the
     organization level in its current period only.

@@ -2,19 +2,23 @@ package responses
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
+const stateDirBytes = 1 << 20
+
 // openDirStore opens the store a gateway keeps in path; close it before the
 // next one opens, as a restart does.
 func openDirStore(t *testing.T, path string, ttl time.Duration) (*Store, func()) {
 	t.Helper()
-	root, err := statedir.Open(path, 1<<20)
+	root, err := statedir.Open(path, stateDirBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,22 +117,121 @@ func TestDirStore_ARestartKeepsAFinishedBackgroundAnswer(t *testing.T) {
 	mustRead(t, s, "background", "org-1", `{"status":"completed"}`)
 }
 
-func TestDirStore_ExpiredResponsesLeaveTheDisk(t *testing.T) {
+func TestDirStore_ExpiredResponsesLeaveWithoutACaller(t *testing.T) {
 	path := t.TempDir()
-	s, stop := openDirStore(t, path, 50*time.Millisecond)
+	const ttl = 50 * time.Millisecond
+	s, stop := openDirStore(t, path, ttl)
 	s.PutBound("a", "org-1", "", []byte("a"))
-	time.Sleep(60 * time.Millisecond)
-	s.cleanAt = time.Time{}
 	s.PutBound("b", "org-1", "", []byte("b"))
+	time.Sleep(ttl + 10*time.Millisecond)
+	s.PutBound("b", "org-1", "", []byte("again"))
+	if n := recordsOnDisk(t, path); n != 2 {
+		t.Fatalf("%d responses on the disk: a caller waited for the clean-up", n)
+	}
+	if n := s.CleanExpired(); n != 1 {
+		t.Fatalf("removed %d, want 1: b is new again", n)
+	}
 	if n := recordsOnDisk(t, path); n != 1 {
 		t.Fatalf("%d responses on the disk after the clean-up, want 1", n)
 	}
 	stop()
 
-	time.Sleep(60 * time.Millisecond)
-	openDirStore(t, path, 50*time.Millisecond)
-	if n := recordsOnDisk(t, path); n != 0 {
-		t.Fatalf("%d responses on the disk after the restart, want 0", n)
+	// The start does not wait for the clean-up, and hides what has expired.
+	time.Sleep(ttl + 10*time.Millisecond)
+	s, _ = openDirStore(t, path, time.Hour)
+	mustRead(t, s, "b", "org-1", "")
+	if n := recordsOnDisk(t, path); n != 1 {
+		t.Fatalf("%d responses on the disk after the start, want 1", n)
+	}
+	s.PutBound("c", "org-1", "", []byte("c"))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.KeepClean(ctx, time.Millisecond)
+	}()
+	for deadline := time.Now().Add(10 * time.Second); recordsOnDisk(t, path) != 1 || s.countForTest() != 1; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d responses on the disk, want only the new one", recordsOnDisk(t, path))
+		}
+	}
+	mustRead(t, s, "c", "org-1", "c")
+	cancel()
+	<-done
+}
+
+func (s *Store) countForTest() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.responses)
+}
+
+func TestDirStore_OneOrganizationTakesHalfAtMost(t *testing.T) {
+	path := t.TempDir()
+	s, stop := openDirStore(t, path, time.Hour)
+	body := make([]byte, stateDirBytes/8)
+	for i := range 8 {
+		s.PutBound(fmt.Sprint("r", i), "org-1", "", body)
+	}
+	kept := recordsOnDisk(t, path)
+	if kept != 3 { // a header makes each a little more than an eighth
+		t.Fatalf("one organization has %d responses on the disk, want 3", kept)
+	}
+	s.PutBound("other", "org-2", "", body)
+	if n := recordsOnDisk(t, path); n != kept+1 {
+		t.Fatalf("%d on the disk: another organization's response has no room", n)
+	}
+	for i := range 8 { // the rest is in memory
+		mustRead(t, s, fmt.Sprint("r", i), "org-1", string(body))
+	}
+	stop()
+
+	s, _ = openDirStore(t, path, time.Hour)
+	mustRead(t, s, "other", "org-2", string(body))
+	s.PutBound("new", "org-1", "", body)
+	if n := recordsOnDisk(t, path); n != kept+1 {
+		t.Fatalf("%d on the disk after a restart, want %d: the share is counted anew", n, kept+1)
+	}
+}
+
+func TestDirStore_AReplacedAnswerDoesNotComeBack(t *testing.T) {
+	path := t.TempDir()
+	s, stop := openDirStore(t, path, time.Hour)
+	s.PutBound("a", "org-1", "", []byte("older"))
+	newer := string(make([]byte, stateDirBytes)) // has no room on the disk
+	s.PutBound("a", "org-1", "", []byte(newer))
+	mustRead(t, s, "a", "org-1", newer)
+	stop()
+
+	s, _ = openDirStore(t, path, time.Hour)
+	mustRead(t, s, "a", "org-1", "")
+}
+
+func TestDirStore_ACutOffAnswerIsAnError(t *testing.T) {
+	path := t.TempDir()
+	s, _ := openDirStore(t, path, time.Hour)
+	s.PutBound("a", "org-1", "", []byte("the answer"))
+	record := filepath.Join(path, "responses", storeKey{orgID: "org-1", id: "a"}.recordName()+".rec")
+	info, err := os.Stat(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(record, info.Size()-1); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.GetErr("a", "org-1"); err == nil || r != nil {
+		t.Fatalf("read %+v, %v", r, err)
+	}
+}
+
+func TestDirStore_FewResponsesWaitForEachOther(t *testing.T) {
+	b := &dirBackend{}
+	turns := map[*sync.Mutex]bool{}
+	for i := range 2000 {
+		turns[b.turn(storeKey{id: fmt.Sprint(i)}.recordName())] = true
+	}
+	if len(turns) < 200 {
+		t.Fatalf("2000 responses share %d locks", len(turns))
 	}
 }
 

@@ -1,8 +1,8 @@
 // Package logspool keeps request-log batches the webhook could not take, so a
 // restart or an outage does not lose them. A batch is kept in the gateway's
-// Redis until the webhook takes it, its spend is counted in the budget seed
-// meanwhile, and a batch that has to go undelivered leaves its spend behind
-// as a tombstone until its budget period ends.
+// Redis or its state folder until the webhook takes it, its spend is counted
+// in the budget seed meanwhile, and a batch that has to go undelivered leaves
+// its spend behind as a tombstone until its budget period ends.
 package logspool
 
 import (
@@ -32,6 +32,11 @@ type Batch struct {
 	// with its cost, but its spend is not the org's.
 	Spend []SpendLine `json:"spend"`
 	MAC   string      `json:"mac"`
+	// Unsure is set when the webhook may have some of the batch: a send of it
+	// got no answer, or the gateway was killed before it knew one. A folder
+	// keeps the mark. Redis does not: an older replica would take a batch with
+	// a field it does not know for a damaged one.
+	Unsure bool `json:"-"`
 }
 
 // SpendLine is one request's spend, under the identities the control plane's
@@ -101,6 +106,15 @@ func NewBatch(key []byte, now time.Time, entries, events []json.RawMessage) (b *
 		return nil, 0, err
 	}
 	b = &Batch{ID: id, SpooledAt: now.UTC()}
+	skipped = b.Fill(key, entries, events)
+	return b, skipped, nil
+}
+
+// Fill makes entries and events what the batch holds, with the spend of these
+// entries, and seals it. It returns how many entries it left out because they
+// have no request id.
+func (b *Batch) Fill(key []byte, entries, events []json.RawMessage) (skipped int) {
+	b.Entries, b.Spend = nil, nil
 	for _, e := range entries {
 		line, counted, err := parseSpend(e)
 		if err != nil {
@@ -114,7 +128,31 @@ func NewBatch(key []byte, now time.Time, entries, events []json.RawMessage) (b *
 	}
 	b.Events = events
 	b.Seal(key)
-	return b, skipped, nil
+	return skipped
+}
+
+// The most that one batch holds, as in the sends that need no spool.
+const (
+	MaxBatchEntries = 1000
+	MaxBatchBytes   = 4 << 20
+)
+
+// Split cuts entries into the parts that one batch each can hold. An entry
+// larger than a batch gets one of its own.
+func Split(entries []json.RawMessage) [][]json.RawMessage {
+	var parts [][]json.RawMessage
+	start, size := 0, 0
+	for i, e := range entries {
+		if i > start && (i-start == MaxBatchEntries || size+len(e) > MaxBatchBytes) {
+			parts = append(parts, entries[start:i])
+			start, size = i, 0
+		}
+		size += len(e)
+	}
+	if start < len(entries) {
+		parts = append(parts, entries[start:])
+	}
+	return parts
 }
 
 // Body is what the webhook is sent for the batch: {"logs": entries, then events}.

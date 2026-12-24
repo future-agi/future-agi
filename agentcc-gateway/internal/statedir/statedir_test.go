@@ -1,12 +1,20 @@
 package statedir
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func open(t *testing.T, path string, maxBytes int64) *Root {
@@ -84,13 +92,13 @@ func TestARecordSurvivesAKill(t *testing.T) {
 
 func TestTheLimitCountsWhatIsOnTheDisk(t *testing.T) {
 	path := t.TempDir()
-	d := openDir(t, path, 3*blockBytes)
+	d := openDir(t, path, 3*BlockBytes)
 	put(t, d, "a", "{}", "x")
-	put(t, d, "b", "{}", string(make([]byte, blockBytes)))
+	put(t, d, "b", "{}", string(make([]byte, BlockBytes)))
 	if err := d.Put("c", []byte("{}"), nil); !errors.Is(err, ErrFull) {
 		t.Fatalf("over the limit: %v", err)
 	}
-	if err := d.Put("a", []byte("{}"), make([]byte, blockBytes)); !errors.Is(err, ErrFull) {
+	if err := d.Put("a", []byte("{}"), make([]byte, BlockBytes)); !errors.Is(err, ErrFull) {
 		t.Fatalf("a larger replacement over the limit: %v", err)
 	}
 	if _, body, _ := d.Get("a"); string(body) != "x" {
@@ -106,7 +114,7 @@ func TestTheLimitCountsWhatIsOnTheDisk(t *testing.T) {
 
 func TestTheLimitCountsWhatAnEarlierGatewayLeft(t *testing.T) {
 	path := t.TempDir()
-	root, err := Open(path, 2*blockBytes)
+	root, err := Open(path, 2*BlockBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,46 +125,286 @@ func TestTheLimitCountsWhatAnEarlierGatewayLeft(t *testing.T) {
 	put(t, d, "a", "{}", "x")
 	root.Close()
 
-	d = openDir(t, path, 2*blockBytes)
+	d = openDir(t, path, 2*BlockBytes)
 	put(t, d, "b", "{}", "x")
 	if err := d.Put("c", []byte("{}"), nil); !errors.Is(err, ErrFull) {
 		t.Fatalf("over the limit: %v", err)
 	}
 }
 
-func TestLoadRemovesOnlyWhatIsRefused(t *testing.T) {
-	path := t.TempDir()
-	d := openDir(t, path, 1<<20)
-	put(t, d, "old", "old", "")
-	put(t, d, "new", "new", "")
-	if err := os.WriteFile(filepath.Join(path, "files", "broken"+recordSuffix), []byte("no header line"), 0o600); err != nil {
+// putFor is put for a record of owner.
+func putFor(d *Dir, owner, name string, bodyBytes int) error {
+	return d.PutFor(owner, name, []byte("{}"), make([]byte, bodyBytes))
+}
+
+// loadOwners is what a store does at the start: here a record's header is its
+// owner.
+func loadOwners(d *Dir) {
+	d.Load(func(_ string, header []byte) (string, error) { return string(header), nil })
+}
+
+func TestTheShareOfOneOwnerCountsWholeBlocks(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		bodyBytes, fits int
+	}{
+		{"one byte", 1, 8},
+		{"exactly one block", BlockBytes, 4}, // the header needs a second one
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := t.TempDir()
+			d := openDir(t, path, 16*BlockBytes)
+			d.LimitOwners(8*BlockBytes, 0)
+			for n := range tc.fits {
+				if err := d.PutFor("a", Name("a", strconv.Itoa(n)), []byte("a"), make([]byte, tc.bodyBytes)); err != nil {
+					t.Fatalf("record %d of %d: %v", n+1, tc.fits, err)
+				}
+			}
+			if err := putFor(d, "a", "one more", tc.bodyBytes); !errors.Is(err, ErrOwnerFull) {
+				t.Fatalf("over the owner's share: %v", err)
+			}
+			// A replacement counts once.
+			if err := d.PutFor("a", Name("a", "0"), []byte("a"), make([]byte, tc.bodyBytes)); err != nil {
+				t.Fatalf("a replacement: %v", err)
+			}
+			if err := d.PutFor("b", "b", []byte("b"), make([]byte, tc.bodyBytes)); err != nil {
+				t.Fatalf("another owner is refused: %v", err)
+			}
+			wantOnDisk(t, d)
+			d.root.Close()
+
+			// The same count after a restart, and after a delete.
+			d = openDir(t, path, 16*BlockBytes)
+			d.LimitOwners(8*BlockBytes, 0)
+			loadOwners(d)
+			wantOnDisk(t, d)
+			if err := putFor(d, "a", "one more", tc.bodyBytes); !errors.Is(err, ErrOwnerFull) {
+				t.Fatalf("over the owner's share after a restart: %v", err)
+			}
+			if err := d.Delete(Name("a", "0")); err != nil {
+				t.Fatal(err)
+			}
+			if err := putFor(d, "a", "one more", tc.bodyBytes); err != nil {
+				t.Fatalf("a deleted record still counts: %v", err)
+			}
+			wantOnDisk(t, d)
+		})
+	}
+}
+
+// wantOnDisk checks the sums against the files that are there.
+func wantOnDisk(t *testing.T, d *Dir) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(d.path, "*"+recordSuffix))
+	if err != nil {
 		t.Fatal(err)
 	}
-	d.sizes["broken"] = blockBytes
-
-	seen := map[string]string{}
-	d.Load(func(name string, header []byte) bool {
-		seen[name] = string(header)
-		return name != "old"
-	})
-	if len(seen) != 2 || seen["old"] != "old" || seen["new"] != "new" {
-		t.Fatalf("Load gave %v", seen)
-	}
-	for name, want := range map[string]bool{"old": false, "new": true, "broken": true} {
-		if _, err := os.Stat(d.file(name)); (err == nil) != want {
-			t.Errorf("%s on the disk: %v, want %v", name, err == nil, want)
+	var want int64
+	for _, f := range files {
+		info, err := os.Stat(f)
+		if err != nil {
+			t.Fatal(err)
 		}
+		want += SizeOnDisk(info.Size())
+	}
+	var owned int64
+	records := 0
+	for _, u := range d.owners {
+		owned += u.bytes
+		records += u.records
+	}
+	if d.used != want || owned != want || records != len(files) {
+		t.Fatalf("counted %d bytes, %d of owners in %d records; on the disk are %d bytes in %d", d.used, owned, records, want, len(files))
+	}
+}
+
+func TestTheNumberOfRecordsOfOneOwnerHasALimit(t *testing.T) {
+	d := openDir(t, t.TempDir(), 1<<20)
+	d.LimitOwners(0, 2)
+	for _, name := range []string{"1", "2", "2"} { // the third replaces the second
+		if err := putFor(d, "a", name, 1); err != nil {
+			t.Fatalf("record %s: %v", name, err)
+		}
+	}
+	if err := putFor(d, "a", "3", 1); !errors.Is(err, ErrOwnerRecords) {
+		t.Fatalf("over the number of records: %v", err)
+	}
+	if err := putFor(d, "b", "3", 1); err != nil {
+		t.Fatalf("another owner is refused: %v", err)
+	}
+}
+
+func TestARefusedOrFailedRecordDoesNotCount(t *testing.T) {
+	path := t.TempDir()
+	d := openDir(t, path, 1<<20)
+	d.LimitOwners(2*BlockBytes, 0)
+	if err := putFor(d, "a", "large", 2*BlockBytes); !errors.Is(err, ErrOwnerFull) {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(d.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := putFor(d, "a", "failed", 1); err == nil {
+		t.Fatal("a write without a folder worked")
+	}
+	if d.used != 0 || len(d.owners) != 0 {
+		t.Fatalf("%d bytes and %v still count", d.used, d.owners)
+	}
+}
+
+func TestAFullDiskIsToldApart(t *testing.T) {
+	for _, err := range []error{syscall.ENOSPC, syscall.EDQUOT} {
+		if !noSpaceLeft(&os.PathError{Op: "write", Path: "x", Err: err}) {
+			t.Errorf("%v is not seen as a full disk", err)
+		}
+	}
+	if noSpaceLeft(&os.PathError{Op: "write", Path: "x", Err: syscall.EIO}) {
+		t.Error("a failing disk counts as a full one")
+	}
+}
+
+func TestARecordIsReadPieceByPiece(t *testing.T) {
+	d := openDir(t, t.TempDir(), 1<<20)
+	put(t, d, "a", `{"n":1}`, "first\nsecond")
+	header, body, err := d.Open("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	if string(header) != `{"n":1}` || body.Size != 12 {
+		t.Fatalf("header %q, %d bytes", header, body.Size)
+	}
+	// A delete does not end a reading that has begun.
+	if err := d.Delete("a"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(body); err != nil || string(got) != "first\nsecond" {
+		t.Fatalf("read %q, %v", got, err)
+	}
+	if _, _, err := d.Open("a"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a deleted record: %v", err)
+	}
+}
+
+// captureLog gives the log lines written until the test ends.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var out bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	return &out
+}
+
+func TestADamagedRecordIsNeverGivenOutAndIsSetAside(t *testing.T) {
+	path := t.TempDir()
+	d := openDir(t, path, 1<<20)
+	for _, name := range []string{"whole", "refused", "cut", "longer", "no line", "empty", "no size"} {
+		put(t, d, name, name, "the body")
+	}
+	change := func(name string, change func([]byte) []byte) {
+		data, err := os.ReadFile(d.file(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.file(name), change(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change("cut", func(b []byte) []byte { return b[:len(b)-1] })
+	change("longer", func(b []byte) []byte { return append(b, 'x') })
+	change("no line", func(b []byte) []byte { return b[:3] })
+	change("empty", func([]byte) []byte { return nil })
+	change("no size", func(b []byte) []byte { return b[2:] })
+	damaged := []string{"cut", "longer", "no line", "empty", "no size"}
+	for _, name := range damaged {
+		if header, body, err := d.Get(name); err == nil {
+			t.Errorf("%s is given out as %q %q", name, header, body)
+		}
+	}
+	d.root.Close()
+
+	out := captureLog(t)
+	d = openDir(t, path, 1<<20)
+	d.Load(func(name string, _ []byte) (string, error) {
+		if name == "refused" {
+			return "", errors.New("not one of ours")
+		}
+		return "a", nil
+	})
+	wantOnDisk(t, d)
+	if len(d.records) != 1 || d.Size("whole") == 0 {
+		t.Fatalf("after the start: %v", d.records)
+	}
+	for _, name := range append(damaged, "refused") {
+		if _, err := os.Stat(filepath.Join(d.path, unreadableDir, name+recordSuffix)); err != nil {
+			t.Errorf("%s was not set aside: %v", name, err)
+		}
+	}
+	if lines := strings.Count(out.String(), "\n"); lines != 1 || !strings.Contains(out.String(), "records=6") {
+		t.Fatalf("%d log lines, want one that names 6 records:\n%s", lines, out)
+	}
+}
+
+func TestARecordTheDiskDoesNotGiveNowStays(t *testing.T) {
+	path := t.TempDir()
+	d := openDir(t, path, 1<<20)
+	put(t, d, "a", "{}", "x")
+	// A folder in place of the file opens, and then cannot be read.
+	if err := os.Remove(d.file("a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(d.file("a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	captureLog(t)
+	loadOwners(d)
+	if _, err := os.Stat(d.file("a")); err != nil || d.Size("a") == 0 {
+		t.Fatalf("the record is gone: %v, %d bytes", err, d.Size("a"))
 	}
 }
 
 func TestTwoGatewaysNeverShareAFolder(t *testing.T) {
 	path := t.TempDir()
 	first := open(t, path, 1<<20)
-	if _, err := Open(path, 1<<20); err == nil {
-		t.Fatal("a second gateway opened the same folder")
+	if _, err := Open(path, 1<<20); !errors.Is(err, ErrInUse) {
+		t.Fatalf("a second gateway on the same folder: %v", err)
+	}
+	// The folder is free when its last user has closed it.
+	first.Hold()
+	first.Close()
+	if _, err := Open(path, 1<<20); !errors.Is(err, ErrInUse) {
+		t.Fatalf("while a part of the gateway still holds the folder: %v", err)
 	}
 	first.Close()
 	open(t, path, 1<<20)
+}
+
+// dirOnly keeps a Dir and nothing else, as a store does.
+func dirOnly(t *testing.T, path string) *Dir {
+	t.Helper()
+	root, err := Open(path, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := root.Dir("files", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestAFolderInUseStaysLocked(t *testing.T) {
+	path := t.TempDir()
+	d := dirOnly(t, path)
+	for range 5 {
+		runtime.GC()
+		time.Sleep(5 * time.Millisecond) // a file nobody refers to is closed in the background
+	}
+	if _, err := Open(path, 1<<20); !errors.Is(err, ErrInUse) {
+		t.Fatalf("a second gateway after some time: %v", err)
+	}
+	put(t, d, "a", "{}", "x")
 }
 
 func TestOnlyTheGatewayCanReadTheFolder(t *testing.T) {

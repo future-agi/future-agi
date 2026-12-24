@@ -64,7 +64,7 @@ func batch(t *testing.T, entries ...json.RawMessage) *Batch {
 
 func spendOf(t *testing.T, s Spool, period string) *Spend {
 	t.Helper()
-	raw, err := s.Snapshot(context.Background(), testKey)
+	raw, err := s.Snapshot(context.Background(), nil, testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestKeyNamesHoldNoIDs(t *testing.T) {
 	if err != nil || len(keys) == 0 {
 		t.Fatalf("keys = %v, %v", keys, err)
 	}
-	fixed := regexp.MustCompile(`^` + regexp.QuoteMeta(s.prefix) + `(b|t|d|s|bytes|lease|tomb:(\d+|total))$`)
+	fixed := regexp.MustCompile(`^` + regexp.QuoteMeta(s.prefix) + `(b|t|d|s|bytes|lease|tomb:(\d+|total|ids))$`)
 	for _, k := range keys {
 		if !fixed.MatchString(k) {
 			t.Errorf("key %q is not a fixed name", k)

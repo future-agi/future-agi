@@ -227,6 +227,14 @@ class StartHelpers(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "")
 
+    def test_the_gateway_keeps_its_state_on_the_data_volume(self):
+        setting = re.findall(r"^export AGENTCC_STATE_DIR=.*$", START.read_text(encoding="utf-8"), re.MULTILINE)
+        self.assertEqual(len(setting), 1)
+        show = setting[0] + '; printf %s "$AGENTCC_STATE_DIR"'
+        self.assertEqual(run_bash(show).stdout, "/data/gateway")
+        self.assertEqual(run_bash(show, env={"AGENTCC_STATE_DIR": ""}).stdout, "", "empty turns it off")
+        self.assertEqual(run_bash(show, env={"AGENTCC_STATE_DIR": "/data/x"}).stdout, "/data/x")
+
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can write anywhere")
     def test_an_unwritable_path_stops_the_start_with_its_name(self):
         with tempfile.TemporaryDirectory() as tmp:

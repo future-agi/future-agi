@@ -66,12 +66,7 @@ type Store struct {
 	ttl       time.Duration
 	redis     *redisBackend
 	dir       *dirBackend
-	// cleanAt is when the next write removes what has expired.
-	cleanAt time.Time
 }
-
-// cleanEvery is how often expired responses are removed.
-const cleanEvery = time.Minute
 
 // storeKey is a response's id within the org that stored it ("" is the
 // no-org tenant, not a wildcard).
@@ -193,16 +188,9 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding string, body []byte, refres
 		return false, nil
 	}
 	s.responses[key] = rec
-	clean := now.After(s.cleanAt)
-	if clean {
-		s.cleanAt = now.Add(cleanEvery)
-	}
 	s.mu.Unlock()
 	if s.dir != nil {
 		s.saveOrKeepInMemory(key)
-	}
-	if clean {
-		s.CleanExpired()
 	}
 	return true, nil
 }
@@ -330,27 +318,66 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
+// KeepClean calls CleanExpired at every interval until ctx ends.
+func (s *Store) KeepClean(ctx context.Context, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s.cleanExpired(ctx)
+		}
+	}
+}
+
 // CleanExpired removes expired responses and tombstones. Returns the count removed.
 func (s *Store) CleanExpired() int {
+	return s.cleanExpired(context.Background())
+}
+
+// cleanExpired takes one record at a time, so that no caller waits for it, and
+// stops when ctx ends.
+func (s *Store) cleanExpired(ctx context.Context) int {
 	if s.redis != nil {
 		return 0
 	}
 	now := time.Now()
-	s.mu.Lock()
-	var removed []storeKey
+	s.mu.RLock()
+	var expired []storeKey
 	for k, r := range s.responses {
 		if now.After(r.ExpiresAt) {
+			expired = append(expired, k)
+		}
+	}
+	s.mu.RUnlock()
+
+	removed := 0
+	for _, k := range expired {
+		if ctx.Err() != nil {
+			break
+		}
+		s.mu.Lock()
+		// A new response may have taken the id meanwhile.
+		r := s.responses[k]
+		gone := r != nil && now.After(r.ExpiresAt)
+		if gone {
 			delete(s.responses, k)
-			removed = append(removed, k)
+		}
+		s.mu.Unlock()
+		if !gone {
+			continue
+		}
+		removed++
+		if s.dir != nil {
+			s.removeExpired(k)
 		}
 	}
-	s.mu.Unlock()
-	if s.dir != nil {
-		for _, k := range removed {
-			if err := s.save(k); err != nil {
-				slog.Warn("an expired response cannot be removed from the disk", "error", err)
-			}
+	if s.dir != nil && removed > 0 {
+		if err := s.dir.dir.Sync(); err != nil {
+			slog.Warn("the removal of expired responses may not outlast a power cut", "error", err)
 		}
 	}
-	return len(removed)
+	return removed
 }

@@ -2,21 +2,21 @@ package budget
 
 import (
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 )
 
 // SeedHeldLevel reports the first of a call's levels that the start-up spend
-// seed must have read before it can be checked (OME-1159): a level that
-// blocks past its limit (hard), counts over the seeded period (the node's
-// default period; SeedSpend seeds no other) and has a limit for the call, in
-// total or for one of models. Until the seed succeeds such a level's counter
-// starts from zero, so an exhausted budget would admit again. A soft
-// (warn-only) level, a level of another period and a level the call is not
-// held to are never reported. It reads configuration only, never spend.
-func (t *Tracker) SeedHeldLevel(team string, users []string, keyName string, models []string, tags map[string]string) (level, key string, held bool) {
+// seed must have read before it can be checked: a level that
+// blocks past its limit (hard), counts over a period that is unread and has a
+// limit for the call, in total or for one of models. Until the seed succeeds
+// such a level's counter starts from zero, so an exhausted budget would admit
+// again. A soft (warn-only) level and a level the call is not held to are
+// never reported. It reads configuration only, never spend.
+func (t *Tracker) SeedHeldLevel(unread func(period string) bool, team string, users []string, keyName string, models []string, tags map[string]string) (level, key string, held bool) {
 	holds := func(lb *levelBudget) bool {
-		if lb == nil || !lb.hard || RefusalPeriod(lb.period) != RefusalPeriod(t.defaultPeriod) {
+		if lb == nil || !lb.hard || !unread(lb.period) {
 			return false
 		}
 		if lb.limit > 0 {
@@ -72,15 +72,35 @@ func (t *Tracker) SeedSpend(level, key string, totalSpend float64, modelSpend ma
 // configured levels count over: each needs its own summary read to be seeded
 // at start-up. It reads configuration only, in a fixed order.
 func (t *Tracker) OtherSeedPeriods() []string {
-	seen := map[string]bool{RefusalPeriod(t.defaultPeriod): true}
+	def := RefusalPeriod(t.defaultPeriod)
+	return t.periods(func(lb *levelBudget) bool { return RefusalPeriod(lb.period) != def })
+}
+
+// BlockingPeriods lists the distinct periods of the levels that block past a
+// limit, in total or for a model (SeedHeldLevel can report them).
+func (t *Tracker) BlockingPeriods() []string {
+	return t.periods(func(lb *levelBudget) bool {
+		if !lb.hard || lb.limit > 0 {
+			return lb.hard
+		}
+		for _, limit := range lb.perModel {
+			if limit > 0 {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// periods lists the distinct periods of the configured levels that want
+// accepts, sorted.
+func (t *Tracker) periods(want func(*levelBudget) bool) []string {
 	var out []string
 	add := func(lb *levelBudget) {
-		if lb == nil {
+		if lb == nil || !want(lb) {
 			return
 		}
-		p := RefusalPeriod(lb.period)
-		if !seen[p] {
-			seen[p] = true
+		if p := RefusalPeriod(lb.period); !slices.Contains(out, p) {
 			out = append(out, p)
 		}
 	}
@@ -90,7 +110,7 @@ func (t *Tracker) OtherSeedPeriods() []string {
 			add(lb)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

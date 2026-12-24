@@ -2,15 +2,24 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
+// newStateDirServer gives the folder to a server as main does: nothing else
+// refers to it.
 func newStateDirServer(t *testing.T, upstreamURL, path string, maxBytes int64) (srv *Server, stop func()) {
 	t.Helper()
 	srv, shutdown := newSharedStoreReplica(t, upstreamURL, nil, "test:state-dir:")
@@ -18,13 +27,14 @@ func newStateDirServer(t *testing.T, upstreamURL, path string, maxBytes int64) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { root.Close() })
 	if err := srv.UseStateDir(root); err != nil {
 		t.Fatal(err)
 	}
 	return srv, func() {
-		_ = shutdown()
-		root.Close()
+		t.Helper()
+		if err := shutdown(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -119,14 +129,148 @@ func TestStateDirKeepsBatchesOverARestart(t *testing.T) {
 	}
 }
 
+func TestTheServerHoldsItsStateDirUntilItHasShutDown(t *testing.T) {
+	path := t.TempDir()
+	srv, stop := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)
+	for range 5 {
+		runtime.GC()
+		time.Sleep(5 * time.Millisecond) // a file nobody refers to is closed in the background
+	}
+	if _, err := statedir.Open(path, 1<<20); !errors.Is(err, statedir.ErrInUse) {
+		t.Fatalf("a second gateway on the folder of a running one: %v", err)
+	}
+	srv.onCloseStep = func(step string) {
+		if _, err := statedir.Open(path, 1<<20); !errors.Is(err, statedir.ErrInUse) {
+			t.Errorf("a second gateway during the shutdown (after %s): %v", step, err)
+		}
+	}
+	stop()
+	root, err := statedir.Open(path, 1<<20)
+	if err != nil {
+		t.Fatalf("the next gateway after the shutdown: %v", err)
+	}
+	root.Close()
+}
+
+func uploadedID(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	var file models.FileObject
+	if err := json.Unmarshal(w.Body.Bytes(), &file); err != nil || w.Code != http.StatusOK || file.ID == "" {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	return file.ID
+}
+
+func TestStateDirFileDetailsAreAnsweredWithoutTheDisk(t *testing.T) {
+	path := t.TempDir()
+	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)
+	id := uploadedID(t, uploadFile(t, srv, replicaOwnerToken, []byte("rows")))
+	if err := os.RemoveAll(filepath.Join(path, "files")); err != nil {
+		t.Fatal(err)
+	}
+	var calls sync.WaitGroup
+	for range 20 {
+		calls.Go(func() {
+			if w := doReplicaHTTP(srv, http.MethodGet, "/v1/files/"+id, replicaOwnerToken, nil, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "batch.jsonl") {
+				t.Errorf("details: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+	calls.Wait()
+}
+
+// discardedAnswer takes an answer without keeping it.
+type discardedAnswer struct {
+	header http.Header
+	code   int
+	bytes  int64
+}
+
+func (a *discardedAnswer) Header() http.Header  { return a.header }
+func (a *discardedAnswer) WriteHeader(code int) { a.code = code }
+func (a *discardedAnswer) Write(b []byte) (int, error) {
+	a.bytes += int64(len(b))
+	return len(b), nil
+}
+
+func TestStateDirDownloadIsNotReadIntoMemory(t *testing.T) {
+	const size, atOnce = 32 << 20, 20
+	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", t.TempDir(), 8*size)
+	id := uploadedID(t, uploadFile(t, srv, replicaOwnerToken, make([]byte, size)))
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	var downloads sync.WaitGroup
+	for range atOnce {
+		downloads.Go(func() {
+			req := httptest.NewRequest(http.MethodGet, "/v1/files/"+id+"/content", nil)
+			req.RemoteAddr = "198.51.100.10:42000"
+			req.Header.Set("Authorization", "Bearer "+replicaOwnerToken)
+			answer := &discardedAnswer{header: http.Header{}}
+			srv.httpServer.Handler.ServeHTTP(answer, req)
+			if answer.code != http.StatusOK || answer.bytes != size {
+				t.Errorf("download: %d, %d bytes", answer.code, answer.bytes)
+			}
+			if length := answer.header.Get("Content-Length"); length != strconv.Itoa(size) {
+				t.Errorf("Content-Length %q, want %d", length, size)
+			}
+		})
+	}
+	downloads.Wait()
+	runtime.ReadMemStats(&after)
+	if used := after.TotalAlloc - before.TotalAlloc; used > size/4 {
+		t.Errorf("%d downloads of %d bytes at once took %d bytes of memory", atOnce, size, used)
+	}
+}
+
+func TestStateDirNeverSendsACutOffFile(t *testing.T) {
+	path := t.TempDir()
+	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)
+	id := uploadedID(t, uploadFile(t, srv, replicaOwnerToken, []byte("row 1\nrow 2\n")))
+	record := filepath.Join(path, "files", statedir.Name(id)+".rec")
+	info, err := os.Stat(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(record, info.Size()-3); err != nil {
+		t.Fatal(err)
+	}
+	if w := doReplicaHTTP(srv, http.MethodGet, "/v1/files/"+id+"/content", replicaOwnerToken, nil, nil); w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "row") {
+		t.Errorf("a file that lost its end: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestStateDirManySmallFilesLeaveOthersRoom(t *testing.T) {
+	const block = statedir.BlockBytes
+	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", t.TempDir(), 32*block)
+	uploaded := 0
+	var refused *httptest.ResponseRecorder
+	for refused == nil && uploaded < 100 {
+		if w := uploadFile(t, srv, replicaOwnerToken, []byte("x")); w.Code == http.StatusOK {
+			uploaded++
+		} else {
+			refused = w
+		}
+	}
+	// A quarter of the folder, one block for each file.
+	if uploaded != 8 || refused.Code != http.StatusRequestEntityTooLarge || !strings.Contains(refused.Body.String(), "would exceed 32KB") {
+		t.Errorf("%d files, then %d %s", uploaded, refused.Code, refused.Body)
+	}
+	if w := uploadFile(t, srv, replicaForeignToken, []byte("x")); w.Code != http.StatusOK {
+		t.Errorf("another organization: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestStateDirFullAnswers(t *testing.T) {
-	const block = 4 << 10
-	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", t.TempDir(), 16*block)
-	if w := uploadFile(t, srv, replicaOwnerToken, make([]byte, 5*block)); w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "file_too_large") {
+	const block = statedir.BlockBytes
+	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", t.TempDir(), 32*block)
+	if w := uploadFile(t, srv, replicaOwnerToken, make([]byte, 7*block)); w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "file_too_large") || !strings.Contains(w.Body.String(), "24KB") {
 		t.Errorf("a file over the limit: %d %s", w.Code, w.Body)
 	}
-	if w := uploadFile(t, srv, replicaOwnerToken, make([]byte, 4*block)); w.Code != http.StatusOK {
-		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	for range 2 {
+		if w := uploadFile(t, srv, replicaOwnerToken, make([]byte, 3*block)); w.Code != http.StatusOK {
+			t.Fatalf("upload: %d %s", w.Code, w.Body)
+		}
 	}
 	w := uploadFile(t, srv, replicaOwnerToken, []byte("x"))
 	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "file_storage_full") {
@@ -135,7 +279,12 @@ func TestStateDirFullAnswers(t *testing.T) {
 	if strings.Contains(w.Body.String(), "expire") {
 		t.Errorf("the answer promises that files expire: %s", w.Body)
 	}
-	if w := uploadFile(t, srv, replicaForeignToken, make([]byte, 3*block)); w.Code != http.StatusInsufficientStorage || !strings.Contains(w.Body.String(), "file_storage_full") {
+	for range 2 { // a third organization takes the rest
+		if _, err := srv.handlers.fileStore.UploadErr("gamma", "a", "batch", make([]byte, 3*block)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w := uploadFile(t, srv, replicaForeignToken, []byte("x")); w.Code != http.StatusInsufficientStorage || !strings.Contains(w.Body.String(), "file_storage_full") {
 		t.Errorf("over the gateway's limit: %d %s", w.Code, w.Body)
 	}
 }

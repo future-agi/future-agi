@@ -4,30 +4,40 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
-// tombRecord names the record that holds the tombstones, next to the batches.
-var tombRecord = statedir.Name("tombstones")
+// notesRecord names the record that holds the spendNotes, next to the batches.
+var notesRecord = statedir.Name("tombstones")
 
 // DirStore is the spool in a folder of one gateway, for an install without
 // Redis. It keeps, evicts and counts batches as Store does.
 type DirStore struct {
-	dir    *statedir.Dir
-	period string
-	now    func() time.Time
+	dir     *statedir.Dir
+	refused *statedir.Dir // see KeepRefused
+	period  string
+	now     func() time.Time
 
-	mu      sync.Mutex
+	// turn is held by the one that works in the folder and with the fields
+	// below (run).
+	turn    chan struct{}
 	batches []dirBatch // oldest first
-	// tombs is the spend of evicted batches: period start, then field.
-	tombs map[string]map[string]tomb
+	notes   spendNotes
+	// evicted are the batches that were dropped with their spend kept, as
+	// Waiting named them, and when.
+	evicted map[string]time.Time
+
+	leased atomic.Bool // Acquire
 }
 
 // dirBatch is a batch's header line in the folder. The batch itself follows.
@@ -35,10 +45,24 @@ type dirBatch struct {
 	ID        string    `json:"id"`
 	SpooledAt time.Time `json:"spooled_at"`
 	Records   int       `json:"records"`
+	Attempts  int       `json:"attempts,omitempty"`
+	Unsure    bool      `json:"unsure,omitempty"` // Batch.Unsure
 	ExpireAt  int64     `json:"expire_at"`
 	// Tomb is what the batch's spend becomes when it goes undelivered. It is
 	// on the disk only.
 	Tomb []tombLine `json:"tomb,omitempty"`
+}
+
+// name is what Waiting calls the batch. A part that was delivered changes it.
+func (b dirBatch) name() string { return b.ID + "@" + strconv.Itoa(b.Records) }
+
+// spendNotes is the spend of the batches that were evicted.
+type spendNotes struct {
+	// Spend is by period start, then field.
+	Spend map[string]map[string]tomb `json:"spend"`
+	// Batches are those that Spend already has, although their record may
+	// still be there: a kill or an error came between the two steps.
+	Batches []string `json:"batches"`
 }
 
 type tomb struct {
@@ -47,164 +71,247 @@ type tomb struct {
 }
 
 // NewDirStore opens the spool in dir, with what an earlier gateway left
-// there, for budgets of period.
-func NewDirStore(dir *statedir.Dir, period string) *DirStore {
+// there, for budgets of period. Refused logs go to refused.
+func NewDirStore(dir, refused *statedir.Dir, period string) *DirStore {
 	if period == "" {
 		period = "monthly"
 	}
-	s := &DirStore{dir: dir, period: period, now: time.Now, tombs: map[string]map[string]tomb{}}
-	dir.Load(func(name string, header []byte) bool {
-		if name == tombRecord {
+	s := &DirStore{dir: dir, refused: refused, period: period, now: time.Now, turn: make(chan struct{}, 1),
+		evicted: map[string]time.Time{}}
+	dir.Load(func(name string, header []byte) (owner string, err error) {
+		if name == notesRecord {
 			_, body, err := dir.Get(name)
-			if err == nil {
-				err = json.Unmarshal(body, &s.tombs)
-			}
 			if err != nil {
-				slog.Error("log spool: the spend of dropped batches cannot be read", "error", err)
+				return "", err
 			}
-			return true
+			return "", json.Unmarshal(body, &s.notes)
 		}
 		var b dirBatch
-		if json.Unmarshal(header, &b) == nil && b.ID != "" {
-			b.Tomb = nil
-			s.batches = append(s.batches, b)
+		if err := json.Unmarshal(header, &b); err != nil {
+			return "", err
 		}
-		return true
+		if statedir.Name(b.ID) != name {
+			return "", errors.New("the header is not of this batch")
+		}
+		b.Tomb = nil
+		s.batches = append(s.batches, b)
+		return "", nil
 	})
-	sort.Slice(s.batches, func(i, j int) bool { return s.batches[i].SpooledAt.Before(s.batches[j].SpooledAt) })
+	if s.notes.Spend == nil {
+		s.notes.Spend = map[string]map[string]tomb{}
+	}
+	slices.SortFunc(s.batches, func(a, b dirBatch) int { return a.SpooledAt.Compare(b.SpooledAt) })
+	for _, id := range slices.Clone(s.notes.Batches) {
+		if err := s.evict(id); err != nil {
+			slog.Error("log spool: a dropped batch cannot be removed", "error", err)
+		}
+	}
 	return s
 }
 
-// Put spools a sealed batch. When there is no room, the oldest batches go;
-// their spend stays as tombstones.
-func (s *DirStore) Put(_ context.Context, b *Batch) (evictedBatches, evictedRecords int, err error) {
-	m := metaOf(s.period, b)
-	entry := dirBatch{ID: b.ID, SpooledAt: b.SpooledAt, Records: len(b.Entries), ExpireAt: m.ExpireAt, Tomb: m.Tomb}
-	header, err := json.Marshal(entry)
-	if err != nil {
-		return 0, 0, err
+// run does work when it is the caller's turn, and returns when the work is
+// done or ctx ends: a disk that does not answer holds nobody up for longer.
+// Work that ctx left behind goes on, and keeps the turn until it is done.
+func run[T any](ctx context.Context, s *DirStore, work func() (T, error)) (T, error) {
+	var none T
+	select {
+	case s.turn <- struct{}{}:
+	case <-ctx.Done():
+		return none, fmt.Errorf("the folder of the log spool is busy: %w", ctx.Err())
 	}
-	body, err := json.Marshal(b)
-	if err != nil {
-		return 0, 0, err
+	type result struct {
+		value T
+		err   error
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for {
-		err = s.dir.Put(statedir.Name(b.ID), header, body)
-		if !errors.Is(err, statedir.ErrFull) {
-			break
-		}
-		if len(s.batches) == 0 {
-			return evictedBatches, evictedRecords, ErrTooLarge
-		}
-		oldest := s.batches[0]
-		if err := s.remove(oldest.ID, true); err != nil {
-			return evictedBatches, evictedRecords, err
-		}
-		evictedBatches++
-		evictedRecords += oldest.Records
+	done := make(chan result, 1)
+	go func() {
+		defer func() { <-s.turn }()
+		value, err := work()
+		done <- result{value, err}
+	}()
+	select {
+	case r := <-done:
+		return r.value, r.err
+	case <-ctx.Done():
+		return none, fmt.Errorf("the folder of the log spool does not answer: %w", ctx.Err())
 	}
-	if err != nil {
-		return evictedBatches, evictedRecords, err
-	}
-	entry.Tomb = nil
-	s.batches = append(s.batches, entry)
-	return evictedBatches, evictedRecords, nil
 }
 
-// remove takes a batch off the disk. With keepSpend its spend moves to the
-// tombstones first, so that a kill in between counts it twice, not never.
-func (s *DirStore) remove(id string, keepSpend bool) error {
-	i := s.index(id)
-	if i < 0 {
-		return nil
+func (s *DirStore) encode(b *Batch) (entry dirBatch, header, body []byte, err error) {
+	m := metaOf(s.period, b)
+	entry = dirBatch{ID: b.ID, SpooledAt: b.SpooledAt, Records: len(b.Entries), Attempts: b.Attempts, Unsure: b.Unsure, ExpireAt: m.ExpireAt, Tomb: m.Tomb}
+	if header, err = json.Marshal(entry); err != nil {
+		return entry, nil, nil, err
 	}
-	var unsaved error
-	if keepSpend {
-		header, _, err := s.dir.Get(statedir.Name(id))
-		var b dirBatch
-		if err == nil {
-			err = json.Unmarshal(header, &b)
+	entry.Tomb = nil
+	body, err = json.Marshal(b)
+	return entry, header, body, err
+}
+
+// Put spools a sealed batch, in place of one with its id. When the folder has
+// no room, the oldest batches go; their spend stays in the notes. A disk
+// without room is an error, and no batch goes for it.
+func (s *DirStore) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRecords int, err error) {
+	entry, header, body, err := s.encode(b)
+	if err != nil {
+		return 0, 0, err
+	}
+	// Before any batch goes for it.
+	if statedir.RecordSize(header, body)+s.dir.Size(notesRecord) > s.dir.MaxBytes() {
+		return 0, 0, ErrTooLarge
+	}
+	type evicted struct{ batches, records int }
+	gone, err := run(ctx, s, func() (gone evicted, err error) {
+		for {
+			err = s.dir.Put(statedir.Name(b.ID), header, body)
+			if !errors.Is(err, statedir.ErrFull) {
+				break
+			}
+			i := slices.IndexFunc(s.batches, func(old dirBatch) bool { return old.ID != b.ID })
+			if i < 0 {
+				return gone, ErrTooLarge
+			}
+			oldest := s.batches[i]
+			if err := s.evict(oldest.ID); err != nil {
+				return gone, err
+			}
+			gone.batches++
+			gone.records += oldest.Records
 		}
 		if err != nil {
-			slog.Error("log spool: the spend of a dropped batch cannot be read", "error", err)
+			return gone, err
 		}
-		s.bury(b.Tomb)
-		unsaved = s.saveTombs()
+		s.forget(b.ID)
+		s.batches = append(s.batches, entry)
+		return gone, nil
+	})
+	return gone.batches, gone.records, err
+}
+
+// evict takes a batch off the disk and keeps its spend in the notes. The notes
+// name the batch, so that a repeat after an error or a kill counts it once.
+func (s *DirStore) evict(id string) error {
+	var unsaved error
+	if !slices.Contains(s.notes.Batches, id) {
+		s.bury(s.tombOf(id))
+		s.notes.Batches = append(s.notes.Batches, id)
+		unsaved = s.saveNotes()
+		if unsaved != nil && !errors.Is(unsaved, statedir.ErrFull) && !errors.Is(unsaved, statedir.ErrDiskFull) {
+			return unsaved
+		}
 	}
-	if err := s.dir.Delete(statedir.Name(id)); err != nil {
+	if i := slices.IndexFunc(s.batches, func(b dirBatch) bool { return b.ID == id }); i >= 0 {
+		maps.DeleteFunc(s.evicted, func(_ string, at time.Time) bool { return s.now().Sub(at) > time.Hour })
+		s.evicted[s.batches[i].name()] = s.now()
+	}
+	if err := s.remove(id); err != nil {
 		return err
 	}
-	s.batches = append(s.batches[:i], s.batches[i+1:]...)
+	s.notes.Batches = slices.DeleteFunc(s.notes.Batches, func(noted string) bool { return noted == id })
 	if unsaved != nil {
-		// A full folder has room for them now.
-		if err := s.saveTombs(); err != nil {
+		// There is room for them now.
+		if err := s.saveNotes(); err != nil {
 			slog.Error("log spool: the spend of dropped batches is kept in memory only", "error", err)
 		}
 	}
 	return nil
 }
 
-func (s *DirStore) index(id string) int {
-	for i := range s.batches {
-		if s.batches[i].ID == id {
-			return i
-		}
+func (s *DirStore) tombOf(id string) []tombLine {
+	header, body, err := s.dir.Open(statedir.Name(id))
+	var b dirBatch
+	if err == nil {
+		body.Close()
+		err = json.Unmarshal(header, &b)
 	}
-	return -1
+	if err != nil {
+		slog.Error("log spool: the spend of a dropped batch cannot be read", "error", err)
+	}
+	return b.Tomb
+}
+
+func (s *DirStore) remove(id string) error {
+	if err := s.dir.Delete(statedir.Name(id)); err != nil {
+		return err
+	}
+	s.forget(id)
+	return nil
+}
+
+func (s *DirStore) forget(id string) {
+	s.batches = slices.DeleteFunc(s.batches, func(b dirBatch) bool { return b.ID == id })
 }
 
 func (s *DirStore) bury(lines []tombLine) {
 	now := s.now().UnixMilli()
-	for suffix, fields := range s.tombs {
-		for field, t := range fields {
-			if t.ExpireMs <= now {
-				delete(fields, field)
-			}
-		}
+	for suffix, fields := range s.notes.Spend {
+		maps.DeleteFunc(fields, func(_ string, t tomb) bool { return t.ExpireMs <= now })
 		if len(fields) == 0 {
-			delete(s.tombs, suffix)
+			delete(s.notes.Spend, suffix)
 		}
 	}
 	for _, l := range lines {
-		if s.tombs[l.Suffix] == nil {
-			s.tombs[l.Suffix] = map[string]tomb{}
+		if s.notes.Spend[l.Suffix] == nil {
+			s.notes.Spend[l.Suffix] = map[string]tomb{}
 		}
-		t := s.tombs[l.Suffix][l.Field]
+		t := s.notes.Spend[l.Suffix][l.Field]
 		t.Cost += l.Cost
 		t.ExpireMs = max(t.ExpireMs, l.ExpireMs)
-		s.tombs[l.Suffix][l.Field] = t
+		s.notes.Spend[l.Suffix][l.Field] = t
 	}
 }
 
-func (s *DirStore) saveTombs() error {
-	body, err := json.Marshal(s.tombs)
+func (s *DirStore) saveNotes() error {
+	body, err := json.Marshal(s.notes)
 	if err != nil {
 		return err
 	}
-	return s.dir.Put(tombRecord, []byte("{}"), body)
+	return s.dir.Put(notesRecord, []byte("{}"), body)
 }
 
-// Oldest returns up to n batches, oldest first.
-func (s *DirStore) Oldest(_ context.Context, n int) ([]Stored, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	oldest := s.batches[:min(n, len(s.batches))]
-	out := make([]Stored, 0, len(oldest))
-	for _, b := range oldest {
-		st, err := s.read(b)
-		if err != nil {
-			return nil, err
+// Oldest returns up to n batches, oldest first. One that the disk does not give
+// is passed over: the others do not wait for it.
+func (s *DirStore) Oldest(ctx context.Context, n int) ([]Stored, error) {
+	return s.first(ctx, n, func(dirBatch) bool { return true })
+}
+
+// Unsure returns up to n batches that the webhook may have.
+func (s *DirStore) Unsure(ctx context.Context, n int, skip func(id string) bool) ([]Stored, error) {
+	sent := true // the batches so far were all sent before
+	return s.first(ctx, n, func(b dirBatch) bool {
+		if skip(b.ID) {
+			return false
 		}
-		out = append(out, st)
-	}
-	return out, nil
+		unsure := sent || b.Unsure
+		sent = sent && b.Attempts > 0
+		return unsure
+	})
+}
+
+// first reads the first n batches that want accepts.
+func (s *DirStore) first(ctx context.Context, n int, want func(dirBatch) bool) ([]Stored, error) {
+	return run(ctx, s, func() ([]Stored, error) {
+		var out []Stored
+		for _, b := range s.batches {
+			if len(out) == n || ctx.Err() != nil {
+				break
+			}
+			if !want(b) {
+				continue
+			}
+			if st, err := s.read(b); err != nil {
+				slog.Warn("log spool: a batch cannot be read now", "records", b.Records, "error", err)
+			} else {
+				out = append(out, st)
+			}
+		}
+		return out, nil
+	})
 }
 
 func (s *DirStore) read(entry dirBatch) (Stored, error) {
 	_, body, err := s.dir.Get(statedir.Name(entry.ID))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, statedir.ErrDamaged) {
 		return Stored{}, err
 	}
 	st := Stored{ID: entry.ID, ExpireAt: time.Unix(entry.ExpireAt, 0)}
@@ -212,86 +319,165 @@ func (s *DirStore) read(entry dirBatch) (Stored, error) {
 	if err := json.Unmarshal(body, &b); err != nil || b.ID != entry.ID {
 		st.Corrupt = true
 	} else {
+		b.Unsure = entry.Unsure
 		st.Batch = &b
 	}
 	return st, nil
 }
 
 // Stats reads the spool's size and the age of its oldest batch.
-func (s *DirStore) Stats(context.Context) (Stats, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st := Stats{Pending: int64(len(s.batches))}
-	for _, b := range s.batches {
-		st.Bytes += s.dir.Size(statedir.Name(b.ID))
-	}
-	if len(s.batches) > 0 {
-		st.Oldest = s.batches[0].SpooledAt
-	}
-	return st, nil
+func (s *DirStore) Stats(ctx context.Context) (Stats, error) {
+	return run(ctx, s, func() (Stats, error) {
+		st := Stats{Pending: int64(len(s.batches))}
+		for _, b := range s.batches {
+			st.Bytes += s.dir.Size(statedir.Name(b.ID))
+		}
+		if len(s.batches) > 0 {
+			st.Oldest = s.batches[0].SpooledAt
+		}
+		return st, nil
+	})
 }
 
-// Snapshot is the spend of the undelivered batches and of the evicted ones.
-func (s *DirStore) Snapshot(_ context.Context, keys ...[]byte) (*Raw, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	start := PeriodStart(s.period, s.now())
+// Period is the budget period the spool counts for.
+func (s *DirStore) Period() string { return s.period }
+
+// Waiting names the batches that wait to be delivered.
+func (s *DirStore) Waiting(ctx context.Context) ([]string, error) {
+	return run(ctx, s, func() ([]string, error) {
+		names := make([]string, len(s.batches))
+		for i, b := range s.batches {
+			names[i] = b.name()
+		}
+		return names, nil
+	})
+}
+
+// Snapshot is the spend of the undelivered batches and of the evicted ones. A
+// batch that cannot be read or is not sealed with one of keys has none, but it
+// waits like the others (Waiting).
+func (s *DirStore) Snapshot(ctx context.Context, last *Raw, keys ...[]byte) (*Raw, error) {
+	var batches map[string]dirBatch // of the last look, by name
+	look := func(ctx context.Context) (*Raw, error) {
+		return run(ctx, s, func() (*Raw, error) {
+			r := s.look()
+			batches = make(map[string]dirBatch, len(s.batches))
+			for _, b := range s.batches {
+				batches[b.name()] = b
+			}
+			return r, nil
+		})
+	}
+	// Not in the turn: a flush that spools must not wait for all of it.
+	return snapshot(ctx, last, look, func(ctx context.Context, names []string) (map[string][]SpendLine, error) {
+		lines := map[string][]SpendLine{}
+		for _, name := range names {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			st, err := s.read(batches[name])
+			if err != nil {
+				slog.Warn("log spool: a batch cannot be read, and its spend does not count", "records", batches[name].Records, "error", err)
+			}
+			lines[name] = countedSpend(st.Batch, keys)
+		}
+		return lines, nil
+	})
+}
+
+// look is what the folder holds now. The spend of a batch that is noted already is
+// in Tombs, so the batch counts as dropped although it is still there.
+func (s *DirStore) look() *Raw {
+	r := &Raw{Tombs: map[string]float64{}, TombStart: PeriodStart(s.period, s.now()), dropped: slices.Collect(maps.Keys(s.evicted))}
 	suffix := "total"
 	if s.period != "total" {
-		suffix = strconv.FormatInt(start.Unix(), 10)
+		suffix = strconv.FormatInt(r.TombStart.Unix(), 10)
 	}
-	tombs := map[string]float64{}
-	for field, t := range s.tombs[suffix] {
-		tombs[field] = t.Cost
+	for field, t := range s.notes.Spend[suffix] {
+		r.Tombs[field] = t.Cost
 	}
-	c := rawCount{raw: &Raw{Tombs: tombs, TombStart: start}, seen: map[seenKey]bool{}, keys: keys}
-	for _, b := range s.batches { // one at a time: together they can be large
-		st, err := s.read(b)
-		if err != nil {
-			return nil, err
+	for _, b := range s.batches {
+		if slices.Contains(s.notes.Batches, b.ID) {
+			r.dropped = append(r.dropped, b.name())
+		} else {
+			r.waiting = append(r.waiting, b.name())
 		}
-		c.add(st)
 	}
-	return c.raw, nil
+	return r
 }
 
-// Acquire always gives the lease: a folder has one gateway, and a gateway
-// drains from one goroutine.
+// KeepRefused stores the entries for the operator. Nothing reads them again.
+func (s *DirStore) KeepRefused(ctx context.Context, entries []json.RawMessage) (string, error) {
+	body, err := json.Marshal(entries)
+	if err != nil {
+		return "", err
+	}
+	header, err := json.Marshal(map[string]any{"refused_at": s.now().UTC(), "records": len(entries)})
+	if err != nil {
+		return "", err
+	}
+	return run(ctx, s, func() (string, error) {
+		return s.refused.Path(), s.refused.Put(statedir.Name(string(body)), header, body)
+	})
+}
+
+// Acquire gives the lease to one at a time. It has no end of its own: a folder has
+// one gateway, and the lease ends with it.
 func (s *DirStore) Acquire(context.Context) (Lease, error) {
-	return dirLease{s}, nil
+	if s.leased.Swap(true) {
+		return nil, nil
+	}
+	return &dirLease{store: s}, nil
 }
 
-type dirLease struct{ store *DirStore }
-
-func (l dirLease) Renew(context.Context) bool { return true }
-func (l dirLease) Release(context.Context)    {}
-
-func (l dirLease) remove(id string, keepSpend bool) error {
-	l.store.mu.Lock()
-	defer l.store.mu.Unlock()
-	return l.store.remove(id, keepSpend)
+type dirLease struct {
+	store   *DirStore
+	release sync.Once
 }
 
-func (l dirLease) Delivered(_ context.Context, id string) error { return l.remove(id, false) }
-func (l dirLease) Remove(_ context.Context, id string) error    { return l.remove(id, false) }
-func (l dirLease) Drop(_ context.Context, id string) error      { return l.remove(id, false) }
-func (l dirLease) Evict(_ context.Context, id string) error     { return l.remove(id, true) }
+func (l *dirLease) Renew(context.Context) bool { return true }
+func (l *dirLease) Release(context.Context) {
+	l.release.Do(func() { l.store.leased.Store(false) })
+}
 
-// Update rewrites a batch (its attempts, resealed).
-func (l dirLease) Update(_ context.Context, b *Batch) error {
-	s := l.store
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.index(b.ID) < 0 {
+func (l *dirLease) do(ctx context.Context, work func(s *DirStore) error) error {
+	_, err := run(ctx, l.store, func() (struct{}, error) { return struct{}{}, work(l.store) })
+	return err
+}
+
+// Delivered removes a batch that the webhook took.
+func (l *dirLease) Delivered(ctx context.Context, id string) error {
+	return l.do(ctx, func(s *DirStore) error { return s.remove(id) })
+}
+
+// Remove removes a batch without its spend.
+func (l *dirLease) Remove(ctx context.Context, id string) error {
+	return l.do(ctx, func(s *DirStore) error { return s.remove(id) })
+}
+
+// Drop is Remove: a batch whose MAC failed is never counted.
+func (l *dirLease) Drop(ctx context.Context, id string) error { return l.Remove(ctx, id) }
+
+// Evict removes a batch that has to go undelivered and keeps its spend.
+func (l *dirLease) Evict(ctx context.Context, id string) error {
+	return l.do(ctx, func(s *DirStore) error { return s.evict(id) })
+}
+
+// Update rewrites a batch: its attempts, or what is left of it, resealed.
+func (l *dirLease) Update(ctx context.Context, b *Batch) error {
+	entry, header, body, err := l.store.encode(b)
+	if err != nil {
+		return err
+	}
+	return l.do(ctx, func(s *DirStore) error {
+		i := slices.IndexFunc(s.batches, func(old dirBatch) bool { return old.ID == b.ID })
+		if i < 0 {
+			return nil
+		}
+		if err := s.dir.Put(statedir.Name(b.ID), header, body); err != nil {
+			return err
+		}
+		s.batches[i] = entry
 		return nil
-	}
-	header, _, err := s.dir.Get(statedir.Name(b.ID))
-	if err != nil {
-		return err
-	}
-	body, err := json.Marshal(b)
-	if err != nil {
-		return err
-	}
-	return s.dir.Put(statedir.Name(b.ID), header, body)
+	})
 }

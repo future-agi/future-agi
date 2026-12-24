@@ -1,0 +1,623 @@
+package logging
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/logspool"
+)
+
+// pickyWebhook refuses a batch that holds a log it does not like, and keeps
+// the ids of those it took.
+type pickyWebhook struct {
+	*httptest.Server
+	mu     sync.Mutex
+	refuse func(ids []string, bytes int) (status int, code string) // 0 takes it
+	sends  int
+	taken  []string
+}
+
+func newPickyWebhook(t *testing.T, refuse func(ids []string, bytes int) (int, string)) *pickyWebhook {
+	t.Helper()
+	wh := &pickyWebhook{refuse: refuse}
+	wh.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var batch struct {
+			Logs []struct {
+				RequestID string `json:"request_id"`
+			} `json:"logs"`
+		}
+		_ = json.Unmarshal(body, &batch)
+		var ids []string
+		for _, l := range batch.Logs {
+			ids = append(ids, l.RequestID)
+		}
+		wh.mu.Lock()
+		defer wh.mu.Unlock()
+		wh.sends++
+		if status, code := wh.refuse(ids, len(body)); status != 0 {
+			w.WriteHeader(status)
+			fmt.Fprintf(w, `{"status":false,"code":%q}`, code)
+			return
+		}
+		wh.taken = append(wh.taken, ids...)
+	}))
+	t.Cleanup(wh.Close)
+	return wh
+}
+
+func (wh *pickyWebhook) setRefuse(refuse func(ids []string, bytes int) (int, string)) {
+	wh.mu.Lock()
+	defer wh.mu.Unlock()
+	wh.refuse = refuse
+}
+
+func (wh *pickyWebhook) got() (sends int, taken []string) {
+	wh.mu.Lock()
+	defer wh.mu.Unlock()
+	taken = slices.Clone(wh.taken)
+	slices.Sort(taken)
+	return wh.sends, taken
+}
+
+func takeAll([]string, int) (int, string) { return 0, "" }
+
+// spoolLogs puts one batch with a log for each id into store.
+func spoolLogs(t *testing.T, f *LogFlusher, ids ...string) {
+	t.Helper()
+	var records []TraceRecord
+	for _, id := range ids {
+		records = append(records, spoolRecord(id))
+	}
+	if left, err := f.spoolRecords(records, nil); err != nil || len(left) != 0 {
+		t.Fatalf("spool: %d left, %v", len(left), err)
+	}
+}
+
+func logIDs(prefix string, n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%s-%04d", prefix, i)
+	}
+	return ids
+}
+
+func TestALogTheWebhookCallsMalformedDoesNotHoldTheOthersUp(t *testing.T) {
+	path := t.TempDir()
+	store := folderSpoolIn(t, path)
+	wh := newPickyWebhook(t, refuseLog("bad", http.StatusBadRequest, invalidLogBatch))
+	f := spooledFlusher(t, wh.URL, store, 5000)
+	good := logIDs("req", 99)
+	spoolLogs(t, f, slices.Insert(slices.Clone(good), 40, "bad")...)
+	spoolLogs(t, f, "next") // a batch behind it
+	f.drain(context.Background())
+
+	if got := pending(t, store); got != 0 {
+		t.Errorf("%d batches still wait", got)
+	}
+	if _, taken := wh.got(); !slices.Equal(taken, append([]string{"next"}, good...)) {
+		t.Errorf("the webhook took %d logs, want the other 100, each once", len(taken))
+	}
+	files, _ := filepath.Glob(filepath.Join(path, "logs-refused", "*.rec"))
+	if len(files) != 1 {
+		t.Fatalf("%d files in the folder for refused logs, want 1", len(files))
+	}
+	if raw, err := os.ReadFile(files[0]); err != nil || !strings.Contains(string(raw), `"request_id":"bad"`) || strings.Contains(string(raw), "req-") {
+		t.Errorf("the refused log is not the one that was kept: %s", raw)
+	}
+	if f.Dropped() != 1 {
+		t.Errorf("dropped = %d, want 1", f.Dropped())
+	}
+}
+
+func refuseLog(id string, status int, code string) func([]string, int) (int, string) {
+	return func(ids []string, _ int) (int, string) {
+		if slices.Contains(ids, id) {
+			return status, code
+		}
+		return 0, ""
+	}
+}
+
+// later makes the time pass that refused batches wait for their next send.
+func later(f *LogFlusher) {
+	for id, r := range f.refusals {
+		r.at = r.at.Add(-r.wait)
+		f.refusals[id] = r
+	}
+}
+
+// Any other refusal does not say that the log is at fault, so the log is kept.
+func TestALogTheWebhookRefusesWaitsAndDoesNotHoldTheOthersUp(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			store := folderSpool(t)
+			wh := newPickyWebhook(t, refuseLog("bad", status, "invalid"))
+			f := spooledFlusher(t, wh.URL, store, 5000)
+			good := logIDs("req", 99)
+			spoolLogs(t, f, slices.Insert(slices.Clone(good), 40, "bad")...)
+			spoolLogs(t, f, "next")
+			f.drain(context.Background())
+			sends, taken := wh.got()
+			if !slices.Equal(taken, append([]string{"next"}, good...)) || pending(t, store) != 1 || f.Dropped() != 0 {
+				t.Fatalf("the webhook took %d logs, %d batches wait, %d logs dropped; want the 100 others taken and the one kept",
+					len(taken), pending(t, store), f.Dropped())
+			}
+
+			f.drain(context.Background())
+			if again, _ := wh.got(); again != sends {
+				t.Errorf("the refused log was sent again at once")
+			}
+			var waits []time.Duration
+			for range 8 {
+				later(f)
+				f.drain(context.Background())
+				for _, r := range f.refusals {
+					waits = append(waits, r.wait)
+				}
+			}
+			if last := waits[len(waits)-1]; last != refusedMaxWait || waits[0] != 2*refusedWait {
+				t.Errorf("it waits %v, want longer and longer up to %v", waits, refusedMaxWait)
+			}
+
+			wh.setRefuse(takeAll)
+			later(f)
+			f.drain(context.Background())
+			if _, taken := wh.got(); !slices.Contains(taken, "bad") || pending(t, store) != 0 || len(f.refusals) != 0 {
+				t.Errorf("not delivered although the webhook takes it now: %d batches wait", pending(t, store))
+			}
+		})
+	}
+}
+
+// Many refused logs ahead of the others.
+func TestRefusedLogsDoNotUseTheDrainUp(t *testing.T) {
+	store := folderSpool(t)
+	wh := newPickyWebhook(t, func(ids []string, _ int) (int, string) {
+		if slices.ContainsFunc(ids, func(id string) bool { return strings.HasPrefix(id, "bad") }) {
+			return http.StatusBadRequest, "invalid"
+		}
+		return 0, ""
+	})
+	f := spooledFlusher(t, wh.URL, store, 5000)
+	for _, id := range logIDs("bad", 50) {
+		spoolLogs(t, f, id)
+	}
+	good := logIDs("req", 30)
+	for _, id := range good {
+		spoolLogs(t, f, id)
+	}
+	for range 20 { // with a call now and then
+		f.Enqueue(spoolRecord("new"))
+		f.flush()
+		f.drain(context.Background())
+	}
+	_, taken := wh.got()
+	taken = slices.DeleteFunc(taken, func(id string) bool { return id == "new" })
+	if !slices.Equal(taken, good) || pending(t, store) != 50 {
+		t.Fatalf("the webhook took %d of the 30 good logs, %d batches wait", len(taken), pending(t, store))
+	}
+}
+
+// While a secret is changed, some replicas of the control plane take a batch
+// and others refuse the same one.
+func TestNoLogIsLostWhileSomeReplicasRefuse(t *testing.T) {
+	for name, open := range map[string]func(*testing.T) logspool.Spool{
+		"folder": func(t *testing.T) logspool.Spool { return folderSpool(t) },
+		"Redis":  func(t *testing.T) logspool.Spool { return spoolForTest(t) },
+	} {
+		for _, size := range []int{1, 7, 50} {
+			t.Run(fmt.Sprintf("%s, batches of %d", name, size), func(t *testing.T) {
+				store := open(t)
+				random := rand.New(rand.NewPCG(1, uint64(size)))
+				wh := newPickyWebhook(t, func([]string, int) (int, string) {
+					if random.IntN(2) == 0 {
+						return http.StatusBadRequest, "invalid"
+					}
+					return 0, ""
+				})
+				f := spooledFlusher(t, wh.URL, store, 5000)
+				want := logIDs("req", 40*size)
+				for ids := range slices.Chunk(want, size) {
+					spoolLogs(t, f, ids...)
+				}
+				for range 4 {
+					f.drain(context.Background())
+					later(f)
+				}
+				wh.setRefuse(takeAll)
+				for range 4 {
+					later(f)
+					f.drain(context.Background())
+				}
+				if _, taken := wh.got(); !slices.Equal(taken, want) || pending(t, store) != 0 || f.Dropped() != 0 {
+					t.Fatalf("the webhook took %d of %d logs, %d batches wait, dropped %d", len(taken), len(want), pending(t, store), f.Dropped())
+				}
+			})
+		}
+	}
+}
+
+func TestABatchThatIsTooLargeIsSentInParts(t *testing.T) {
+	store := folderSpool(t)
+	wh := newPickyWebhook(t, func(ids []string, _ int) (int, string) {
+		if len(ids) > 10 {
+			return http.StatusRequestEntityTooLarge, ""
+		}
+		return 0, ""
+	})
+	f := spooledFlusher(t, wh.URL, store, 5000)
+	want := logIDs("req", 100)
+	spoolLogs(t, f, want...)
+	f.drain(context.Background())
+	if _, taken := wh.got(); !slices.Equal(taken, want) || pending(t, store) != 0 || f.Dropped() != 0 {
+		t.Fatalf("taken %d, waiting %d batches, dropped %d", len(taken), pending(t, store), f.Dropped())
+	}
+}
+
+// A webhook that refuses everything, for a wrong secret say, is at fault
+// itself: nothing is given up, and it is not asked for each log.
+func TestAWebhookThatRefusesEverythingLosesNoLog(t *testing.T) {
+	store := folderSpool(t)
+	wh := newPickyWebhook(t, func([]string, int) (int, string) { return http.StatusBadRequest, "" })
+	f := spooledFlusher(t, wh.URL, store, 5000)
+	f.noteAccepted(1) // a moment ago, with the old secret
+	var want []string
+	for b := range 5 {
+		ids := logIDs(fmt.Sprintf("batch%d", b), 200)
+		spoolLogs(t, f, ids...)
+		want = append(want, ids...)
+	}
+	f.drain(context.Background())
+	if sends, _ := wh.got(); sends > 40 {
+		t.Errorf("one drain sent %d times", sends)
+	}
+	f.drain(context.Background())
+	wh.setRefuse(takeAll)
+	f.drain(context.Background())
+	if _, taken := wh.got(); !slices.Equal(taken, want) || f.Dropped() != 0 {
+		t.Fatalf("the webhook took %d of %d logs, dropped %d", len(taken), len(want), f.Dropped())
+	}
+}
+
+// A batch of one log says nothing about whose fault the refusal is. What the
+// webhook takes after it does: from then on it is sent less and less often.
+func TestARefusedLogAloneWaitsLongerOnceOthersAreTaken(t *testing.T) {
+	store := folderSpool(t)
+	wh := newPickyWebhook(t, refuseLog("bad", http.StatusBadRequest, ""))
+	f := spooledFlusher(t, wh.URL, store, 100)
+	f.Enqueue(spoolRecord("bad"))
+	f.flush() // refused, and spooled for it
+	sends := func() int { n, _ := wh.got(); return n }
+	for range 2 {
+		before := sends()
+		f.drain(context.Background())
+		if sends() != before+1 {
+			t.Fatal("not sent again although nothing else was taken")
+		}
+	}
+	f.Enqueue(spoolRecord("good"))
+	f.flush()
+	f.drain(context.Background()) // refused once more
+	before := sends()
+	f.drain(context.Background())
+	if sends() != before {
+		t.Error("sent again at once although the webhook takes others")
+	}
+	if pending(t, store) != 1 || f.Dropped() != 0 {
+		t.Fatalf("waiting %d, dropped %d; want the log kept", pending(t, store), f.Dropped())
+	}
+}
+
+// The webhook goes away in the middle of a batch: the parts it took are not
+// sent again.
+func TestABatchIsSentOnFromWhereItStopped(t *testing.T) {
+	store := folderSpool(t)
+	sends := 0
+	wh := newPickyWebhook(t, func(ids []string, _ int) (int, string) {
+		switch sends++; {
+		case len(ids) > 25:
+			return http.StatusRequestEntityTooLarge, ""
+		case sends > 4: // of 100, of 50, two of 25, and no more
+			return http.StatusServiceUnavailable, ""
+		}
+		return 0, ""
+	})
+	f := spooledFlusher(t, wh.URL, store, 5000)
+	want := logIDs("req", 100)
+	spoolLogs(t, f, want...)
+	f.drain(context.Background())
+	if _, taken := wh.got(); len(taken) != 50 || pending(t, store) != 1 {
+		t.Fatalf("taken %d, waiting %d batches", len(taken), pending(t, store))
+	}
+	wh.setRefuse(takeAll)
+	f.drain(context.Background())
+	if _, taken := wh.got(); !slices.Equal(taken, want) {
+		t.Fatalf("the webhook took %d logs, want each of the 100 once", len(taken))
+	}
+}
+
+// Thousands of logs wait when the gateway stops: in the buffer, and beside it.
+func TestTheStopSpoolsBatchesThatTheWebhookTakes(t *testing.T) {
+	store := folderSpool(t)
+	wh := newSpoolWebhook(t, http.StatusServiceUnavailable)
+	f := NewLogFlusher(wh.URL, spoolTestSecret, time.Hour, 1500)
+	f.SetSpool(store, spoolTestKey)
+	finalFlushRetryWaitBefore := finalFlushRetryWait
+	finalFlushRetryWait = time.Millisecond
+	t.Cleanup(func() { finalFlushRetryWait = finalFlushRetryWaitBefore })
+	want := logIDs("req", 5500) // 3,000 in the buffer, 2,500 in the spill
+	for _, id := range want {
+		f.Enqueue(spoolRecord(id))
+	}
+	f.Close(context.Background())
+
+	batches, err := store.Oldest(context.Background(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spooled := 0
+	for _, st := range batches {
+		body, err := st.Batch.Body()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Batch.Entries) > logspool.MaxBatchEntries || len(body) > logspool.MaxBatchBytes+1<<10 {
+			t.Errorf("a batch of %d logs and %d bytes", len(st.Batch.Entries), len(body))
+		}
+		spooled += len(st.Batch.Entries)
+	}
+	if spooled != len(want) || f.Dropped() != 0 {
+		t.Fatalf("spooled %d of %d logs, dropped %d", spooled, len(want), f.Dropped())
+	}
+}
+
+func waitUntil(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not reached: %s", what)
+		}
+	}
+}
+
+func TestALogThatCannotBeEncodedDoesNotCostTheOthers(t *testing.T) {
+	store := folderSpool(t)
+	f := spooledFlusher(t, newSpoolWebhook(t, http.StatusUnauthorized).URL, store, 100)
+	bad := spoolRecord("bad")
+	bad.Timestamp = time.Date(10001, 1, 1, 0, 0, 0, 0, time.UTC) // JSON has no such year
+	left, err := f.spoolRecords([]TraceRecord{spoolRecord("req-1"), bad, spoolRecord("req-2")}, nil)
+	if err != nil || len(left) != 0 || f.Dropped() != 1 {
+		t.Fatalf("%d left, %v, dropped %d", len(left), err, f.Dropped())
+	}
+	batches, err := store.Oldest(context.Background(), 1)
+	if err != nil || len(batches) != 1 || len(batches[0].Batch.Entries) != 2 {
+		t.Fatalf("spooled %+v, %v; want the two others", batches, err)
+	}
+}
+
+// fullDisk is a spool whose disk has no room for now.
+type fullDisk struct {
+	logspool.Spool
+	full bool
+}
+
+func (s *fullDisk) Put(ctx context.Context, b *logspool.Batch) (int, int, error) {
+	if s.full {
+		return 0, 0, errors.New("no space left on device")
+	}
+	return s.Spool.Put(ctx, b)
+}
+
+func TestLogsTheSpoolCannotTakeNowWaitForItsNextWrite(t *testing.T) {
+	store := &fullDisk{Spool: folderSpool(t), full: true}
+	wh := newSpoolWebhook(t, http.StatusUnauthorized)
+	f := spooledFlusher(t, wh.URL, store, 100)
+	f.Enqueue(spoolRecord("req-1"))
+	f.flush()
+	f.flush()
+	if f.Dropped() != 0 || pending(t, store) != 0 {
+		t.Fatalf("dropped %d, spooled %d batches while the disk is full", f.Dropped(), pending(t, store))
+	}
+	store.full = false
+	f.flush()
+	if got := pending(t, store); got != 1 {
+		t.Fatalf("spooled batches = %d once there is room, want 1", got)
+	}
+}
+
+// The disk is full or read-only, and the webhook is back.
+func TestLogsTheSpoolCannotTakeAreSentWithTheNextOnes(t *testing.T) {
+	for name, end := range map[string]func(*LogFlusher){
+		"at the next flush": (*LogFlusher).flush,
+		"at the stop":       func(f *LogFlusher) { f.Close(context.Background()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &fullDisk{Spool: folderSpool(t), full: true}
+			wh := newPickyWebhook(t, func([]string, int) (int, string) { return http.StatusServiceUnavailable, "" })
+			f := NewLogFlusher(wh.URL, spoolTestSecret, time.Hour, 100)
+			f.SetSpool(store, spoolTestKey)
+			f.Enqueue(spoolRecord("req-1"))
+			for range maxFlushRetries + 2 {
+				f.flush()
+			}
+			wh.setRefuse(takeAll)
+			f.Enqueue(spoolRecord("req-2"))
+			end(f)
+			if _, taken := wh.got(); !slices.Equal(taken, []string{"req-1", "req-2"}) || f.Dropped() != 0 {
+				t.Fatalf("the webhook took %v, dropped %d", taken, f.Dropped())
+			}
+		})
+	}
+}
+
+func TestLogsTheWebhookMayHaveAreSentAlone(t *testing.T) {
+	store, ctx := folderSpool(t), context.Background()
+	killed := spooledFlusher(t, "http://127.0.0.1:1", store, 100)
+	for _, id := range []string{"oldest", "second", "third"} {
+		spoolLogs(t, killed, id)
+	}
+	path := t.TempDir()
+	want := []string{"oldest"}
+	for i := range 2 * unsureBatches * logspool.MaxBatchEntries / 1000 {
+		want = append(want, fmt.Sprint("recovered-", i))
+	}
+	for _, id := range want[1:] {
+		raw, _ := spoolEntry(spoolRecord(id), nil)
+		openJournal(t, path).Add(id, raw)
+		if got, err := openJournal(t, path).Recover(ctx, store, spoolTestKey); err != nil || got.Logs != 1 { // a batch each
+			t.Fatalf("recovered %+v, %v", got, err)
+		}
+	}
+
+	wh := newPickyWebhook(t, func([]string, int) (int, string) { return http.StatusServiceUnavailable, "" })
+	f := spooledFlusher(t, wh.URL, store, 100)
+	send := func() bool {
+		t.Helper()
+		lease, err := store.Acquire(ctx)
+		if err != nil || lease == nil {
+			t.Fatalf("no lease: %v", err)
+		}
+		defer lease.Release(ctx)
+		return f.SendUnsure(ctx, lease)
+	}
+	if send() || !f.Unsure() {
+		t.Fatal("the webhook took nothing")
+	}
+	wh.setRefuse(takeAll)
+	// The oldest was sent in vain, so a gateway may have been killed while it sent
+	// the second.
+	want = append(want, "second")
+	for range 2 {
+		if !send() || f.Unsure() {
+			t.Fatal("the webhook took everything it was sent")
+		}
+		if _, taken := wh.got(); !slices.Equal(taken, want) {
+			t.Fatalf("the webhook took %v, want what it may have had and no more: %v", taken, want)
+		}
+	}
+	if got := pending(t, store); got != 1 {
+		t.Errorf("%d batches wait, want the third", got)
+	}
+}
+
+// A refusal is an answer: the webhook does not have that log.
+func TestARefusedLogIsNotUncertain(t *testing.T) {
+	store, ctx := folderSpool(t), context.Background()
+	wh := newPickyWebhook(t, func(ids []string, _ int) (int, string) {
+		if slices.Contains(ids, "bad") {
+			return http.StatusBadRequest, "refused"
+		}
+		return 0, ""
+	})
+	f := spooledFlusher(t, wh.URL, store, 100)
+	spoolLogs(t, f, "good", "bad")
+	f.drain(ctx)
+	before, taken := wh.got()
+	if !slices.Equal(taken, []string{"good"}) {
+		t.Fatalf("the webhook took %v", taken)
+	}
+	lease, err := store.Acquire(ctx)
+	if err != nil || lease == nil {
+		t.Fatalf("no lease: %v", err)
+	}
+	defer lease.Release(ctx)
+	if !f.SendUnsure(ctx, lease) || f.Unsure() {
+		t.Error("the refused log counts as uncertain")
+	}
+	if after, _ := wh.got(); after != before {
+		t.Errorf("it was sent %d times more", after-before)
+	}
+}
+
+// The webhook can have a batch before its answer is there.
+func TestABatchOnItsWayIsUncertain(t *testing.T) {
+	store, during := folderSpool(t), false
+	var f *LogFlusher
+	wh := newPickyWebhook(t, func([]string, int) (int, string) { during = f.Unsure(); return 0, "" })
+	f = spooledFlusher(t, wh.URL, store, 100)
+	lease, err := store.Acquire(context.Background())
+	if err != nil || lease == nil {
+		t.Fatalf("no lease: %v", err)
+	}
+	if !f.SendUnsure(context.Background(), lease) || f.Unsure() {
+		t.Fatal("no log waits")
+	}
+	lease.Release(context.Background())
+	spoolLogs(t, f, "one")
+	f.drain(context.Background())
+	if sends, _ := wh.got(); sends != 1 || !during || f.Unsure() {
+		t.Errorf("%d sends, uncertain during it: %v, after it: %v; want 1, true, false", sends, during, f.Unsure())
+	}
+}
+
+// The mark is what a gateway knows of the send after a restart.
+func TestASpooledBatchKeepsThatItsSendGotNoAnswer(t *testing.T) {
+	for status, want := range map[int]bool{http.StatusBadGateway: true, http.StatusServiceUnavailable: false} {
+		store := folderSpool(t)
+		wh := newPickyWebhook(t, func([]string, int) (int, string) { return status, "" })
+		f := spooledFlusher(t, wh.URL, store, 100)
+		spoolLogs(t, f, "one")
+		f.drain(context.Background())
+		batches, err := store.Oldest(context.Background(), 1)
+		if err != nil || len(batches) != 1 || batches[0].Batch == nil {
+			t.Fatalf("%+v, %v", batches, err)
+		}
+		if b := batches[0].Batch; b.Attempts != 1 || b.Unsure != want {
+			t.Errorf("after a %d: %d sends, uncertain %v, want 1 and %v", status, b.Attempts, b.Unsure, want)
+		}
+	}
+}
+
+// What is spooled after a send that got no answer may have arrived.
+func TestWhichSpooledLogsTheWebhookMayHave(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer func(http.ResponseWriter)
+		may    bool
+	}{
+		"no answer":             {func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, true},
+		"504 from a proxy":      {func(w http.ResponseWriter) { w.WriteHeader(http.StatusGatewayTimeout) }, true},
+		"502 from a proxy":      {func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, true},
+		"500":                   {func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }, true},
+		"503":                   {func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }, false},
+		"refused":               {func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadRequest) }, false},
+		"nobody at the address": {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			url := "http://127.0.0.1:1"
+			if tc.answer != nil {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { tc.answer(w) }))
+				t.Cleanup(srv.Close)
+				url = srv.URL
+			}
+			store := folderSpool(t)
+			f := spooledFlusher(t, url, store, 100)
+			f.sure.Store(true)
+			spoolLogs(t, f, "never sent")
+			f.Enqueue(spoolRecord("sent"))
+			for range maxFlushRetries + 1 {
+				f.flush()
+			}
+			batches, err := store.Unsure(context.Background(), 10, func(string) bool { return false })
+			if err != nil || pending(t, store) != 2 {
+				t.Fatalf("%d batches wait, %v", pending(t, store), err)
+			}
+			if may := len(batches) == 2; may != tc.may || f.sure.Load() == tc.may {
+				t.Errorf("the webhook may have it: %v, want %v", may, tc.may)
+			}
+		})
+	}
+}
