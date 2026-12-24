@@ -18,12 +18,19 @@ events that arrive inside the cooldown stay pending and go out together in the
 next email. last_triggered_at is the last real send. A provider failure is
 logged with the alert id and the provider's own text, recorded in last_error as
 one of email_sender's fixed messages (every org Member reads it; the provider's
-text can quote a saved password or API key), and the events stay pending for
-the next tick; nothing here is ever raised into ingestion.
+text can quote a saved password or API key), and the events stay pending for a
+later try (_retry_wait); nothing here is ever raised into ingestion.
+
+A threshold that was in the last email is not recorded again during the cooldown:
+the next email is about one that is still crossed when the cooldown ends. Another
+threshold that is crossed during the cooldown stays pending like any event.
 
 State lives on the alert row (migration 0048_r7_email_alert_state):
 ``dispatch_state = {"pending": {event: {count, first_at, last_at, context}},
-"budget_keys": {key: expires_at}}``. budget.exceeded is recorded once per
+"budget_keys": {key: expires_at}, "retry": {failures, at}, "last_sent": [event]}``.
+retry is there after a failed send: how many failed in a row and when to try
+again. A send that works and an edit of the mail settings empty it. last_sent
+names the events of the last email. budget.exceeded is recorded once per
 budget key per alert (contract K1: the refusal's level and period start, else
 its error code and UTC day; log_ingestion._budget_dedupe_key). A key is kept
 until its period is over (claim_budget_key), so a refusal storm never sends a
@@ -32,6 +39,7 @@ change the alert's updated_at.
 """
 
 import math
+import time
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -67,6 +75,13 @@ START_TIMEOUT_SECONDS = 2
 MAX_BUDGET_KEYS = 2000
 # A key is kept this long past the end of its period (late log deliveries).
 BUDGET_KEY_GRACE = timedelta(days=1)
+# After a failed send the alert waits, twice as long after each further one: a
+# short outage costs minutes, and a wrong password does not lock the mailbox.
+FIRST_RETRY_WAIT = timedelta(minutes=5)
+MAX_RETRY_WAIT = timedelta(minutes=60)
+# An evaluator run starts no new send after this long; one send to a slow mail
+# server can take most of a minute.
+EVALUATOR_SEND_SECONDS = 60
 MAX_ERROR_LENGTH = 1000
 MAX_CONTEXT_VALUE_LENGTH = 500
 
@@ -161,6 +176,8 @@ def _state(alert):
     return {
         "pending": dict(pending) if isinstance(pending, dict) else {},
         "budget_keys": dict(keys) if isinstance(keys, dict) else {},
+        "retry": state.get("retry") or {},
+        "last_sent": state.get("last_sent") or [],
     }
 
 
@@ -298,12 +315,18 @@ def _cooling(alert, now):
     return now < alert.last_triggered_at + timedelta(minutes=alert.cooldown_minutes)
 
 
+def _retry_wait(failures):
+    # The exponent has a limit too: a timedelta overflows after 40 failures.
+    return min(FIRST_RETRY_WAIT * 2 ** min(failures - 1, 4), MAX_RETRY_WAIT)
+
+
 def _claim(alert_id, now):
     """Take an alert's pending events for one send, or None.
 
     The claim empties pending and stamps last_triggered_at in one short
     transaction, so two senders never send the same events and no lock is held
-    while the provider is called. A failed send gives both back (_release).
+    while the provider is called. A failed send gives both back (_release). The
+    failure count is emptied too, so a send that works leaves none.
     """
     with transaction.atomic():
         alert = (
@@ -314,20 +337,27 @@ def _claim(alert_id, now):
         if alert is None:
             return None
         state = _state(alert)
-        if not state["pending"] or _cooling(alert, now):
+        retry = state["retry"]
+        if (
+            not state["pending"]
+            or _cooling(alert, now)
+            or (retry and now < datetime.fromisoformat(retry["at"]))
+        ):
             return None
         pending = state["pending"]
         previous = alert.last_triggered_at
         state["pending"] = {}
+        state["retry"] = {}
+        state["last_sent"] = sorted(pending)
         alert.dispatch_state = state
         alert.last_triggered_at = now
         _write(alert.id, dispatch_state=state, last_triggered_at=now)
-    return alert, pending, previous
+    return alert, pending, previous, retry.get("failures", 0)
 
 
-def _release(alert, pending, previous, now, error):
-    """Give a failed send's events back for the next tick and record the error,
-    as a fixed message (email_sender.public_error)."""
+def _release(alert, pending, previous, failures, now, error):
+    """Give a failed send's events back for a later try and record the error,
+    as a fixed message (email_sender.public_error). ``failures`` counts this one."""
     from agentcc.services.email_sender import public_error
 
     with transaction.atomic():
@@ -348,6 +378,10 @@ def _release(alert, pending, previous, now, error):
                 item.get("last_at") or "",
                 item.get("context") or {},
             )
+        state["retry"] = {
+            "failures": failures,
+            "at": (now + _retry_wait(failures)).isoformat(),
+        }
         _write(
             current.id,
             dispatch_state=state,
@@ -368,7 +402,7 @@ def _send_one(alert_id, now):
     claimed = _claim(alert_id, now)
     if claimed is None:
         return None
-    alert, pending, previous = claimed
+    alert, pending, previous, failures = claimed
     try:
         result = send_alert_digest(alert, pending)
     except Exception as exc:  # never raised past the dispatcher  # noqa: BLE001 - boundary exception handling
@@ -388,7 +422,7 @@ def _send_one(alert_id, now):
             events=sorted(pending),
         )
         return "sent"
-    # Kept for the next tick: _release gives the events back.
+    # Kept for a later try: _release gives the events back.
     logger.warning(
         "email_alert_send_failed",
         alert_id=str(alert.id),
@@ -398,12 +432,13 @@ def _send_one(alert_id, now):
         error=result.get("error"),
         detail=result.get("detail"),
     )
-    _release(alert, pending, previous, now, result.get("error"))
+    _release(alert, pending, previous, failures + 1, now, result.get("error"))
     return "failed"
 
 
-def dispatch_pending(org_id=None, now=None):
-    """Send every active alert's pending events (one org's, or all orgs')."""
+def dispatch_pending(org_id=None, now=None, send_until=None):
+    """Send every active alert's pending events (one org's, or all orgs').
+    Past ``send_until`` (a time.monotonic value) no further send is started."""
     now = now or timezone.now()
     alerts = AgentccEmailAlert.no_workspace_objects.filter(is_active=True)
     if org_id:
@@ -412,6 +447,8 @@ def dispatch_pending(org_id=None, now=None):
     for alert_id, state in alerts.values_list("id", "dispatch_state"):
         if not (isinstance(state, dict) and state.get("pending")):
             continue
+        if send_until is not None and time.monotonic() > send_until:
+            break
         try:
             outcome = _send_one(alert_id, now)
         except Exception:
@@ -515,6 +552,13 @@ def _threshold_events(alert, thresholds, stats, at):
     return events
 
 
+def _open_thresholds(alert, now):
+    """The threshold events to record for the alert now: during the cooldown not
+    the ones that were in the last email."""
+    wanted = set(alert.events or []) & set(THRESHOLD_EVENTS)
+    return wanted - set(_state(alert)["last_sent"]) if _cooling(alert, now) else wanted
+
+
 def evaluate_thresholds(now=None):
     """Record the threshold events each active alert's thresholds cross now."""
     now = now or timezone.now()
@@ -522,9 +566,15 @@ def evaluate_thresholds(now=None):
     alerts = [
         alert
         for alert in AgentccEmailAlert.no_workspace_objects.filter(is_active=True).only(
-            "id", "organization_id", "events", "thresholds"
+            "id",
+            "organization_id",
+            "events",
+            "thresholds",
+            "cooldown_minutes",
+            "last_triggered_at",
+            "dispatch_state",
         )
-        if set(alert.events or []) & set(THRESHOLD_EVENTS)
+        if _open_thresholds(alert, now)
     ]
     stats_cache = {}
     recorded = 0
@@ -534,7 +584,12 @@ def evaluate_thresholds(now=None):
             key = (alert.organization_id, thresholds["window_minutes"])
             if key not in stats_cache:
                 stats_cache[key] = _window_stats(*key, now)
-            events = _threshold_events(alert, thresholds, stats_cache[key], at)
+            open_events = _open_thresholds(alert, now)
+            events = [
+                event
+                for event in _threshold_events(alert, thresholds, stats_cache[key], at)
+                if event["event"] in open_events
+            ]
             if events:
                 recorded += len(_record([alert.id], events))
         except Exception:
@@ -546,5 +601,9 @@ def evaluate_email_alerts(now=None):
     """One tick of the every-minute schedule: evaluate, then send what is pending
     (including what a failed send, a cooldown or a failed start left)."""
     now = now or timezone.now()
+    send_until = time.monotonic() + EVALUATOR_SEND_SECONDS
     evaluated = evaluate_thresholds(now=now)
-    return {"evaluated": evaluated, **dispatch_pending(now=now)}
+    return {
+        "evaluated": evaluated,
+        **dispatch_pending(now=now, send_until=send_until),
+    }

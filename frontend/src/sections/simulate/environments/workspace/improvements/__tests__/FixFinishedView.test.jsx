@@ -836,6 +836,201 @@ describe("FixFinishedView", () => {
     ).toBeNull();
   });
 
+  it("shows a problem-on-our-side banner for fix_sandbox_failed instead of blaming the user", () => {
+    const fix = fixOf("fix-failed", {
+      retryable: true,
+      failure: {
+        code: "fix_sandbox_failed",
+        message: "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set",
+      },
+    });
+    const terminalLog = {
+      kind: "engine",
+      steps: [
+        {
+          id: "failure",
+          label: "Failure",
+          status: "failed",
+          lines: [
+            {
+              id: "ep-failure",
+              level: "error",
+              text: "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set",
+            },
+          ],
+        },
+      ],
+    };
+    renderUi(
+      <FixFinishedView
+        fix={fix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+        fixLog={terminalLog}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "This epoch stopped because of a problem on our side, not your agent. Nothing changed. Retry it.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/something only you can change/i)).toBeNull();
+    expect(
+      screen.queryByText(/AGENT_FIX_E2B_TEMPLATE_REFERENCE/),
+    ).toBeNull();
+    expect(screen.queryByTestId("log-excerpt")).toBeNull();
+  });
+
+  it("preserves the inline log excerpt and View full log for pre-existing OUR_FAILURES such as fix_engine_died", () => {
+    const engineDiedFix = fixOf("fix-failed", {
+      retryable: true,
+      failure: {
+        code: "fix_engine_died",
+        message: "the engine stopped 3 times before it finished",
+      },
+    });
+    renderUi(
+      <FixFinishedView
+        fix={engineDiedFix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+        fixLog={{
+          kind: "engine",
+          steps: [
+            {
+              id: "failure",
+              label: "Failure",
+              status: "failed",
+              lines: [
+                {
+                  id: "ep-failure",
+                  level: "error",
+                  text: "the engine stopped 3 times before it finished",
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("log-excerpt-terminal")).toHaveTextContent(
+      "The engine stopped 3 times before it finished",
+    );
+    expect(
+      screen.getByRole("button", { name: "View full log" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the inline failure message for a user-owned failure (fix_agent_crashed) and keeps View full log for uncoded failures", () => {
+    const userFix = fixOf("fix-failed", {
+      retryable: true,
+      failure: {
+        code: "fix_agent_crashed",
+        message: "the agent exited on start",
+      },
+    });
+    const { unmount } = renderUi(
+      <FixFinishedView
+        fix={userFix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "This epoch stopped on something only you can change: The agent exited on start.",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+
+    const uncodedFix = fixOf("fix-failed", {
+      retryable: true,
+      failure: { code: "", message: "unexpected error" },
+    });
+    renderUi(
+      <FixFinishedView
+        fix={uncodedFix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+        fixLog={{
+          kind: "engine",
+          steps: [
+            {
+              id: "failure",
+              label: "Failure",
+              status: "failed",
+              lines: [
+                { id: "ep-failure", level: "error", text: "unexpected error" },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("log-excerpt-terminal")).toHaveTextContent(
+      "Unexpected error",
+    );
+    expect(
+      screen.getByRole("button", { name: "View full log" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a problem-on-our-side banner for fix_verify_unavailable and fix_recheck_prepare_failed", () => {
+    const verifyFix = fixOf("fix-failed", {
+      request: {
+        verify_change: {
+          candidate_agent_version_id: "v-2",
+          candidate_version_number: 2,
+          number: 1,
+        },
+      },
+      failure: {
+        code: "fix_verify_unavailable",
+        message: "Verification could not be advanced after repeated errors.",
+      },
+    });
+    const { unmount } = renderUi(
+      <FixFinishedView
+        fix={verifyFix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "This verification stopped because of a problem on our side, not your version. Nothing changed.",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+
+    const recheckFix = fixOf("fix-failed", {
+      retryable: false,
+      failure: {
+        code: "fix_recheck_prepare_failed",
+        message: "Could not prepare the saved change on the current agent version.",
+      },
+    });
+    renderUi(
+      <FixFinishedView
+        fix={recheckFix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    expect(
+      screen.getByText(
+        /This epoch stopped because of a problem on our side, not your agent\. Nothing changed\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/something only you can change/i)).toBeNull();
+  });
+
   const view = (fix) =>
     renderUi(
       <FixFinishedView
