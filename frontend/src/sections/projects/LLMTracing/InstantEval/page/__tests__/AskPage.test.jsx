@@ -4541,12 +4541,11 @@ describe("switching project", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
     expect(screen.getByText("Status")).toBeInTheDocument();
 
+    const askButton = await screen.findByRole("button", {
+      name: "Ask Jev about a sample of 1,000 sessions",
+    });
     await act(async () => {
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: "Ask Jev about a sample of 1,000 sessions",
-        }),
-      );
+      fireEvent.click(askButton);
     });
     expect(
       screen.getByText("Start failed on project A"),
@@ -4564,12 +4563,11 @@ describe("switching project", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
       target: { value: "Did project B answer cleanly?" },
     });
+    const askButtonAfterSwitch = await screen.findByRole("button", {
+      name: "Ask Jev about a sample of 1,000 sessions",
+    });
     await act(async () => {
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: "Ask Jev about a sample of 1,000 sessions",
-        }),
-      );
+      fireEvent.click(askButtonAfterSwitch);
     });
     expect(fakes.startAskRun).toHaveBeenCalledTimes(2);
     const lastCall = fakes.startAskRun.mock.calls.at(-1)[0];
@@ -4601,12 +4599,11 @@ describe("switching project", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
     expect(screen.getByText("Status")).toBeInTheDocument();
 
+    const askButton = await screen.findByRole("button", {
+      name: "Ask Jev about a sample of 1,000 sessions",
+    });
     await act(async () => {
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: "Ask Jev about a sample of 1,000 sessions",
-        }),
-      );
+      fireEvent.click(askButton);
     });
     expect(
       screen.getByText("Start failed on project A"),
