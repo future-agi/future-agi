@@ -277,9 +277,9 @@ func (of *orgFailover) target(h *Handlers, targetID, model string) (providers.Pr
 // record records an attempt on targetID that started at started and ended
 // with err, for the org's least-latency and adaptive strategies: a served
 // attempt's latency and success, or a failure. An attempt its caller ended
-// (ctx) records nothing.
+// (ctx) or that was refused before dispatch records nothing.
 func (of *orgFailover) record(ctx context.Context, targetID string, started time.Time, err error) {
-	if models.CallEndedByCaller(ctx, err) {
+	if models.CallEndedByCaller(ctx, err) || routing.DispatchRejection(err) != nil {
 		return
 	}
 	if err != nil {

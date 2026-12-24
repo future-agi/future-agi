@@ -14,6 +14,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
+	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
 // --- Gemini native types ---
@@ -606,7 +607,10 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// `thinking_budget` (int tokens) or `reasoning_effort` (low|medium|high).
 	// includeThoughts is REQUIRED for summaries to be returned. Callers that
 	// pass neither are unaffected — no thinkingConfig, no added latency/cost.
-	if tc := buildThinkingConfig(req.Extra); tc != nil {
+	// Omit thought summaries on Messages calls to Gemini 3 text models so a
+	// thinking part does not commit the SSE stream early and disable retries.
+	includeThoughts := !(req.TranslatedFrom == "anthropic" && anthropictrans.IsGemini3TextModel(req.Model))
+	if tc := buildThinkingConfig(req.Extra, includeThoughts); tc != nil {
 		gc.ThinkingConfig = tc
 	}
 
@@ -671,11 +675,11 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 // extras. Returns nil when the caller did not request thinking, leaving other
 // Gemini traffic untouched. `thinking_budget` (int) maps to thinkingBudget;
 // `reasoning_effort` (low|medium|high|minimal) maps to thinkingLevel.
-func buildThinkingConfig(extra map[string]json.RawMessage) *geminiThinkingConfig {
+func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool) *geminiThinkingConfig {
 	if extra == nil {
 		return nil
 	}
-	tc := &geminiThinkingConfig{IncludeThoughts: true}
+	tc := &geminiThinkingConfig{IncludeThoughts: includeThoughts}
 	set := false
 	if raw, ok := extra["thinking_budget"]; ok {
 		var n int

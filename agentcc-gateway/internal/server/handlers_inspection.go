@@ -86,6 +86,11 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 // Changing an evaluator-visible field invalidates the original input decision;
 // validate and check the actual attempted request before any provider submission.
 func (h *Handlers) reAdmitChangedInspection(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	return h.reAdmitChangedInspectionForProvider(ctx, rc, rc.Provider)
+}
+
+func (h *Handlers) reAdmitChangedInspectionForProvider(ctx context.Context, rc *models.RequestContext, providerID string) *models.APIError {
+	h.settleMessagesThinking(rc, providerID, rc.Request)
 	request := rc.Request
 	if rc.GuardrailRequest != nil {
 		request = rc.GuardrailRequest
@@ -125,6 +130,10 @@ func completeTextRequest(req *models.ChatCompletionRequest) bool {
 		case "store":
 			var enabled bool
 			if json.Unmarshal(raw, &enabled) != nil {
+				return false
+			}
+		case "reasoning_effort":
+			if !models.IsTranslatedMessagesReasoningEffort(req, raw) {
 				return false
 			}
 		default:

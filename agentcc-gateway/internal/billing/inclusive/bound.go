@@ -18,7 +18,7 @@ const MaxOutputTokens = 65536
 // Unknown native extensions, audio/video/file inputs and server tools refuse
 // before dispatch. Remote image URLs are counted, never fetched for billing.
 func Bound(req *models.ChatCompletionRequest, q *models.InclusivePrice) (int64, error) {
-	if req == nil || q == nil || q.Model != req.Model || len(req.Extra) != 0 || req.ServiceTier != "" {
+	if req == nil || q == nil || q.Model != req.Model || !allowedInclusiveExtra(req, q) || req.ServiceTier != "" {
 		return 0, fmt.Errorf("unbounded or mismatched inclusive request")
 	}
 	n := 1
@@ -106,6 +106,21 @@ func Bound(req *models.ChatCompletionRequest, q *models.InclusivePrice) (int64, 
 		err = fmt.Errorf("paid listing has no positive hold")
 	}
 	return hold, err
+}
+
+func allowedInclusiveExtra(req *models.ChatCompletionRequest, q *models.InclusivePrice) bool {
+	if len(req.Extra) == 0 {
+		return true
+	}
+	if q.Generation != "" {
+		return false
+	}
+	for k, raw := range req.Extra {
+		if k != "reasoning_effort" || !models.IsTranslatedMessagesReasoningEffort(req, raw) {
+			return false
+		}
+	}
+	return true
 }
 
 func maxRate(values ...string) (*big.Rat, error) {

@@ -40,15 +40,16 @@ const upstreamCost = 0.007
 // every response, as OpenRouter does, and remembers what it was sent.
 type recordingUpstream struct {
 	*httptest.Server
-	mu            sync.Mutex
-	models        []string
-	auths         []string
-	providerPrefs []json.RawMessage
-	modalities    [][]string
-	status        atomic.Int32 // non-zero: reply with this status
-	failFor       sync.Map     // model → status to reply with for that model
-	noUsage       atomic.Bool  // streams end without a usage chunk
-	reportedCost  atomic.Pointer[float64]
+	mu               sync.Mutex
+	models           []string
+	auths            []string
+	providerPrefs    []json.RawMessage
+	modalities       [][]string
+	reasoningEfforts []json.RawMessage
+	status           atomic.Int32 // non-zero: reply with this status
+	failFor          sync.Map     // model → status to reply with for that model
+	noUsage          atomic.Bool  // streams end without a usage chunk
+	reportedCost     atomic.Pointer[float64]
 	// stream, when set, is the script a streaming chat request is answered
 	// with, in place of the default chunks.
 	stream atomic.Pointer[streamScript]
@@ -92,6 +93,7 @@ func startRecordingUpstream(t *testing.T) *recordingUpstream {
 		u.auths = append(u.auths, r.Header.Get("Authorization"))
 		u.providerPrefs = append(u.providerPrefs, req.Extra["provider"])
 		u.modalities = append(u.modalities, req.Modalities)
+		u.reasoningEfforts = append(u.reasoningEfforts, append(json.RawMessage(nil), req.Extra["reasoning_effort"]...))
 		u.mu.Unlock()
 		if s, ok := u.failFor.Load(req.Model); ok {
 			w.WriteHeader(s.(int))

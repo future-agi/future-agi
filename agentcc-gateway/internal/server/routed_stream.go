@@ -62,6 +62,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	openStream := func(hopCtx context.Context, callProvider providers.Provider, providerID string, kind models.AttemptKind, prev error, routed bool) error {
 		callCtx, cancelModelTimeout, _ := h.withModelAttemptTimeout(hopCtx, rc, orgCfg, rc.Request.Model)
 		defer cancelModelTimeout()
+		if err := h.settleMessagesThinkingForDispatch(callCtx, rc, providerID); err != nil {
+			return err
+		}
 		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
 			return routing.RejectDispatch(refusal)
 		}
