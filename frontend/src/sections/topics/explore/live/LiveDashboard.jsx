@@ -1652,6 +1652,7 @@ function ReadyDashboard({
           measure={model.measure}
           units={counted}
           labels={source.outcome_labels}
+          basic={basic}
           // An order needs every topic: none while a search or filters
           // narrow the list.
           canReorder={!topicQuery(query) && !filters.length}

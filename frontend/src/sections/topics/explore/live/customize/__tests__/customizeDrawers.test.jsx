@@ -215,6 +215,31 @@ describe("Add your own topic", () => {
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Add topic" })).toBeEnabled();
   });
+
+  it("promises no more than the preview counts without a model", async () => {
+    h.preview.mockResolvedValue({ weekly_matches: 0, daily: [] });
+    wrap(
+      <AddTopicDrawer
+        projectId="p1"
+        lens={{ id: "want", name: "What users want" }}
+        units={UNITS}
+        basic
+        onAdd={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Gift cards" },
+    });
+    expect(
+      await screen.findByText(
+        "This project is read without a model: adding the topic matches the sessions of the last 30 days by wording too.",
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/can find many more/)).toBeNull();
+  });
 });
 
 describe("Topic list history", () => {
