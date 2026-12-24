@@ -343,7 +343,7 @@ func (d *Dir) Open(name string) (header []byte, body *Body, err error) {
 	}()
 	line, err := bufio.NewReader(io.LimitReader(f, maxHeaderBytes)).ReadBytes('\n')
 	if errors.Is(err, io.EOF) {
-		return nil, nil, ErrDamaged
+		return nil, nil, damaged(name)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -351,19 +351,24 @@ func (d *Dir) Open(name string) (header []byte, body *Body, err error) {
 	length, header, _ := bytes.Cut(line[:len(line)-1], []byte{' '})
 	size, err := strconv.ParseInt(string(length), 10, 64)
 	if err != nil || size < 0 {
-		return nil, nil, ErrDamaged
+		return nil, nil, damaged(name)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		return nil, nil, err
 	}
 	if info.Size() != int64(len(line))+size {
-		return nil, nil, ErrDamaged
+		return nil, nil, damaged(name)
 	}
 	if _, err := f.Seek(int64(len(line)), io.SeekStart); err != nil {
 		return nil, nil, err
 	}
 	return header, &Body{Reader: io.LimitReader(f, size), Size: size, file: f}, nil
+}
+
+// damaged names the record's file, so that an operator can find it.
+func damaged(name string) error {
+	return fmt.Errorf("%w: %s", ErrDamaged, name+recordSuffix)
 }
 
 // Get reads a whole record into memory; see Open.
@@ -483,7 +488,8 @@ func (d *Dir) setAside(name string) error {
 }
 
 // RemoveSetAside removes the records that Load has set aside and that were
-// written before t.
+// written before t. It leaves whatever else is in that subfolder, and one that
+// cannot be removed holds back no other.
 func (d *Dir) RemoveSetAside(t time.Time) error {
 	folder := filepath.Join(d.path, unreadableDir)
 	entries, err := os.ReadDir(folder)
@@ -493,16 +499,26 @@ func (d *Dir) RemoveSetAside(t time.Time) error {
 	if err != nil {
 		return err
 	}
+	removed := 0
+	var failed error
 	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), recordSuffix) {
+			continue
+		}
 		info, err := e.Info()
 		if err != nil || !info.ModTime().Before(t) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(folder, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		if err := os.Remove(filepath.Join(folder, e.Name())); err == nil {
+			removed++
+		} else if !errors.Is(err, os.ErrNotExist) {
+			failed = err
 		}
 	}
-	return nil
+	if removed > 0 {
+		slog.Info("damaged records were removed from the state folder", "records", removed, "folder", folder)
+	}
+	return failed
 }
 
 func (d *Dir) file(name string) string {

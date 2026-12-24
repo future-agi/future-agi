@@ -304,6 +304,22 @@ func TestDirStore_AStreamedAnswerIsWrittenTwice(t *testing.T) {
 	mustRead(t, s, "a", "org-1", "the answer")
 }
 
+// The record on the disk has the time of the first writing.
+func TestDirStore_AnExpiredIDIsWrittenAgain(t *testing.T) {
+	path := t.TempDir()
+	const ttl = 2 * time.Second
+	s, stop := openDirStore(t, path, ttl)
+	s.PutBound("a", "org-1", "upstream", nil)
+	time.Sleep(ttl + 50*time.Millisecond)
+	s.PutBound("a", "org-1", "upstream", nil)
+	stop()
+
+	s, _ = openDirStore(t, path, ttl)
+	if !s.CanContinue("a", "org-1", "upstream") {
+		t.Error("the response cannot be continued after the restart")
+	}
+}
+
 func TestDirStore_FewResponsesWaitForEachOther(t *testing.T) {
 	b := &dirBackend{}
 	turns := map[*sync.Mutex]bool{}

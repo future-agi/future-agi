@@ -190,7 +190,7 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding string, body []byte, refres
 		s.mu.Unlock()
 		return false, nil
 	}
-	if current := s.responses[key]; current != nil && current.recorded && current.ContinuationBinding == binding {
+	if current := s.responses[key]; current != nil && current.recorded && current.ContinuationBinding == binding && !time.Now().After(current.ExpiresAt) {
 		rec.recorded = len(body) == 0 && refresh == nil
 	}
 	s.responses[key] = rec

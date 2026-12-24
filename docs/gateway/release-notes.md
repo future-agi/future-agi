@@ -122,8 +122,10 @@ each batch that has to run.
 - Erasing an organization in the app does not remove its files and responses
   from the folder. The gateway's README, State without Redis, says how to.
 - A file or a response that got damaged on the disk answers 410 with
-  `file_damaged` or `response_damaged`. A damaged response is deleted 24 hours
-  after it was written.
+  `file_damaged` or `response_damaged`, and the log names its record. After the
+  next start of the gateway it answers 404. A damaged response is deleted 24
+  hours after it was written. A damaged file stays: after that start only you
+  can delete it, from `files/unreadable`.
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but

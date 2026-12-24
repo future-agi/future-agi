@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -318,8 +319,8 @@ func TestADamagedRecordIsNeverGivenOutAndIsSetAside(t *testing.T) {
 	change("no size", func(b []byte) []byte { return b[2:] })
 	damaged := []string{"cut", "longer", "no line", "empty", "no size"}
 	for _, name := range damaged {
-		if header, body, err := d.Get(name); err == nil {
-			t.Errorf("%s is given out as %q %q", name, header, body)
+		if header, body, err := d.Get(name); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), name+recordSuffix) {
+			t.Errorf("%s is given out as %q %q, %v", name, header, body, err)
 		}
 	}
 	d.root.Close()
@@ -343,6 +344,44 @@ func TestADamagedRecordIsNeverGivenOutAndIsSetAside(t *testing.T) {
 	}
 	if lines := strings.Count(out.String(), "\n"); lines != 1 || !strings.Contains(out.String(), "records=6") {
 		t.Fatalf("%d log lines, want one that names 6 records:\n%s", lines, out)
+	}
+}
+
+func TestRemoveSetAsideTakesOnlyOldRecords(t *testing.T) {
+	d := openDir(t, t.TempDir(), 1<<20)
+	folder := filepath.Join(d.path, unreadableDir)
+	stuck := filepath.Join("b"+recordSuffix, "x") // a folder that is not empty cannot be removed
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(folder, stuck)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, name := range []string{"a" + recordSuffix, stuck, "c" + recordSuffix, "new" + recordSuffix, "note.txt"} {
+		if err := os.WriteFile(filepath.Join(folder, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"a" + recordSuffix, "b" + recordSuffix, "c" + recordSuffix, "note.txt"} {
+		if err := os.Chtimes(filepath.Join(folder, name), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := captureLog(t)
+	if err := d.RemoveSetAside(now.Add(-time.Minute)); err == nil {
+		t.Error("no error for the record that cannot be removed")
+	}
+	var left []string
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	if want := []string{"b" + recordSuffix, "new" + recordSuffix, "note.txt"}; !slices.Equal(left, want) {
+		t.Errorf("left: %v, want %v", left, want)
+	}
+	if !strings.Contains(out.String(), "records=2") {
+		t.Errorf("the log does not say how many went: %s", out)
 	}
 }
 
