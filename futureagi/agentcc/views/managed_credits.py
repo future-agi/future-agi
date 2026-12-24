@@ -44,7 +44,8 @@ setting BILLING_LEDGER_ACCEPT_LIVE accepts live money.
 import csv
 import importlib
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import wraps
@@ -139,6 +140,9 @@ if TYPE_CHECKING:
         low_balance_threshold_micros: int | None
         autoreload_threshold_micros: int | None
         autoreload_amount_micros: int | None
+        autoreload_payment_method_id: str
+        autoreload_daily_count_cap: int | None
+        autoreload_daily_amount_cap_micros: int | None
 
     class _EntryLike(Protocol):
         amount_micros: int
@@ -277,11 +281,27 @@ def _checkout() -> ModuleType:
 
 def _cloud_reload() -> ModuleType | None:
     """Cloud billing's answers about auto-reload, or None where cloud billing is
-    missing or older than they are: RELOAD_MODULE."""
+    missing or older than they are: RELOAD_MODULE. ``NotPossible`` came last."""
     try:
-        return importlib.import_module(RELOAD_MODULE)
+        module = importlib.import_module(RELOAD_MODULE)
     except ImportError:
         return None
+    return module if hasattr(module, "NotPossible") else None
+
+
+def _idle_reload_reason(org: Organization) -> str:
+    """Why cloud billing would charge nothing for a reload that is on, or "".
+    A failure here never hides the balance or the settings."""
+    try:
+        reload = _cloud_reload()
+        return str(reload.refusal(org)) if reload else ""
+    except Exception as exc:
+        logger.warning(
+            "managed_credits_reload_reason_unavailable",
+            org_id=str(org.pk),
+            exception_type=type(exc).__name__,
+        )
+        return ""
 
 
 def _balance_exhausted(org: Organization) -> bool:
@@ -486,8 +506,7 @@ def _settings(account: "_AccountLike | None", min_topup: Decimal) -> dict:
         disabled_reason = "auto_reload_consent_required"
     elif account and account.autoreload_enabled and not disabled_reason:
         # On and agreed to, but cloud billing would still charge nothing.
-        reload = _cloud_reload()
-        disabled_reason = reload.refusal(account.organization) if reload else ""
+        disabled_reason = _idle_reload_reason(account.organization)
     return {
         "low_balance_threshold_usd": usd(
             account.low_balance_threshold_micros if account else None
@@ -499,6 +518,13 @@ def _settings(account: "_AccountLike | None", min_topup: Decimal) -> dict:
             ),
             "amount_usd": usd(account.autoreload_amount_micros if account else None),
             "disabled_reason": disabled_reason,
+            "payment_method_id": account.autoreload_payment_method_id
+            if account
+            else "",
+            "daily_count_cap": account.autoreload_daily_count_cap if account else None,
+            "daily_amount_cap_usd": usd(
+                account.autoreload_daily_amount_cap_micros if account else None
+            ),
             "consent_version": AUTO_RELOAD_CONSENT_VERSION,
             "consent_terms": AUTO_RELOAD_CONSENT_TERMS,
         },
@@ -726,19 +752,15 @@ def _validate_checkout_redirect_url(raw_url: str, request, field_name: str) -> N
 # --- writes (HTTP-free) ---------------------------------------------------------------
 
 
-def _daily_limits(
-    reload: ModuleType, account: "_AccountLike", amount: int | None
-) -> tuple[int, int]:
+@contextmanager
+def _refused_in_words(reload: ModuleType) -> Iterator[None]:
+    """Cloud billing's refusals of an enabled save are written for the customer."""
     try:
-        limits: tuple[int, int] = reload.daily_limits(account, amount)
-        return limits
-    except reload.LimitTooLow:
+        yield
+    except reload.NotPossible as exc:
         raise ManagedCreditsApiError(
-            status.HTTP_400_BAD_REQUEST,
-            "daily_amount_cap_below_reload",
-            "The daily limit saved for auto-reload is lower than this reload "
-            "amount, so nothing would be added. Choose a lower amount.",
-        ) from None
+            status.HTTP_400_BAD_REQUEST, exc.code, str(exc)
+        ) from exc
 
 
 def save_settings(
@@ -758,8 +780,9 @@ def save_settings(
     While this build runs no auto-reload, an enabled save is refused before any
     write: no account, setting or receipt changes.
 
-    The request names no card and no daily limits. Cloud billing gives both: the
-    customer's default card, and limits without which no reload charges.
+    Cloud billing decides about the card and the amounts by the rules of its own
+    form, and gives the daily limits without which no reload charges. A reload
+    that is on moves to another card only when the request names that card.
     """
     auto = data["auto_reload"]
     if auto["enabled"] and not is_auto_reload_available():
@@ -784,8 +807,13 @@ def save_settings(
         "updated_at": timezone.now(),
     }
     reload = _cloud_reload() if auto["enabled"] else None
-    # Cloud billing asks the payment provider, so before the row is locked.
-    payment_method = (reload.payment_method(org) or "") if reload else None
+    payment_method = ""
+    if reload:
+        with _refused_in_words(reload):
+            reload.check_amounts(auto["threshold_usd"], auto["amount_usd"])
+            # This asks the payment provider, so before the row is locked.
+            shown = auto.get("payment_method_id") or ""
+            payment_method = reload.payment_method(org, shown) or ""
     accounts = ledger.ManagedCreditAccount.objects
     with transaction.atomic():
         _, created = accounts.get_or_create(organization=org)
@@ -800,7 +828,8 @@ def save_settings(
                 autoreload_amount_micros=amount,
             )
             if reload:
-                count, amount_cap = _daily_limits(reload, account, amount)
+                with _refused_in_words(reload):
+                    count, amount_cap = reload.daily_limits(account, amount)
                 fields.update(
                     autoreload_payment_method_id=payment_method,
                     autoreload_daily_count_cap=count,
@@ -829,8 +858,12 @@ def save_settings(
                 autoreload_consent_at=accepted_at,
             )
         else:
-            # The threshold and amount stay for the next time.
             fields.update(autoreload_consent_version="", autoreload_consent_at=None)
+            # What the request leaves out stays for the next time.
+            if auto.get("threshold_usd") is not None:
+                fields["autoreload_threshold_micros"] = micros(auto["threshold_usd"])
+            if auto.get("amount_usd") is not None:
+                fields["autoreload_amount_micros"] = micros(auto["amount_usd"])
         accounts.filter(pk=account.pk).update(**fields)
     if created and opted_in:
         # GET / reads a version-0 account with no spend as in step with the

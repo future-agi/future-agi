@@ -25,6 +25,11 @@ export const CONSENT_CHECKBOX_LABEL =
   "I agree to the auto-reload authorization above";
 export const CONSENT_INCOMPLETE_TEXT =
   "Set the reload threshold and amount to see the charge you authorize.";
+export const CARD_READING_TEXT = "Reading your saved card…";
+export const CARD_MISSING_TEXT =
+  "Add a payment method on the Billing page before you turn on auto-reload.";
+export const CARD_UNREADABLE_TEXT =
+  "Your saved card could not be read, so auto-reload cannot be agreed to right now. Reload this page to try again.";
 export const CONSENT_EVERY_SAVE_NOTE =
   "Each save with auto-reload on records your agreement to these terms again.";
 export const CONSENT_NOT_ACKNOWLEDGED_ERROR =
@@ -78,9 +83,27 @@ function consentUsd(value) {
   return `${number < 0 ? "-" : ""}$${whole}.${part.padEnd(2, "0")}`;
 }
 
-/** The charge the person authorizes, for the threshold and amount shown. */
-export function chosenChargeText(threshold, amount) {
-  return `Future AGI will charge ${consentUsd(amount)} to your saved payment method whenever your credit balance is at or below ${consentUsd(threshold)}.`;
+/**
+ * The charge the person authorizes, for the threshold, amount and card shown
+ * (`card` as in nextCard; without it no agreement can be given).
+ */
+export function chosenChargeText(threshold, amount, card = null) {
+  let where = "your saved payment method";
+  if (card) {
+    where = card.last4
+      ? `your card ending in ${card.last4}`
+      : "your default card";
+  }
+  return `Future AGI will charge ${consentUsd(amount)} to ${where} whenever your credit balance is at or below ${consentUsd(threshold)}.`;
+}
+
+/** Said when the save moves a running reload to another card, else "". */
+export function movedCardText(reload, card) {
+  const charged = reload?.enabled ? reload.reload_payment_method : null;
+  if (!charged?.id || !card || charged.id === card.id) return "";
+  const from = charged.last4 ? ` ending in ${charged.last4}` : "";
+  const to = card.last4 ? ` ending in ${card.last4}` : "";
+  return `Auto-reload now charges another card${from}. Saving moves it to your default card${to}.`;
 }
 
 // A form value as the contract's JSON number: empty is null; anything else
@@ -97,8 +120,8 @@ function usd(value) {
 
 /**
  * The managed-credits/settings/ body. An enabled body is built only with the
- * current version the person agreed to; a disabled body never carries one,
- * whatever is passed. USD values are JSON numbers, as the contract types them.
+ * current version the person agreed to and the card shown beside it; a disabled
+ * body never carries either, whatever is passed. USD values are JSON numbers, as the contract types them.
  */
 export function creditSettingsBody({
   lowBalance,
@@ -106,6 +129,7 @@ export function creditSettingsBody({
   threshold,
   amount,
   consentVersion,
+  paymentMethodId,
 }) {
   const lowBalanceUsd = usd(lowBalance);
   if (enabled !== true) {
@@ -117,11 +141,13 @@ export function creditSettingsBody({
   if (consentVersion !== AUTO_RELOAD_CONSENT_VERSION) {
     throw new Error("auto-reload consent not acknowledged");
   }
+  if (!paymentMethodId) throw new Error("no card was shown to agree to");
   return {
     low_balance_threshold_usd: lowBalanceUsd,
     auto_reload: {
       enabled: true,
       consent_version: AUTO_RELOAD_CONSENT_VERSION,
+      payment_method_id: paymentMethodId,
       threshold_usd: usd(threshold),
       amount_usd: usd(amount),
     },

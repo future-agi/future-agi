@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Box,
@@ -20,10 +20,15 @@ import Section from "src/components/section";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
+import { creditKeys } from "./gateway-credits/api";
 import { reloadReasonText } from "./reloadReason";
-import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
-
-const AUTO_RELOAD_ENDPOINT = () => getBillingV2Endpoint("autoReload");
+import {
+  dailyLimitText,
+  RELOAD_SETTINGS_KEY,
+  reloadSettingsEndpoint,
+  useReloadSettings,
+} from "./reloadSettings";
+import { getHttpStatus } from "./retentionConstants";
 
 // The card and the daily limits of a reload that is on.
 function runningReloadText(data) {
@@ -33,12 +38,11 @@ function runningReloadText(data) {
       `Charges your card ending in ${data.reload_payment_method.last4}.`,
     );
   }
-  if (data.daily_count_cap && data.daily_amount_cap_usd != null) {
-    const count = data.daily_count_cap;
-    parts.push(
-      `At most ${count} ${count === 1 ? "reload" : "reloads"} and ${fCurrency(data.daily_amount_cap_usd)} a day.`,
-    );
-  }
+  const limits = dailyLimitText(
+    data.daily_count_cap,
+    data.daily_amount_cap_usd,
+  );
+  if (limits) parts.push(limits);
   return parts.join(" ");
 }
 
@@ -64,13 +68,7 @@ export default function AutoReloadSettingsCard() {
   const reasonId = useId();
   const describedBy = canEdit ? undefined : reasonId;
 
-  const { data, isLoading, error, refetch, isRefetching } = useQuery({
-    queryKey: ["v2-auto-reload"],
-    queryFn: () => axios.get(AUTO_RELOAD_ENDPOINT()),
-    select: (res) => res?.data?.result ?? null,
-    retry: false,
-    meta: { errorHandled: true },
-  });
+  const { data, isLoading, error, refetch, isRefetching } = useReloadSettings();
 
   const [enabled, setEnabled] = useState(false);
   const [thresholdUsd, setThresholdUsd] = useState("5");
@@ -99,12 +97,14 @@ export default function AutoReloadSettingsCard() {
   }, [data]);
 
   const saveMutation = useMutation({
-    mutationFn: (payload) => axios.put(AUTO_RELOAD_ENDPOINT(), payload),
+    mutationFn: (payload) => axios.put(reloadSettingsEndpoint(), payload),
     onSuccess: (res) => {
       const updated = res?.data?.result;
       setErrorMessage("");
-      queryClient.setQueryData(["v2-auto-reload"], res);
-      queryClient.invalidateQueries({ queryKey: ["v2-auto-reload"] });
+      queryClient.setQueryData(RELOAD_SETTINGS_KEY, res);
+      queryClient.invalidateQueries({ queryKey: RELOAD_SETTINGS_KEY });
+      // The form of the gateway credits shows the same reload.
+      queryClient.invalidateQueries({ queryKey: creditKeys.all });
       enqueueSnackbar(
         updated?.enabled
           ? "Automatic credit reload enabled"

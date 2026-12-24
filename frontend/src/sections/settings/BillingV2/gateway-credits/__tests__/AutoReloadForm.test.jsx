@@ -8,10 +8,27 @@ import AutoReloadForm from "../AutoReloadForm";
 const save = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false }));
 vi.mock("../api", () => ({ useSaveCreditSettings: () => save }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+// What cloud billing answers: the card and the daily limits of the next save.
+// It is asked only where auto-reload can be turned on.
+const reload = vi.hoisted(() => ({ data: null, isError: false }));
+vi.mock("../../reloadSettings", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useReloadSettings: ({ enabled }) => (enabled ? reload : {}),
+}));
+const CARD = { id: "pm_unit_4242", brand: "visa", last4: "4242" };
+const RELOAD = {
+  enabled: true,
+  idle_reason: null,
+  reload_payment_method: CARD,
+  next_payment_method: CARD,
+  next_daily_count_cap: 3,
+  next_daily_amount_cap_usd: null,
+};
 
 beforeEach(() => {
   // Returning the mock would register it as a Vitest cleanup callback.
   save.mutate.mockReset();
+  Object.assign(reload, { data: RELOAD, isError: false });
 });
 
 const SUMMARY = {
@@ -109,6 +126,9 @@ const ENABLED = {
 const TERMS =
   "I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits. These charges may occur without me being present. I can stop future auto-reloads by disabling auto-reload in my credit settings; a payment already initiated may still complete.";
 const CHARGE =
+  "Future AGI will charge $30.00 to your card ending in 4242 whenever your credit balance is at or below $5.00. At most 3 reloads and $90.00 a day.";
+// Where nothing can be agreed to, no card is read.
+const CHARGE_WITHOUT_CARD =
   "Future AGI will charge $30.00 to your saved payment method whenever your credit balance is at or below $5.00.";
 const AGREE = "I agree to the auto-reload authorization above";
 const NOT_AGREED =
@@ -118,6 +138,7 @@ const ENABLED_BODY = {
   auto_reload: {
     enabled: true,
     consent_version: "auto-reload-v1",
+    payment_method_id: "pm_unit_4242",
     threshold_usd: 5,
     amount_usd: 30,
   },
@@ -128,6 +149,7 @@ const saveButton = () => screen.getByRole("button", { name: "Save" });
 const autoReload = () => screen.getByRole("checkbox", { name: "Auto-reload" });
 
 it("says why a reload that is on adds nothing, and what helps", () => {
+  reload.data = { ...RELOAD, idle_reason: "consent_actor_not_admin" };
   render(
     <AutoReloadForm
       summary={{
@@ -316,7 +338,7 @@ describe("AutoReloadForm authorization", () => {
       name: "Low balance and auto-reload",
     });
     expect(within(region).getByText(TERMS)).toBeInTheDocument();
-    expect(within(region).getByText(CHARGE)).toBeInTheDocument();
+    expect(within(region).getByText(CHARGE_WITHOUT_CARD)).toBeInTheDocument();
     expect(agreement()).toBeDisabled();
     await user.click(autoReload());
     await user.click(saveButton());
@@ -350,6 +372,83 @@ describe("AutoReloadForm authorization", () => {
         "Set the reload threshold and amount to see the charge you authorize.",
       ),
     ).toBeNull();
+  });
+});
+
+// A person agrees to one card and to daily limits, so both are named before.
+describe("AutoReloadForm and the card it agrees to", () => {
+  const OTHER = { id: "pm_unit_5555", brand: "visa", last4: "5555" };
+  const MOVED =
+    "Auto-reload now charges another card ending in 4242. Saving moves it to your default card ending in 5555.";
+
+  it("says when saving moves a running reload to another card, and names that card in the save", async () => {
+    const user = userEvent.setup();
+    reload.data = { ...RELOAD, next_payment_method: OTHER };
+    render(<AutoReloadForm summary={ENABLED} canBuy />);
+    expect(screen.getByText(MOVED)).toBeInTheDocument();
+    expect(
+      screen.getByText(/to your card ending in 5555 whenever/),
+    ).toBeInTheDocument();
+    await user.click(agreement());
+    await user.click(saveButton());
+    expect(
+      save.mutate.mock.calls[0][0].auto_reload.payment_method_id,
+    ).toBe("pm_unit_5555");
+  });
+
+  it("asks again when the card changes after the agreement", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<AutoReloadForm summary={ENABLED} canBuy />);
+    expect(screen.queryByText(/moves it to your default card/)).toBeNull();
+    await user.click(agreement());
+    expect(agreement()).toBeChecked();
+    reload.data = { ...RELOAD, next_payment_method: OTHER };
+    rerender(<AutoReloadForm summary={ENABLED} canBuy />);
+    expect(agreement()).not.toBeChecked();
+    await user.click(saveButton());
+    expect(save.mutate).not.toHaveBeenCalled();
+  });
+
+  it("names a daily limit that does not follow the amount", () => {
+    reload.data = {
+      ...RELOAD,
+      next_daily_count_cap: 1,
+      next_daily_amount_cap_usd: 40,
+    };
+    render(<AutoReloadForm summary={ENABLED} canBuy />);
+    expect(
+      screen.getByText(/At most 1 reload and \$40\.00 a day\./),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["no card is saved", { data: { ...RELOAD, enabled: false, next_payment_method: null } }, /^Add a payment method/],
+    ["the card cannot be read", { data: undefined, isError: true }, /could not be read/],
+    ["the card is still being read", { data: undefined }, /^Reading your saved card/],
+  ])("offers no agreement while %s, but reload can be turned off", async (_when, answer, words) => {
+    const user = userEvent.setup();
+    Object.assign(reload, answer);
+    render(<AutoReloadForm summary={ENABLED} canBuy />);
+    expect(screen.getByRole("status")).toHaveTextContent(words);
+    expect(agreement()).toBeDisabled();
+    await user.click(saveButton());
+    expect(save.mutate).not.toHaveBeenCalled();
+    await user.click(autoReload());
+    await user.click(saveButton());
+    expect(save.mutate.mock.calls[0][0].auto_reload.enabled).toBe(false);
+  });
+
+  it("says that the card was removed, which only cloud billing knows", () => {
+    reload.data = {
+      ...RELOAD,
+      enabled: false,
+      last_failure_reason: "payment_method_removed",
+      reload_payment_method: null,
+    };
+    render(<AutoReloadForm summary={ENABLED} canBuy />);
+    expect(
+      screen.getByText(/turned off because the card it charged was removed/),
+    ).toBeInTheDocument();
   });
 });
 

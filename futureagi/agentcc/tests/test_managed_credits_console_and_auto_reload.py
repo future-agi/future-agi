@@ -268,11 +268,15 @@ def test_enabled_settings_save_stores_account_and_consent_receipt():
     assert account.autoreload_enabled is True
 
 
-class _LimitTooLow(ValueError):
-    pass
+class _NotPossible(ValueError):
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
 
 
-def _settings_data(enabled: bool = True, amount: str = "25.00") -> dict:
+def _settings_data(
+    enabled: bool = True, amount: str = "25.00", card: str = ""
+) -> dict:
     auto = {"enabled": enabled, "threshold_usd": None, "amount_usd": None}
     if enabled:
         auto = {
@@ -280,6 +284,7 @@ def _settings_data(enabled: bool = True, amount: str = "25.00") -> dict:
             "threshold_usd": Decimal("10.00"),
             "amount_usd": Decimal(amount),
             "consent_version": AUTO_RELOAD_CONSENT_VERSION,
+            "payment_method_id": card,
         }
     return {"low_balance_threshold_usd": None, "auto_reload": auto}
 
@@ -297,14 +302,21 @@ def _save(org, actor, **changes):
 
 @pytest.fixture
 def cloud(monkeypatch, settings):
-    """Cloud billing as this service sees it: a default card, daily limits and
-    the reason a reload that is on charges nothing."""
+    """Cloud billing as this service sees it: which card a save agrees to, daily
+    limits and the reason a reload that is on charges nothing."""
     settings.AUTO_RELOAD_AVAILABLE = True
+
+    def payment_method(org, shown=""):
+        if shown and shown != billing.card:
+            raise _NotPossible("Another card is the default now.", "card_changed")
+        return billing.card
+
     billing = SimpleNamespace(
         card="pm_default",
         reason="",
-        LimitTooLow=_LimitTooLow,
-        payment_method=lambda org: billing.card,
+        NotPossible=_NotPossible,
+        check_amounts=lambda threshold, amount: None,
+        payment_method=payment_method,
         daily_limits=lambda account, amount: (3, 3 * amount),
         refusal=lambda org: billing.reason,
     )
@@ -346,20 +358,70 @@ def test_no_save_agrees_to_a_card_that_is_gone(cloud):
 
 
 @pytest.mark.django_db
-def test_a_daily_limit_below_one_reload_is_refused_in_words(cloud):
+@pytest.mark.parametrize("question", ["check_amounts", "payment_method", "daily_limits"])
+def test_a_save_cloud_billing_refuses_changes_nothing(cloud, question):
     org, _, owner = _make_org_user("card-c", Level.OWNER)
 
-    def too_low(account, amount):
-        raise _LimitTooLow("internal text")
+    def refuse(*_args):
+        raise _NotPossible("Choose a lower amount.", "too_much")
 
-    cloud.daily_limits = too_low
+    setattr(cloud, question, refuse)
     with pytest.raises(managed_credits.ManagedCreditsApiError) as refused:
         _save(org, owner)
 
     assert refused.value.status_code == 400
-    assert refused.value.code == "daily_amount_cap_below_reload"
-    assert "internal text" not in str(refused.value.result)
+    assert refused.value.code == "too_much"
+    assert refused.value.result == "Choose a lower amount."
     assert not ManagedCreditAccount.objects.filter(organization=org).exists()
+
+
+@pytest.mark.django_db
+def test_a_save_agrees_only_to_the_card_that_was_shown(cloud):
+    org, _, owner = _make_org_user("card-f", Level.OWNER)
+    _save(org, owner, card="pm_default")
+    account = managed_credits._ledger().get_account(org)
+    shown = managed_credits._settings(account, Decimal("10.00"))["auto_reload"]
+    assert shown["payment_method_id"] == "pm_default"
+    assert shown["daily_count_cap"] == 3
+    assert shown["daily_amount_cap_usd"] == Decimal("75")
+
+    cloud.card = "pm_newer"
+    with pytest.raises(managed_credits.ManagedCreditsApiError) as refused:
+        _save(org, owner, card="pm_default")
+    assert refused.value.code == "card_changed"
+    assert (
+        ManagedCreditAccount.objects.get(organization=org).autoreload_payment_method_id
+        == "pm_default"
+    )
+
+
+@pytest.mark.django_db
+def test_the_save_takes_the_shown_card_from_the_request(cloud):
+    org, ws, owner = _make_org_user("card-g", Level.OWNER)
+    client = _jwt_client(owner, org, ws)
+    auto = {
+        "enabled": True,
+        "threshold_usd": 10,
+        "amount_usd": 25,
+        "consent_version": AUTO_RELOAD_CONSENT_VERSION,
+    }
+
+    def put(card):
+        body = {
+            "low_balance_threshold_usd": None,
+            "auto_reload": {**auto, "payment_method_id": card},
+        }
+        return client.put("/agentcc/managed-credits/settings/", body, format="json")
+
+    refused = put("pm_older")
+    assert refused.status_code == 400
+    assert refused.data["code"] == "card_changed"
+
+    saved = put("pm_default")
+    assert saved.status_code == 200
+    answer = saved.data["result"]["auto_reload"]
+    assert answer["payment_method_id"] == "pm_default"
+    assert answer["daily_count_cap"] == 3
 
 
 @pytest.mark.django_db
@@ -374,6 +436,54 @@ def test_turning_off_keeps_the_amounts_for_the_next_time(cloud):
     assert stored.autoreload_consent_at is None
     assert stored.autoreload_threshold_micros == 10_000_000
     assert stored.autoreload_amount_micros == 25_000_000
+
+    # Amounts that are sent with "off" are stored, as before.
+    managed_credits.save_settings(
+        managed_credits._ledger(),
+        org,
+        {
+            "low_balance_threshold_usd": None,
+            "auto_reload": {
+                "enabled": False,
+                "threshold_usd": Decimal("12"),
+                "amount_usd": Decimal("40"),
+            },
+        },
+        Decimal("10.00"),
+        False,
+        actor=owner,
+    )
+    stored.refresh_from_db()
+    assert stored.autoreload_threshold_micros == 12_000_000
+    assert stored.autoreload_amount_micros == 40_000_000
+
+
+@pytest.mark.django_db
+def test_a_reason_that_cannot_be_read_does_not_hide_the_settings(cloud):
+    org, _, owner = _make_org_user("card-h", Level.OWNER)
+    _save(org, owner)
+
+    def broken(_org):
+        raise RuntimeError("cloud billing is down")
+
+    cloud.refusal = broken
+    account = managed_credits._ledger().get_account(org)
+    shown = managed_credits._settings(account, Decimal("10.00"))["auto_reload"]
+    assert shown["enabled"] is True
+    assert shown["disabled_reason"] == ""
+
+
+@pytest.mark.django_db
+def test_an_older_cloud_billing_is_not_asked(cloud):
+    """It has the reason but not yet the card and the limits: the save behaves
+    as before, a refusal in words and not an error."""
+    org, _, owner = _make_org_user("card-i", Level.OWNER)
+    del cloud.NotPossible, cloud.payment_method, cloud.daily_limits
+
+    with pytest.raises(managed_credits.ManagedCreditsApiError) as refused:
+        _save(org, owner)
+
+    assert refused.value.code == "auto_reload_payment_method_required"
 
 
 @pytest.mark.django_db

@@ -192103,7 +192103,10 @@
                 "enabled",
                 "threshold_usd",
                 "amount_usd",
-                "disabled_reason"
+                "disabled_reason",
+                "payment_method_id",
+                "daily_count_cap",
+                "daily_amount_cap_usd"
             ],
             "type": "object",
             "properties": {
@@ -192126,6 +192129,24 @@
                 "disabled_reason": {
                     "title": "Disabled reason",
                     "type": "string"
+                },
+                "payment_method_id": {
+                    "title": "Payment method id",
+                    "description": "The card the saved authorization names.",
+                    "type": "string"
+                },
+                "daily_count_cap": {
+                    "title": "Daily count cap",
+                    "description": "The most automatic reloads in one UTC day.",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "daily_amount_cap_usd": {
+                    "title": "Daily amount cap usd",
+                    "description": "The most they add together in one UTC day.",
+                    "type": "number",
+                    "format": "decimal",
+                    "x-nullable": true
                 },
                 "consent_version": {
                     "title": "Consent version",
@@ -192983,6 +193004,13 @@
                     "description": "Send exactly auto-reload-v1 after acknowledging: I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits. These charges may occur without me being present. I can stop future auto-reloads by disabling auto-reload in my credit settings; a payment already initiated may still complete. Required on EVERY enabled settings save, including changes to amount or threshold; omitted when disabling. Missing consent returns 400 auto_reload_consent_required; a stale version returns 400 auto_reload_consent_outdated. No default is assumed.",
                     "type": "string",
                     "maxLength": 64,
+                    "x-nullable": true
+                },
+                "payment_method_id": {
+                    "title": "Payment method id",
+                    "description": "The saved card shown beside the authorization. The save is refused with 400 payment_method_changed when another card is the default by then. Omitted, a reload that is on keeps its card.",
+                    "type": "string",
+                    "maxLength": 255,
                     "x-nullable": true
                 },
                 "threshold_usd": {

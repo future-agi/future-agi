@@ -39,6 +39,7 @@ import { useUpdateBillingSettings } from "src/hooks/use-billing-settings";
 import { hasBillingV2DetailsWriteSupport } from "./retentionConstants";
 import BillingCard from "./BillingCard";
 import { creditKeys } from "./gateway-credits/api";
+import { RELOAD_SETTINGS_KEY } from "./reloadSettings";
 import { useRawBillingSettings } from "./useRawBillingSettings";
 
 const BRAND_ICONS = {
@@ -155,7 +156,7 @@ export default function PaymentMethods({ showBillingProfile = false }) {
   const refreshCards = useCallback(() => {
     for (const queryKey of [
       ["v2-payment-methods"],
-      ["v2-auto-reload"],
+      RELOAD_SETTINGS_KEY,
       creditKeys.all,
     ]) {
       queryClient.invalidateQueries({ queryKey });
