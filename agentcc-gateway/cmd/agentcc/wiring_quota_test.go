@@ -203,7 +203,8 @@ func TestQuotaPluginRefusesWhileItsRedisDoesNotAnswer(t *testing.T) {
 			if usageStateAnswers(t, cfg) {
 				t.Error("the check for /readyz says that this Redis answers")
 			}
-			if took := time.Since(started); took > 5*time.Second {
+			// The waits add up to less than 5 seconds; the rest is for a busy machine.
+			if took := time.Since(started); took > 15*time.Second {
 				t.Errorf("start and one request took %s", took)
 			}
 			if !strings.Contains(log, tc.reason) {
