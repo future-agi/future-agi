@@ -34,11 +34,11 @@ interface Nudge {
 interface Kept { kind: string | null; state: string }
 
 test(
-  'SIM-E2E-126: a person marks a changed prompt rule a fix, the offer is skipped and the version keeps the answer',
+  'SIM-E2E-127: a person marks a changed prompt rule a fix, the offer is skipped and the version keeps the answer',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-126',
+      id: 'SIM-E2E-127',
       area: 'simulate',
       userGoal:
         'A person whose new agent version changed a prompt rule a sub-goal grades answers the rebuild offer\'s "fix or policy change" question with fix: the offer is skipped without a rebuild, the answer is kept on the agent version, and the question is not asked again',
