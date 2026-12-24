@@ -131,6 +131,7 @@ from tfc.utils.general_methods import GeneralMethods
 if TYPE_CHECKING:
 
     class _AccountLike(Protocol):
+        organization: Organization
         version: int
         settled_spend_micros: int
         autoreload_disabled_reason: str
@@ -726,10 +727,11 @@ def _validate_checkout_redirect_url(raw_url: str, request, field_name: str) -> N
 
 
 def _daily_limits(
-    reload: ModuleType, account: "_AccountLike", amount: int
+    reload: ModuleType, account: "_AccountLike", amount: int | None
 ) -> tuple[int, int]:
     try:
-        return reload.daily_limits(account, amount)
+        limits: tuple[int, int] = reload.daily_limits(account, amount)
+        return limits
     except reload.LimitTooLow:
         raise ManagedCreditsApiError(
             status.HTTP_400_BAD_REQUEST,
