@@ -95,7 +95,8 @@ export default function LastFailure({ deployment, healthProbe = null }) {
   const status = deriveDeploymentStatus(deployment, healthProbe);
   const { text, serves } = servingNow(status, deployment);
   const severity = serves ? "warning" : "error";
-  const servedThen = status.hold || (status.isLive && !serves);
+  const servedThen =
+    status.hold || status.isWaiting || (status.isLive && !serves);
   const canReadLog = Number.isSafeInteger(revision) && revision >= 1;
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
