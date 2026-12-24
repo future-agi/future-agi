@@ -616,6 +616,11 @@ def test_rule(*, rule_id, organization, workspace, user) -> dict:
         }
         if frontend_base:
             template_data["base_url"] = frontend_base
+            template_data["alert_url"] = f"{frontend_base}/dashboard/error-feed/alerts"
+            template_data["alert_action"] = "Open Error Feed alerts"
+            template_data["alert_hint"] = (
+                "Open Error Feed alerts to edit or pause this rule."
+            )
         try:
             email_helper(
                 mail_subject=f"[Test] Error Feed alert: {rule.name}",
