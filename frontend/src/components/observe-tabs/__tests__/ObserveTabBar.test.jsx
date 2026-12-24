@@ -15,6 +15,7 @@ import { typingInto } from "../shortcutGuards";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
+import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
 
 // Creating a view needs edit rights on Observe projects in this workspace.
 const workspace = vi.hoisted(() => ({
@@ -775,5 +776,34 @@ describe("ObserveTabBar — bulk selection toolbar wrapping", () => {
     expect(window.getComputedStyle(toolbarGroup).flexWrap).toBe("wrap");
     expect(window.getComputedStyle(toolbarGroup).marginLeft).toBe("auto");
     expect(window.getComputedStyle(slot).flexWrap).toBe("wrap");
+  });
+});
+
+describe("ObserveTabBar — saveAsNewRequested handling", () => {
+  beforeEach(() => {
+    mockSavedViewsList = [];
+    capabilities.denied = new Set();
+    workspace.currentWorkspaceRole = "workspace_member";
+    useTabStore.setState({ saveAsNewRequested: false });
+  });
+
+  it("drops a stale saveAsNewRequested flag present before mount without opening the popover", () => {
+    useTabStore.setState({ saveAsNewRequested: true });
+
+    renderWithCtx({ activeTab: "traces", canSaveView: true });
+
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(useTabStore.getState().saveAsNewRequested).toBe(false);
+  });
+
+  it("opens the Save view popover when requestSaveAsNew fires while mounted", async () => {
+    renderWithCtx({ activeTab: "traces", canSaveView: true });
+
+    act(() => {
+      useTabStore.getState().requestSaveAsNew();
+    });
+
+    expect(await screen.findByRole("textbox")).toBeInTheDocument();
+    expect(useTabStore.getState().saveAsNewRequested).toBe(false);
   });
 });
