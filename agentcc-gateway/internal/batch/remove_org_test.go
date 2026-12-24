@@ -168,14 +168,19 @@ func TestRemoveOrgLooksAtTheFilesWithoutABatch(t *testing.T) {
 	}
 
 	// One that cannot be deleted: the removal says so, and works when repeated.
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes files from a read-only folder")
+	}
 	b := submitShared(t, p, 1)
 	awaitStoredEnd(t, p, b.ID)
-	release := keepFile(t, p, b.ID)
+	if err := os.Chmod(path, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(path, 0o700)
 	if _, _, err := p.RemoveOrg(sharedOrg); err == nil {
 		t.Error("the removal does not say that a file is left")
 	}
-	release()
-	if err := os.Remove(p.disk.file(b.ID)); err != nil {
+	if err := os.Chmod(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, damaged, err := p.RemoveOrg(sharedOrg); damaged != 1 || err != nil || p.disk.used != 2*diskBlock {
