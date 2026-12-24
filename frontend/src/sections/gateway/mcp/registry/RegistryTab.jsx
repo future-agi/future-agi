@@ -194,7 +194,7 @@ export default function RegistryTab() {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      <Typography typography="s1" color="text.secondary">
+      <Typography typography="s2" color="text.secondary">
         {canEdit
           ? "MCP servers your teams may use. Entries from the official registry are read-only."
           : "MCP servers your teams may use."}
@@ -281,6 +281,7 @@ export default function RegistryTab() {
             : ""
         }
         confirmLabel="Remove entry"
+        confirmColor="error"
         isLoading={remove.isPending}
       />
     </Box>

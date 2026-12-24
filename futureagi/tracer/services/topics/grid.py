@@ -37,6 +37,9 @@ RATIO_WORSE = 1.5
 TWO_CAUSES_GAP = 0.03
 TWO_CAUSES_FACTOR = 1.5
 BAD_ROW_GAP = 0.03
+# A row (or column) is "low for every column" only on at least this many
+# cells with enough units; hatched cells say nothing.
+MIN_LINE_CELLS = 2
 FREQ_TWO_CAUSES_SHARE = 0.5
 FREQ_TWO_CAUSES_FACTOR = 1.25
 MARGIN_FLOOR = 1e-4
@@ -356,16 +359,31 @@ def _points(points: float, rate: bool, topic_value) -> float:
     return points / WORSE_POINTS * WORSE_RELATIVE * abs(_or0(topic_value))
 
 
-def _bad_row(cells: list[dict], hib: bool, cut: float) -> str | None:
-    """The row whose best cell is below every other row's cells by more
-    than ``cut`` (explore.js:1955-1960), or None."""
-    by_row: dict[str, list[float]] = defaultdict(list)
+def _bad_row(
+    cells: list[dict], hib: bool, cut: float, axis: str = "x"
+) -> tuple[str, float] | None:
+    """The line (a row on ``axis`` "x", a column on "y") whose best cell is
+    below every other line's cells by more than ``cut`` (explore.js:
+    1955-1960), with how far below; None when there is none. A line needs
+    MIN_LINE_CELLS cells with enough units, each with a cell of another line
+    to compare with across it: one cell, or one with nothing beside it, is
+    not "every column"."""
+    cross = "y" if axis == "x" else "x"
+    sign = 1 if hib else -1
+    by_line: dict[str, list[dict]] = defaultdict(list)
     for cell in cells:
-        by_row[cell["x"]].append(cell["value"] if hib else -cell["value"])
-    for row, values in by_row.items():
-        others = [v for other, vs in by_row.items() if other != row for v in vs]
-        if others and max(values) < min(others) - cut:
-            return row
+        by_line[cell[axis]].append(cell)
+    for line, mine in by_line.items():
+        if len(mine) < MIN_LINE_CELLS:
+            continue
+        others = [c for other, cs in by_line.items() if other != line for c in cs]
+        beside = {c[cross] for c in others}
+        if not others or any(c[cross] not in beside for c in mine):
+            continue
+        best = max(sign * c["value"] for c in mine)
+        floor = min(sign * c["value"] for c in others)
+        if best < floor - cut:
+            return line, floor - best
     return None
 
 
@@ -448,10 +466,24 @@ def answer_for(
                 "y": None,
             }
     else:
-        bad = _bad_row(big, hib, _points(BAD_ROW_GAP, rate, topic_value))
-        if bad is not None:
-            tail = "low for every column" if hib else "high in every column"
-            return {"text": f"{bad} · {tail}", "kind": ONE_CAUSE, "x": bad, "y": None}
+        # The same group is named whichever way the grid is turned: a row
+        # low for every column, or a column low for every row.
+        cut = _points(BAD_ROW_GAP, rate, topic_value)
+        lines = [
+            (found, axis)
+            for axis in ("x", "y")
+            if (found := _bad_row(big, hib, cut, axis)) is not None
+        ]
+        if lines:
+            (bad, _), axis = max(lines, key=lambda line: line[0][1])
+            across = "column" if axis == "x" else "row"
+            tail = f"low for every {across}" if hib else f"high in every {across}"
+            return {
+                "text": f"{bad} · {tail}",
+                "kind": ONE_CAUSE,
+                "x": bad if axis == "x" else None,
+                "y": bad if axis == "y" else None,
+            }
     return {
         "text": f"Weakest: {worst['x']} × {worst['y']} · no group stands apart",
         "kind": NO_GAP,
@@ -511,22 +543,46 @@ def _cross(project, unit, window, ids, x, y) -> _Crossing:
     return crossing
 
 
+def _fact_rows(c: _Crossing, measure_id: str) -> dict[str, list[dict]]:
+    """The topic's facts in the window, by canonical unit id, with only the
+    fields the measure reads (``measures.reduce_python``): one read for
+    every cell, instead of one read per cell that sends the topic's ids
+    each time."""
+    fields = ["unit_id", "outcome", "metrics", "failure_present", "signals"]
+    fields += ["feeling", "sentiment"]
+    parsed = measures.parse_id(measure_id)
+    if parsed.startswith(measures.EVAL_PREFIX):
+        fields.append("evals")
+    if parsed.startswith(measures.ATTR_PREFIX) or parsed == "thumbs_down_rate":
+        fields.append("attrs")
+    rows: dict[str, list[dict]] = defaultdict(list)
+    facts = store.facts(c.project, unit=c.unit, window=c.window, unit_ids=set(c.ids))
+    for row in facts.order_by().values(*fields):
+        rows[store.canonical_unit_id(row["unit_id"])].append(row)
+    return rows
+
+
 def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
-    facts_qs = None
-    if c.ids:
-        facts_qs = store.facts(
-            c.project, unit=c.unit, window=c.window, unit_ids=set(c.ids)
-        )
+    # Its own name: the closure below must not see the crossing's rows,
+    # which are unpacked under ``rows`` further down.
+    by_unit = _fact_rows(c, measure_id) if c.ids else {}
 
     def value_of(unit_ids):
-        if facts_qs is None or not unit_ids:
+        if not by_unit or not unit_ids:
             return None
-        members = facts_qs.filter(unit_id__in=list(unit_ids))
-        return _r4(measures.value(measure_id, members))
+        members = [
+            row
+            for uid in unit_ids
+            for row in by_unit.get(store.canonical_unit_id(uid), ())
+        ]
+        if not members:
+            return None
+        return _r4(measures.reduce_python(measure_id, members))
 
     topic_value = None
-    if facts_qs is not None:
-        topic_value = _r4(measures.value(measure_id, facts_qs))
+    if by_unit:
+        everything = [row for found in by_unit.values() for row in found]
+        topic_value = _r4(measures.reduce_python(measure_id, everything))
     xb, yb, groups, rows, cols, ids = c.xb, c.yb, c.groups, c.rows, c.cols, c.ids
     cells = []
     for bx in xb:

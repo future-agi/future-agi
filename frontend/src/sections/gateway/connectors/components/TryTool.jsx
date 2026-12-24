@@ -25,6 +25,7 @@ import { useMCPTools, useTestMCPTool } from "../../mcp/hooks/useMCPConfig";
 import { useMCPReleaseFeatures } from "../../mcp/hooks/useMCPReleaseFeatures";
 import { isMcpTabHidden } from "../../shell/page-status";
 import { toolSchema } from "../../mcp/playground/toolFacts";
+import { didNotRun, RUN_UNCONFIRMED } from "../../mcp/playground/toolRun";
 import {
   carriedRunLinkState,
   carryRun,
@@ -49,6 +50,7 @@ import {
   accountToolsUnavailableReason,
   useAccountTools,
 } from "../hooks/useAccountTools";
+import { PageLink } from "../../components/frame";
 
 function ArgumentField({ field, value, problem, disabled, onChange }) {
   const helper = problem || field.description || undefined;
@@ -220,7 +222,7 @@ function effectAccess(discovered, listed, declared) {
 }
 
 const runnerHelp = (appName) =>
-  `Run one of ${appName}'s tools once to check the connection works.`;
+  `Run one of ${appName}'s tools once to check the connection works. This runs as an organization admin, not as one of your keys.`;
 
 const buttonTarget = {
   minHeight: 44,
@@ -247,7 +249,18 @@ const runnerLink = {
 const approvalReason =
   "An agent's call needs approval. You can't run this tool in this test.";
 
-function runOutcome({ args, response, error, label, appName }) {
+const RUN_CHIPS = {
+  ran: { tone: "healthy", label: "Ran" },
+  failed: { tone: "error", label: "Ran and returned an error" },
+  withheld: { tone: "warning", label: "Ran, no result" },
+  refused: { tone: "error", label: "Did not run" },
+  notRun: { tone: "error", label: "Did not run" },
+  unknown: { tone: "warning", label: "Run not confirmed" },
+};
+
+// "refused" holds for every run of this tool; after "notRun" another run may
+// work, for example with other arguments or when the gateway is back.
+function runOutcome({ args, response, error, label }) {
   const answer = toolAnswer(response);
   if (answer) {
     const duration = Number.isFinite(response.duration_ms)
@@ -265,6 +278,13 @@ function runOutcome({ args, response, error, label, appName }) {
       },
     };
   }
+  // The tool's own error: no code of the gateway's beside it.
+  if (response?.is_error === true && !response.code) {
+    const failure = toolAnswer({ ...response, is_error: false });
+    if (failure) return { args, kind: "failed", answer: failure };
+  }
+  if (response?.code === "mcp_result_withheld")
+    return { args, kind: "withheld", reason: response.error };
   const refusal = error?.response?.data ?? error ?? response?.error;
   const code = refusal?.code ?? refusal?.error?.code;
   let reason;
@@ -273,13 +293,12 @@ function runOutcome({ args, response, error, label, appName }) {
   else if (code === "mcp_approval_required") reason = approvalReason;
   else if (code === "mcp_tool_not_found")
     reason = `The gateway no longer lists ${label}. Choose another tool.`;
-  return reason
-    ? { args, kind: "refused", reason }
-    : {
-        args,
-        kind: "unknown",
-        reason: `The gateway didn't confirm whether ${label} finished. Check ${appName} before running it again.`,
-      };
+  else if (code === "mcp_access_denied" || code === "mcp_tool_ambiguous")
+    reason = refusal.message;
+  if (reason) return { args, kind: "refused", reason };
+  return didNotRun(refusal)
+    ? { args, kind: "notRun", reason: refusal.message }
+    : { args, kind: "unknown", reason: RUN_UNCONFIRMED.error };
 }
 
 function CopyAnswer({ raw }) {
@@ -298,7 +317,7 @@ function CopyAnswer({ raw }) {
   };
   return (
     <>
-      <Button size="small" onClick={copy} sx={buttonTarget}>
+      <Button variant="outlined" size="small" onClick={copy} sx={buttonTarget}>
         {feedback === "copied" ? "Copied" : "Copy raw result"}
       </Button>
       {feedback === "failed" && (
@@ -332,20 +351,8 @@ function RunResult({ run, toolLabel, active }) {
       </Typography>
       <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
         <GatewayStatusChip
-          tone={
-            kind === "ran"
-              ? "healthy"
-              : kind === "refused"
-                ? "error"
-                : "warning"
-          }
-          label={
-            kind === "ran"
-              ? "Ran"
-              : kind === "refused"
-                ? "Did not run"
-                : "Run not confirmed"
-          }
+          tone={RUN_CHIPS[kind].tone}
+          label={RUN_CHIPS[kind].label}
         />
         {duration != null && (
           <Typography typography="s3" color="text.secondary">
@@ -353,11 +360,7 @@ function RunResult({ run, toolLabel, active }) {
           </Typography>
         )}
       </Box>
-      {reason && (
-        <Alert severity={kind === "refused" ? "error" : "warning"}>
-          {reason}
-        </Alert>
-      )}
+      {reason && <Alert severity={RUN_CHIPS[kind].tone}>{reason}</Alert>}
       {answer && (
         <>
           {answer.raw === "[]" ? (
@@ -373,6 +376,7 @@ function RunResult({ run, toolLabel, active }) {
           )}
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
             <Button
+              variant="outlined"
               size="small"
               sx={buttonTarget}
               aria-expanded={showRaw}
@@ -608,7 +612,7 @@ function TryToolPanel({
       setPendingTool(null);
       setRuns((current) => ({
         ...current,
-        [name]: runOutcome({ args, label, appName: app.name, ...outcome }),
+        [name]: runOutcome({ args, label, ...outcome }),
       }));
     };
     test.mutate(
@@ -669,7 +673,12 @@ function TryToolPanel({
           }}
         >
           {heading}
-          <Button size="small" sx={buttonTarget} onClick={onClose}>
+          <Button
+            variant="outlined"
+            size="small"
+            sx={buttonTarget}
+            onClick={onClose}
+          >
             Close tool runner
           </Button>
         </Box>
@@ -745,12 +754,13 @@ function TryToolPanel({
           severity="error"
           action={
             <Button
-              variant="contained"
-              color="primary"
+              variant="outlined"
+              color="inherit"
+              size="small"
               sx={buttonTarget}
               onClick={() => refetch()}
             >
-              Retry
+              Try again
             </Button>
           }
         >
@@ -762,8 +772,9 @@ function TryToolPanel({
           severity="info"
           action={
             <Button
-              variant="contained"
-              color="primary"
+              variant="outlined"
+              color="inherit"
+              size="small"
               sx={buttonTarget}
               onClick={() => refetch()}
             >
@@ -889,7 +900,7 @@ function TryToolPanel({
               >
                 {pending
                   ? "Running…"
-                  : run?.kind === "ran"
+                  : ["ran", "failed", "withheld"].includes(run?.kind)
                     ? "Run again"
                     : "Run"}
               </Button>
@@ -905,6 +916,7 @@ function TryToolPanel({
               )}
             {fields && (
               <Button
+                variant="outlined"
                 size="small"
                 sx={buttonTarget}
                 disabled={pending}
@@ -914,8 +926,8 @@ function TryToolPanel({
               </Button>
             )}
             {!pending && (
-              <Link
-                component={RouterLink}
+              <PageLink
+                color="text.link"
                 to={runnerHref(app, tool.name, returnFilters)}
                 state={carriedRunLinkState(carryId)}
                 onClick={() => {
@@ -931,13 +943,10 @@ function TryToolPanel({
                     run: run?.kind === "ran" ? run : null,
                   });
                 }}
-                typography="s2"
-                color="text.link"
-                underline="always"
                 sx={runnerLink}
               >
                 Open in MCP tools
-              </Link>
+              </PageLink>
             )}
           </Box>
           {run && <RunResult run={run} toolLabel={label} active={active} />}
@@ -952,7 +961,7 @@ function TryToolPanel({
                 underline="always"
                 sx={runnerLink}
               >
-                MCP &gt; Virtual servers
+                Virtual servers in MCP
               </Link>
               .
             </Typography>
@@ -1061,8 +1070,8 @@ function AccountToolsPanel({
           <Box sx={{ mt: 0.5 }}>
             <Button
               size="small"
-              variant="contained"
-              color="primary"
+              variant="outlined"
+              color="inherit"
               disabled={startingSignIn}
               aria-busy={startingSignIn}
               onClick={onSignIn}
@@ -1084,11 +1093,11 @@ function AccountToolsPanel({
         <Box sx={{ mt: 0.5 }}>
           <Button
             size="small"
-            variant="contained"
-            color="primary"
+            variant="outlined"
+            color="inherit"
             onClick={() => refetch()}
           >
-            Retry
+            Try again
           </Button>
         </Box>
       </Alert>
@@ -1281,8 +1290,7 @@ function ToolSection({
               ref={disclosure}
               size="small"
               sx={buttonTarget}
-              variant="contained"
-              color="primary"
+              variant="outlined"
               aria-controls={panelId}
               aria-expanded={open}
               onClick={() => {

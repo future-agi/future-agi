@@ -196,6 +196,58 @@ def _assert_rewritten(column, aggregation, parent):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("first_aggregation", [True, False])
+def test_pin_switch_rerun_retypes_the_one_result_column(bound, first_aggregation):
+    """Run V1, save V2 through the drawer route, Start, then run the runner."""
+    parent, child, client, dataset, metric, mapping = bound
+    second = _switch_pins(bound, first_aggregation)
+    _run(metric.id)
+    columns = Column.objects.filter(
+        dataset=dataset, source_id=str(metric.id), deleted=False
+    )
+    original = columns.get()
+    assert original.data_type == ("float" if first_aggregation else "text")
+    _edit_pin(client, dataset, metric, mapping, second, run=False)
+    response = client.post(
+        f"/model-hub/develops/{dataset.id}/start_evals_process/",
+        {"user_eval_ids": [str(metric.id)]},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    expected = "text" if first_aggregation else "float"
+    # Dataset precreation retypes the existing column before any result is written.
+    assert list(columns.values_list("id", "data_type")) == [(original.id, expected)]
+    stale = Cell.objects.filter(column=original, deleted=False)
+    assert stale.count() == 2
+    assert set(stale.values_list("value", "status")) == {("", "running")}
+    _run(metric.id)
+    assert list(columns.values_list("id", "data_type")) == [(original.id, expected)]
+    _assert_rewritten(original, not first_aggregation, parent)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("first_aggregation", [True, False])
+def test_runner_retypes_the_existing_column_without_precreation(
+    bound, first_aggregation
+):
+    """Edit-and-run queues the switched pin directly; the runner must reconcile."""
+    parent, child, client, dataset, metric, mapping = bound
+    second = _switch_pins(bound, first_aggregation)
+    _run(metric.id)
+    columns = Column.objects.filter(
+        dataset=dataset, source_id=str(metric.id), deleted=False
+    )
+    original = columns.get()
+    _edit_pin(client, dataset, metric, mapping, second, run=True)
+    _run(metric.id)
+    expected = "text" if first_aggregation else "float"
+    assert list(columns.values_list("id", "data_type")) == [(original.id, expected)]
+    _assert_rewritten(original, not first_aggregation, parent)
+    dataset.refresh_from_db()
+    assert dataset.column_order.count(str(original.id)) == 1
+
+
+@pytest.mark.django_db
 def test_runner_prefers_an_existing_column_of_the_selected_type(bound):
     """Identity duplicates left by earlier runs: reuse the one already typed."""
     parent, child, client, dataset, metric, mapping = bound

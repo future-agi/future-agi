@@ -30,9 +30,9 @@ type Processor struct {
 	batches     sync.Map // batch_id → *Batch
 	expiredKeys sync.Map // batch_id → time.Time (expired keyed batches on local path)
 	handler     BatchHandler
-	retention time.Duration
-	stopCh    chan struct{}
-	stopOnce  sync.Once
+	retention   time.Duration
+	stopCh      chan struct{}
+	stopOnce    sync.Once
 	// done is closed once the retention loop has returned.
 	done chan struct{}
 	// keyCheck supplies synced membership and grant revocation eligibility.
@@ -83,6 +83,8 @@ type Batch struct {
 	MaxConc     int        `json:"max_concurrency"`
 	CreatedAt   time.Time  `json:"created_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	// ExpiresAt is until when a finished batch is kept, nil while unknown.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 
 	// Owner is the account the batch was submitted for (replicated mode).
 	Owner       string `json:"-"`
@@ -136,8 +138,24 @@ type Summary struct {
 
 const defaultBatchRetention = 1 * time.Hour
 
-// NewProcessor creates a batch processor with the given handler.
-// Completed batches are cleaned up after 1 hour.
+// maxLocalCopyAge is how long a replica holds a finished batch in memory when
+// a shared store has it too.
+const maxLocalCopyAge = time.Hour
+
+// WithRetention sets how long a finished batch is kept: by default 1 hour.
+func WithRetention(d time.Duration) Option {
+	return func(p *Processor) {
+		if d > 0 {
+			p.retention = d
+		}
+	}
+}
+
+// Retention is how long a finished batch is kept.
+func (p *Processor) Retention() time.Duration { return p.retention }
+
+// NewProcessor creates a batch processor with the given handler. It removes
+// a finished batch after its retention (WithRetention).
 func NewProcessor(handler BatchHandler, opts ...Option) *Processor {
 	p := &Processor{
 		handler:    handler,
@@ -204,9 +222,13 @@ func (p *Processor) expiredKeyTTL() time.Duration {
 }
 
 func (p *Processor) evictExpiredLocal(now time.Time) {
+	keep := p.retention
+	if p.shared != nil {
+		keep = min(keep, maxLocalCopyAge)
+	}
 	p.batches.Range(func(key, val any) bool {
 		b := val.(*Batch)
-		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > p.retention {
+		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > keep {
 			if b.requestHash != "" {
 				p.expiredKeys.Store(b.ID, now)
 			}
@@ -422,7 +444,11 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				result.Status = "error"
 				// Kept with the batch and served until it expires: no
 				// credential the upstream quoted back.
-				result.Error = models.RedactForContext(itemCtx, err.Error())
+				stopped := cancelledRunningMessage
+				if b.GetStatus() == "failed" { // this replica lost the batch
+					stopped = interruptedMessage
+				}
+				result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown, stopped))
 				b.failed.Add(1)
 			} else {
 				result.Status = "success"
@@ -452,7 +478,8 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		}
 	}
 	now := time.Now()
-	b.CompletedAt = &now
+	expires := now.Add(p.retention).UTC()
+	b.CompletedAt, b.ExpiresAt = &now, &expires
 	b.mu.Unlock()
 	if b.finished != nil {
 		close(b.finished)

@@ -21,7 +21,6 @@ from django.db import (
 )
 from django.utils import timezone
 
-from model_hub.models.prompt_label import PromptLabel
 from model_hub.models.run_prompt import PromptVersion
 from tfc.temporal import temporal_activity
 from tfc.utils.payload_storage import payload_storage
@@ -54,6 +53,10 @@ from tracer.utils.otel import (
 from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, ScrubCache, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.prompt_linking import (
+    prompt_lookup_key,
+    resolve_prompt_version_and_label,
+)
 from tracer.utils.semantic_conventions import AttributeAliases, get_attribute
 from tracer.utils.skill_files_read import (
     DROPPED_COUNT_KEY,
@@ -793,61 +796,31 @@ def _fetch_prompt_versions(
     parsed_data_list: list[dict[str, Any]], organization_id: str
 ) -> dict[tuple, dict]:
     """Fetches all required prompt versions."""
-    prompt_version_filters = []
+    prompt_versions_cache: dict[tuple[str, str, str, str], dict[str, str | None]] = {}
+    seen_keys: set[tuple[str, str, str, str]] = set()
     for d in parsed_data_list:
         prompt_details = d.get("prompt_details")
         span_details = d.get("observation_span", {})
         span_type = span_details.get("observation_type", None)
 
         if prompt_details is not None and span_type == "llm":
-            prompt_template_name = prompt_details.get("prompt_template_name", None)
-            prompt_template_version = prompt_details.get(
-                "prompt_template_version", None
+            key = prompt_lookup_key(organization_id, prompt_details)
+            if key is None or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            prompt_version, req_label = resolve_prompt_version_and_label(
+                organization_id,
+                prompt_template_name=prompt_details.get("prompt_template_name"),
+                prompt_template_version=prompt_details.get("prompt_template_version"),
+                prompt_template_label=prompt_details.get("prompt_template_label"),
             )
-            prompt_template_label = prompt_details.get("prompt_template_label", None)
-
-            if prompt_template_name and prompt_template_label:
-                filters = {
-                    "original_template__name": prompt_template_name,
-                    "original_template__organization": organization_id,
-                    "labels__name": prompt_template_label,
-                    # Same filter() call as the name, so one live label row must match both.
-                    "labels__deleted": False,
-                    # A soft-deleted version or template never resolves.
-                    "deleted": False,
-                    "original_template__deleted": False,
+            if prompt_version is not None:
+                prompt_versions_cache[key] = {
+                    "prompt_version_id": str(prompt_version.id),
+                    "prompt_label_id": (
+                        str(req_label.id) if req_label is not None else None
+                    ),
                 }
-
-                if prompt_template_version:
-                    filters["template_version"] = prompt_template_version
-
-                prompt_version_filters.append(filters)
-
-    if not prompt_version_filters or len(prompt_version_filters) == 0:
-        return {}
-
-    # Use a cache to avoid redundant queries for the same filter set
-    prompt_versions_cache = {}
-    for filters in prompt_version_filters:
-        key = tuple(sorted(filters.items()))
-        if key not in prompt_versions_cache:
-            prompt_version = PromptVersion.objects.filter(**filters).first()
-            if prompt_version:
-                # Fetch the required prompt_label with the specific name
-                label_name = filters.get("labels__name")
-                prompt_labels_ids = prompt_version.labels.through.objects.filter(
-                    promptversion_id=prompt_version,
-                ).values_list("promptlabel_id", flat=True)
-
-                req_label = PromptLabel.no_workspace_objects.filter(
-                    id__in=prompt_labels_ids, name=label_name, deleted=False
-                ).first()
-
-                if req_label is not None:
-                    prompt_versions_cache[key] = {
-                        "prompt_version_id": str(prompt_version.id),
-                        "prompt_label_id": str(req_label.id),
-                    }
 
     return prompt_versions_cache
 
@@ -994,37 +967,17 @@ def _link_prompt_version(
     span_type = span_details.get("observation_type", None)
 
     if prompt_details is not None and span_type == "llm":
-        prompt_template_name = prompt_details.get("prompt_template_name", None)
-        prompt_template_version = prompt_details.get("prompt_template_version", None)
-        prompt_template_label = prompt_details.get("prompt_template_label", None)
-
-        if prompt_template_name and prompt_template_label:
-            filters = {
-                "original_template__name": prompt_template_name,
-                "original_template__organization": organization_id,
-                "labels__name": prompt_template_label,
-                # Must match the filters built in _fetch_prompt_versions (same cache key).
-                "labels__deleted": False,
-                "deleted": False,
-                "original_template__deleted": False,
-            }
-
-            if prompt_template_version:
-                filters["template_version"] = prompt_template_version
-
-            key = tuple(sorted(filters.items()))
-            if (
-                key in all_prompt_versions
-                and all_prompt_versions[key] is not None
-                and len(all_prompt_versions[key]) > 0
-            ):
-                observation_span_data["prompt_version_id"] = all_prompt_versions[key][
+        key = prompt_lookup_key(organization_id, prompt_details)
+        if key is not None:
+            matched = all_prompt_versions.get(key)
+            if matched:
+                observation_span_data["prompt_version_id"] = matched[
                     "prompt_version_id"
                 ]
-                observation_span_data["prompt_label_id"] = all_prompt_versions[key][
-                    "prompt_label_id"
-                ]
-
+                if matched.get("prompt_label_id") is not None:
+                    observation_span_data["prompt_label_id"] = matched[
+                        "prompt_label_id"
+                    ]
             else:
                 logger.warning(
                     f"Prompt version not found for key: {key}. Skipping link."
@@ -1065,10 +1018,25 @@ def _normalize_trace_tags(raw_tags: Any) -> list[str]:
     return out
 
 
-def _merge_trace_tags(existing: Any, incoming: Any) -> list[str]:
-    """Merge existing and incoming trace tags preserving order without duplicates."""
-    merged = _normalize_trace_tags(existing)
-    seen = set(merged)
+def _merge_trace_tags(existing: Any, incoming: Any) -> list[Any]:
+    """Merge existing and incoming trace tags preserving order without duplicates.
+
+    An existing ``{"name", "color"}`` object, a tag saved with its colour, is
+    kept as it is and counts as its name.
+    """
+    merged: list[Any] = []
+    seen: set[str] = set()
+    items = existing if isinstance(existing, list) else _normalize_trace_tags(existing)
+    for item in items:
+        named: list[tuple[str, Any]]
+        if isinstance(item, dict) and isinstance(item.get("name"), str):
+            named = [(item["name"], item)]
+        else:
+            named = [(tag, tag) for tag in _normalize_trace_tags([item])]
+        for name, tag in named:
+            if name not in seen:
+                seen.add(name)
+                merged.append(tag)
     for tag in _normalize_trace_tags(incoming):
         if tag not in seen:
             seen.add(tag)

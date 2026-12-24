@@ -7,7 +7,10 @@ HEARTBEAT_INTERVAL_SECONDS = 24 * 3600
 HEARTBEAT_JITTER_SECONDS = 30 * 60
 
 
-@temporal_activity(time_limit=30, queue="default", max_retries=1)
+# The limit covers the whole check-in on a large install: three ClickHouse usage
+# reads of up to 15 s each, the Postgres counts, then a POST with a 10 s timeout.
+# A run stopped before its POST only repeats the same reads on its retry.
+@temporal_activity(time_limit=180, queue="default", max_retries=1)
 def send_enterprise_heartbeat():
     try:
         from ee.licensing.heartbeat import send_heartbeat

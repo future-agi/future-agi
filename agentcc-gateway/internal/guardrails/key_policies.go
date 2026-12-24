@@ -110,6 +110,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 				p.recordKeyOutcome(result, rc, pol, c, outcomes[i], monitor)
 			}
 		}
+		if stage == StagePost {
+			sanitizePostDiagnostics(rc, result)
+		}
 		if monitor {
 			if len(result.Triggered) > 0 {
 				rc.Flags.GuardrailMonitored = true
@@ -396,8 +399,8 @@ func messageTexts(m models.Message) []string {
 	if text, ok := ContentText(m.Content); ok {
 		texts = append(texts, text)
 	}
-	for _, call := range m.ToolCalls {
-		texts = append(texts, call.Function.Arguments)
+	for _, call := range m.FunctionCalls() {
+		texts = append(texts, call.Arguments)
 	}
 	return texts
 }
@@ -510,7 +513,7 @@ func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action)
 		return message, "blocked"
 	}
 	if cr.InputRewritten {
-		if rc != nil && rc.Request != nil && !rc.GuardrailInspectionOnly {
+		if cr.WireRewritten && rc != nil && rc.Request != nil && !rc.GuardrailInspectionOnly {
 			return message, "redacted"
 		}
 		return message + passThroughNote, "logged"
@@ -540,7 +543,7 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 	if !monitor && writesWire && cr.InputRewritten && action != ActionBlock {
 		message, outcome = cr.Message, "redacted"
 	}
-	forwardedUnchanged := (rc.Request == nil || rc.GuardrailInspectionOnly) && !writesWire
+	forwardedUnchanged := (!cr.WireRewritten || rc.Request == nil || rc.GuardrailInspectionOnly) && !writesWire
 	wouldAction := ""
 	if monitor {
 		wouldAction = actionString(configuredAction)

@@ -212,6 +212,7 @@ const DisplayPanel = ({
   setDefaultDisabledReason,
   // The action's label, for a caller whose action saves without sharing.
   setDefaultLabel = "Share with project",
+  onSaveAsNewView,
   // Voice / Simulator
   isSimulator,
   excludeSimulationCalls,
@@ -509,9 +510,25 @@ const DisplayPanel = ({
             py: 0.5,
           }}
         >
-          Reset
+          Reset view
         </ButtonBase>
-        {onSetDefaultView && (
+        {onSaveAsNewView && (
+          <ButtonBase
+            onClick={() => {
+              onSaveAsNewView();
+              onClose();
+            }}
+            sx={{
+              fontSize: 11,
+              fontFamily: "'IBM Plex Sans', sans-serif",
+              color: "text.link",
+              py: 0.5,
+            }}
+          >
+            Save as new view…
+          </ButtonBase>
+        )}
+        {!onSaveAsNewView && onSetDefaultView && (
           <ButtonBase
             onClick={() => {
               onSetDefaultView?.();
@@ -531,30 +548,32 @@ const DisplayPanel = ({
             page, the standalone users page) is kept visible but disabled,
             with its reason and no click path. Traces shows it only with a
             reason: its other mounts without a handler offer no sharing. */}
-        {!onSetDefaultView && (!isTraces || setDefaultDisabledReason) && (
-          <CustomTooltip
-            show
-            describeChild
-            title={setDefaultDisabledReason || NOT_IN_RELEASE}
-            size="small"
-            arrow
-            placement="top"
-          >
-            <ButtonBase
-              aria-disabled
-              disableRipple
-              sx={{
-                fontSize: 11,
-                fontFamily: "'IBM Plex Sans', sans-serif",
-                color: "text.disabled",
-                py: 0.5,
-                cursor: "not-allowed",
-              }}
+        {!onSaveAsNewView &&
+          !onSetDefaultView &&
+          (!isTraces || setDefaultDisabledReason) && (
+            <CustomTooltip
+              show
+              describeChild
+              title={setDefaultDisabledReason || NOT_IN_RELEASE}
+              size="small"
+              arrow
+              placement="top"
             >
-              {setDefaultLabel}
-            </ButtonBase>
-          </CustomTooltip>
-        )}
+              <ButtonBase
+                aria-disabled
+                disableRipple
+                sx={{
+                  fontSize: 11,
+                  fontFamily: "'IBM Plex Sans', sans-serif",
+                  color: "text.disabled",
+                  py: 0.5,
+                  cursor: "not-allowed",
+                }}
+              >
+                {setDefaultLabel}
+              </ButtonBase>
+            </CustomTooltip>
+          )}
       </Box>
     </Popover>
   );
@@ -592,6 +611,7 @@ DisplayPanel.propTypes = {
   onSetDefaultView: PropTypes.func,
   setDefaultDisabledReason: PropTypes.string,
   setDefaultLabel: PropTypes.string,
+  onSaveAsNewView: PropTypes.func,
   isSimulator: PropTypes.bool,
   excludeSimulationCalls: PropTypes.bool,
   onToggleSimulationCalls: PropTypes.func,

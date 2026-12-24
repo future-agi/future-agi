@@ -2,11 +2,15 @@
 
 from importlib.util import find_spec
 
-from accounts.views.e2e_clean_signup import clean_signup
+from accounts.views.e2e_clean_signup import (
+    clean_signup,
+    existing_user_invite_token,
+)
 from django.urls import path
 from sdk.views.e2e_legacy_eval import E2ELegacyEvalView
 from tfc.urls import urlpatterns as product_urlpatterns
 from tfc.views.e2e_google import (
+    BillingV2AddonPreviewView,
     BillingV2AddonView,
     BillingV2EmptyListView,
     BillingV2FixtureStateView,
@@ -67,6 +71,7 @@ _billing_v2_urls = [
     path("usage/v2/payment-methods/", BillingV2PaymentMethodsView.as_view()),
     path("usage/v2/plan/preview/", BillingV2PreviewView.as_view()),
     path("usage/v2/upgrade-to-payg/", BillingV2UpgradeView.as_view()),
+    path("usage/v2/addon/preview/", BillingV2AddonPreviewView.as_view()),
     path("usage/v2/add-addon/", BillingV2AddonView.as_view()),
     path("usage/v2/remove-addon/", BillingV2AddonView.as_view(removing=True)),
 ]
@@ -114,6 +119,10 @@ urlpatterns = [
     ),
     *product_urlpatterns,
     path("accounts/e2e/clean-signup/", clean_signup),
+    path(
+        "accounts/e2e/existing-user-invite-token/",
+        existing_user_invite_token,
+    ),
     path("sdk/e2e/legacy-eval/", E2ELegacyEvalView.as_view()),
 ]
 if find_spec("tracer.services.feed_alerts") is not None:

@@ -14,7 +14,7 @@ export default function MetadataEnforcementField({ value, onChange }) {
         label="Request metadata enforcement"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        helperText="Validates caller metadata against your Custom Properties. Start with Log only to identify missing tags before rejecting requests."
+        helperText="Checks caller metadata against Custom Properties; start with Log only before rejecting requests."
       >
         <MenuItem value="off">Off</MenuItem>
         <MenuItem value="log_only">Log only</MenuItem>

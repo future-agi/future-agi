@@ -169,9 +169,9 @@ describe("BYOK presets against the gateway's presets.go", () => {
     });
   });
 
-  it("sends Telnyx, API Route and GreenPT the base URL and path prefix presets.go uses", () => {
+  it("sends Telnyx, API Route, GreenPT and DeepInfra the base URL and path prefix presets.go uses", () => {
     const known = gatewayPresets();
-    for (const id of ["telnyx", "api-route", "greenpt"]) {
+    for (const id of ["telnyx", "api-route", "greenpt", "deepinfra"]) {
       expect(PROVIDER_PRESETS[id], id).toMatchObject({
         baseUrl: known[id].baseUrl,
         apiPathPrefix: known[id].pathPrefix,
@@ -206,6 +206,13 @@ describe("BYOK presets against the gateway's presets.go", () => {
     });
     expect(PROVIDER_PRESETS.vertex).toMatchObject({ authType: "gcp" });
     expect(PROVIDER_PRESETS.bedrock).toMatchObject({ authType: "aws" });
+    expect(PROVIDER_PRESETS.cohere).toMatchObject({
+      label: "Cohere",
+      baseUrl: "https://api.cohere.com/compatibility/v1",
+      apiFormat: "openai",
+      supportedFormats: ["openai"],
+      source: "native",
+    });
     for (const id of ["anthropic", "google", "cohere", "custom"]) {
       expect(PROVIDER_PRESETS[id], id).toBeDefined();
     }

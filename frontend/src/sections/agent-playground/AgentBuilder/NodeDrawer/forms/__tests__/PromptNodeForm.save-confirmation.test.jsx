@@ -41,6 +41,7 @@ vi.mock("../usePromptNodeForm", () => ({
 
 vi.mock("src/api/agent-playground/agent-playground", () => ({
   useGetPromptVersionsInfinite: () => ({ isLoading: false }),
+  useTestNode: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock("src/components/custom-model-options/CreateResponseSchema", () => ({

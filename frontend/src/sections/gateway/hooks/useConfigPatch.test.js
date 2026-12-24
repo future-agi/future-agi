@@ -4,8 +4,9 @@ import {
   MutationCache,
   QueryClient,
   QueryClientProvider,
+  useQuery,
 } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   buildConfigPatch,
   configWarningMessage,
@@ -755,6 +756,94 @@ describe("useConfigPatch", () => {
       expect.objectContaining({ variant: "success" }),
     );
   });
+
+  it("sends the version the patch was made from", async () => {
+    post.mockResolvedValue({ data: { result: { version: 10 } } });
+    const { result } = renderHook(() => useConfigPatch(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        gatewayId: "gw-1",
+        patch: { tool_policy: { deny: ["a"] } },
+        saved: { version: 9, tool_policy: { deny: [] } },
+      });
+    });
+
+    expect(post.mock.calls[0][1]).toEqual({
+      tool_policy: { deny: ["a"] },
+      expected_version: 9,
+    });
+  });
+
+  it("says why a save on changed settings was refused, and reads them again", async () => {
+    const refusal =
+      "These settings changed after you opened them, so your change was not saved. Check the latest values, then make your change again.";
+    post.mockRejectedValue({ statusCode: 409, result: refusal });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useConfigPatch(), { wrapper });
+
+    await act(async () => {
+      await result.current
+        .mutateAsync({
+          gatewayId: "gw-1",
+          patch: { tool_policy: { deny: ["a"] } },
+          saved: { version: 9 },
+        })
+        .catch(() => {});
+    });
+
+    expect(snackbar).toHaveBeenCalledWith(
+      refusal,
+      expect.objectContaining({ variant: "error" }),
+    );
+    expect(invalidate.mock.calls.map(([arg]) => arg.queryKey[0])).toContain(
+      "agentcc-org-config",
+    );
+  });
+
+  it.each([
+    ["saved", () => post.mockResolvedValue({ data: { result: {} } })],
+    [
+      "refused",
+      () => post.mockRejectedValue({ statusCode: 409, result: "Changed" }),
+    ],
+  ])(
+    "settles a %s save only once the org config was read again",
+    async (_, answer) => {
+      answer();
+      let finishRead;
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce({ version: 9 })
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishRead = () => resolve({ version: 10 });
+          }),
+        );
+      const { result } = renderHook(
+        () => ({
+          org: useQuery({ queryKey: ["agentcc-org-config"], queryFn: read }),
+          save: useConfigPatch(),
+        }),
+        { wrapper },
+      );
+      await waitFor(() => expect(result.current.org.data?.version).toBe(9));
+
+      act(() =>
+        result.current.save.mutate({
+          gatewayId: "gw-1",
+          patch: { cache: { enabled: true } },
+          saved: { version: 9 },
+        }),
+      );
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      expect(result.current.save.isPending).toBe(true);
+
+      await act(async () => finishRead());
+      await waitFor(() => expect(result.current.save.isPending).toBe(false));
+      expect(result.current.org.data.version).toBe(10);
+    },
+  );
 
   it("does not post an empty patch, which update-config rejects", async () => {
     const { result } = renderHook(() => useConfigPatch(), { wrapper });

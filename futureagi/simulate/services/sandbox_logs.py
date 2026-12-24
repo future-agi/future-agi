@@ -56,6 +56,14 @@ from simulate.services.hosted_harness_diagnostics import (
     load_sandbox_diagnostics,
     redact_log_text,
 )
+from simulate.services.hosted_harness_read_scrub import (
+    HELD_SECRETS_WITHHELD_MARKER,
+    ReadScrubContext,
+    resolve_job_read_scrub_context,
+    resolve_version_runtime_read_scrub_context,
+    scrub_diagnostics_document,
+    scrub_sandbox_log_steps,
+)
 
 DEFAULT_LOG_LIMIT = 2000
 MAX_LOG_LIMIT = 5000
@@ -348,21 +356,32 @@ def _clone_steps(steps: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 def _load_cached_diagnostics(
     object_key: str,
     sha256: str | None = None,
+    *,
+    scrub_ctx: ReadScrubContext | None = None,
 ) -> dict[str, Any] | None:
     """Load a diagnostics snapshot from S3 with a thread-safe entry- and byte-bounded
-    LRU cache keyed by ``(object_key, sha256)`` so repeated polling avoids re-downloading."""
+    LRU cache keyed by ``(object_key, sha256)`` so repeated polling avoids re-downloading.
+
+    When ``scrub_ctx`` carries held secret values or marks them unavailable,
+    returns a freshly scrubbed copy without polluting the shared cache."""
     key = str(object_key or "").strip()
     if not key:
         return None
     digest = str(sha256 or "").strip()
     cache_key = (key, digest) if digest else None
+    loaded: dict[str, Any] | None = None
     if cache_key is not None:
-        cached = _diagnostics_doc_cache.get(cache_key)
-        if cached is not None:
-            return cached
-    loaded = load_sandbox_diagnostics(key)
-    if loaded is not None and cache_key is not None:
-        _diagnostics_doc_cache.put(cache_key, loaded, _estimate_doc_bytes(loaded))
+        loaded = _diagnostics_doc_cache.get(cache_key)
+    if loaded is None:
+        loaded = load_sandbox_diagnostics(key)
+        if loaded is not None and cache_key is not None:
+            _diagnostics_doc_cache.put(cache_key, loaded, _estimate_doc_bytes(loaded))
+    if (
+        loaded is not None
+        and scrub_ctx is not None
+        and (scrub_ctx.secret_values or scrub_ctx.held_values_unavailable)
+    ):
+        return scrub_diagnostics_document(loaded, scrub_ctx)
     return loaded
 
 
@@ -580,14 +599,14 @@ def _resolve_host_from_parts(
                 return {
                     "kind": "endpoint",
                     "label": _url_hostname(url) or "your endpoint",
-                    "where": url,
+                    "where": _url_origin(url),
                 }
         ws_url = str(getattr(definition, "websocket_url", None) or "").strip()
         if ws_url:
             return {
                 "kind": "endpoint",
                 "label": _url_hostname(ws_url) or "your endpoint",
-                "where": ws_url,
+                "where": _url_origin(ws_url),
             }
         contact = str(getattr(definition, "contact_number", None) or "").strip()
         if contact:
@@ -831,6 +850,14 @@ def _is_expired(
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt is not None else None
+
+
+def _from_an_earlier_attempt(meta: Mapping[str, Any], last_ended: Any) -> bool:
+    stamp = _parse_dt(
+        meta.get("started_at") or meta.get("captured_at") or meta.get("finished_at")
+    )
+    ended = _parse_dt(last_ended)
+    return stamp is not None and ended is not None and stamp <= ended
 
 
 def _duration_ms_between(start: datetime | None, end: datetime | None) -> int | None:
@@ -2197,9 +2224,23 @@ def build_job_sandbox_logs(
         )
 
     events, events_clipped = _load_attempt_events(attempt, filters=active_filters)
+    scrub_ctx = resolve_job_read_scrub_context(
+        job,
+        attempt_id=attempt.id if attempt is not None else None,
+        has_attempt=attempt is not None,
+    )
     diag_key = attempt.diagnostics_object_key if attempt is not None else None
     diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
-    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
+    diagnostics = (
+        _load_cached_diagnostics(diag_key, diag_sha, scrub_ctx=scrub_ctx)
+        if diag_key
+        else None
+    )
+    cache_diag_key = (
+        None
+        if (scrub_ctx.secret_values or scrub_ctx.held_values_unavailable)
+        else diag_key
+    )
 
     started_at = (
         _parse_dt(sandbox_runtime.get("started_at"))
@@ -2223,11 +2264,30 @@ def build_job_sandbox_logs(
         events,
         origin=started_at,
         finished_at=finished_at,
-        diagnostics_object_key=diag_key,
+        diagnostics_object_key=cache_diag_key,
         diagnostics_sha256=diag_sha,
         audience=audience,
         attempt=attempt,
     )
+
+    if not raw_steps and scrub_ctx.held_values_unavailable and diagnostics is not None:
+        raw_steps = [
+            _phase_step(
+                step_id="raw",
+                name="Raw sandbox log",
+                status="done",
+                start_ms=None,
+                duration_ms=_duration_ms_between(started_at, finished_at),
+                entries=[
+                    _make_entry(
+                        entry_id="withheld-1",
+                        message=HELD_SECRETS_WITHHELD_MARKER,
+                        level="info",
+                        source="system",
+                    )
+                ],
+            )
+        ]
 
     if not raw_steps:
         reason = "not_started" if attempt is None else "diagnostics_unavailable"
@@ -2242,6 +2302,7 @@ def build_job_sandbox_logs(
             host=host,
         )
 
+    raw_steps = scrub_sandbox_log_steps(raw_steps, scrub_ctx)
     trial_metadata = _job_trial_metadata(
         job, trial_keys=_referenced_trial_keys(raw_steps)
     )
@@ -2625,13 +2686,28 @@ def build_trial_sandbox_logs(
     job_origin: datetime | None = call_start
     events_clipped = False
 
+    scrub_ctx = resolve_job_read_scrub_context(
+        job,
+        attempt_id=attempt.id if attempt is not None else None,
+        has_attempt=attempt is not None,
+    )
+
     if job is not None:
         events, events_clipped = _load_attempt_events(
             attempt, filters=active_filters, trial_scoped=True
         )
         diag_key = attempt.diagnostics_object_key if attempt is not None else None
         diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
-        diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
+        diagnostics = (
+            _load_cached_diagnostics(diag_key, diag_sha, scrub_ctx=scrub_ctx)
+            if diag_key
+            else None
+        )
+        cache_diag_key = (
+            None
+            if (scrub_ctx.secret_values or scrub_ctx.held_values_unavailable)
+            else diag_key
+        )
         job_origin = (
             _parse_dt(sandbox_runtime.get("started_at"))
             or (attempt.created_at if attempt is not None else None)
@@ -2654,7 +2730,7 @@ def build_trial_sandbox_logs(
             events,
             origin=job_origin,
             finished_at=_parse_dt(sandbox_runtime.get("ended_at")) or job.terminal_at,
-            diagnostics_object_key=diag_key,
+            diagnostics_object_key=cache_diag_key,
             diagnostics_sha256=diag_sha,
         )
         for step in job_steps:
@@ -2782,6 +2858,7 @@ def build_trial_sandbox_logs(
             host=host,
         )
 
+    raw_steps = scrub_sandbox_log_steps(raw_steps, scrub_ctx)
     turn_error_markers = _correlate_turn_error_markers(raw_steps, call)
     finalized = finalize_steps(
         raw_steps,
@@ -3489,6 +3566,9 @@ def build_version_preflight_sandbox_logs(
     meta = _ephemeral_meta(report)
     Status = HarnessAgentVersionRuntime.PreflightStatus
     live = runtime.preflight_status == Status.PENDING
+    stale_attempt = live and _from_an_earlier_attempt(meta, runtime.preflighted_at)
+    if stale_attempt:
+        meta = {}
     if (
         runtime.preflight_status == Status.PENDING
         and not meta
@@ -3521,9 +3601,19 @@ def build_version_preflight_sandbox_logs(
             kept_days=DEFAULT_KEPT_DAYS,
         )
 
+    scrub_ctx = resolve_version_runtime_read_scrub_context(version, runtime)
     diag_key = str(meta.get("object_key") or "")
     diag_sha = str(meta.get("sha256") or "") or None
-    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
+    diagnostics = (
+        _load_cached_diagnostics(diag_key, diag_sha, scrub_ctx=scrub_ctx)
+        if diag_key
+        else None
+    )
+    cache_diag_key = (
+        None
+        if (scrub_ctx.secret_values or scrub_ctx.held_values_unavailable)
+        else diag_key
+    )
 
     started_at = (
         _parse_dt((diagnostics or {}).get("started_at"))
@@ -3534,7 +3624,7 @@ def build_version_preflight_sandbox_logs(
     finished_at = (
         _parse_dt((diagnostics or {}).get("finished_at"))
         or _parse_dt(meta.get("finished_at"))
-        or _parse_dt(runtime.preflighted_at)
+        or (None if live else _parse_dt(runtime.preflighted_at))
     )
     cleaned_at = _parse_dt((diagnostics or {}).get("cleaned_at")) or _parse_dt(
         meta.get("cleaned_at")
@@ -3552,7 +3642,7 @@ def build_version_preflight_sandbox_logs(
 
     entry_steps, has_markers, _ = _parsed_diagnostics_steps(
         diagnostics,
-        object_key=diag_key,
+        object_key=cache_diag_key,
         sha256=diag_sha,
         origin=started_at,
         default_status=default_status,
@@ -3569,8 +3659,16 @@ def build_version_preflight_sandbox_logs(
             if isinstance(report.get("reading"), Mapping)
             else None
         )
+        if (
+            live
+            and reading is not None
+            and (stale_attempt or reading.get("status") == "failed")
+        ):
+            reading = None
         checks = (
-            report.get("checks") if isinstance(report.get("checks"), list) else None
+            report.get("checks")
+            if not live and isinstance(report.get("checks"), list)
+            else None
         )
         source_scan = (
             report.get("source_scan")
@@ -3700,7 +3798,7 @@ def build_version_preflight_sandbox_logs(
                             abs_dt=finished_at,
                         )
                     )
-            if report.get("message") and not reading:
+            if report.get("message") and not reading and not live:
                 ts, ts_ms = _format_ts(finished_at, started_at)
                 read_entries.append(
                     _make_entry(
@@ -3756,6 +3854,7 @@ def build_version_preflight_sandbox_logs(
             host=host,
         )
 
+    raw_steps = scrub_sandbox_log_steps(raw_steps, scrub_ctx)
     finalized = finalize_steps(
         raw_steps,
         started_at=started_at,
@@ -3922,9 +4021,19 @@ def build_epoch_sandbox_logs(
             kept_days=DEFAULT_KEPT_DAYS,
         )
 
+    scrub_ctx = resolve_job_read_scrub_context(getattr(fix_run, "environment", None))
     diag_key = str(meta.get("object_key") or "")
     diag_sha = str(meta.get("sha256") or "") or None
-    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
+    diagnostics = (
+        _load_cached_diagnostics(diag_key, diag_sha, scrub_ctx=scrub_ctx)
+        if diag_key
+        else None
+    )
+    cache_diag_key = (
+        None
+        if (scrub_ctx.secret_values or scrub_ctx.held_values_unavailable)
+        else diag_key
+    )
 
     started_at = (
         _parse_dt((diagnostics or {}).get("started_at"))
@@ -3957,7 +4066,7 @@ def build_epoch_sandbox_logs(
 
     entry_steps, has_markers, _ = _parsed_diagnostics_steps(
         diagnostics,
-        object_key=diag_key,
+        object_key=cache_diag_key,
         sha256=diag_sha,
         origin=started_at,
         default_status=default_status,
@@ -4183,6 +4292,7 @@ def build_epoch_sandbox_logs(
             host=host,
         )
 
+    raw_steps = scrub_sandbox_log_steps(raw_steps, scrub_ctx)
     finalized = finalize_steps(
         raw_steps,
         started_at=started_at,

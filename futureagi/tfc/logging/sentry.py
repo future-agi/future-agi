@@ -74,6 +74,14 @@ else:
     SENTRY_ENABLED = ENV_TYPE in ("staging", "prod", "production")
 SENTRY_DSN = os.getenv("SENTRY_DSN")
 
+
+def _resolve_sentry_debug() -> bool:
+    """Return True only when SDK debug logging is explicitly opted in."""
+    return os.getenv("SENTRY_DEBUG", "").strip().lower() == "true"
+
+
+SENTRY_DEBUG = _resolve_sentry_debug()
+
 # Noise control
 # Loggers whose records must NEVER become Sentry issues. These are pure
 # infrastructure/SDK loggers that emit ERROR records for transient, expected
@@ -250,13 +258,41 @@ AGENTCC_SECRET_NAMES = frozenset(
 )
 _AGENTCC_MODULE_PREFIX = "agentcc."
 
-# Sample rates - configurable via env, lower in production to reduce costs
-# Production: 10% sampling, Staging: 100% sampling
-TRACES_SAMPLE_RATE = float(
-    os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1" if IS_PRODUCTION else "1.0")
+
+def _default_sample_rate(
+    env_var: str,
+    *,
+    is_production: bool,
+    is_staging: bool,
+    prod_default: str,
+    staging_default: str,
+    local_default: str = "1.0",
+) -> float:
+    raw = os.getenv(env_var)
+    if raw is not None and raw != "":
+        return float(raw)
+    if is_production:
+        return float(prod_default)
+    if is_staging:
+        return float(staging_default)
+    return float(local_default)
+
+
+# Sample rates - configurable via env, bounded in staging and production to avoid
+# unnecessary tracing/profiling overhead.
+TRACES_SAMPLE_RATE = _default_sample_rate(
+    "SENTRY_TRACES_SAMPLE_RATE",
+    is_production=IS_PRODUCTION,
+    is_staging=IS_STAGING,
+    prod_default="0.1",
+    staging_default="0.1",
 )
-PROFILES_SAMPLE_RATE = float(
-    os.getenv("SENTRY_PROFILES_SAMPLE_RATE", "0.1" if IS_PRODUCTION else "1.0")
+PROFILES_SAMPLE_RATE = _default_sample_rate(
+    "SENTRY_PROFILES_SAMPLE_RATE",
+    is_production=IS_PRODUCTION,
+    is_staging=IS_STAGING,
+    prod_default="0.1",
+    staging_default="0.05",
 )
 
 _initialized_components: set = set()
@@ -1095,6 +1131,7 @@ _STRUCTURED_EVENTS = (
     "retell_poll_backoff",
     "retell_store_incomplete",
     "retell_watermark_stale",
+    "omega_hub_email_dead",
     # Sign-in callback failures (saml2_auth.views), titled by stage.
     "oauth_callback_failed",
     "oauth_token_exchange_failed",
@@ -2026,8 +2063,8 @@ def init_sentry(
             before_send=_get_before_send(),
             before_breadcrumb=_before_breadcrumb,
             before_send_transaction=_before_send_transaction,
-            # Debug mode in staging for troubleshooting
-            debug=IS_STAGING,
+            # Debug mode is explicit opt-in via SENTRY_DEBUG=true only.
+            debug=_resolve_sentry_debug(),
             # Session tracking
             auto_session_tracking=True,
             # DB query source tracking

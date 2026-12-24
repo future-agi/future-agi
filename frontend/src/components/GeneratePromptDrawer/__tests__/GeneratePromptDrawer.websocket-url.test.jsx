@@ -157,4 +157,43 @@ describe("GeneratePromptDrawer WebSocket URL resolution", () => {
 
     expect(mocks.runPromptOverSocket).not.toHaveBeenCalled();
   });
+
+  it("shows an error and keeps Apply unavailable when completion has no prompt text", async () => {
+    mocks.promptStreamUrl = "ws://localhost:8000/ws/prompt-stream/?token=tok";
+    const onApplyPrompt = vi.fn();
+    mocks.runPromptOverSocket.mockImplementation(({ onMessage }) => {
+      onMessage({
+        type: "generate_prompt",
+        status: "completed",
+        prompt: "   ",
+      });
+      return { close: vi.fn() };
+    });
+
+    renderWithQueryClient(
+      <GeneratePromptDrawer
+        open
+        onClose={vi.fn()}
+        promptFor={0}
+        onApplyPrompt={onApplyPrompt}
+        allColumns={[]}
+      />,
+    );
+
+    const textarea = screen.getByRole("textbox");
+    fireEvent.change(textarea, {
+      target: { value: "Write a triage prompt" },
+    });
+    fireEvent.submit(textarea.closest("form"));
+
+    await waitFor(() => {
+      expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
+        "No prompt text was generated. Please try again.",
+        { variant: "error" },
+      );
+    });
+
+    expect(onApplyPrompt).not.toHaveBeenCalled();
+    expect(screen.queryByText("Continue")).toBeNull();
+  });
 });

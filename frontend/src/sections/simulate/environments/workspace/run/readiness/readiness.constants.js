@@ -3,6 +3,9 @@ const LINES_CHANGED = "These lines changed. Re-check, then try again.";
 
 export const READY_TO_RUN_COPY = {
   title: "Ready to run",
+  cantStartTitle: "Can't start",
+  nothingCanRun: "Nothing picked can run",
+  runHeld: "Held until resolved",
   blockers: (n) =>
     n ? `${plural(n, "blocker", "blockers")} to fix` : "No blocker",
   namesMore: (n) => `and ${n} more`,

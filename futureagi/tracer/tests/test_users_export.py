@@ -21,6 +21,7 @@ from tracer.services.clickhouse.query_service import AnalyticsQueryService
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.users_list_manager import (
     USER_EXPORT_PAGE_SIZE,
+    USER_LIST_NUMBERED_CANDIDATE_WALL_MS,
     USERS_EXPORT_COLUMNS,
     UserCursorRead,
     UsersListManager,
@@ -229,6 +230,49 @@ class TestUsersExport:
         assert response["Content-Type"].startswith("application/json")
         assert response.json()["code"] == "service_unavailable"
         export_csv.assert_not_called()
+
+    def test_numbered_page_stopped_by_its_server_cap_is_a_sanitized_503(
+        self, auth_client, organization, workspace, observe_project, monkeypatch
+    ):
+        # The candidate page runs under the numbered page's server cap; the
+        # server stopping it (code 159) is the typed read-budget error, so the
+        # page answers 503 without the driver's text.
+        from clickhouse_driver.errors import ErrorCodes, ServerException
+
+        from tracer.services.clickhouse.client import ClickHouseClient
+
+        client = ClickHouseClient(host="localhost", port=19999, pool_size=1)
+        capped = []
+
+        def execute(query, *args, **kwargs):
+            if "has_physical_user_span" in query:
+                return [(1,)], [("has_physical_user_span", "UInt8")]
+            if "WHERE survivor_id != any_id" in query:
+                return [], [("any_id", "String"), ("survivor_id", "String")]
+            capped.append(kwargs["settings"]["max_execution_time"])
+            raise ServerException(
+                "secret-candidate-sql timed out", code=ErrorCodes.TIMEOUT_EXCEEDED
+            )
+
+        native = MagicMock()
+        native.execute.side_effect = execute
+        monkeypatch.setattr(client, "_get_client", lambda: native)
+        monkeypatch.setattr(client, "_return_client", MagicMock())
+        monkeypatch.setattr(
+            "tracer.services.users_list_manager.V2AnalyticsQueryService",
+            lambda: AnalyticsQueryService(ch_client=client),
+        )
+
+        response = auth_client.get(
+            "/tracer/users/",
+            {"project_id": str(observe_project.id), "page_size": 25},
+        )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.json()["code"] == "service_unavailable"
+        assert b"secret-candidate-sql" not in response.content
+        assert len(capped) == 1
+        assert 0 < capped[0] <= USER_LIST_NUMBERED_CANDIDATE_WALL_MS / 1000
 
     def test_sorted_export_is_rejected_before_cursor_read(
         self, auth_client, organization, workspace, observe_project
@@ -554,7 +598,7 @@ class TestUsersExportStreaming:
         # A typed 422 is not a read failure; no error event or stack trace.
         log_failure.assert_not_called()
 
-    def test_list_reads_keep_memory_policy_without_latency_abort_caps(self):
+    def test_list_reads_keep_memory_policy_and_cap_only_candidate_statements(self):
         from tracer.services.clickhouse.application_read_policy import (
             UNLIMITED_STATEMENT_SETTINGS,
             application_read_settings,
@@ -563,7 +607,9 @@ class TestUsersExportStreaming:
         manager = self._manager()
         base_row = _row(user_id="u1", end_user_id=uuid.uuid4(), total_count=1)
 
-        def execute(query, _params, *, timeout_ms, settings):
+        def execute(
+            query, _params, *, timeout_ms, settings, server_execution_cap_ms=None
+        ):
             if "attributes_extra AS attributes_extra" in query:
                 return _ch_stub([])
             if "bool_eval_pass_rate" in query and "tracer_eval_logger" in query:
@@ -580,15 +626,24 @@ class TestUsersExportStreaming:
         assert payload["total_count"] == 1
         assert payload["table"][0]["user_id"] == "u1"
         # With no optional projection only the conservative physical-span
-        # presence proof and exact base page run. Optional metric/attribute/eval
-        # reads are demand-driven. Targets must not become admission deadlines.
-        assert execute_mock.call_count == 2
+        # presence proof, the base page's survivor map and the exact base page
+        # run. Optional metric/attribute/eval reads are demand-driven. Targets
+        # must not become admission deadlines.
+        assert execute_mock.call_count == 3
         for call in execute_mock.call_args_list:
             assert call.kwargs["timeout_ms"] is None
             settings = application_read_settings(call.kwargs["settings"])
             assert all(settings[name] == 0 for name in UNLIMITED_STATEMENT_SETTINGS)
             assert settings["max_memory_usage"] == 36 * 1024 * 1024 * 1024
             assert settings["result_overflow_mode"] == "throw"
+        # The one exception: the survivor map and the candidate page ask the
+        # server to stop at what is left of the numbered page's wall.
+        caps = [
+            call.kwargs.get("server_execution_cap_ms")
+            for call in execute_mock.call_args_list
+        ]
+        assert caps[0] is None
+        assert all(0 < cap <= USER_LIST_NUMBERED_CANDIDATE_WALL_MS for cap in caps[1:])
 
     def test_export_columns_match_serializer_fields(self):
         # The CSV columns must stay a subset of the JSON contract's serializer

@@ -84,8 +84,9 @@ describe("Custom properties: only an Owner or Admin adds, edits or deletes", () 
       renderPage();
       expectAdminOnly(screen.getByRole("button", { name: "Add property" }));
       renderRowActions();
-      expectAdminOnly(screen.getByRole("button", { name: "Edit tenant" }));
-      expectAdminOnly(screen.getByRole("button", { name: "Delete tenant" }));
+      expectAdminOnly(
+        screen.getByRole("button", { name: "Actions for tenant" }),
+      );
     },
   );
 
@@ -108,7 +109,6 @@ describe("Custom properties: only an Owner or Admin adds, edits or deletes", () 
     renderPage();
     expectEditable(screen.getByRole("button", { name: "Add property" }));
     renderRowActions();
-    expectEditable(screen.getByRole("button", { name: "Edit tenant" }));
-    expectEditable(screen.getByRole("button", { name: "Delete tenant" }));
+    expectEditable(screen.getByRole("button", { name: "Actions for tenant" }));
   });
 });

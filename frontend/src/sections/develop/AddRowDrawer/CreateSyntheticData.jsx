@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Typography, Button, Divider } from "@mui/material";
 import SideDrawer from "src/components/side-drawer";
@@ -22,7 +22,9 @@ import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import {
   getSyntheticActionErrorMessage,
+  isSyntheticGenerationCanceled,
   sanitizeSyntheticColumn,
+  SYNTHETIC_REQUEST_CANCELED_MESSAGE,
 } from "./CreateSyntheticData/common";
 import {
   syntheticDataColumnEventFields,
@@ -148,15 +150,41 @@ const SyntheticDataDrawer = ({
     setOpenDescription(false);
   };
 
+  const abortControllerRef = useRef(null);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const handleStopGeneration = () => {
+    abortControllerRef.current?.abort();
+  };
+
   const { mutate: createSyntheticData, isPending } = useMutation({
-    mutationFn: (data) => {
-      if (datasetId) {
-        return axios.post(
-          endpoints.develop.addSyntheticDataset(datasetId),
-          data,
-        );
-      } else {
-        return axios.post(endpoints.develop.createSyntheticDataset, data);
+    mutationFn: async (data) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      try {
+        if (datasetId) {
+          return await axios.post(
+            endpoints.develop.addSyntheticDataset(datasetId),
+            data,
+            { signal: controller.signal },
+          );
+        }
+        return await axios.post(endpoints.develop.createSyntheticDataset, data, {
+          signal: controller.signal,
+        });
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
       }
     },
     onSuccess: (res) => {
@@ -178,6 +206,14 @@ const SyntheticDataDrawer = ({
     },
     meta: { errorHandled: true },
     onError: (error) => {
+      if (isSyntheticGenerationCanceled(error)) {
+        if (!unmountedRef.current) {
+          enqueueSnackbar(SYNTHETIC_REQUEST_CANCELED_MESSAGE, {
+            variant: "info",
+          });
+        }
+        return;
+      }
       enqueueSnackbar(
         getSyntheticActionErrorMessage(
           error,
@@ -445,14 +481,26 @@ const SyntheticDataDrawer = ({
                 width: "100%",
               }}
             >
-              <Button
-                onClick={onCloseClick}
-                size="small"
-                fullWidth
-                variant="outlined"
-              >
-                Cancel
-              </Button>
+              {isPending ? (
+                <Button
+                  onClick={handleStopGeneration}
+                  size="small"
+                  fullWidth
+                  variant="outlined"
+                  color="error"
+                >
+                  Cancel request
+                </Button>
+              ) : (
+                <Button
+                  onClick={onCloseClick}
+                  size="small"
+                  fullWidth
+                  variant="outlined"
+                >
+                  Cancel
+                </Button>
+              )}
               <LoadingButton
                 fullWidth
                 size="small"

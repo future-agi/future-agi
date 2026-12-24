@@ -140,8 +140,10 @@ describe("approval component boundaries", () => {
     screen
       .getAllByRole("textbox")
       .forEach((input) => expect(input).toBeDisabled());
+    // The "About tool limits" hint only explains; it edits nothing.
     screen
       .getAllByRole("button")
+      .filter((button) => !/^About /.test(button.getAttribute("aria-label")))
       .forEach((button) => expect(button).toBeDisabled());
     expect(change).not.toHaveBeenCalled();
   });

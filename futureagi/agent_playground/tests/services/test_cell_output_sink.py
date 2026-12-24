@@ -8,9 +8,12 @@ import pytest
 from accounts.models import Organization
 from agent_playground.models import GraphExecution
 from agent_playground.models.choices import GraphExecutionStatus
+from agent_playground.services.engine.branching import BRANCH_NOT_TAKEN_REASON
 from agent_playground.services.engine.output_sink import OutputSinkContext
 from agent_playground.services.engine.output_sinks.cell_sink import CellOutputSink
+from model_hub.models.choices import CellStatus
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from tfc.temporal.agent_playground.activities import _mark_node_skipped_sync
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -152,3 +155,39 @@ def test_store_rejects_when_run_graph_has_no_org(
         )
 
     assert _cell_count(column, row) == 0
+
+
+# The activity closes old DB connections, so it needs a real transaction.
+@pytest.mark.django_db(transaction=True)
+def test_branch_skip_completes_running_cell(
+    graph_execution, node_in_active_version, same_org_target
+):
+    dataset, column, row = same_org_target
+    Cell.no_workspace_objects.create(
+        dataset=dataset,
+        column=column,
+        row=row,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+
+    _mark_node_skipped_sync(
+        str(graph_execution.id),
+        str(node_in_active_version.id),
+        BRANCH_NOT_TAKEN_REASON,
+        output_sink_configs=[
+            {
+                "name": "cell",
+                "config": {
+                    "dataset_id": str(dataset.id),
+                    "column_id": str(column.id),
+                    "row_id": str(row.id),
+                },
+            }
+        ],
+    )
+
+    cell = Cell.no_workspace_objects.get(column=column, row=row, dataset=dataset)
+    assert cell.status == CellStatus.ERROR.value
+    assert cell.value == BRANCH_NOT_TAKEN_REASON
+    assert BRANCH_NOT_TAKEN_REASON in cell.value_infos

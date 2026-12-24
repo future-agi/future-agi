@@ -15,6 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import CallExecution, RunTest, TestExecution
 from simulate.selectors.runs import user_executions
 from simulate.serializers.preview_pagination import (
@@ -178,9 +179,7 @@ class RunTestPreviewExecutionsView(_SimulationPreviewBaseView):
         deadline = time.monotonic() + PREVIEW_SERVER_WALL_SECONDS
         query = request.validated_query_data
         with _repeatable_read_snapshot(deadline) as (snapshot, transaction_now):
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
             _set_statement_timeout(deadline)
             run_test = get_object_or_404(
                 RunTest,
@@ -222,9 +221,7 @@ class TestExecutionPreviewCallsView(_SimulationPreviewBaseView):
         query = request.validated_query_data
         run_test_id = str(query["run_test_id"])
         with _repeatable_read_snapshot(deadline) as (snapshot, transaction_now):
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
             _set_statement_timeout(deadline)
             test_execution = get_object_or_404(
                 TestExecution.objects.select_related("run_test"),

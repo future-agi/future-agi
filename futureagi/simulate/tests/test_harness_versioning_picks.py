@@ -1327,7 +1327,20 @@ class TestWarnings:
         environment = _environment(user, workspace, "pk-w-off", storage)
         settings.HARNESS_VERSIONING_ENABLED = False
 
-        assert preview_run(environment) == {
+        plan = preview_run(environment)
+        assert {
+            key: plan[key]
+            for key in (
+                "versions",
+                "warnings",
+                "bundle_cached",
+                "blocked_tools",
+                "runnable",
+                "blocked_code",
+                "held_back",
+                "cost",
+            )
+        } == {
             "versions": {
                 "agent": None,
                 "environment": None,
@@ -1353,6 +1366,9 @@ class TestWarnings:
                 "max_allowed": None,
             },
         }
+        assert isinstance(plan["conversations"], int) and plan["conversations"] >= 0
+        assert any(line["check"] == "cancel" for line in plan["readiness_lines"])
+        assert plan["blockers"] == []
 
 
 class TestRunPlan:
@@ -1371,7 +1387,23 @@ class TestRunPlan:
         response = self._plan(auth_client, environment)
 
         assert response.status_code == 200, response.content
-        assert response.json() == {
+        body = response.json()
+        assert {
+            key: body[key]
+            for key in (
+                "versions",
+                "warnings",
+                "bundle_cached",
+                "blocked_tools",
+                "runnable",
+                "blocked_code",
+                "held_back",
+                "trials",
+                "calls",
+                "max_executions",
+                "cost",
+            )
+        } == {
             "versions": {
                 "agent": {"id": str(environment.agent_version_id), "label": "v1"},
                 "environment": {
@@ -1409,6 +1441,9 @@ class TestRunPlan:
                 "max_allowed": None,
             },
         }
+        assert isinstance(body["conversations"], int) and body["conversations"] >= 0
+        assert any(line["check"] == "cancel" for line in body["readiness_lines"])
+        assert body["blockers"] == []
 
     def test_run_plan_reports_the_configured_cap(
         self, auth_client, user, workspace, storage, settings
@@ -1472,7 +1507,23 @@ class TestRunPlan:
         )
 
         assert response.status_code == 200, response.content
-        assert response.json() == {
+        body = response.json()
+        assert {
+            key: body[key]
+            for key in (
+                "versions",
+                "warnings",
+                "bundle_cached",
+                "blocked_tools",
+                "runnable",
+                "blocked_code",
+                "held_back",
+                "trials",
+                "calls",
+                "max_executions",
+                "cost",
+            )
+        } == {
             "versions": {
                 "agent": None,
                 "environment": None,
@@ -1501,6 +1552,9 @@ class TestRunPlan:
                 "max_allowed": None,
             },
         }
+        assert isinstance(body["conversations"], int) and body["conversations"] >= 0
+        assert any(line["check"] == "cancel" for line in body["readiness_lines"])
+        assert body["blockers"] == []
         assert picked.status_code == 404
         assert picked.json()["error"] == "versioning_disabled"
 

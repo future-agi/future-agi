@@ -57,7 +57,9 @@ export default function DisconnectLosses({
           sx={{ overflowWrap: "anywhere", display: "grid", gap: 1.25 }}
         >
           <Typography>{`This will remove all of your organization’s saved connections and app-specific setup for ${app.name}.`}</Typography>
-          <Typography>{`This requests removal of agents’ gateway access to ${app.name}. Agents may still have access until the gateway confirms the change.`}</Typography>
+          <Typography>
+            Agents may still have access until the gateway confirms the change.
+          </Typography>
           {action.examples.length > 0 && (
             <Box>
               <Typography fontWeight="fontWeightMedium">
@@ -71,9 +73,8 @@ export default function DisconnectLosses({
             </Box>
           )}
           <Typography>
-            The catalog may not show every connection method this removes. Any
-            other sign-ins people made for this app will also be removed from
-            Future AGI.
+            The catalog may not show every connection method this removes. It
+            also removes everyone&apos;s other sign-ins for this app.
           </Typography>
           {bundles.length > 0 && (
             <Box>
@@ -94,10 +95,10 @@ export default function DisconnectLosses({
             </Typography>
           ) : hasUnconfirmed ? (
             <Typography>
-              Virtual servers may lose this app’s tools. A virtual server and its
-              rules may be removed if it belongs to an affected server and no
-              members remain. This does not directly edit other apps’ saved tool
-              rules.
+              Virtual servers may lose this app’s tools. A virtual server and
+              its rules may be removed if it belongs to an affected server and
+              no members remain. This does not directly edit other apps’ saved
+              tool rules.
             </Typography>
           ) : (
             <Typography>

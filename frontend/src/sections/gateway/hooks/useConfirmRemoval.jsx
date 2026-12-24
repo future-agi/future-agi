@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import ConfirmDialog from "../components/ConfirmDialog";
 
-// Destructive confirm (D4): the title names the object ("Remove <name>?") and
+// Draft removal confirm (D4): the title names the object ("Remove <name>?") and
 // stays until the dialog has closed; the one consequence line names the button
-// that applies the draft (applyLabel); the red action names the verb.
+// that applies the draft (applyLabel); the action names the verb. Nothing is
+// lost until the draft is applied, so the action is primary, not red.
 /** @returns {[(name: string, action: () => void) => void, React.ReactElement]} */
 export function useConfirmRemoval(applyLabel = "Save & Activate") {
   const [pending, setPending] = useState(null);

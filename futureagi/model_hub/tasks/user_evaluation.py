@@ -7,6 +7,7 @@ import structlog
 from accounts.models import workspace
 from accounts.models.workspace import Workspace
 from agentic_eval.core.utils.functions import detect_input_type
+from agentic_eval.core_evals.fi_utils.token_count_helper import usage_cost
 from django.db import (
     InterfaceError,
     OperationalError,
@@ -1881,13 +1882,10 @@ def process_single_error_localization(task_id):
             except ImportError:
                 llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(localizer, "cost", {}).get("total_cost") or 0
-            if not actual_cost and hasattr(localizer, "llm"):
-                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost") or 0
-            if not actual_cost:
-                error_agent = getattr(localizer, "error_agent", None)
-                error_llm = getattr(error_agent, "llm", None)
-                actual_cost = getattr(error_llm, "cost", {}).get("total_cost") or 0
+            # An unknown model price bills a model cost of 0 and flags the event.
+            actual_cost, cost_flag = usage_cost(
+                getattr(localizer, "cost", None), source="error_localizer"
+            )
             if BillingConfig is not None:
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 
@@ -1909,6 +1907,7 @@ def process_single_error_localization(task_id):
                             "source": "error_localizer",
                             "source_id": str(task.id),
                             "raw_cost_usd": str(actual_cost),
+                            **cost_flag,
                             **llm_usage_properties(
                                 getattr(localizer, "error_agent", None)
                             ),

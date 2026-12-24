@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
+import {
+  ACCOUNT_SWITCHED_CLOSE_CODE,
+  ACCOUNT_SWITCHED_CLOSE_REASON,
+  ACCOUNT_SWITCHED_MESSAGE,
+} from "src/components/websocket/socket-auth";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import {
   hydrateFromCache,
+  hydrateTrailFromCache,
   prewarmSocket,
   runFollowUp,
   startRun,
@@ -10,6 +17,7 @@ import {
 import { MESSAGE_TYPE, RUN_STATE, STREAM_STATUS } from "../constants";
 import { useErrorFeedStore } from "../store";
 
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/config-global", () => ({
   HOST_API: "http://api.example.test/",
   CURRENT_ENVIRONMENT: "local",
@@ -262,5 +270,149 @@ describe("a run the server cancels", () => {
       status: STREAM_STATUS.DONE,
       answer: "Couldn't start a follow-up conversation. Please ask again.",
     });
+  });
+});
+
+describe("lazy rca_trace hydration", () => {
+  beforeEach(() => {
+    useErrorFeedStore.setState({ analyzeThreadsByCluster: {} });
+  });
+
+  it("seeds synthesis-only from core detail and upgrades when lazy trail arrives", () => {
+    const rca = {
+      synthesis: "The agent drops the tool call.",
+      fix: "Require the lookup step.",
+      confidence: "H",
+      analyzed_at: "2026-12-20T10:00:00Z",
+    };
+
+    hydrateFromCache({ clusterId: "E-LAZY", rca });
+    const initial =
+      useErrorFeedStore.getState().analyzeThreadsByCluster["E-LAZY"];
+    expect(initial.cachedOnly).toBe(true);
+    expect(initial.trailHydrated).toBe(false);
+    expect(initial.messages).toHaveLength(1);
+    expect(initial.messages[0].type).toBe(MESSAGE_TYPE.SYNTHESIS);
+
+    hydrateTrailFromCache({
+      clusterId: "E-LAZY",
+      rca,
+      trace: [
+        { type: "reasoning", text: "Inspected failing spans." },
+        {
+          type: "synthesis",
+          synthesis: rca.synthesis,
+          fix: rca.fix,
+          confidence: "H",
+        },
+      ],
+    });
+
+    const upgraded =
+      useErrorFeedStore.getState().analyzeThreadsByCluster["E-LAZY"];
+    expect(upgraded.trailHydrated).toBe(true);
+    expect(upgraded.messages.map((m) => m.type)).toEqual([
+      MESSAGE_TYPE.REASONING,
+      MESSAGE_TYPE.SYNTHESIS,
+    ]);
+  });
+
+  it("does not overwrite a live or follow-up thread when lazy trail arrives", () => {
+    useErrorFeedStore.getState().setAnalyzeThread("E-LIVE", {
+      conversationId: "conv-live",
+      runState: RUN_STATE.STREAMING,
+      cachedOnly: false,
+      startedAt: Date.now(),
+      messages: [{ id: "m1", type: MESSAGE_TYPE.REASONING, text: "Live" }],
+    });
+
+    hydrateTrailFromCache({
+      clusterId: "E-LIVE",
+      rca: { synthesis: "Cached" },
+      trace: [{ type: "reasoning", text: "Stale cached trail" }],
+    });
+
+    const live = useErrorFeedStore.getState().analyzeThreadsByCluster["E-LIVE"];
+    expect(live.conversationId).toBe("conv-live");
+    expect(live.messages).toEqual([
+      { id: "m1", type: MESSAGE_TYPE.REASONING, text: "Live" },
+    ]);
+  });
+
+  it("does not overwrite a cached thread once a follow-up has started", () => {
+    hydrateFromCache({
+      clusterId: "E-CACHED-FU",
+      rca: { synthesis: "Cached synthesis." },
+    });
+    const before =
+      useErrorFeedStore.getState().analyzeThreadsByCluster["E-CACHED-FU"];
+    useErrorFeedStore.getState().setAnalyzeThread("E-CACHED-FU", {
+      ...before,
+      followUpRunState: RUN_STATE.STREAMING,
+      messages: [
+        ...before.messages,
+        { id: "fu-1-u", type: MESSAGE_TYPE.USER_QUESTION, text: "Why?" },
+      ],
+    });
+
+    hydrateTrailFromCache({
+      clusterId: "E-CACHED-FU",
+      rca: { synthesis: "Cached synthesis." },
+      trace: [{ type: "reasoning", text: "Late trail" }],
+    });
+
+    const after =
+      useErrorFeedStore.getState().analyzeThreadsByCluster["E-CACHED-FU"];
+    expect(after.trailHydrated).toBe(false);
+    expect(after.messages.map((m) => m.type)).toEqual([
+      MESSAGE_TYPE.SYNTHESIS,
+      MESSAGE_TYPE.USER_QUESTION,
+    ]);
+  });
+});
+
+describe("account-switched 4001 close", () => {
+  it("shows the reload message on a 4001 account_switched close and stays silent on plain 4001", async () => {
+    vi.mocked(enqueueSnackbar).mockClear();
+    const opened = [];
+    class Socket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      constructor() {
+        this.readyState = Socket.OPEN;
+        opened.push(this);
+        Promise.resolve().then(() => this.onopen?.());
+      }
+      send() {}
+      close() {
+        this.readyState = Socket.CLOSED;
+      }
+    }
+    stubTicketFetch();
+    vi.stubGlobal("WebSocket", Socket);
+
+    prewarmSocket({ token: "tok", workspaceId: "ws-1" });
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+
+    opened[0].onclose?.({
+      code: ACCOUNT_SWITCHED_CLOSE_CODE,
+      reason: ACCOUNT_SWITCHED_CLOSE_REASON,
+    });
+
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(ACCOUNT_SWITCHED_MESSAGE, {
+      variant: "error",
+      key: ACCOUNT_SWITCHED_CLOSE_REASON,
+      preventDuplicate: true,
+    });
+
+    vi.mocked(enqueueSnackbar).mockClear();
+    prewarmSocket({ token: "tok", workspaceId: "ws-1" });
+    await vi.waitFor(() => expect(opened).toHaveLength(2));
+
+    opened[1].onclose?.({ code: 4001 });
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 });

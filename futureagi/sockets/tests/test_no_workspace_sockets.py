@@ -21,9 +21,11 @@ from accounts.no_workspace_access import (
     NO_WORKSPACE_ACCESS_CODE,
     NO_WORKSPACE_ALLOWED_URL_NAMES,
     SOCKET_ROUTE_NAMES,
+    socket_route_name,
 )
 from saml2_auth.tests.ws_helpers import WebsocketCommunicator
 from sockets.consumer import DataConsumer
+from sockets.consumers.live_run import LiveRunConsumer
 from sockets.no_workspace import NO_WORKSPACE_ACCESS_CLOSE_CODE
 from sockets.prompt_stream_consumer import PromptStreamConsumer
 from sockets.routing import websocket_urlpatterns
@@ -163,6 +165,42 @@ def test_a_seatless_members_prompt_stream_socket_is_refused():
 
     connected, events = handshake(
         PromptStreamConsumer, f"/ws/prompt-stream/?workspace_id={workspace.pk}", member
+    )
+
+    assert connected
+    assert events == [REFUSAL]
+
+
+def test_socket_route_name_resolves_parameterized_live_run_paths():
+    execution_id = uuid4()
+    assert (
+        socket_route_name({"path": f"/ws/simulate/runs/{execution_id}/"})
+        == "socket-simulate-run-live"
+    )
+    assert (
+        socket_route_name(
+            {
+                "path": f"/api/ws/simulate/runs/{execution_id}/",
+                "root_path": "/api",
+            }
+        )
+        == "socket-simulate-run-live"
+    )
+    assert socket_route_name({"path": "/ws/simulate/runs/"}) is None
+    assert (
+        socket_route_name({"path": f"/ws/simulate/runs/{execution_id}/extra/"}) is None
+    )
+    assert socket_route_name({"path": f"/ws/simulate/runs/{execution_id}"}) is None
+
+
+def test_a_seatless_members_live_run_socket_is_refused():
+    org, _, _, _ = create_organization()
+    member = create_seatless_member(org)
+
+    connected, events = handshake(
+        LiveRunConsumer,
+        f"/ws/simulate/runs/{uuid4()}/?organization_id={org.pk}",
+        member,
     )
 
     assert connected

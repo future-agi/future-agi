@@ -282,7 +282,8 @@ describe.skip("confirmed mutations only", () => {
     h.section = { rules: [rule("zscaler-guard", true)] };
     show();
     const drawer = await open("zscaler-guard");
-    expect(within(drawer).getByText("Not enforced")).toBeInTheDocument();
+    // The page banner says guardrails are off; the drawer shows the saved state.
+    expect(within(drawer).getByText("On")).toBeInTheDocument();
     expect(
       within(drawer).getByRole("button", { name: "Turn off" }),
     ).toBeEnabled();

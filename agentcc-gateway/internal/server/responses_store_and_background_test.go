@@ -46,6 +46,7 @@ func (p *stubResponsesProvider) CreateResponse(_ context.Context, _ []byte) ([]b
 	return p.respBody, http.StatusOK, nil
 }
 func (p *stubResponsesProvider) StreamResponse(context.Context, []byte) (io.ReadCloser, int, error) {
+	p.calls++
 	return nil, http.StatusNotImplemented, nil
 }
 func (p *stubResponsesProvider) GetResponse(context.Context, string) ([]byte, int, error) {
@@ -103,6 +104,10 @@ func TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut
 	h.serve(h.h.CreateResponse, createRec, createReq)
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create status = %d, want 200; body=%s", createRec.Code, createRec.Body.String())
+	}
+
+	if !strings.Contains(createRec.Body.String(), `"store": true`) {
+		t.Errorf("create body = %s, want store true: the gateway keeps the response", createRec.Body.String())
 	}
 
 	// 2. GET by same org returns 200.
@@ -176,7 +181,24 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		}
 	})
 
-	t.Run("generic proxy that echoes background=false is refused", func(t *testing.T) {
+	for _, stream := range []string{"", `,"stream":true`} {
+		t.Run("groq refuses background=true before calling upstream"+stream, func(t *testing.T) {
+			upstream := &stubResponsesProvider{id: "fast", host: "api.groq.com"}
+			h, orgAKey, _ := newResponsesTestHandlers(t, upstream, "openai/gpt-oss-20b")
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"openai/gpt-oss-20b","input":"hi","background":true`+stream+`}`))
+			req.Header.Set("Authorization", "Bearer "+orgAKey)
+			rec := httptest.NewRecorder()
+			h.serve(h.h.CreateResponse, rec, req)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "background_not_supported") {
+				t.Errorf("answer = %d %s, want 400 background_not_supported", rec.Code, rec.Body.String())
+			}
+			if upstream.calls != 0 {
+				t.Errorf("upstream calls = %d, want 0", upstream.calls)
+			}
+		})
+	}
+
+	t.Run("generic proxy that echoes background=false returns completed response with fallback header", func(t *testing.T) {
 		upstream := &stubResponsesProvider{
 			id:       "custom-proxy",
 			host:     "proxy.example.com",
@@ -188,11 +210,21 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.serve(h.h.CreateResponse, rec, req)
 
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
-		if !strings.Contains(rec.Body.String(), "background_not_supported") {
-			t.Errorf("body = %s, want code background_not_supported", rec.Body.String())
+		if upstream.calls != 1 {
+			t.Errorf("upstream calls = %d, want 1", upstream.calls)
+		}
+		if got := rec.Header().Get("X-AgentCC-Background-Fallback"); got != "synchronous" {
+			t.Errorf("X-AgentCC-Background-Fallback = %q, want %q", got, "synchronous")
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if out["id"] != "resp-2" || out["status"] != "completed" || out["background"] != false {
+			t.Fatalf("unexpected response body: %v", out)
 		}
 	})
 
@@ -211,6 +243,9 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
+		if got := rec.Header().Get("X-AgentCC-Background-Fallback"); got != "" {
+			t.Errorf("unexpected X-AgentCC-Background-Fallback = %q when background=true honored", got)
+		}
 		var out map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatalf("decode: %v", err)
@@ -219,4 +254,21 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 			t.Fatalf("unexpected response body: %v", out)
 		}
 	})
+}
+
+// Only the value of store changes: every other byte of the upstream's answer,
+// its spacing and its nested store fields included, is what the client gets.
+func TestSetResponseStoreKeepsEveryOtherByte(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`{"id":"r","store" : false , "n":1e3}`, `{"id":"r","store" : true , "n":1e3}`},
+		{`{"id":"r","a":{"store":false},"t":"<b>","store":false}`, `{"id":"r","a":{"store":false},"t":"<b>","store":true}`},
+		{`{"id":"r"}`, `{"store":true,"id":"r"}`},
+		{`{}`, `{"store":true}`},
+		{`[1]`, `[1]`},
+		{`{"id":`, `{"id":`},
+	} {
+		if got := string(setResponseStore([]byte(c.body), true)); got != c.want {
+			t.Errorf("setResponseStore(%s) = %s, want %s", c.body, got, c.want)
+		}
+	}
 }

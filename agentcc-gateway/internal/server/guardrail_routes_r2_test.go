@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -161,6 +162,23 @@ func routeR2Send(srv *Server, path, body, key string) *httptest.ResponseRecorder
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, r)
 	return w
+}
+
+// routeR2Hook serves handler on a path that only this test knows and returns its
+// URL. The system can reuse a port, so a late call of another test may arrive
+// here; it gets a 404 and handler does not see it.
+func routeR2Hook(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	path := "/" + t.Name()
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(hook.Close)
+	return hook.URL + "/" + url.PathEscape(t.Name())
 }
 
 func routeR2JSON(t *testing.T, value interface{}) string {
@@ -446,7 +464,7 @@ func TestGuardrailRoutesR2ResponsesUserEvaluatorParity(t *testing.T) {
 						t.Run(evaluator+"/"+route+"/user="+user+"/"+mode+"/key="+key, func(t *testing.T) {
 							var hookMu sync.Mutex
 							var hookBodies [][]byte
-							hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							hookURL := routeR2Hook(t, func(w http.ResponseWriter, r *http.Request) {
 								body, _ := io.ReadAll(r.Body)
 								hookMu.Lock()
 								hookBodies = append(hookBodies, body)
@@ -463,11 +481,10 @@ func TestGuardrailRoutesR2ResponsesUserEvaluatorParity(t *testing.T) {
 								} else {
 									fmt.Fprint(w, `{"pass":true,"score":0}`)
 								}
-							}))
-							defer hook.Close()
+							})
 							checkCfg := map[string]interface{}{"expression": "request.user == 'restricted'"}
 							if evaluator == "webhook" {
-								checkCfg = map[string]interface{}{"url": hook.URL}
+								checkCfg = map[string]interface{}{"url": hookURL}
 							}
 							srv, wire, audit := routeR2Server(t, routeR2Options{org: routeR2Org(routeR2Policy(mode, "block", "r2-user", checkCfg))})
 							path, body := "/v1/responses", `{"model":"gpt-5.5","input":"hello"`
@@ -629,7 +646,7 @@ func TestGuardrailRoutesR2ResponsesWebhookSupportedContext(t *testing.T) {
 		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
 			var mu sync.Mutex
 			var requests []models.ChatCompletionRequest
-			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hookURL := routeR2Hook(t, func(w http.ResponseWriter, r *http.Request) {
 				var payload struct {
 					Request models.ChatCompletionRequest `json:"request"`
 				}
@@ -641,9 +658,8 @@ func TestGuardrailRoutesR2ResponsesWebhookSupportedContext(t *testing.T) {
 				requests = append(requests, payload.Request)
 				mu.Unlock()
 				fmt.Fprint(w, `{"pass":true,"score":0}`)
-			}))
-			defer hook.Close()
-			srv, wire, _ := routeR2Server(t, routeR2Options{org: routeR2Org(routeR2Policy("enforce", "block", "r2-user", map[string]interface{}{"url": hook.URL}))})
+			})
+			srv, wire, _ := routeR2Server(t, routeR2Options{org: routeR2Org(routeR2Policy("enforce", "block", "r2-user", map[string]interface{}{"url": hookURL}))})
 			body := fmt.Sprintf(`{"model":"gpt-5.5","input":"hello","instructions":"synthetic instruction","user":"allowed","stream":%v,"temperature":0.25,"top_p":0.75,"max_output_tokens":17,"metadata":{"case":"r2"},"store":false}`, stream)
 			w := routeR2Send(srv, "/v1/responses", body, "a")
 			routeR2AssertWire(t, wire, 200, w, "/v1/responses", body)

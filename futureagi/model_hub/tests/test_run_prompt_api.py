@@ -2062,9 +2062,13 @@ class TestRetrieveRunPromptOptionsView:
         set_workspace_context(
             workspace=other_workspace, organization=other_organization
         )
-        second_response = other_client.get(
-            "/model-hub/develops/retrieve_run_prompt_options/"
-        )
+        with patch(
+            "model_hub.views.run_prompt.request_organization",
+            return_value=other_organization,
+        ):
+            second_response = other_client.get(
+                "/model-hub/develops/retrieve_run_prompt_options/"
+            )
 
         assert first_response.status_code == status.HTTP_200_OK
         assert second_response.status_code == status.HTTP_200_OK

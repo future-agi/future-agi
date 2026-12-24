@@ -232,7 +232,7 @@ def test_org_config_save_preserves_other_policy_refs_and_strips_forged_refs(
         },
         {
             "name": "aporia-guard",
-            "enabled": True,
+            "enabled": False,
             "action": "warn",
             "config": {"provider": "aporia"},
             "_policy": str(other_policy.id),
@@ -651,7 +651,7 @@ def test_update_config_strips_unverified_policy_ref_and_mirrors_into_ui_policy(
             "guardrails": {
                 "checks": {
                     "aporia-guard": {
-                        "enabled": True,
+                        "enabled": False,
                         "action": "warn",
                         "_policy": str(other_policy.id),
                         "config": {

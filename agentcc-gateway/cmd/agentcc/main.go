@@ -151,6 +151,7 @@ func main() {
 
 	// Create tenant store (per-org config isolation).
 	tenantStore := tenant.NewStore()
+	tenantStore.SetOrgSyncMaxBytes(cfg.ControlPlane.EffectiveOrgSyncMaxBytes())
 
 	// Initialize shared Redis client for multi-replica state (rate limits,
 	// budgets, credits, run charges, batches, cluster) and run one durability
@@ -264,6 +265,7 @@ func main() {
 			"interval", cfg.ControlPlane.SyncInterval.String(),
 			"startup_sync", cfg.ControlPlane.SyncOnStartup,
 			"key_sync_grace", cfg.ControlPlane.EffectiveKeySyncGrace().String(),
+			"org_sync_max_bytes", cfg.ControlPlane.EffectiveOrgSyncMaxBytes(),
 		)
 	}
 
@@ -423,7 +425,6 @@ func main() {
 			cachePlugin.SetSemanticStore(semBackend)
 			slog.Info("semantic cache enabled",
 				"backend", cfg.Cache.Semantic.Backend,
-				"threshold", cfg.Cache.Semantic.Threshold,
 				"dims", cfg.Cache.Semantic.Dimensions,
 			)
 		}
@@ -595,18 +596,8 @@ func main() {
 	if budgetPlugin != nil {
 		orgInvalidators = append(orgInvalidators, budgetPlugin.InvalidateOrg)
 		if cfg.ControlPlane.URL != "" {
-			orgInvalidators = append(orgInvalidators, func(orgID string) {
-				go budgetPlugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
-					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					defer cancel()
-					summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
-					if err != nil {
-						slog.Warn("org budget reseed failed", "org_id", orgID, "period", period, "error", err)
-						return nil
-					}
-					return summary
-				})
-			})
+			orgInvalidators = append(orgInvalidators,
+				newOrgReseeder(syncCtxBg, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, budgetPlugin).orgChanged)
 		}
 	}
 	if ipaclPlugin != nil {
@@ -679,6 +670,12 @@ func main() {
 	}
 
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
+	if stateRoot := openStateDir(lifetime, cfg, redisClient); stateRoot != nil {
+		if err := srv.UseStateDir(stateRoot); err != nil {
+			slog.Error(stateDirUnusable, "error", err)
+			slog.Warn(stateInMemoryWarning)
+		}
+	}
 	srv.SetCatalogue(catalogue)
 	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })
 	// otelPlugin is nil when OTel is off; (*Plugin).Dropped is nil-safe and
@@ -695,6 +692,11 @@ func main() {
 			"agentcc_otel_spans_dropped_total",
 			"Total OTel trace spans dropped by the gateway exporter",
 			otelDropped,
+		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_alerts_dropped_total",
+			"Times an alert was not sent because too many were being sent; its rule tries again on the next request",
+			alertingPlugin.Dropped,
 		)
 	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
@@ -721,21 +723,23 @@ func main() {
 			func(providerID, model, endpointID string) (models.PriceCard, bool) {
 				return h.Deps().Prices(providerID, model, endpointID)
 			},
-			func(providerID, model string) int {
+			costPlugin.AdmissionPrice,
+			func(providerID, model string) (maxIn, maxOut int) {
 				db := h.ModelDB()
 				if db == nil {
-					return 0
+					return 0, 0
 				}
-				if _, out, ok := db.GetLimits(providerID + "/" + model); ok {
-					return out
+				if in, out, ok := db.GetLimits(providerID + "/" + model); ok {
+					return in, out
 				}
-				_, out, _ := db.GetLimits(model)
-				return out
+				in, out, _ := db.GetLimits(model)
+				return in, out
 			},
 			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens))
 	}
 	costPlugin.SetPriceTables(srv.PriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
+	costPlugin.SetStatedCostProviders(srv.AcceptsStatedCost)
 	// A cluster keeps delegated envelopes' nonces in Redis, so every replica
 	// refuses an envelope another one served. A single replica keeps them in
 	// process.
@@ -778,6 +782,12 @@ func main() {
 		go syncer.Run(syncCtxBg)
 	} else {
 		slog.Info("model catalogue sync off; pricing from the bundled catalogue")
+	}
+	if url := cfg.ModelDatabase.FallbackURL(); url != "" {
+		var fallbackDB atomic.Pointer[modeldb.ModelDB]
+		fallback := modeldb.NewFallbackCatalogue(&fallbackDB)
+		costPlugin.SetFallbackModelDB(fallbackDB.Load)
+		go modeldb.NewSyncer(fallback, url, cfg.ModelDatabase.CatalogueSyncInterval).Run(syncCtxBg)
 	}
 
 	// Pub/sub accelerates local invalidation; durable identity checks enforce
@@ -835,13 +845,17 @@ func main() {
 		drainTimeout := resolveShutdownDrainTimeout(cfg)
 
 		targets := shutdownDrainTargets{
-			stopServer:      srv.Shutdown,
-			drainMCPCredits: wiring.mcpCreditsDrain,
-			closeLogging:    loggingPlugin.CloseContext,
-			droppedLogs:     loggingPlugin.Dropped,
+			stopServer:                 srv.Shutdown,
+			drainMCPCredits:            wiring.mcpCreditsDrain,
+			drainCapabilitySettlements: wiring.capabilitySettlementsDrain,
+			closeLogging:               loggingPlugin.CloseContext,
+			droppedLogs:                loggingPlugin.Dropped,
 		}
 		if wiring.creditsPlugin != nil {
 			targets.drainCredits = wiring.creditsPlugin.Drain
+		}
+		if alertingPlugin != nil {
+			targets.closeAlerts = alertingPlugin.Close
 		}
 		if auditPlugin != nil {
 			targets.closeAudit = auditPlugin.Close
@@ -1047,6 +1061,8 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 	}
 	pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
 	p := budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
+	p.SetMaxCallTime(cfg.Server.MaxRequestTimeout)
+	p.SetDefaultHold(cfg.Budgets.DefaultHoldUSD)
 	sharedGlobal := false
 	if redisBudgetStore != nil {
 		p.SetRedisBudget(redisBudgetStore)

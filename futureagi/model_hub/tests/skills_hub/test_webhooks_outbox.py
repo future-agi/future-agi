@@ -295,3 +295,46 @@ def test_payload_carries_digests_and_counts_but_no_bodies_paths_or_notes(
     }
     assert initial["release_revision"] < forward["release_revision"]
     assert initial["id"] != forward["id"]
+
+
+def test_lifecycle_filtering_replay_and_privacy(
+    hub_skill, hub_actor, publish_skill, make_skill_files, endpoint, hub_other_workspace
+):
+    from model_hub.services.skills_hub.versions import archive_skill, restore_version
+
+    types = ["skill.version.created", "skill.version.restored", "skill.archived"]
+    subscriber = make_endpoint(workspace=hub_skill.workspace, event_types=types)
+    make_endpoint(workspace=hub_other_workspace, event_types=types)
+    make_endpoint(workspace=hub_skill.workspace, event_types=types, enabled=False)
+    files = make_skill_files(
+        body=BODY_SENTINEL, extra=[{"path": PATH_SENTINEL, "content": BODY_SENTINEL}]
+    )
+    first = published(publish_skill, hub_skill, files=files, note=NOTE_SENTINEL)
+    assert publish_skill(hub_skill, files=files).unchanged
+    restored = restore_version(skill=hub_skill, actor=hub_actor, number=1).version
+    archive_skill(skill=hub_skill, actor=hub_actor)
+    rows = events()
+    assert [row.event_type for row in rows] == [types[0], *types]
+    assert rows[0].source_id == first.pk
+    assert rows[0].payload["version"]["digest"] == first.digest
+    assert rows[2].payload["restored_from_version"] == 1
+    assert rows[2].source_id == restored.pk
+    assert (
+        list(HubSkillWebhookDelivery.objects.values_list("endpoint_id", flat=True))
+        == [subscriber.pk] * 4
+    )
+    for row in rows:
+        assert row.payload["skill"]["id"] == str(hub_skill.pk)
+        for secret in (BODY_SENTINEL, PATH_SENTINEL, NOTE_SENTINEL):
+            assert secret not in json.dumps(row.payload)
+
+
+def test_rollback_discards_lifecycle_deliveries(hub_skill, publish_skill):
+    make_endpoint(workspace=hub_skill.workspace, event_types=["skill.version.created"])
+    with transaction.atomic():
+        published(publish_skill, hub_skill)
+        assert HubSkillWebhookDelivery.objects.count() == 1
+        transaction.set_rollback(True)
+    assert not events()
+    assert not HubSkillWebhookDelivery.objects.exists()
+    assert not hub_skill.versions.exists()

@@ -19,9 +19,9 @@
 #   deploy/helm/futureagi/hack/check.sh
 #
 # HELM, KUBECONFORM and PYTHON (with PyYAML) name the binaries (default: from
-# PATH), KUBE_VERSIONS
-# the Kubernetes versions to validate against, OUT_DIR where the rendered
-# manifests go (default: a temporary directory).
+# PATH), KUBE_VERSIONS the Kubernetes versions to validate against,
+# KUBE_SCHEMAS and CRD_SCHEMAS override the pinned kubeconform schema
+# locations, and OUT_DIR is where rendered manifests go (default: a temp dir).
 set -euo pipefail
 
 chart=$(cd "$(dirname "$0")/.." && pwd)
@@ -33,8 +33,11 @@ python=${PYTHON:-python3}
 # The oldest Kubernetes the chart supports (Chart.yaml kubeVersion) and the
 # newest GA minor kubeconform has schemas for; the workflows use these too.
 kube_versions=${KUBE_VERSIONS:-"1.27.0 1.37.0"}
-# JSON schemas of CRD kinds (Gateway API routes, ...), by group and version.
-crd_schemas=${CRD_SCHEMAS:-"https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"}
+# Pinned Kubernetes JSON schemas (yannh/kubernetes-json-schema) and CRD
+# schemas (datreeio/CRDs-catalog), locked to immutable commit SHAs so
+# upstream branch changes cannot alter chart validation.
+kube_schemas=${KUBE_SCHEMAS:-"https://raw.githubusercontent.com/yannh/kubernetes-json-schema/d1c4696e4196b30341bd6831f1eaead0585ce936/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json"}
+crd_schemas=${CRD_SCHEMAS:-"https://raw.githubusercontent.com/datreeio/CRDs-catalog/949aa8790a8382b195262b7b0655f7c91989fb62/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"}
 out=${OUT_DIR:-$(mktemp -d)}
 mkdir -p "$out"
 
@@ -199,6 +202,8 @@ refused=(
   "an unknown trajectory dedup mode|re:dedupMode|--set fiCollector.trajectory.dedupMode=shadow"
   "trajectory canary over a TLS Redis, which this release's collector refuses|fiCollector.trajectory.dedupMode=canary: this release's collector refuses any dedup mode other than off at startup|--set fiCollector.trajectory.dedupMode=canary --set fiCollector.trajectory.canaryProjects=11111111-1111-4111-8111-111111111111 --set fiCollector.trajectory.acceptCollectorRedisMetering=true --set-string backend.trajectoryStore.readMode=auto --set redis.mode=external --set redis.external.host=redis.example.internal --set redis.external.tls=true"
   "trajectory canary report projects with dedup off|backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on|--set backend.trajectoryStore.canaryReportProjects=11111111-1111-4111-8111-111111111111"
+  "a seen-store Redis password in extraEnv|fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD would render the seen store's Redis password as a plain value|--set-string fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD=example-only"
+  "a seen-store Redis address with a password|fiCollector.trajectory.seenRedis.address carries a user or password|--set-string fiCollector.trajectory.seenRedis.address=rediss://:example-only@seen-redis:6380/0"
   "an OTLP/gRPC host shared with the LLM gateway|gatewayApi.otlpGrpc.host is required and must differ from the HTTP route hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=llm.example.com --set gatewayApi.otlpGrpc.enabled=true --set gatewayApi.otlpGrpc.host=llm.example.com"
   "wildcard ALLOWED_HOSTS with public API URL|config.allowedHosts cannot be '*' when the API has a public URL|--set urls.api=https://api.example.com --set config.allowedHosts=*"
   "wildcard CORS_ALLOWED_ORIGINS with public UI URL|config.corsAllowedOrigins cannot be '*' when the UI has a public URL|--set urls.app=https://app.example.com --set config.corsAllowedOrigins=*"
@@ -331,7 +336,7 @@ for set in "${value_sets[@]}"; do
   for version in $kube_versions; do
     "$helm" template futureagi "$chart" --namespace futureagi --kube-version "$version" "${args[@]}" >"$out/kube/$name-$version.yaml"
     "$kubeconform" -strict -summary -kubernetes-version "$version" \
-      -schema-location default -schema-location "$crd_schemas" "$out/kube/$name-$version.yaml" ||
+      -schema-location "$kube_schemas" -schema-location "$crd_schemas" "$out/kube/$name-$version.yaml" ||
       fail "kubeconform ($name, Kubernetes $version)"
   done
 done
@@ -511,7 +516,7 @@ echo "== executor-relaxed (codeExecutor.confinement=relaxed, the Unconfined opt-
 for version in $kube_versions; do
   "$helm" template futureagi "$chart" --namespace futureagi --kube-version "$version" \
     -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set codeExecutor.enabled=true --set codeExecutor.confinement=relaxed >"$out/kube/executor-relaxed-$version.yaml"
-  "$kubeconform" -strict -summary -kubernetes-version "$version" -schema-location default "$out/kube/executor-relaxed-$version.yaml" ||
+  "$kubeconform" -strict -summary -kubernetes-version "$version" -schema-location "$kube_schemas" "$out/kube/executor-relaxed-$version.yaml" ||
     fail "kubeconform (executor-relaxed, Kubernetes $version)"
 done
 echo "ok   rendered"
@@ -573,7 +578,7 @@ echo "== GitOps examples (not Helm values): YAML and CRD schemas"
 for file in "$chart"/examples/gitops/*.yaml; do
   "$python" -c 'import sys, yaml; docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]; assert docs and all("kind" in d for d in docs), sys.argv[1]' "$file" ||
     fail "invalid YAML: $file"
-  "$kubeconform" -strict -summary -schema-location default -schema-location "$crd_schemas" "$file" ||
+  "$kubeconform" -strict -summary -schema-location "$kube_schemas" -schema-location "$crd_schemas" "$file" ||
     fail "kubeconform ($file)"
 done
 

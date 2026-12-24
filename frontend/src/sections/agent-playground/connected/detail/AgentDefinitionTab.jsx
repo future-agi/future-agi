@@ -582,6 +582,9 @@ export default function AgentDefinitionTab() {
           {toolsRow && !isEmptyRow(toolsRow) && (
             <Box sx={{ mx: -1.5 }}>
               <DefinitionRow row={toolsRow} />
+              <Note>
+                External tools and APIs the agent can call during a run.
+              </Note>
               {flaggedToolsCount > 0 && (
                 <Note tone="warning">
                   {flaggedToolsCount === 1

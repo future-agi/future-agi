@@ -12,14 +12,19 @@ import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import LinearProgress from "@mui/material/LinearProgress";
 import Link from "@mui/material/Link";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
-import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 import { useSearchParams } from "react-router-dom";
 
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
+import MetricStrip from "src/components/metric-strip";
+import Section from "src/components/section";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import {
@@ -34,6 +39,7 @@ import {
   GatewayGrid,
   GatewayPageFrame,
   GatewayStatusChip,
+  InfoHint,
 } from "../components/frame";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EventTime from "../components/EventTime";
@@ -45,7 +51,6 @@ import {
   useGatewayConfig,
   useRemoveBudget,
 } from "../providers/hooks/useGatewayConfig";
-import { Figure, SettingsPanel } from "../settings/ui";
 import CostTotal from "../components/CostTotal";
 import {
   cleanCost,
@@ -123,8 +128,9 @@ const levelCount = (n) => `${n} ${n === 1 ? "level" : "levels"}`;
 const AMOUNTS_LINE = 16;
 // The "$X over" line under the bar (s3 at 1.3 line height plus the gap).
 const OVER_LIMIT_LINE = 20;
+const BASE_ROW = ROW_HEIGHT.twoLine;
 const rowHeightOf = (row) =>
-  (row?.overriddenBy ? 76 : 56) +
+  (row?.overriddenBy ? BASE_ROW + 20 : BASE_ROW) +
   (isOverLimit(row) ? OVER_LIMIT_LINE : 0) +
   (pastLimitText(row) ? 48 : 0) +
   (row?.amountsWrapped ? AMOUNTS_LINE : 0);
@@ -149,7 +155,8 @@ function actionChip(row) {
 }
 
 function throttleText(row) {
-  return `${row.throttleRpm ?? 1} requests a minute per gateway replica past the limit`;
+  const rpm = row.throttleRpm ?? 1;
+  return `${rpm} ${rpm === 1 ? "request" : "requests"} a minute per gateway replica past the limit`;
 }
 
 // Of the Organization and Hard Limit budgets, the gateway enforces the one
@@ -184,7 +191,7 @@ function BudgetCell({ data }) {
         // taller row.
         <Typography
           typography="s3"
-          color="warning.main"
+          color="status.warning.fg"
           sx={{ whiteSpace: "normal" }}
         >
           {notInForce}
@@ -294,7 +301,9 @@ function UsedCell({ data, context }) {
     return (
       <Cell>
         <Typography typography="s2" color="text.secondary">
-          {`Counted by the gateway · limit ${limitText}`}
+          {data.limit > 0
+            ? `Counted by the gateway · limit ${limitText}`
+            : "Counted by the gateway · No limit"}
         </Typography>
       </Cell>
     );
@@ -331,8 +340,15 @@ function UsedCell({ data, context }) {
         <LinearProgress
           variant="determinate"
           value={Math.min(used, 100)}
-          color={used >= 90 ? "error" : used >= 70 ? "warning" : "primary"}
-          sx={{ flex: 1, minWidth: 0, height: 6, borderRadius: 3 }}
+          // Neutral until the spend nears the limit: colour means status.
+          color={used >= 90 ? "error" : used >= 70 ? "warning" : "inherit"}
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            height: 6,
+            borderRadius: 3,
+            ...(used < 70 && { color: "text.secondary" }),
+          }}
           aria-label={known ? `${used.toFixed(1)}% used` : "Spend not known"}
         />
         {known && data.limit > 0 && (
@@ -349,7 +365,7 @@ function UsedCell({ data, context }) {
       {overText && (
         <Typography
           typography="s3"
-          color="error.main"
+          color="status.danger.fg"
           sx={{ whiteSpace: "normal", lineHeight: 1.3 }}
         >
           {overText}
@@ -399,53 +415,78 @@ function RowActions({ data, context }) {
     return (
       <Cell>
         <Link
+          color="text.link"
           component={RouterLink}
           href={context.budgetEditorHref}
           typography="s2"
           underline="hover"
-          sx={{ whiteSpace: "normal", lineHeight: 1.3 }}
+          sx={{ whiteSpace: "nowrap" }}
         >
           {context.canEdit ? "Edit in Org config" : "View in Org config"}
         </Link>
       </Cell>
     );
   }
+  return <RowMenu data={data} context={context} />;
+}
+
+// An organization level's ⋯ menu: Edit and Remove, disabled (not hidden)
+// when they don't apply. For anyone but an Owner or Admin the menu button is
+// disabled and says why.
+function RowMenu({ data, context }) {
+  const [anchor, setAnchor] = useState(null);
   const { canEdit } = context;
-  const control = (label, icon, onClick, show) => {
-    if (!show) return null;
-    const button = (
-      <IconButton
-        size="small"
-        aria-label={`${label} budget ${data.level}`}
-        onClick={() => onClick(data)}
-        disabled={!canEdit}
-      >
-        <SvgColor src={icon} sx={{ width: 14, height: 14 }} />
-      </IconButton>
-    );
-    return canEdit ? (
-      <Tooltip title={label}>{button}</Tooltip>
-    ) : (
-      <GatewayAdminOnly allowed={false}>{button}</GatewayAdminOnly>
-    );
+  const canEditLevel =
+    data.level === "org_limit" || data.level === "hard_limit";
+  const run = (onClick) => {
+    setAnchor(null);
+    onClick(data);
   };
   return (
-    <Stack direction="row" gap={0.5} alignItems="center" sx={{ height: 1 }}>
-      {control(
-        "Edit",
-        "/assets/icons/ic_edit.svg",
-        context.onEdit,
-        data.level === "org_limit" || data.level === "hard_limit",
-      )}
-      {control(
-        "Remove",
-        "/assets/icons/ic_delete.svg",
-        context.onRemove,
-        data.removable,
-      )}
+    <Stack direction="row" alignItems="center" sx={{ height: 1 }}>
+      <GatewayAdminOnly allowed={canEdit}>
+        <IconButton
+          size="small"
+          aria-label={`Actions for budget ${data.level}`}
+          aria-haspopup="menu"
+          disabled={!canEdit}
+          onClick={(event) => setAnchor(event.currentTarget)}
+        >
+          <Iconify icon="solar:menu-dots-bold" width={16} />
+        </IconButton>
+      </GatewayAdminOnly>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+      >
+        <MenuItem
+          aria-label={`Edit budget ${data.level}`}
+          disabled={!canEditLevel}
+          onClick={() => run(context.onEdit)}
+        >
+          <ListItemIcon>
+            <Iconify icon="solar:pen-linear" width={16} />
+          </ListItemIcon>
+          Edit
+        </MenuItem>
+        <MenuItem
+          aria-label={`Remove budget ${data.level}`}
+          disabled={!data.removable}
+          onClick={() => run(context.onRemove)}
+        >
+          <ListItemIcon>
+            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+          </ListItemIcon>
+          Remove
+        </MenuItem>
+      </Menu>
     </Stack>
   );
 }
+RowMenu.propTypes = { data: PropTypes.object, context: PropTypes.object };
 RowActions.propTypes = { data: PropTypes.object, context: PropTypes.object };
 
 // One card's lines below 640px: the not-in-force warning, the period, the
@@ -458,7 +499,7 @@ function BudgetCardMeta({ data }) {
       {notInForce && (
         <Typography
           typography="s3"
-          color="warning.main"
+          color="status.warning.fg"
           sx={{ whiteSpace: "normal" }}
         >
           {notInForce}
@@ -537,9 +578,10 @@ const COLUMNS = [
     headerName: "",
     // A fixed width: a pinned column with flex takes a share of the whole
     // grid, which pushed the other columns into a sideways scroll at 1280.
-    width: 120,
-    minWidth: 120,
-    // Edit and Remove stay in view when the columns scroll sideways.
+    // Wide enough for "Edit in Org config" on one line.
+    width: 136,
+    minWidth: 136,
+    // The ⋯ menu stays in view when the columns scroll sideways.
     pinned: "right",
     sortable: false,
     resizable: false,
@@ -763,6 +805,7 @@ export default function BudgetRBACSection() {
   if (error) {
     return frame(
       <GatewayEmptyState
+        variant="error"
         icon="budgets"
         title="Couldn't load your budgets"
         description={error.message || "The config request failed."}
@@ -780,9 +823,11 @@ export default function BudgetRBACSection() {
         sectionsEnforced={config?.org_sections_enforced}
       />
 
-      <SettingsPanel
-        title="Budget levels"
-        testId="budget-levels"
+      <Section
+        component="section"
+        aria-labelledby="budget-levels-title"
+        title={<span id="budget-levels-title">Budget levels</span>}
+        data-testid="budget-levels"
         description={
           <>
             <Box component="span" sx={{ display: "block" }}>
@@ -801,24 +846,14 @@ export default function BudgetRBACSection() {
           </>
         }
         actions={
-          <>
-            <Button
-              component={RouterLink}
-              href={budgetEditorHref}
-              variant="outlined"
-              size="small"
-            >
-              {canEdit ? "Change period" : "View period"}
-            </Button>
-            <Button
-              component={RouterLink}
-              href={budgetEditorHref}
-              variant="outlined"
-              size="small"
-            >
-              {canEdit ? "Manage scopes" : "View scopes"}
-            </Button>
-          </>
+          <Button
+            component={RouterLink}
+            href={budgetEditorHref}
+            variant="outlined"
+            size="small"
+          >
+            Open in Org config
+          </Button>
         }
       >
         {(removeError || removeWarning) && (
@@ -859,10 +894,12 @@ export default function BudgetRBACSection() {
             stateKey="gateway-budgets"
             getRowId={(params) => params.data.id}
             height={
-              (gridRows.reduce((sum, row) => sum + rowHeightOf(row), 0) || 56) +
-              42
+              (gridRows.reduce((sum, row) => sum + rowHeightOf(row), 0) ||
+                BASE_ROW) +
+              TABLE_HEADER_HEIGHT.default +
+              2
             }
-            rowHeight={56}
+            rowHeight={BASE_ROW}
             getRowHeight={(params) => rowHeightOf(params.data)}
             // A row keeps its node when its data changes (stable ids), so the
             // heights are asked for again when the spend arrives.
@@ -880,8 +917,7 @@ export default function BudgetRBACSection() {
               // and the header button is hidden.
               icon: "budgets",
               title: "No budgets yet",
-              description:
-                "Set an organization limit here. Manage scopes adds team, user, API key and tag budgets in Org config.",
+              description: "Set an organization limit here.",
               actionLabel: "Set budget",
               onAction:
                 canEdit && gatewayId
@@ -893,33 +929,37 @@ export default function BudgetRBACSection() {
         )}
 
         {(hasOrgLevel || hasOtherLevel) && (
-          <Stack spacing={0.75} sx={{ maxWidth: "72ch" }}>
+          <Stack spacing={0.75} sx={{ mt: 1.5 }}>
             {hasOrgLevel && (
               <Typography typography="s2" color="text.secondary">
                 Organization spend for each budget&apos;s period, from the
-                request logs. The gateway checks each limit against its own
-                count of this spend, which can be lower than the bar after a
-                gateway restart or a change of the budget&apos;s period.
+                request logs.
+                <InfoHint
+                  label="About budget spend"
+                  title="The gateway checks each limit against its own count of this spend, which can be lower than the bar after a gateway restart or a change of the budget's period."
+                />
               </Typography>
             )}
             {hasOtherLevel && (
               <Typography typography="s2" color="text.secondary">
-                Spend for a team, user, key or tag level is counted by the
-                gateway; this page shows organization spend only. Edit those
-                levels in Org config &gt; Budgets.
+                Team, user, key and tag spend is counted by the gateway; this
+                page shows organization spend only.
               </Typography>
             )}
           </Stack>
         )}
-      </SettingsPanel>
+      </Section>
 
-      <SettingsPanel
-        title="Last 30 days"
+      <Section
+        component="section"
+        aria-labelledby="budgets-month-title"
+        title={<span id="budgets-month-title">Last 30 days</span>}
         description={
           <>
             Every request in your organization, from the request logs.
             Per-request costs are in{" "}
             <Link
+              color="text.link"
               component={RouterLink}
               href={paths.dashboard.gateway.logs}
               underline="hover"
@@ -930,42 +970,41 @@ export default function BudgetRBACSection() {
           </>
         }
       >
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "1fr 1fr",
-              md: "repeat(4, minmax(0, 1fr))",
+        <MetricStrip
+          wrap
+          items={[
+            {
+              key: "spent",
+              label: "Spent",
+              value: month ? <CostTotal {...overviewCost(month)} /> : "—",
             },
-            gap: 2,
-          }}
-        >
-          <Figure
-            label="Spent"
-            value={month ? <CostTotal {...overviewCost(month)} /> : "—"}
-          />
-          <Figure
-            label="Requests"
-            value={
-              month
+            {
+              key: "requests",
+              label: "Requests",
+              value: month
                 ? Number(val(month.total_requests) ?? 0).toLocaleString()
-                : "—"
-            }
-          />
-          <Figure
-            label="Avg cost/request"
-            value={(() => {
-              if (!month) return "—";
-              const reqs = Number(val(month.total_requests) ?? 0);
-              const spent = Number(val(month.total_cost) ?? 0);
-              if (!Number.isFinite(reqs) || reqs <= 0 || !Number.isFinite(spent)) {
-                return "—";
-              }
-              return formatCost(spent / reqs);
-            })()}
-          />
-        </Box>
-      </SettingsPanel>
+                : "—",
+            },
+            {
+              key: "avg",
+              label: "Avg cost/request",
+              value: (() => {
+                if (!month) return "—";
+                const reqs = Number(val(month.total_requests) ?? 0);
+                const spent = Number(val(month.total_cost) ?? 0);
+                if (
+                  !Number.isFinite(reqs) ||
+                  reqs <= 0 ||
+                  !Number.isFinite(spent)
+                ) {
+                  return "—";
+                }
+                return formatCost(spent / reqs);
+              })(),
+            },
+          ]}
+        />
+      </Section>
     </>,
   );
 }

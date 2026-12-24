@@ -173,19 +173,29 @@ def _user_session_cache_keys(user_id, token_rows):
     return keys
 
 
-def revoke_user_sessions_in_atomic(user_id, *, organization_id=None):
+def revoke_user_sessions_in_atomic(
+    user_id, *, organization_id=None, include_unscoped: bool = False
+):
     """Deactivate DB tokens and delete session cache keys inside an atomic block.
 
     When ``organization_id`` is provided, only ``AuthToken`` rows scoped to that
-    organization are deactivated and evicted, while user-level membership cache
-    keys are still cleared so access changes take effect immediately.
+    organization (plus unscoped rows when ``include_unscoped=True``) are
+    deactivated and evicted, leaving tokens scoped to other organizations
+    active while clearing user-level membership cache keys so access changes
+    take effect immediately.
 
     Raises ``SessionCacheUnavailableError`` if the session cache cannot be
     updated so the caller's transaction rolls back and fails closed.
     """
     user_tokens = AuthToken.objects.filter(user_id=user_id, is_active=True)
     if organization_id is not None:
-        user_tokens = user_tokens.filter(scoped_organization_id=organization_id)
+        if include_unscoped:
+            user_tokens = user_tokens.filter(
+                Q(scoped_organization_id=organization_id)
+                | Q(scoped_organization__isnull=True)
+            )
+        else:
+            user_tokens = user_tokens.filter(scoped_organization_id=organization_id)
     token_rows = list(user_tokens.values_list("id", "auth_type"))
     keys = _user_session_cache_keys(user_id, token_rows)
     user_tokens.update(is_active=False)
@@ -219,18 +229,29 @@ def revalidate_user_sockets_best_effort(user_id) -> bool:
         return False
 
 
-def clear_user_redis_cache(user_id, *, fail_closed: bool = False, organization_id=None):
+def clear_user_redis_cache(
+    user_id,
+    *,
+    fail_closed: bool = False,
+    organization_id=None,
+    include_unscoped: bool = False,
+):
     """
     Clear Redis cache entries for a user (access tokens and refresh tokens).
     When ``organization_id`` is set, only tokens scoped to that organization
-    are retired so sessions in other organizations remain active.
+    (plus unscoped tokens when ``include_unscoped=True``) are retired so
+    sessions scoped to other organizations remain active.
 
     When ``fail_closed`` is True, raises ``SessionCacheUnavailableError`` if
     the session cache cannot be cleared so callers can roll back or refuse
     the membership change.
     """
     try:
-        revoke_user_sessions_in_atomic(user_id, organization_id=organization_id)
+        revoke_user_sessions_in_atomic(
+            user_id,
+            organization_id=organization_id,
+            include_unscoped=include_unscoped,
+        )
     except SessionCacheUnavailableError:
         if fail_closed:
             raise
@@ -1095,20 +1116,22 @@ class UserListAPIView(APIView):
                 organization=organization, is_active=True
             )
             bound_key = _is_workspace_bound_key(request)
+            list_org_role = _user_list_membership_role(memberships)
             if bound_key:
                 # Organization admins have access without a workspace membership.
                 include_by_role = org_admin_q()
-                list_org_role = _user_list_membership_role(memberships)
             else:
-                include_by_role = Q(
-                    user__organization_role__in=[
-                        OrganizationRoles.OWNER,
-                        OrganizationRoles.ADMIN,
-                        OrganizationRoles.MEMBER,
-                        OrganizationRoles.MEMBER_VIEW_ONLY,
-                    ]
+                include_by_role = (
+                    org_admin_q()
+                    | Q(level__in=[Level.MEMBER, Level.VIEWER])
+                    | Q(
+                        level__isnull=True,
+                        role__in=[
+                            OrganizationRoles.MEMBER,
+                            OrganizationRoles.MEMBER_VIEW_ONLY,
+                        ],
+                    )
                 )
-                list_org_role = F("organization_role")
             org_user_ids = memberships.filter(
                 Q(user_id__in=workspace_user_ids) | include_by_role
             ).values("user_id")
@@ -1276,7 +1299,11 @@ class UserListAPIView(APIView):
             serializer = UserListSerializer(
                 paginated_users,
                 many=True,
-                context={"request": request, "use_list_org_role": bound_key},
+                context={
+                    "request": request,
+                    "organization": organization,
+                    "use_list_org_role": True,
+                },
             )
 
             # Add workspace context to response
@@ -2104,37 +2131,19 @@ class ResendInviteAPIView(APIView):
 
 
 def _effective_org_rank_level(user, organization) -> int:
-    """Resolve a user's organization level from membership rows (including an
-    inactive non-deleted row), falling back to legacy ``User.organization_role``
-    only when the user has no membership row in ``organization``."""
-    rows = list(
-        OrganizationMembership.all_objects.filter(
-            user=user, organization=organization
-        ).only("level", "role", "is_active", "deleted")
-    )
-    live_rows = [row for row in rows if not row.deleted]
-    for row in live_rows:
-        if row.is_active:
-            return int(row.level_or_legacy)
-    if live_rows:
-        return int(live_rows[0].level_or_legacy)
-    if rows:
-        return 0
-    if user.organization_id == organization.id:
-        return int(Level.ORG_STRING_TO_LEVEL.get(user.organization_role or "", 0))
-    return 0
+    """Resolve a user's stored organization membership level (excluding
+    unaccepted pending invites) using the shared organization access helper."""
+    from accounts.services.organization_access import target_membership_level
+
+    return target_membership_level(user, organization)
 
 
 def _actor_outranks_target_for_org_action(actor, target, organization) -> bool:
-    """Return True iff ``actor`` is an org Owner or strictly outranks ``target``
-    in ``organization`` (matching ``delete-users`` and ``MemberRemoveAPIView``)."""
-    actor_level = actor.get_membership_level(organization) or 0
-    if actor_level < Level.ADMIN:
-        return False
-    if actor_level >= Level.OWNER:
-        return True
-    target_level = _effective_org_rank_level(target, organization)
-    return target_level < actor_level
+    """Return True iff ``actor`` may manage ``target`` in ``organization``
+    via the shared member-management role check."""
+    from accounts.services.organization_access import can_manage_member
+
+    return can_manage_member(actor, target, organization, include_pending_invites=True)
 
 
 def _org_account_delete_refusal(actor, target, organization) -> tuple[int, str] | None:
@@ -2469,8 +2478,15 @@ class DeactivateUserAPIView(APIView):
                                 "Only organization owners can deactivate another owner or admin"
                             )
 
-                        # Clear Redis cache for immediate logout (fail closed if cache down)
-                        clear_user_redis_cache(target_user_id, fail_closed=True)
+                        # Clear Redis cache for immediate logout in this organization
+                        # without retiring sessions scoped to other organizations
+                        # (fail closed if cache down).
+                        clear_user_redis_cache(
+                            target_user_id,
+                            fail_closed=True,
+                            organization_id=organization.id,
+                            include_unscoped=True,
+                        )
 
                     # Close any pending invites in this organization before updating memberships.
                     OrganizationInvite.cancel_pending_for(target_user, organization)
@@ -2793,11 +2809,12 @@ class ManageTeamView(APIView):
                     user["status"] = "Active"
 
                 # Add membership type information
+                resolved_org_role = user_obj.get_organization_role(organization)
                 if user_obj.organization == organization:
                     user["membership_type"] = "primary"
-                    # Return workspace role if organization_role is None, otherwise return org role
-                    if user_obj.organization_role:
-                        user["role"] = user_obj.organization_role
+                    # Return org role when set, else fall back to workspace role
+                    if resolved_org_role:
+                        user["role"] = resolved_org_role
                     elif workspace:
                         # Try to get workspace role
                         try:
@@ -2813,13 +2830,7 @@ class ManageTeamView(APIView):
                         user["role"] = None
                 else:
                     user["membership_type"] = "invited"
-                    try:
-                        membership = OrganizationMembership.objects.get(
-                            user=user_obj, organization=organization, is_active=True
-                        )
-                        user["role"] = membership.role
-                    except OrganizationMembership.DoesNotExist:
-                        user["role"] = "Unknown"
+                    user["role"] = resolved_org_role or "Unknown"
 
                 # Keep organization_role scoped to this organization rather than
                 # leaking the member's legacy home-organization role text.
@@ -3575,8 +3586,43 @@ class ManageTeamView(APIView):
                             schedule_virtual_bundle_group_resync(
                                 organization.id, workspace_ids=removed_ws_ids
                             )
-                        revoke_user_sessions_in_atomic(member.id)
-                        transaction.on_commit(lambda: clear_user_redis_cache(member.id))
+                        from functools import partial
+
+                        from accounts.key_cache import publish_key_revocation
+                        from accounts.models.user import OrgApiKey
+                        from accounts.services.gateway_key_refs import (
+                            revoke_member_gateway_keys_in_atomic,
+                            revoke_member_mcp_oauth_grants,
+                        )
+
+                        revoke_user_sessions_in_atomic(
+                            member.id,
+                            organization_id=organization.id,
+                            include_unscoped=True,
+                        )
+                        transaction.on_commit(
+                            partial(
+                                clear_user_redis_cache,
+                                member.id,
+                                organization_id=organization.id,
+                                include_unscoped=True,
+                            )
+                        )
+                        for (
+                            api_key,
+                            secret_key,
+                        ) in OrgApiKey.no_workspace_objects.filter(
+                            user_id=member.id,
+                            organization=organization,
+                        ).values_list("api_key", "secret_key"):
+                            if api_key:
+                                transaction.on_commit(
+                                    partial(publish_key_revocation, api_key, secret_key)
+                                )
+                        revoke_member_gateway_keys_in_atomic(organization, member.id)
+                        revoke_member_mcp_oauth_grants(
+                            member.id, organization_id=organization.id
+                        )
                         locked_membership.delete()
                 except SessionCacheUnavailableError:
                     return Response(

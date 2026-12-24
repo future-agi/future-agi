@@ -213,7 +213,7 @@ class StartHelpers(unittest.TestCase):
                 'source "$1"; hand_over_data "$2" 10001 10001', str(data), path=path
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            for sub in ("temporal", "objects", "collector", "telemetry"):
+            for sub in ("temporal", "objects", "collector", "telemetry", "gateway"):
                 self.assertTrue((data / sub).is_dir(), sub)
             changed = set(result.stdout.splitlines())
             self.assertIn("10001:10001", changed)
@@ -226,6 +226,14 @@ class StartHelpers(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "")
+
+    def test_the_gateway_keeps_its_state_on_the_data_volume(self):
+        setting = re.findall(r"^export AGENTCC_STATE_DIR=.*$", START.read_text(encoding="utf-8"), re.MULTILINE)
+        self.assertEqual(len(setting), 1)
+        show = setting[0] + '; printf %s "$AGENTCC_STATE_DIR"'
+        self.assertEqual(run_bash(show).stdout, "/data/gateway")
+        self.assertEqual(run_bash(show, env={"AGENTCC_STATE_DIR": ""}).stdout, "", "empty turns it off")
+        self.assertEqual(run_bash(show, env={"AGENTCC_STATE_DIR": "/data/x"}).stdout, "/data/x")
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can write anywhere")
     def test_an_unwritable_path_stops_the_start_with_its_name(self):
@@ -364,7 +372,7 @@ class ComposePosture(unittest.TestCase):
             with self.subTest(file=name):
                 services = self.load(name)["services"]
                 self.assertIn(
-                    "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:8080",
+                    "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:8080",
                     services["frontend"]["ports"],
                 )
 

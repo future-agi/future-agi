@@ -51,6 +51,7 @@ from tracer.services.clickhouse.query_builders.session_filters import (
 )
 from tracer.services.clickhouse.query_builders.trace_usage import (
     capture_coverage_from_counts,
+    deterministic_sum_sql,
     source_summary_sql,
     usage_aggregate_sql,
     usage_coverage_sql,
@@ -124,7 +125,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
     _COST_AGGREGATE = (
         "if(countIf(span_attr_str['fi.cost.kind'] = 'unknown' AND "
         "span_attr_str['fi.usage.contribution'] != 'none') > 0, "
-        "CAST(NULL, 'Nullable(Float64)'), sum(cost))"
+        "CAST(NULL, 'Nullable(Float64)'), " + deterministic_sum_sql("cost") + ")"
     )
 
     def project_where(self, table_alias: str = "") -> str:
@@ -2577,7 +2578,9 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         session_usage AS (
             SELECT project_id, member_session_id AS session_id,
                 if(countIf(isNull(usage_cost)) > 0,
-                   CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS member_total_cost,
+                   CAST(NULL, 'Nullable(Float64)'), """
+                + deterministic_sum_sql("usage_cost")
+                + """) AS member_total_cost,
                 sum(usage_total_tokens) AS member_total_tokens
             FROM member_trace_usage
             GROUP BY project_id, member_session_id
@@ -2720,7 +2723,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             if datetime_predicate
             else ""
         )
-        outer_predicates: list[str] = []
+        seed_keyset_template = ""
         if before_start_time is not None:
             if not slice_start <= before_start_time < slice_end:
                 raise ValueError("session keyset must stay inside its slice")
@@ -2729,13 +2732,26 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 before_start_time
             )
             params["filter_before_session_id"] = str(before_id)
-            outer_predicates.append(
-                "(start_time < fromUnixTimestamp64Micro("
+            seed_keyset_template = (
+                "({start_time} < fromUnixTimestamp64Micro("
                 "%(filter_before_start_time_us)s, 'UTC') OR ("
-                "start_time = fromUnixTimestamp64Micro("
+                "{start_time} = fromUnixTimestamp64Micro("
                 "%(filter_before_start_time_us)s, 'UTC') AND "
-                "toString(session_id) < %(filter_before_session_id)s))"
+                "toString({session_id}) < %(filter_before_session_id)s))"
             )
+        # A session ranks by its oldest live root. Restrict raw roots before
+        # taking their maximum so a held match remains reachable below a
+        # continuation checkpoint, even when it also has a newer root.
+        seed_keyset_fragment = (
+            "\n              AND "
+            + seed_keyset_template.format(
+                start_time="seed_spans.start_time",
+                session_id="seed_spans.trace_session_id",
+            )
+            if seed_keyset_template
+            else ""
+        )
+        outer_predicates: list[str] = []
         if self._bounded_sampling_rate is not None:
             params["bounded_sampling_salt"] = str(self._bounded_sampling_salt)
             params["bounded_sampling_rate"] = float(self._bounded_sampling_rate)
@@ -2758,7 +2774,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
               AND seed_spans.start_time < fromUnixTimestamp64Micro(%(filter_slice_end_us)s, 'UTC'){datetime_fragment}
             WHERE (seed_spans.parent_span_id IS NULL OR seed_spans.parent_span_id = '')
               AND isNotNull(seed_spans.trace_session_id)
-              AND seed_spans.trace_session_id != toUUID('{NIL_UUID}'){witness_fragment}
+              AND seed_spans.trace_session_id != toUUID('{NIL_UUID}'){witness_fragment}{seed_keyset_fragment}
             GROUP BY seed_spans.trace_session_id
         """
         if self._bounded_sampling_rate is not None:
@@ -2767,6 +2783,15 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             # hash to raw aliases would change which straddlers are selected.
             ts_map = survivor_map_subquery("trace_session_id_remap")
             resolved_session = resolved_id_expr("raw_trace_session_id", "seed_ts_remap")
+            remapped_keyset_where = (
+                "WHERE "
+                + seed_keyset_template.format(
+                    start_time="raw_roots.start_time",
+                    session_id=resolved_session,
+                )
+                if seed_keyset_template
+                else ""
+            )
             seed_source = f"""
             SELECT
                 {resolved_session} AS session_id,
@@ -2786,6 +2811,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             ) AS raw_roots
             LEFT JOIN ({ts_map}) AS seed_ts_remap
                 ON raw_trace_session_id = seed_ts_remap.any_id
+            {remapped_keyset_where}
             GROUP BY session_id
             """
         query = f"""
@@ -3475,6 +3501,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         *,
         include_messages: bool = False,
         message_aggregates: str = "",
+        deterministic_cost: bool = True,
     ) -> str:
         """Reduce latest live member spans to one usage row per session trace.
 
@@ -3496,7 +3523,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 {", trace_root_start, trace_has_root, trace_message_key" if include_messages else ""}
             FROM (
                 SELECT project_id, member_session_id, trace_id,
-                    {usage_aggregate_sql(prefix="latest_", coverage="latest_usage_coverage", source_summary="latest_source_summary_present", materialized=True)}
+                    {usage_aggregate_sql(prefix="latest_", coverage="latest_usage_coverage", source_summary="latest_source_summary_present", materialized=True, deterministic_cost=deterministic_cost)}
                     {message_aggregates}
                 FROM {source}
                 GROUP BY project_id, member_session_id, trace_id
@@ -3505,11 +3532,21 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         """
 
     @staticmethod
-    def _session_usage_rollup_select(source: str, *, session_alias: str) -> str:
+    def _session_usage_rollup_select(
+        source: str,
+        *,
+        session_alias: str,
+        deterministic_cost: bool = True,
+    ) -> str:
         """Session usage from per-trace rows: unknown cost in any trace is NULL."""
+        cost_sum = (
+            deterministic_sum_sql("usage_cost")
+            if deterministic_cost
+            else "sum(usage_cost)"
+        )
         return f"""SELECT project_id, member_session_id AS {session_alias},
                     if(countIf(isNull(usage_cost)) > 0,
-                       CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS session_usage_cost,
+                       CAST(NULL, 'Nullable(Float64)'), {cost_sum}) AS session_usage_cost,
                     sum(usage_total_tokens) AS session_usage_tokens
                 FROM {source}
                 GROUP BY project_id, member_session_id"""
@@ -3686,7 +3723,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 SELECT
                     member_session_id,
                     if(countIf(isNull(usage_cost)) > 0,
-                       CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS member_total_cost,
+                       CAST(NULL, 'Nullable(Float64)'), {deterministic_sum_sql("usage_cost")}) AS member_total_cost,
                     sum(usage_total_tokens) AS member_total_tokens,
                     max(usage_source_summary_present) AS member_source_summary_present,
                     sum(usage_request_count) AS member_request_count,
@@ -4548,10 +4585,14 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                   AND trace_session_id IS NOT NULL
                   AND trace_session_id != toUUID('{NIL_UUID}'){time_scope}
             ) AS snapshot_members"""
-        trace_usage = self._member_trace_usage_select(members)
+        # Legacy eval sampling SQL (ResolvedSpanSource.SAMPLING) keeps plain
+        # sum(...) / arraySum(...) to preserve clean-dev compatibility
+        # (test_eval_sampling_legacy_golden.py).
+        trace_usage = self._member_trace_usage_select(members, deterministic_cost=False)
         return self._session_usage_rollup_select(
             f"({trace_usage}) AS snapshot_trace_usage",
             session_alias="snapshot_session_id",
+            deterministic_cost=False,
         )
 
     def _build_having_clauses(self, *, params: dict[str, Any] | None = None) -> str:

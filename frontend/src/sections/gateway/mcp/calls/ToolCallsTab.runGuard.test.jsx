@@ -112,6 +112,8 @@ describe("ToolCallsTab run guard", () => {
   it("can select a run from the displayed tool calls without filtering the list", async () => {
     renderMcp(<ToolCallsTab gatewayId="gw-1" />);
     expect(await screen.findByText("1 call shown")).toBeInTheDocument();
+    // The run picker sits with the rarer filters behind More filters.
+    fireEvent.click(screen.getByRole("button", { name: "More filters" }));
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Run guard" }));
     fireEvent.click(await screen.findByRole("option", { name: RUN }));
     expect(await screen.findByText("Paused")).toBeInTheDocument();

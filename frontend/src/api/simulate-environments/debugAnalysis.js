@@ -51,7 +51,10 @@ export function mapDebugAnalysis(raw) {
   return {
     status,
     isWorking: DEBUG_ANALYSIS_WORKING_STATES.includes(status),
+    hasCompletedReport:
+      status === "completed" || report?.execution_status === "completed",
     groupingPending: groupingIsLive(report),
+    recordedAt: report?.recorded_at ?? null,
     errorMessage: raw?.error_message ?? null,
     cost: cost && {
       status: cost.status,
@@ -167,11 +170,14 @@ export function useDebugAnalysis(executionId, { poll = true } = {}) {
   });
 
   const requestMutation = useMutation({
-    mutationFn: () =>
-      axios
-        // The route's contract is an explicit empty object, not a missing body.
-        .post(endpoints.testExecutions.debugAnalysis(executionId), {})
-        .then((res) => res.data),
+    mutationFn: ({ force = false } = {}) => {
+      const url = endpoints.testExecutions.debugAnalysis(executionId);
+      // The route's contract is an explicit empty object, not a missing body.
+      const req = force
+        ? axios.post(url, {}, { params: { force: "true" } })
+        : axios.post(url, {});
+      return req.then((res) => res.data);
+    },
     // A read still on its way (a reopen re-enables the query) was sent before
     // this request; if it landed after, it would overwrite the new status.
     onMutate: () => queryClient.cancelQueries({ queryKey }),
@@ -193,7 +199,9 @@ export function useDebugAnalysis(executionId, { poll = true } = {}) {
     isLoading: !!executionId && query.isPending,
     loadError: query.error,
     refetch: query.refetch,
-    request: requestMutation.mutate,
+    request: () => requestMutation.mutate({ force: false }),
+    rerun: () => requestMutation.mutate({ force: true }),
+    resetRequest: requestMutation.reset,
     isRequesting: requestMutation.isPending,
     requestError: requestMutation.error,
   };

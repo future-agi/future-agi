@@ -6,8 +6,12 @@ import HeaderContent from "./HeaderContent";
 import VideoContent from "./VideoContent";
 import GetStartedDemoVideo from "../../GetStartedDemoVideo";
 import PropTypes from "prop-types";
-import { runFirstExperimentVideoContent } from "../../constant";
+import {
+  getNextStepLabel,
+  runFirstExperimentVideoContent,
+} from "../../constant";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
+import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import ModelRoutes from "../../ModelRoutes";
 
 // How an experiment is run, in the words the step's button uses
@@ -48,7 +52,13 @@ const RunFirstExperiment = ({ setCurrentLabel }) => {
           variant="text"
           size="small"
           sx={{ color: "text.secondary" }}
-          onClick={() => setCurrentLabel("SetupObsabilityInApplication")}
+          onClick={() => {
+            trackPostHogEvent("get_started_cta_clicked", {
+              step: "experiment",
+              cta: "skip",
+            });
+            setCurrentLabel(getNextStepLabel("RunFirstExperiment"));
+          }}
         >
           Skip
         </Button>

@@ -898,6 +898,49 @@ class TestPreflight:
             assert _preflight(a2).status == "passed"
         activate.assert_called_once()
 
+    def test_a_retry_drops_only_the_failed_attempts_report_keys(
+        self, user, workspace, storage, scheduled
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        environment = _environment(user, workspace, "av-retry-report", storage)
+        a2 = _create(
+            _a1(environment), environment, secret_values={"OPENAI_API_KEY": "v"}
+        )
+        checked_at = timezone.now() - timedelta(minutes=30)
+        kept = {
+            "source_scan": {"files": ["agent.py"], "env": ["OPENAI_API_KEY"]},
+            "activation": {"environment_id": str(environment.id), "outcome": "held"},
+            "checks": [{"id": "source", "status": "passed"}],
+            "prebuild_gate": {"status": "passed"},
+            "_ready_environment_reading": {"environment_id": str(environment.id)},
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=a2).update(
+            preflight_status="failed",
+            preflighted_at=checked_at,
+            preflight_report={
+                **kept,
+                "reading": {
+                    "status": "failed",
+                    "error": "Gateway timeout 504",
+                    "spend": {"model_calls": 6, "model_call_limit": 60},
+                },
+                "step": "reading",
+                "error": "agent_reading_failed",
+                "_diagnostics": {"finished_at": checked_at.isoformat()},
+            },
+        )
+
+        retry_preflight(a2)
+
+        runtime = _side(a2)
+        assert runtime.preflight_status == "pending"
+        assert set(runtime.preflight_report) == set(kept)
+        assert runtime.preflight_report == kept
+        assert runtime.preflighted_at == checked_at
+
     @pytest.mark.parametrize("status", ["failed", "pending"])
     def test_a_retry_dates_the_check_from_its_restart(
         self, auth_client, user, workspace, storage, scheduled, status
@@ -2767,7 +2810,18 @@ class TestErrorTrackerScrubbing:
                 "secret_set",
                 "secret_item",
             ),
-            service._version_values: ("secret_set", "pinned_secrets"),
+            service._version_values: ("pinned_secrets",),
+            service._version_secret_parts: ("secret_set", "provider_secrets"),
+            service.version_values_for: (
+                "secret_set",
+                "provider_secrets",
+                "pinned_secrets",
+            ),
+            service.redaction_values_for: (
+                "secret_set",
+                "provider_secrets",
+                "masked_secrets",
+            ),
             service._resolve_refs: ("secret_set", "provider_secrets", "secret_value"),
             service.submitted_credentials: (
                 "secret_values",

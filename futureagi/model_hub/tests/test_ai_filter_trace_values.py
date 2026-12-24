@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from model_hub.views import ai_filter
 from model_hub.views.ai_filter import (
@@ -22,6 +24,10 @@ from tracer.services.clickhouse.attribute_reads import (
 )
 from tracer.services.clickhouse.filter_value_reads import FilterValueRead
 from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.utils.property_registry import (
+    parse_property_registry_id,
+    property_row_binding_source,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -539,6 +545,163 @@ def test_smart_schema_accepts_session_native_alias_but_rejects_wrong_source():
             workspace=SimpleNamespace(),
             project_ids=(PROJECT_ID,),
         )
+
+
+SESSIONS_PANEL_SCHEMA = [
+    {
+        "field": "name",
+        "property_id": "system_attribute:sessions:name",
+        "label": "Name",
+        "category": "system",
+        "type": "string",
+    },
+    {
+        "field": "latency",
+        "property_id": "system_attribute:traces:latency",
+        "label": "Latency",
+        "category": "system",
+        "type": "number",
+    },
+    {
+        "field": "cost",
+        "property_id": "system_attribute:traces:cost",
+        "label": "Cost",
+        "category": "system",
+        "type": "number",
+    },
+    {
+        "field": "total_cost",
+        "property_id": "system_attribute:sessions:total_cost",
+        "label": "Total cost",
+        "category": "system",
+        "type": "number",
+    },
+    {
+        "field": "annotator",
+        "property_id": "annotation:annotator",
+        "label": "Annotator",
+        "category": "annotation",
+        "type": "string",
+    },
+]
+
+
+def test_smart_schema_authorizes_the_sessions_panel_schema():
+    assert (
+        _authorize_smart_property_schema(
+            SESSIONS_PANEL_SCHEMA,
+            source="sessions",
+            workspace=SimpleNamespace(),
+            project_ids=(PROJECT_ID,),
+        )
+        == SESSIONS_PANEL_SCHEMA
+    )
+
+
+def test_smart_schema_authorizes_custom_attribute_on_sessions():
+    schema = [
+        {
+            "field": "llm.model_name",
+            "property_id": "custom_attribute:llm.model_name",
+            "label": "llm.model_name",
+            "category": "attribute",
+            "type": "string",
+        }
+    ]
+
+    assert (
+        _authorize_smart_property_schema(
+            schema,
+            source="sessions",
+            workspace=SimpleNamespace(),
+            project_ids=(PROJECT_ID,),
+        )
+        == schema
+    )
+
+
+@pytest.mark.parametrize(
+    "property_id",
+    [
+        "system_attribute:spans:latency",
+        "system_attribute:voice_calls:latency",
+        "system_attribute:datasets:latency",
+    ],
+)
+def test_smart_schema_still_refuses_non_trace_rows_on_sessions(property_id):
+    schema = [
+        {
+            "field": "latency",
+            "property_id": property_id,
+            "label": "Latency",
+            "category": "system",
+            "type": "number",
+        }
+    ]
+
+    with pytest.raises(SmartFilterGroundingError):
+        _authorize_smart_property_schema(
+            schema,
+            source="sessions",
+            workspace=SimpleNamespace(),
+            project_ids=(PROJECT_ID,),
+        )
+
+
+# Mirrors filterValueTransportSource; keep these cases in step with
+# usersFilterCapabilities.test.jsx.
+@pytest.mark.parametrize(
+    ("property_id", "source", "expected"),
+    [
+        ("system_attribute:traces:model", "sessions", "traces"),
+        ("system_attribute:traces:model", "users", "traces"),
+        ("system_attribute:sessions:cost", "sessions", "sessions"),
+        ("system_attribute:users:user_id_type", "sessions", "sessions"),
+        ("custom_attribute:env", "users", "traces"),
+        ("system_attribute:traces:latency", "sessions", "traces"),
+        ("system_attribute:traces:latency", "users", "traces"),
+        ("custom_attribute:llm.model_name", "sessions", "traces"),
+        ("custom_attribute:llm.model_name", "users", "traces"),
+        ("system_attribute:sessions:total_cost", "sessions", "sessions"),
+        ("system_attribute:spans:latency", "sessions", "sessions"),
+        ("system_attribute:voice_calls:model", "users", "users"),
+        ("system_attribute:datasets:latency", "sessions", "sessions"),
+        ("annotation:annotator", "sessions", "sessions"),
+        ("system_attribute:traces:latency", "traces", "traces"),
+        ("system_attribute:sessions:session", "traces", "traces"),
+        ("custom_attribute:llm.model_name", "spans", "spans"),
+        ("system_attribute:traces:latency", None, None),
+    ],
+)
+def test_property_row_binding_source(property_id, source, expected):
+    decoded = parse_property_registry_id(property_id)
+
+    assert property_row_binding_source(decoded, source) == expected
+
+
+def test_smart_view_does_not_refuse_trace_rows_on_sessions():
+    schema = [SESSIONS_PANEL_SCHEMA[0], SESSIONS_PANEL_SCHEMA[1]]
+    request = APIRequestFactory().post(
+        "/model-hub/ai-filter/",
+        {
+            "mode": "smart",
+            "query": "sessions slower than 500ms",
+            "source": "sessions",
+            "schema": schema,
+        },
+        format="json",
+    )
+    request.workspace = mock.Mock()
+    force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+
+    with (
+        mock.patch.object(ai_filter, "_resolve_project_ids", return_value=[PROJECT_ID]),
+        mock.patch.object(ai_filter, "_run_smart_agent", return_value=[]) as run_agent,
+    ):
+        response = ai_filter.AIFilterView.as_view()(request)
+
+    assert response.status_code == 200
+    run_agent.assert_called_once()
 
 
 def test_smart_agent_does_not_alias_same_native_field_across_properties(monkeypatch):

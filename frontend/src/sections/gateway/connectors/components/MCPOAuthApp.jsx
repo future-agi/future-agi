@@ -14,7 +14,6 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
-import Link from "@mui/material/Link";
 import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
 import TextField from "@mui/material/TextField";
@@ -42,6 +41,7 @@ import {
   waitsForMCPSwitch,
 } from "../mcp-turn-on";
 import { DisclosureButton } from "./chips";
+import { PageLink } from "../../components/frame";
 
 const LOADING = "Loading sign-in setup…";
 const LOAD_FAILED = "We couldn't load sign-in setup. Try again.";
@@ -50,7 +50,7 @@ const UNKNOWN =
 const NO_REDIRECT =
   "We don't have a redirect URI to show. Check again before creating the OAuth app.";
 const DISCOVERY_FAILED =
-  "We couldn't find the sign-in settings. Check the server address and try again. If someone else manages this deployment, ask them to check certificate trust.";
+  "We couldn't find the sign-in settings. Check the server address, or ask whoever runs this deployment to check certificate trust.";
 const HOST_MISSING =
   "The vendor didn't report a registration address. Check again or use your organization's own OAuth app.";
 const HOST_CHANGED =
@@ -143,12 +143,12 @@ function RedirectField({ uri, vendor }) {
       />
       {loopback(uri) && (
         <Typography typography="s2" color="text.secondary">
-          This address points to the machine running your browser. Use it only
-          for local testing; ask whoever runs this deployment for the correct
-          address if you are not testing locally.
+          This address only works on your own machine. Outside local testing,
+          ask whoever runs this deployment for the right one.
         </Typography>
       )}
       <Button
+        variant="outlined"
         size="small"
         aria-label="Copy redirect URI"
         onClick={async () => {
@@ -668,18 +668,23 @@ function OAuthSetup({
             {setup.isError && (
               <Typography typography="s2">{LOAD_FAILED}</Typography>
             )}
-            <Button
-              variant="contained"
-              color="primary"
-              onClick={() => checkSetup()}
-            >
+            <Button variant="outlined" onClick={() => checkSetup()}>
               Check again
             </Button>
           </>
         ) : setup.isError && !isSaving ? (
           <Alert
             severity="error"
-            action={<Button onClick={() => checkSetup()}>Retry</Button>}
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={() => checkSetup()}
+              >
+                Try again
+              </Button>
+            }
           >
             {LOAD_FAILED}
           </Alert>
@@ -715,11 +720,7 @@ function OAuthSetup({
                     Gateway confirmation is not available here.
                   </Typography>
                 ) : (
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    onClick={() => checkSetup(true)}
-                  >
+                  <Button variant="outlined" onClick={() => checkSetup(true)}>
                     Check again
                   </Button>
                 )}
@@ -819,24 +820,14 @@ function OAuthSetup({
               {(docs || createApp) && (
                 <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5 }}>
                   {createApp && (
-                    <Link
-                      href={createApp}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      color="text.link"
-                    >
+                    <PageLink color="text.link" href={createApp}>
                       Create your {vendor} OAuth app
-                    </Link>
+                    </PageLink>
                   )}
                   {docs && (
-                    <Link
-                      href={docs}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      color="text.link"
-                    >
+                    <PageLink color="text.link" href={docs}>
                       Open {app.name} docs
-                    </Link>
+                    </PageLink>
                   )}
                 </Box>
               )}

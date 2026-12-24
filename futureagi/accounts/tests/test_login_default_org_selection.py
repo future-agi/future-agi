@@ -3,8 +3,15 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APIClient
 
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.services.two_factor_login import complete_two_factor_login
 from accounts.views.user import _select_login_membership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -150,3 +157,158 @@ def test_returns_none_when_user_has_no_active_memberships():
         return_value=_mock_queryset([]),
     ):
         assert _select_login_membership(user) is None
+
+
+def _create_db_org_membership(user, *, is_new: bool, role: str, level: int, created_at):
+    suffix = uuid.uuid4().hex[:8]
+    org = Organization.objects.create(name=f"login-org-{suffix}", is_new=is_new)
+    membership = OrganizationMembership.all_objects.create(
+        user=user,
+        organization=org,
+        role=role,
+        level=level,
+        is_active=True,
+    )
+    OrganizationMembership.all_objects.filter(pk=membership.pk).update(
+        created_at=created_at
+    )
+    membership.refresh_from_db()
+    return org, membership
+
+
+@pytest.mark.django_db
+def test_two_factor_login_preserves_last_selected_org_over_higher_role():
+    now = timezone.now()
+    suffix = uuid.uuid4().hex[:8]
+    user = User.objects.create(
+        email=f"2fa-keep-{suffix}@example.com",
+        name="Keep Org",
+        is_active=True,
+    )
+    member_org, _ = _create_db_org_membership(
+        user,
+        is_new=False,
+        role=OrganizationRoles.MEMBER.value,
+        level=Level.MEMBER,
+        created_at=now - timedelta(days=5),
+    )
+    _create_db_org_membership(
+        user,
+        is_new=True,
+        role=OrganizationRoles.OWNER.value,
+        level=Level.OWNER,
+        created_at=now - timedelta(days=1),
+    )
+    user.update_config(
+        selected_organization_id=str(member_org.id),
+        currentOrganizationId=str(member_org.id),
+    )
+
+    with patch(
+        "accounts.services.two_factor_login.issue_tokens",
+        return_value={"access": "a", "refresh": "r"},
+    ):
+        result = complete_two_factor_login(user, {"user_id": str(user.id)})
+
+    user.refresh_from_db()
+    assert user.config["selected_organization_id"] == str(member_org.id)
+    assert user.config["currentOrganizationId"] == str(member_org.id)
+    assert result["tokens"]["new_org"] is False
+
+
+@pytest.mark.django_db
+def test_two_factor_login_falls_back_to_highest_role_then_oldest():
+    now = timezone.now()
+    suffix = uuid.uuid4().hex[:8]
+    user = User.objects.create(
+        email=f"2fa-fallback-{suffix}@example.com",
+        name="Fallback Org",
+        is_active=True,
+    )
+    _create_db_org_membership(
+        user,
+        is_new=False,
+        role=OrganizationRoles.MEMBER.value,
+        level=Level.MEMBER,
+        created_at=now - timedelta(days=10),
+    )
+    older_owner_org, _ = _create_db_org_membership(
+        user,
+        is_new=True,
+        role=OrganizationRoles.OWNER.value,
+        level=Level.OWNER,
+        created_at=now - timedelta(days=5),
+    )
+    _create_db_org_membership(
+        user,
+        is_new=False,
+        role=OrganizationRoles.OWNER.value,
+        level=Level.OWNER,
+        created_at=now - timedelta(days=1),
+    )
+    user.update_config(selected_organization_id=str(uuid.uuid4()))
+
+    with patch(
+        "accounts.services.two_factor_login.issue_tokens",
+        return_value={"access": "a", "refresh": "r"},
+    ):
+        result = complete_two_factor_login(user, {"user_id": str(user.id)})
+
+    user.refresh_from_db()
+    assert user.config["selected_organization_id"] == str(older_owner_org.id)
+    assert user.config["currentOrganizationId"] == str(older_owner_org.id)
+    assert result["tokens"]["new_org"] is True
+
+
+@pytest.mark.django_db
+def test_two_factor_totp_verify_persists_selected_organization():
+    now = timezone.now()
+    suffix = uuid.uuid4().hex[:8]
+    user = User.objects.create(
+        email=f"2fa-totp-{suffix}@example.com",
+        name="TOTP Org",
+        is_active=True,
+    )
+    member_org, _ = _create_db_org_membership(
+        user,
+        is_new=False,
+        role=OrganizationRoles.MEMBER.value,
+        level=Level.MEMBER,
+        created_at=now - timedelta(days=5),
+    )
+    _create_db_org_membership(
+        user,
+        is_new=True,
+        role=OrganizationRoles.OWNER.value,
+        level=Level.OWNER,
+        created_at=now - timedelta(days=1),
+    )
+    user.update_config(selected_organization_id=str(member_org.id))
+    client = APIClient()
+
+    with (
+        patch(
+            "accounts.views.two_factor_views.validate_challenge",
+            return_value={"user_id": str(user.id)},
+        ),
+        patch(
+            "accounts.views.two_factor_views.verify_totp_code",
+            return_value=True,
+        ),
+        patch("accounts.views.two_factor_views.consume_challenge"),
+        patch(
+            "accounts.services.two_factor_login.issue_tokens",
+            return_value={"access": "a", "refresh": "r"},
+        ),
+    ):
+        resp = client.post(
+            "/accounts/2fa/verify/totp/",
+            {"challenge_token": str(uuid.uuid4()), "code": "123456"},
+            format="json",
+        )
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    user.refresh_from_db()
+    assert user.config["selected_organization_id"] == str(member_org.id)
+    assert user.config["currentOrganizationId"] == str(member_org.id)
+    assert resp.json()["new_org"] is False

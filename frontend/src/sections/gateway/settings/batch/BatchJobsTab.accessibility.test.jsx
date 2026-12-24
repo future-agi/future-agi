@@ -34,12 +34,14 @@ describe("GWUX-04 batch details accessible name", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
     const table = screen.getByRole("table");
-    expect(
-      within(table).getByRole("button", { name: "Cancel" }),
-    ).toHaveAccessibleName("Cancel");
+    // Every row action sits in one named menu.
     await user.click(
-      within(table).getByRole("button", { name: "View details" }),
+      within(table).getByRole("button", { name: "Actions for this batch job" }),
     );
+    expect(
+      screen.getByRole("menuitem", { name: "Cancel job" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: "View details" }));
     const close = within(screen.getByRole("dialog")).getByRole("button", {
       name: "Close batch details",
     });

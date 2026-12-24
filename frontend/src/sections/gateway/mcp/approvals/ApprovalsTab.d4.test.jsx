@@ -88,7 +88,7 @@ describe("Approvals (D4, no raw ids)", () => {
     expect(screen.queryByText("expired")).toBeNull();
   });
 
-  it("uses the primary colour for Approve, though the console's buttons default to inherit", () => {
+  it("keeps Approve an outlined secondary; colour belongs to the confirm", () => {
     const consoleTheme = (outer) =>
       createTheme(outer, {
         components: { MuiButton: { defaultProps: { color: "inherit" } } },
@@ -99,7 +99,8 @@ describe("Approvals (D4, no raw ids)", () => {
       </ThemeProvider>,
     );
     const approve = screen.getAllByRole("button", { name: "Approve" })[0];
-    expect(approve.className).toMatch(/MuiButton-colorPrimary/);
+    expect(approve.className).toMatch(/MuiButton-outlined/);
+    expect(approve.className).not.toMatch(/MuiButton-contained/);
   });
 
   it("asks 'Approve tool call?' with one consequence line and an X", () => {

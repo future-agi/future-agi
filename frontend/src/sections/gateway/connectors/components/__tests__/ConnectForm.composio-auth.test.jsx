@@ -151,7 +151,11 @@ const STRIPE_KEY_ONLY_APP = {
   providers: [
     {
       id: "api-key",
-      credential: { mode: "shared", kind: "api_key", label: "Pinecone API key" },
+      credential: {
+        mode: "shared",
+        kind: "api_key",
+        label: "Pinecone API key",
+      },
     },
   ],
 };
@@ -203,7 +207,7 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
     expect(screen.queryByPlaceholderText(/API key/i)).not.toBeInTheDocument();
 
     const enableBtn = screen.getByRole("button", {
-      name: "Enable Instantly — Managed by Future AGI",
+      name: "Enable with managed key",
     });
     expect(enableBtn).toBeEnabled();
     await user.click(enableBtn);
@@ -215,9 +219,10 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
     expect(payload.credential).toBeUndefined();
 
     // Also verify addRequestBody never emits credential for managed_vendor.
-    expect(
-      addRequestBody(PARALLEL_MANAGED, {}, "should-never-send"),
-    ).toEqual({ provider: "managed", url_variables: {} });
+    expect(addRequestBody(PARALLEL_MANAGED, {}, "should-never-send")).toEqual({
+      provider: "managed",
+      url_variables: {},
+    });
 
     // Switch to BYO API key.
     await user.click(
@@ -226,17 +231,13 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
     expect(
       screen.getByPlaceholderText("Paste your Parallel Search API key"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Connect" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Connect" })).toBeDisabled();
 
     // Switch back to Instant Managed.
-    await user.click(
-      screen.getByRole("button", { name: "Use Instant Managed (no API key)" }),
-    );
+    await user.click(screen.getByRole("button", { name: "Use managed key" }));
     expect(
       screen.getByRole("button", {
-        name: "Enable Instantly — Managed by Future AGI",
+        name: "Enable with managed key",
       }),
     ).toBeEnabled();
   });
@@ -253,7 +254,7 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
 
     expect(screen.getByTestId("connect-mode-selector")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "1-Click OAuth (Recommended)" }),
+      screen.getByRole("button", { name: "1-click OAuth (recommended)" }),
     ).toHaveAttribute("aria-pressed", "true");
     const oauthBtn = screen.getByRole("button", {
       name: "Sign in with GitHub",
@@ -268,7 +269,7 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
     expect(add.mock.calls[0][1].credential).toBeUndefined();
 
     // Switch to API Key / Token mode.
-    await user.click(screen.getByRole("button", { name: "API Key / Token" }));
+    await user.click(screen.getByRole("button", { name: "API key or token" }));
     expect(
       screen.getByPlaceholderText("Paste your GitHub personal access token"),
     ).toBeInTheDocument();
@@ -282,7 +283,7 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
     expect(
       screen.getByRole("button", { name: "Sign in with Linear" }),
     ).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "API Key / Token" }));
+    await user.click(screen.getByRole("button", { name: "API key or token" }));
     expect(
       screen.getByPlaceholderText("Paste your Linear API key"),
     ).toBeInTheDocument();
@@ -316,14 +317,14 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
       "true",
     );
     await user.click(
-      within(bar).getByRole("button", { name: "Instant Managed" }),
+      within(bar).getByRole("button", { name: "Instant managed" }),
     );
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ auth: "managed_vendor" }),
     );
 
     await user.click(
-      within(bar).getByRole("button", { name: "1-Click OAuth" }),
+      within(bar).getByRole("button", { name: "1-click OAuth" }),
     );
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ auth: "oauth" }),
@@ -366,12 +367,20 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
       providers: [
         {
           id: "oauth",
-          credential: { mode: "per_user", kind: "oauth2", label: "Slack OAuth" },
+          credential: {
+            mode: "per_user",
+            kind: "oauth2",
+            label: "Slack OAuth",
+          },
           connect: {
             served: true,
             one_click_ready: false,
             state: "registration_required",
-            own_app: { client_group: "slack", redirect_uri: "", required: true },
+            own_app: {
+              client_group: "slack",
+              redirect_uri: "",
+              required: true,
+            },
           },
         },
         {
@@ -396,10 +405,10 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
 
     renderMcp(<StatefulConnectForm app={byoSlack} />);
     expect(
-      screen.getByRole("button", { name: "Bring Your Own OAuth App" }),
+      screen.getByRole("button", { name: "Bring your own OAuth app" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "1-Click OAuth (Recommended)" }),
+      screen.queryByRole("button", { name: "1-click OAuth (recommended)" }),
     ).not.toBeInTheDocument();
 
     // A served OAuth card that omits connect.state === "ready" must NOT be
@@ -411,7 +420,11 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
       providers: [
         {
           id: "mcp",
-          credential: { mode: "per_user", kind: "mcp_oauth", label: "Notion OAuth" },
+          credential: {
+            mode: "per_user",
+            kind: "mcp_oauth",
+            label: "Notion OAuth",
+          },
           connect: { served: true, configure_oauth: true },
         },
       ],
@@ -430,7 +443,11 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
       providers: [
         {
           id: "managed",
-          credential: { mode: "none", kind: "managed_vendor", label: "Managed" },
+          credential: {
+            mode: "none",
+            kind: "managed_vendor",
+            label: "Managed",
+          },
         },
       ],
     };
@@ -524,7 +541,10 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
         {
           id: "managed",
           managed_ready: false,
-          connect: { served: false, reason: "managed_vendor_key_not_configured" },
+          connect: {
+            served: false,
+            reason: "managed_vendor_key_not_configured",
+          },
           credential: {
             mode: "none",
             kind: "managed_vendor",
@@ -534,7 +554,11 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
         },
         {
           id: "api-key",
-          credential: { mode: "shared", kind: "api_key", label: "Tavily API key" },
+          credential: {
+            mode: "shared",
+            kind: "api_key",
+            label: "Tavily API key",
+          },
         },
       ],
     };
@@ -545,7 +569,7 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
     expect(screen.getByTestId("connect-primary-submit")).toBeDisabled();
     expect(
       screen.queryByRole("button", {
-        name: "Enable Instantly — Managed by Future AGI",
+        name: "Enable with managed key",
       }),
     ).not.toBeInTheDocument();
 

@@ -46,7 +46,7 @@ export default function RunCards({ rows }) {
           alignItems="center"
           flexWrap="wrap"
           columnGap={1}
-          sx={{ fontSize: 13 }}
+          sx={{ typography: "s2" }}
         >
           <RunLink
             runId={run.runId}

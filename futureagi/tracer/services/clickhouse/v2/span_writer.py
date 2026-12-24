@@ -25,6 +25,7 @@ from tracer.services.clickhouse.v2.adapter import (
     AdapterError,
     adapt,
     row_to_tuple,
+    split_by_partition_day,
 )
 
 log = structlog.get_logger("ch25.span_writer")
@@ -45,6 +46,10 @@ _QUEUE_TIMEOUT_SECONDS = 5
 # traces are tombstoned with no span cap, so a very large session can still
 # run past the activity time limit.
 _SESSION_TOMBSTONE_PAGES = 20
+
+
+class SpansStillLive(RuntimeError):
+    """Spans of deleted traces were still live after their tombstones."""
 
 
 def span_dual_write_enabled():
@@ -215,23 +220,36 @@ def tombstone_trace_spans(project_id, trace_ids):
 
     The body of ``tombstone_trace_spans_task``: ``_TOMBSTONE_TRACE_CHUNK``
     traces per ``collector_tombstones`` call, each paged through with no cap,
-    so a delete of any size leaves no live span. A failure is logged with
-    counts and the error class only, then raised without its message (a
-    ClickHouse error can quote span content) so the worker retries the task.
-    A retry is idempotent: a span already tombstoned is no longer live.
-    Returns the number of tombstones written.
+    so a delete of any size leaves no live span. The traces' own ``traces``
+    rows are marked deleted first, for what reads that table
+    (``collector_tombstones.tombstone_trace_rows``). Each chunk's live spans
+    are counted again after its tombstones are written; any still live (rows
+    the reads did not see yet) count as a failure (``SpansStillLive``). A
+    failure is logged with counts and the error class only, then raised without
+    its message (a ClickHouse error can quote span content) so the worker
+    retries the task. A retry is idempotent: a span or trace row already
+    tombstoned is no longer live. Returns the number of span tombstones
+    written.
     """
     from tracer.services.clickhouse.v2 import collector_tombstones
 
     ids = list(dict.fromkeys(str(trace_id) for trace_id in trace_ids if trace_id))
     written = 0
     for start in range(0, len(ids), _TOMBSTONE_TRACE_CHUNK):
+        chunk = ids[start : start + _TOMBSTONE_TRACE_CHUNK]
         try:
+            # Before the spans: a session delete's retry finds its traces by
+            # their live spans, so a trace row left for after them would never
+            # be marked once that write had failed.
+            collector_tombstones.tombstone_trace_rows(project_id, chunk)
             written += collector_tombstones.tombstone_spans(
-                project_id,
-                ids[start : start + _TOMBSTONE_TRACE_CHUNK],
-                limit=sys.maxsize,
+                project_id, chunk, limit=sys.maxsize
             )
+            # A read on a replica that lacks some rows yet, or a mirror insert
+            # that lands after the read, leaves spans live with no error. Check
+            # and raise, so the worker retries once those rows are visible.
+            if collector_tombstones.live_span_counts(project_id, chunk):
+                raise SpansStillLive
         except Exception as exc:  # noqa: BLE001 - raised again without the message
             log.warning(
                 "span_dual_write_tombstone_failed",
@@ -427,20 +445,28 @@ def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
             log.warning("span_dual_write_rows_skipped", n_rows=skipped)
         if unretired:
             log.warning("span_dual_write_previous_rows_skipped", n_rows=unretired)
-        if rows:
+        # One insert per block of at most MAX_PARTITION_DAYS_PER_INSERT
+        # start_time days: ClickHouse refuses a block that touches more daily
+        # partitions. A batch of fewer days (nearly every batch) is one
+        # insert, as before; a same-key tombstone shares its live row's day,
+        # so it stays in its live row's block.
+        for block in split_by_partition_day(rows):
             if same_key_retired:
                 trace_writer.insert_rows(
                     "spans",
-                    rows,
+                    block,
                     list(_COLUMNS),
                     settings=trace_writer.NO_INSERT_DEDUP,
                 )
             else:
-                trace_writer.insert_rows("spans", rows, list(_COLUMNS))
+                trace_writer.insert_rows("spans", block, list(_COLUMNS))
         return True
     except Exception as exc:  # noqa: BLE001 - best-effort by design
         # Best-effort: PG keeps the spans. Nothing re-sends a batch that failed
-        # twice; an operator run of ch25_doctor --fix copies it again. The log
+        # twice. ch25_doctor --fix copies back spans ClickHouse lacks: it heals
+        # the days with fewer live spans than PG. It does not repair a failed
+        # update, whose old row stays until the span's next write, or an old
+        # key whose tombstone was in the batch, which stays live. The log
         # carries the row count and the error class, never the message: a
         # ClickHouse error or a traceback's frames can quote span content.
         log.warning(

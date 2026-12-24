@@ -6,7 +6,10 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import (
+    access_token_cache_digest,
+    generate_encrypted_message,
+)
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
@@ -49,9 +52,9 @@ def lock_current_user(user):
 def accept_pending_invites(user):
     """Accept every unexpired pending invite for this user.
 
-    Signing in, finishing 2FA or a passkey, or loading orgs in an
-    already-open session is the existing user's accept. A first
-    membership in another org stays inactive until this runs.
+    Only runs when a caller explicitly opts in (``accept_invites=True``).
+    Default token issuance leaves pending invites untouched so existing
+    users explicitly accept via the invite-accept link.
     """
     from accounts.models.organization_invite import OrganizationInvite
 
@@ -115,7 +118,7 @@ def _mint_with_row(
     transaction.on_commit(
         lambda: cache.set(
             f"{token_type.value}_token_{row.pk}",
-            {"token": token, "user": user},
+            {"token_digest": access_token_cache_digest(token), "user": user},
             timeout=timeout,
         ),
         robust=True,
@@ -148,7 +151,7 @@ def _mint(
 def issue_tokens(
     user,
     *,
-    accept_invites=True,
+    accept_invites=False,
     access_cache_seconds=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
     refresh_cache_seconds=REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
     interactive=False,

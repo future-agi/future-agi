@@ -47,6 +47,7 @@ func TestRedTeamF2_AccountPoolTestLockedToHealthProbeAndRateLimited(t *testing.T
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
+	srv.handlers.allowConfigBaseURLForOAuth = true
 
 	_, memberKey := srv.keyStore.Create("member-f2", "alice", []string{"grok-4.5"}, nil, map[string]string{
 		"org_id":  "org-f2",
@@ -162,6 +163,7 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
+	srv.handlers.allowConfigBaseURLForOAuth = true
 
 	_, key := srv.keyStore.Create("f3-member", "alice", nil, nil, map[string]string{
 		"org_id":  "org-f3",

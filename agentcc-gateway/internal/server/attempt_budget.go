@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -46,13 +45,18 @@ func requestDeadline(rc *models.RequestContext) (time.Time, bool) {
 	return rc.StartTime.Add(time.Duration(rc.Agent.DeadlineMs) * time.Millisecond), true
 }
 
+// deadlineLimit is the cause of a context that deadline-ms ended.
+func deadlineLimit(rc *models.RequestContext) error {
+	return models.RequestTimeLimit(time.Duration(rc.Agent.DeadlineMs) * time.Millisecond)
+}
+
 // withRequestDeadline is ctx bounded by the request's deadline, when it has
 // one, for a whole run of attempts: the waits between them too (a retry's
 // backoff, Failover's), not only each attempt's own context. A wait the
 // deadline cuts ends the run with the last attempt's error. release frees it.
 func withRequestDeadline(ctx context.Context, rc *models.RequestContext) (context.Context, context.CancelFunc) {
 	if deadline, ok := requestDeadline(rc); ok {
-		return context.WithDeadlineCause(ctx, deadline, middleware.ErrRequestTimeLimit)
+		return context.WithDeadlineCause(ctx, deadline, deadlineLimit(rc))
 	}
 	return ctx, func() {}
 }
@@ -67,7 +71,7 @@ func withRequestDeadline(ctx context.Context, rc *models.RequestContext) (contex
 // context with it instead of context.WithCancel(ctx).
 func streamAttemptContext(ctx context.Context, rc *models.RequestContext) (context.Context, context.CancelFunc) {
 	if deadline, ok := requestDeadline(rc); ok {
-		return context.WithDeadlineCause(ctx, deadline, middleware.ErrRequestTimeLimit)
+		return context.WithDeadlineCause(ctx, deadline, deadlineLimit(rc))
 	}
 	return context.WithCancel(ctx)
 }
@@ -81,6 +85,9 @@ func streamAttemptContext(ctx context.Context, rc *models.RequestContext) (conte
 // nil when the stream ended otherwise: it completed, or the client
 // left.
 func streamCutError(callCtx context.Context, rc *models.RequestContext) *models.APIError {
+	if isServerShutdown(callCtx) {
+		return errServerShutdownAPI()
+	}
 	if callCtx == nil || !errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		return nil
 	}
@@ -114,7 +121,7 @@ func attemptRefusal(rc *models.RequestContext) string {
 // and an attempt still costs one allocation there.
 func attemptContext(ctx context.Context, rc *models.RequestContext) (context.Context, context.CancelFunc) {
 	if deadline, ok := requestDeadline(rc); ok {
-		return context.WithDeadlineCause(ctx, deadline, middleware.ErrRequestTimeLimit)
+		return context.WithDeadlineCause(ctx, deadline, deadlineLimit(rc))
 	}
 	return ctx, nil
 }
@@ -168,11 +175,21 @@ func refusedContext(ctx context.Context, reason string) context.Context {
 // upstream slot: 504 gateway_timeout, as the completions and GenAI streams
 // answer it (the provider-concurrency StartupDeadline cell).
 func (h *Handlers) attemptLimitError(w http.ResponseWriter, rc *models.RequestContext, err error) error {
+	err, passed := attemptLimitAnswer(rc, err)
+	if passed {
+		w.Header().Set(headerDeadlineExceeded, "true")
+	}
+	return err
+}
+
+// attemptLimitAnswer is attemptLimitError without the header, for a job, whose
+// error is stored: the error, and whether the request's deadline ended it.
+func attemptLimitAnswer(rc *models.RequestContext, err error) (answer error, passed bool) {
 	// A Console run whose cap refused one of its attempts answers 403
 	// model_not_permitted, whatever error its run ended with
 	// (console_run_cap.go).
 	if apiErr := consoleRunCapError(rc); apiErr != nil {
-		return apiErr
+		return apiErr, false
 	}
 	deadlineRefused := false
 	for _, a := range rc.AttemptsSnapshot() {
@@ -181,32 +198,30 @@ func (h *Handlers) attemptLimitError(w http.ResponseWriter, rc *models.RequestCo
 		}
 	}
 	deadline, hasDeadline := requestDeadline(rc)
-	passed := hasDeadline && (deadlineRefused || !time.Now().Before(deadline))
-	if passed {
-		w.Header().Set(headerDeadlineExceeded, "true")
-	}
+	passed = hasDeadline && (deadlineRefused || !time.Now().Before(deadline))
 
+	err = budgetHopError(rc, err)
 	reason, prev, skipped := routing.SkippedHop(err)
 	switch {
 	case !skipped:
 		var apiErr *models.APIError
 		if errors.Is(err, context.DeadlineExceeded) && !errors.As(err, &apiErr) {
 			if passed {
-				return errDeadlineCut(rc, "The request's deadline (x-agentcc-deadline-ms) passed before the upstream answered.")
+				return errDeadlineCut(rc, "The request's deadline (x-agentcc-deadline-ms) passed before the upstream answered."), passed
 			}
-			return models.ErrGatewayTimeout("the request timed out before the upstream answered")
+			return models.ErrGatewayTimeout("the request timed out before the upstream answered"), passed
 		}
-		return err
+		return err, passed
 	case reason == models.ReasonAttemptBudget:
 		return capbudget.RequestAdmission(rc).Refusal(&models.APIError{Status: http.StatusPaymentRequired, Type: models.ErrTypeInvalidRequest,
-			Code: "call_cap_unenforceable", Message: "Strict admission permits only one provider attempt."}, "", "")
+			Code: "call_cap_unenforceable", Message: "Strict admission permits only one provider attempt."}, "", ""), passed
 	case prev != nil:
-		return prev
+		return prev, passed
 	case reason == models.ReasonDeadline:
 		return &models.APIError{Status: http.StatusGatewayTimeout, Type: models.ErrTypeGatewayTimeout,
 			Code: errCodeDeadlineExceeded, Message: "The request's deadline (x-agentcc-deadline-ms) passed before any attempt could start.",
-			Metadata: map[string]any{"deadline_ms": rc.Agent.DeadlineMs}}
+			Metadata: map[string]any{"deadline_ms": rc.Agent.DeadlineMs}}, passed
 	default:
-		return models.ErrServiceUnavailable("No upstream attempt could be made for this request (" + reason + ").")
+		return models.ErrServiceUnavailable("No upstream attempt could be made for this request (" + reason + ")."), passed
 	}
 }

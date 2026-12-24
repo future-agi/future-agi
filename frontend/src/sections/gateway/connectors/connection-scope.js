@@ -52,7 +52,7 @@ export const CONNECTION_SCOPE_OPTIONS = [
     shortLabel: "Personal",
     badgeLabel: "Personal · Only you",
     description:
-      "Only your personal agents, chats, and personal MCP sessions can access this account. Teammates cannot see or invoke it.",
+      "Only your agents, chats and MCP sessions can use this account; teammates can't see it.",
   },
   {
     id: CONNECTION_SCOPES.WORKSPACE,
@@ -80,7 +80,12 @@ export function normalizeConnectionScope(scope) {
   if (value === "personal" || value === "user" || value === "per_user") {
     return CONNECTION_SCOPES.PERSONAL;
   }
-  if (value === "workspace" || value === "shared" || value === "agent" || value === "org") {
+  if (
+    value === "workspace" ||
+    value === "shared" ||
+    value === "agent" ||
+    value === "org"
+  ) {
     return CONNECTION_SCOPES.WORKSPACE;
   }
   return null;

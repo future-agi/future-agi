@@ -16,9 +16,8 @@
 #     estimates 30,000 less. The searching attempt is usage_estimated (the
 #     fee is the gateway's estimate of the customer's own bill); the plain
 #     one is not. Nothing is billed: BYOK.
-#  3. The same request with model pinned to a Bedrock Claude is 403
-#     model_not_permitted with metadata.reason server_tool_unsupported, and
-#     no upstream is called.
+#  3. The same request with model pinned to a Bedrock Claude is 400
+#     server_tool_unsupported, and no upstream is called.
 #  4. A Bedrock request with only a function tool is not refused by the rule:
 #     it reaches Bedrock's route.
 #
@@ -123,8 +122,8 @@ scn_assert_jq 2.plain_not_estimated '(.attempts[0].usage_estimated // false) or 
 scn_check "3. the same request pinned to a Bedrock Claude is refused before any upstream"
 before=$(received)
 code=$(scn_chat "$(chat "$BEDROCK_CLAUDE" "[$SEARCH_TOOL]")")
-scn_assert_eq 3.status 403 "$code"
-scn_assert_jq 3.code '.error.code' "model_not_permitted"
+scn_assert_eq 3.status 400 "$code"
+scn_assert_jq 3.code '.error.code' "server_tool_unsupported"
 scn_assert_jq 3.reason '.error.metadata.reason' "server_tool_unsupported"
 scn_assert_eq 3.upstream_not_called "$before" "$(received)"
 

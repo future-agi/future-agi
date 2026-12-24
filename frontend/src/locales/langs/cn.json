@@ -62,7 +62,7 @@
     "fullNamePlaceholder": "张伟",
     "emailLabel": "电子邮箱",
     "emailPlaceholder": "you@company.com",
-    "emailPasswordHelp": "我们将通过电子邮件向您发送密码以完成注册。",
+    "emailPasswordHelp": "我们将通过电子邮件向您发送设置密码的链接。",
     "passwordLabel": "密码",
     "passwordPlaceholder": "输入您的密码",
     "setPasswordLabel": "设置密码",

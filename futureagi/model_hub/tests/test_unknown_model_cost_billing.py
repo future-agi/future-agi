@@ -144,7 +144,7 @@ def test_a_provider_cost_after_an_unknown_price_does_not_raise():
         "calculate_total_cost",
         return_value={"total_cost": 0.0, "pricing_source": "default"},
     ):
-        llm._update_cost(response)
+        llm._record_call(response)
     # Once a call's price is unknown, the running cost stays unknown: a later
     # priced call cannot make a partial sum look complete. Billing charges the
     # per-run fee for an unknown cost (above).

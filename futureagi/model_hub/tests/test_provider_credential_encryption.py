@@ -536,7 +536,7 @@ def test_integrations_reencrypt_covers_model_hub_and_retires_old_key(ctx, settin
         INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
     ):
         out = StringIO()
-        call_command("integrations_reencrypt", stdout=out)
+        call_command("integrations_reencrypt", "--external-readers-updated", stdout=out)
         assert "remaining 0; undecryptable 0" in out.getvalue()
 
     with override_settings(

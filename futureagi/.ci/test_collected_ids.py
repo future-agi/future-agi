@@ -426,10 +426,13 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # less the 1 batch r33 made run (#12955's hard_erase), plus the 3 live
         # ClickHouse opt-in tests #13091 added on 19 Dec, less the 3 Slice F
         # tests whose fixture now seeds an Organization (#12733), less the 42
-        # harness skips of the owned session suites (see OWNED_SESSIONS).
+        # harness skips of the owned session suites (see OWNED_SESSIONS), plus
+        # the 6 Live View opt-in ALK contract and live-provider tests (#6269),
+        # less the 5 omega_hub teardown tests that now run once
+        # scripts/omega-hub/teardown_bucket.py is present.
         # Each is under an exact, ticketed, owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
-        self.assertEqual(self.MEASURED["total"], 576)
+        self.assertEqual(self.MEASURED["total"], 577)
         self.assertEqual(
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],
@@ -505,10 +508,12 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # batch r33 ships accounts.services.hard_erase (#12955), so 1 more runs.
         # The Slice F fixture seeds its Organization (#12733), so 3 more run.
         # The owned session suites run in their own job, so their 42 harness
-        # skips are retired as well. Their files may keep other rules, so the skip itself, by
-        # file and reason, must be unexpected again.
+        # skips are retired as well. The Omega Hub local teardown script now
+        # ships, so its 5 teardown skips are retired too. Their files may keep
+        # other rules, so the skip itself, by file and reason, must be
+        # unexpected again.
         retired = self.MEASURED["retired"]["pairs"]
-        self.assertEqual(sum(pair["tests"] for pair in retired), 394)
+        self.assertEqual(sum(pair["tests"] for pair in retired), 399)
         self.assertFalse(
             {(p["file"], p["reason"]) for p in retired}
             & {(p["file"], p["reason"]) for p in self.MEASURED["pairs"]}
@@ -522,7 +527,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             files={pair["file"] for pair in retired},
             partial=True,
         )
-        self.assertEqual(len(report["tests"]), 394)
+        self.assertEqual(len(report["tests"]), 399)
         self.assertEqual(report["allowed"], [])
 
     def test_rules_are_exactly_the_measured_files_and_counts(self):
@@ -2667,6 +2672,48 @@ class PluginProtocolTest(unittest.TestCase):
                 rows,
             )
             self.assertIn("test_crash.py::test_crash", failed.read_text().splitlines())
+
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "pytest-xdist absent")
+    def test_an_xdist_shard_that_lost_queued_tests_names_none_to_retry(self):
+        # The watchdog ends one worker of two. The session still finishes, but
+        # the tests queued on that worker never run: retrying the one failed
+        # test would turn the shard green without them.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_queue.py").write_text(
+                "import time\nimport pytest\n\n"
+                "@pytest.mark.parametrize('value', range(40))\n"
+                "def test_value(value):\n"
+                "    time.sleep(30 if value == 0 else 0.2)\n"
+            )
+            terminal = root / "terminal.jsonl"
+            failed = root / "failed.txt"
+            result = self.pytest_run(
+                root,
+                "-p",
+                "xdist",
+                "-n",
+                "2",
+                "--max-worker-restart=0",
+                "--dist",
+                "worksteal",
+                "--ci-test-timeout=2",
+                f"--ci-hang-dump={root / 'hang.txt'}",
+                f"--ci-terminal-ids={terminal}",
+                f"--ci-failed-ids={failed}",
+                check=False,
+                timeout=60,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            rows = [json.loads(line) for line in terminal.read_text().splitlines()]
+            lost = 40 - len(rows)
+            self.assertGreater(lost, 0, result.stdout)
+            self.assertEqual(
+                [row[1] for row in rows if ["???", "failed"] in row[2]],
+                ["test_queue.py::test_value[0]"],
+            )
+            self.assertFalse(failed.exists())
+            self.assertIn(f"{lost} tests never ran", result.stdout)
 
     def test_runtime_skip_differs_from_a_declared_skip_in_real_reports(self):
         with tempfile.TemporaryDirectory() as temp:

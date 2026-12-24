@@ -34,12 +34,15 @@ type Meta struct {
 	ID string
 	// Owner is the explicit organization or the defaulted credential identity.
 	// Every shared batch has one; pre-ownership batches existed only in memory.
-	Owner           string
-	Status          string // processing, completed, cancelled
-	Total           int
-	MaxConc         int
-	CreatedAt       time.Time
-	CompletedAt     *time.Time
+	Owner       string
+	Status      string // processing, completed, cancelled
+	Total       int
+	MaxConc     int
+	CreatedAt   time.Time
+	CompletedAt *time.Time
+	// ExpiresAt is until when an ended batch is kept; nil when the store does
+	// not say.
+	ExpiresAt       *time.Time
 	CancelRequested bool
 	// Accepted is set once Confirm accepted the batch. Only an accepted batch
 	// can be claimed and run.
@@ -138,4 +141,7 @@ type ReplicatedStore interface {
 	// Finish marks the batch terminal ("completed" unless it was cancelled),
 	// deletes its requests, releases the lease and keeps the rest for retention.
 	Finish(ctx context.Context, l Lease, at time.Time, retention time.Duration) error
+	// List returns metadata rows for accepted batches in the store: for owner
+	// when non-empty, or across every owner when owner is "".
+	List(ctx context.Context, owner string) ([]ListRow, error)
 }

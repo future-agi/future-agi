@@ -61,6 +61,17 @@ agentccGateway:
   # with redis.external.tls, in the Redis agentccGateway.extraEnv names.
   redis:
     enabled: auto
+  goMemLimit: 1200MiB
+  config:
+    server:
+      max_in_flight: 1024
+    rate_limiting:
+      enabled: true
+      global_rpm: 300
+      fair_share_rpm: 5000
+  resources:
+    requests: {cpu: "1", memory: 512Mi}
+    limits: {cpu: "2", memory: 1536Mi}
   autoscaling:
     enabled: true
     minReplicas: 2

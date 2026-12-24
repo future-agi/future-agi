@@ -6,6 +6,7 @@ from django.db import connection, transaction
 
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.row_activity_writes import row_activity_write
 from tfc.routers import force_primary
 
 logger = structlog.get_logger(__name__)
@@ -136,7 +137,7 @@ def _copy_cells_raw_sql(source_dataset, snapshot_dataset, column_mapping, row_ma
         WHERE c.dataset_id = %s AND c.deleted = false
     """
 
-    with connection.cursor() as cursor:
+    with row_activity_write(connection.alias), connection.cursor() as cursor:
         cursor.execute(
             sql,
             [

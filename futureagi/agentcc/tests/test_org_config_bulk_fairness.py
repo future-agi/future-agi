@@ -110,6 +110,17 @@ class TestLastBulkSyncTruthfulness:
 
         assert client.return_value.set_org_config.call_count == 2
 
+    def test_a_replica_that_keeps_a_newer_config_serves_the_playground_only(
+        self, _providers, _policies, _routing
+    ):
+        org_id = str(uuid.uuid4())
+        config = AgentccOrgConfig(organization_id=org_id, version=1)
+
+        with override_settings(CACHES=_locmem_cache()), patch(CLIENT) as client:
+            client.return_value.set_org_config.return_value = {"applied": False}
+            assert push_org_config(org_id, config) is False
+            assert push_org_config(org_id, config, replica_only=True) is True
+
     def test_one_hour_expiry_drops_a_left_out_record(
         self, _providers, _policies, _routing
     ):

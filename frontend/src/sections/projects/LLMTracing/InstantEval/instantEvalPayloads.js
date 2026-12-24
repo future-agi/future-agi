@@ -99,15 +99,63 @@ const VOICE_READS = {
   },
 };
 
-export const readOption = (unit, reads, kind) => {
+// The Insights hub's words for what Jev reads, as the design names them for
+// the project's own unit ("session", "run" or "call"): a session's messages,
+// an agent run's whole trace tree or its task and final answer, and a voice
+// call read whole (its trace tree: every turn's steps). A call's own input
+// and output keep plain words: they needn't be its transcript. A voice
+// project's sessions keep the voice words above.
+const HUB_READS = {
+  session: {
+    transcript: {
+      label: "Only the messages",
+      hint: "What the user and the assistant said, without tool calls",
+    },
+  },
+  run: {
+    trace_tree: {
+      label: "The whole run (trace tree)",
+      hint: "Every step with its tool calls, file edits, commands and their output",
+    },
+    input_output: {
+      label: "Only the task and the final answer",
+      hint: "What was asked and what the agent said at the end",
+    },
+  },
+  call: {
+    trace_tree: {
+      label: "The whole call",
+      hint: "Every step of the call: each turn with its tool calls, their results and errors",
+    },
+    input_output: {
+      label: "The call's input and output",
+      hint: "What the call started with and its final output",
+    },
+  },
+};
+// The reads the hub offers an agent's runs and a voice project's calls, the
+// whole run or call first.
+export const HUB_RUN_READS = ["trace_tree", "input_output"];
+
+/**
+ * What a read choice is called and says: `{label, hint, …}`. `kind` is the
+ * project's kind (voice); `hubWord` the hub's word for the project's unit
+ * ("session", "run" or "call"), only inside the hub.
+ */
+export const readOption = (unit, reads, kind, hubWord) => {
   const base = READS[reads] || READS.input_output;
   const own =
     unit === "spans" && SPAN_READS[reads]
       ? { ...base, ...SPAN_READS[reads] }
       : base;
-  return kind === PROJECT_KINDS.VOICE && unit !== "spans" && VOICE_READS[reads]
-    ? { ...own, ...VOICE_READS[reads] }
-    : own;
+  // In the hub a voice project's calls take the design's words.
+  if (hubWord === "call" && unit === "traces" && HUB_READS.call[reads])
+    return { ...own, ...HUB_READS.call[reads] };
+  if (kind === PROJECT_KINDS.VOICE && unit !== "spans" && VOICE_READS[reads])
+    return { ...own, ...VOICE_READS[reads] };
+  if (unit === "spans" || !hubWord) return own;
+  const words = HUB_READS[hubWord]?.[reads] || HUB_READS.session[reads];
+  return words ? { ...own, ...words } : own;
 };
 
 const VARIABLE_LABELS = {
@@ -147,12 +195,21 @@ export const answerLabels = ({ answerType, categories }) =>
 // choice criteria). Labels without one are left for Jev to read literally.
 export const MAX_DEFINITION_LENGTH = 2000;
 
+export const readDefinition = (definitions, label) => {
+  if (!definitions || typeof definitions !== "object") return "";
+  if (!Object.prototype.hasOwnProperty.call(definitions, label)) return "";
+  const value = definitions[label];
+  return value == null ? "" : `${value}`;
+};
+
 export const cleanDefinitions = (definitions = {}, labels = []) =>
   Object.fromEntries(
     labels
       .map((label) => [
         label,
-        `${definitions?.[label] ?? ""}`.trim().slice(0, MAX_DEFINITION_LENGTH),
+        readDefinition(definitions, label)
+          .trim()
+          .slice(0, MAX_DEFINITION_LENGTH),
       ])
       .filter(([, definition]) => definition),
   );
@@ -171,7 +228,7 @@ export function uniqueQuestionDrafts(questions) {
       text.toLowerCase(),
       question.answerType,
       labels,
-      labels.map((label) => definitions[label] || ""),
+      labels.map((label) => readDefinition(definitions, label)),
     ]);
     if (seen.has(key)) return false;
     seen.add(key);

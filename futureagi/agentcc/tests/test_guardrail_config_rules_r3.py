@@ -86,15 +86,15 @@ def test_compatibility_needs_server_token_exact_identity_and_global_scope(
     assert not serializer.is_valid()
 
 
-def test_structurally_valid_bad_repetition_is_left_to_authoritative_go_runtime():
-    # Deliberate limit: Go regexp rejects a repeat >1000. The bounded Python
-    # scanner does not parse repetitions and must not be described as RE2 parity.
+def test_unknown_unicode_class_name_is_left_to_authoritative_go_runtime():
+    # Deliberate limit: Go regexp rejects a class name it does not know. The
+    # bounded Python scanner has no list of them and is not RE2 parity.
     policy = AgentccGuardrailPolicy(scope="key", applied_keys=["existing-key"])
     serializer = AgentccGuardrailPolicySerializer(
         policy,
         data={
             "checks": [
-                {"name": "input-validation", "config": {"deny_patterns": ["a{1001}"]}}
+                {"name": "input-validation", "config": {"deny_patterns": [r"\p{Nope}"]}}
             ]
         },
         partial=True,
