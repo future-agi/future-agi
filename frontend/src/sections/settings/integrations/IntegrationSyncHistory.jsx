@@ -1,12 +1,14 @@
 import ErrorState from "src/components/error-state";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { LoadingScreen } from "src/components/loading-screen";
 import { AgGridReact } from "src/components/ag-grid/AgGridReact";
+import { DataTablePagination } from "src/components/data-table";
 import "src/utils/ag-grid-setup";
 import { useSyncLogs } from "src/api/integrations";
+import { SYNC_LOG_PAGE_SIZE } from "src/api/integrations/useSyncCompletion";
 import { fDateTime } from "src/utils/format-time";
 import { useAgTheme } from "src/hooks/use-ag-theme";
 
@@ -17,8 +19,26 @@ function StatusCellRenderer({ value }) {
 
 export default function IntegrationSyncHistory({ connectionId, isExport }) {
   const agTheme = useAgTheme();
-  const { data, isLoading, isError, isRefetching, refetch } =
-    useSyncLogs(connectionId);
+  const [page, setPage] = useState(0);
+  const {
+    data,
+    isLoading,
+    isError,
+    isRefetching,
+    isPlaceholderData,
+    refetch,
+  } = useSyncLogs(connectionId, page);
+
+  const totalForClamp = data?.totalCount ?? 0;
+  const lastPage = Math.max(
+    0,
+    Math.ceil(totalForClamp / SYNC_LOG_PAGE_SIZE) - 1,
+  );
+  useEffect(() => {
+    if (data && page > lastPage) {
+      setPage(lastPage);
+    }
+  }, [data, page, lastPage]);
 
   const columnDefs = useMemo(
     () => [
@@ -93,9 +113,9 @@ export default function IntegrationSyncHistory({ connectionId, isExport }) {
     );
   }
 
-  const rowData = Array.isArray(data) ? data : [];
+  const { logs: rowData = [], totalCount: total = 0 } = data || {};
 
-  if (rowData.length === 0) {
+  if (total === 0) {
     return (
       <Box py={4} textAlign="center">
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
@@ -106,17 +126,25 @@ export default function IntegrationSyncHistory({ connectionId, isExport }) {
   }
 
   return (
-    <Box sx={{ height: 400 }} className="ag-theme-quartz">
-      <AgGridReact
-        theme={agTheme}
-        columnDefs={columnDefs}
-        rowData={rowData}
-        getRowId={({ data: row }) => row.id}
-        domLayout="normal"
-        pagination
-        paginationPageSize={10}
-        suppressCellFocus
-        animateRows={false}
+    <Box>
+      <Box sx={{ height: 400 }} className="ag-theme-quartz">
+        <AgGridReact
+          theme={agTheme}
+          columnDefs={columnDefs}
+          rowData={rowData}
+          getRowId={({ data: row }) => row.id}
+          domLayout="normal"
+          suppressCellFocus
+          animateRows={false}
+        />
+      </Box>
+      <DataTablePagination
+        page={page}
+        pageSize={SYNC_LOG_PAGE_SIZE}
+        total={total}
+        onPageChange={setPage}
+        pageSizeOptions={[SYNC_LOG_PAGE_SIZE]}
+        loading={isPlaceholderData}
       />
     </Box>
   );

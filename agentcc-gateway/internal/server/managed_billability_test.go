@@ -135,31 +135,28 @@ func TestManagedBillabilitySettlesSupportedPrices(t *testing.T) {
 			for _, end := range cutStreamEnds {
 				t.Run(tc.id+surface+end.name, func(t *testing.T) {
 					r := runManagedOn(t, lists, surface, tc.id, true, end.opts, end.upstream, end.leave, nil)
-					wantHold, upstream := int64(43025), int64(46)
-					if surface == "/v1/messages" {
-						wantHold = 689
-					}
+					unanswered, upstream := unansweredCharge(surface), int64(46)
 					if tc.id == "acme/token:nitro" {
 						upstream = 460
-						wantHold = 430248
+						unanswered = 430248 // 8 tokens at $20 and 4,096 at $100 per million, plus 5%
 						if surface == "/v1/messages" {
-							wantHold = 6888
+							unanswered = 6888 // the same for 64 output tokens
 						}
 					}
 					if tc.id == "acme/request" {
-						wantHold, upstream = 42000, 40000
+						unanswered, upstream = 42000, 40000 // $0.04 for each request, plus 5%
 					}
 					if tc.free {
-						wantHold, upstream = 0, 0
+						unanswered, upstream = 0, 0
 					}
 					// A stream the upstream drops before its usage is charged
-					// at its own hold, less the markup upstream; a hold of 0 is
-					// never charged. One its client leaves keeps the estimate
+					// for its output limit, less the markup upstream; a free
+					// call is never charged. One its client leaves keeps the estimate
 					// of what was received.
 					cut := end.name == "the upstream fails mid-stream"
 					wantSpent, source := tc.estimated, "catalog"
-					if cut && wantHold > 0 {
-						wantSpent, upstream, source = wantHold, wantHold*10000/10500, "catalog_max"
+					if cut && unanswered > 0 {
+						wantSpent, upstream, source = unanswered, unanswered*10000/10500, "catalog_max"
 					}
 					if r.status != http.StatusOK || r.billing != "managed" || r.calls != 1 || r.upstreamSent != tc.id || r.spent != wantSpent || r.held != 0 {
 						t.Fatalf("status=%d billing=%s calls=%d model=%s spent=%d held=%d; want one exact call, spent=%d", r.status, r.billing, r.calls, r.upstreamSent, r.spent, r.held, wantSpent)
@@ -170,8 +167,11 @@ func TestManagedBillabilitySettlesSupportedPrices(t *testing.T) {
 					if len(r.recs) != 1 {
 						t.Fatalf("records=%v", r.recs)
 					}
-					if heldMicros(t, r) != wantHold || r.recs[0]["upstream_micros"] != fmt.Sprint(upstream) || r.recs[0]["cost_source"] != source {
-						t.Errorf("hold/upstream/source: %v; want hold=%d upstream=%d source=%s", r.recs, wantHold, upstream, source)
+					// The hold is above the charge without an answer, unless the
+					// price does not depend on the tokens.
+					hold, flat := heldMicros(t, r), tc.free || tc.id == "acme/request"
+					if hold < unanswered || (hold == unanswered) != flat || r.recs[0]["upstream_micros"] != fmt.Sprint(upstream) || r.recs[0]["cost_source"] != source {
+						t.Errorf("hold/upstream/source: %v; want a hold for %d, upstream=%d source=%s", r.recs, unanswered, upstream, source)
 					}
 					if r.recs[0]["catalog_snapshot_id"] == "" {
 						t.Error("settlement omits the admitted catalogue revision")

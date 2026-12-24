@@ -1503,7 +1503,8 @@ export function toolRuns(tool) {
 // Whether the app is not added yet and its catalog card lists no tools:
 // its drawer says they are listed once it is connected.
 export function toolsUnlisted(provider, server) {
-  return Boolean(provider) && !server && !provider.tools?.length;
+  const tools = Array.isArray(provider?.tools) ? provider.tools : [];
+  return Boolean(provider) && !server && tools.length === 0;
 }
 
 // The tools the bundled catalog record lists for an app (name and title),
@@ -1524,7 +1525,7 @@ export const CATALOG_LISTS_NO_TOOLS =
 export const UNLISTED_TOOLS_CAVEAT = `${CATALOG_LISTS_NO_TOOLS} ${EMPTY_TOOL_LIST_NOTE}`;
 
 export function toolSummary(provider) {
-  const tools = provider?.tools || [];
+  const tools = Array.isArray(provider?.tools) ? provider.tools : [];
   return {
     allowed: tools.filter(toolRuns).length,
     total: tools.length,

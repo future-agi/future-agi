@@ -261,12 +261,13 @@ func TestPrepaidKeyHoldsTheTablePriceOnTheOrgsOwnProvider(t *testing.T) {
 		store        *catalog.Store
 		model        string
 		own, managed int64 // managed 0: refused, as the model is not sold on credits; -1: not checked
+		credit       int64 // the org's hold: 3,098 tokens, the most the prompt can be
 	}{
-		"bundled list": {bundledStore(), "google/gemini-3.8-flash", 4243, 0},
-		"live list":    {liveStore(t, ctx, live), "google/gemini-3.8-flash", 4243, 0},
+		"bundled list": {bundledStore(), "google/gemini-3.8-flash", 4243, 0, 0},
+		"live list":    {liveStore(t, ctx, live), "google/gemini-3.8-flash", 4243, 0, 0},
 		// cat2 sells the model on credits, with a card that no text hold may use.
-		"bundled list, cat2":         {bundledStoreWithCAT2(t), "google/gemini-3.8-flash", 4243, -1},
-		"live list, sold on credits": {liveStore(t, ctx, live), speech, 13285, 16971},
+		"bundled list, cat2":         {bundledStoreWithCAT2(t), "google/gemini-3.8-flash", 4243, -1, 0},
+		"live list, sold on credits": {liveStore(t, ctx, live), speech, 13285, 16971, 24294},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var mdb atomic.Pointer[modeldb.ModelDB]
@@ -286,6 +287,7 @@ func TestPrepaidKeyHoldsTheTablePriceOnTheOrgsOwnProvider(t *testing.T) {
 			d.orgLedger.SetMicros("org", 5_000_000)
 			held := func(mode, keyType string) (key, credits int64) {
 				rc := ownKeyCall(tt.model)
+				rc.RequestID += mode + keyType // each call has its own id
 				rc.Metadata["billing_mode"], rc.Metadata["key_type"] = mode, keyType
 				rc.Metadata["auth_key_id"] = d.keyStore.List()[0].ID
 				_ = d.creditsPlugin.ProcessRequest(ctx, rc)
@@ -298,11 +300,11 @@ func TestPrepaidKeyHoldsTheTablePriceOnTheOrgsOwnProvider(t *testing.T) {
 			if tt.managed < 0 {
 				return
 			}
-			if key, credits := held(models.BillingModeManaged, "managed"); key != tt.managed || credits != tt.managed {
-				t.Errorf("prepaid key, managed model: held %d micros, and %d on the org's credit, want %d", key, credits, tt.managed)
+			if key, credits := held(models.BillingModeManaged, "managed"); key != tt.managed || credits != tt.credit {
+				t.Errorf("prepaid key, managed model: held %d micros, and %d on the org's credit, want %d and %d", key, credits, tt.managed, tt.credit)
 			}
-			if _, credits := held(models.BillingModeManaged, "byok"); credits != tt.managed {
-				t.Errorf("the org's credit: held %d micros, want %d", credits, tt.managed)
+			if _, credits := held(models.BillingModeManaged, "byok"); credits != tt.credit {
+				t.Errorf("the org's credit: held %d micros, want %d", credits, tt.credit)
 			}
 		})
 	}

@@ -19,6 +19,7 @@ import { buildVoiceCallScoreSource } from "src/components/voiceAnnotationSources
 import EvalsTabView from "src/components/traceDetail/EvalsTabView";
 import EvalRollupBreakdown from "src/components/traceDetail/EvalRollupSection/EvalRollupBreakdown";
 import { openFixWithFalcon } from "src/sections/falcon-ai/helpers/openFixWithFalcon";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import VoiceLogsView from "./VoiceLogsView";
 import LoadingStateComponent from "src/components/CallLogsDetailDrawer/LoadingStateComponent";
 import {
@@ -62,6 +63,7 @@ const VoiceRightPanel = ({
   showFixWithFalcon = true,
   initialEvalFocus = false,
 }) => {
+  const { canEdit } = useObserveProjectPermissions();
   const [currentTab, setCurrentTab] = useState(TABS.ANALYTICS);
   const evalFocusSeededRef = useRef(false);
   useEffect(() => {
@@ -547,7 +549,7 @@ const VoiceRightPanel = ({
               openQueueItemOnRowClick={!isSimulate}
               title=""
               renderActions={
-                onAction ? (
+                onAction && canEdit ? (
                   <Button
                     size="small"
                     variant="outlined"

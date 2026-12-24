@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -70,10 +71,13 @@ func (l *MemoryLedger) Reserve(_ context.Context, org, holdID string, micros int
 	if o.owned[holdID] != nil {
 		return ReserveResult{}, ErrOwnership
 	}
+	now := l.now()
+	if until, ok := o.settled[holdID]; ok && until.After(now) {
+		return ReserveResult{}, fmt.Errorf("%w: hold already ended", ErrUnavailable)
+	}
 	if !o.acct.Exists {
 		return ReserveResult{Status: ReserveNoAccount}, nil
 	}
-	now := l.now()
 	o.sweep(now)
 	micros = max(micros, 0)
 	if _, held := o.holds[holdID]; held && mode != ReserveAdd {

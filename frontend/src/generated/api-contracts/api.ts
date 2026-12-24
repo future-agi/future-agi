@@ -109411,6 +109411,9 @@ export const getOmegaHubV1ReviewPublishersListUrl = () => {
   return `/omega-hub/v1/review/publishers`;
 };
 
+/**
+ * By handle. `q` finds publishers by handle or name; `limit` ends the list there.
+ */
 export const omegaHubV1ReviewPublishersList = async (
   options?: RequestInit,
 ): Promise<omegaHubV1ReviewPublishersListResponse> => {
@@ -184014,7 +184017,7 @@ export const getUsageV2AddAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2AddAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -184254,7 +184257,7 @@ export const getUsageV2AddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2AddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -186787,7 +186790,7 @@ export const getUsageV2ReinstateAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2ReinstateAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -187030,7 +187033,7 @@ export const getUsageV2RemoveAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2RemoveAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,

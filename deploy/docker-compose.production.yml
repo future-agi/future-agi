@@ -22,6 +22,9 @@ x-production-backend-env: &production-backend-env
   MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?must be set for production}
   PROPERTY_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:?must be set for production}
   OSS_RETURN_PASSWORD_RESET_LINK: ${OSS_RETURN_PASSWORD_RESET_LINK:-false}
+  # The gateway's Call log and its export. Empty keeps them on.
+  AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED: ${AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED:-}
+  AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED: ${AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED:-}
 
 services:
   # Production uses the reviewed published image, never a source build or :local.

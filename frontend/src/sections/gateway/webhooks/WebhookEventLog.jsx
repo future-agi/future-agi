@@ -520,13 +520,14 @@ const WebhookEventLog = ({
   const emptyTile = !isLoading && !filtered && rows.length === 0;
   // Told to the page while the tab shows its error or empty tile, and undone
   // on leaving.
-  const tile = Boolean(error) || emptyTile;
+  const failedToLoad = Boolean(error) && !events;
+  const tile = failedToLoad || emptyTile;
   useEffect(() => {
     onTileChange?.(tile);
   }, [tile, onTileChange]);
   useEffect(() => () => onTileChange?.(false), [onTileChange]);
 
-  if (error) {
+  if (failedToLoad) {
     return (
       <GatewayEmptyState
         icon="webhooks"

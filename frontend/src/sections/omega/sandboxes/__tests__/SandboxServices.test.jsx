@@ -1,5 +1,6 @@
 import React from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
 import OverviewTab from "../detail/OverviewTab";
@@ -127,6 +128,20 @@ describe("services and preview links of a sandbox", () => {
       expect(screen.getByTestId("service-port-row")).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("doesn't take a missing connection for an empty list", async () => {
+    try {
+      onlineManager.setOnline(false);
+      const services = show(vi.fn(async () => [WEB]));
+      expect(panel()).toHaveTextContent("Your browser has no connection.");
+      expect(screen.queryByTestId("ports-empty")).toBeNull();
+      expect(services).not.toHaveBeenCalled();
+      act(() => onlineManager.setOnline(true));
+      expect(await screen.findByTestId("service-port-row")).toBeInTheDocument();
+    } finally {
+      onlineManager.setOnline(true);
     }
   });
 

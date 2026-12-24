@@ -8,8 +8,13 @@ import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
 
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
-import { HOLD_LABELS, servingRevision } from "../lib/deploymentStatus";
 import {
+  HOLD_LABELS,
+  WAITING_LABEL,
+  servingRevision,
+} from "../lib/deploymentStatus";
+import {
+  UNDELETED,
   absoluteTime,
   actionLabel,
   isBusy,
@@ -17,7 +22,7 @@ import {
   relativeTime,
   shortDigest,
 } from "../lib/format";
-import { holdOf } from "../lib/holdState";
+import { holdOf, mayBeGone, startWaitOf } from "../lib/holdState";
 import { computeRevisionDiff } from "../lib/revisionDiff";
 import { RevisionDiffPanel, RollbackDialog } from "./actions";
 
@@ -26,7 +31,8 @@ const mono = { fontFamily: "monospace", fontSize: 11 };
 /**
  * A revision can be served again only if it served before and is not serving
  * now. The server refuses it while the deployment is stopped or paused. After a
- * delete that left the agent down its image may be gone, so it is not offered.
+ * delete that left the agent down or asleep its image may be gone, so it is not
+ * offered.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export const canRollBackTo = (deployment, revision) =>
@@ -34,6 +40,7 @@ export const canRollBackTo = (deployment, revision) =>
   revision.revision !== deployment.liveRevision &&
   deployment.liveRevision !== null &&
   !holdOf(deployment) &&
+  !mayBeGone(deployment) &&
   !isBusy(deployment.status);
 
 const OUTCOME_COLORS = { live: "success.main", failed: "error.main" };
@@ -48,10 +55,13 @@ const servedLast = ({ revisions = [] }, { liveAt }) =>
 /**
  * "live" only for the revision that serves, whatever its record still says;
  * for the one that serves again later, what keeps it from serving ("stopped",
- * "paused", or on the way there or back).
+ * "paused", or on the way there or back; "waiting" while it is down, "not
+ * fully deleted" when it may be gone).
  */
 function shownStatus(deployment, revision) {
-  const hold = holdOf(deployment)?.kind;
+  let hold = holdOf(deployment)?.kind ?? null;
+  if (!hold && startWaitOf(deployment)) hold = "waiting";
+  else if (!hold && mayBeGone(deployment)) hold = UNDELETED;
   const current = hold ? deployment.liveRevision : servingRevision(deployment);
   if (revision.revision === current)
     return deployment.stopped?.closing === true && hold === "stopped"
@@ -59,10 +69,11 @@ function shownStatus(deployment, revision) {
       : hold ?? "live";
   if (!SERVED.has(revision.status)) return revision.status;
   // The last one that served was not replaced by another when nothing is live,
-  // whatever the server calls it: a restart that failed can end it.
-  return deployment.liveRevision === null && servedLast(deployment, revision)
-    ? "idle"
-    : "superseded";
+  // whatever the server calls it: a restart that failed can end it. It is also
+  // the one that the server keeps trying to start.
+  if (deployment.liveRevision !== null || !servedLast(deployment, revision))
+    return "superseded";
+  return hold === "waiting" ? hold : "idle";
 }
 
 function RevisionRow({
@@ -112,14 +123,19 @@ function RevisionRow({
         }}
       >
         <Box
-          sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flexWrap: "wrap",
+          }}
         >
           <Typography typography="s1" fontWeight="fontWeightMedium">
             Revision {revision.revision}
           </Typography>
           <StatusChip
             status={status}
-            label={HOLD_LABELS[status]}
+            label={status === "waiting" ? WAITING_LABEL : HOLD_LABELS[status]}
             testId="revision-status"
           />
         </Box>
@@ -145,8 +161,7 @@ function RevisionRow({
             {env.length
               ? `${env.length} ${env.length === 1 ? "variable" : "variables"}`
               : "No variables"}{" "}
-            ·{" "}
-            {secrets.length ? `secrets ${secrets.join(", ")}` : "no secrets"}
+            · {secrets.length ? `secrets ${secrets.join(", ")}` : "no secrets"}
           </Typography>
           {revision.message && ENDED_EARLY.has(revision.status) && (
             <Typography

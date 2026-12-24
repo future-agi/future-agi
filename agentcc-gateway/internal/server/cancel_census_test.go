@@ -58,7 +58,7 @@ var cancelCensus = map[string]int{
 	"server/handlers_ocr.go Handlers.OCR time limit":                                1,
 	"server/handlers_rerank.go Handlers.Rerank time limit":                          1,
 	"server/handlers_search.go Handlers.Search time limit":                          1,
-	"server/handlers_speech.go Handlers.relaySpeech time limit":                     1,
+	"server/handlers_speech.go Handlers.relaySpeech time limit":                     2, // session pipeline + upstream WebSocket dial
 	"server/handlers_vector_stores.go Handlers.proxyVectorStoresChecked time limit": 1,
 	// The routes that can stream (chat, completions, Messages, generateContent,
 	// Responses, speech streams and Assistants runs) take theirs from this one:

@@ -502,6 +502,12 @@ def _decide(
     return UNKNOWN, None, roles, parts
 
 
+def _untangle(fits: list[dict], roles: dict) -> None:
+    """Changes that landed together go back to open leads once another
+    verdict replaces OVERLAP: they hold no measured part."""
+    roles.update({e["id"]: NOT_TESTED for e in fits if roles[e["id"]] == PARTLY})
+
+
 def _eval_change(fits, roles, eval_config_id) -> dict | None:
     """The latest unchecked change to the eval the metric is, among the
     changes that fit by timing; None when the metric is not an eval."""
@@ -1230,9 +1236,7 @@ def explain(
             rescored = _eval_change(fits, roles, eval_config_id)
             if kind in (TIMING, OVERLAP) and rescored is not None:
                 if kind == OVERLAP:
-                    roles.update(
-                        {e["id"]: NOT_TESTED for e in fits if roles[e["id"]] == PARTLY}
-                    )
+                    _untangle(fits, roles)
                 kind, cause = EVAL_CHANGED, str(rescored["id"])
                 roles[rescored["id"]] = CAUSE
             # A new kind of request that carries most of a number over every
@@ -1240,6 +1244,8 @@ def explain(
             if kind != EVAL_CHANGED and mix:
                 users = _users(mix, fits, roles, parts)
             if users is not None:
+                if kind == OVERLAP:
+                    _untangle(fits, roles)
                 kind, cause = MIX, str(users["event"]["id"])
                 for key, role in list(roles.items()):
                     if role == CAUSE:

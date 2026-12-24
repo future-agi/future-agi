@@ -2244,6 +2244,18 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     text = "The most `AGENTCC_STATE_DIR` may take, in MB. Uploaded files get half of it, and one organization's files at most a quarter and 50,000 files; past that an upload is refused with `file_storage_full` until files are deleted. Files do not expire. Stored responses get a fifth, one organization's a tenth, and expire 24 hours after they were made; past that a new one is kept in memory only, and the gateway's log says so."
 
     [[part.section.row]]
+    keys = ["AGENTCC_MAX_IN_FLIGHT", "AGENTCC_MAX_IN_FLIGHT_PER_ORG"]
+    default = { "S D" = "64 for each CPU core the gateway may use, at least 512; and a quarter of that as each organization's share", H = "`1024`; and no share" }
+    setups = ["S", "D", "H"]
+    text = "How many requests the gateway runs at once, and how many places each organization keeps when it is full. A request past the first gets `503` with `Retry-After: 1`. With the first unset, organizations below their share are still served, up to 50% above the first. A value you set is never exceeded, and there is no share unless you set the second. A positive second value is also a cap on each organization at any time; a negative one turns the share off. `0` for the first turns the limit off. The names in the gateway config are `server.max_in_flight` and `server.max_in_flight_per_org`. Helm: `agentccGateway.config.server` or `agentccGateway.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", "AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES"]
+    default = { "S H" = "from the gateway's `GOMEMLIMIT` (`768MiB`): 75 MiB, and at most 64 MiB for one organization", D = "from the memory the gateway container may use (the host's, unless you limit it): 80% of it less 240 MiB, divided by 7, between 16 and 256 MiB; and at most three eighths of that for one organization, or 64 MiB if that is more" }
+    setups = ["S", "D", "H"]
+    text = "Bytes that the request bodies in progress on the gateway may take together, so that many large ones do not use up its memory, and the most that those of one organization take. A large body that does not fit waits up to 30 seconds, then gets `503` `server_overloaded` with `Retry-After: 1`. Small bodies are not counted. The default is lower when the gateway config turns on a response cache in memory. `0` for the first turns both off, unless you set the second. `0` for the second lets one organization use the whole limit. If you raise the first, give the gateway more memory too. The names in the gateway config are `server.max_in_flight_body_bytes` and `server.max_org_in_flight_body_bytes`. Helm: `agentccGateway.config.server` or `agentccGateway.extraEnv`."
+
+    [[part.section.row]]
     keys = ["AGENTCC_CACHE_MAX_SIZE_BYTES", "AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES"]
     default = { "S H" = "a quarter of the gateway's `GOMEMLIMIT` (`768MiB`): 192 MiB each", D = "a fifth of the memory the gateway container may use: the host's, unless you limit it" }
     setups = ["S", "D", "H"]
@@ -2885,10 +2897,28 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Secret the LLM gateway and the app share for MCP connectors: at least 32 bytes, and never the same value as an admin token. With it and the gateway's `mcp.django.base_url` (or `AGENTCC_MCP_DJANGO_BASE_URL`) set, a call on a per-user MCP server runs with the caller's own upstream token, which the gateway fetches from the app as the call is sent, and connect links are sealed with a key derived from it. The gateway also sends it as `X-Agentcc-MCP-Internal` when it loads managed MCP tool prices from the app. Empty: per-user MCP servers refuse their calls and shared OAuth MCP servers do not connect. Set without a base URL, or shorter than 32 bytes, the gateway does not start. Helm: the key of that name in the chart's app Secret, or in `secrets.existingSecret` when that is set (optional there)."
 
     [[part.section.row]]
+    keys = ["AGENTCC_MCP_LOCAL_LIMITS"]
+    default = "`false`; the Standalone image sets `true`"
+    setups = ["S", "D", "H"]
+    text = "`true` (or `1`) says that this is the only gateway of the install, so without Redis it counts the tool-call limits of runs and virtual servers in its own memory (`mcp.ratelimit.local`). A run's count starts again when the gateway restarts and, as with Redis, after the run was idle for 24 hours (the organization's `budget_scope_ttl_seconds`). The gateway keeps 100,000 runs at most: past that, the longest idle run of the organization with the most runs starts again, and the log says so. Resume and stop of a run still need Redis. While this is off and `AGENTCC_REDIS_ADDRESS` is empty, a call that has such a limit is refused, because several gateways that each count for themselves would let through more than the limit. With Redis it changes nothing. The Compose files do not pass it on from `.env`: name it under `environment` of the container that runs the gateway, in a `docker-compose.override.yml`. Helm: `agentccGateway.extraEnv`."
+
+    [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]
     default = "the gateway's control plane URL, `BASE_URL` when set, and `https://api.futureagi.com`; Helm adds the API URL"
     setups = ["S", "D", "H"]
     text = "Comma-separated origins (`scheme://host[:port]`) of this install's own evaluation API. The API names its own `BASE_URL` in each organization's Future AGI guardrail, so when that guardrail's base URL is exactly one of these origins the gateway connects to it the way it does for its own checks, even on a loopback or private address, still with the organization's keys only. A Docker install's gateway reads `BASE_URL` from the same `.env` as the API, so an install whose `BASE_URL` is a LAN address needs nothing more. Every other address an organization sets follows `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS`. `localhost`, every `127.x.x.x` address and `::1` count as the same host."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED"]
+    default = "empty (on)"
+    setups = ["S", "D", "H"]
+    text = "`false` switches off the gateway's Call log, the page that lists each recorded MCP tool call: the page says so, and `/agentcc/mcp/tool-calls/` answers `404`. Calls are still recorded, and MCP analytics still shows its totals and its recent calls. The backend reads it; with Compose, set it in the `.env` file next to the Compose file and run `docker compose up -d` (Production: in the file you pass with `--env-file`, then your usual production command). Helm: `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED"]
+    default = "empty (on)"
+    setups = ["S", "D", "H"]
+    text = "`false` keeps the Call log and removes its CSV and JSON export. The backend reads it; with Compose, set it in the `.env` file next to the Compose file and run `docker compose up -d` (Production: in the file you pass with `--env-file`, then your usual production command). Helm: `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["FALCON_MCP_ALLOW_PRIVATE_URLS"]

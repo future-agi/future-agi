@@ -3,9 +3,17 @@ package agentbudget
 import (
 	"fmt"
 	"net/http"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -238,5 +246,81 @@ func TestCallCapClampOnAPriceStep(t *testing.T) {
 	}
 	if got := *rc.Request.MaxTokens; got != 500 {
 		t.Fatalf("own key clamped to %d, want 500", got)
+	}
+}
+
+// A call over its own budget is told to lower max_tokens when one output token
+// fits, also where the gateway does not lower it: below 256 tokens, on an
+// inclusive card and under a strict daily cap.
+func TestCallBudgetSaysWhenALowerMaxTokensFits(t *testing.T) {
+	card := cardTokens
+	card.Source = models.PriceSourceCatalog
+	image := models.PriceCard{Completion: 1e-5, Inclusive: &models.InclusivePrice{Model: "m",
+		Prompt: "0.000001", Completion: "0.00001", ContextLimit: 100000, OutputLimit: 65536, TextOutput: true}}
+	for _, tc := range []struct {
+		name      string
+		card      models.PriceCard
+		maxTokens int
+		strict    bool
+	}{
+		{"fewer than 256 tokens", card, 200, false},
+		{"an inclusive card", image, 1000, false},
+		{"a strict daily cap", card, 1000, true},
+	} {
+		for _, fits := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/one token fits %t", tc.name, fits), func(t *testing.T) {
+				rc := call(t, tc.maxTokens)
+				rc.EndpointType = "chat"
+				rc.Billing.EndpointSet = []models.EndpointRef{{Price: tc.card}}
+				if tc.strict {
+					strictDailyCap(t, rc)
+				}
+				p := testPlugin(nil, tc.card, nil)
+				budget := 0.000001
+				if one := call(t, 1); fits {
+					one.Billing.EndpointSet = rc.Billing.EndpointSet
+					budget = billing.MicrosToUSD(p.estimate(one, &runState{}).micros + 1)
+				}
+				rc.Agent.BudgetUSD = &budget
+				refusal := admit(p, rc, nil)
+				wantRefusal(t, refusal, http.StatusPaymentRequired, CodeBudgetExhausted, models.LimitSourceAgentBudget)
+				want := "Raise the budget or choose a cheaper model."
+				if fits {
+					want = "Raise the budget, lower max_tokens or choose a cheaper model."
+				}
+				if !strings.HasSuffix(refusal.Message, "). "+want) {
+					t.Errorf("message %q, want it to end with %q", refusal.Message, want)
+				}
+			})
+		}
+	}
+}
+
+// strictDailyCap holds rc on a strict daily cap of $1 for its key.
+func strictDailyCap(t *testing.T, rc *models.RequestContext) {
+	t.Helper()
+	_, _, prefix := testStore(t) // skips without Redis, and deletes the keys
+	db, _ := strconv.Atoi(os.Getenv("TEST_REDIS_DB"))
+	client, err := redisstate.NewClient(redisstate.Config{Address: os.Getenv("TEST_REDIS_ADDR"), DB: db, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	limit := 1.0
+	cfg := &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: true, AdmissionCapsEnabled: true, PolicyRevision: 1, NoMaxTokens: "clamp",
+		KeyIDs: map[string]*tenant.AdmissionCapConfig{"key-a": {Limit: &limit, ActivatedAt: "2026-10-27T00:00:00Z"}}}}
+	a, refusal := capbudget.ResolveAdmission(auth.Identity{OrgID: testOrg, KeyID: "key-a"}, cfg, time.Now().Add(time.Minute))
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	capbudget.BindAdmission(rc, a)
+	rc.Metadata["auth_key_id"] = "key-a"
+	if refusal := capbudget.QualifyCapChat(rc, nil, 0, 4096); refusal != nil {
+		t.Fatal(refusal)
+	}
+	daily := capbudget.New(nil, nil, false, nil)
+	daily.SetCapStore(redisstate.NewCapHoldStore(client, prefix))
+	if refusal := daily.ProcessRequest(bg, rc).Error; refusal != nil {
+		t.Fatal(refusal)
 	}
 }
