@@ -788,7 +788,6 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	}
 	closeStream := closeNativeStreamOnce(stream)
 	defer closeStream()
-	models.StreamStarted(ctx)
 
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream).
@@ -853,6 +852,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 relay:
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		if readErr != nil && readErr != io.EOF {
 			slog.Warn("error reading response stream",
 				"request_id", rc.RequestID,

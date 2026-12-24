@@ -169,7 +169,9 @@ type Server struct {
 	// stateRoot is the folder that keeps files and responses, nil without one.
 	// It is held here because its lock ends when nothing refers to it.
 	stateRoot    *statedir.Root
-	stopCleaning context.CancelFunc // ends the removal of expired responses
+	stateDirUsed bool               // files and responses are in the state folder
+	cleanEvery   time.Duration      // how often expired responses are removed
+	stopCleaning context.CancelFunc // ends their removal
 	cleaningDone chan struct{}
 }
 
@@ -203,6 +205,7 @@ var routeStubs = []routeStub{
 	{"capability_echo", (*Server).registerCapabilityEchoRoutes},
 	{"cap_daily", (*Server).registerCapDailyRoutes},
 	{"alerting", (*Server).registerAlertingRoutes},
+	{"stored_content", (*Server).registerStoredContentRoutes},
 }
 
 // OrgConfigHandlers returns the per-org config admin handlers (PUT, GET and
@@ -394,6 +397,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		TenantStore:      tenantStore,
 		OrgProviderCache: orgProviderCache,
 		publicPriceFeed:  startupPricePublication(cfg.PublicPriceFeed),
+		cleanEvery:       cleanResponsesEvery,
 	}
 	// The startup config decides: cmd/agentcc starts the control plane sync
 	// once, from it, and a reload does not restart it.

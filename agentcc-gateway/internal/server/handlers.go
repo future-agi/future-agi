@@ -1472,7 +1472,7 @@ func (h *Handlers) resolveTimeoutFor(rc *models.RequestContext, r *http.Request,
 // answer that is the longest wait for its first words, and then for more of
 // them: a stream that still arrives goes on, up to server.max_request_timeout
 // (middleware.Timeout) or the time the caller set itself, which bounds the
-// whole answer.
+// whole answer, also in a handler that is called without that middleware.
 func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Duration, stream bool) (context.Context, context.CancelFunc) {
 	if !stream {
 		return context.WithTimeout(ctx, timeout)
