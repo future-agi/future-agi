@@ -1213,7 +1213,11 @@ function attachAuthProxyMeta(body) {
       read("settings", sandboxRoutes.settings(), signal),
     /** Owners and admins only; EE answers 403 role_forbidden otherwise. */
     saveSettings: (input) =>
-      omegaJson(sandboxRoutes.settings(), { method: "PUT", json: input }),
+      omegaJson(sandboxRoutes.settings(), {
+        method: "PUT",
+        json: input,
+        onSend: onlyHere(),
+      }),
     /**
      * Container templates come from the workspace's environment profiles.
      * This workspace has none to start from, which is not an error to show,
