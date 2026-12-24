@@ -12,10 +12,9 @@ import { paths } from "src/routes/paths";
 export const HOST_PAGE_MESSAGE = "embed.host-page";
 export const HOST_PAGE_VERSION = 1;
 
-// target -> the Future AGI page it opens. Skills and agent context live in
-// the Falcon AI page.
+// target -> the Future AGI page it opens.
 export const HOST_PAGE_PATHS = Object.freeze({
-  skills: paths.dashboard.falconAI,
+  skills: paths.dashboard.skills.root,
 });
 
 // target -> an action this page performs instead of opening a page. logout

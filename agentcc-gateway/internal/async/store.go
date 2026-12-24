@@ -44,6 +44,14 @@ type Lease struct {
 	Fence int64
 }
 
+// DefaultMaxPayloadBytes is the per-object serialized payload size limit for
+// the shared Redis async-job store (4 MiB, well below the 50 MB request body limit).
+const DefaultMaxPayloadBytes = 4 << 20
+
+// ErrPayloadTooLarge is returned when a serialized async job exceeds the shared
+// async store's per-object size limit.
+var ErrPayloadTooLarge = errors.New("async job payload exceeds shared store limit")
+
 // ErrLeaseLost reports that a worker no longer owns the active lease on a job.
 var ErrLeaseLost = errors.New("async job lease lost")
 
@@ -229,6 +237,18 @@ func NewRedisStore(client *redisstate.Client, prefix string) *Store {
 // Shared reports whether the store is backed by Redis rather than local memory.
 func (s *Store) Shared() bool {
 	return s.redis != nil
+}
+
+// SetMaxPayloadBytes overrides the per-object payload limit on a Redis-backed
+// async store. Non-positive values reset it to DefaultMaxPayloadBytes.
+func (s *Store) SetMaxPayloadBytes(n int) {
+	if s.redis == nil {
+		return
+	}
+	if n <= 0 {
+		n = DefaultMaxPayloadBytes
+	}
+	s.redis.maxPayloadBytes = n
 }
 
 // Put stores a job.

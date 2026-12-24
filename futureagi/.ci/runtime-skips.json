@@ -298,16 +298,6 @@
   },
   {
     "files": {
-      "omega_hub/tests/test_dev_teardown.py": 5
-    },
-    "reason": "^Skipped:\\ scripts/omega\\-hub/teardown_bucket\\.py\\ not\\ present\\ in\\ this\\ slice$",
-    "why": "Deferred slice: scripts/omega-hub/teardown_bucket.py is not present in this slice on release/2026-12-11. 5 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "omega_hub",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
       "ee/usage/tests/test_billing_yaml_product_keys.py": 1
     },
     "reason": "^Skipped:\\ the\\ cloud\\ overlay\\ checked\\ out\\ predates\\ the\\ hosted\\ sandbox\\ job\\ limit$",

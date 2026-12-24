@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest import mock
@@ -9,6 +10,7 @@ from unittest import mock
 import pytest
 from django.conf import settings
 
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
 from tracer.services.clickhouse import list_request_deadline as list_deadline
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 
@@ -397,3 +399,138 @@ def test_late_list_result_remains_usable(monkeypatch):
 
     assert response.status_code == 200
     assert response.data == {"private": "stale"}
+
+
+# --- The page read capped at the wall (``page_read_alias``), on a real database ----
+
+
+class _DecoratedView:
+    _gm = SimpleNamespace(
+        custom_error_response=lambda status_code, *_args, **_kwargs: SimpleNamespace(
+            status_code=status_code
+        )
+    )
+
+
+def _run_decorated(body, *, wall_ms=30_000, page_read_alias=None):
+    """Run ``body`` as a list action under ``bounded_list_request``."""
+
+    @list_deadline.bounded_list_request(
+        wall_ms=wall_ms,
+        resource="test_rows",
+        unavailable_message="Unavailable.",
+        page_read_alias=page_read_alias,
+    )
+    def action(view, request, *args, **kwargs):
+        kwargs.pop("read_deadline")
+        return body()
+
+    return action(_DecoratedView(), SimpleNamespace())
+
+
+def _statement_timeout_ms(db) -> int:
+    from tracer.tests.test_recording_responses_tracer import _timeout_ms
+
+    with db.cursor() as cursor:
+        cursor.execute("SHOW statement_timeout")
+        return _timeout_ms(cursor.fetchone()[0])
+
+
+def _holds_no_transaction(db) -> bool:
+    from psycopg.pq import TransactionStatus
+
+    return (
+        not db.in_atomic_block
+        and db.get_autocommit()
+        and db.connection.info.transaction_status == TransactionStatus.IDLE
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_list_naming_default_caps_each_statement_and_holds_no_transaction():
+    from django.db import connection
+
+    seen = []
+
+    def body():
+        for _ in range(2):
+            seen.append(_statement_timeout_ms(connection))
+            assert _holds_no_transaction(connection)
+        return SimpleNamespace(status_code=200)
+
+    response = _run_decorated(body, page_read_alias=lambda view: "default")
+
+    assert response.status_code == 200
+    assert len(seen) == 2
+    assert all(0 < timeout <= 30_000 for timeout in seen)
+    assert seen[1] <= seen[0]
+    assert _holds_no_transaction(connection)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_list_naming_a_replica_caps_it_and_keeps_default_as_today(
+    lagging_replica,  # noqa: F811
+):
+    from django.db import connection
+
+    seen = {}
+
+    def body():
+        seen["replica"] = _statement_timeout_ms(lagging_replica.connection)
+        seen["default"] = _statement_timeout_ms(connection)
+        for db in (connection, lagging_replica.connection):
+            assert _holds_no_transaction(db)
+        return SimpleNamespace(status_code=200)
+
+    response = _run_decorated(body, page_read_alias=lambda view: lagging_replica.alias)
+
+    assert response.status_code == 200
+    # Inside its own transaction on the replica, the read is capped.
+    assert 0 < seen["replica"] <= 30_000
+    # ``default`` (the recording lookups) is checked against the wall but
+    # left uncapped, as today.
+    assert seen["default"] == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_list_without_the_option_leaves_its_statements_uncapped():
+    from django.db import connection
+
+    seen = []
+
+    def body():
+        seen.append(_statement_timeout_ms(connection))
+        assert _holds_no_transaction(connection)
+        return SimpleNamespace(status_code=200)
+
+    response = _run_decorated(body)
+
+    assert response.status_code == 200
+    assert seen == [0]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_slow_statement_on_default_is_stopped_at_the_wall():
+    from django.db import OperationalError, connection
+
+    stopped = []
+
+    def body():
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_sleep(30)")
+        except OperationalError as exc:
+            stopped.append(exc)
+            raise
+        return SimpleNamespace(status_code=200)
+
+    started = time.monotonic()
+    response = _run_decorated(
+        body, wall_ms=2_000, page_read_alias=lambda view: "default"
+    )
+
+    assert response.status_code == 503
+    assert len(stopped) == 1
+    assert "statement timeout" in str(stopped[0])
+    assert time.monotonic() - started < 10
+    assert _holds_no_transaction(connection)

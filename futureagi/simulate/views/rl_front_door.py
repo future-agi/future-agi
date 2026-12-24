@@ -746,7 +746,7 @@ class ReadyRlAccessView(_RlAccessScreenView):
             raise _environment_not_found()
         suite, sessions = found
         playable = rl_sessions.Playable.of_release(suite)
-        counts = playable.split_counts()
+        counts = rl_ready.ready_suite_split_counts(suite, playable)
         rows = []
         for session in sessions.order_by("-created_at")[:50]:
             row = rl_sessions.session_view(session)
