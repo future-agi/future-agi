@@ -356,7 +356,7 @@ def _value_reader(
             row: dict = {}
             for raw in raws:
                 row = hour_counts.added(row, mine.get(raw, {}))
-            held, found = analytics.group_value(measure, row)
+            held, found, _ = analytics.group_value(measure, row)
             if held:
                 return cast(float | None, found)
         if len(raws) == 1:

@@ -1,0 +1,257 @@
+"""A measure only some sessions have: a thumbs-down vote, an eval's result, a
+feeling, a cost, a score.
+
+A change of it is told from noise, a minimum size is met and a rate is shown
+by the sessions that have a reading of it, not by all there are: on the
+Topics list, its change cards, a topic's page, What moved, Split by and Who is
+hit hardest. Each rule is pinned both ways: it says nothing on few readings
+among many sessions, and still speaks up on enough of them.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+
+from tracer.models.topics import TopicStatus
+from tracer.services.topics import (
+    analytics,
+    changes,
+    measures,
+    split,
+    store,
+    topic_detail,
+)
+from tracer.tests._topics import live, topic
+from tracer.tests.test_topics_overview_1_changes import (
+    LAST_WEEK,
+    THIS_WEEK,
+    WINDOW,
+    fact,
+)
+
+pytestmark = pytest.mark.django_db
+
+EVAL_ID = "8f9c2a4e-1b3d-4c5e-9f6a-7b8c9d0e1f2a"
+OLD = WINDOW[0] - timedelta(days=60)
+
+
+@pytest.fixture(autouse=True)
+def alone(monkeypatch):
+    """No split suggestions and no why lookup: the changes alone."""
+    monkeypatch.setattr(split, "suggest", lambda *args, **kwargs: [])
+    monkeypatch.setattr(analytics, "why_refs", lambda *args: {})
+
+
+@pytest.fixture
+def refunds(observe_project):
+    live(observe_project)
+    return topic(observe_project, "Refunds", first_seen_at=OLD)
+
+
+def sessions(owner, n, readings, *, week=THIS_WEEK, **fields):
+    """``n`` sessions of the topic, the first of them with a reading each."""
+    attrs = fields.pop("attrs", {})
+    for index in range(n):
+        reading = dict(readings[index]) if index < len(readings) else {}
+        fact(
+            owner.project,
+            owner,
+            started_at=week,
+            attrs={**attrs, **reading.pop("attrs", {})},
+            **{**fields, **reading},
+        )
+
+
+# How a session holds the bad answer or the good one of each rate.
+RATES = {
+    "thumbs_down_rate": lambda bad: {"attrs": {"thumbs_down": bad}},
+    f"eval:{EVAL_ID}": lambda bad: {"evals": {EVAL_ID: {"passed": not bad}}},
+    "frustrated_share": lambda bad: {"feeling": "frustrated" if bad else "neutral"},
+}
+# And of each number: twice as bad or not.
+NUMBERS = {
+    "cost_per_session": lambda bad: {"metrics": {"cost_usd": 0.4 if bad else 0.2}},
+    "latency_p95": lambda bad: {"metrics": {"latency_ms": 4000 if bad else 2000}},
+    "sentiment_avg": lambda bad: {"sentiment": 2 if bad else 4},
+    "attr:retry_seconds": lambda bad: {"attrs": {"retry_seconds": 8 if bad else 4}},
+}
+
+
+def rated(measure, bad, n):
+    return [RATES[measure](index < bad) for index in range(n)]
+
+
+def overview(project, measure):
+    return analytics.overview(
+        project,
+        "want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id=measure,
+        unit_ids=None,
+        sort=None,
+        with_why=False,
+    )
+
+
+def page(owner, measure):
+    return topic_detail.detail(
+        owner.project,
+        owner,
+        window=WINDOW,
+        compare="prev7",
+        measure_id=measure,
+        unit_ids=None,
+    )
+
+
+def told(owner, measure) -> dict:
+    """Where the topic's change is called one: its row and chip on the list,
+    its card, and the number strip of its page."""
+    project = owner.project
+    [row] = [r for r in overview(project, measure)["topics"] if r["name"] == owner.name]
+    shown = changes.cards(
+        project,
+        "want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id=measure,
+        unit_ids=None,
+        filters=[],
+    )["cards"]
+    cells = {cell["id"]: cell for cell in page(owner, measure)["metrics"]}
+    return {
+        "row": row["measure"]["significant"],
+        "chip": "got_worse" in row["chips"],
+        "card": any(
+            card["topic_id"] == str(owner.id) and card["kind"] == "regression"
+            for card in shown
+        ),
+        "page": cells["measure"]["significant"],
+    }
+
+
+def everywhere(value: bool) -> dict:
+    return dict.fromkeys(("row", "chip", "card", "page"), value)
+
+
+# ── A change told from noise ────────────────────────────────────────────────
+@pytest.mark.parametrize("measure", RATES)
+@pytest.mark.parametrize(
+    "now, before, real",
+    [
+        # 40% against 10%, on 20 readings a week of 60 sessions.
+        ((8, 20), (2, 20), False),
+        # 25% against 20%, a quarter more, on 60 of them: the usual ups and downs.
+        ((15, 60), (12, 60), False),
+        # 60% against 20% on 40 readings a week.
+        ((24, 40), (8, 40), True),
+    ],
+    ids=["few", "noise", "real"],
+)
+def test_a_rate_moves_by_the_sessions_that_have_it(refunds, measure, now, before, real):
+    sessions(refunds, 60, rated(measure, *now))
+    sessions(refunds, 60, rated(measure, *before), week=LAST_WEEK)
+    assert told(refunds, measure) == everywhere(real)
+
+
+@pytest.mark.parametrize("measure", NUMBERS)
+@pytest.mark.parametrize("now, before, real", [(30, 29, False), (30, 30, True)])
+def test_a_number_moves_on_thirty_sessions_that_have_it(
+    refunds, measure, now, before, real
+):
+    """Twice as bad on every reading, on enough sessions a week either way."""
+    sessions(refunds, 40, [NUMBERS[measure](True)] * now)
+    sessions(refunds, 40, [NUMBERS[measure](False)] * before, week=LAST_WEEK)
+    assert told(refunds, measure) == everywhere(real)
+
+
+@pytest.mark.parametrize("n, real", [(29, False), (30, True)])
+def test_an_eval_read_by_its_score_moves_on_thirty_scores(refunds, n, real):
+    measure = f"eval:{EVAL_ID}"
+    low, high = ({"evals": {EVAL_ID: {"score": score}}} for score in (0.2, 0.8))
+    sessions(refunds, 40, [low] * n)
+    sessions(refunds, 40, [high] * 30, week=LAST_WEEK)
+    found = told(refunds, measure)
+    assert (found["row"], found["chip"], found["page"]) == (real, real, real)
+
+
+def test_topics_counted_as_one_add_up_their_readings(refunds):
+    """A topic merged into another: their votes and costs are tested together,
+    and a day's rate is over the day's votes, whichever topic they came from."""
+    project = refunds.project
+    merged = topic(
+        project, "Money back", status=TopicStatus.MERGED, merged_into=refunds
+    )
+    cost = NUMBERS["cost_per_session"]
+    for week, down in ((THIS_WEEK, 12), (LAST_WEEK, 2)):
+        votes = rated("thumbs_down_rate", down, 20)
+        bad = week is THIS_WEEK
+        for owner in (refunds, merged):
+            sessions(owner, 25, [{**vote, **cost(bad)} for vote in votes], week=week)
+    # On one more day: one vote in many sessions, and four in as many.
+    day = THIS_WEEK - timedelta(days=2)
+    sessions(refunds, 20, rated("thumbs_down_rate", 1, 1), week=day)
+    sessions(merged, 20, rated("thumbs_down_rate", 0, 4), week=day)
+    for measure in ("thumbs_down_rate", "cost_per_session"):
+        assert told(refunds, measure)["row"] is True, measure
+    days = analytics.daily(
+        project,
+        "want",
+        [str(refunds.id)],
+        window=WINDOW,
+        measure_id="thumbs_down_rate",
+        unit_ids=None,
+    )[str(refunds.id)]
+    [point] = [p for p in days if p["date"] == day.date().isoformat()]
+    assert (point["sessions"], point["measure"]) == (40, pytest.approx(1 / 5))
+
+
+def test_a_sub_topic_is_worse_on_thirty_sessions_that_have_it(refunds):
+    project = refunds.project
+    few = topic(project, "Few votes", parent=refunds, first_seen_at=OLD)
+    many = topic(project, "Many votes", parent=refunds, first_seen_at=OLD)
+    for sub, votes in ((few, 29), (many, 30)):
+        for index in range(40):
+            vote = {"thumbs_down": True} if index < votes else {}
+            _move(fact(project, refunds, attrs=vote), refunds, sub)
+    sessions(refunds, 100, rated("thumbs_down_rate", 0, 100))
+    found = {sub["name"]: sub for sub in page(refunds, "thumbs_down_rate")["subtopics"]}
+    assert [found[n]["measure"]["value"] for n in ("Few votes", "Many votes")] == [1, 1]
+    assert found["Few votes"]["worse"] is False
+    assert found["Many votes"]["worse"] is True
+
+
+def _move(made, owner, sub):
+    store.assign(
+        owner.project,
+        "want",
+        made,
+        str(owner.id),
+        sub_topic_id=str(sub.id),
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+
+
+# ── The count itself ────────────────────────────────────────────────────────
+def test_a_reading_is_a_value_the_measure_can_read(refunds):
+    """A key that holds something else is no reading, and an attribute is a
+    rate only where every reading of it answers yes or no."""
+    project = refunds.project
+    values = [True, False, True, "yes", None, 7]
+    for value in values:
+        fact(project, refunds, attrs={"flag": value})
+    facts = store.facts(project, window=WINDOW)
+    row = facts.order_by().aggregate(**measures.aggregates("attr:flag"))
+    assert measures.readings("attr:flag", row) == 4
+    assert measures.rate_counts("attr:flag", row) is None
+    flags = facts.exclude(attrs__flag=7)
+    row = flags.order_by().aggregate(**measures.aggregates("attr:flag"))
+    assert measures.rate_counts("attr:flag", row) == (2, 3)
+    assert measures.reading("attr:flag", flags) == (pytest.approx(2 / 3), 3)
+    # A copy kept before the count was: no reading to test a change on.
+    assert measures.readings("attr:flag", {"n": 500, "m_v": 0.2}) == 0
+    assert measures.rate_counts("attr:flag", {"n": 500, "m_v": 0.2}) is None

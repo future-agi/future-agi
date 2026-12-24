@@ -74,7 +74,7 @@ OVERVIEW_CACHE_PREFIX = "topics-ov:v4"
 # measure, compare or order reads only what it changes. The version moves with
 # the counts a kept row holds (one missing from an older copy would read as 0)
 # and with what a copy is kept under.
-SHARED_CACHE_PREFIX = "topics-shared:v4"
+SHARED_CACHE_PREFIX = "topics-shared:v5"
 # A read that finds the same read already running waits for its copy this
 # long (polling every SHARED_POLL_S) before reading by itself.
 SHARED_WAIT_S = 30.0
@@ -1377,19 +1377,22 @@ def topic_groups(
     return hour_counts.merged(rows, more, keys=hour_counts.GROUP_KEYS)
 
 
-def group_value(measure_id: str, row: dict) -> tuple[bool, float | None]:
-    """``(held, value)``: a measure over the units a row of counts sums
-    (``topic_groups``, ``unit_counts``), as ``measures.aggregates`` reads it
-    from those units; not held for a measure the counts have no part of."""
+def group_value(measure_id: str, row: dict) -> tuple[bool, float | None, int]:
+    """``(held, value, readings)``: a measure over the units a row of counts
+    sums (``topic_groups``, ``unit_counts``), as ``measures.aggregates`` reads
+    it from those units, and how many of them have a reading of it; not held
+    for a measure the counts have no part of."""
+    held = dict(row)
     if derived_parts(measure_id):
-        held = dict(row)
         _derive([held], measure_id)
-        return True, measures.from_aggregates(measure_id, held)
-    if measure_id == "cost_per_session" and "cost_n" in row:
+    elif measure_id == "cost_per_session" and "cost_n" in row:
         n = int(row["cost_n"] or 0)
-        mean = float(row["cost_sum"] or 0) / n if n else None
-        return True, measures.from_aggregates(measure_id, {"m_v": mean})
-    return False, None
+        held["m_v"] = float(row["cost_sum"] or 0) / n if n else None
+        held["m_n"] = n
+    else:
+        return False, None, 0
+    value = measures.from_aggregates(measure_id, held)
+    return True, value, measures.readings(measure_id, held)
 
 
 def topic_users(
@@ -1778,13 +1781,11 @@ def topic_aggregates(
                 if None in raw:
                     scope = scope | qs.filter(topic_id__isnull=True)
                 scope = holding(scope, project, measure_id, window)
-                extra = scope.order_by().aggregate(
-                    **measures.aggregates(measure_id, "fact__")
+                group.update(
+                    scope.order_by().aggregate(
+                        **measures.aggregates(measure_id, "fact__")
+                    )
                 )
-                if kind == measures.EVAL:
-                    group["m_s"] = extra.get("m_s")
-                else:
-                    group["m_v"] = extra.get("m_v")
         group["value"] = (
             measures.from_aggregates(measure_id, group) if measure_id else None
         )
@@ -1875,8 +1876,9 @@ def _change(measure_id, now_group, prev_group, q):
                 q=q,
             )
         else:
-            n1 = int(now_group.get("n") or 0)
-            n0 = int(prev_group.get("n") or 0)
+            # The units with a reading each side, however many there are.
+            n1 = measures.readings(measure_id, now_group)
+            n0 = measures.readings(measure_id, prev_group)
             # From nothing there is no telling how much, as on the topic's page
             # and its cards: a cost of 0 is often one that was not recorded.
             rel = abs(delta) / abs(previous) if previous else 0.0
@@ -3343,18 +3345,22 @@ def daily(
             continue
         day = row["day"]
         cell = cells.setdefault(
-            (tid, day), {"n": 0, "m_k": 0, "m_n": 0, "w": 0.0, "wn": 0, "m_v": None}
+            (tid, day), {"n": 0, "m_k": 0, "m_n": 0, "w": 0.0, "wn": 0}
         )
-        n = int(row.get("n") or 0)
-        cell["n"] += n
+        cell["n"] += int(row.get("n") or 0)
         if kind in (measures.RATE, measures.EVAL):
             cell["m_k"] += float(row.get("m_k") or 0)
             cell["m_n"] += int(row.get("m_n") or 0)
-            if row.get("m_s") is not None:
-                cell["m_s"] = row.get("m_s")
-        elif row.get("m_v") is not None:
-            cell["w"] += float(row["m_v"]) * n
-            cell["wn"] += n
+        # A mean of topics counted as one: each weighs as many units as have a
+        # reading of it.
+        mean, over = (
+            (row.get("m_s"), int(row.get("m_sn") or 0))
+            if kind == measures.EVAL
+            else (row.get("m_v"), int(row.get("m_n") or 0))
+        )
+        if mean is not None and over:
+            cell["w"] += float(mean) * over
+            cell["wn"] += over
     out: dict[str, list[dict]] = {}
     for tid in wanted:
         points = []
@@ -3362,10 +3368,11 @@ def daily(
             cell = cells.get((tid, day))
             value = None
             if cell and agg_measure:
+                mean = cell["w"] / cell["wn"] if cell["wn"] else None
                 if kind in (measures.RATE, measures.EVAL):
-                    value = measures.from_aggregates(agg_measure, cell)
-                elif cell["wn"]:
-                    value = cell["w"] / cell["wn"]
+                    value = measures.from_aggregates(agg_measure, {**cell, "m_s": mean})
+                else:
+                    value = mean
             points.append(
                 {
                     "date": day.isoformat(),

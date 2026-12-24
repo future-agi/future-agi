@@ -546,7 +546,7 @@ def _filtered_note(
 # ── Cards ───────────────────────────────────────────────────────────────────
 def _rate_change(measure_id: str, now_group: dict, before_group: dict) -> dict:
     """{value, previous, delta, n, n0} of a topic's measure between two
-    grouped reads."""
+    grouped reads: ``n`` and ``n0`` are the units with a reading of it."""
     value = measures.from_aggregates(measure_id, now_group) if now_group else None
     previous = (
         measures.from_aggregates(measure_id, before_group) if before_group else None
@@ -556,13 +556,14 @@ def _rate_change(measure_id: str, now_group: dict, before_group: dict) -> dict:
         "value": value,
         "previous": previous,
         "delta": delta,
-        "n": int(now_group.get("n") or 0),
-        "n0": int(before_group.get("n") or 0),
+        "n": measures.readings(measure_id, now_group),
+        "n0": measures.readings(measure_id, before_group),
     }
 
 
 def _relative_change(change: dict) -> bool:
-    """A non-rate change worth a card: 12% or more, 30+ units each side."""
+    """A non-rate change worth a card: 12% or more, on 30+ units with a
+    reading each side."""
     previous = change["previous"]
     if change["n"] < MIN_N or change["n0"] < MIN_N or not previous:
         return False

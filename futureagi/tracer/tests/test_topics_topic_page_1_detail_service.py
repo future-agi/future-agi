@@ -217,6 +217,27 @@ def test_pct_deltas_are_points_and_counts_and_money_are_relative(
     assert cost["label"] == "Cost per session"
 
 
+def test_the_built_in_reading_counts_the_facts_it_is_over(observe_project, config):
+    """As the measures module's own: a feeling, a cost or a sentiment only some
+    sessions have is over those, an outcome over every one."""
+    facts = TopicSessionFact.objects.filter(project=observe_project)
+    add_facts(observe_project, None, 12)
+    add_facts(observe_project, None, 3, metrics={"cost_usd": 0.2, "latency_ms": 900})
+    rows = list(facts.order_by("id"))
+    for index, fact in enumerate(rows[:5]):
+        fact.feeling = "frustrated" if index < 2 else "neutral"
+        fact.sentiment = 4
+        fact.save(update_fields=["feeling", "sentiment"])
+    for measure_id, expected in {
+        "resolution_rate": (1.0, 15),
+        "frustrated_share": (0.4, 5),
+        "sentiment_avg": (4.0, 5),
+        "cost_per_session": (pytest.approx(0.2), 3),
+        "latency_p50": (900.0, 3),
+    }.items():
+        assert topic_detail.measure_reading(measure_id, facts) == expected, measure_id
+
+
 def test_no_compare_sends_no_previous_or_delta(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
     add_facts(observe_project, refunds, 5)

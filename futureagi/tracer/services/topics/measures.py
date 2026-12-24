@@ -581,9 +581,12 @@ def aggregates(measure_id: str, prefix: str = "") -> dict:
     ``prefix`` ("" on a fact queryset, "fact__" from assignments):
 
     - rate: ``m_k`` counted and ``m_n`` out of;
-    - eval: ``m_k``/``m_n`` (passed) and ``m_s`` (mean score);
-    - mean and percentile: ``m_v``.
+    - eval: ``m_k``/``m_n`` (passed), ``m_s`` (mean score) and ``m_sn`` (scored);
+    - mean and percentile: ``m_v``, over the ``m_n`` units with a reading;
+    - attribute: ``m_v`` and ``m_n``, and how many of those answer yes or no
+      (``m_b``).
 
+    ``readings`` and ``rate_counts`` say how many units a value is over.
     ``thumbs_down_rate`` names no attribute by itself: resolve it to its
     ``attr:`` id first (``resolve_thumbs``)."""
     measure_id = parse_id(measure_id)
@@ -597,24 +600,28 @@ def aggregates(measure_id: str, prefix: str = "") -> dict:
     if kind == EVAL:
         eval_id = measure_id[len(EVAL_PREFIX) :]
         passed = _eval_passed(eval_id, prefix)
+        score = _eval_score(eval_id, prefix)
         return {
             "m_k": Sum(passed),
             "m_n": Count(passed),
-            "m_s": Avg(_eval_score(eval_id, prefix)),
+            "m_s": Avg(score),
+            "m_sn": Count(score),
         }
     if measure_id == "cost_per_session":
-        return {"m_v": Avg(_json_number("cost_usd", _f(prefix, "metrics")))}
+        cost = _json_number("cost_usd", _f(prefix, "metrics"))
+        return {"m_v": Avg(cost), "m_n": Count(cost)}
     if measure_id == "sentiment_avg":
-        return {"m_v": Avg(Cast(F(_f(prefix, "sentiment")), FloatField()))}
+        sentiment = Cast(F(_f(prefix, "sentiment")), FloatField())
+        return {"m_v": Avg(sentiment), "m_n": Count(sentiment)}
     if kind == PCTL:
         percentile = BUILTIN[measure_id]["percentile"]
-        return {
-            "m_v": PercentileCont(
-                _json_number("latency_ms", _f(prefix, "metrics")), percentile
-            )
-        }
+        latency = _json_number("latency_ms", _f(prefix, "metrics"))
+        return {"m_v": PercentileCont(latency, percentile), "m_n": Count(latency)}
     if measure_id.startswith(ATTR_PREFIX):
-        return {"m_v": Avg(_attr_value(measure_id[len(ATTR_PREFIX) :], prefix))}
+        key, field = measure_id[len(ATTR_PREFIX) :], _f(prefix, "attrs")
+        reading = _attr_value(key, prefix)
+        flag = _flag(KeyTransform(key, field), KeyTextTransform(key, field))
+        return {"m_v": Avg(reading), "m_n": Count(reading), "m_b": Count(flag)}
     raise ValueError("Choose a measure of this project.")
 
 
@@ -650,13 +657,29 @@ def from_aggregates(measure_id: str, row: dict) -> float | None:
     return _finite(row.get("m_v"))
 
 
+def readings(measure_id: str, row: dict) -> int:
+    """How many units ``from_aggregates`` of the row is over: those with a
+    reading of the measure, which may be few of the row's units (a vote, an
+    eval, a cost). What a change is tested on and a minimum size counts. 0
+    for a row that does not say (a copy kept before it did)."""
+    n = int(row.get("m_n") or 0)
+    if n == 0 and kind_of(measure_id) == EVAL:
+        return int(row.get("m_sn") or 0)
+    return n
+
+
 def rate_counts(measure_id: str, row: dict) -> tuple[int, int] | None:
-    """(k, n) of a rate measure from its aggregates; None for other kinds
-    (and an eval read by its mean score)."""
+    """(k, n) of a rate from its aggregates: a rate measure, an eval's passes
+    or an attribute that only answers yes or no (a thumbs-down vote). None
+    for any other (an eval read by its mean score, a number)."""
     kind = kind_of(measure_id)
+    n = int(row.get("m_n") or 0)
+    if measure_id.startswith(ATTR_PREFIX):
+        if not n or int(row.get("m_b") or 0) != n:
+            return None
+        return int(round(float(row.get("m_v") or 0) * n)), n
     if kind not in (RATE, EVAL):
         return None
-    n = int(row.get("m_n") or 0)
     if kind == EVAL and n == 0:
         return None
     return int(round(float(row.get("m_k") or 0))), n
@@ -825,15 +848,20 @@ def _voted_key(newest) -> str | None:
 
 
 # ── One number ──────────────────────────────────────────────────────────────
+def reading(measure_id: str, facts_qs) -> tuple[float | None, int]:
+    """``value`` over a queryset of facts, with how many of them have a
+    reading of the measure (``readings``)."""
+    resolved = resolve_thumbs(parse_id(measure_id), facts_qs)
+    if resolved is None:
+        return None, 0
+    row = facts_qs.order_by().aggregate(**aggregates(resolved, ""))
+    return from_aggregates(resolved, row), readings(resolved, row)
+
+
 def value(measure_id: str, facts_qs) -> float | None:
     """The measure over a queryset of facts, or None when nothing counts
     (no units, or none carries what it reads)."""
-    measure_id = parse_id(measure_id)
-    resolved = resolve_thumbs(measure_id, facts_qs)
-    if resolved is None:
-        return None
-    row = facts_qs.order_by().aggregate(**aggregates(resolved, ""))
-    return from_aggregates(resolved, row)
+    return reading(measure_id, facts_qs)[0]
 
 
 # ── The same over dicts (the bridge) ───────────────────────────────────────
@@ -904,27 +932,31 @@ def _percentile(values: list[float], q: float) -> float:
     return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
-def reduce_python(measure_id: str, rows: list[dict]) -> float | None:
-    """The measure over plain fact-like dicts (``store.report_facts``)."""
+def reading_python(measure_id: str, rows: list[dict]) -> tuple[float | None, int]:
+    """``reading`` over plain fact-like dicts (``store.report_facts``)."""
     measure_id = parse_id(measure_id)
     if measure_id == "thumbs_down_rate":
         key = thumbs_key(row.get("attrs") for row in rows or [])
         if not key:
-            return None
+            return None, 0
         measure_id = f"{ATTR_PREFIX}{key}"
-    readings = [_unit_value(measure_id, row) for row in rows or []]
+    read = [_unit_value(measure_id, row) for row in rows or []]
     if measure_id.startswith(EVAL_PREFIX):
-        passed = [r[0] for r in readings if r and r[0] is not None]
-        if passed:
-            return math.fsum(passed) / len(passed)
-        scores = [r[1] for r in readings if r and r[1] is not None]
-        return math.fsum(scores) / len(scores) if scores else None
-    numbers = [r for r in readings if r is not None]
+        passed = [r[0] for r in read if r and r[0] is not None]
+        numbers = passed or [r[1] for r in read if r and r[1] is not None]
+    else:
+        numbers = [r for r in read if r is not None]
     if not numbers:
-        return None
+        return None, 0
     if measure_id in ("latency_p50", "latency_p95"):
-        return _percentile(numbers, BUILTIN[measure_id]["percentile"])
-    return math.fsum(numbers) / len(numbers)
+        percentile = BUILTIN[measure_id]["percentile"]
+        return _percentile(numbers, percentile), len(numbers)
+    return math.fsum(numbers) / len(numbers), len(numbers)
+
+
+def reduce_python(measure_id: str, rows: list[dict]) -> float | None:
+    """The measure over plain fact-like dicts (``store.report_facts``)."""
+    return reading_python(measure_id, rows)[0]
 
 
 def rate_counts_python(measure_id: str, rows: list[dict]) -> tuple[int, int] | None:
