@@ -4,7 +4,7 @@ import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
 import { deriveDeploymentStatus, lastFailureOf } from "../lib/deploymentStatus";
-import { isBusy } from "../lib/format";
+import { UNDELETED, isBusy } from "../lib/format";
 
 function frameworkNames(frameworks) {
   if (!Array.isArray(frameworks)) return [];
@@ -43,8 +43,9 @@ export default function DeployInstrumentStrip({
     (d) => lastFailureOf(d)?.outcome === "failed",
   ).length;
   const pausedCount = list.filter(
-    (d) => d.suspended && !d.stopped && !isBusy(d.status),
+    (d, i) => statuses[i].hold === "paused" && !isBusy(d.status),
   ).length;
+  const undeletedCount = statuses.filter((s) => s.hold === UNDELETED).length;
 
   const readyReplicas = statuses.reduce(
     (sum, { isLive, replicas }) => sum + (isLive ? replicas.ready || 0 : 0),
@@ -97,6 +98,7 @@ export default function DeployInstrumentStrip({
         >
           {liveCount} live · {buildingCount} rolling · {stoppedCount} stopped
           {pausedCount > 0 ? ` · ${pausedCount} paused` : ""}
+          {undeletedCount > 0 ? ` · ${undeletedCount} not fully deleted` : ""}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
           {replicaSummary}

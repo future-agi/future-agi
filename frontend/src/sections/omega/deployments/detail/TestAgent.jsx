@@ -391,7 +391,7 @@ function noTestText({ test }) {
   // A server that can pass a test on says for each deployment whether it does.
   return test
     ? "This agent cannot be tested from this page. To try it, call it at its address."
-    : "This server cannot run a test from this page yet. To try the agent, call it at its address with its access token.";
+    : "This server cannot run a test from this page. To try the agent, call it at its address with its access token.";
 }
 
 /**

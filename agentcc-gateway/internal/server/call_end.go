@@ -53,7 +53,7 @@ func callEndAfter(failure error, ctxs ...context.Context) string {
 		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return callEndClientCancelled
 		}
-		if errors.Is(context.Cause(ctx), middleware.ErrRequestTimeLimit) {
+		if errors.Is(models.EndCause(ctx), middleware.ErrRequestTimeLimit) {
 			return callEndDeadline
 		}
 		return callEndGatewayTimeout

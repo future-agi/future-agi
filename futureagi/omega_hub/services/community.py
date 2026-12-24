@@ -39,6 +39,14 @@ RESOLUTIONS = (
     "restore",
 )
 MAX_PICKS = 6
+# How to undo a decision that still stands. The outcome of an appeal is only recorded.
+AFTER_AN_APPEAL = {
+    ("submission", "rejected"): "The publisher can upload the version again.",
+    ("entry", "removed"): "Restore the entry on its page.",
+    ("entry", "unranked"): "Rank the entry again on its page.",
+    ("version", "yanked"): "The publisher can upload a new version.",
+    ("publisher", "suspended"): "Unsuspend the publisher on the Publishers page.",
+}
 
 
 def _listed(entry: Entry) -> Entry:
@@ -214,6 +222,29 @@ def _original_actor(target_type: str, target_id: str):
         .first()
     )
     return event.actor_id if event else None
+
+
+def _state(target_type: str, target_id: str) -> str:
+    if target_type == "publisher":
+        publisher = Publisher.objects.filter(pk=target_id).first()
+        if publisher is None:
+            return "deleted"
+        return "suspended" if publisher.suspended_at else "active"
+    if target_type == "entry":
+        entry = Entry.objects.filter(pk=target_id).first()
+        if entry is None:
+            return "deleted"
+        unranked = entry.status == Entry.Status.LISTED and not entry.ranked
+        return "unranked" if unranked else str(entry.status)
+    rows = Submission.objects if target_type == "submission" else Version.objects
+    status = rows.filter(pk=target_id).values_list("status", flat=True).first()
+    return str(status or "deleted")
+
+
+def appealed(target_type: str, target_id: str) -> dict:
+    """What the appealed target is now and, while the decision still stands, what undoes it."""
+    state = _state(target_type, target_id)
+    return {"state": state, "nextStep": AFTER_AN_APPEAL.get((target_type, state))}
 
 
 @transaction.atomic

@@ -192,7 +192,7 @@ describe("Deployment page read from a real server's answers", () => {
     expect(screen.queryByTestId("deployment-test-endpoint-btn")).toBeNull();
     expect(screen.queryByTestId("deployment-invoke-submit")).toBeNull();
     expect(screen.getByTestId("no-test-reason")).toHaveTextContent(
-      "This server cannot run a test from this page yet.",
+      "This server cannot run a test from this page.",
     );
     unmount();
     await openPage({ ...live, test: { available: true, needsToken: false } });
