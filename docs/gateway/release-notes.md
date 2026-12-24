@@ -1809,18 +1809,20 @@ When Redis fails, the gateway stops calling it. About 15 seconds after the
 failure, the next call tries Redis again. A check that only asked whether Redis
 is back, such as a metrics scrape, could use up that try. A gateway with few
 calls could then stay without Redis although it was back: calls with an API key
-got 503. Without key authentication, rate limits and budgets counted on each
-gateway alone. Now only a call that goes to Redis uses the try.
+got 503. Without key authentication this also happened with steady traffic: rate
+limits and budgets counted on each gateway alone. Now only a call that goes to
+Redis uses the try.
 
 While Redis does not answer, the one call that tries it can wait for
 `redis.timeout` (2 seconds by default). The other calls do not wait.
 
 Proof: `TestStoreAloneRecoversFromAnOutage`,
-`TestOneCallerProbesAfterTheCooldown`.
+`TestOneCallerProbesAfterTheCooldown`,
+`TestARefusingStoreIsTreatedAsOneThatIsAway`.
 
-**Who notices:** operators of a gateway with Redis. **What to do:** nothing when
-Redis comes back with its data. This change does not restore data that Redis
-lost.
+**Who notices:** operators of a gateway with Redis. **What to do:** nothing. If
+Redis came back without its data, calls on prepaid keys are still refused until
+the gateway restarts. That is the same as before.
 
 ### Revoking a key holds when the gateway breaks the connection
 
