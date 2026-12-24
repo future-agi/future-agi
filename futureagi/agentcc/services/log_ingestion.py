@@ -1464,8 +1464,10 @@ def _save_late_costs(org, entries) -> None:
         try:
             if not _set_late_cost(org, row):
                 if retention.request_log_expired(org, row.started_at):
-                    if request_metrics.first_sighting(org, [entry]):
-                        retention.add_to_spend_ledger(row)
+                    # Together: an error in between would lose the cost.
+                    with transaction.atomic():
+                        if request_metrics.first_sighting(org, [entry]):
+                            retention.add_to_spend_ledger(row)
                     continue
                 metadata = row.metadata
                 row.metadata = {**metadata, _COST_CAME_FIRST: True}

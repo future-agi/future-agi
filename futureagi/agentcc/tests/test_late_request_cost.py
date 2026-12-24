@@ -14,7 +14,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
-from django.db import connections
+from django.db import OperationalError, connections
 
 from accounts.models.organization import Organization
 from agentcc.models import (
@@ -25,7 +25,7 @@ from agentcc.models import (
     AgentccSpendLedger,
 )
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
-from agentcc.services import analytics, log_ingestion, retention
+from agentcc.services import analytics, log_ingestion, request_metrics, retention
 from agentcc.services.log_ingestion import ingest_request_logs
 from ee.usage.models.usage import PlanEntitlement
 from ee.usage.schemas.event_types import BillingEventType
@@ -226,9 +226,11 @@ def test_a_request_saved_at_the_same_moment_gets_its_cost(organization, metered)
     assert metered() == 1
 
 
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("state", ["request saved", "cost first", "expired", "off"])
-def test_two_workers_book_a_late_cost_once(organization, metered, state):
+STATES = ["request saved", "cost first", "expired", "off"]
+
+
+def _entries_in(state, organization):
+    """The two entries, when the late cost finds its request in ``state``."""
     started = datetime.now(UTC)
     if state == "off":
         _store_no_logs(organization)
@@ -242,6 +244,28 @@ def test_two_workers_book_a_late_cost_once(organization, metered, state):
     request, late_cost = _entries(organization, started)
     if state in ("request saved", "off"):
         ingest_request_logs([request])
+    return request, late_cost
+
+
+def _assert_booked_once(state, organization, metered, request):
+    if state == "expired":
+        assert not AgentccRequestLog.no_workspace_objects.exists()
+        ledger = AgentccSpendLedger.no_workspace_objects.get(organization=organization)
+        assert (ledger.cost, ledger.request_count) == (COST, 1)
+        return
+    if state == "cost first":
+        assert metered() == 0
+        ingest_request_logs([request])
+    if state != "off":
+        _assert_one_request_with_its_cost(organization)
+    assert _overview(organization) == (1, 1, 0, COST)
+    assert metered() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("state", STATES)
+def test_two_workers_book_a_late_cost_once(organization, metered, state):
+    request, late_cost = _entries_in(state, organization)
     # Neither worker goes on before both have looked for the request's row.
     both = threading.Barrier(2, timeout=20)
     set_late_cost = log_ingestion._set_late_cost
@@ -269,18 +293,37 @@ def test_two_workers_book_a_late_cost_once(organization, metered, state):
         for done in [pool.submit(worker) for _ in range(2)]:
             done.result()
 
-    if state == "expired":
-        assert not AgentccRequestLog.no_workspace_objects.exists()
-        ledger = AgentccSpendLedger.no_workspace_objects.get(organization=organization)
-        assert (ledger.cost, ledger.request_count) == (COST, 1)
-        return
-    if state == "cost first":
-        assert metered() == 0
-        ingest_request_logs([request])
-    if state != "off":
-        _assert_one_request_with_its_cost(organization)
-    assert _overview(organization) == (1, 1, 0, COST)
-    assert metered() == 1
+    _assert_booked_once(state, organization, metered, request)
+
+
+@pytest.mark.parametrize(
+    ("state", "failing"),
+    [(state, (request_metrics, "_take")) for state in STATES]
+    + [("expired", (retention, "add_to_spend_ledger"))],
+)
+def test_a_late_cost_survives_a_database_that_does_not_answer(
+    organization, metered, state, failing
+):
+    """The gateway gets an error and sends the batch again, here once too often."""
+    request, late_cost = _entries_in(state, organization)
+    with (
+        patch.object(*failing, side_effect=OperationalError("gone")),
+        pytest.raises(OperationalError),
+    ):
+        ingest_request_logs([deepcopy(late_cost)])
+    for _ in range(2):
+        ingest_request_logs([deepcopy(late_cost)])
+
+    _assert_booked_once(state, organization, metered, request)
+
+
+def test_no_request_id_reads_like_the_late_cost_of_another(organization):
+    request, late_cost = _entries(organization)
+    other = {**request, "request_id": f"{REQUEST_ID}:late-cost"}
+    quoted = {**request, "request_id": f"{REQUEST_ID!r}:late-cost"}
+    entries = [other, quoted, request, late_cost]
+    assert len(request_metrics.first_sighting(organization, entries)) == 4
+    assert request_metrics.first_sighting(organization, entries) == []
 
 
 def test_an_unpriced_late_cost_stays_unpriced(organization):
