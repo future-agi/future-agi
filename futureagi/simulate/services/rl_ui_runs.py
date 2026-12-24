@@ -383,9 +383,10 @@ def _held_out_points(ev: RlEvaluation | None) -> list[_AttemptPoint]:
     """A held-out evaluation's trials as attempt points."""
     if ev is None:
         return []
-    if ev.run_id is not None:
-        prefetch_related_objects([ev.run], _EPISODES)
-        return _job_points(ev.run)
+    job = ev.run
+    if job is not None:
+        prefetch_related_objects([job], _EPISODES)
+        return _job_points(job)
     sessions = RlSession.no_workspace_objects.filter(test_evaluation=ev)
     return [_session_point(s) for s in sessions.defer("moves", "first_message")]
 
