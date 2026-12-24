@@ -19,27 +19,34 @@ def _mark(name: str) -> str:
     return f"{name}:mark"
 
 
+def _copy(name: str) -> str:
+    return f"{name}:copy"
+
+
 def kept(name: str, build: Callable[[], T]) -> T:
     """What `build` returns, kept for five minutes or until `name` is invalidated. The mark is read
-    before building, so a copy made from rows older than an invalidation is kept under the old mark,
-    where nobody looks for it."""
+    before building and kept with the copy, so a copy made from rows older than an invalidation has an
+    old mark and nobody uses it."""
     mark = cache.get_or_set(_mark(name), lambda: uuid.uuid4().hex, None)
-    copy: T | None = cache.get(f"{name}:{mark}")
-    if copy is None:
-        copy = build()
-        cache.set(f"{name}:{mark}", copy, KEPT_SECONDS)
+    held: tuple[str, T] | None = cache.get(_copy(name))
+    if held is not None and held[0] == mark:
+        return held[1]
+    copy = build()
+    cache.set(_copy(name), (mark, copy), KEPT_SECONDS)
     return copy
 
 
 def _invalidate(*names: str) -> None:
     """At once, and again when the open transaction is saved: until then another request still reads
-    the old rows, and would keep them."""
+    the old rows, and would keep them. It only deletes, which a cache that is full still does; the
+    next reader makes a new mark. A cache that fails after the save is logged and stops nothing."""
+    keys = [key for name in names for key in (_mark(name), _copy(name))]
 
-    def renew() -> None:
-        cache.set_many({_mark(name): uuid.uuid4().hex for name in names}, None)
+    def drop() -> None:
+        cache.delete_many(keys)
 
-    renew()
-    transaction.on_commit(renew)
+    drop()
+    transaction.on_commit(drop, robust=True)
 
 
 def invalidate_listing() -> None:

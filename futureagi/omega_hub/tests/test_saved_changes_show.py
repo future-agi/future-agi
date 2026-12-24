@@ -4,11 +4,13 @@ shows on both at once, also when somebody read them while it was being saved."""
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from django.core.cache import cache
 from django.db import connection, transaction
 
-from omega_hub.models import Entry
-from omega_hub.services import blocklist, export, moderation
+from omega_hub.models import Entry, Like
+from omega_hub.services import blocklist, cache_keys, export, moderation
 from omega_hub.tests.flows import publish
+from omega_hub.tests.test_erasure import _erase_account
 
 # The list, the service that makes it and its function, and whether a removed entry is on it.
 LISTS = [
@@ -72,3 +74,74 @@ def test_an_unchanged_list_is_built_once(
     assert _on(world.c, name) is not removed_is_on
     monkeypatch.setattr(service, function, lambda: pytest.fail("built again"))
     assert _on(world.c, name) is not removed_is_on
+
+
+def _refuse(*args, **kwargs):
+    raise ConnectionError("the cache takes no command")
+
+
+def _full(cache_patch) -> None:
+    """A full cache: it refuses every write, and still reads and deletes."""
+    for write in ("add", "set", "set_many", "touch", "incr"):
+        cache_patch.setattr(cache, write, _refuse)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_full_cache_neither_stops_a_removal_nor_keeps_the_old_lists(
+    world, monkeypatch
+):
+    publish(world, "first-agent")
+    assert (_on(world.a, "export"), _on(world.a, "blocklist")) == (True, False)
+    with monkeypatch.context() as cache_patch:
+        _full(cache_patch)
+        _remove(world)
+    assert Entry.objects.get(name="first-agent").status == "removed"
+    assert (_on(world.c, "export"), _on(world.c, "blocklist")) == (False, True)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_full_cache_does_not_stop_what_follows_an_erased_account(world, monkeypatch):
+    entry = publish(world, "first-agent")
+    Like.objects.create(user=world.carol.user, entry=entry)
+    later = []
+    with monkeypatch.context() as cache_patch:
+        _full(cache_patch)
+        with transaction.atomic():
+            _erase_account(world.carol)
+            transaction.on_commit(lambda: later.append("done"))
+    assert later == ["done"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_cache_that_fails_after_the_save_does_not_fail_the_change(world, monkeypatch):
+    publish(world, "first-agent")
+    with transaction.atomic():
+        _remove(world)
+        monkeypatch.setattr(cache, "delete_many", _refuse)
+    assert Entry.objects.get(name="first-agent").status == "removed"
+
+
+@pytest.mark.django_db
+def test_a_change_leaves_no_old_copy_in_the_cache(world, monkeypatch):
+    publish(world, "first-agent")
+    keys, keep = set(), cache.set
+    monkeypatch.setattr(
+        cache, "set", lambda key, *args, **kw: (keys.add(key), keep(key, *args, **kw))
+    )
+    for _ in range(3):
+        assert _on(world.c, "export")
+        cache_keys.invalidate_listing()
+    copies = {key for key in keys if key.startswith(f"{cache_keys.EXPORT}:")}
+    assert copies
+    assert not cache.get_many(copies)
+
+
+@pytest.mark.django_db
+def test_a_new_publisher_name_shows_on_the_export_at_once(world):
+    publish(world, "first-agent", token=world.token_c, publisher="c-test")
+    assert "New name" not in world.a.get("/omega-hub/v1/export").content.decode()
+    answer = world.c.patch(
+        "/omega-hub/v1/publishers/c-test", {"displayName": "New name"}, format="json"
+    )
+    assert answer.status_code == 200, answer.content
+    assert "New name" in world.a.get("/omega-hub/v1/export").content.decode()
