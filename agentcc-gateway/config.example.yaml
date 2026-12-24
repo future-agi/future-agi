@@ -959,7 +959,7 @@ guardrails:
 #     platform:
 #       limit: 5000.0
 #       period: "monthly"
-#       per_model:
+#       per_model:                 # by the last part of the name: this limit also holds for openai/gpt-4o and openrouter/openai/gpt-4o
 #         gpt-4o: 2000.0
 #   users:
 #     alice@example.com:
