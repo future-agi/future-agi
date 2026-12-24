@@ -27,32 +27,76 @@ import {
 
 /** What a row is called, there and in the question before it goes. */
 const cronName = (job) => `${job.schedule} · ${job.method} ${job.path}`;
-/** What the server can send to: `[{ kind, channels | recipients }]`. */
-const targetOf = (targetKinds, kind) =>
-  Array.isArray(targetKinds)
-    ? targetKinds.find((target) => target?.kind === kind)
-    : undefined;
+const NOTIFICATION_KINDS = [
+  {
+    kind: "webhook",
+    label: "Webhook subscription",
+    word: "Webhook",
+    none: "There is no webhook subscription that is active and has a signing secret.",
+  },
+  {
+    kind: "slack",
+    label: "Slack channel",
+    word: "Slack",
+    none: "Slack lists no channel for this workspace. It has to be connected first.",
+  },
+  {
+    kind: "email",
+    label: "Member email",
+    word: "Email",
+    none: "The server knows no email address of a member.",
+  },
+];
+/** The server takes no more members than this in one rule. */
+const MAX_MEMBERS = 10;
+
+const EVENT_WORDS = {
+  rolled_back: "rolled back",
+  rollback_failed: "rollback failed",
+  "model_spend.threshold": "model spend at its limit",
+  base_updated: "newer base image",
+};
+const eventWords = (event) => EVENT_WORDS[event] ?? event;
+
+/** What a rule can go to, per kind. `null`: not known, so it has to be typed. */
+function notificationChoices(targetKinds, subscriptions) {
+  const listed = (kind, key) =>
+    (Array.isArray(targetKinds) ? targetKinds : []).find(
+      (target) => target?.kind === kind,
+    )?.[key] ?? [];
+  return {
+    webhook:
+      subscriptions?.map(({ id, name, channel }) => ({
+        id,
+        label: channel && channel !== name ? `${name} (${channel})` : name,
+      })) ?? null,
+    slack: listed("slack", "channels").map(({ id, name }) => ({
+      id,
+      label: `#${name}`,
+    })),
+    email: listed("email", "recipients")
+      // A placeholder of the server: no mail reaches an address like that.
+      .filter(({ email }) => !/\.invalid$/i.test(email ?? ""))
+      .map(({ accountId, email }) => ({ id: accountId, label: email })),
+  };
+}
 
 /** Where it goes and for what: two rules can be for the same events. */
-function notificationName(rule, targetKinds) {
-  const events = (rule.events || []).join(", ");
-  if (rule.kind === "slack") {
-    const channel = targetOf(targetKinds, "slack")?.channels?.find(
-      ({ id }) => id === rule.slackChannelId,
-    );
-    const where = channel ? `#${channel.name}` : rule.slackChannelId;
-    return `Slack${where ? ` ${where}` : ""}: ${events}`;
-  }
-  if (rule.kind === "email") {
-    const people = targetOf(targetKinds, "email")?.recipients;
-    const who = (rule.memberAccountIds || []).map(
-      (id) =>
-        people?.find(({ accountId }) => accountId === id)?.email ?? id,
-    );
-    return `Email${who.length ? ` to ${who.join(", ")}` : ""}: ${events}`;
-  }
-  const subscription = rule.notificationSubscriptionId;
-  return `Webhook${subscription ? ` ${subscription}` : ""}: ${events}`;
+function notificationName(rule, choices) {
+  const { kind, word } =
+    NOTIFICATION_KINDS.find((row) => row.kind === rule.kind) ??
+    NOTIFICATION_KINDS[0];
+  const ids = {
+    webhook: [rule.notificationSubscriptionId],
+    slack: [rule.slackChannelId],
+    email: rule.memberAccountIds ?? [],
+  }[kind];
+  const where = ids
+    .filter(Boolean)
+    .map((id) => choices[kind]?.find((row) => row.id === id)?.label ?? id);
+  const to = kind === "email" && where.length > 0 ? "to" : "";
+  const events = (rule.events || []).map(eventWords);
+  return `${[word, to, where.join(", ")].filter(Boolean).join(" ")}: ${events.join(", ")}`;
 }
 
 function CronJobsCard({ deployment, canManage }) {
@@ -736,13 +780,67 @@ RunWebhooksAndNoticesCard.propTypes = {
   onUpdated: PropTypes.func,
 };
 
+/** Choose where a rule goes; only what cannot be listed has to be typed. */
+function NotificationTarget({ kind, choices, ids, onChange, disabled }) {
+  const { label, none } = NOTIFICATION_KINDS.find((row) => row.kind === kind);
+  if (choices?.length === 0)
+    return (
+      <Typography
+        typography="s2"
+        color="text.secondary"
+        sx={{ alignSelf: "center" }}
+        data-testid="notification-no-target"
+      >
+        {none}
+      </Typography>
+    );
+  const several = kind === "email";
+  const full = several && ids.length >= MAX_MEMBERS;
+  return (
+    <TextField
+      select={Boolean(choices)}
+      size="small"
+      label={
+        several ? "Members" : choices ? label : "Webhook subscription ID"
+      }
+      value={several ? ids : ids[0] ?? ""}
+      onChange={(e) => onChange([].concat(e.target.value))}
+      disabled={disabled}
+      helperText={full ? `Up to ${MAX_MEMBERS} members in one rule.` : undefined}
+      sx={{ minWidth: 220, maxWidth: "100%" }}
+      SelectProps={several ? { multiple: true } : undefined}
+      inputProps={{ "data-testid": "notification-target-input" }}
+    >
+      {choices?.map((row) => (
+        <MenuItem
+          key={row.id}
+          value={row.id}
+          disabled={full && !ids.includes(row.id)}
+        >
+          {row.label}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+
+NotificationTarget.propTypes = {
+  kind: PropTypes.string.isRequired,
+  choices: PropTypes.array,
+  ids: PropTypes.array.isRequired,
+  onChange: PropTypes.func.isRequired,
+  disabled: PropTypes.bool,
+};
+
 function DeploymentNotificationsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
   const [rules, setRules] = useState([]);
   const [targetKinds, setTargetKinds] = useState([]);
+  const [subscriptions, setSubscriptions] = useState(null);
+  const [loaded, setLoaded] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
-  const [kind, setKind] = useState("webhook");
-  const [targetId, setTargetId] = useState("");
+  const [chosenKind, setChosenKind] = useState(null);
+  const [targetIds, setTargetIds] = useState([]);
   const [events, setEvents] = useState(["failed", "rolled_back"]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -751,13 +849,22 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
   const load = async () => {
     if (typeof api?.listNotifications !== "function") return;
     try {
-      const res = await api.listNotifications(deployment.id);
+      const [res, listed] = await Promise.all([
+        api.listNotifications(deployment.id),
+        // Without the list its ID can still be typed.
+        typeof api.listAlertNotificationTargets === "function"
+          ? api.listAlertNotificationTargets(deployment.id).catch(() => null)
+          : null,
+      ]);
+      setSubscriptions(Array.isArray(listed) ? listed : null);
       setRules(Array.isArray(res?.rules) ? res.rules : []);
       setTargetKinds(res?.targetKinds || []);
       setUnavailable(false);
     } catch (err) {
       if (isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load notification rules."));
+    } finally {
+      setLoaded(true);
     }
   };
 
@@ -772,19 +879,36 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
     );
   };
 
+  const choices = notificationChoices(targetKinds, subscriptions);
+  const kind =
+    chosenKind ??
+    NOTIFICATION_KINDS.find((row) => choices[row.kind]?.length)?.kind ??
+    "webhook";
+  const canSend = (toKind) =>
+    toKind === "webhook" ||
+    (Array.isArray(targetKinds) &&
+      targetKinds.some(
+        (target) => target?.kind === toKind && target.state === "ready",
+      ));
+
+  const nobody = NOTIFICATION_KINDS.every(
+    (row) => choices[row.kind]?.length === 0,
+  );
+
   const handleCreate = async () => {
     if (typeof api?.createNotification !== "function") return;
-    if (events.length === 0 || !targetId.trim()) {
-      setError("Select at least one lifecycle event and provide a destination.");
+    const ids = targetIds.map((id) => id.trim()).filter(Boolean);
+    if (events.length === 0 || ids.length === 0) {
+      setError("Choose where it goes and at least one event.");
       return;
     }
     let payload;
     if (kind === "slack") {
-      payload = { kind: "slack", events, slackChannelId: targetId.trim() };
+      payload = { kind: "slack", events, slackChannelId: ids[0] };
     } else if (kind === "email") {
-      payload = { kind: "email", events, memberAccountIds: [targetId.trim()] };
+      payload = { kind: "email", events, memberAccountIds: ids };
     } else {
-      payload = { events, notificationSubscriptionId: targetId.trim() };
+      payload = { events, notificationSubscriptionId: ids[0] };
     }
     setPending(true);
     setError("");
@@ -793,7 +917,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
       await api.createNotification(deployment.id, payload, {
         idempotencyKey: newIdempotencyKey("notify"),
       });
-      setTargetId("");
+      setTargetIds([]);
       setNotice("Deployment notification rule added.");
       await load();
     } catch (err) {
@@ -818,8 +942,6 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
       setPending(false);
     }
   };
-
-  const slackChannels = targetOf(targetKinds, "slack")?.channels ?? [];
 
   return (
     <SettingsCard
@@ -859,12 +981,12 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                     typography="s2"
                     sx={{ minWidth: 0, overflowWrap: "anywhere" }}
                   >
-                    {notificationName(r, targetKinds)}
+                    {notificationName(r, choices)}
                   </Typography>
                   {canManage ? (
                     <DangerButton
                       title="Remove this notification?"
-                      description={`${notificationName(r, targetKinds)}. Nobody is told about these events through it any more.`}
+                      description={`${notificationName(r, choices)}. Nobody is told about these events through it any more.`}
                       disabled={pending}
                       onConfirm={() => handleDelete(r.id)}
                       testId={`notification-delete-${r.id}`}
@@ -876,7 +998,19 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
               ))}
             </Box>
           )}
-          {canManage ? (
+          {canManage && loaded && nobody ? (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              data-testid="notification-nobody"
+            >
+              Nobody can be told yet.{" "}
+              {NOTIFICATION_KINDS.map(({ kind: to, word, none }) =>
+                canSend(to) ? none : `${word} is not set up on this server.`,
+              ).join(" ")}
+            </Typography>
+          ) : null}
+          {canManage && loaded && !nobody ? (
             <Box
               sx={{
                 pt: 1.5,
@@ -891,37 +1025,37 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                 <TextField
                   select
                   size="small"
-                  label="Channel"
+                  label="Send to"
                   value={kind}
-                  onChange={(e) => setKind(e.target.value)}
+                  onChange={(e) => {
+                    setChosenKind(e.target.value);
+                    setTargetIds([]);
+                  }}
                   disabled={pending}
+                  sx={{ minWidth: 200 }}
                   inputProps={{ "data-testid": "notification-kind-select" }}
                 >
-                  <MenuItem value="webhook">Webhook subscription</MenuItem>
-                  <MenuItem value="slack">Slack channel</MenuItem>
-                  <MenuItem value="email">Member email</MenuItem>
+                  {NOTIFICATION_KINDS.map((row) => (
+                    <MenuItem
+                      key={row.kind}
+                      value={row.kind}
+                      disabled={!canSend(row.kind)}
+                    >
+                      {canSend(row.kind)
+                        ? row.label
+                        : `${row.label} (not set up on this server)`}
+                    </MenuItem>
+                  ))}
                 </TextField>
-                <TextField
-                  size="small"
-                  label={
-                    kind === "slack"
-                      ? "Slack channel ID"
-                      : kind === "email"
-                        ? "Member account ID"
-                        : "Subscription ID"
-                  }
-                  value={targetId}
-                  onChange={(e) => setTargetId(e.target.value)}
+                <NotificationTarget
+                  key={kind}
+                  kind={kind}
+                  choices={choices[kind]}
+                  ids={targetIds}
+                  onChange={setTargetIds}
                   disabled={pending}
-                  inputProps={{ "data-testid": "notification-target-input" }}
                 />
               </Box>
-              {slackChannels.length > 0 ? (
-                <Typography typography="s3" color="text.secondary">
-                  Slack channels:{" "}
-                  {slackChannels.map((c) => `${c.name} (${c.id})`).join(", ")}
-                </Typography>
-              ) : null}
               <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
                 {NOTIFICATION_EVENTS.map((ev) => (
                   <FormControlLabel
@@ -934,7 +1068,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                         disabled={pending}
                       />
                     }
-                    label={ev}
+                    label={eventWords(ev)}
                   />
                 ))}
               </Box>
@@ -942,7 +1076,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                 <Button
                   size="small"
                   variant="contained"
-                  disabled={pending}
+                  disabled={pending || choices[kind]?.length === 0}
                   onClick={handleCreate}
                   data-testid="notification-create-btn"
                 >
