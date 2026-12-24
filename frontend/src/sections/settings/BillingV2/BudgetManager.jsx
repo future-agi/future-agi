@@ -267,13 +267,19 @@ export default function BudgetManager() {
     packageAnswered && billingPackage.budget_notices_delivered === false;
   const thisPeriod = currentPeriod();
 
+  // A saved budget can end a pause, which the page's notices name.
+  const readAgain = () => {
+    queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-notifications"] });
+  };
+
   const createMutation = useMutation({
     mutationFn: (data) => {
       if (!canEdit) throw new Error("Organization Owner or Admin required");
       return axios.post(endpoints.settings.v2.budgets, data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      readAgain();
       setDialogOpen(false);
       setEditingId(null);
       setNewBudget(EMPTY_BUDGET);
@@ -289,7 +295,7 @@ export default function BudgetManager() {
       return axios.put(endpoints.settings.v2.budgetDetail(id), data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      readAgain();
       setDialogOpen(false);
       setEditingId(null);
       setNewBudget(EMPTY_BUDGET);
@@ -305,7 +311,7 @@ export default function BudgetManager() {
       return axios.delete(endpoints.settings.v2.budgetDetail(id));
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      readAgain();
       setDeleteOpen(false);
       enqueueSnackbar("Budget deleted", { variant: "success" });
     },

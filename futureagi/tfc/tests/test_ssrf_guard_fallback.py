@@ -172,3 +172,86 @@ def test_safe_fetch_dials_no_later_address_once_the_deadline_has_passed(
     with pytest.raises(TimeoutError):
         _fetch("https://public.example/page")
     assert dialled == [PUBLIC_IPV6]
+
+
+def test_safe_fetch_drops_error_body_by_default_and_reads_bounded_body_on_opt_in(
+    lookups, monkeypatch
+):
+    error_payload = (
+        b'{"error":{"code":"key_scope_denied","message":"' + b"x" * 200 + b'"}}'
+    )
+
+    def request(pool, method, path, **kwargs):
+        return urllib3.HTTPResponse(
+            status=403,
+            headers={"Content-Type": "application/json"},
+            body=io.BytesIO(error_payload),
+            preload_content=False,
+        )
+
+    monkeypatch.setattr(urllib3.HTTPConnectionPool, "request", request)
+
+    default_resp = safe_fetch(
+        "https://public.example/v1beta/models",
+        method="GET",
+        timeout=5,
+        follow_redirects=False,
+    )
+    assert default_resp.status_code == 403
+    assert default_resp.content == b""
+
+    capped_resp = safe_fetch(
+        "https://public.example/v1beta/models",
+        method="GET",
+        timeout=5,
+        follow_redirects=False,
+        read_error_body_max_bytes=64,
+    )
+    assert capped_resp.status_code == 403
+    assert len(capped_resp.content) == 64
+    assert capped_resp.content == error_payload[:64]
+
+    full_resp = safe_fetch(
+        "https://public.example/v1beta/models",
+        method="GET",
+        timeout=5,
+        follow_redirects=False,
+        read_error_body_max_bytes=4096,
+    )
+    assert full_resp.status_code == 403
+    assert full_resp.content == error_payload
+
+
+def test_safe_fetch_rejects_negative_read_error_body_max_bytes():
+    with pytest.raises(ValueError, match="read_error_body_max_bytes"):
+        safe_fetch(
+            "https://public.example/v1beta/models",
+            method="GET",
+            follow_redirects=False,
+            read_error_body_max_bytes=-1,
+        )
+
+
+def test_safe_fetch_error_body_stream_error_preserves_http_status(lookups, monkeypatch):
+    class _BrokenErrorResponse(urllib3.HTTPResponse):
+        def stream(self, amt=65536, decode_content=None):
+            raise urllib3.exceptions.DecodeError("corrupt gzip")
+
+    def request(pool, method, path, **kwargs):
+        return _BrokenErrorResponse(
+            status=403,
+            headers={"Content-Type": "application/json"},
+            body=io.BytesIO(b""),
+            preload_content=False,
+        )
+
+    monkeypatch.setattr(urllib3.HTTPConnectionPool, "request", request)
+    resp = safe_fetch(
+        "https://public.example/v1beta/models",
+        method="GET",
+        timeout=5,
+        follow_redirects=False,
+        read_error_body_max_bytes=4096,
+    )
+    assert resp.status_code == 403
+    assert resp.content == b""
