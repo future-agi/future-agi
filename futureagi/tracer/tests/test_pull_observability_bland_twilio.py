@@ -1041,9 +1041,7 @@ def test_bland_fetch_follows_pages_until_short_page():
                 {
                     "call_id": f"c-{offset + i}",
                     "pathway_id": "P1",
-                    "created_at": (
-                        start + timedelta(seconds=offset + i)
-                    ).isoformat(),
+                    "created_at": (start + timedelta(seconds=offset + i)).isoformat(),
                 }
                 for i in range(count)
             ]
@@ -1223,8 +1221,7 @@ def test_twilio_fetch_follows_next_page_uri():
     assert len(seen) == 2
     assert seen[0][1]["params"]["PageSize"] == 1000
     assert seen[1][0] == (
-        "https://api.twilio.com/2010-04-01/Accounts/AC1/Calls.json"
-        "?Page=1&PageToken=PA1"
+        "https://api.twilio.com/2010-04-01/Accounts/AC1/Calls.json?Page=1&PageToken=PA1"
     )
     assert seen[1][1]["auth"] == ("AC1", "tok")
     assert "params" not in seen[1][1]

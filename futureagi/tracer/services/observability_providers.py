@@ -251,7 +251,7 @@ def _parse_pull_timestamp(value: Any) -> datetime | None:
     return None
 
 
-def _monotonic_resume_at(rows: list[dict], field: str) -> datetime | None:
+def _monotonic_resume_at(rows: list[Any], field: str) -> datetime | None:
     """Return ``max(start time) - 1s`` when read rows are non-decreasing, else None."""
     timestamps: list[datetime] = []
     for row in rows:

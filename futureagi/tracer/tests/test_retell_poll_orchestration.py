@@ -5112,12 +5112,8 @@ def test_fetch_logs_for_provider_passes_deadline_to_other_providers(
     )
     _freeze_now(monkeypatch, now)
     monkeypatch.setattr(collector_ingest, "provider_import_poll_enabled", lambda: True)
-    monkeypatch.setattr(
-        op.ObservabilityProvider.objects, "get", lambda id: provider
-    )
-    monkeypatch.setattr(
-        op, "_record_provider_sync_success", lambda *_a, **_kw: None
-    )
+    monkeypatch.setattr(op.ObservabilityProvider.objects, "get", lambda id: provider)
+    monkeypatch.setattr(op, "_record_provider_sync_success", lambda *_a, **_kw: None)
     seen: list[dict] = []
 
     def fake_get_call_logs(**kw):
