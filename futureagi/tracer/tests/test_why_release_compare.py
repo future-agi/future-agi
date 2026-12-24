@@ -92,7 +92,7 @@ def test_the_compare_stage_compares_a_release_by_its_span_name(
 ):
     calls = []
 
-    def compared(project, metric, start, end, candidate, balance_on, run=None):
+    def compared(project, metric, start, end, candidate, balance_on, after=None):
         calls.append((candidate, balance_on))
         return {"with": {"n": 1}, "without": {"n": 1}}
 

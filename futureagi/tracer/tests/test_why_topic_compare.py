@@ -499,6 +499,8 @@ def test_sessions_are_sorted_into_groups_by_what_they_ran():
     assert topic_compare.side_of("v9", {"v2"}, {"v1"}) is None
     assert topic_compare.side_of("", {"v2"}, None) is None
     assert topic_compare.side_of("gpt-5", {"claude"}, None) is False
+    # Neither is a model first seen after the one compared.
+    assert topic_compare.side_of("gpt-5", {"claude"}, None, {"gpt-5"}) is None
     assert topic_compare.model_values("anthropic/claude-haiku-5-5") == {
         "anthropic/claude-haiku-5-5",
         "claude-haiku-5-5",

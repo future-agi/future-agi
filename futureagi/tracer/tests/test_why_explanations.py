@@ -241,8 +241,10 @@ def services(monkeypatch):
             "events": [PROMPT_EVENT, LABEL_MOVE, MODEL_EVENT],
         }
 
-    def compare(project, metric, start, end, candidate, balance_on, run=None):
+    def compare(project, metric, start, end, candidate, balance_on, after=None):
         calls["compare"].append((metric, start, end, candidate, balance_on))
+        # What the change held is counted over the level after the onset.
+        assert after == [(ONSET, END)]
         return COMPARISON
 
     def split(project, metric, before, after, segment_key, top=4, run=None):

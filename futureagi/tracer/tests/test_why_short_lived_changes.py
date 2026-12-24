@@ -1,0 +1,217 @@
+"""What a change explains of the move it caused, whatever came after it.
+
+A topic's sessions, a few every hour, run one model after another, and the
+question is asked days later, read and decided as a run reads and decides it:
+a model taken back after two and a half days, or followed by another, good or
+bad, is named with nearly the whole move on whatever day the question is
+asked; a switch on a Friday is not ruled out by a weekend with no session of
+its own; and a question that sets two weeks apart counts the whole second."""
+
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from django.db import connection
+
+from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
+from tracer.models.why import WhyExplanation
+from tracer.services.why import explain, explanations, lanes, topic_series
+from tracer.services.why.collectors import model as model_lane
+
+pytestmark = pytest.mark.django_db
+
+# A Monday.
+START = datetime(2026, 11, 2, tzinfo=UTC)
+HOURLY = 20
+# The change ships at 06:00 on the second Monday and is gone at 18:00 on the
+# Wednesday.
+SHIPPED = 7 * 24 + 6
+GONE = 9 * 24 + 18
+OLD, NEW = "gpt-4o", "gpt-5.1"
+
+
+def _hour(offset):
+    return START + timedelta(hours=offset)
+
+
+def _one_after_another(*runs):
+    """``ran`` for ``_topic``: HOURLY sessions an hour on whichever of ``runs``,
+    ``(first hour, value)``, started last."""
+
+    def ran(hour):
+        return [([value for first, value in runs if first <= hour][-1], HOURLY)]
+
+    return ran
+
+
+def _topic(project, key, ran, passing, days=14):
+    """The resolution rate of a topic, as a question reads it. ``ran(hour)``
+    gives the sessions of an hour, ``[(value, sessions)]``: each keeps its
+    value under ``key``, and about ``passing[value]`` in HOURLY of them
+    resolve, one more on some hours, as no two days are quite alike."""
+    TopicConfig.no_workspace_objects.get_or_create(
+        project=project, defaults={"status": "live", "enabled": True}
+    )
+    name = f"Refunds {uuid4()}"
+    topic = Topic.no_workspace_objects.create(project=project, lens="want", name=name)
+    facts = []
+    for hour in range(days * 24):
+        off = (hour * 7 + hour // 24) % 5 // 3
+        for value, sessions in ran(hour):
+            resolved = (passing[value] + off) * sessions / HOURLY
+            facts += [
+                TopicSessionFact(
+                    project=project,
+                    unit_id=str(uuid4()),
+                    started_at=_hour(hour) + timedelta(minutes=i),
+                    outcome="resolved" if i < resolved else "unresolved",
+                    attrs={key: value},
+                )
+                for i in range(sessions)
+            ]
+    TopicSessionFact.no_workspace_objects.bulk_create(facts, batch_size=2000)
+    TopicAssignment.no_workspace_objects.bulk_create(
+        [
+            TopicAssignment(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=fact.started_at,
+                topic=topic,
+            )
+            for fact in facts
+        ],
+        batch_size=2000,
+    )
+    # Without fresh statistics the planner joins a topic's sessions to its
+    # assignments row by row.
+    with connection.cursor() as cursor:
+        for model in (TopicSessionFact, TopicAssignment):
+            table = connection.ops.quote_name(model._meta.db_table)
+            cursor.execute(f"ANALYZE {table}")
+    asked = {
+        "type": topic_series.TYPE,
+        "id": "resolution_rate",
+        "topic_id": str(topic.pk),
+        "lens": "want",
+    }
+    return topic_series.resolve(project, asked)
+
+
+def _models(ran, days):
+    """The model lane's events over the first ``days``, read off the hours as
+    it reads the spans."""
+    rows = [
+        {"hour": _hour(hour), "provider": "openai", "model": value, "n": sessions}
+        for hour in range(days * 24)
+        for value, sessions in ran(hour)
+    ]
+    return model_lane._changes(rows, START)
+
+
+def _asked(project, metric, lane, found, days, bucket="day", **asked):
+    """The question asked at the end of ``days``, read, compared and decided."""
+    end = _hour(days * 24)
+    explanation = WhyExplanation.no_workspace_objects.create(
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        request=explanations.request_for(
+            metric, "Refunds · Resolution rate", START, end, bucket, **asked
+        ),
+    )
+    explanations.read_series(str(explanation.pk), now=end)
+    explanation.refresh_from_db()
+    sources = lanes.source_states({lane: "from spans"})
+    explanation.result.update(explanations.plain({"events": found, "lanes": sources}))
+    explanation.save(update_fields=["result"])
+    explanations.compare_candidates(str(explanation.pk))
+    explanations.decide(str(explanation.pk))
+    explanation.refresh_from_db()
+    return explanation.result
+
+
+def _explained(result, event):
+    """How much of the move ``event`` explains, from 0 to 1."""
+    steps = [
+        step for step in result["waterfall"] if step.get("event_id") == event["id"]
+    ]
+    return sum(step["d"] for step in steps) / result["change"]["onset"]["delta"]
+
+
+@pytest.mark.parametrize(
+    ("then", "passing"),
+    [(OLD, 18), ("gpt-5.2", 18), ("gpt-5.2", 12)],
+    ids=["taken back", "followed by a good one", "followed by as bad a one"],
+)
+def test_a_model_of_two_days_is_named_with_the_whole_move_on_any_day(
+    observe_project, then, passing
+):
+    ran = _one_after_another((0, OLD), (SHIPPED, NEW), (GONE, then))
+    rates = {OLD: 18, NEW: 12, then: passing}
+    metric = _topic(observe_project, "model", ran, rates)
+    told = {}
+    for bucket in ("hour", "day"):
+        for days in range(10, 15):
+            found = _models(ran, days)
+            switch = found[0]
+            assert switch["at"] == _hour(SHIPPED)
+            assert switch["diff"]["replaces"] == f"openai/{OLD}"
+            result = _asked(observe_project, metric, "model", found, days, bucket)
+            onset = result["change"]["onset"]
+            # Read by the day, a drop of three days that came back is no
+            # lasting change, so there is nothing to explain.
+            if onset is None and bucket == "day":
+                continue
+            told[bucket, days] = (
+                onset["direction"],
+                result["cause_event_id"] == switch["id"],
+                round(_explained(result, switch), 2),
+            )
+    # Every day by the hour, and by the day at least before it came back.
+    assert {("hour", days) for days in range(10, 15)} | {("day", 10)} <= set(told)
+    assert {(way, named) for way, named, _ in told.values()} == {("down", True)}, told
+    assert min(part for _, _, part in told.values()) >= 0.9, told
+
+
+def test_a_weekend_without_the_agent_does_not_rule_out_a_switch_on_friday(
+    observe_project,
+):
+    """The agent works on weekdays; another one's job runs every night, on a
+    model of its own. Asked on the Monday, the days after the switch hold
+    only that job."""
+    friday = 11 * 24
+    job = "gpt-4o-mini"
+
+    def ran(hour):
+        at = _hour(hour)
+        agent = OLD if hour < friday + 6 else NEW
+        works = [(agent, HOURLY)] if at.weekday() < 5 else []
+        return works + ([(job, 10)] if at.hour == 2 else [])
+
+    metric = _topic(observe_project, "model", ran, {OLD: 18, NEW: 12, job: 18})
+    found = _models(ran, 14)
+    [switch] = [event for event in found if model_lane.replaced(event)]
+    assert switch["at"] == _hour(friday + 6)
+    result = _asked(observe_project, metric, "model", found, 14, "hour")
+    assert result["change"]["onset"]["direction"] == "down"
+    assert result["cause_event_id"] == switch["id"]
+    assert _explained(result, switch) >= 0.9
+
+
+def test_a_week_set_against_the_one_before_counts_the_whole_of_it(observe_project):
+    """The second week holds the model for 60 of its 168 hours, and its level
+    is as much lower, so the model is all of it."""
+    ran = _one_after_another((0, OLD), (SHIPPED, NEW), (GONE, OLD))
+    metric = _topic(observe_project, "model", ran, {OLD: 18, NEW: 12})
+    found = _models(ran, 14)
+    result = _asked(observe_project, metric, "model", found, 14, split_at=_hour(7 * 24))
+    switch, back = found[0], found[1]
+    assert switch["at"] == _hour(SHIPPED) and back["at"] == _hour(GONE)
+    held = result["comparisons"][switch["id"]]["later_share"]
+    assert held == pytest.approx((GONE - SHIPPED) / 168)
+    assert result["cause_event_id"] == switch["id"]
+    assert _explained(result, switch) >= 0.9
+    states = {row["event_id"]: row["state"] for row in result["sources"]}
+    assert states[switch["id"]] == explain.CAUSE

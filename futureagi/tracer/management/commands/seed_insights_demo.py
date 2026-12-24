@@ -3807,7 +3807,11 @@ def read_explanation_live(
     peers = compare.prompt_peers(project, str(cause["ref"]))
     read = None
     if peers is not None:
-        read = topic_compare.compare_change(project, metric, since, until, cause, peers)
+        followers = explanations._followers(explanation, cause, [], peers)
+        after = explanations._held_over(explanation, cause, followers)
+        read = topic_compare.compare_change(
+            project, metric, since, until, cause, peers, after, followers
+        )
     comparisons = dict(result.get("comparisons") or {})
     if read is not None and read["days"]:
         comparisons[cause_id] = read
