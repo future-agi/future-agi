@@ -321,6 +321,10 @@ async function readChart(page: Page): Promise<Chart | null> {
           }),
       })),
     };
+  }).catch((error: Error) => {
+    // Read while the page still changed its address: not there yet either.
+    if (/Execution context was destroyed/.test(error.message)) return null;
+    throw error;
   });
   if (!raw) return null;
   return {
