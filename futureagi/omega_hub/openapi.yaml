@@ -901,7 +901,7 @@ paths:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/submissions/{submissionId}/withdraw:
     post:
-      summary: Withdraw (received, checking or in_review)
+      summary: Withdraw (received, checking, in_review or check_error)
       tags:
         - publishing
       security:
@@ -1241,7 +1241,7 @@ paths:
               $ref: "#/components/schemas/Decision"
   /omega-hub/v1/review/submissions/{submissionId}/recheck:
     post:
-      summary: Queue a new check job (in_review or check_error)
+      summary: Queue a new check job (in_review or check_error); 503 while no checker is running
       tags: *id003
       security:
         - bearerJwt: []
