@@ -28,7 +28,7 @@ import {
   displayUrl,
   relativeTime,
 } from "../lib/format";
-import { deleteFailureOf, holdOf } from "../lib/holdState";
+import { deleteFailureOf, holdOf, startWaitOf } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
 import { observeLinkState } from "../lib/runMetrics";
@@ -104,7 +104,7 @@ function UrlLink({ deployment }) {
 
 UrlLink.propTypes = { deployment: PropTypes.object.isRequired };
 
-function NameCell({ deployment, tabIndex }) {
+function NameCell({ deployment, tabIndex, wrap = false }) {
   return (
     <Box sx={{ minWidth: 0 }}>
       <Link
@@ -117,8 +117,8 @@ function NameCell({ deployment, tabIndex }) {
         typography="s1"
         fontWeight="fontWeightMedium"
         color="text.primary"
-        sx={{ display: "block" }}
-        noWrap
+        sx={{ display: "block", overflowWrap: "anywhere" }}
+        noWrap={!wrap}
       >
         {deployment.name}
       </Link>
@@ -132,13 +132,15 @@ function NameCell({ deployment, tabIndex }) {
 NameCell.propTypes = {
   deployment: PropTypes.object.isRequired,
   tabIndex: PropTypes.number,
+  wrap: PropTypes.bool,
 };
 
 /**
  * The status. "Not fully deleted", with the reason as its title, when a delete
  * failed and the agent does not run; when it runs on, or is paused or stopped,
- * that comes under its status. Under Paused also: that the last change failed,
- * which the word hides.
+ * that comes under its status. An agent that is down and that the server starts
+ * again has the server's words as its title. Under Paused also: that the last
+ * change failed, which the word hides.
  */
 function StatusCell({ deployment }) {
   const failure = deleteFailureOf(deployment);
@@ -152,7 +154,7 @@ function StatusCell({ deployment }) {
   }
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
-      <Box>
+      <Box title={startWaitOf(deployment) ?? undefined}>
         <StatusChip
           status={deployment.status}
           hostOnly={isHostOnly(deployment)}
@@ -222,8 +224,16 @@ function DeploymentCard({ deployment, metrics, onManage, onOpen }) {
           "& > *:not(:first-of-type), & [data-status]": { flexShrink: 0 },
         }}
       >
-        <NameCell deployment={deployment} tabIndex={-1} />
-        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 0.5 }}>
+        <NameCell deployment={deployment} tabIndex={-1} wrap />
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: 0.5,
+            // A long status goes on in a second line, as a long name does.
+            maxWidth: "60%",
+          }}
+        >
           <StatusCell deployment={deployment} />
           <ManageMenu deployment={deployment} compact onChoose={onManage} />
         </Box>

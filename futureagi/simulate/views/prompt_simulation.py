@@ -353,6 +353,7 @@ class PromptSimulationListCreateView(APIView):
                                     ),
                                     model=eval_config_data.get("model", None),
                                     eval_group=eval_group,
+                                    kb_id_id=eval_config_data.get("kb_id") or None,
                                 )
                             except EvalTemplate.DoesNotExist:
                                 continue

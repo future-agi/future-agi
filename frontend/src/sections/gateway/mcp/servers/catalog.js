@@ -4,7 +4,7 @@
 
 import {
   getMCPServerId,
-  getMCPServerToolCount,
+  knownToolCount,
   serverHealth,
   urlHost,
 } from "../utils";
@@ -52,7 +52,7 @@ export function serverRows(
   mcp,
   status,
   vaultRows = [],
-  { statusRead = true } = {},
+  { statusRead = true, tools } = {},
 ) {
   const servers =
     mcp?.servers && typeof mcp.servers === "object" ? mcp.servers : {};
@@ -75,7 +75,7 @@ export function serverRows(
         health: serverHealth(live, config, { statusRead }),
         live,
         // Unknown (null) while the status read fails, not 0.
-        toolCount: live ? getMCPServerToolCount(live) : statusRead ? 0 : null,
+        toolCount: live ? knownToolCount(live, tools) : statusRead ? 0 : null,
         lastError: live?.last_error || "",
         era: live?.era || config.era || "",
         lastRefreshed: live?.last_refreshed_at || "",

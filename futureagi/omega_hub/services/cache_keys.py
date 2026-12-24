@@ -4,13 +4,16 @@ import uuid
 from collections.abc import Callable
 from typing import TypeVar
 
+import structlog
 from django.core.cache import cache
 from django.db import transaction
 
-EXPORT = "omega_hub:export"
+logger = structlog.get_logger(__name__)
+
+EXPORT = "omega_hub:export_packed"
 BLOCKLIST = "omega_hub:blocklist"
 TRENDING = "omega_hub:trending"
-CODE_HASHES = "omega_hub:code_hashes"
+CODE_HASHES = "omega_hub:code_hashes_by_ref"
 KEPT_SECONDS = 300
 T = TypeVar("T")
 
@@ -32,7 +35,12 @@ def kept(name: str, build: Callable[[], T]) -> T:
     if held is not None and held[0] == mark:
         return held[1]
     copy = build()
-    cache.set(_copy(name), (mark, copy), KEPT_SECONDS)
+    try:
+        cache.set(_copy(name), (mark, copy), KEPT_SECONDS)
+    except Exception as exc:  # noqa: BLE001 - too large to keep is still a good answer
+        logger.warning(
+            "omega_hub_copy_not_kept", copy=name, error=exc.__class__.__name__
+        )
     return copy
 
 
