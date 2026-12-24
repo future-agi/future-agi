@@ -204,40 +204,43 @@ func TestModelLimitSetForOneNameAndTheOther(t *testing.T) {
 // count each, and a limit set for that name holds for the one OpenRouter lists.
 func TestModelLimitKeepsAModelOfAnotherProviderApart(t *testing.T) {
 	ctx := context.Background()
-	atOpenRouter := func() *models.RequestContext { return modelNameRC("openai/gpt-4o", "openrouter", "") }
-	atOpenAI := func() *models.RequestContext { return modelNameRC("gpt-4o", "openai", "") }
-	listing := func(_, model string) []string {
-		return map[string][]string{"openai/gpt-4o": {"openrouter"}, "gpt-4o": {"openai"}}[model]
-	}
 	type limits = map[string]*tenant.RateLimitBucket
-	for _, tc := range []struct {
-		name       string
-		rl         tenant.RateLimitConfig
-		openAIFree bool // no limit holds for the model of openai
-	}{
-		{"requests", tenant.RateLimitConfig{PerModelRPM: 1}, false},
-		{"tokens", tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{TPM: 10}}}, false},
-		{"requests at the same time", tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{MaxConcurrent: 1}}}, false},
-		{"a limit for the name both can mean", tenant.RateLimitConfig{Models: limits{"openai/gpt-4o": {RPM: 1}}}, true},
-	} {
-		for _, openAIFirst := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/openai first=%t", tc.name, openAIFirst), func(t *testing.T) {
-				p := modelNamePlugin(t, &tc.rl)
-				p.SetModelProviders(listing)
-				first, second := atOpenRouter, atOpenAI
-				if openAIFirst {
-					first, second = second, first
-				}
-				a, b := first(), second()
-				r7Allowed(t, "first", p.ProcessRequest(ctx, a))
-				r7Allowed(t, "second, of the other provider", p.ProcessRequest(ctx, b))
-				if p.ProcessRequest(ctx, atOpenRouter()).Error == nil {
-					t.Error("openrouter again: allowed, want refused")
-				}
-				if free := p.ProcessRequest(ctx, atOpenAI()).Error == nil; free != tc.openAIFree {
-					t.Errorf("openai again: allowed %t, want %t", free, tc.openAIFree)
-				}
-			})
+	for _, direct := range []struct{ provider, model string }{{"openai", "gpt-4o"}, {"deepseek", "deepseek-r1"}} {
+		full := direct.provider + "/" + direct.model
+		atOpenRouter := func() *models.RequestContext { return modelNameRC(full, "openrouter", "") }
+		atDirect := func() *models.RequestContext { return modelNameRC(direct.model, direct.provider, "") }
+		listing := func(_, model string) []string {
+			return map[string][]string{full: {"openrouter"}, direct.model: {direct.provider}}[model]
+		}
+		for _, tc := range []struct {
+			name       string
+			rl         tenant.RateLimitConfig
+			directFree bool // no limit holds for the model at the direct provider
+		}{
+			{"requests", tenant.RateLimitConfig{PerModelRPM: 1}, false},
+			{"tokens", tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{TPM: 10}}}, false},
+			{"requests at the same time", tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{MaxConcurrent: 1}}}, false},
+			{"a limit for the name both can mean", tenant.RateLimitConfig{Models: limits{full: {RPM: 1}}}, true},
+		} {
+			for _, directFirst := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/direct first=%t", direct.provider, tc.name, directFirst), func(t *testing.T) {
+					p := modelNamePlugin(t, &tc.rl)
+					p.SetModelProviders(listing)
+					first, second := atOpenRouter, atDirect
+					if directFirst {
+						first, second = second, first
+					}
+					a, b := first(), second()
+					r7Allowed(t, "first", p.ProcessRequest(ctx, a))
+					r7Allowed(t, "second, of the other provider", p.ProcessRequest(ctx, b))
+					if p.ProcessRequest(ctx, atOpenRouter()).Error == nil {
+						t.Error("openrouter again: allowed, want refused")
+					}
+					if free := p.ProcessRequest(ctx, atDirect()).Error == nil; free != tc.directFree {
+						t.Errorf("%s again: allowed %t, want %t", direct.provider, free, tc.directFree)
+					}
+				})
+			}
 		}
 	}
 }
