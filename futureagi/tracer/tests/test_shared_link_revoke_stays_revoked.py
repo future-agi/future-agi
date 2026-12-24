@@ -7,12 +7,12 @@ from tracer.views.shared_link import SharedLinkViewSet
 
 
 def _link(**extra):
-    base = dict(
-        resource_type="dashboard",
-        is_active=True,
-        revoked_at=None,
-        save=MagicMock(),
-    )
+    base = {
+        "resource_type": "dashboard",
+        "is_active": True,
+        "revoked_at": None,
+        "save": MagicMock(),
+    }
     base.update(extra)
     return SimpleNamespace(**base)
 
@@ -53,9 +53,7 @@ def test_update_is_refused_when_revoked_at_is_set():
 def test_update_still_works_for_an_active_link():
     link = _link(access_type="restricted")
     request = SimpleNamespace(user=None, data={"access_type": "public"})
-    with patch(
-        "tracer.views.shared_link.SharedLinkDetailSerializer"
-    ) as detail:
+    with patch("tracer.views.shared_link.SharedLinkDetailSerializer") as detail:
         detail.return_value.data = {}
         response = _view(link).partial_update(request)
     assert response.status_code == 200
