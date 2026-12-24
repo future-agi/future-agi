@@ -162,6 +162,28 @@ describe("settings that were made through the API", () => {
     });
   });
 
+  it("can't be saved without it while a field has to be put right first", async () => {
+    const api = await open({ runtime: "runsc", maxActive: 5 });
+    api.saveSettings.mockRejectedValue(
+      new OmegaError({
+        state: OMEGA_STATE.ERROR,
+        status: 400,
+        message: "This OCI runtime is not offered on this deployment.",
+        detail: { field: "runtime" },
+      }),
+    );
+    limitRunning("9");
+    fireEvent.click(screen.getByTestId("sandbox-settings-save"));
+    const without = await screen.findByTestId("sandbox-settings-save-without");
+    await waitFor(() => expect(without).toBeEnabled());
+    // Nobody else changed anything, so the page must not say so.
+    limitRunning("0");
+    expect(without).toBeDisabled();
+    expect(screen.getByTestId("sandbox-settings-save")).toBeDisabled();
+    limitRunning("8");
+    expect(without).toBeEnabled();
+  });
+
   it("forgets such a refusal when the changes are reset", async () => {
     const api = await open({ runtime: "runsc", maxActive: 5 });
     api.saveSettings.mockRejectedValue(

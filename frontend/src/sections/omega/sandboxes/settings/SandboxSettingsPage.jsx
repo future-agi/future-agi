@@ -538,6 +538,7 @@ function SettingsForm({ view, onCheckAgain }) {
   }, [hash]);
 
   const errors = validateSettings(form, view);
+  const invalid = Object.keys(errors).length > 0;
   const limit = commandLimit(view);
   const { maxActiveCeiling, clampedByDeployment } =
     effectiveMaxActiveCeiling(view);
@@ -896,7 +897,7 @@ function SettingsForm({ view, onCheckAgain }) {
               <Button
                 size="small"
                 color="inherit"
-                disabled={saving}
+                disabled={saving || invalid}
                 onClick={() => save(error.hidden)}
                 data-testid="sandbox-settings-save-without"
               >
@@ -926,7 +927,7 @@ function SettingsForm({ view, onCheckAgain }) {
             variant="contained"
             color="primary"
             loading={saving}
-            disabled={!dirty || Object.keys(errors).length > 0}
+            disabled={!dirty || invalid}
             onClick={() => save()}
             data-testid="sandbox-settings-save"
           >
