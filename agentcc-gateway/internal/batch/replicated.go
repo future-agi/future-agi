@@ -1239,6 +1239,12 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		return existing, nil
 	}
 
+	if p.disk == nil && p.refuses(b.OrgID) {
+		p.batches.CompareAndDelete(b.ID, b)
+		cancel()
+		return nil, errOrgRemoved
+	}
+
 	// Re-check expiredKeys after winning LoadOrStore to close the TOCTOU window
 	// where evictExpiredLocal stored the tombstone and deleted the old batch
 	// between our initial Load and LoadOrStore.

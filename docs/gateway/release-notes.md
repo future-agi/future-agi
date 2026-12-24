@@ -1650,9 +1650,11 @@ check the stop time of the container.
   under an idempotency key may no longer be found after the list of keys has
   changed, and a retry can then run it again.
 - `GET /-/config` shows `batch.storage` as `disk`.
-- `DELETE /-/orgs/{org_id}/stored-content` does not remove batches. They go at
-  their `expires_at`, wherever they are kept, and the answer now names them
-  under `expiring`.
+- When an organization is erased (`DELETE /-/orgs/{org_id}/stored-content`), the
+  gateway stops its batches and removes them with their results, from the folder
+  and from memory. The answer has their number in `batches`. For an hour the
+  gateway takes no new ones of it. With Redis they go at their `expires_at`, and
+  the answer names them under `expiring`.
 
 Proof: `TestAFinishedBatchReadsTheSameAfterAKill`,
 `TestABatchThatAKillCutKeepsTheResultsItHad`,
@@ -1663,7 +1665,10 @@ Proof: `TestAFinishedBatchReadsTheSameAfterAKill`,
 `TestAStoredBatchStaysWithItsKeyWhenTheKeyListChanges`,
 `TestAReplicatedBatchBelongsToTheValueOfItsKey`,
 `TestStateDirKeepsBatchesOverARestart`,
-`TestStateDirKeepsFilesWithoutItsBatchFolder`.
+`TestStateDirKeepsFilesWithoutItsBatchFolder`,
+`TestRemoveOrgLeavesNoBatchOfIt`, `TestNoSubmitOutlivesTheRemovalOfItsOrg`,
+`TestRemoveOrgLooksAtTheFilesWithoutABatch`,
+`TestStoredContentWithAFolderForBatchesThatIsNotInUse`.
 
 **Who notices:** a client that read a batch of before the restart: it now gets
 an answer, not 404. **What to do:** when a batch has the
