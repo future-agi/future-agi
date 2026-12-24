@@ -1245,23 +1245,13 @@ def test_scale_stack_marker_view_returns_404_unless_scale_flag_set(
     fake_tfc_urls = types.ModuleType("tfc.urls")
     fake_tfc_urls.urlpatterns = []  # type: ignore[attr-defined]
 
-    fake_tfc_google = types.ModuleType("tfc.views.e2e_google")
-    for attr in (
-        "BillingV2AddonView",
-        "BillingV2EmptyListView",
-        "BillingV2FixtureStateView",
-        "BillingV2OverviewView",
-        "BillingV2PaymentMethodsView",
-        "BillingV2PlansView",
-        "BillingV2PreviewView",
-        "BillingV2UpgradeView",
-        "CloudBillingFixtureUsageView",
-        "FreshSignupSetupChecksView",
-        "GoogleFixtureDeploymentInfoView",
-    ):
-        setattr(fake_tfc_google, attr, _FakeView)
-    fake_tfc_google.billing_v2_checkout = lambda _req: None  # type: ignore[attr-defined]
-    fake_tfc_google.fresh_signup = lambda _req: None  # type: ignore[attr-defined]
+    class _FakeE2EGoogleModule(types.ModuleType):
+        def __getattr__(self, name: str) -> Any:
+            if name.endswith("View"):
+                return _FakeView
+            return lambda _req: None
+
+    fake_tfc_google = _FakeE2EGoogleModule("tfc.views.e2e_google")
 
     for mod_name, mod_obj in (
         ("django", fake_django),
