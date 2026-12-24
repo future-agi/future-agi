@@ -83,7 +83,9 @@ def rename_publisher(user, publisher: Publisher, *, to_handle, note) -> Publishe
         )
     check_handle(to_handle)
     old = publisher.handle
-    for entry in Entry.objects.filter(publisher=publisher):
+    # Locked before the handle changes: whoever holds one of them now needs the publisher to finish.
+    entries = Entry.objects.select_for_update().filter(publisher=publisher)
+    for entry in entries.order_by("pk"):
         EntryRedirect.objects.create(
             from_publisher_handle=old,
             from_name=entry.name,
