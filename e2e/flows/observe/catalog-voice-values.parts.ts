@@ -827,8 +827,13 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       }
       for (const name of [routeKey, childKey]) await searchStep(name, () => completePropertySearch(name, 'attribute'));
       await test.step('close the property picker', async () => {
-        await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
-        await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
+        // Press Escape again only while a layer is still open, so a press made before
+        // focus returned to the picker is repeated instead of lost.
+        const basicTab = page.getByRole('tab', { name: 'Basic', exact: true });
+        await expect(async () => {
+          if (await basicTab.isVisible()) await page.keyboard.press('Escape');
+          await expect(basicTab).toBeHidden({ timeout: 2_000 });
+        }).toPass({ timeout: UI_READY });
       }, { timeout: UI_READY });
       await Promise.all(pending);
       const discovery = captures.slice(mark).filter(c => c.path === METRICS && c.query.project_ids === primary.id && String(c.query.cursor_mode) === 'true');

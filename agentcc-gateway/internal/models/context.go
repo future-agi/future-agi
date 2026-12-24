@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1023,6 +1024,15 @@ func (rc *RequestContext) SetResponseHeader(name, value string) {
 		}
 	}
 	rc.responseHeaders = append(rc.responseHeaders, ResponseHeader{Name: name, Value: value})
+}
+
+// DeleteResponseHeader removes a header set with SetResponseHeader.
+func (rc *RequestContext) DeleteResponseHeader(name string) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	rc.responseHeaders = slices.DeleteFunc(rc.responseHeaders, func(h ResponseHeader) bool {
+		return strings.EqualFold(h.Name, name)
+	})
 }
 
 // ResponseHeaders returns a copy of the headers set with SetResponseHeader, in

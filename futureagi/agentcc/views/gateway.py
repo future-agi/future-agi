@@ -170,6 +170,7 @@ from agentcc.services.config_push import (
     kept_extra_config_secrets,
     lock_org_payload,
     measure_org_payload,
+    provider_left_out_reason,
     provider_write_error,
     push_all_org_configs_activity,
     push_only_secret_paths,
@@ -1360,6 +1361,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             for int_key in (
                                 "default_max_concurrency",
                                 "max_body_bytes",
+                                "result_retention_s",
                             ):
                                 val = raw_batch.get(int_key)
                                 if isinstance(val, int) and not isinstance(val, bool):
@@ -3340,6 +3342,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         "api_format": cred.api_format,
                         "models": cred.models_list,
                         "workspace_id": cred.workspace_id,
+                        "left_out_reason": provider_left_out_reason(cred),
                     }
 
             gateway_health = {}
@@ -3400,8 +3403,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     status = "degraded"
                 else:
                     status = "healthy"
+                left_out_reason = creds["left_out_reason"]
+                push_state = {"pushed": left_out_reason is None}
+                if left_out_reason:
+                    push_state["status_reason"] = left_out_reason
                 merged.append(
                     {
+                        **push_state,
                         "id": pid,
                         "name": pid,
                         "status": status,

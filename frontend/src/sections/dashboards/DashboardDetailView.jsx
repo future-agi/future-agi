@@ -850,7 +850,7 @@ export default function DashboardDetailView() {
   // Global date filter — restore from URL so returning from widget editor
   // preserves the previously selected preset and, for a custom range, its
   // exact bounds.
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [datePreset, setDatePreset] = useState(
     () => searchParams.get("timePreset") || null,
   );
@@ -859,6 +859,27 @@ export default function DashboardDetailView() {
   const [customDateRange, setCustomDateRange] = useState(() =>
     dashboardCustomDates(searchParams),
   );
+  const datePresetRef = useRef(datePreset);
+  const customDateRangeRef = useRef(customDateRange);
+  datePresetRef.current = datePreset;
+  customDateRangeRef.current = customDateRange;
+
+  const syncTimeSearchParams = (preset, range = customDateRangeRef.current) => {
+    const nextTimeParams = new URLSearchParams(
+      dashboardTimeSearch(preset, range),
+    );
+    setSearchParams?.(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("timePreset");
+        next.delete("custom_start");
+        next.delete("custom_end");
+        nextTimeParams.forEach((value, key) => next.set(key, value));
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const calendarDates = useMemo(
     () => dashboardDisplayDates(customDateRange),
     [customDateRange],
@@ -883,7 +904,9 @@ export default function DashboardDetailView() {
   useEffect(() => () => clearTimeout(presetTimerRef.current), []);
 
   const selectDatePreset = (preset) => {
+    datePresetRef.current = preset;
     setDatePreset(preset);
+    syncTimeSearchParams(preset);
     clearTimeout(presetTimerRef.current);
     presetTimerRef.current = setTimeout(
       () => setAppliedDatePreset(preset),
@@ -893,14 +916,18 @@ export default function DashboardDetailView() {
 
   const restoreSavedWindow = () => {
     clearTimeout(presetTimerRef.current);
+    datePresetRef.current = null;
     setDatePreset(null);
     setAppliedDatePreset(null);
+    syncTimeSearchParams(null);
   };
 
   const applyCustomDatePreset = () => {
     clearTimeout(presetTimerRef.current);
+    datePresetRef.current = "custom";
     setDatePreset("custom");
     setAppliedDatePreset("custom");
+    syncTimeSearchParams("custom", customDateRangeRef.current);
   };
 
   const globalDateRange = useMemo(
@@ -1326,10 +1353,23 @@ export default function DashboardDetailView() {
     [dashboardId, widgets, reorderWidgets],
   );
 
+  const addingToRowRef = useRef(false);
+  const [isAddingRow, setIsAddingRow] = useState(false);
+
   const handleAddToRow = useCallback(
     async (rowIdx) => {
+      if (
+        addingToRowRef.current ||
+        createWidget.isPending ||
+        reorderWidgets.isPending
+      ) {
+        return;
+      }
       const row = rows[rowIdx];
       if (!row || row.length >= 4) return;
+
+      addingToRowRef.current = true;
+      setIsAddingRow(true);
 
       // Compute new widget width — redistribute evenly
       const newCount = row.length + 1;
@@ -1387,6 +1427,9 @@ export default function DashboardDetailView() {
         navigate(widgetEditorPath(dashboardId, newWidgetId, timeQuery));
       } catch (err) {
         // error handled silently
+      } finally {
+        addingToRowRef.current = false;
+        setIsAddingRow(false);
       }
     },
     [dashboardId, rows, createWidget, reorderWidgets, navigate, timeQuery],
@@ -1660,7 +1703,12 @@ export default function DashboardDetailView() {
               // Store the bounds as given, not as Dates: an unchanged
               // selection comes back with its exact wire bounds.
               if (filter?.[0] && filter?.[1]) {
-                setCustomDateRange([filter[0], filter[1]]);
+                const nextRange = [filter[0], filter[1]];
+                customDateRangeRef.current = nextRange;
+                setCustomDateRange(nextRange);
+                if (datePresetRef.current === "custom") {
+                  syncTimeSearchParams("custom", nextRange);
+                }
               }
             }}
             setDateOption={applyCustomDatePreset}
@@ -1856,11 +1904,18 @@ export default function DashboardDetailView() {
                       {/* Add-to-row button */}
                       {!activeWidget && row.length < 4 && !isReadOnly && (
                         <Tooltip title="Add widget to row" placement="left">
-                          <IconButton
-                            className="row-add-btn"
-                            size="small"
-                            onClick={() => handleAddToRow(rowIdx)}
-                            sx={{
+                          <span>
+                            <IconButton
+                              aria-label="Add widget to row"
+                              className="row-add-btn"
+                              size="small"
+                              disabled={Boolean(
+                                isAddingRow ||
+                                  createWidget.isPending ||
+                                  reorderWidgets.isPending,
+                              )}
+                              onClick={() => handleAddToRow(rowIdx)}
+                              sx={{
                               position: "absolute",
                               left: 6,
                               top: "50%",
@@ -1878,8 +1933,9 @@ export default function DashboardDetailView() {
                               },
                             }}
                           >
-                            <Iconify icon="solar:add-linear" width={13} />
-                          </IconButton>
+                              <Iconify icon="solar:add-linear" width={13} />
+                            </IconButton>
+                          </span>
                         </Tooltip>
                       )}
 
