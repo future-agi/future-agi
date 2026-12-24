@@ -11,11 +11,11 @@ import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import useCardLayout from "../components/useCardLayout";
 import { formatMs } from "../logs/logStatus";
 import { EMPTY, costTotal } from "../utils/formatters";
-import { isManagedMode, providerLabel } from "../utils/providerLabel";
-import { providerDisplayName } from "../providers/providerDisplayName";
+import { providerLabel } from "../utils/providerLabel";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredModelsNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 
 // Models side by side over the range: one dense, sortable grid (the user
@@ -69,11 +69,7 @@ const costOrUnknown = (value, row) =>
 // The provider a row shows: "Future AGI" for a managed row, from its billing
 // mode, never from the provider's name; non-managed rows show the brand name
 // for known provider IDs and the saved ID otherwise.
-const shownProvider = (row) => {
-  const raw = providerLabel(row?.provider, row?.billing_mode);
-  if (!raw || isManagedMode(row?.billing_mode)) return raw;
-  return providerDisplayName({ name: raw });
-};
+const shownProvider = (row) => providerLabel(row?.provider, row?.billing_mode);
 
 function Clipped({ value }) {
   return (
@@ -280,6 +276,7 @@ export default function ModelComparison({
   );
 
   const models = useMemo(() => data?.models ?? [], [data]);
+  const note = isPlaceholderData ? null : unstoredModelsNote(models);
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return models;
@@ -310,7 +307,7 @@ export default function ModelComparison({
       />
       <Typography typography="s2" color="text.secondary">
         Provider shows the most common provider for each row; metrics include
-        all providers.
+        all providers.{note && ` ${note}`}
       </Typography>
       {/* Cache off is said once, under the page's Cache hit rate figure,
           and in the Cache hits column's tooltip. */}

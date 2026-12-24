@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"reflect"
 	"sort"
@@ -35,8 +34,7 @@ func enforceCallerMetadata(r *http.Request, registration RouteInspection, key *a
 	// Multipart/audio bodies are left untouched; callers use the metadata header.
 	contentType := strings.ToLower(r.Header.Get("Content-Type"))
 	if r.Body != nil && (contentType == "" || strings.Contains(contentType, "json")) {
-		original := r.Body
-		body, err := io.ReadAll(io.LimitReader(original, maxBodySize+1))
+		body, err := peekBody(r, maxBodySize)
 		// Preserve the handler's body error/size policy. Replaying a partial
 		// read after an I/O error could turn truncated input into a valid call.
 		if err != nil {
@@ -45,7 +43,6 @@ func enforceCallerMetadata(r *http.Request, registration RouteInspection, key *a
 		if int64(len(body)) > maxBodySize {
 			return "", &models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "request_too_large", Message: fmt.Sprintf("Request body exceeds maximum size of %d bytes", maxBodySize)}
 		}
-		r.Body = &metadataReplayBody{Reader: bytes.NewReader(body), Closer: original}
 		var envelope struct {
 			Metadata json.RawMessage `json:"metadata"`
 			Model    string          `json:"model"`
@@ -83,11 +80,6 @@ func enforceCallerMetadata(r *http.Request, registration RouteInspection, key *a
 		return reason, &models.APIError{Status: http.StatusBadRequest, Type: models.ErrTypeInvalidRequest, Code: "metadata_required", Message: reason}
 	}
 	return reason, nil
-}
-
-type metadataReplayBody struct {
-	io.Reader
-	io.Closer
 }
 
 // Raw caller values retain JSON types; key defaults and internal metadata never

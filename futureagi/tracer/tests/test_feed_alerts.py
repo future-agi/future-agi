@@ -304,8 +304,33 @@ def test_rule_serializer_exposes_typed_thresholds():
     )
     data = rules.serialize_rule(rule)
     assert data["occurrence_threshold"] == 7
+    assert data["project_name"] is None
     assert "severity_threshold" not in data
     assert "trigger_value" not in data
+
+
+def test_rule_serializer_exposes_project_name():
+    project_id = uuid.uuid4()
+    rule = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Project scoped alert",
+        enabled=True,
+        project_id=project_id,
+        project=SimpleNamespace(name="Checkout bot"),
+        trigger_type=FeedAlertTrigger.NEW_ISSUE,
+        trigger_value=None,
+        filters={},
+        slack_connection_id=uuid.uuid4(),
+        slack_channel_id="C0123456789",
+        slack_channel_name="production-alerts",
+        cooldown_seconds=300,
+        last_triggered_at=None,
+        created_at=timezone.now(),
+        updated_at=timezone.now(),
+    )
+    data = rules.serialize_rule(rule)
+    assert data["project_id"] == str(project_id)
+    assert data["project_name"] == "Checkout bot"
 
 
 def test_rule_serializer_maps_occurrence_threshold_to_stored_value(monkeypatch):
@@ -937,10 +962,13 @@ class TestCentralAlertAPI:
         assert created.status_code == status.HTTP_201_CREATED
         alert_id = created.json()["result"]["id"]
         assert created.json()["result"]["severity_threshold"] == "high"
+        assert created.json()["result"]["project_name"] == observe_project.name
 
         listed = auth_client.get("/tracer/alerts/?kind=error_feed")
         assert listed.status_code == status.HTTP_200_OK
-        assert [row["id"] for row in listed.json()["result"]["alerts"]] == [alert_id]
+        listed_alerts = listed.json()["result"]["alerts"]
+        assert [row["id"] for row in listed_alerts] == [alert_id]
+        assert listed_alerts[0]["project_name"] == observe_project.name
 
         threshold_update = auth_client.patch(
             f"/tracer/alerts/error_feed/{alert_id}/",

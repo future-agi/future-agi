@@ -151,6 +151,7 @@ func main() {
 
 	// Create tenant store (per-org config isolation).
 	tenantStore := tenant.NewStore()
+	tenantStore.SetOrgSyncMaxBytes(cfg.ControlPlane.EffectiveOrgSyncMaxBytes())
 
 	// Initialize shared Redis client for multi-replica state (rate limits,
 	// budgets, credits, run charges, batches, cluster) and run one durability
@@ -264,6 +265,7 @@ func main() {
 			"interval", cfg.ControlPlane.SyncInterval.String(),
 			"startup_sync", cfg.ControlPlane.SyncOnStartup,
 			"key_sync_grace", cfg.ControlPlane.EffectiveKeySyncGrace().String(),
+			"org_sync_max_bytes", cfg.ControlPlane.EffectiveOrgSyncMaxBytes(),
 		)
 	}
 
@@ -423,7 +425,6 @@ func main() {
 			cachePlugin.SetSemanticStore(semBackend)
 			slog.Info("semantic cache enabled",
 				"backend", cfg.Cache.Semantic.Backend,
-				"threshold", cfg.Cache.Semantic.Threshold,
 				"dims", cfg.Cache.Semantic.Dimensions,
 			)
 		}
@@ -669,6 +670,12 @@ func main() {
 	}
 
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
+	if stateRoot := openStateDir(lifetime, cfg, redisClient); stateRoot != nil {
+		if err := srv.UseStateDir(stateRoot); err != nil {
+			slog.Error(stateDirUnusable, "error", err)
+			slog.Warn(stateInMemoryWarning)
+		}
+	}
 	srv.SetCatalogue(catalogue)
 	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })
 	// otelPlugin is nil when OTel is off; (*Plugin).Dropped is nil-safe and
@@ -758,6 +765,9 @@ func main() {
 	})
 
 	// The wiring that needs the running server, in wiringOrder.
+	if alertingPlugin != nil {
+		wiring.alertSender = alertingPlugin.Sender()
+	}
 	wiring.metrics = metricsRegistry
 	wiring.engine, wiring.server, wiring.handlers, wiring.ctx = engine, srv, srv.Handlers(), syncCtxBg
 	if err := wiring.startServerWiring(); err != nil {
@@ -831,6 +841,10 @@ func main() {
 
 		// Stop control plane sync and the spend seed.
 		syncCancelBg()
+		// From here on requests stop because the gateway does.
+		if alertingPlugin != nil {
+			alertingPlugin.StopQuiet()
+		}
 
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer cancel()
@@ -849,6 +863,8 @@ func main() {
 		}
 		if alertingPlugin != nil {
 			targets.closeAlerts = alertingPlugin.Close
+		} else if wiring.alertSender != nil {
+			targets.closeAlerts = wiring.alertSender.Close
 		}
 		if auditPlugin != nil {
 			targets.closeAudit = auditPlugin.Close
@@ -1803,7 +1819,12 @@ func buildAlertingPlugin(cfg *config.Config, tenantStore *tenant.Store) (*alertp
 	} else {
 		slog.Info("alerting enabled", "scope", "org", "node_rules", false)
 	}
-	return alertplugin.New(alertManager, cfg.Alerting.Enabled, tenantStore, alertEgress), nil
+	plugin := alertplugin.New(alertManager, cfg.Alerting.Enabled, tenantStore, alertEgress)
+	// Without Redis this gateway is the only one, and counts every request.
+	if !cfg.Redis.Enabled {
+		plugin.WatchQuiet(alertplugin.QuietInterval)
+	}
+	return plugin, nil
 }
 
 // chainOrgInvalidators returns one org-config-change callback that runs each
@@ -1855,10 +1876,11 @@ func orgSectionsEnforced(plugins []pipeline.Plugin, cfg *config.Config) []string
 
 // warnUnbuiltOptions logs one startup warning naming each configured option
 // this build does not act on: an audit sink of type file or webhook (only the
-// stdout sink is written) and cluster.redis_url (cluster membership is
-// per node and the URL is never read). Those configs still start; the
-// warning names the option, never its value (a sink URL or a Redis URL can
-// carry a credential).
+// stdout sink is written), cluster.redis_url (cluster membership is per node
+// and the URL is never read) and the ones config.UnappliedSettings names.
+// Those configs still start; the warning names the option, never its value (a
+// sink URL or a Redis URL can carry a credential). The ones that limit or
+// protect something never get here: config.Validate refuses them.
 func warnUnbuiltOptions(cfg *config.Config) {
 	var unused []string
 	for i, sink := range cfg.Audit.Sinks {
@@ -1869,6 +1891,7 @@ func warnUnbuiltOptions(cfg *config.Config) {
 	if cfg.Cluster.RedisURL != "" {
 		unused = append(unused, "cluster.redis_url (cluster membership is per node; the URL is not read)")
 	}
+	unused = append(unused, cfg.UnappliedSettings()...)
 	if len(unused) > 0 {
 		slog.Warn("configured options not used by this build", "options", unused)
 	}

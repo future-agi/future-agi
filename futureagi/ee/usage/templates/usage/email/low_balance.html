@@ -2,10 +2,10 @@
 <html lang="en">
   <head><meta charset="utf-8"><title>Low credit balance</title></head>
   <body>
-    <p>The AI Gateway credit balance for {{ organization_name }} has fallen below your ${{ threshold_usd }} USD alert threshold.</p>
-    <p>The settled balance at the time of this alert was ${{ balance_usd }} USD. Requests may stop when available credit runs out.</p>
+    <p>The AI Gateway credit balance for {{ organization_name }} is below ${{ threshold_usd }} USD, {% if is_default %}which is 20% of your last top-up, or of your last credit grant if you never topped up{% else %}the alert level set in Billing{% endif %}.</p>
+    <p>The settled balance at the time of this alert was ${{ balance_usd }} USD. Requests to Future AGI models stop when the credit runs out. Requests through your own provider keys go on.</p>
     <p><a href="{{ base_url }}/dashboard/settings/billing#ai-gateway-credits">Review your balance in Settings &gt; Billing</a></p>
     <p>{{ base_url }}/dashboard/settings/billing#ai-gateway-credits</p>
-    <p>You received this email because you are an organization Owner or Admin. Change or clear the low-balance alert threshold in Billing to update this preference.</p>
+    <p>You received this email because you are an organization Owner or Admin. To change the level or turn this email off, edit the low-balance settings in Billing.</p>
   </body>
 </html>

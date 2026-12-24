@@ -5,7 +5,6 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
-import InputAdornment from "@mui/material/InputAdornment";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
@@ -16,11 +15,12 @@ import { switchoverSentence } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import DeployIcon from "../components/DeployIcon";
-import ObserveTracingSection from "../components/ObserveTracingSection";
 import ScalingControlsSection from "../components/ScalingControlsSection";
-import { DEFAULT_TRACING, defaultScalingForPlan } from "../lib/scalingTracing";
-import { useDeploymentPlan } from "../lib/useDeploymentPlan";
+import { DEFAULT_TRACING, tracesProjectOf } from "../lib/scalingTracing";
+import ExistingVariables from "./ExistingVariables";
 import SecretsField from "./SecretsField";
+import TracingField from "./TracingField";
+import ValueField from "./ValueField";
 
 const SECRETS_HINT =
   "Picked by name from this workspace's vault and injected when the revision starts. Values are never shown here or stored with the deployment.";
@@ -88,46 +88,15 @@ function EnvRows({ rows, problems, onChange }) {
               "& input": { fontFamily: "monospace" },
             }}
           />
-          <TextField
-            size="small"
-            type={visibleIndex === index ? "text" : "password"}
-            placeholder="value"
+          <ValueField
+            label={`Variable ${index + 1} value`}
+            subject={`variable ${index + 1} value`}
             value={row.value}
-            onChange={(e) => set(index, { value: e.target.value })}
-            helperText=" "
-            inputProps={{
-              "aria-label": `Variable ${index + 1} value`,
-              spellCheck: false,
-              autoComplete: "new-password",
-            }}
-            InputProps={{
-              endAdornment: (
-                <InputAdornment position="end">
-                  <Tooltip
-                    title={visibleIndex === index ? "Hide value" : "Show value"}
-                  >
-                    <IconButton
-                      edge="end"
-                      aria-label={
-                        visibleIndex === index
-                          ? `Hide variable ${index + 1} value`
-                          : `Show variable ${index + 1} value`
-                      }
-                      onClick={() =>
-                        setVisibleIndex((current) =>
-                          current === index ? null : index,
-                        )
-                      }
-                    >
-                      <Typography component="span" sx={{ fontSize: 11 }}>
-                        {visibleIndex === index ? "Hide" : "Show"}
-                      </Typography>
-                    </IconButton>
-                  </Tooltip>
-                </InputAdornment>
-              ),
-            }}
-            sx={{ flex: 1, "& input": { fontFamily: "monospace" } }}
+            visible={visibleIndex === index}
+            onToggleVisible={() =>
+              setVisibleIndex((current) => (current === index ? null : index))
+            }
+            onChange={(value) => set(index, { value })}
           />
           <Tooltip title="Remove">
             <IconButton
@@ -140,6 +109,11 @@ function EnvRows({ rows, problems, onChange }) {
           </Tooltip>
         </Box>
       ))}
+      {problems.form && (
+        <Typography typography="s2" color="error.main" role="alert">
+          {problems.form}
+        </Typography>
+      )}
       <Box>
         <Button
           size="small"
@@ -161,18 +135,69 @@ EnvRows.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
+/**
+ * What the form knows about the typed name. A name in use starts from that
+ * deployment's settings, so the rest of the form waits until they are read, and
+ * a check that failed is never taken for "this name is new".
+ */
+function NameNotice({ lookup, base }) {
+  if (lookup.state === "failed")
+    return (
+      <Alert
+        severity="error"
+        data-testid="name-lookup-failed"
+        action={
+          <Button size="small" color="inherit" onClick={lookup.retry}>
+            Try again
+          </Button>
+        }
+      >
+        {lookup.name
+          ? `The settings of ${lookup.name} could not be read, so a new version could lose them.`
+          : "The deployments of this workspace could not be read, so the page can't tell if this name is in use."}
+      </Alert>
+    );
+  if (lookup.state === "reading")
+    return (
+      <Typography typography="s2" color="text.secondary" role="status">
+        {lookup.name
+          ? `Reading the settings of ${lookup.name}…`
+          : "Checking if this name is in use…"}
+      </Typography>
+    );
+  if (!base) return null;
+  return (
+    <Alert severity="info" data-testid="redeploy-notice">
+      The form starts from the settings of {base.name}. What you do not change
+      stays as it is.
+    </Alert>
+  );
+}
+
+NameNotice.propTypes = {
+  lookup: PropTypes.shape({
+    state: PropTypes.oneOf(["ready", "reading", "failed"]).isRequired,
+    name: PropTypes.string,
+    retry: PropTypes.func,
+  }).isRequired,
+  base: PropTypes.object,
+};
+
+const READY = { state: "ready" };
+
 /** Step 2: name, plain variables, secrets by name, and the Studio page. */
 export default function SettingsStep({
   value,
   checks,
   plan,
+  replicaLimit,
+  replicaFiles,
   grandfatheredMaxReplicas,
   nameLocked,
   existing,
+  lookup = READY,
   onChange,
 }) {
-  const workspacePlan = useDeploymentPlan(plan);
-  const defaultScaling = defaultScalingForPlan(workspacePlan);
   const [studioNote, setStudioNote] = useState("");
   const set = (patch) => onChange({ ...value, ...patch });
   const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
@@ -180,7 +205,7 @@ export default function SettingsStep({
   const handleScalingChange = (scaling) => {
     if (value.studio && (scaling?.minReplicas ?? 0) < 1) {
       setStudioNote(
-        "Studio page was turned off because scale-to-zero (0 min replicas) stops replica 0. Re-enable Studio to keep 1 warm replica.",
+        "The Studio page was turned off: it needs a replica that stays on, and with scale to zero none does. Turn it on again to keep one.",
       );
       set({ scaling, studio: false });
       return;
@@ -192,17 +217,15 @@ export default function SettingsStep({
   };
 
   const handleStudioToggle = (checked) => {
-    const currentScaling = value.scaling || defaultScaling;
-    if (checked && (currentScaling.minReplicas ?? 0) < 1) {
+    if (checked && value.scaling?.minReplicas < 1) {
       setStudioNote(
-        "Minimum replicas was raised to 1 because Studio is served by replica 0 and cannot run with scale-to-zero (~$28/mo for 1 warm replica).",
+        "Min replicas was raised to 1: the Studio page needs a replica that stays on.",
       );
       set({
         studio: true,
         scaling: {
-          ...currentScaling,
+          ...value.scaling,
           minReplicas: 1,
-          maxReplicas: Math.max(1, currentScaling.maxReplicas ?? 1),
         },
       });
       return;
@@ -211,37 +234,60 @@ export default function SettingsStep({
     set({ studio: checked });
   };
 
-  return (
-    <Box
-      sx={{ display: "flex", flexDirection: "column", gap: 3, maxWidth: 720 }}
+  const layout = {
+    display: "flex",
+    flexDirection: "column",
+    gap: 3,
+    maxWidth: 720,
+  };
+  const nameField = (
+    <Field
+      label="Name"
+      hint={
+        existing
+          ? `Deploys revision ${existing.revisionCount + 1} of ${existing.name}. ${switchoverSentence(noDowntime, existing.revisionCount + 1)}`
+          : "Lowercase letters, digits and dashes. Deploying again under the same name adds a revision."
+      }
     >
-      <Field
-        label="Name"
-        hint={
-          existing
-            ? `Deploys revision ${existing.revisionCount + 1} of ${existing.name}. ${switchoverSentence(noDowntime, existing.revisionCount + 1)}`
-            : "Lowercase letters, digits and dashes. Deploying again under the same name adds a revision."
-        }
-      >
-        <TextField
-          size="small"
-          value={value.name}
-          disabled={nameLocked}
-          onChange={(e) => set({ name: e.target.value.trim() })}
-          error={Boolean(checks.nameError)}
-          helperText={checks.nameError}
-          inputProps={{
-            "aria-label": "Deployment name",
-            spellCheck: false,
-            "data-testid": "deployment-name",
-          }}
-          sx={{ maxWidth: 360, "& input": { fontFamily: "monospace" } }}
-        />
-      </Field>
+      <TextField
+        size="small"
+        value={value.name}
+        disabled={nameLocked}
+        onChange={(e) => set({ name: e.target.value.trim() })}
+        error={Boolean(checks.nameError)}
+        helperText={checks.nameError}
+        inputProps={{
+          "aria-label": "Deployment name",
+          spellCheck: false,
+          "data-testid": "deployment-name",
+        }}
+        sx={{ maxWidth: 360, "& input": { fontFamily: "monospace" } }}
+      />
+    </Field>
+  );
+  if (lookup.state !== "ready")
+    return (
+      <Box sx={layout}>
+        {nameField}
+        <NameNotice lookup={lookup} />
+      </Box>
+    );
+
+  return (
+    <Box sx={layout}>
+      {nameField}
+      <NameNotice lookup={lookup} base={value.base} />
       <Field
         label="Environment variables"
         hint="Plain settings the project reads at start. They are stored with the revision, and its page shows their names only; put secrets in the vault instead."
       >
+        <ExistingVariables
+          base={value.base}
+          variables={value.variables || []}
+          rows={value.rows}
+          problems={checks.variableProblems || {}}
+          onChange={(variables) => set({ variables })}
+        />
         <EnvRows
           rows={value.rows}
           problems={checks.rowProblems}
@@ -258,19 +304,27 @@ export default function SettingsStep({
         )}
       />
       <ScalingControlsSection
-        value={value.scaling || defaultScaling}
-        plan={workspacePlan}
+        value={value.scaling || undefined}
+        plan={plan}
+        limit={replicaLimit}
         grandfatheredMaxReplicas={grandfatheredMaxReplicas}
+        replicaFiles={replicaFiles}
         problems={checks.scalingProblems}
-        editableReplicaPolicy={false}
         onChange={handleScalingChange}
       />
-      <ObserveTracingSection
+      <TracingField
         value={value.tracing || DEFAULT_TRACING}
-        deploymentName={value.name}
-        problems={checks.tracingProblems}
+        projectName={
+          value.base?.observe?.projectName || tracesProjectOf(value.name)
+        }
         onChange={(tracing) => set({ tracing })}
       />
+      {value.name && value.tracingLeftOut && (
+        <Alert severity="info" data-testid="tracing-left-out">
+          You changed tracing before this name was chosen. That change does not
+          apply to {value.name}; make it here if you want it.
+        </Alert>
+      )}
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
         <FormControlLabel
           control={
@@ -287,8 +341,8 @@ export default function SettingsStep({
               </Typography>
               <Typography typography="s2" color="text.secondary">
                 A page at the deployment&apos;s address where you can run its
-                entries. It asks for the access token. Requires at least 1 warm
-                replica (enabling Studio raises min replicas from 0 to 1).
+                entries. It asks for the access token, and it needs a replica
+                that stays on.
               </Typography>
             </Box>
           }
@@ -316,17 +370,28 @@ export default function SettingsStep({
 
 SettingsStep.propTypes = {
   value: PropTypes.shape({
+    /** The deployment this adds a version to (lib/redeploy.js), or null. */
+    base: PropTypes.object,
     name: PropTypes.string.isRequired,
     rows: PropTypes.array.isRequired,
+    variables: PropTypes.array,
     secretRefs: PropTypes.arrayOf(PropTypes.string).isRequired,
     studio: PropTypes.bool.isRequired,
     scaling: PropTypes.object,
     tracing: PropTypes.object,
+    /** A tracing change made for another deployment, not applied here. */
+    tracingLeftOut: PropTypes.bool,
   }).isRequired,
   checks: PropTypes.object.isRequired,
+  /** The workspace's plan, or null when there is none to read. */
   plan: PropTypes.string,
+  /** What the server allows (lib/useDeploymentLimits.js). */
+  replicaLimit: PropTypes.number,
+  /** What the server says about files (lib/replicaFiles.js). */
+  replicaFiles: PropTypes.object,
   grandfatheredMaxReplicas: PropTypes.number,
   nameLocked: PropTypes.bool,
   existing: PropTypes.object,
+  lookup: NameNotice.propTypes.lookup,
   onChange: PropTypes.func.isRequired,
 };

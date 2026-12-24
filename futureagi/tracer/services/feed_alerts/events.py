@@ -345,6 +345,18 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
                 }
                 if frontend_base:
                     template_data["base_url"] = frontend_base
+                    template_data["alert_url"] = (
+                        issue_url or f"{frontend_base}/dashboard/error-feed/alerts"
+                    )
+                    template_data["alert_action"] = (
+                        "Open issue" if issue_url else "Open Error Feed alerts"
+                    )
+                    template_data["alert_hint"] = (
+                        "Open the issue in Error Feed to see its traces, change its "
+                        "state, or edit the alert rule."
+                        if issue_url
+                        else "Open Error Feed alerts to edit or pause this rule."
+                    )
                 email_helper(
                     mail_subject=f"[Error Feed · {severity.upper()}] {title}",
                     template_name="alert_user.html",

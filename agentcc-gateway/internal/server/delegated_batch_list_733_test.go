@@ -327,13 +327,13 @@ func TestDelegated733BatchListFollowsDelegationSnapshot(t *testing.T) {
 // keys are pinned exactly, so any field added to a row fails here until it is
 // reviewed and listed. Both modes pin the same summary row: batch_id, status,
 // org_id, key_id, total, counts{completed,failed,cancelled}, created_at,
-// completed_at. Neither carries max_concurrency or results; get keeps its
+// completed_at, expires_at. Neither carries max_concurrency or results; get keeps its
 // own contract.
 //
 // error_code is allowed in either mode only on a batch stopped for a reason,
 // never on a completed one.
-var list733DelegatedKeys = []string{"batch_id", "status", "org_id", "key_id", "total", "counts", "created_at", "completed_at"}
-var list733AdminKeys = []string{"batch_id", "status", "org_id", "key_id", "total", "counts", "created_at", "completed_at"}
+var list733DelegatedKeys = []string{"batch_id", "status", "org_id", "key_id", "total", "counts", "created_at", "completed_at", "expires_at"}
+var list733AdminKeys = []string{"batch_id", "status", "org_id", "key_id", "total", "counts", "created_at", "completed_at", "expires_at"}
 var list733CountKeys = []string{"completed", "failed", "cancelled"}
 
 // Results, request and prompt content, provider output and credentials or

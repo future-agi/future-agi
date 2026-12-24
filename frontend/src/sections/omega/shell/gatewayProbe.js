@@ -1,10 +1,10 @@
-// One question to the Omega gateway per page load.
+// The question to the Omega gateway, asked as the page loads.
 //
 // An install that leaves VITE_OMEGA_CONSOLE unset shows the Omega tabs only
 // where an Omega gateway answers on this origin (flags.js). The gateway
 // answers GET <base>/healthz itself, before any session or upstream, with
 // 200 application/json {"live": true} (services/omega-gateway/src/server.mjs,
-// its /healthz probe). Anything else means no gateway, and no failed request
+// its /healthz probe). Any other answer means no gateway, and no failed request
 // where the stack is ours:
 //   - the UI's own nginx answers exactly this path with 200 {"live": false}
 //     (frontend/nginx.conf, deploy/standalone/nginx.conf and the chart's
@@ -12,12 +12,15 @@
 //     gateway answers first;
 //   - an SPA host answers 200 with index.html (vercel.json, the Vite dev
 //     server, whose fallback needs Accept */*, which is why no Accept header
-//     is sent), so the status alone is never enough;
-//   - a network error, or no answer within GATEWAY_PROBE_TIMEOUT_MS.
+//     is sent), so the status alone is never enough.
+// No answer says nothing about the install: a lost connection, a busy or
+// restarting server (429, 5xx), or a slow one (GATEWAY_PROBE_TIMEOUT_MS). Then
+// the state is SILENT, and the question is asked again by itself until there is
+// an answer (GATEWAY_PROBE_AGAIN_MS).
 // main.jsx starts the question as the app boots and renders at once. The
-// state is a small store: CHECKING until the answer, then UP or DOWN for the
-// page's life (no polling, no retry). The router and the nav read it through
-// useOmegaConsole.js and build again when it changes.
+// state is a small store: CHECKING until the first question ends, then UP or
+// DOWN for the page's life, or SILENT until one of those. The router and the
+// nav read it through useOmegaConsole.js and build again when it changes.
 
 import { useSyncExternalStore } from "react";
 
@@ -27,6 +30,13 @@ const DEFAULT_OMEGA_API_BASE = "/omega/api";
 const BASE_RE = /^(?:\/[A-Za-z0-9_-]+)+$/;
 
 export const GATEWAY_PROBE_TIMEOUT_MS = 2000;
+// The first question holds the landing page, a later one holds nothing: it
+// may wait for a slow server.
+export const GATEWAY_PROBE_LATER_TIMEOUT_MS = 10000;
+// The pauses before the question is asked again; the last one repeats.
+export const GATEWAY_PROBE_AGAIN_MS = Object.freeze([
+  1000, 2000, 4000, 8000, 15000, 30000,
+]);
 
 export const GATEWAY_STATE = Object.freeze({
   // Never asked: a set switch, or a unit test that did not ask.
@@ -34,10 +44,15 @@ export const GATEWAY_STATE = Object.freeze({
   CHECKING: "checking",
   UP: "up",
   DOWN: "down",
+  // No answer yet; asked again by itself.
+  SILENT: "silent",
 });
 
 let state = GATEWAY_STATE.IDLE;
 let settling = null;
+// The timer of the next question, and the question that is out.
+let nextQuestion = null;
+let asking = null;
 // Bumped by resetGatewayProbe(), so an answer that lands after a reset (a
 // test that left its probe out) never writes into the next one's state.
 let generation = 0;
@@ -58,17 +73,21 @@ export function gatewayProbeUrl(base = import.meta.env?.VITE_OMEGA_API_BASE) {
   return `${root}/healthz`;
 }
 
-async function isGatewayAnswer(response) {
-  if (!response?.ok) return false;
+async function readAnswer(response) {
+  if (response?.status === 429 || response?.status >= 500) {
+    return GATEWAY_STATE.SILENT;
+  }
+  if (!response?.ok) return GATEWAY_STATE.DOWN;
   const type = response.headers?.get?.("content-type") || "";
-  if (!type.toLowerCase().includes("json")) return false;
+  if (!type.toLowerCase().includes("json")) return GATEWAY_STATE.DOWN;
   const body = await response.json();
-  return body?.live === true;
+  return body?.live === true ? GATEWAY_STATE.UP : GATEWAY_STATE.DOWN;
 }
 
 /**
- * Ask once. Resolves true only for a 2xx JSON answer whose `live` is true,
- * false for anything else (a timeout included). Never rejects.
+ * Ask once. Resolves UP only for a 2xx JSON answer whose `live` is true,
+ * SILENT when there was no answer (network error, 429, 5xx, timeout), DOWN for
+ * any other answer. Never rejects.
  */
 export function askGateway({
   fetchImpl = (...args) => globalThis.fetch(...args),
@@ -82,14 +101,14 @@ export function askGateway({
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve(answer === true);
+      resolve(answer);
     };
     const controller =
       typeof AbortController === "function" ? new AbortController() : null;
     // The timer settles the answer even when a fetch ignores the abort.
     timer = setTimeout(() => {
       controller?.abort();
-      finish(false);
+      finish(GATEWAY_STATE.SILENT);
     }, timeoutMs);
     try {
       Promise.resolve(
@@ -100,15 +119,23 @@ export function askGateway({
           signal: controller?.signal,
         }),
       )
-        .then(isGatewayAnswer)
-        .then(finish, () => finish(false));
+        .then(readAnswer)
+        // A body that is not JSON is an answer; a lost connection is none.
+        .then(finish, (error) =>
+          finish(
+            error instanceof SyntaxError
+              ? GATEWAY_STATE.DOWN
+              : GATEWAY_STATE.SILENT,
+          ),
+        );
     } catch {
-      finish(false);
+      // This browser cannot ask at all.
+      finish(GATEWAY_STATE.DOWN);
     }
   });
 }
 
-/** This page's state: IDLE, CHECKING, UP or DOWN. */
+/** This page's state: IDLE, CHECKING, UP, DOWN or SILENT. */
 export function gatewayProbeState() {
   return state;
 }
@@ -128,27 +155,54 @@ export function useGatewayProbeState() {
   );
 }
 
+// One question and, when nothing answered, the timer of the next one. `turn` is
+// the pause that comes then.
+function ask(options, turn) {
+  const asked = generation;
+  clearTimeout(nextQuestion);
+  asking = askGateway(options).then((answer) => {
+    if (asked !== generation) return state;
+    asking = null;
+    setState(answer);
+    if (answer === GATEWAY_STATE.SILENT) askLater(turn);
+    return state;
+  });
+  return asking;
+}
+
+function askLater(turn) {
+  const last = GATEWAY_PROBE_AGAIN_MS.length - 1;
+  nextQuestion = setTimeout(() => {
+    // A tab nobody looks at waits for its turn, and asks nothing.
+    if (document.visibilityState === "hidden") askLater(turn);
+    else ask({ timeoutMs: GATEWAY_PROBE_LATER_TIMEOUT_MS }, turn + 1);
+  }, GATEWAY_PROBE_AGAIN_MS[Math.min(turn, last)]);
+}
+
 /**
- * Ask the gateway once for this page. The state is CHECKING as soon as this
- * returns. Later calls return the same promise, which resolves to
- * GATEWAY_STATE.UP or DOWN and never rejects.
+ * Ask the gateway for this page. The state is CHECKING as soon as this
+ * returns. Later calls return the same promise, which resolves to the state
+ * after the first question (UP, DOWN or SILENT) and never rejects.
  */
 export function settleGatewayProbe(options) {
   if (!settling) {
-    const asked = generation;
     setState(GATEWAY_STATE.CHECKING);
-    settling = askGateway(options).then((up) => {
-      if (asked !== generation) return state;
-      setState(up ? GATEWAY_STATE.UP : GATEWAY_STATE.DOWN);
-      return state;
-    });
+    settling = ask(options, 0);
   }
   return settling;
+}
+
+/** The person's own "Try again" while the state is SILENT: ask now. */
+export function askGatewayNow() {
+  if (state !== GATEWAY_STATE.SILENT) return Promise.resolve(state);
+  return asking ?? ask({ timeoutMs: GATEWAY_PROBE_LATER_TIMEOUT_MS }, 0);
 }
 
 /** Tests only: forget this page's answer (subscribers are not called). */
 export function resetGatewayProbe() {
   generation += 1;
+  clearTimeout(nextQuestion);
+  asking = null;
   state = GATEWAY_STATE.IDLE;
   settling = null;
 }

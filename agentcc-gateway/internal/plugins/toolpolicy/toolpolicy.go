@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -116,9 +117,12 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 		return pipeline.ResultContinue()
 	}
-	hasLegacyFunctions := hasRawJSONField(rc.Request.Extra, "functions")
-	hasLegacyFunctionCall := hasRawJSONField(rc.Request.Extra, "function_call")
-	if len(rc.Request.Tools) == 0 && !hasLegacyFunctions && !hasLegacyFunctionCall {
+	hasToolsVariant := hasCaseInsensitiveExtraKey(rc.Request.Extra, "tools")
+	hasLegacyFunctions := hasCaseInsensitiveExtraKey(rc.Request.Extra, "functions")
+	hasLegacyFunctionCall := hasCaseInsensitiveExtraKey(rc.Request.Extra, "function_call")
+	hasWebSearchOptions := hasRawJSONField(rc.Request.Extra, "web_search_options")
+	hasSearchParameters := hasRawJSONField(rc.Request.Extra, "search_parameters")
+	if len(rc.Request.Tools) == 0 && !hasToolsVariant && !hasLegacyFunctions && !hasLegacyFunctionCall && !hasWebSearchOptions && !hasSearchParameters {
 		return pipeline.ResultContinue()
 	}
 
@@ -126,6 +130,24 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if !effective.enabled {
 		return pipeline.ResultContinue()
 	}
+
+	if hasToolsVariant {
+		if err := foldToolsVariantKeys(rc.Request); err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+	if hasLegacyFunctions {
+		if err := normalizeExtraCaseKey(rc.Request.Extra, "functions", "invalid_functions"); err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+	if hasLegacyFunctionCall {
+		if err := normalizeExtraCaseKey(rc.Request.Extra, "function_call", "invalid_function_call"); err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+	hasLegacyFunctions = hasRawJSONField(rc.Request.Extra, "functions")
+	hasLegacyFunctionCall = hasRawJSONField(rc.Request.Extra, "function_call")
 
 	var legacyFunctions []legacyFunctionEntry
 	if hasLegacyFunctions {
@@ -145,7 +167,14 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 	}
 
-	toolCount := len(rc.Request.Tools) + len(legacyFunctions)
+	searchFieldCount := 0
+	if hasWebSearchOptions {
+		searchFieldCount++
+	}
+	if hasSearchParameters {
+		searchFieldCount++
+	}
+	toolCount := len(rc.Request.Tools) + len(legacyFunctions) + searchFieldCount
 	rc.Metadata["tools_requested"] = strconv.Itoa(toolCount)
 
 	// Effective action: org overrides global if set.
@@ -209,7 +238,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			if hasLegacyFunctionCall && legacyFunctionCall != nil && legacyFunctionCall.name == "" {
 				delete(rc.Request.Extra, "function_call")
 			}
-		} else if len(keptFunctions) != len(legacyFunctions) {
+		} else {
 			encoded, err := json.Marshal(keptFunctions)
 			if err != nil {
 				return pipeline.ResultError(models.ErrInternal("failed to encode filtered functions"))
@@ -226,6 +255,25 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			}
 			delete(rc.Request.Extra, "function_call")
 			if !hasLegacyFunctions {
+				removedCount++
+			}
+		} else {
+			rc.Request.Extra["function_call"] = legacyFunctionCall.raw
+		}
+	}
+
+	if hasWebSearchOptions || hasSearchParameters {
+		ref := toolRef{name: models.CanonicalCapability("web_search"), builtin: true}
+		if reason, denied := p.denyReason(ref, effective); denied {
+			if effectiveAction == "reject" {
+				return pipeline.ResultError(models.ErrForbidden(reason))
+			}
+			if hasWebSearchOptions {
+				delete(rc.Request.Extra, "web_search_options")
+				removedCount++
+			}
+			if hasSearchParameters {
+				delete(rc.Request.Extra, "search_parameters")
 				removedCount++
 			}
 		}
@@ -268,6 +316,7 @@ type legacyFunctionEntry struct {
 
 type legacyFunctionCallTarget struct {
 	name string
+	raw  json.RawMessage // set with name
 }
 
 func hasRawJSONField(extra map[string]json.RawMessage, key string) bool {
@@ -282,6 +331,75 @@ func hasRawJSONField(extra map[string]json.RawMessage, key string) bool {
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
 }
 
+func hasCaseInsensitiveExtraKey(extra map[string]json.RawMessage, canonical string) bool {
+	for k, raw := range extra {
+		if !strings.EqualFold(k, canonical) {
+			continue
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			return true
+		}
+	}
+	return false
+}
+
+// foldToolsVariantKeys folds any non-canonical letter-case "tools" keys from
+// req.Extra (such as "Tools" or "TOOLS") into req.Tools and removes the
+// alternate keys so policy enforcement and stripping cover every spelling.
+func foldToolsVariantKeys(req *models.ChatCompletionRequest) *models.APIError {
+	var variantKeys []string
+	for k := range req.Extra {
+		if strings.EqualFold(k, "tools") {
+			variantKeys = append(variantKeys, k)
+		}
+	}
+	sort.Strings(variantKeys)
+	for _, k := range variantKeys {
+		raw := bytes.TrimSpace(req.Extra[k])
+		delete(req.Extra, k)
+		if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+			continue
+		}
+		var parsed []models.Tool
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			return models.ErrBadRequest("invalid_tools", fmt.Sprintf("%s must be an array of tool definitions", k))
+		}
+		req.Tools = append(req.Tools, parsed...)
+	}
+	return nil
+}
+
+// normalizeExtraCaseKey folds non-canonical letter-case spellings of canonical
+// (such as "Functions" or "Function_Call") into extra[canonical] and deletes
+// the variant keys. Duplicate non-null spellings are refused as ambiguous.
+func normalizeExtraCaseKey(extra map[string]json.RawMessage, canonical, errCode string) *models.APIError {
+	var variantKeys []string
+	for k := range extra {
+		if k != canonical && strings.EqualFold(k, canonical) {
+			variantKeys = append(variantKeys, k)
+		}
+	}
+	if len(variantKeys) == 0 {
+		return nil
+	}
+	sort.Strings(variantKeys)
+	hasCanonical := hasRawJSONField(extra, canonical)
+	for _, k := range variantKeys {
+		raw := bytes.TrimSpace(extra[k])
+		delete(extra, k)
+		if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+			continue
+		}
+		if hasCanonical {
+			return models.ErrBadRequest(errCode, fmt.Sprintf("duplicate %s field under multiple letter cases", canonical))
+		}
+		extra[canonical] = raw
+		hasCanonical = true
+	}
+	return nil
+}
+
 func parseLegacyFunctions(raw json.RawMessage) ([]legacyFunctionEntry, *models.APIError) {
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
@@ -289,13 +407,11 @@ func parseLegacyFunctions(raw json.RawMessage) ([]legacyFunctionEntry, *models.A
 	}
 	entries := make([]legacyFunctionEntry, 0, len(items))
 	for _, item := range items {
-		var fn struct {
-			Name string `json:"name"`
-		}
-		if err := json.Unmarshal(item, &fn); err != nil || strings.TrimSpace(fn.Name) == "" {
+		name, checked, ok := legacyFunctionName(item)
+		if !ok {
 			return nil, models.ErrBadRequest("invalid_functions", "each entry in functions must be an object with a non-empty name")
 		}
-		entries = append(entries, legacyFunctionEntry{name: fn.Name, raw: item})
+		entries = append(entries, legacyFunctionEntry{name: name, raw: checked})
 	}
 	return entries, nil
 }
@@ -312,13 +428,33 @@ func parseLegacyFunctionCall(raw json.RawMessage) (*legacyFunctionCallTarget, *m
 		}
 		return &legacyFunctionCallTarget{}, nil
 	}
-	var obj struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(trimmed, &obj); err != nil || strings.TrimSpace(obj.Name) == "" {
+	name, checked, ok := legacyFunctionName(trimmed)
+	if !ok {
 		return nil, models.ErrBadRequest("invalid_function_call", `function_call must be "none", "auto", or an object with a non-empty name`)
 	}
-	return &legacyFunctionCallTarget{name: obj.Name}, nil
+	return &legacyFunctionCallTarget{name: name, raw: checked}, nil
+}
+
+// legacyFunctionName returns the function's name and the object to send; both
+// come from the same parse.
+func legacyFunctionName(raw json.RawMessage) (string, json.RawMessage, bool) {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return "", nil, false
+	}
+	var name string
+	if json.Unmarshal(obj["name"], &name) != nil || strings.TrimSpace(name) == "" {
+		return "", nil, false
+	}
+	// Send the decoded name, and no second name under another letter case.
+	for key := range obj {
+		if key != "name" && strings.EqualFold(key, "name") {
+			delete(obj, key)
+		}
+	}
+	obj["name"], _ = json.Marshal(name) // a string always encodes
+	checked, err := json.Marshal(obj)
+	return name, checked, err == nil
 }
 
 // ProcessResponse is a no-op.

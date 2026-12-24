@@ -37,7 +37,10 @@ MAX_LOOKBACK_SECONDS = 366 * 24 * 3600
 
 
 def _absolute_date_range_seconds(item):
-    """Duration of a top-level view date range, or None for any other filter."""
+    """Lookback of a top-level view date range, capped at MAX_LOOKBACK_SECONDS.
+
+    Returns None for any other filter.
+    """
     if not isinstance(item, dict) or item.get("column_id") != "created_at":
         return None
     config = item.get("filter_config")
@@ -62,7 +65,7 @@ def _absolute_date_range_seconds(item):
     if start is None or end is None or (start.tzinfo is None) != (end.tzinfo is None):
         return None
     seconds = int((end - start).total_seconds())
-    return seconds if 0 < seconds <= MAX_LOOKBACK_SECONDS else None
+    return min(seconds, MAX_LOOKBACK_SECONDS) if seconds > 0 else None
 
 
 def relativize_schedule_filters(options):

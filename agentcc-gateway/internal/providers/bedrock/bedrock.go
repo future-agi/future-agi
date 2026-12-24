@@ -277,7 +277,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			return
 		}
 
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("bedrock: request timed out")
@@ -320,6 +320,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			chunk, done, err := state.parseStreamPayload(msg)
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
 				slog.Warn("bedrock: error parsing stream event",
 					"error", models.RedactForContext(ctx, err.Error(), p.logSecrets()...),
