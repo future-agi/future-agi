@@ -190494,7 +190494,7 @@
                     "type": "integer"
                 },
                 "servers": {
-                    "description": "Organization server configurations, each with an id and status. A configured server has not been connected by saving it.",
+                    "description": "Organization server configurations, each with an id and status. A server the gateway has called also has healthy, tool_count, last_error and last_refreshed_at; without healthy it is only saved.",
                     "type": "array",
                     "items": {
                         "type": "object"
