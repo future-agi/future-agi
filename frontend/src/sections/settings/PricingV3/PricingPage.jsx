@@ -115,10 +115,12 @@ function storageBillingNote(storage) {
 
 // ── Pricing V2 catalog helpers ─────────────────────────────────────────────
 
-// Without a checkout page the saved payment method is charged at once, so
-// nothing may promise that the amount is shown later.
+// For a window without an amount. A saved payment method is charged at once;
+// only without one does Stripe's page open first.
 const CHARGED_ON_CONFIRM =
-  "Your saved payment method is charged as soon as you confirm. The exact amount cannot be shown here right now.";
+  "The exact amount cannot be shown here right now. Your saved payment method is charged as soon as you confirm.";
+const CHARGED_ON_CONFIRM_IF_SAVED =
+  "The exact amount cannot be shown here right now. If you have a saved payment method, it is charged as soon as you confirm. If not, Stripe shows the amount before you pay.";
 
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
@@ -2466,10 +2468,7 @@ export default function PricingPage() {
             </Stack>
           ) : (
             <Alert severity="info" sx={{ my: 1 }}>
-              {previewState.error ||
-                (data?.has_payment_method
-                  ? CHARGED_ON_CONFIRM
-                  : "The exact amount, including any proration, is shown by Stripe before you pay.")}
+              {previewState.error || CHARGED_ON_CONFIRM_IF_SAVED}
             </Alert>
           )}
         </DialogContent>

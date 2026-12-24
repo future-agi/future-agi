@@ -70,7 +70,7 @@ const ADDONS = [
   addon("sandbox_burst", "Dedicated Warm Pool"),
 ];
 
-const plansReply = (plan, changes) => ({
+const plansReply = (plan) => ({
   data: {
     result: {
       current_plan: plan,
@@ -79,7 +79,6 @@ const plansReply = (plan, changes) => ({
       pending_cancel: false,
       allow_plan_change: true,
       allow_self_serve_addons: true,
-      has_payment_method: true,
       pricing_v2: { version: 2, currency: "usd", plans: PLANS, addons: ADDONS },
       tiers: PLANS.map((row) => ({
         key: row.key,
@@ -95,7 +94,6 @@ const plansReply = (plan, changes) => ({
         features: { eligible_plans: ["business"], purchase_enabled: true },
       })),
       pricing: {},
-      ...changes,
     },
   },
 });
@@ -115,11 +113,11 @@ const amount = (changes = {}) => ({
 
 let answers;
 
-async function renderPage(plan = "business", changes = {}) {
+async function renderPage(plan = "business") {
   mockGet.mockImplementation((url) =>
     Promise.resolve(
       url === "/usage/v2/plans-and-addons/"
-        ? plansReply(plan, changes)
+        ? plansReply(plan)
         : { data: { result: null } },
     ),
   );
@@ -266,17 +264,15 @@ describe("PricingPage, the amount before the Security Pack is added", () => {
     expect(callsTo(PREVIEW)).toEqual([]);
   });
 
-  it.each([
-    [true, /Your saved payment method is charged as soon as you confirm/],
-    [false, /is shown by Stripe before you pay/],
-  ])(
-    "says what an upgrade without a preview does (saved payment method: %s)",
-    async (hasPaymentMethod, words) => {
-      answers[PLAN_PREVIEW] = () => Promise.reject({ statusCode: 501 });
-      await renderPage("team", { has_payment_method: hasPaymentMethod });
-      const dialog = await openWindow("Upgrade to Business");
+  it("does not promise the amount for an upgrade that has no preview", async () => {
+    answers[PLAN_PREVIEW] = () => Promise.reject({ statusCode: 501 });
+    await renderPage("team");
+    const dialog = await openWindow("Upgrade to Business");
 
-      expect(await within(dialog).findByText(words)).toBeInTheDocument();
-    },
-  );
+    expect(
+      await within(dialog).findByText(
+        /If you have a saved payment method, it is charged as soon as you confirm/,
+      ),
+    ).toBeInTheDocument();
+  });
 });
