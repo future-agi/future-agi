@@ -3506,6 +3506,127 @@ export interface DeploymentGrantCreateRequestApi {
   gateway_scopes?: string[];
 }
 
+export interface AgentRunApi {
+  request_count: number;
+  /** Failed requests. A request its caller stopped is not one. */
+  error_count: number;
+  /** Requests without a known price; total_cost leaves them out. */
+  unpriced_request_count: number;
+  /** Null when no request has a known price. */
+  total_cost: string;
+  total_tokens: number;
+  total_latency_ms: number;
+  first_request_at: string;
+  last_request_at: string;
+  /** From the first request's start to the last one's end. */
+  duration_ms: number;
+  /** @minLength 1 */
+  run_id: string;
+  agent_id: string;
+  workflow: string;
+  env: string;
+  framework: string;
+  parent_run_id: string;
+  root_run_id: string;
+  steps: string[];
+  models: string[];
+}
+
+export interface AgentRunPageApi {
+  count: number;
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  results: AgentRunApi[];
+  total_pages?: number;
+  current_page?: number;
+}
+
+export type AgentccErrorResponseApiType =
+  (typeof AgentccErrorResponseApiType)[keyof typeof AgentccErrorResponseApiType];
+
+export const AgentccErrorResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type AgentccErrorResponseApiDetails = { [key: string]: string[] };
+
+export interface AgentccErrorResponseApi {
+  status?: boolean;
+  type?: AgentccErrorResponseApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: AgentccErrorResponseApiDetails;
+}
+
+export interface AgentRunGroupApi {
+  request_count: number;
+  /** Failed requests. A request its caller stopped is not one. */
+  error_count: number;
+  /** Requests without a known price; total_cost leaves them out. */
+  unpriced_request_count: number;
+  /** Null when no request has a known price. */
+  total_cost: string;
+  total_tokens: number;
+  total_latency_ms: number;
+  first_request_at: string;
+  last_request_at: string;
+  /** From the first request's start to the last one's end. */
+  duration_ms: number;
+  /** The step or model; empty when not set. */
+  key: string;
+}
+
+export interface AgentRunSummaryApi {
+  request_count: number;
+  /** Failed requests. A request its caller stopped is not one. */
+  error_count: number;
+  /** Requests without a known price; total_cost leaves them out. */
+  unpriced_request_count: number;
+  /** Null when no request has a known price. */
+  total_cost: string;
+  total_tokens: number;
+  total_latency_ms: number;
+  first_request_at: string;
+  last_request_at: string;
+  /** From the first request's start to the last one's end. */
+  duration_ms: number;
+  /** @minLength 1 */
+  run_id: string;
+  agent_id: string;
+  workflow: string;
+  env: string;
+  framework: string;
+  parent_run_id: string;
+  root_run_id: string;
+  steps: string[];
+  models: string[];
+  by_step: AgentRunGroupApi[];
+  by_model: AgentRunGroupApi[];
+}
+
+export interface AgentRunSummaryResponseApi {
+  status: boolean;
+  result: AgentRunSummaryApi;
+}
+
 export type AgentccRequestLogApiMetadata = { [key: string]: unknown };
 
 export interface AgentccRequestLogApi {
@@ -3760,39 +3881,6 @@ export interface APIKeyBulkResponseApi {
   next_after_id?: string;
   /** The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row. */
   versions?: APIKeyBulkResponseApiVersions;
-}
-
-export type AgentccErrorResponseApiType =
-  (typeof AgentccErrorResponseApiType)[keyof typeof AgentccErrorResponseApiType];
-
-export const AgentccErrorResponseApiType = {
-  validation_error: "validation_error",
-  authentication_error: "authentication_error",
-  payment_required: "payment_required",
-  entitlement_error: "entitlement_error",
-  permission_error: "permission_error",
-  not_found: "not_found",
-  conflict: "conflict",
-  client_error: "client_error",
-  rate_limit: "rate_limit",
-  server_error: "server_error",
-  service_unavailable: "service_unavailable",
-  timeout: "timeout",
-  api_error: "api_error",
-} as const;
-
-export type AgentccErrorResponseApiDetails = { [key: string]: string[] };
-
-export interface AgentccErrorResponseApi {
-  status?: boolean;
-  type?: AgentccErrorResponseApiType;
-  code?: string;
-  detail?: string;
-  result?: string;
-  message?: string;
-  error?: string;
-  attr?: string;
-  details?: AgentccErrorResponseApiDetails;
 }
 
 export type AgentccAPIKeyDetailApiStatus =
@@ -5400,6 +5488,7 @@ export interface GatewayMCPFeaturesApi {
   catalog?: boolean;
   credential_vault?: boolean;
   client_oauth?: boolean;
+  siem_export?: boolean;
 }
 
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
@@ -7076,7 +7165,7 @@ export interface MCPApprovalApi {
   /** @minLength 1 */
   tool: string;
   /** @minLength 1 */
-  args_hash: string;
+  args_hash?: string;
   /** @minLength 1 */
   agent_run_id?: string;
   principal: MCPApprovalPrincipalApi;
@@ -38416,6 +38505,91 @@ export interface SkillsContextInboxApi {
 export interface SkillsInboxResponseApi {
   status: boolean;
   result: SkillsContextInboxApi;
+}
+
+export type SkillsHubSkillLibrarySearchRequestApiSort =
+  (typeof SkillsHubSkillLibrarySearchRequestApiSort)[keyof typeof SkillsHubSkillLibrarySearchRequestApiSort];
+
+export const SkillsHubSkillLibrarySearchRequestApiSort = {
+  updated: "updated",
+  name: "name",
+  created: "created",
+} as const;
+
+export type SkillsHubSkillLibrarySearchRequestApiOrder =
+  (typeof SkillsHubSkillLibrarySearchRequestApiOrder)[keyof typeof SkillsHubSkillLibrarySearchRequestApiOrder];
+
+export const SkillsHubSkillLibrarySearchRequestApiOrder = {
+  asc: "asc",
+  desc: "desc",
+} as const;
+
+/**
+ * How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
+ */
+export type SkillsHubSkillLibrarySearchRequestApiFrontmatterOp =
+  (typeof SkillsHubSkillLibrarySearchRequestApiFrontmatterOp)[keyof typeof SkillsHubSkillLibrarySearchRequestApiFrontmatterOp];
+
+export const SkillsHubSkillLibrarySearchRequestApiFrontmatterOp = {
+  equals: "equals",
+  contains: "contains",
+  starts_with: "starts_with",
+  ends_with: "ends_with",
+  is_set: "is_set",
+  not_equals: "not_equals",
+  not_contains: "not_contains",
+  is_not_set: "is_not_set",
+} as const;
+
+export interface SkillsHubSkillLibrarySearchRequestApi {
+  /** @minimum 1 */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  search?: string;
+  /**
+   * One tag or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  tag?: string[];
+  /**
+   * One label or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  label?: string[];
+  sort?: SkillsHubSkillLibrarySearchRequestApiSort;
+  order?: SkillsHubSkillLibrarySearchRequestApiOrder;
+  /**
+   * Literal text in eligible latest-version files. Narrow large searches with other filters.
+   * @minLength 3
+   * @maxLength 128
+   */
+  content_search?: string;
+  latest_test_failed?: boolean;
+  /**
+   * Recording-capable published skills with no verified load in the preceding N days.
+   * @minimum 1
+   * @maximum 30
+   */
+  no_runtime_load_days?: number;
+  regressed_after_last_label_move?: boolean;
+  used_by_agent_id?: string;
+  /**
+   * SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.
+   * @maxLength 128
+   * @pattern ^(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}(?:\.(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}){0,3}$
+   */
+  frontmatter_key?: string;
+  /** How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
+  frontmatter_op?: SkillsHubSkillLibrarySearchRequestApiFrontmatterOp;
+  /**
+   * Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
+   * @maxLength 200
+   */
+  frontmatter_value?: string;
 }
 
 export type SkillsContextSpendSummaryApiCommercialBasis =
@@ -72230,6 +72404,25 @@ export interface DashboardBreakdownApi {
   data_type?: DashboardBreakdownApiDataType;
 }
 
+export type DashboardGroupByApiType =
+  (typeof DashboardGroupByApiType)[keyof typeof DashboardGroupByApiType];
+
+export const DashboardGroupByApiType = {
+  attribute: "attribute",
+  tag: "tag",
+} as const;
+
+export interface DashboardGroupByApi {
+  type: DashboardGroupByApiType;
+  /** @minLength 1 */
+  key: string;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  limit?: number;
+}
+
 export interface DashboardQueryApi {
   workflow?: DashboardQueryApiWorkflow;
   project_ids?: string[];
@@ -72240,6 +72433,7 @@ export interface DashboardQueryApi {
   metrics: DashboardMetricApi[];
   filters?: DashboardQueryApiFiltersItem[];
   breakdowns?: DashboardBreakdownApi[];
+  group_by?: DashboardGroupByApi;
   /** Deprecated compatibility parameter; accepted but ignored. The response explicitly labels exact, rollup, or unavailable provenance. */
   allow_sampled?: boolean;
 }
@@ -81484,6 +81678,16 @@ export interface TracerRunSummaryBatchResponseApi {
   result: TracerRunSummaryBatchResultApi;
 }
 
+export type ProjectNameUpdateApiPiiRedactionMode =
+  (typeof ProjectNameUpdateApiPiiRedactionMode)[keyof typeof ProjectNameUpdateApiPiiRedactionMode];
+
+export const ProjectNameUpdateApiPiiRedactionMode = {
+  mask_pii: "mask_pii",
+  hide_io: "hide_io",
+} as const;
+
+export type ProjectNameUpdateApiPiiCustomRulesItem = { [key: string]: string };
+
 export interface ProjectNameUpdateApi {
   /** @maxLength 200 */
   sampling_contact_attribute?: string;
@@ -81495,6 +81699,9 @@ export interface ProjectNameUpdateApi {
    * @maximum 1
    */
   sampling_rate?: number;
+  pii_redaction_enabled?: boolean;
+  pii_redaction_mode?: ProjectNameUpdateApiPiiRedactionMode;
+  pii_custom_rules?: ProjectNameUpdateApiPiiCustomRulesItem[];
 }
 
 export type ProjectDetailResultApiModelType =
@@ -83937,6 +84144,7 @@ export interface SharedLinkCreateApi {
   expires_at?: string;
   /** Emails to grant access to (for restricted links). */
   emails?: string[];
+  project_id?: string;
 }
 
 export type SharedLinkDetailApiResourceType =
@@ -90670,6 +90878,55 @@ export interface UserAlertMonitorGraphResponseApi {
   result: UserAlertMonitorGraphResponseApiResult;
 }
 
+export type UserAlertMonitorThresholdPreviewPointApiStatus =
+  (typeof UserAlertMonitorThresholdPreviewPointApiStatus)[keyof typeof UserAlertMonitorThresholdPreviewPointApiStatus];
+
+export const UserAlertMonitorThresholdPreviewPointApiStatus = {
+  healthy: "healthy",
+  warning: "warning",
+  critical: "critical",
+  insufficient_data: "insufficient_data",
+} as const;
+
+export interface UserAlertMonitorThresholdPreviewPointApi {
+  timestamp: string;
+  end_timestamp: string;
+  value: number;
+  critical_threshold: number;
+  warning_threshold: number;
+  status: UserAlertMonitorThresholdPreviewPointApiStatus;
+}
+
+export type UserAlertMonitorThresholdPreviewResultApiReason =
+  (typeof UserAlertMonitorThresholdPreviewResultApiReason)[keyof typeof UserAlertMonitorThresholdPreviewResultApiReason];
+
+export const UserAlertMonitorThresholdPreviewResultApiReason = {
+  anomaly_not_supported: "anomaly_not_supported",
+  interval_exceeds_window: "interval_exceeds_window",
+} as const;
+
+export interface UserAlertMonitorThresholdPreviewResultApi {
+  series: UserAlertMonitorThresholdPreviewPointApi[];
+  fired_buckets: UserAlertMonitorThresholdPreviewPointApi[];
+  /** @minimum 0 */
+  fire_count: number;
+  /** @minimum 0 */
+  bucket_count: number;
+  /** @minimum 0 */
+  evaluated_count: number;
+  window_start: string;
+  window_end: string;
+  window_limited: boolean;
+  /** @minimum 5 */
+  interval_minutes: number;
+  reason?: UserAlertMonitorThresholdPreviewResultApiReason;
+}
+
+export interface UserAlertMonitorThresholdPreviewResponseApi {
+  status: boolean;
+  result: UserAlertMonitorThresholdPreviewResultApi;
+}
+
 export interface UsersTableRowApi {
   /** @minLength 1 */
   user_id?: string;
@@ -94366,6 +94623,17 @@ export interface AddonPostResponseApi {
   result: AddonPostResultApi;
 }
 
+export type AddonPreviewV2RequestApiAddon =
+  (typeof AddonPreviewV2RequestApiAddon)[keyof typeof AddonPreviewV2RequestApiAddon];
+
+export const AddonPreviewV2RequestApiAddon = {
+  security_pack: "security_pack",
+} as const;
+
+export interface AddonPreviewV2RequestApi {
+  addon: AddonPreviewV2RequestApiAddon;
+}
+
 export interface AutoReloadSettingsV2RequestApi {
   enabled: boolean;
   threshold_usd?: string;
@@ -96685,6 +96953,58 @@ export type AgentccAccountPoolsOauthCallbackListParams = {
   state?: string;
   code?: string;
   error?: string;
+};
+
+export type AgentccAgentRunsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * Runs per page.
+   * @minimum 1
+   */
+  limit?: number;
+  /**
+   * Start of the period; 7 days before its end by default.
+   */
+  started_after?: string;
+  /**
+   * End of the period; now by default.
+   */
+  started_before?: string;
+  /**
+   * Text in a run's id, agent, workflow, steps or models.
+   */
+  search?: string;
+  ordering?: AgentccAgentRunsListOrdering;
+};
+
+export type AgentccAgentRunsListOrdering =
+  (typeof AgentccAgentRunsListOrdering)[keyof typeof AgentccAgentRunsListOrdering];
+
+export const AgentccAgentRunsListOrdering = {
+  "-last_request_at": "-last_request_at",
+  last_request_at: "last_request_at",
+  "-request_count": "-request_count",
+  request_count: "request_count",
+  "-error_count": "-error_count",
+  error_count: "error_count",
+  "-total_cost": "-total_cost",
+  total_cost: "total_cost",
+  "-total_tokens": "-total_tokens",
+  total_tokens: "total_tokens",
+  "-duration": "-duration",
+  duration: "duration",
+  "-agent_id": "-agent_id",
+  agent_id: "agent_id",
+} as const;
+
+export type AgentccAgentRunsSummaryParams = {
+  /**
+   * @minLength 1
+   */
+  run_id: string;
 };
 
 export type AgentccAnalyticsAttributionParams = {
@@ -102477,6 +102797,8 @@ export type OmegaHubV1ReviewPublishersSuspendCreateBody = {
 
 export type OmegaHubV1ReviewPublishersUnsuspendCreateBody = {
   note: string;
+  /** Bring back the entries that this suspension removed, as they were */
+  restoreEntries?: boolean;
 };
 
 export type OmegaHubV1ReviewPublishersUnverifyCreateBody = {
@@ -102595,6 +102917,10 @@ export type OmegaHubV1ReviewSubmissionsStartCreateBody = {
  */
 export type OmegaHubV1ReviewSubmissionsTakeOverCreateBody = {
   [key: string]: unknown;
+};
+
+export type OmegaHubV1ReviewVersionsUnyankCreateBody = {
+  note: string;
 };
 
 export type OmegaHubV1ReviewVersionsYankCreateBody = {
@@ -105799,7 +106125,15 @@ export type TracerEvalTaskListEvalTasksParams = {
    * @maximum 100
    */
   page_size?: number;
+  source_type?: TracerEvalTaskListEvalTasksSourceType;
 };
+
+export type TracerEvalTaskListEvalTasksSourceType =
+  (typeof TracerEvalTaskListEvalTasksSourceType)[keyof typeof TracerEvalTaskListEvalTasksSourceType];
+
+export const TracerEvalTaskListEvalTasksSourceType = {
+  dataset: "dataset",
+} as const;
 
 export type TracerEvalTaskListEvalTasksWithProjectNameParams = {
   project_id?: string;

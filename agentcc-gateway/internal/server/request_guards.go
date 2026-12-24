@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -119,9 +120,19 @@ func rejectDisabledCORSPreflight(next http.Handler) http.Handler {
 	})
 }
 
-// bodyReadRefusal answers a request whose body could not be read: a 408 when it
-// did not arrive within the server's read limit, else a 400 with code and message.
+// bodyReadRefusal answers a request whose body could not be read: a 503 when
+// the in-flight request body byte budget was exceeded, a 408 when it did not
+// arrive within the server's read limit, else a 400 with code and message.
 func bodyReadRefusal(err error, code, message string) *models.APIError {
+	if errors.Is(err, middleware.ErrInFlightBodyBudgetExceeded) {
+		return &models.APIError{
+			Status:     http.StatusServiceUnavailable,
+			Type:       models.ErrTypeServer,
+			Code:       "server_overloaded",
+			Message:    "Gateway in-flight request body limit exceeded; please retry after backoff",
+			RetryAfter: "1",
+		}
+	}
 	if common.ReadTimedOut(err) {
 		return models.ErrRequestTimeout("The request body did not arrive in time. Check your connection and send the request again.")
 	}

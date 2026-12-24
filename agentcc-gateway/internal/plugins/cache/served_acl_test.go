@@ -80,7 +80,7 @@ func TestCacheServedOriginReChecksPermissionsOnHit(t *testing.T) {
 
 func TestCacheServedOriginReChecksRBACCheckerOnExactAndSemanticHit(t *testing.T) {
 	store := cache.NewMemoryBackend(cache.NewStore(64))
-	sem := cache.NewMemorySemanticBackend(cache.NewSemanticStore(0.80, 64, 64))
+	sem := cache.NewMemorySemanticBackend(cache.NewSemanticStore(64))
 	p := New(store, 5*time.Minute)
 	p.SetSemanticStore(sem)
 	p.SetHitPermissionChecker(func(_ context.Context, rc *models.RequestContext, servedModel, servedProvider string) bool {
@@ -117,7 +117,7 @@ func TestCacheServedOriginReChecksRBACCheckerOnExactAndSemanticHit(t *testing.T)
 	// Restricted role must also miss on semantic match.
 	rcRestrictedSem := &models.RequestContext{
 		Model:    "gpt-4o",
-		Request:  makeReq("gpt-4o", "explain quantum entanglement clearly please"),
+		Request:  makeReq("gpt-4o", "explain quantum entanglement clearly."),
 		Metadata: map[string]string{"org_id": "org-1", "rbac_role": "restricted"},
 	}
 	if res := p.ProcessRequest(context.Background(), rcRestrictedSem); res.Action != pipeline.Continue || rcRestrictedSem.Flags.CacheHit {

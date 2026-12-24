@@ -6,12 +6,13 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from django.db import DatabaseError
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from agentcc.approval_tasks import reconcile_mcp_approvals
-from agentcc.models import AgentccMCPApproval, AgentccOrgConfig
+from agentcc.models import AgentccMCPApproval, AgentccOrgConfig, AgentccToolCall
 from agentcc.services.gateway_client import GatewayClient, GatewayClientError
 from agentcc.services.mcp_approval_audit import (
     expire_audit,
@@ -24,6 +25,7 @@ from agentcc.services.mcp_approval_client import (
     MCPApprovalsDisabled,
     MCPApprovalsUnavailable,
 )
+from agentcc.services.mcp_approval_summary import args_fingerprint
 from agentcc.views.mcp_approvals import (
     MCPApprovalDecisionView,
     MCPApprovalDetailView,
@@ -168,6 +170,119 @@ def test_list_and_detail_refuse_non_member_and_missing_org():
     force_authenticate(req_none, user=outsider)
     resp_none = MCPApprovalDetailView.as_view()(req_none, approval_id="appr-1")
     assert resp_none.status_code == 403
+
+
+@pytest.mark.parametrize("level", [Level.VIEWER, Level.MEMBER])
+def test_a_member_reads_arguments_and_results_only_of_their_own_calls(level):
+    org, admin = _make_org_and_user("appr-args")
+    member = User.objects.create_user(
+        email="appr-args-member@example.com",
+        password="test-password-123",
+        organization=org,
+    )
+    OrganizationMembership.objects.create(organization=org, user=member, level=level)
+    now = datetime.now(UTC)
+    records = {}
+    for approval_id, caller in (("appr-own", member), ("appr-other", admin)):
+        arguments = {"to": f"{approval_id}@example.test"}
+        key_id = f"key-{approval_id}"
+        records[approval_id] = {
+            **_record(
+                approval_id,
+                org,
+                status="used",
+                args_hash=args_fingerprint(arguments),
+                decided_by=str(admin.pk),
+                decided_at=now.isoformat(),
+            ),
+            "tool": "gmail/send_email",
+            "principal": {"kind": "key", "key_id": key_id, "user_id": str(caller.pk)},
+        }
+        # The held call, then the one the agent made once it was approved.
+        for outcome, error_code, result in (
+            ("denied", "approval_required", None),
+            (
+                "success",
+                "",
+                {"content": [{"type": "text", "text": f"sent for {approval_id}"}]},
+            ),
+        ):
+            AgentccToolCall.objects.create(
+                organization=org,
+                event_id=f"{approval_id}-{outcome}",
+                tool_call_id=f"tc-{approval_id}-{outcome}",
+                virtual_server_id="vs-1",
+                server_id="gmail",
+                upstream_tool="send_email",
+                agent_run_id="run-1",
+                principal_kind="key",
+                api_key_id=key_id,
+                user_id=str(caller.pk),
+                outcome=outcome,
+                error_code=error_code,
+                content_mode="full",
+                arguments=arguments,
+                result=result,
+                started_at=now + timedelta(seconds=1),
+            )
+
+    def read(view, user, **kwargs):
+        request = APIRequestFactory().get("/agentcc/mcp/approvals/")
+        request.organization = org
+        force_authenticate(request, user=user)
+        page = {"approvals": list(records.values()), "next_cursor": ""}
+        record = records.get(kwargs.get("approval_id"))
+        with (
+            patch.object(MCPApprovalClient, "list", return_value=page),
+            patch.object(MCPApprovalClient, "get", return_value=record),
+        ):
+            response = view.as_view()(request, **kwargs)
+        assert response.status_code == 200
+        return response.data["result"]
+
+    def shown(row):
+        call, used = row.get("call"), row.get("used_call")
+        return (
+            call and [field["value"] for field in call["fields"]],
+            used and used["summary"],
+            row.get("args_hash"),
+        )
+
+    def listed(user):
+        rows = read(MCPApprovalListView, user)
+        return {row["approval_id"]: shown(row) for row in rows}
+
+    def opened(user):
+        return {
+            approval_id: shown(
+                read(MCPApprovalDetailView, user, approval_id=approval_id)
+            )
+            for approval_id in records
+        }
+
+    hashes = {name: record["args_hash"] for name, record in records.items()}
+    own = (['"appr-own@example.test"'], "sent for appr-own", hashes["appr-own"])
+    other = (
+        ['"appr-other@example.test"'],
+        "sent for appr-other",
+        hashes["appr-other"],
+    )
+    hidden = (None, None, None)
+    for answers in (listed, opened):
+        assert answers(admin) == {"appr-own": own, "appr-other": other}
+        assert answers(member) == {"appr-own": own, "appr-other": hidden}
+
+    # Also when the summaries cannot be read: the approvals still come, and
+    # another person's still comes without the hash of its arguments.
+    with patch("agentcc.views.mcp_approvals.summarize", side_effect=DatabaseError):
+        for answers in (listed, opened):
+            assert answers(admin) == {
+                name: (None, None, value) for name, value in hashes.items()
+            }
+            assert answers(member) == {
+                "appr-own": (None, None, hashes["appr-own"]),
+                "appr-other": hidden,
+            }
 
 
 def test_decision_requires_admin_and_projects_denial():

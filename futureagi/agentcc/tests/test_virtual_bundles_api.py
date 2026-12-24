@@ -268,6 +268,7 @@ class TestVirtualBundlesAPI:
                 "catalog": True,
                 "credential_vault": True,
                 "client_oauth": True,
+                "siem_export": False,
             },
         }
 

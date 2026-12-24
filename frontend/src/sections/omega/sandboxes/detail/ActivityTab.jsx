@@ -10,7 +10,9 @@ import StatePanel from "../components/StatePanel";
 import {
   actorLabel,
   formatBytes,
+  formatCpus,
   formatDateTime,
+  formatMemoryMb,
   formatMs,
   timeAgo,
   verbLabel,
@@ -20,16 +22,35 @@ const mono = { fontFamily: "monospace", fontSize: 11 };
 // Outcomes that are a choice or a limit, not a failure, stay in the quiet colour.
 const QUIET_OUTCOMES = new Set(["ok", "cancelled", "timed_out"]);
 
+const sizeText = (cpus, memoryMb) =>
+  typeof cpus === "number" && typeof memoryMb === "number"
+    ? `${formatCpus(cpus)}, ${formatMemoryMb(memoryMb)}`
+    : null;
+
+/** A resize: from the old size to the new one, or the new one alone. */
+function resizeText(d) {
+  return [
+    sizeText(d.cpusBefore, d.memoryMbBefore),
+    sizeText(d.cpus, d.memoryMb),
+  ]
+    .filter(Boolean)
+    .join(" → ");
+}
+
 /** The detail line of one audit entry: the command, file path or exit, never content. */
 function detailText(line) {
   const d = line.detail || {};
   const parts = [];
+  if (line.verb === "sandbox.resize" && resizeText(d))
+    parts.push(resizeText(d));
   if (typeof d.command === "string") parts.push(`$ ${d.command}`);
   if (typeof d.path === "string") parts.push(d.path);
   if (typeof d.from === "string" && typeof d.to === "string")
     parts.push(`${d.from} → ${d.to}`);
   if (d.recursive === true) parts.push("and everything in it");
   if (typeof d.bytes === "number") parts.push(formatBytes(d.bytes));
+  if (typeof d.reclaimedBytes === "number")
+    parts.push(`${formatBytes(d.reclaimedBytes)} freed`);
   if (typeof d.exitCode === "number" && d.exitCode >= 0)
     parts.push(`exit ${d.exitCode}`);
   if (typeof d.durationMs === "number") parts.push(formatMs(d.durationMs));

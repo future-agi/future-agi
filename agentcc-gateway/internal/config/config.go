@@ -58,6 +58,7 @@ type Config struct {
 	Routing       RoutingConfig             `yaml:"routing" json:"routing"`
 	RBAC          RBACConfig                `yaml:"rbac" json:"rbac"`
 	Budgets       BudgetsConfig             `yaml:"budgets" json:"budgets"`
+	Batches       BatchesConfig             `yaml:"batches" json:"batches"`
 	Audit         AuditConfig               `yaml:"audit" json:"audit"`
 	OTel          OTelConfig                `yaml:"otel" json:"otel"`
 	Prometheus    PrometheusConfig          `yaml:"prometheus" json:"prometheus"`
@@ -77,6 +78,7 @@ type Config struct {
 	MCP           MCPConfig                 `yaml:"mcp" json:"mcp"`
 	A2A           A2AConfig                 `yaml:"a2a" json:"a2a"`
 	Redis         RedisStateConfig          `yaml:"redis" json:"redis"`
+	StateDir      StateDirConfig            `yaml:"state_dir" json:"state_dir"`
 	Managed       ManagedConfig             `yaml:"managed" json:"managed"`
 	Catalog       CatalogConfig             `yaml:"catalog" json:"catalog"`
 	Generations   GenerationsConfig         `yaml:"generations" json:"generations"`
@@ -1047,8 +1049,19 @@ type ServerConfig struct {
 	// default), it derives from MaxInFlight via DefaultMaxInFlightPerOrg.
 	// A negative value disables the per-org cap. AGENTCC_MAX_IN_FLIGHT_PER_ORG
 	// overrides it.
-	MaxInFlightPerOrg     int           `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
-	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
+	MaxInFlightPerOrg int `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
+	// MaxInFlightBodyBytes caps total request body bytes currently in progress
+	// across all data-plane requests; past it the gateway answers 503 with
+	// Retry-After: 1. Defaults to DefaultMaxInFlightBodyBytes; 0 or less turns
+	// the total body-byte gate off. AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
+	// MaxOrgInFlightBodyBytes caps total request body bytes currently in
+	// progress for a single authenticated org; past it that org's excess
+	// requests get 503 with Retry-After: 1 without affecting other orgs.
+	// Defaults to DefaultMaxOrgInFlightBodyBytes; 0 or less turns the per-org
+	// body-byte gate off. AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxOrgInFlightBodyBytes int64         `yaml:"max_org_in_flight_body_bytes" json:"max_org_in_flight_body_bytes"`
+	DefaultRequestTimeout   time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
 	// asks for in x-agentcc-timeout or a per-model timeout states. Unset, it
@@ -1273,11 +1286,12 @@ type CacheConfig struct {
 	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
-// SemanticCacheConfig controls semantic similarity caching.
+// SemanticCacheConfig controls the text-match (L2) cache, which answers a
+// prompt from a stored one with the same words in the same order.
 type SemanticCacheConfig struct {
 	Enabled    bool           `yaml:"enabled" json:"enabled"`
 	Backend    string         `yaml:"backend" json:"backend"`     // "memory" (default), "qdrant", "weaviate", "pinecone"
-	Threshold  float64        `yaml:"threshold" json:"threshold"` // 0.0-1.0 cosine similarity
+	Threshold  float64        `yaml:"threshold" json:"threshold"` // accepted, has no effect
 	Dimensions int            `yaml:"dimensions" json:"dimensions"`
 	MaxEntries int            `yaml:"max_entries" json:"max_entries"`
 	Qdrant     QdrantConfig   `yaml:"qdrant" json:"qdrant"`
@@ -1873,6 +1887,13 @@ type ControlPlaneConfig struct {
 	// A longer window also keeps a key the app deleted before any sync listed
 	// it for longer. 0 means DefaultKeySyncGrace.
 	KeySyncGrace time.Duration `yaml:"key_sync_grace" json:"key_sync_grace"`
+
+	// OrgSyncMaxBytes is the most bytes of org configs the gateway reads in
+	// one load. A load above it fails as a whole: the gateway keeps the
+	// configs it has, and one that has just started does not get ready. Raise
+	// it, with the gateway's memory, before the configs of all orgs together
+	// reach it. 0 or less means DefaultOrgSyncMaxBytes.
+	OrgSyncMaxBytes int `yaml:"org_sync_max_bytes" json:"org_sync_max_bytes"`
 }
 
 // LogsWebhookBase is the base URL request logs are posted to: the dedicated
@@ -1916,6 +1937,19 @@ func (c ControlPlaneConfig) EffectiveKeySyncGrace() time.Duration {
 		return c.KeySyncGrace
 	}
 	return DefaultKeySyncGrace
+}
+
+// DefaultOrgSyncMaxBytes is the most bytes of one org config load when none is
+// configured: 50 full pages, five times the size that logs a warning.
+const DefaultOrgSyncMaxBytes = 500 << 20
+
+// EffectiveOrgSyncMaxBytes returns OrgSyncMaxBytes when set, else
+// DefaultOrgSyncMaxBytes.
+func (c ControlPlaneConfig) EffectiveOrgSyncMaxBytes() int {
+	if c.OrgSyncMaxBytes > 0 {
+		return c.OrgSyncMaxBytes
+	}
+	return DefaultOrgSyncMaxBytes
 }
 
 // EnvAllowPrivateProviderURLs names the env var behind
@@ -2031,6 +2065,16 @@ func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
 	return DefaultMaxInFlightPerOrg(s.MaxInFlight)
 }
 
+const (
+	// DefaultMaxInFlightBodyBytes caps total request body bytes in progress
+	// across all data-plane requests (256 MiB).
+	DefaultMaxInFlightBodyBytes int64 = 256 << 20
+	// DefaultMaxOrgInFlightBodyBytes caps request body bytes in progress for a
+	// single authenticated org (64 MiB), keeping one org from saturating the
+	// replica's memory budget for other orgs.
+	DefaultMaxOrgInFlightBodyBytes int64 = 64 << 20
+)
+
 // loadDefaults contains only defaults compatible with an existing deployment.
 func loadDefaults() *Config {
 	return &Config{
@@ -2044,9 +2088,11 @@ func loadDefaults() *Config {
 			IdleTimeout:           120 * time.Second,
 			ShutdownTimeout:       30 * time.Second,
 			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
-			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
-			MaxInFlight:           DefaultMaxInFlight(),
-			DefaultRequestTimeout: 60 * time.Second,
+			MaxHeaderBytes:          1 << 20, // 1MB (matches Go's default)
+			MaxInFlight:             DefaultMaxInFlight(),
+			MaxInFlightBodyBytes:    DefaultMaxInFlightBodyBytes,
+			MaxOrgInFlightBodyBytes: DefaultMaxOrgInFlightBodyBytes,
+			DefaultRequestTimeout:   60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
 			TLS: ServerTLSConfig{
@@ -2544,6 +2590,21 @@ func envInt(name string, dst *int) {
 	*dst = n
 }
 
+// envInt64 is envInt for a 64-bit integer.
+func envInt64(name string, dst *int64) {
+	v := os.Getenv(name)
+	if v == "" {
+		return
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		slog.Warn("ignoring environment variable: not a whole number",
+			"env", name, "value", v)
+		return
+	}
+	*dst = n
+}
+
 func loadFromEnv(cfg *Config) {
 	// A present empty/invalid value is OFF, never a fallback to YAML true.
 	for name, dst := range map[string]*bool{
@@ -2576,6 +2637,8 @@ func loadFromEnv(cfg *Config) {
 	envInt("AGENTCC_REDIS_POOL_SIZE", &cfg.Redis.PoolSize)
 	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
 	envInt("AGENTCC_MAX_IN_FLIGHT_PER_ORG", &cfg.Server.MaxInFlightPerOrg)
+	envInt64("AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxInFlightBodyBytes)
+	envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
@@ -2634,6 +2697,7 @@ func loadFromEnv(cfg *Config) {
 			cfg.ControlPlane.KeySyncGrace = d
 		}
 	}
+	envInt("AGENTCC_ORG_SYNC_MAX_BYTES", &cfg.ControlPlane.OrgSyncMaxBytes)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
 	}
@@ -2710,10 +2774,12 @@ func loadFromEnv(cfg *Config) {
 		}
 	}
 
+	cfg.StateDir.loadEnv()
 	envInt("AGENTCC_CACHE_MAX_SIZE_BYTES", &cfg.Cache.MaxSizeBytes)
 	envInt("AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES", &cfg.Cache.Semantic.MaxSizeBytes)
 
 	loadCatalogueFamiliesEnv(cfg)
+	cfg.Batches.loadEnv()
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
 		cfg.Managed.UpstreamUserHashKey = v
 	}
@@ -2808,6 +2874,9 @@ func (c *Config) Validate() error {
 		slog.Warn("control-plane sync_interval clamped to 60s for revocation freshness")
 		c.ControlPlane.SyncInterval = time.Minute
 	}
+	if err := c.Batches.validate(); err != nil {
+		return err
+	}
 	if err := validateCatalogueFamilies(c.Managed.CatalogueFamilies); err != nil {
 		return err
 	}
@@ -2820,6 +2889,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.StateDir.validate(); err != nil {
 		return err
 	}
 	if err := c.validateAdmin(); err != nil {
