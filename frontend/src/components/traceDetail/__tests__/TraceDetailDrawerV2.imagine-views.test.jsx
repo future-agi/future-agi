@@ -8,6 +8,7 @@ import useImagineStore from "src/components/imagine/useImagineStore";
 const mocks = vi.hoisted(() => ({
   savedViews: { data: { custom_views: [] } },
   createView: vi.fn(),
+  updateView: vi.fn(),
   toolbarProps: vi.fn(),
   sockets: [],
 }));
@@ -21,7 +22,7 @@ vi.mock("src/api/project/saved-views", async (importOriginal) => ({
   ...(await importOriginal()),
   useGetSavedViews: () => mocks.savedViews,
   useCreateSavedView: () => ({ mutate: mocks.createView }),
-  useUpdateSavedView: () => ({ mutate: vi.fn() }),
+  useUpdateSavedView: () => ({ mutate: mocks.updateView }),
 }));
 
 vi.mock("../TraceDisplayPanel", async (importOriginal) => ({
@@ -132,6 +133,7 @@ describe("TraceDetailDrawerV2 Imagine views", () => {
     Element.prototype.scrollIntoView = vi.fn();
     mocks.toolbarProps.mockClear();
     mocks.createView.mockReset();
+    mocks.updateView.mockReset();
     mocks.sockets.length = 0;
     setViews([]);
     useImagineStore.getState().reset();
@@ -143,6 +145,37 @@ describe("TraceDetailDrawerV2 Imagine views", () => {
   afterEach(() => {
     // Only the axios spy: restoreAllMocks would also undo setupTests' mocks.
     axios.post.mockRestore?.();
+    vi.useRealTimers();
+  });
+
+  it("does not write the Trace tab's settings over a just-saved view missing from the cache", async () => {
+    mocks.createView.mockImplementation((payload, options) => {
+      const created = { id: "view-uncached", name: payload.name, ...payload };
+      options?.onSuccess?.({ data: { result: created } });
+    });
+    renderDrawer();
+
+    act(() => toolbar().onCreateImagineTab());
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Ask Falcon" }));
+    });
+    act(() => {
+      mocks.sockets[mocks.sockets.length - 1].onWidgetRender({
+        conversation_id: "conv-1",
+        action: "add",
+        widget: { id: "notes", type: "markdown", title: "Notes" },
+      });
+    });
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "Save View" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save view" }));
+    expect(toolbar().activeTabId).toBe("view-uncached");
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(mocks.updateView).not.toHaveBeenCalled();
   });
 
   it("shows the opened saved view's widgets after the Trace tab, not the last view's", () => {
@@ -159,6 +192,14 @@ describe("TraceDetailDrawerV2 Imagine views", () => {
     openTab("view-b");
     expect(screen.getByText("View B notes")).toBeInTheDocument();
     expect(screen.queryByText("View A notes")).not.toBeInTheDocument();
+  });
+
+  it("passes no create handler, so '+' cannot save a list-page view", () => {
+    renderDrawer();
+
+    expect(toolbar().onCreateTab).toBeUndefined();
+    expect(typeof toolbar().onCreateImagineTab).toBe("function");
+    expect(mocks.createView).not.toHaveBeenCalled();
   });
 
   it("opens the new view after a save from the save prompt, and its analysis runs", async () => {
