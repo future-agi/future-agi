@@ -337,7 +337,7 @@ func TestDirStore_WithoutTheDiskAResponseIsStillKeptInMemory(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(path, "responses")); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.PutWithRefreshErr("a", "org-1", "upstream", []byte("a"), nil); !ok || err != nil {
+	if ok, err := s.PutWithRefreshErr("a", "org-1", "upstream", "", []byte("a"), nil); !ok || err != nil {
 		t.Fatalf("put: %v, %v", ok, err)
 	}
 	mustRead(t, s, "a", "org-1", "a")
