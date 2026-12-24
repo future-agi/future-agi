@@ -73,13 +73,15 @@ MAX_OPEN_POSTS_PER_ORG = 4
 # for up to TOTAL_POST_SECONDS and brought nothing.
 SLOW_POST_SECONDS = 5
 # The most POSTs that are open to the webhooks with this many slow failures in a
-# row or more, and to those of one organization. So URLs that never answer leave
-# room for one that fails now and then, and both leave room for the others.
+# row or more, and to those of one organization. One since SLOW_LATELY_SECONDS or
+# less counts as one in a row, whatever came after it. So URLs that never answer
+# leave room for those that fail now and then, and both leave room for the others.
 SLOW_LIMITS = (
     # in a row, open, open for one organization
     (1, 9, 3),
     (5, 6, 2),
 )
+SLOW_LATELY_SECONDS = 10 * 60
 # The slow failures of a webhook that gets no event for this long are forgotten.
 # They are only kept in the cache: without it a run knows those it saw itself.
 SLOW_FOR_SECONDS = 24 * 60 * 60
@@ -342,25 +344,31 @@ def _slow_key(webhook_id):
 
 
 class _SlowFailures:
-    """How many of each webhook's last POSTs in a row were slow failures. An
-    accepted event or a fast failure ends the row.
+    """How many of each webhook's last POSTs in a row were slow failures, and when
+    the last one was. An accepted event or a fast failure ends the row, and leaves
+    the time: a URL that answers only some of its requests is slow in between too.
 
     The runs share them in the cache. They only decide who goes first: after an
     error of the cache a run goes on with those it saw, and asks no more."""
 
     def __init__(self):
-        self._in_a_row: Counter = Counter()
+        # By webhook: how many in a row, and when the last one ended.
+        self._known: dict[Any, tuple[int, float]] = {}
         self._changed: set[Any] = set()
         self._cache_is_away = False
 
     def of(self, webhook_id):
-        return self._in_a_row[webhook_id]
+        """Those in a row, and at least one for a while after the last."""
+        in_a_row, last = self._known.get(webhook_id, (0, 0))
+        lately = time.time() - last < SLOW_LATELY_SECONDS
+        return max(in_a_row, int(lately))
 
     def count(self, webhook_id, slow_failure):
+        in_a_row, last = self._known.get(webhook_id, (0, 0))
         if slow_failure:
-            self._in_a_row[webhook_id] += 1
-        elif self._in_a_row[webhook_id]:
-            self._in_a_row[webhook_id] = 0
+            self._known[webhook_id] = in_a_row + 1, time.time()
+        elif in_a_row:
+            self._known[webhook_id] = 0, last
         else:
             return
         self._changed.add(webhook_id)
@@ -370,16 +378,13 @@ class _SlowFailures:
         kept = self._ask("get_many", keys.values())
         if kept is not None:
             for pk, key in keys.items():
-                self._in_a_row[pk] = kept.get(key, 0)
+                self._known[pk] = tuple(kept.get(key, (0, 0)))
 
     def keep(self):
-        in_a_row = {_slow_key(pk): self._in_a_row[pk] for pk in self._changed}
+        changed = {_slow_key(pk): self._known[pk] for pk in self._changed}
         self._changed.clear()
-        slow = {key: count for key, count in in_a_row.items() if count}
-        if slow:
-            self._ask("set_many", slow, SLOW_FOR_SECONDS)
-        if len(slow) < len(in_a_row):
-            self._ask("delete_many", in_a_row.keys() - slow.keys())
+        if changed:
+            self._ask("set_many", changed, SLOW_FOR_SECONDS)
 
     def _ask(self, call, *args):
         if self._cache_is_away:
@@ -492,12 +497,12 @@ class _Senders:
         of_org = [event for event in open_events if event.organization_id == org_id]
         if len(of_org) >= MAX_OPEN_POSTS_PER_ORG:
             return False
-        in_a_row = self._slow_failures.of(webhook_id)
+        slow_failures = self._slow_failures.of(webhook_id)
         return all(
             self._slow_among(open_events, at_least) < limit
             and self._slow_among(of_org, at_least) < limit_of_org
             for at_least, limit, limit_of_org in SLOW_LIMITS
-            if in_a_row >= at_least
+            if slow_failures >= at_least
         )
 
     def _slow_among(self, events, at_least):

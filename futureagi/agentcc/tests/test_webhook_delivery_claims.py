@@ -479,10 +479,12 @@ def slow_failures(db, monkeypatch):
             known.read([hook.pk])
             return known.of(hook.pk)
 
-        def add(self, hook, count):
+        def add(self, hook, count, answered_since=False):
             known = webhook_delivery._SlowFailures()
             for _ in range(count):
                 known.count(hook.pk, True)
+            if answered_since:
+                known.count(hook.pk, False)
             known.keep()
 
     yield _Known()
@@ -580,7 +582,34 @@ def test_a_webhook_that_fails_now_and_then_does_not_wait_for_dead_ones(
 
     assert deliver_webhook_events() == {"delivered": 22, "failed": 1}
 
-    assert slow_failures.of(busy) == 0
+    assert slow_failures.of(busy) == 1
+
+
+def test_webhooks_that_answer_only_some_requests_leave_room_for_the_others(
+    receiver, make_event, slow_failures, monkeypatch
+):
+    # More of them than there are places. The last request of each was accepted,
+    # and the one before was not answered.
+    for n, other in enumerate(_organizations(15)):
+        slow = _webhook(other, f"slow{n}", f"https://slow{n}.example.com/x")
+        slow_failures.add(slow, 1, answered_since=True)
+        make_event("slow", webhook=slow)
+        receiver.on_post_of[slow.url] = _until_sent(receiver, "answered")
+    make_event("answered")
+
+    assert deliver_webhook_events() == {"delivered": 16, "failed": 0}
+    assert _most_slow_ones(receiver) == 9
+
+    # Long after the last request without an answer they are like the others.
+    receiver.together.clear()
+    receiver.on_post_of.clear()
+    receiver.on_post = _until(lambda: max(map(len, receiver.together)) >= 12)
+    for hook in AgentccWebhook.no_workspace_objects.filter(name__startswith="slow"):
+        make_event("slow", webhook=hook)
+    monkeypatch.setattr(webhook_delivery, "SLOW_LATELY_SECONDS", 0)
+
+    assert deliver_webhook_events() == {"delivered": 15, "failed": 0}
+    assert _most_slow_ones(receiver) == 12
 
 
 @pytest.mark.parametrize(
@@ -609,7 +638,7 @@ def test_a_webhook_with_many_slow_failures_in_a_row_gets_fewer_places(
 
 
 def test_slow_failures_in_a_row_are_counted_over_the_runs(
-    receiver, make_event, slow_failures, organization
+    receiver, make_event, slow_failures, organization, monkeypatch
 ):
     hook = _webhook(organization, "slow", "https://slow.example.com/x")
 
@@ -619,16 +648,26 @@ def test_slow_failures_in_a_row_are_counted_over_the_runs(
         deliver_webhook_events()
         return slow_failures.of(hook)
 
+    assert [run(504, 0.2), run(504, 0.2), run(200, 0.2)] == [1, 2, 1]
+    assert [run(504, 0.2), run(504, 0.2), run(503, 0)] == [1, 2, 1]
+    monkeypatch.setattr(webhook_delivery, "SLOW_LATELY_SECONDS", 0)
     assert [run(504, 0.2), run(504, 0.2), run(200, 0.2)] == [1, 2, 0]
-    assert [run(504, 0.2), run(503, 0)] == [1, 0]
 
 
-def test_a_webhook_that_answers_again_gets_its_places_back_in_the_same_run(
-    receiver, make_event, slow_webhooks, monkeypatch
+def test_slow_failures_are_kept_for_a_day(receiver, slow_webhooks):
+    with patch.object(webhook_delivery, "cache", wraps=cache) as kept:
+        slow_webhooks(_organizations(1), {"status": 504})
+
+    assert [call.args[1] for call in kept.set_many.call_args_list] == [24 * 60 * 60]
+
+
+def test_a_webhook_that_answers_again_leaves_the_dead_ones_in_the_same_run(
+    receiver, make_event, slow_webhooks, slow_failures, monkeypatch
 ):
-    monkeypatch.setattr(webhook_delivery, "SLOW_LIMITS", ((1, 1, 1),))
+    monkeypatch.setattr(webhook_delivery, "SLOW_LIMITS", ((1, 3, 3), (5, 1, 1)))
     together = _at_the_same_time(3)
     for hook in slow_webhooks(_organizations(3), {"status": 504}):
+        slow_failures.add(hook, 5)
         make_event("again", webhook=hook)
         answers = iter([lambda: None, together])
         receiver.on_post_of[hook.url] = lambda answers=answers: next(answers)()
