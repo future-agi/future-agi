@@ -479,7 +479,11 @@ export default function RlAttemptDrawer({ envId, attempt, open, onClose }) {
           attemptId={attempt.id}
           enabled={open}
           compact
-          footer={<ReplayPointer kind={data.kind} onReplay={showReplay} />}
+          footer={
+            data.replay.length > 0 && (
+              <ReplayPointer kind={data.kind} onReplay={showReplay} />
+            )
+          }
         />
       </Box>
     );
@@ -550,7 +554,9 @@ export default function RlAttemptDrawer({ envId, attempt, open, onClose }) {
             {withLog && <Tab value="logs" label={COPY.tabs.logs} />}
           </CustomTabs>
         </Box>
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>{body}</Box>
+        <Box key={tab} sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+          {body}
+        </Box>
       </Stack>
     </SideDrawer>
   );

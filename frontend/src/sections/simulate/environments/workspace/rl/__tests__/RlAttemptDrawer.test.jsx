@@ -182,11 +182,15 @@ describe("RlAttemptDrawer", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
-  it("says when an attempt has no replay yet", () => {
+  it("says when an attempt has no replay yet, and its log doesn't point there", async () => {
     reads.attempt = ok(1, "empty");
+    reads.log = logOk(1);
     renderDrawer();
     expect(
       screen.getByText("No replay for this attempt yet."),
     ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Logs" }));
+    expect(screen.getByText("Attempt log")).toBeInTheDocument();
+    expect(screen.queryByText(/See the conversation/)).toBeNull();
   });
 });
