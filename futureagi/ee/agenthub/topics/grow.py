@@ -134,6 +134,14 @@ def _unsorted(project, lens_id: str, window, after: str = "") -> _Pool:
     return _Pool(facts, without, share, last if seen == MAX_UNITS else "")
 
 
+def _too_many(pool: _Pool, left: int, silent: int = 0) -> bool:
+    """Whether ``left`` of the step's answers, in no topic, are a large part
+    of the lens's. ``silent`` ones turned out to be no answers at all
+    (``Draft.silent``) and are counted on neither side."""
+    each = pool.share / len(pool.facts)
+    return left >= MIN_UNITS and each * left > MIN_SHARE * (1 - each * silent)
+
+
 def _context(project, config, lens: dict, facts: list) -> str:
     language = str(config.naming_language or "").strip()
     if not language:
@@ -242,8 +250,7 @@ def _step(
     drafts: list[design.Draft] = []
     down = False
     try:
-        share = pool.share * len(left) / len(facts)
-        if len(left) >= MIN_UNITS and share > MIN_SHARE:
+        if _too_many(pool, len(left)):
             drafts = design.design(
                 left[: discover.SAMPLE_SIZE],
                 context=_context(project, config, lens, facts),
@@ -275,6 +282,11 @@ def _step(
         key[len(NEW) :]: members for key, members in held.items() if key.startswith(NEW)
     }
     found = discover.folded(drafts, fresh, design.least(len(left)))
+    quiet = {f"{NEW}{t}" for t, draft in enumerate(drafts) if draft.silent}
+    silent = sum(chosen.get(text) in quiet for text in left)
+    if silent and not _too_many(pool, len(left) - silent, silent):
+        # Nearly all of it was no answer: the few others make no topics.
+        found = []
     old = {key: members for key, members in held.items() if not key.startswith(NEW)}
     version, spots = _write(project, config, lens_id, found, old, now)
     placed = sum(len(members) for _, _, members in spots)

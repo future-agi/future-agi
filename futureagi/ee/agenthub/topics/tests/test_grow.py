@@ -341,6 +341,28 @@ def test_silence_gets_no_topic(project, refunds, monkeypatch):
     assert places == {"Cards": 60, None: 60}
 
 
+def test_a_small_rest_beside_silence_gets_no_topics(project, refunds, monkeypatch):
+    """Silence is no answer: without it, no large part is in no topic."""
+    add(project, 210, "refund", E1, refunds)
+    add(project, 100, "reaction", E2)
+    add(project, 50, "card", E3)
+    silent = {"name": "No reaction", "kind": design.SILENCE}
+    prompts = models(
+        monkeypatch,
+        {"reaction": "No reaction", "card": "Cards"},
+        [silent, {"name": "Cards"}],
+    )
+    monkeypatch.setattr(
+        choose, "chat_json", _offered(choose.chat_json, "No reaction", "Cards")
+    )
+    assert grow.grow(project.pk, "want") == 0 and len(prompts) == 1
+    places = Counter(top for top, _ in where(project).values())
+    assert places == {"Refunds": 210, None: 150}
+    # Nor is it asked about again the next night.
+    monkeypatch.setattr(choose, "chat_json", None)
+    assert grow.grow(project.pk, "want") == 0
+
+
 @pytest.mark.parametrize("why", ["few", "small share", "no model", "basic", "paused"])
 def test_nothing_grows(project, refunds, monkeypatch, why):
     monkeypatch.setattr(choose, "chat_json", None)
