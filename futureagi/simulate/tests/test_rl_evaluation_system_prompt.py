@@ -56,5 +56,11 @@ def test_the_generic_lines_are_the_ones_the_kit_trains_under():
     )
 
 
-def test_an_answer_episode_with_a_speech_tool_keeps_the_customer_line():
-    assert _prompt(terminal_arg="answer") == HOW
+def test_the_corpus_line_is_chosen_as_the_kit_chooses_it():
+    """The kit's ``_tool_use_prompt`` pins the same four cases: the corpus line only for an episode
+    that takes its answer in the terminal call and has nobody to speak to."""
+    silent = DEFAULT_PROMPT.format(speech_line="", terminal="end_conversation")
+    assert _prompt(speech=None, terminal_arg="answer") == CORPUS_SYSTEM_PROMPT
+    assert _prompt(speech="say", terminal_arg="answer") == HOW
+    assert _prompt(speech="say", terminal_arg=None) == HOW
+    assert _prompt(speech=None, terminal_arg=None) == silent

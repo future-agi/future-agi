@@ -1333,11 +1333,8 @@ def system_prompt_for(
     tool listing serves one (``agent_brief``: the agent's role, the world's clock, its policy),
     then how to speak and end, in the words agent-learning-kit's trainer adapter trains under
     (``fi/alk/trainer_adapters/trl.py`` ``_default_system_prompt``; the two strings are pinned in
-    both repos' tests).
-
-    One difference from the kit remains: an episode that takes its answer in the terminal call
-    *and* publishes a speech tool gets the customer line here, and the corpus line in the kit
-    (which looks at the terminal argument alone).
+    both repos' tests). The corpus line is for an episode that takes its answer in the terminal
+    call and has nobody to speak to, which is the kit's test too.
     """
     if agent_prompt:
         return agent_prompt
