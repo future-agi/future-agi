@@ -94,11 +94,20 @@ function mintFailure({ status, body, headers }) {
 }
 
 /**
+ * How long a request waits for its key. On a line that went dead without a
+ * word it could wait for minutes, and an action would then start by itself
+ * when the line is back. A browser that knows it is offline fails sooner; it
+ * still tries, because Omega can run on this very machine.
+ */
+const keyTimeout = () =>
+  globalThis.navigator?.onLine === false ? 5_000 : 20_000;
+
+/**
  * @param {{ post?: (url: string, body: object) => Promise<{ data: object }>, now?: () => number }} [deps]
  * @returns {() => Promise<{ token: string, expiresAt: number }>}
  */
 export function createAssertionMinter({
-  post = (url, body) => axios.post(url, body),
+  post = (url, body) => axios.post(url, body, { timeout: keyTimeout() }),
   now = () => Date.now(),
 } = {}) {
   return async function mintAssertion() {

@@ -1,7 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useSnackbar } from "notistack";
 
 import { OMEGA_STATE } from "../../shared/omegaStates";
+import { formatDateTime } from "../lib/format";
 import { wouldWait } from "../lib/notSent";
 import { isSandboxMachineDown, sandboxErrorText } from "../lib/offerCopy";
 import { PLACE_CHANGED, requestPlace } from "../lib/requestPlace";
@@ -14,11 +16,10 @@ import {
 } from "./queries";
 
 /**
- * How long after it was sent the same request may be sent again. The server
- * knows its key while the gateway waits for the answer and after it has
- * answered. In between, for work that takes longer, the key is forgotten and
- * the same request would be done a second time. The gateway waits 30 seconds
- * (OMEGA_WRITE_TIMEOUT_MS): a deployment that sets less needs less here too.
+ * How long after it was sent the page may send the same request again by
+ * itself. A server of today knows its key until the work has ended and for a
+ * day after that. An older one forgets it when the gateway stops waiting (30
+ * seconds, OMEGA_WRITE_TIMEOUT_MS) and would do the same request a second time.
  */
 const SAME_REQUEST_MS = 25_000;
 
@@ -60,8 +61,7 @@ const turnedBack = (error) =>
 
 /** It was made at an earlier send, and the server no longer has the answer. */
 export const isMade = (error) =>
-  error?.code === "idempotency_conflict" &&
-  error.detail?.reason === "answer_not_kept";
+  error?.code === "idempotency_conflict" && error.reason === "answer_not_kept";
 
 /** The server is still busy with the first send of this very request. */
 const isStillWorking = (error) =>
@@ -87,6 +87,7 @@ const brokeOff = (error) =>
 /** The browser got nothing back at all, or not all of it. */
 const connectionLost = (error) =>
   brokeOff(error) ||
+  Boolean(error?.leftBefore) ||
   (error?.state === OMEGA_STATE.UNAVAILABLE &&
     error.status == null &&
     (error.code ?? "network_error") === "network_error");
@@ -111,7 +112,7 @@ export const sendAgainDelay = (count) =>
  * key was sent for the first time. Asking again while the server is still
  * working, or when the connection is back, gives the answer once it is ready.
  * Never when the gateway gave up, the sandbox machine was out or the server
- * tried and failed: the work may have been done, and the server no longer
+ * tried and failed: the work may have been done, and an older server no longer
  * knows the key.
  */
 export function maySendAgain(count, error, sinceSentMs) {
@@ -139,23 +140,39 @@ export function makeErrorText(error, { what, where }) {
 }
 
 /**
+ * After the press `again` nobody can say which of the two presses took it, so
+ * the notice says from when it is: a person may need one of right now.
+ */
+export const snapshotTaken = (snapshot, again) =>
+  again
+    ? `The snapshot is there, taken ${formatDateTime(snapshot?.createdAt)}. Press again if you need a newer one.`
+    : "Snapshot taken";
+
+const WAITS =
+  "Your browser has no connection, and no answer has come yet. The page waits for the connection.";
+
+/**
  * A button that makes something: a copy, a snapshot, a sandbox. One press
  * makes one, however often it has to be sent, and a second press counts only
  * after the first has ended.
  *
- * `press(input)` starts it. `onMade(made, here)` and `onFailed(error)` follow;
- * `here` is false when the person has left the page of `subject` meanwhile.
+ * `press(input)` starts it. `onMade(made, { here, again })` and
+ * `onFailed(error)` follow; `here` is false when the person has left the page
+ * of `subject` meanwhile.
  *
- * Every press is a request of its own, because the server repeats its old
- * answer to an old key, also a refusal. The exception is a form
- * (`sameFormSameKey`) pressed again unchanged after no answer came: with its
- * old key it gets what was made, if the server still knows it.
+ * Every press is a request of its own, except after one that got no answer:
+ * then the next press sends that same request with its old key (`again`), and
+ * the server gives what the first one made, or makes it now. That ends when
+ * the person has looked (`looked`), has left the page, or knows that it was
+ * made. A form (`isForm`) that was changed is another request, and one that
+ * was not says again that it was made.
  */
 export function useMakeOnce(
   run,
-  { subject, sameFormSameKey = false, onMade, onFailed } = {},
+  { subject, isForm = false, onMade, onFailed } = {},
 ) {
   const queryClient = useQueryClient();
+  const { enqueueSnackbar } = useSnackbar();
   const scope = useScope();
   const last = useRef({});
   const open = useRef({ mounted: true, subject });
@@ -197,14 +214,17 @@ export function useMakeOnce(
         maySendAgain(count, error, Date.now() - last.current.sentAt),
       retryDelay: sendAgainDelay,
       onSuccess: (made) =>
-        onMade?.(
-          made,
-          open.current.mounted && open.current.subject === last.current.subject,
-        ),
+        onMade?.(made, {
+          here:
+            open.current.mounted &&
+            open.current.subject === last.current.subject,
+          again: last.current.again,
+        }),
       onError: (error) => {
-        last.current.unanswered = isUnanswered(error);
+        const unanswered = isUnanswered(error);
+        last.current.unanswered = unanswered && (isForm || !isMade(error));
         // It may be in the lists already.
-        if (last.current.unanswered)
+        if (unanswered)
           queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
         onFailed?.(error);
       },
@@ -214,30 +234,50 @@ export function useMakeOnce(
     },
   );
 
+  const waits = mutation.isPaused;
+  useEffect(() => {
+    if (waits) enqueueSnackbar(WAITS, { variant: "warning" });
+  }, [waits, enqueueSnackbar]);
+
   const press = (input) => {
     const before = last.current;
     if (before.running) return;
-    const body = JSON.stringify(input ?? null);
-    const again = sameFormSameKey && before.unanswered && before.body === body;
-    const idempotencyKey = again ? before.idempotencyKey : newIdempotencyKey();
+    const again =
+      Boolean(before.unanswered) &&
+      before.subject === subject &&
+      (!isForm || JSON.stringify(before.input) === JSON.stringify(input));
+    const request = again
+      ? { input: before.input, idempotencyKey: before.idempotencyKey }
+      : { input, idempotencyKey: newIdempotencyKey() };
     last.current = {
+      ...request,
       running: true,
-      idempotencyKey,
-      body,
+      again,
       subject,
       place: requestPlace(),
       // Still true when this press is turned back on the way.
       failure: again ? before.failure : null,
-      // The server counts from the first send of the key.
+      // An older server counts from the first send of the key.
       sentAt: again ? before.sentAt : null,
     };
-    mutation.mutate({ input, idempotencyKey });
+    mutation.mutate(request);
   };
+
+  /** The person has seen what became of it: the next press is a new request. */
+  const looked = useCallback(() => {
+    last.current.unanswered = false;
+  }, []);
 
   const reset = () => {
     last.current = {};
     mutation.reset();
   };
 
-  return { press, reset, error: mutation.error, isPending: mutation.isPending };
+  return {
+    press,
+    looked,
+    reset,
+    error: mutation.error,
+    isPending: mutation.isPending,
+  };
 }

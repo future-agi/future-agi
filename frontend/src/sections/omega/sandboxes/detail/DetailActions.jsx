@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -8,7 +8,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useSnackbar } from "notistack";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 
@@ -17,6 +17,7 @@ import {
   isMade,
   isUnanswered,
   makeErrorText,
+  snapshotTaken,
   useMakeOnce,
 } from "../api/makeOnce";
 import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
@@ -90,15 +91,10 @@ export default function DetailActions({ sandbox, onLeaving }) {
       enqueueSnackbar(resumeErrorText(error), { variant: "error" }),
   });
   const fork = useMakeOnce(
-    (client, _, sent) =>
-      client.fork(
-        sandbox.id,
-        { name: `${sandbox.name}-fork`.slice(0, 120) },
-        sent,
-      ),
+    (client, input, sent) => client.fork(sandbox.id, input, sent),
     {
       subject: sandbox.id,
-      onMade: (created, here) => {
+      onMade: (created, { here }) => {
         const done = `Forked ${sandbox.name}`;
         if (!created?.id || here) {
           enqueueSnackbar(done, { variant: "success" });
@@ -119,19 +115,29 @@ export default function DetailActions({ sandbox, onLeaving }) {
         }),
     },
   );
+  const snapshotsPath = sandboxPath(sandbox.id, "snapshots");
   const quickSnapshot = useMakeOnce(
     (client, _, sent) => client.snapshot(sandbox.id, sent),
     {
-      onMade: () => enqueueSnackbar("Snapshot taken", { variant: "success" }),
+      subject: sandbox.id,
+      onMade: (snapshot, { again }) =>
+        enqueueSnackbar(snapshotTaken(snapshot, again), {
+          variant: again ? "info" : "success",
+        }),
       onFailed: (error) =>
         notifyNotMade(error, {
           what: "The snapshot",
           where: "the Snapshots tab",
           link: "Open the tab",
-          to: sandboxPath(sandbox.id, "snapshots"),
+          to: snapshotsPath,
         }),
     },
   );
+  const { looked } = quickSnapshot;
+  const seesSnapshots = useLocation().pathname === snapshotsPath;
+  useEffect(() => {
+    if (seesSnapshots) looked();
+  }, [seesSnapshots, looked]);
   const drafts = useFileDrafts(sandbox.id);
   const destroy = useDeleteSandbox(sandbox.id, {
     onError: (error) => {
@@ -186,7 +192,9 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={fork.isPending}
           disabled={busy}
-          onClick={() => fork.press()}
+          onClick={() =>
+            fork.press({ name: `${sandbox.name}-fork`.slice(0, 120) })
+          }
           startIcon={<SandboxIcon name="fork" size={14} />}
           data-testid="sandbox-fork"
         >

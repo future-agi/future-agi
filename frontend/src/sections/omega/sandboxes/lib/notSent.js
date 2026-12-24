@@ -7,7 +7,14 @@ const NO_KEY = new Set([
 ]);
 
 /** The request never left the browser, so it can't have changed anything. */
-export const wasNotSent = (error) => NO_KEY.has(error?.code);
+export const wasNotSent = (error) =>
+  NO_KEY.has(error?.code) && !error.leftBefore;
+
+/** The first send had left already; only the second one got no key. */
+export function leftBefore(error) {
+  if (NO_KEY.has(error?.code)) error.leftBefore = true;
+  return error;
+}
 
 const isOffline = () => !onlineManager.isOnline();
 

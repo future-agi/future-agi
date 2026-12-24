@@ -104,7 +104,11 @@ afterEach(() => {
 });
 const use = (adapter) => {
   axiosInstance.defaults.adapter = async (config) => {
-    seen.push({ url: config.url, data: config.data });
+    seen.push({
+      url: config.url,
+      data: config.data,
+      timeout: config.timeout,
+    });
     return adapter(config);
   };
 };
@@ -126,6 +130,14 @@ describe("the session exchange through the host axios instance", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].url).toBe(SESSION_EXCHANGE_PATH);
     expect(JSON.parse(seen[0].data)).toEqual({ audience: "omega-squad" });
+  });
+
+  it("does not wait for minutes on a dead line, and less when the browser is offline", async () => {
+    await mintVia(offline);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await mintVia(offline);
+    online.mockRestore();
+    expect(seen.map(({ timeout }) => timeout)).toEqual([20_000, 5_000]);
   });
 
   it("the host's rejection has no `response`, and its `status` is the envelope's flag", async () => {

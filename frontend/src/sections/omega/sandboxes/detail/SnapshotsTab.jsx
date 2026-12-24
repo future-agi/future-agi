@@ -18,6 +18,7 @@ import {
   isMade,
   isUnanswered,
   makeErrorText,
+  snapshotTaken,
   useMakeOnce,
 } from "../api/makeOnce";
 import { useSandboxMutation, useSnapshots } from "../api/queries";
@@ -26,7 +27,12 @@ import SandboxErrorState from "../components/SandboxErrorState";
 import SandboxIcon from "../components/SandboxIcon";
 import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
-import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
+import {
+  formatDateTime,
+  formatDuration,
+  shortId,
+  timeAgo,
+} from "../lib/format";
 import { sandboxPath } from "../lib/links";
 import { sandboxErrorText } from "../lib/offerCopy";
 import { deletedLine, deleteEach, lateLine } from "../lib/oldSnapshots";
@@ -65,8 +71,8 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
   const restore = useMakeOnce(
     (api, input, sent) => api.restore(sandbox.id, snapshot.id, input, sent),
     {
-      sameFormSameKey: true,
-      onMade: (created, here) => {
+      isForm: true,
+      onMade: (created, { here }) => {
         if (here) {
           onClose();
           navigate(sandboxPath(created.id));
@@ -79,8 +85,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
       },
     },
   );
-  const submit = () =>
-    restore.press(name.trim() ? { name: name.trim() } : {});
+  const submit = () => restore.press(name.trim() ? { name: name.trim() } : {});
   return (
     <ClosableDialog
       open
@@ -175,7 +180,9 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
       data-testid="snapshot-delete-dialog"
     >
       <DialogTitle sx={{ typography: "m3" }}>Delete snapshot</DialogTitle>
-      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+      <DialogContent
+        sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
+      >
         <Typography typography="s1" color="text.secondary">
           Permanently delete snapshot{" "}
           <Box component="span" sx={mono}>
@@ -227,7 +234,11 @@ export default function SnapshotsTab({ sandbox }) {
   const [restoring, setRestoring] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const take = useMakeOnce((api, _, sent) => api.snapshot(sandbox.id, sent), {
-    onMade: () => enqueueSnackbar("Snapshot taken", { variant: "success" }),
+    subject: sandbox.id,
+    onMade: (snapshot, { again }) =>
+      enqueueSnackbar(snapshotTaken(snapshot, again), {
+        variant: again ? "info" : "success",
+      }),
     onFailed: (error) =>
       enqueueSnackbar(
         makeErrorText(error, { what: "The snapshot", where: "this list" }),
@@ -245,7 +256,7 @@ export default function SnapshotsTab({ sandbox }) {
     () =>
       Array.isArray(snapshots.data)
         ? snapshots.data
-        : (snapshots.data?.snapshots ?? []),
+        : snapshots.data?.snapshots ?? [],
     [snapshots.data],
   );
 

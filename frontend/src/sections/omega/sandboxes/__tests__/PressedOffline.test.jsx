@@ -7,10 +7,17 @@ import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
 import { createAssertionMinter } from "src/sections/omega/shared/sessionAssertion";
 
 import { createSandboxesApi } from "../api/sandboxesApi";
+import CreateSandboxDrawer from "../create/CreateSandboxDrawer";
 import DetailActions from "../detail/DetailActions";
 import FileRowMenu from "../detail/FileRowMenu";
 import SnapshotsTab from "../detail/SnapshotsTab";
-import { renderSandboxes, sandboxView } from "./helpers";
+import { CAPS_V2, renderSandboxes, sandboxView } from "./helpers";
+
+// Without this the drawer asks whatever runs on this machine.
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({ data: undefined, isLoading: false }),
+}));
 
 const NO_CONNECTION =
   "Your browser has no connection, so nothing was sent. Try again when it is back.";
@@ -39,6 +46,7 @@ function realClient() {
     mintAssertion: createAssertionMinter({
       post: async () => {
         if (net.down) throw new Error("Network Error");
+        if (net.noKey) throw new Error("Network Error");
         const accessToken = "omega_delegate_test";
         return { data: { tokenType: "Bearer", accessToken, expiresIn: 45 } };
       },
@@ -46,7 +54,8 @@ function realClient() {
     fetchImpl: async (url, { method, headers }) => {
       if (method !== "GET")
         net.sent.push({ method, url, key: headers["Idempotency-Key"] });
-      await net.onSend?.(method);
+      const special = await net.onSend?.(method);
+      if (special) return special;
       if (net.down) throw new TypeError("Failed to fetch");
       const { pathname } = new URL(url, "http://localhost");
       return new Response(JSON.stringify(answer(pathname, method)), {
@@ -84,6 +93,30 @@ describe("a button that is pressed without a connection", () => {
     ["Hibernate", actions, [], "sandbox-hibernate"],
     ["Fork", actions, [], "sandbox-fork"],
     ["Snapshot", actions, [], "sandbox-quick-snapshot"],
+    [
+      "Take snapshot",
+      <SnapshotsTab key="tab" sandbox={sandbox} />,
+      [],
+      "snapshot-take",
+    ],
+    [
+      "Restore",
+      <SnapshotsTab key="tab" sandbox={sandbox} />,
+      ["snapshot-restore"],
+      "restore-confirm",
+    ],
+    [
+      "Create",
+      <CreateSandboxDrawer
+        key="drawer"
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+      [],
+      "create-submit",
+    ],
     [
       "Delete snapshot",
       <SnapshotsTab key="tab" sandbox={sandbox} />,
@@ -134,6 +167,36 @@ describe("a button that is pressed without a connection", () => {
     await click("sandbox-fork");
     await pass(8_000);
     expect(net.sent).toHaveLength(1);
+    expect(
+      screen.getByText(
+        "Your browser has no connection, and no answer has come yet. The page waits for the connection.",
+      ),
+    ).toBeInTheDocument();
+    await connection(true);
+    await pass(1_000);
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy.id),
+    );
+    expect(net.sent).toHaveLength(2);
+    expect(net.sent[1].key).toBe(net.sent[0].key);
+  });
+
+  it("a copy that was sent is not called unsent when only the repeat gets no key", async () => {
+    renderSandboxes(actions, { api: realClient() });
+    // The browser sent the request twice by itself: the key was used before.
+    net.onSend = async () => {
+      net.onSend = null;
+      net.noKey = true;
+      onlineManager.setOnline(false);
+      return new Response(JSON.stringify({ retryable: true }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    await click("sandbox-fork");
+    await pass(8_000);
+    expect(screen.queryByText(NO_CONNECTION)).toBeNull();
+    net.noKey = false;
     await connection(true);
     await pass(1_000);
     await waitFor(() =>
