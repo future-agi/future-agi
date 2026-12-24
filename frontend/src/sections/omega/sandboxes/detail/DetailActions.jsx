@@ -20,6 +20,7 @@ import {
   useSandboxMutation,
 } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
+import { useFileDrafts } from "../lib/fileDrafts";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
   PAUSE_HELPER,
@@ -103,12 +104,15 @@ export default function DetailActions({ sandbox, onLeaving }) {
       onError: notifyError,
     },
   );
+  const drafts = useFileDrafts(sandbox.id);
   const destroy = useDeleteSandbox(sandbox.id, {
     onError: (error) => {
       onLeaving?.(false);
       notifyError(error);
     },
     onDeleted: () => {
+      // Its files are gone, and so is anything typed over them.
+      drafts.clear();
       // Replace: Back must not land on the deleted sandbox's tab.
       navigate(sandboxesPath(), { replace: true });
       enqueueSnackbar(`Deleted ${sandbox.name}`, { variant: "success" });
