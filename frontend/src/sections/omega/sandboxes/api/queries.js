@@ -274,10 +274,14 @@ export function useSandboxMetrics(id, enabled = true) {
 export const servicesNotOffered = (error) =>
   error?.code === "services_unavailable" || isRouteRefusedByGateway(error);
 
+/** How long "this deployment has none" is taken for granted. */
+const NO_SERVICES_HOLDS_MS = 5 * 60_000;
+
 /**
  * The services of a sandbox, read again while the page is open. One read that
  * fails doesn't end that, unless the first one did (then "Try again" does) or
- * the deployment has none.
+ * the deployment has none. That may be so for a moment only, so it is asked
+ * again when somebody comes back to the page some minutes later.
  */
 export function useSandboxServices(id, enabled = true) {
   const api = useSandboxesApi();
@@ -292,7 +296,10 @@ export function useSandboxServices(id, enabled = true) {
     enabled:
       Boolean(id) && Boolean(enabled) && typeof api.services === "function",
     refetchInterval: (query) => (again(query) ? DETAIL_POLL_MS : false),
-    refetchOnWindowFocus: (query) => !servicesNotOffered(query.state.error),
+    refetchOnWindowFocus: ({ state }) =>
+      !servicesNotOffered(state.error) ||
+      (!isRouteRefusedByGateway(state.error) &&
+        Date.now() - state.errorUpdatedAt > NO_SERVICES_HOLDS_MS),
     retry: false,
   });
 }
@@ -313,12 +320,36 @@ export function useSandboxNetworkPolicy(id, enabled = true) {
 
 export const DEFAULT_FILE_WATCH_POLL_MS = 5_000;
 
+/**
+ * A 404 for a path reads the same whether that path or the whole sandbox isn't
+ * there. Only when the sandbox itself still answers is it the path
+ * (`error.pathGone`); otherwise what the sandbox says counts.
+ */
+async function readPath(api, id, read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error?.state !== OMEGA_STATE.NOT_FOUND && error?.status !== 404)
+      throw error;
+    const sandbox = await api.get(id);
+    if (sandbox?.state !== "destroyed") error.pathGone = true;
+    throw error;
+  }
+}
+
+/** One file as text; `error.pathGone` when the sandbox is there without it. */
+export const readFile = (api, id, path) =>
+  readPath(api, id, () => api.readFile(id, path));
+
 export function useFileList(id, path, enabled) {
   const api = useSandboxesApi();
   const scope = useScope();
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "files", path),
-    queryFn: () => api.listFiles(id, path),
+    queryFn: () =>
+      path
+        ? readPath(api, id, () => api.listFiles(id, path))
+        : api.listFiles(id, path),
     enabled: Boolean(id) && enabled,
     retry,
   });
@@ -597,7 +628,7 @@ export function useFileContent(id, relPath) {
   const scope = useScope();
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "file", relPath),
-    queryFn: () => api.readFile(id, relPath),
+    queryFn: () => readFile(api, id, relPath),
     enabled: Boolean(id) && Boolean(relPath),
     retry,
   });
@@ -636,6 +667,31 @@ export function useSandboxMutation(run, options = {}) {
     onSuccess: async (data, variables, context) => {
       await queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
       await options.onSuccess?.(data, variables, context);
+    },
+  });
+}
+
+/**
+ * Save of one text file. `run` answers { file, saved }: the file as it is in
+ * the sandbox now (null when there is none), and whether this save wrote it.
+ * The page has that file at once: every other read is refreshed too, but on a
+ * busy machine that takes seconds, and the person who pressed Save isn't kept
+ * waiting for it.
+ */
+export function useSaveFile(sandboxId, path, run, { onSaved } = {}) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables) => run(api, variables),
+    onSuccess: ({ file, saved }, variables) => {
+      if (file)
+        queryClient.setQueryData(
+          sandboxKeys.sub(scope, sandboxId, "file", path),
+          file,
+        );
+      if (saved) onSaved?.(file, variables);
+      void queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
     },
   });
 }

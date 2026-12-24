@@ -101,7 +101,11 @@ activity emails the Hub maintainers (through the outbox, at most once an hour pe
   this deploy's credential cannot fix it (`omega_hub_storage_ready 0`);
 - `omega_hub_bundle_lock_renewal_overdue` (warning): a live entry's bundle lock lapses within 14
   days, or an approval more than two days old was never renewed (`omega_hub_bundle_locks_overdue`):
-  the nightly retention run has stopped.
+  the nightly retention run has stopped;
+- `omega_hub_email_dead` (warning): an email ran out of attempts and no page that arrived has named
+  it yet (`omega_hub_email_outbox_dead_untold`; `omega_hub_email_outbox_dead` counts every one that
+  waits for a replay). See "Email delivery failure". While mail is away the pages are lost too, so
+  this one comes within about an hour after mail works again. A lost page does not count itself.
 
 Pages go to the active maintainers and to `OMEGA_HUB_OPS_ALERT_EMAILS`
 (`omega_hub_ops_alert_recipients`). An expired RUNNING lease is reaped by the same activity even
@@ -164,7 +168,8 @@ the process stops trying for 30 seconds (later wake-ups return at once) and the 
 `omega-hub-outbox-drain` schedule delivers the row, so a Temporal outage costs a decision at most
 one bounded wake-up. Delivery
 retries with backoff (8 attempts, up to an hour apart) and never changes a committed decision.
-A row that runs out of attempts becomes a dead letter:
+A row that runs out of attempts becomes a dead letter, is logged as the error `omega_hub_email_dead`
+and pages the maintainers, at most once an hour, until a page about it has arrived:
 
 ```sh
 python manage.py omega_hub_outbox --list         # id, template, attempts, last error; no bodies

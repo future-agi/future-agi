@@ -4,6 +4,8 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
+import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
+
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
 import { HOLD_LABELS, servingRevision } from "../lib/deploymentStatus";
@@ -23,7 +25,8 @@ const mono = { fontFamily: "monospace", fontSize: 11 };
 
 /**
  * A revision can be served again only if it served before and is not serving
- * now. The server refuses it while the deployment is stopped or paused.
+ * now. The server refuses it while the deployment is stopped or paused. After a
+ * delete that left the agent down its image may be gone, so it is not offered.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export const canRollBackTo = (deployment, revision) =>
@@ -54,7 +57,7 @@ function RevisionRow({
   liveRevisionRecord,
   diffOpen,
   onToggleDiff,
-  onRollback,
+  onRollback = null,
 }) {
   const status = shownStatus(deployment, revision);
   const env = Object.keys(revision.env || {});
@@ -164,7 +167,7 @@ function RevisionRow({
               {diffOpen ? "Hide diff" : "Diff vs live"}
             </Button>
           )}
-          {canRollBackTo(deployment, revision) && (
+          {onRollback && canRollBackTo(deployment, revision) && (
             <Button
               size="small"
               variant="outlined"
@@ -189,7 +192,8 @@ RevisionRow.propTypes = {
   liveRevisionRecord: PropTypes.object,
   diffOpen: PropTypes.bool.isRequired,
   onToggleDiff: PropTypes.func.isRequired,
-  onRollback: PropTypes.func.isRequired,
+  /** Absent for somebody who may not roll back. */
+  onRollback: PropTypes.func,
 };
 
 function History({ history }) {
@@ -267,6 +271,7 @@ function History({ history }) {
 History.propTypes = { history: PropTypes.array.isRequired };
 
 export default function RevisionsTab({ deployment }) {
+  const canManage = useCanManageDeployments();
   const [target, setTarget] = useState(null);
   const [expandedDiff, setExpandedDiff] = useState(null);
   const revisions = deployment.revisions || [];
@@ -294,7 +299,7 @@ export default function RevisionsTab({ deployment }) {
             onToggleDiff={(rev) =>
               setExpandedDiff((prev) => (prev === rev ? null : rev))
             }
-            onRollback={setTarget}
+            onRollback={canManage ? setTarget : null}
           />
         ))}
       </Box>

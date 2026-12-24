@@ -8,6 +8,8 @@ import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { replayBlockProps } from "src/utils/replay-block";
+
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { parseEnvLines } from "../../api/deploymentSettingsApi";
 import { newIdempotencyKey } from "../../api/idempotency";
@@ -109,6 +111,7 @@ function LiveEnvEditorCard({ deployment, canManage, onUpdated }) {
       ) : (
         <>
           <TextField
+            {...replayBlockProps()}
             size="small"
             multiline
             minRows={3}
@@ -527,6 +530,7 @@ function EnvGroupsCard({ deployment, canManage, onUpdated }) {
                 inputProps={{ "data-testid": "env-group-name-input" }}
               />
               <TextField
+                {...replayBlockProps()}
                 size="small"
                 multiline
                 minRows={2}
