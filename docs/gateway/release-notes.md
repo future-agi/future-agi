@@ -165,6 +165,7 @@ each batch that has to run.
     -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
     app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
   ```
+
 - A file or a response that got damaged on the disk answers 410 with
   `file_damaged` or `response_damaged`, and the log names its record. After the
   next start of the gateway it answers 404. A damaged response is deleted 24
@@ -851,60 +852,40 @@ Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
 `test_guardrail_latency_is_null_when_nothing_was_timed`,
 `TestToolCallRecordNamesItsGuardrailChecks`, `TestToolGuardVerdictNamesItsChecks`.
 
-### Fair use limits on tool calls apply
+### Chat completions: the older `function_call` is kept, and every check reads it
 
-- `mcp.fair_use` (`org_rpm`, `key_rpm`, `max_concurrent`) was read and checked
-  at start, and no tool call was ever limited by it. The limits you set now
-  apply to tool calls over MCP (not to `/v1/connectors/{serverId}/proxy`). A call
-  over one is refused with `tool_rate_limited`, whose `metadata` names the limit
-  and when to try again. A refused call uses up none of the limits.
-- The values the gateway filled in by itself (600, 300 and 32) are gone: a limit
-  you do not set is off, so a gateway without `mcp.fair_use` limits nothing, as
-  before.
+- An answer's `message.function_call` and a stream's `delta.function_call` reach
+  the caller, and an assistant message with `function_call` in the history
+  reaches the provider. Before, the gateway left the field out.
+- The guardrails read it wherever they read `tool_calls`: the checks on text, Tool
+  Permissions and MCP security, on the request, on a plain answer and on a stream.
+  A check that rewrites the request rewrites its arguments. The request log and
+  the traces mask it by the same settings.
+- Tool Permissions, and MCP security with `blocked_tools`, also read the older
+  `functions` list. When they cannot read a name in it, they refuse the request.
+  Tool Permissions in the audit mode does not refuse it.
+- The organization's model settings count `functions` as they count `tools`: the
+  switch `function_calling` turned off refuses it, and `max_input_tokens` counts it.
+- The estimate before a call counts `functions`, and the estimate for a stream
+  that ends without usage counts `function_call`.
+- A `function_call` that is not an object, or whose `name` or `arguments` is not
+  text, answers 400, as in `tool_calls`.
+- This holds for providers with an OpenAI-compatible API. For a provider with
+  another format, such as Anthropic or Gemini, use `tools`: the gateway does not
+  translate the older fields.
 
-**Who notices:** a gateway whose config sets `mcp.fair_use`. **What to do:**
-check that the values are the ones you want, before you upgrade.
+**Who notices:** callers that use the older function-calling fields. A rule that
+did not see their calls can now refuse them. **What to do:** nothing, or move to
+`tools`, which OpenAI recommends.
 
-Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
-`TestFairUseRefusedCallLeavesTheOthersTheirLimit`,
-`TestFairUseRefusalGivesTheMinuteBack`, `TestFairUseLimitsFollowAReload`,
-`TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,
-`TestFairUseLimitsWired`, `TestFairUseLimitsSharedByReplicas`,
-`TestFairUseDefaults`
-
-### The gateway does not start with a protection it cannot apply
-
-- Some settings were read, checked and then used by nothing. The ones that
-  limit, protect or admit something now stop the gateway at start. The message
-  names every one of them that your config sets, and the setting that works
-  where there is one:
-  - `security.admin_listen_addr`: `admin.listen_addr` moves the admin routes.
-  - `security.trusted_hosts`: check the host in the proxy in front.
-  - `runs.envelopes.*`, stricter than the default: an organization's
-    `routing.agents.envelopes.defaults.max_calls` limits the calls of its runs.
-  - `identity.chain_max_hops`, below the default of 8: `mcp.max_agent_depth`
-    limits nested agent calls over MCP.
-  - `logging.request_logging.exclude_paths`, while the request log is on:
-    `logging.request_logging.enabled` turns the log off, and
-    `privacy.default_content_mode` says what it keeps.
-  - `mcp.responses_passthrough.byok: deny`.
-  - `runtime_tokens.enabled: true`.
-  - `cache.azure_blob.sas_token` with no connection string, for an enabled
-    Azure cache. That gateway did not start before either.
-- The other settings that nothing uses still start the gateway, and one startup
-  warning (`configured options not used by this build`) names them.
-- `mcp.ratelimit.replicas` was one of them and now applies: without Redis each
-  of several gateways applies its share of the fair use limits.
-
-**Who notices:** a gateway whose config sets one of the listed settings, and the
-credit reconciler, which reads the same config. **What to do:** run the new
-gateway once with `-check-config`, which names them. Remove them before you
-upgrade, and set the one that works where there is one.
-
-Proof: `TestUnappliedProtectionRefused`,
-`TestUnappliedProtectionsNamedTogether`, `TestUnappliedDefaultsStart`,
-`TestUnappliedLooserValuesStart`, `TestManagedKeyModeIsNotCalledUnused`,
-`TestUnappliedSettingsNamed`, `TestR7UnbuiltOptionsWarning`
+Proof: `TestLegacyFunctionCallReachesTheCaller`,
+`TestLegacyFunctionCallReachesTheCallerInAStream`,
+`TestLegacyFunctionCallInTheHistoryReachesTheProvider`,
+`TestAnswerCheck_AForbiddenCallIsWithheldInEitherForm`,
+`TestRequestCheck_LegacyFunctionCallArguments`,
+`TestRequestCheck_LegacyFunctionsAreHeldToTheToolRules`,
+`TestLogMasksTheLegacyFunctionCall`, `TestSpanMasksTheLegacyFunctionCall`,
+`TestEstimateCountsLegacyFunctions`.
 
 ### MCP analytics: a good tool call is not shown as "Blocked"
 
@@ -1793,6 +1774,47 @@ types and statuses are unchanged; a plain rate limit and the gateway's own
 refusals carry none. A stream that fails after it started carries the same
 metadata in its error event.
 
+### A resting connected account answers 429 with the time to wait
+
+After a provider's rate limit a connected account rests for a while. If nothing
+else could serve the model, requests in that time answered 404
+`model_not_found`, or 403 when only Future AGI credits that are off or the
+gateway's own provider had it. They now answer 429 `account_pool_exhausted`
+with a `Retry-After` header: the time until the first account that the caller
+may use is free.
+
+- **An account at its own daily or monthly cap** answers as a used-up budget
+  does: 429 of type `insufficient_quota`, with the cap and the time of its reset
+  in the message, and no `Retry-After`. The code is `account_pool_exhausted`
+  here too.
+- **Fallback is unchanged and also covers the rest.** A provider key of the
+  organization or Future AGI credits that serve the model still get the request.
+  After them come the request's `models[]` and the fallback models of the
+  organization and of `config.yaml`, as after a live 429. These models do not
+  move the request to credits, unless the gateway allows mixed chains. The
+  exception is `models[]` when no provider knows the first model: that move may
+  use credits, as today.
+- **With the pool's fallback off** the 429 was already there and now has the
+  header. An account that needs a new sign-in answers 502
+  `provider_auth_failed`, and a key that may not use the model or the account's
+  provider answers 403. All were called rate-limited before.
+
+A model that no account and no provider has stays a 404. With the fallback on, so
+does one whose only account belongs to another person or needs a new sign-in.
+
+**Who notices:** a client that handled this 404 or 403. **What to do:** wait for
+the time in `Retry-After`, then send the request again.
+
+### Connected accounts and the organization's rules
+
+A caller's request goes to a connected account only when the organization's
+rules, the key and its role allow its provider. With none left, the answer is the
+error of the last account that was called, with its `Retry-After`.
+
+The move to a next account after a rate limit or an overload is for a chat
+request, or a Messages request that the gateway translates, that is not streamed.
+The request's fallback models come before the last error.
+
 ### Org config loads: a failed page is asked for again, and a size limit
 
 - When the control plane does not answer one page of the org configs in time, or
@@ -1886,6 +1908,61 @@ per request against dev's 304, within the release's pinned budget of at
 most 7 more.
 The figures, the machine and the command that reproduces them are in
 [`agentcc-gateway/README.md`](../../agentcc-gateway/README.md#-benchmarks).
+
+### Fair use limits on tool calls apply
+
+- `mcp.fair_use` (`org_rpm`, `key_rpm`, `max_concurrent`) was read and checked
+  at start, and no tool call was ever limited by it. The limits you set now
+  apply to tool calls over MCP (not to `/v1/connectors/{serverId}/proxy`). A call
+  over one is refused with `tool_rate_limited`, whose `metadata` names the limit
+  and when to try again. A refused call uses up none of the limits.
+- The values the gateway filled in by itself (600, 300 and 32) are gone: a limit
+  you do not set is off, so a gateway without `mcp.fair_use` limits nothing, as
+  before.
+
+**Who notices:** a gateway whose config sets `mcp.fair_use`. **What to do:**
+check that the values are the ones you want, before you upgrade.
+
+Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
+`TestFairUseRefusedCallLeavesTheOthersTheirLimit`,
+`TestFairUseRefusalGivesTheMinuteBack`, `TestFairUseLimitsFollowAReload`,
+`TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,
+`TestFairUseLimitsWired`, `TestFairUseLimitsSharedByReplicas`,
+`TestFairUseDefaults`
+
+### The gateway does not start with a protection it cannot apply
+
+- Some settings were read, checked and then used by nothing. The ones that
+  limit, protect or admit something now stop the gateway at start. The message
+  names every one of them that your config sets, and the setting that works
+  where there is one:
+  - `security.admin_listen_addr`: `admin.listen_addr` moves the admin routes.
+  - `security.trusted_hosts`: check the host in the proxy in front.
+  - `runs.envelopes.*`, stricter than the default: an organization's
+    `routing.agents.envelopes.defaults.max_calls` limits the calls of its runs.
+  - `identity.chain_max_hops`, below the default of 8: `mcp.max_agent_depth`
+    limits nested agent calls over MCP.
+  - `logging.request_logging.exclude_paths`, while the request log is on:
+    `logging.request_logging.enabled` turns the log off, and
+    `privacy.default_content_mode` says what it keeps.
+  - `mcp.responses_passthrough.byok: deny`.
+  - `runtime_tokens.enabled: true`.
+  - `cache.azure_blob.sas_token` with no connection string, for an enabled
+    Azure cache. That gateway did not start before either.
+- The other settings that nothing uses still start the gateway, and one startup
+  warning (`configured options not used by this build`) names them.
+- `mcp.ratelimit.replicas` was one of them and now applies: without Redis each
+  of several gateways applies its share of the fair use limits.
+
+**Who notices:** a gateway whose config sets one of the listed settings, and the
+credit reconciler, which reads the same config. **What to do:** run the new
+gateway once with `-check-config`, which names them. Remove them before you
+upgrade, and set the one that works where there is one.
+
+Proof: `TestUnappliedProtectionRefused`,
+`TestUnappliedProtectionsNamedTogether`, `TestUnappliedDefaultsStart`,
+`TestUnappliedLooserValuesStart`, `TestManagedKeyModeIsNotCalledUnused`,
+`TestUnappliedSettingsNamed`, `TestR7UnbuiltOptionsWarning`
 
 ### MCP: tool pins and shared credential removals run every minute
 
@@ -3371,7 +3448,8 @@ provider gets the request.
 **C36. A check on the request reads the arguments of the request's tool
 calls, and a rewrite rewrites them.** A check on the request now reads the
 arguments of the request's tool calls as well as each message's content.
-The arguments are a chat request's `tool_calls[].function.arguments`, an
+The arguments are a chat request's `tool_calls[].function.arguments` and its
+older `function_call.arguments`, an
 Anthropic `tool_use` block's `input`, a Gemini `functionCall`'s `args`, and
 on `/v1/responses` a `function_call`'s or `mcp_call`'s `arguments`, a
 `custom_tool_call`'s `input`, a shell call's `action`, an

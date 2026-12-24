@@ -399,8 +399,8 @@ func messageTexts(m models.Message) []string {
 	if text, ok := ContentText(m.Content); ok {
 		texts = append(texts, text)
 	}
-	for _, call := range m.ToolCalls {
-		texts = append(texts, call.Function.Arguments)
+	for _, call := range m.FunctionCalls() {
+		texts = append(texts, call.Arguments)
 	}
 	return texts
 }
