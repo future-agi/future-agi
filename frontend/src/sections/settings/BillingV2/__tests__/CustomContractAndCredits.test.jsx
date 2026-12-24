@@ -46,6 +46,10 @@ vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn(),
 }));
 
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 15 }),
+}));
+
 vi.mock("../PaymentMethods", () => ({
   default: () => <div data-testid="mock-payment-methods" />,
 }));
