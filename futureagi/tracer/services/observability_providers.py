@@ -42,6 +42,7 @@ RETELL_MAX_ATTEMPTS = 3
 RETELL_HYDRATION_WORKERS = 4
 RETELL_RETRY_AFTER_CAP_SECONDS = 30
 
+
 def _oldest_vapi_timestamp(
     batch: list[dict[str, Any]], field: str
 ) -> tuple[str, datetime] | None:
