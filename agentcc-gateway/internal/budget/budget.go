@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,7 +77,6 @@ type Reservation struct {
 	durable      GlobalBudgetHoldBackend
 	durableHolds []durableHoldSpec
 	amount       float64
-	model        string
 	modelOnly    bool
 }
 
@@ -84,6 +84,7 @@ type heldLevel struct {
 	lb    *levelBudget
 	level string
 	key   string
+	model string // the model the level will book the call under
 }
 
 type durableHoldSpec struct {
@@ -108,10 +109,10 @@ func (r *Reservation) Release() {
 					h.lb.counter.heldTotal = 0
 				}
 			}
-			if r.model != "" && h.lb.counter.heldModel != nil {
-				h.lb.counter.heldModel[r.model] -= r.amount
-				if h.lb.counter.heldModel[r.model] < 1e-12 {
-					delete(h.lb.counter.heldModel, r.model)
+			if h.model != "" && h.lb.counter.heldModel != nil {
+				h.lb.counter.heldModel[h.model] -= r.amount
+				if h.lb.counter.heldModel[h.model] < 1e-12 {
+					delete(h.lb.counter.heldModel, h.model)
 				}
 			}
 			h.lb.counter.mu.Unlock()
@@ -221,11 +222,18 @@ func newLevelBudget(lc config.BudgetLevelConfig, defaultPeriod string) *levelBud
 // cannot bypass hard caps. Callers must call Reservation.Release() on completion,
 // cancellation, or error.
 func (t *Tracker) ReserveBudget(team, user, keyName, model string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
-	return t.ReserveBudgetUsers(team, []string{user}, keyName, model, tags, estimatedCost)
+	return t.ReserveBudgetUsersRouted(team, []string{user}, keyName, model, "", tags, estimatedCost)
 }
 
-// ReserveBudgetUsers is ReserveBudget for a request with several users.
-func (t *Tracker) ReserveBudgetUsers(team string, users []string, keyName, model string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
+// ReserveBudgetUsersRouted is ReserveBudget for a request with several users,
+// which a routing override may have sent to routed in place of requested, as in
+// RecordSpendUsersRouted. The per-model limits of both names must have room.
+// Each level holds the estimate once, under the model it will book the call
+// under (BookingModel) unless a fallback serves it. In a shared ledger that
+// model's limit is checked in one step with the hold; the other name's limit is
+// only read, and the call's cost is never booked there.
+func (t *Tracker) ReserveBudgetUsersRouted(team string, users []string, keyName, requested, routed string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
+	callModels := distinctModels(requested, routed)
 	invalidEstimate := math.IsNaN(estimatedCost) || math.IsInf(estimatedCost, 0) || estimatedCost < 0
 	if invalidEstimate {
 		estimatedCost = 0
@@ -274,7 +282,7 @@ func (t *Tracker) ReserveBudgetUsers(team string, users []string, keyName, model
 	// fail closed whenever any matching hard budget applies.
 	if invalidEstimate {
 		for _, tgt := range targets {
-			hasLimit := tgt.lb.limit > 0 || (model != "" && tgt.lb.perModel[model] > 0)
+			hasLimit := tgt.lb.limit > 0 || slices.ContainsFunc(callModels, func(m string) bool { return tgt.lb.perModel[m] > 0 })
 			if tgt.lb.hard && hasLimit {
 				result.Allowed = false
 				result.Remaining = 0
@@ -315,9 +323,9 @@ func (t *Tracker) ReserveBudgetUsers(team string, users []string, keyName, model
 		if unavailable {
 			result.StoreUnavailable = true
 		}
-		t.evaluateLevel(lb, tgt.level, tgt.key, model, now, total, modelSpend, estimatedCost, &result)
+		t.evaluateLevel(lb, tgt.level, tgt.key, callModels, now, total, modelSpend, estimatedCost, &result)
 		if lb.hard {
-			holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key})
+			holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key, model: BookingModel(lb.perModel, requested, routed)})
 		}
 	}
 
@@ -338,14 +346,11 @@ func (t *Tracker) ReserveBudgetUsers(team string, users []string, keyName, model
 			if h.level == "org" {
 				k = ""
 			}
-			var modelLimit float64
-			if model != "" {
-				modelLimit = h.lb.perModel[model]
-			}
+			modelLimit := h.lb.perModel[h.model]
 			if h.lb.limit <= 0 && modelLimit <= 0 {
 				continue
 			}
-			_, allowed, ok := dh.ReserveHold("", "global_"+h.level, k, h.lb.period, model, holdID, estimatedCost, h.lb.limit, modelLimit, ttl, false)
+			_, allowed, ok := dh.ReserveHold("", "global_"+h.level, k, h.lb.period, h.model, holdID, estimatedCost, h.lb.limit, modelLimit, ttl, false)
 			if !ok {
 				result.StoreUnavailable = true
 				continue
@@ -370,7 +375,7 @@ func (t *Tracker) ReserveBudgetUsers(team string, users []string, keyName, model
 				level:  "global_" + h.level,
 				key:    k,
 				period: h.lb.period,
-				model:  model,
+				model:  h.model,
 				holdID: holdID,
 			})
 		}
@@ -381,11 +386,11 @@ func (t *Tracker) ReserveBudgetUsers(team string, users []string, keyName, model
 		h.lb.counter.mu.Lock()
 		h.lb.counter.maybeReset(h.lb.period, now)
 		h.lb.counter.heldTotal += estimatedCost
-		if model != "" {
+		if h.model != "" {
 			if h.lb.counter.heldModel == nil {
 				h.lb.counter.heldModel = make(map[string]float64)
 			}
-			h.lb.counter.heldModel[model] += estimatedCost
+			h.lb.counter.heldModel[h.model] += estimatedCost
 		}
 		h.lb.counter.mu.Unlock()
 	}
@@ -395,7 +400,6 @@ func (t *Tracker) ReserveBudgetUsers(team string, users []string, keyName, model
 		durable:      durableHolder,
 		durableHolds: durableHolds,
 		amount:       estimatedCost,
-		model:        model,
 	}
 }
 
@@ -494,7 +498,7 @@ func (t *Tracker) ReserveModelHoldUsers(team string, users []string, keyName, mo
 					result.setBlockedLevel(tgt.level, tgt.key, lb.period, now)
 					continue
 				}
-				holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key})
+				holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key, model: model})
 			}
 		}
 	}
@@ -516,7 +520,6 @@ func (t *Tracker) ReserveModelHoldUsers(team string, users []string, keyName, mo
 	return result, &Reservation{
 		holds:     holds,
 		amount:    estimatedCost,
-		model:     model,
 		modelOnly: true,
 	}
 }
@@ -571,10 +574,12 @@ func (t *Tracker) checkLevel(lb *levelBudget, level, key, model string, now time
 	if unavailable {
 		result.StoreUnavailable = true
 	}
-	t.evaluateLevel(lb, level, key, model, now, total, modelSpend, 0, result)
+	t.evaluateLevel(lb, level, key, distinctModels(model), now, total, modelSpend, 0, result)
 }
 
-func (t *Tracker) evaluateLevel(lb *levelBudget, level, key, model string, now time.Time, total float64, modelSpend map[string]float64, estimatedCost float64, result *CheckResult) {
+// evaluateLevel checks one level against its total limit once and against the
+// limit of each of callModels (distinctModels).
+func (t *Tracker) evaluateLevel(lb *levelBudget, level, key string, callModels []string, now time.Time, total float64, modelSpend map[string]float64, estimatedCost float64, result *CheckResult) {
 	remaining := lb.limit - total
 	if remaining < 0 {
 		remaining = 0
@@ -603,8 +608,7 @@ func (t *Tracker) evaluateLevel(lb *levelBudget, level, key, model string, now t
 	}
 
 	// Check per-model budget.
-	if model != "" {
-		cm := CanonicalModel(model)
+	for _, cm := range callModels {
 		if modelLimit, ok := lb.perModel[cm]; ok && modelLimit > 0 {
 			spent := modelSpend[cm]
 			modelRemaining := modelLimit - spent
@@ -806,6 +810,17 @@ func CanonicalModel(model string) string {
 		return model[idx+1:]
 	}
 	return model
+}
+
+// distinctModels are the distinct canonical ids of the names a call goes by.
+func distinctModels(names ...string) []string {
+	var out []string
+	for _, name := range names {
+		if cm := CanonicalModel(name); cm != "" && !slices.Contains(out, cm) {
+			out = append(out, cm)
+		}
+	}
+	return out
 }
 
 // CanonicalPerModel returns a copy of per-model limits keyed by canonical model
