@@ -1,6 +1,9 @@
 package modeldb
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 // OCR, video and search entries were mapped to chat and then dropped as
 // zero-priced chat models, so their per-page and per-second prices never
@@ -52,5 +55,25 @@ func TestImageCost_SizeKeyedPriceWithoutQuality(t *testing.T) {
 	got, _ := db.ImageCost("dall-e-3", "1792x1024", "", 1)
 	if got != standard || got <= flat {
 		t.Errorf("no-quality cost = %v, want the standard size price %v, above the flat %v", got, standard, flat)
+	}
+}
+
+func TestBundledModels_DeepgramAuraCharacterPricing(t *testing.T) {
+	db := New(BundledModels, nil)
+	for _, tc := range []struct {
+		model string
+		chars int
+		want  float64
+	}{
+		{"deepgram/aura", 1000, 0.015},
+		{"deepgram/aura-2", 1000, 0.030},
+	} {
+		got, ok := db.CharacterCost(tc.model, tc.chars)
+		if !ok {
+			t.Fatalf("%s: CharacterCost returned ok=false, want bundled rate", tc.model)
+		}
+		if math.Abs(got-tc.want) > 1e-12 {
+			t.Errorf("%s (%d chars): cost = %v, want %v", tc.model, tc.chars, got, tc.want)
+		}
 	}
 }

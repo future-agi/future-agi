@@ -62,7 +62,7 @@ export const FailedOnlyChip = ({
   // A row may fail several selected evaluations; their counts cannot be summed.
   const shown = narrowed ? null : count;
   // IT-R5 G5 P8: off is an outlined neutral toggle; on uses a soft accent
-  // fill with a check (never a second contained purple next to Add rows,
+  // fill with a check (never a second filled purple next to Run eval task,
   // and the red count stays readable). Red is reserved for the count only.
   const border = on ? "primary.main" : "divider";
   const seg = {

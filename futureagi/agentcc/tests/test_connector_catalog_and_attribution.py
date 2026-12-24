@@ -8,6 +8,8 @@ import time
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from agentcc.services.attribution_enrichment import (
     api_key_info_for,
     format_iso_utc,
@@ -439,6 +441,7 @@ def test_filter_and_summarize_honest_oauth_readiness_counts():
     assert counts["oauth_not_built"] == 1
 
 
+@pytest.mark.django_db
 def test_attribution_view_uses_sql_aggregates_buckets_p95_and_gateway_filter():
     from types import SimpleNamespace
 
