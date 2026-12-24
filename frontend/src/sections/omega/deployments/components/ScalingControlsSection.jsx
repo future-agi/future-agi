@@ -59,15 +59,25 @@ const numberFrom = (raw) => (raw.trim() === "" ? NaN : Number(raw));
 const shown = (value) => (Number.isFinite(value) ? value : "");
 
 /** What the person may set as the maximum, and who says so. */
-function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas, isRunning) {
-  if (cap === null) return "The server checks this number when you send it.";
+function maxReplicasHint(
+  { cap, from },
+  { grandfatheredMaxReplicas, isRunning, usualMaxReplicas },
+) {
+  if (cap === null)
+    return `${
+      usualMaxReplicas > 0 && !(grandfatheredMaxReplicas > usualMaxReplicas)
+        ? `Usually up to ${usualMaxReplicas} for this workspace. `
+        : ""
+    }The server checks this number when you send it.`;
   if (isUnlimitedReplicaCap(cap))
     return "Unlimited replicas for this workspace";
   const isAbove = isGrandfatheredReplicaCap(cap, grandfatheredMaxReplicas);
-  if (from === "server")
+  if (from !== "plan") {
+    const allows = `${from === "server" ? "This server allows" : "This deployment may have"} up to ${cap}`;
     return isAbove && isRunning
-      ? `This server allows up to ${cap} and starts no more than that. The saved maximum is still ${grandfatheredMaxReplicas}.`
-      : `This server allows up to ${cap}`;
+      ? `${allows}. The saved maximum is still ${grandfatheredMaxReplicas}.`
+      : allows;
+  }
   if (isAbove)
     return `Grandfathered at ${grandfatheredMaxReplicas} replicas (plan cap: ${cap}). You can keep or lower this limit.`;
   return `Up to ${cap} replicas for this workspace`;
@@ -78,12 +88,15 @@ function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas, isRunning) {
  * in the settings of a running one (with its own Save).
  *
  * `limit` is what the server allows (lib/useDeploymentLimits.js): a number,
- * null when scaling is not set up there, undefined when it does not say.
- * `plan` is the workspace's plan, or null when it has none to read.
+ * null when scaling is not set up there, undefined when it does not say;
+ * `limitedBy` is whose limit that is, "server" or "plan".
+ * `plan` is the workspace's plan, or null when it has none to read. It sets a
+ * limit where the server names none. `usualMaxReplicas` only tells the person
+ * what the plan has, and the server decides.
  * `savedMinReplicas` is the minimum a running deployment has: with
  * `grandfatheredMaxReplicas` it tells limits that stay as they are from changed
  * ones, which must fit what the server allows.
- * `refusal` is why the server did not take the maximum that was sent.
+ * `refusal` is why the server did not take the maximum in the box.
  * `replicaFiles` is what the server says about files (lib/replicaFiles.js).
  */
 export default function ScalingControlsSection({
@@ -91,6 +104,8 @@ export default function ScalingControlsSection({
   onChange,
   plan = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
   limit = undefined,
+  limitedBy = undefined,
+  usualMaxReplicas = undefined,
   grandfatheredMaxReplicas = undefined,
   savedMinReplicas = undefined,
   replicaFiles = undefined,
@@ -108,7 +123,7 @@ export default function ScalingControlsSection({
   disabled = false,
   testId = "scaling-controls-section",
 }) {
-  const replicaCap = replicaCapOf({ limit, plan });
+  const replicaCap = replicaCapOf({ limit, limitedBy, plan });
   if (replicaCap.off)
     return (
       <Card testId={testId}>
@@ -256,12 +271,16 @@ export default function ScalingControlsSection({
           error={Boolean(problems.maxReplicas || refusal)}
           helperText={
             problems.maxReplicas ||
-            refusal ||
-            maxReplicasHint(
-              replicaCap,
-              grandfatheredMaxReplicas,
-              savedMinReplicas !== undefined,
-            )
+            (refusal ? (
+              // Said aloud when it comes: the focus is on Save, not in the box.
+              <span role="alert">{refusal}</span>
+            ) : (
+              maxReplicasHint(replicaCap, {
+                grandfatheredMaxReplicas,
+                isRunning: savedMinReplicas !== undefined,
+                usualMaxReplicas,
+              })
+            ))
           }
           inputProps={{
             min: 1,
@@ -358,6 +377,8 @@ ScalingControlsSection.propTypes = {
   onChange: PropTypes.func.isRequired,
   plan: PropTypes.string,
   limit: PropTypes.number,
+  limitedBy: PropTypes.string,
+  usualMaxReplicas: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   grandfatheredMaxReplicas: PropTypes.number,
   savedMinReplicas: PropTypes.number,
   replicaFiles: PropTypes.shape({ note: PropTypes.string }),

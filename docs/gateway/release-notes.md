@@ -407,6 +407,51 @@ flow `GW-E2E-073`.
 **What to do:** after the message, open the settings again and make the change
 again.
 
+### Many large request bodies no longer stop a gateway
+
+- The gateway limits the bytes of request bodies in progress at once
+  (`server.max_in_flight_body_bytes`, `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES`).
+  Before, many long prompts or inline images at the same time could use all its
+  memory, and every request on that gateway failed.
+- A large body that does not fit waits up to 30 seconds. Then it gets
+  `503 server_overloaded` with `Retry-After: 1`. A body up to 1/2048 of the
+  limit is not counted. At most 128 bodies wait, half of them from one
+  organization; the next ones get the 503 at once. So do calls with a license
+  token and delegated chat calls, which do not wait.
+- The default follows the memory of the gateway: 24 MiB in a 512 MiB container,
+  75 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
+  200 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
+  the memory response cache is on. `0` turns the limit off, also the one per
+  organization unless you set that yourself.
+- One organization holds at most three eighths of the limit, at least 64 MiB.
+  When the limit is full, all organizations share a quarter more, and one uses it
+  only up to five sixteenths of the limit in total.
+  `server.max_org_in_flight_body_bytes` (`AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES`)
+  replaces both numbers, and `0` turns both off.
+- The platform's own calls share one count, up to half of the limit, or as much
+  as one organization if that is more.
+- `server.max_request_timeout` and `x-agentcc-timeout` include the wait. The
+  default timeout of a model starts after it. After the wait, a body that is
+  not chunked still gets the full `server.read_timeout`.
+
+Proof: `TestInFlightBodyGate`,
+`TestMaxInFlightBodyBytesWaitsForRoom`,
+`TestMaxInFlightBodyBytesDoesNotCountSmallBodies`,
+`TestMaxInFlightBodyBytesHowTheWaitEnds`,
+`TestMaxInFlightBodyBytesOneOrgWaitsInHalfOfThePlaces`,
+`TestMaxInFlightBodyBytesOneOrgHoldsNoMoreThanItsMaximum`,
+`TestMaxInFlightBodyBytesOrgAtItsMaximumDoesNotBlockTheLine`,
+`TestMaxInFlightBodyBytesHangUpLetsTheOwnOrgIn`,
+`TestMaxBodyBytesOfOneOrg`,
+`TestInFlightBodyGateCallsWhoseBodyWasRead`,
+`TestMaxInFlightBodyBytesOperatorValues`,
+`TestMaxInFlightBodyBytesDefaultFollowsTheMemoryLimit`.
+
+**Who notices:** a gateway that gets many large bodies at the same time: some
+wait, and some get a 503 where the gateway ran out of memory before.
+**What to do:** nothing. If you see that 503 often, give the gateway more
+memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
+
 ### Failover and fallback models follow the provider's own status
 
 - With no status list set, a request now also moves to the next provider or
@@ -915,6 +960,23 @@ Platform features that bill from the cost the gateway reports, such as the
 agent evaluator and Falcon chat, follow the new price. An organization that uses
 `mistral/mistral-large-latest` in the platform pays its new price too.
 **What to do:** check the limit of a budget that covers these models.
+
+### Two price refreshes at the same time end with the newest prices
+
+The gateway reads the managed providers' prices again when it starts, on each
+`managed.catalog_refresh`, and on `POST /-/catalog/refresh`. When two refreshes
+ran at the same time, the slower one could put the older prices back. They
+stayed until a later refresh found a change. Refreshes now run one after the
+other, so the model list read last is the one in use. Requests do not wait for
+a refresh.
+
+**Who notices:** installs with managed providers, when prices stayed old after a
+refresh. `POST /-/catalog/refresh` still answers at once, but its prices can
+arrive later when another refresh is running: up to a minute later for each
+provider that does not answer. **What to do:** nothing.
+
+Proof: `TestTheListFetchedLastIsKept`, `TestTheNewestPricesArePublishedLast`,
+`TestCatalogRefreshRateLimited`.
 
 ### Alerts are sent in the background
 
@@ -2086,6 +2148,39 @@ does one whose only account belongs to another person or needs a new sign-in.
 
 **Who notices:** a client that handled this 404 or 403. **What to do:** wait for
 the time in `Retry-After`, then send the request again.
+
+### A rate limit on one model no longer rests the whole connected account
+
+A provider's 429 for one model now rests only that model on the account. The
+account's other models stay in use. Before, all of them waited.
+
+- **The whole account still rests** when the 429 has the code or type
+  `insufficient_quota`, `quota_exceeded` or `usage_limit_reached`, or when the
+  provider answers a 5xx or 529. A Codex account whose plan is used up rests as a
+  whole too; a Codex limit of one model rests that model.
+- **The times are as before:** `Retry-After`, or 15 seconds that double with each
+  failure in a row, at most 5 minutes. They double for each model on its own; rate
+  limits of single models no longer lengthen a rest of the whole account. A success
+  of a model ends only the rest of that model, and that of the whole account.
+- **With two or more accounts,** an account on which a model rests is tried after
+  the accounts without a rest.
+- **Account status:** an account on which only a model rests shows as active,
+  not as cooling. The pool's model list counts it as cooling for that model.
+- **A short wait when something else can serve the next request.** If another
+  account, a provider key of the organization or Future AGI credits take the model
+  while it rests, the account's 429 now says `Retry-After: 1`. Before, it gave the
+  account's own wait time. On the routes that pass the Anthropic or Gemini format
+  through, the 429 had no `Retry-After`, and still has none when nothing else can
+  serve the next request. A 429 on `/v1/messages/count_tokens` never has one, and
+  does not rest the model.
+
+**Who notices:** an organization with one connected account, a provider limit that
+all its models share, and credits or a provider key that serve them after the
+account. Before, the second model went there while the account rested. Now it is
+tried on the account first, so each model can answer one 429. A provider key of
+the organization that lists the model, or that is for the account's own provider,
+is still used before the account. **What to do:** wait for the time in
+`Retry-After`, then send the request again.
 
 ### Connected accounts and the organization's rules
 
