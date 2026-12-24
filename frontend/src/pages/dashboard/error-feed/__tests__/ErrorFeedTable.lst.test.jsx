@@ -117,4 +117,54 @@ describe("Error Feed table and store semantics", () => {
       "/dashboard/error-feed/S-VOICE01?project_id=proj-voice-1",
     );
   });
+
+  it("derives the header checkbox from the visible rows' ids, not the selection size", () => {
+    const row = (id) => ({
+      cluster_id: id,
+      project_id: "p-1",
+      project: "Project",
+      error: { name: `Issue ${id}`, type: "ToolError" },
+      source: "scanner",
+      severity: "high",
+      status: "for_review",
+      trace_count: 1,
+      users_affected: 1,
+      trends: [],
+      last_seen: new Date().toISOString(),
+    });
+    const rows = [row("v-1"), row("v-2"), row("v-3")];
+    const header = () => screen.getAllByRole("checkbox")[0];
+
+    const { rerender } = renderTable({
+      rows,
+      total: 3,
+      canTriage: true,
+      selected: ["x-1", "x-2", "x-3"],
+    });
+    expect(header().checked).toBe(false);
+    expect(header().getAttribute("data-indeterminate")).toBe("false");
+
+    const rerenderWith = (selected) =>
+      rerender(
+        <MemoryRouter>
+          <ErrorFeedTable
+            rows={rows}
+            total={3}
+            isLoading={false}
+            canTriage
+            selected={selected}
+            onSelect={vi.fn()}
+            onSelectAll={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+
+    rerenderWith(["x-1", "v-1"]);
+    expect(header().checked).toBe(false);
+    expect(header().getAttribute("data-indeterminate")).toBe("true");
+
+    rerenderWith(["v-1", "v-2", "v-3"]);
+    expect(header().checked).toBe(true);
+    expect(header().getAttribute("data-indeterminate")).toBe("false");
+  });
 });
