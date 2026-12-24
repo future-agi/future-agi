@@ -15,6 +15,7 @@ import hashlib
 import io
 import tarfile
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import IO
@@ -138,13 +139,22 @@ def read_archive(
     *,
     max_inflated_bytes: int | None = None,
     forbidden_roots: tuple[str, ...] = (),
+    needed_paths: AbstractSet[str] | None = None,
+    max_member_bytes: int | None = None,
 ) -> dict[str, bytes]:
-    """Every regular file in a tar.gz, after the workspace member rules and size caps."""
+    """Regular files in a tar.gz, after workspace member rules, duplicate checks, and size caps.
+
+    When ``needed_paths`` is provided, all archive members are still validated against
+    every entry/file/inflated-size cap, symlink/special-file check, and duplicate-member
+    check, while only members whose normalized path is in ``needed_paths`` are buffered
+    in memory.
+    """
     # Read the cap at call time so settings and tests that change it apply.
     cap = (
         MAX_ARCHIVE_INFLATED_BYTES if max_inflated_bytes is None else max_inflated_bytes
     )
     files: dict[str, bytes] = {}
+    seen_paths: set[str] = set()
     inflated = 0
     try:
         stream = (
@@ -156,12 +166,17 @@ def read_archive(
             for path, member in _regular_members(
                 archive, forbidden_roots=forbidden_roots
             ):
-                if not path or path in files:
+                if not path or path in seen_paths:
                     raise _invalid(member.name)
-                if len(files) >= MAX_ARCHIVE_FILES:
+                if len(seen_paths) >= MAX_ARCHIVE_FILES:
                     raise _too_large()
+                seen_paths.add(path)
                 inflated += member.size
                 if inflated > cap:
+                    raise _too_large()
+                if needed_paths is not None and path not in needed_paths:
+                    continue
+                if max_member_bytes is not None and member.size > max_member_bytes:
                     raise _too_large()
                 source = archive.extractfile(member)
                 files[path] = source.read() if source is not None else b""

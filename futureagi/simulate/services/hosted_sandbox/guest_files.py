@@ -38,6 +38,10 @@ class SandboxFileTooLargeError(SandboxProviderError):
     left the sandbox."""
 
 
+class SandboxUnsafePathError(SandboxProviderError):
+    """A sandbox path that traversed a symlink, special file, or escaped its root."""
+
+
 PROBE_ABSENT = "futureagi-path-absent"
 # System directories only so guest-writable PATH entries cannot alter read helpers.
 _SYSTEM_PATH = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -177,6 +181,70 @@ def read_file_head(sandbox: Any, path: str, max_bytes: int, *, timeout: int) -> 
 def _event_reader() -> str:
     # Send the installed reader, not a module resolved from the guest workspace.
     return shlex.quote(Path(__file__).with_name("event_window.py").read_text("utf-8"))
+
+
+@cache
+def _confined_reader() -> str:
+    # Send the installed O_NOFOLLOW reader, not a module resolved from the guest workspace.
+    return shlex.quote(
+        Path(__file__).with_name("confined_file_read.py").read_text("utf-8")
+    )
+
+
+def read_confined_file_head(
+    sandbox: Any, root: str, relative_path: str, max_bytes: int, *, timeout: int
+) -> bytes:
+    """Read a regular file strictly inside ``root`` without following any symlinks.
+
+    Walks ``relative_path`` component-by-component inside the sandbox using
+    ``O_NOFOLLOW`` + ``dir_fd`` and rejects symlinks, special files, and root escapes.
+    """
+    if max_bytes < 0:
+        raise ValueError("negative file size limit")
+    if (
+        not root
+        or "\x00" in root
+        or not relative_path
+        or relative_path.startswith("/")
+        or "\\" in relative_path
+        or "\x00" in relative_path
+        or any(part in ("", ".", "..") for part in relative_path.split("/"))
+    ):
+        raise SandboxUnsafePathError(
+            f"invalid confined sandbox path: root={root!r} rel={relative_path!r}"
+        )
+    full_path = posixpath.join(root, relative_path)
+    read = sandbox.process.exec(
+        f"{_SYSTEM_PATH}; python -I -S -c {_confined_reader()} "
+        f"{shlex.quote(root)} {shlex.quote(relative_path)} {max_bytes}",
+        timeout=timeout,
+    )
+    if probe_reports_absence(read):
+        raise SandboxFileNotFoundError(full_path)
+    if read.exit_code == 3:
+        raise SandboxUnsafePathError(
+            f"unsafe symlink or non-regular path in sandbox: {full_path}"
+        )
+    if read.exit_code != 0:
+        raise SandboxProviderError(f"reading {full_path} exited {read.exit_code}")
+    output = _stdout(read)
+    count, _newline, encoded = output.partition("\n")
+    if not re.fullmatch(r"[0-9]+", count.strip()):
+        raise SandboxProviderError(f"reading {full_path} printed no byte count")
+    if int(count.strip()) > max_bytes:
+        _report_oversized(sandbox, full_path, max_bytes)
+        raise SandboxFileTooLargeError(f"{full_path} is over {max_bytes} bytes")
+    if len(encoded) > 8 * (max_bytes // 3 + 1):
+        raise SandboxProviderError(f"reading {full_path} printed too much text")
+    try:
+        body = base64.b64decode("".join(encoded.split()), validate=True)
+    except ValueError as exc:
+        raise SandboxProviderError(
+            f"reading {full_path} printed no base64 cut"
+        ) from exc
+    if len(body) != int(count.strip()):
+        raise SandboxProviderError(f"reading {full_path} printed a cut of another length")
+    return body
 
 
 def read_event_window(

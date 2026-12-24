@@ -35,6 +35,8 @@ from .factory import (
 )
 from .guest_files import (
     SandboxFileTooLargeError,
+    SandboxUnsafePathError,
+    read_confined_file_head,
     read_event_window,
     read_file_head,
 )
@@ -58,6 +60,7 @@ __all__ = [
     "SandboxConflictError",
     "SandboxFileNotFoundError",
     "SandboxFileTooLargeError",
+    "SandboxUnsafePathError",
     "SandboxIsolationUnavailable",
     "SandboxLaunchSpec",
     "SandboxPreview",
@@ -72,6 +75,7 @@ __all__ = [
     "renew_active_sandbox_lease",
     "clear_sandbox_provider_cache",
     "get_sandbox_provider",
+    "read_confined_file_head",
     "read_event_window",
     "read_file_head",
     "sandbox_egress_domain_limit",

@@ -591,3 +591,241 @@ def test_materialized_scenario_verifier_and_passed_precedence_not_hijacked_by_su
     ce5 = ev5["corpus_episode"]
     assert ce5.get("verifier_id") is None
     assert ce5.get("passed") is None
+
+
+@pytest.mark.django_db
+def test_build_visual_evidence_prefers_verbatim_user_prompt_on_materialized_and_corpus_runs(
+    organization, workspace, monkeypatch
+) -> None:
+    """Materialized/corpus Replay Scenario task must show the verbatim user prompt sent to
+    the agent (corpus_episode.prompt -> first user ChatMessage stripped of [Attached ...])
+    rather than the reviewer-facing HostedHarnessScenario.instruction brief."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import (
+        CallExecution,
+        ChatMessageModel,
+        HostedHarnessJob,
+        HostedHarnessScenario,
+        TestExecution,
+    )
+    from simulate.services import browser_surface, harness_scenarios
+    from simulate.services.alk_simulate_ingestion import provision_alk_sim_run_test
+
+    run_test, _, _ = provision_alk_sim_run_test(
+        organization,
+        name="Materialized Replay Prompt Run",
+        personas=[
+            {
+                "name": "Dual-axis chart",
+                "situation": "Env one-liner fallback",
+                "outcome": "Exact percentage",
+            }
+        ],
+        modality="text",
+        workspace=workspace,
+    )
+    scenario_row = run_test.scenarios.first()
+    test_exec = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=f"replay-prompt-{uuid4().hex}",
+        request_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        schema_version="futureagi.harness-job.v1",
+        payload={"metadata": {}},
+        seed=7,
+        scenario_count=1,
+        artifact_level="traces-and-recordings",
+        max_artifact_bytes=10 * 1024 * 1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+    )
+    brief_text = "Held-out evaluation testing dual-axis scale attribution and secondary Y-axis trap."
+    hosted_scenario = HostedHarnessScenario.no_workspace_objects.create(
+        job=job,
+        scenario=scenario_row,
+        scenario_key="vqa_dual_axis_trap",
+        name="Dual-axis trap",
+        instruction=brief_text,
+        split="test",
+        media_kind="image",
+        media_artifact_id="sha256:" + "e" * 64,
+        materialization_spec={"type": "visual", "spec": {"layout": "dual_axis_bar"}},
+    )
+
+    # Confirm Scenarios table Brief column still reads HostedHarnessScenario.instruction cleanly.
+    api_row = harness_scenarios.scenario_row(
+        hosted_scenario, targets=None, fault_targets=[], actor_cast=[]
+    )
+    assert api_row["brief"] == brief_text
+
+    # 1. corpus_episode.prompt wins over HostedHarnessScenario.instruction and visual_map.task.
+    call_with_ce_prompt = CallExecution.objects.create(
+        test_execution=test_exec,
+        scenario=scenario_row,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata={
+            "harness_scenario_key": "vqa_dual_axis_trap",
+            "alk_visual_artifacts": {
+                "task": "Should not override verbatim corpus_episode.prompt",
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "prompt": "What is the Q3 gross margin percentage shown on the right axis?",
+                    "prediction": "34.5%",
+                    "score": 1.0,
+                    "passed": True,
+                },
+            },
+        },
+    )
+    monkeypatch.setattr(
+        browser_surface, "resolve_source_scenario", lambda _call: hosted_scenario
+    )
+    ev1 = build_visual_evidence(call_with_ce_prompt)
+    assert ev1 is not None
+    assert ev1["task"] == "What is the Q3 gross margin percentage shown on the right axis?"
+    assert ev1["corpus_episode"]["prompt"] == (
+        "What is the Q3 gross margin percentage shown on the right axis?"
+    )
+
+    # 2. Without corpus_episode.prompt, first user message in simulate_chat_message wins,
+    #    stripped of leading [Attached image: ...] / [Attached audio: ...] header lines!
+    call_with_chat = CallExecution.objects.create(
+        test_execution=test_exec,
+        scenario=scenario_row,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata={
+            "harness_scenario_key": "vqa_dual_axis_trap",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "prediction": "34.5%",
+                    "score": 1.0,
+                    "passed": True,
+                },
+            },
+        },
+    )
+    ChatMessageModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        call_execution=call_with_chat,
+        role=ChatMessageModel.RoleChoices.USER,
+        session_id="sess-1",
+        receipt_ordinal=0,
+        messages=[
+            "[Attached image: chart.png (image/png, 4096 bytes)]\n\n"
+            "Read the secondary Y-axis and report Q3 margin as a percentage."
+        ],
+    )
+    ev2 = build_visual_evidence(call_with_chat)
+    assert ev2 is not None
+    assert (
+        ev2["task"]
+        == "Read the secondary Y-axis and report Q3 margin as a percentage."
+    )
+    assert ev2["task"] != brief_text
+
+    # 3. Also strips [Attached audio: ...] and [Attached image/png: ...] headers cleanly.
+    call_with_audio = CallExecution.objects.create(
+        test_execution=test_exec,
+        scenario=scenario_row,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata={
+            "harness_scenario_key": "vqa_dual_axis_trap",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "audio",
+                    "prediction": "4829",
+                    "score": 1.0,
+                    "passed": True,
+                },
+            },
+        },
+    )
+    ChatMessageModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        call_execution=call_with_audio,
+        role=ChatMessageModel.RoleChoices.USER,
+        session_id="sess-2",
+        receipt_ordinal=0,
+        messages=[
+            "[Attached audio: clip.wav (audio/wav, 12000 bytes)]\n\n"
+            "Transcribe the caller's final corrected OTP."
+        ],
+    )
+    ev3 = build_visual_evidence(call_with_audio)
+    assert ev3 is not None
+    assert ev3["task"] == "Transcribe the caller's final corrected OTP."
+
+    # 4. Zero-media materialized S8 procedural_sim (no corpus_episode, materialization_spec set)
+    #    also prefers verbatim user chat message over reviewer brief.
+    call_procedural = CallExecution.objects.create(
+        test_execution=test_exec,
+        scenario=scenario_row,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata={
+            "harness_scenario_key": "vqa_dual_axis_trap",
+            "alk_visual_artifacts": {
+                "timeline": {"steps": [{"action": "tool_call"}]},
+            },
+        },
+    )
+    ChatMessageModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        call_execution=call_procedural,
+        role=ChatMessageModel.RoleChoices.USER,
+        session_id="sess-3",
+        receipt_ordinal=0,
+        messages=["Rebalance container bay B-4 before crane shift ends."],
+    )
+    ev4 = build_visual_evidence(call_procedural)
+    assert ev4 is not None
+    assert ev4["task"] == "Rebalance container bay B-4 before crane shift ends."
+
+    # 5. When no corpus_episode.prompt and no user chat message exist (or only [Attached ...] header),
+    #    falls back cleanly to visual_map.task / extract_source_scenario_task.
+    call_fallback = CallExecution.objects.create(
+        test_execution=test_exec,
+        scenario=scenario_row,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata={
+            "harness_scenario_key": "vqa_dual_axis_trap",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "audio",
+                    "prediction": "4829",
+                    "score": 1.0,
+                },
+            },
+        },
+    )
+    ChatMessageModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        call_execution=call_fallback,
+        role=ChatMessageModel.RoleChoices.USER,
+        session_id="sess-4",
+        receipt_ordinal=0,
+        messages=["[Attached audio/wav: clip.wav]"],
+    )
+    ev5 = build_visual_evidence(call_fallback)
+    assert ev5 is not None
+    assert ev5["task"] == brief_text

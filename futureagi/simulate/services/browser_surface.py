@@ -2707,6 +2707,7 @@ def sanitize_corpus_episode_evidence(
     caption = _non_empty_text(
         episode_payload.get("media_caption") or episode_payload.get("caption")
     )
+    prompt = _non_empty_text(episode_payload.get("prompt"))
 
     has_signal = any(
         value is not None
@@ -2750,9 +2751,62 @@ def sanitize_corpus_episode_evidence(
         out["media_mime"] = media_mime
     if caption is not None:
         out["caption"] = caption
+    if prompt is not None:
+        out["prompt"] = prompt
     if allow_reference and episode_payload.get("reference") is not None:
         out["reference"] = episode_payload["reference"]
     return out
+
+
+_ATTACHED_MEDIA_HEADER_RE = re.compile(
+    r"^(?:\[Attached (?:image|audio)(?:/[^\]]*)?:[^\]]*\][ \t]*(?:\r?\n|$))+",
+    re.IGNORECASE,
+)
+
+
+def _strip_attached_media_header(text: Any) -> str | None:
+    if not isinstance(text, str):
+        return None
+    stripped = _ATTACHED_MEDIA_HEADER_RE.sub("", text.lstrip())
+    return _non_empty_text(stripped)
+
+
+def _extract_first_user_chat_prompt(call_execution: Any) -> str | None:
+    """Return the first verbatim ``user`` message sent in ``simulate_chat_message``,
+    with any leading ``[Attached image/audio: ...]`` header line stripped."""
+    if (
+        getattr(call_execution, "_state", None) is None
+        or getattr(call_execution, "id", None) is None
+    ):
+        return None
+
+    from simulate.models.chat_message import ChatMessageModel
+
+    rows = (
+        ChatMessageModel.no_workspace_objects.filter(
+            call_execution_id=call_execution.id,
+            role=ChatMessageModel.RoleChoices.USER,
+        )
+        .order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+        .only("messages", "content")[:5]
+    )
+    for row in rows:
+        texts = [
+            msg for msg in (row.messages or []) if isinstance(msg, str) and msg.strip()
+        ]
+        if not texts and isinstance(row.content, list):
+            texts = [
+                item["content"]
+                for item in row.content
+                if isinstance(item, Mapping)
+                and isinstance(item.get("content"), str)
+                and item["content"].strip()
+            ]
+        for text in texts:
+            cleaned = _strip_attached_media_header(text)
+            if cleaned:
+                return cleaned
+    return None
 
 
 def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
@@ -2907,8 +2961,21 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
 
     scenario_obj = getattr(call_execution, "scenario", None)
     source_scenario = resolve_source_scenario(call_execution)
+    is_materialized_or_corpus = bool(corpus_episode) or bool(
+        source_scenario is not None
+        and isinstance(getattr(source_scenario, "materialization_spec", None), Mapping)
+        and bool(getattr(source_scenario, "materialization_spec", None))
+    )
+    verbatim_prompt: str | None = None
+    if is_materialized_or_corpus:
+        verbatim_prompt = (
+            _non_empty_text(corpus_episode.get("prompt"))
+            if isinstance(corpus_episode, Mapping)
+            else None
+        ) or _extract_first_user_chat_prompt(call_execution)
     task_text = (
-        _non_empty_text(visual_map.get("task"))
+        verbatim_prompt
+        or _non_empty_text(visual_map.get("task"))
         or (
             _non_empty_text(timeline.get("task"))
             if isinstance(timeline, Mapping)

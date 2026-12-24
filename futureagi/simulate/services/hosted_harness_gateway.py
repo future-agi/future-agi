@@ -193,8 +193,10 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderConfigurationError,
     SandboxProviderError,
     SandboxProviderUnavailableError,
+    SandboxUnsafePathError,
     effective_e2b_lease_ttl,
     get_sandbox_provider,
+    read_confined_file_head,
     read_event_window,
     read_file_head,
     renew_active_sandbox_lease,
@@ -6818,9 +6820,6 @@ _UNTRUSTED_CODE_SOURCE_KINDS = _CODE_SOURCE_KINDS | frozenset(
     {"upload", "source_upload", "code"}
 )
 _CODE_AGENT_METADATA_KEY = "code_agent"
-_SYNTHETIC_MODALITY_NAMES = frozenset(
-    {"ocr_document", "speech_asr", "multimodal_vqa", "procedural_sim"}
-)
 _DEFAULT_CONTAINER_AGENT_PORT = 8080
 _CONTAINER_AGENT_COMPANION_CACHE_PREFIX = "hosted_sandbox:container_agent_companion:"
 _CONTAINER_AGENT_COMPANION_TTL_SECONDS = 86400
@@ -6835,7 +6834,7 @@ def _requires_strict_process_isolation(
     - ``settings.RL_SESSION_REQUIRE_ISOLATION`` is enabled and any step is a harness step, OR
     - any step is a harness step AND the job executes untrusted customer code (``code_agent``,
       source archive/upload, or GitHub repo) against a materialized / private-ground-truth /
-      synthetic-modality bundle.
+      synthetic-modality bundle (evaluated via the shared ``is_synthetic_modality_job`` predicate).
     """
     if not any(step.harness for step in steps):
         return False
@@ -6865,146 +6864,9 @@ def _requires_strict_process_isolation(
     if not runs_untrusted_code:
         return False
 
-    candidate_maps: list[Mapping[str, Any]] = [metadata]
-    for nested_key in (
-        "design",
-        "release",
-        "suite",
-        "run_manifest",
-        "release_composition",
-        "code_agent",
-        "adaptation",
-    ):
-        nested = metadata.get(nested_key)
-        if isinstance(nested, Mapping):
-            candidate_maps.append(nested)
-            suites = nested.get("suites")
-            if isinstance(suites, list):
-                candidate_maps.extend(
-                    item for item in suites if isinstance(item, Mapping)
-                )
+    from simulate.services.harness_evals import is_synthetic_modality_job
 
-    def _scope_requires_isolation(scope: Mapping[str, Any]) -> bool:
-        if (
-            bool(scope.get("materialized_suite"))
-            or bool(scope.get("materialized"))
-            or bool(scope.get("has_private_ground_truth"))
-            or bool(scope.get("private_ground_truth"))
-            or bool(scope.get("synthetic_modality"))
-            or bool(scope.get("is_synthetic_modality"))
-            or bool(scope.get("is_synthetic"))
-            or bool(scope.get("corpus"))
-        ):
-            return True
-        if str(scope.get("source") or "").strip().lower() == "public_benchmark":
-            return True
-        for modality_key in (
-            "input_modality",
-            "modality",
-            "detected_input_modality",
-            "channel",
-        ):
-            raw_mod = scope.get(modality_key)
-            if (
-                isinstance(raw_mod, str)
-                and raw_mod.strip().lower() in _SYNTHETIC_MODALITY_NAMES
-            ):
-                return True
-        nested_meta = scope.get("metadata")
-        if isinstance(nested_meta, Mapping) and _scope_requires_isolation(nested_meta):
-            return True
-        return False
-
-    for scope in candidate_maps:
-        if _scope_requires_isolation(scope):
-            return True
-
-    # Derive strict isolation from real persisted release/environment/scenario rows so
-    # production runs never rely solely on ad-hoc metadata flags.
-    env_job = getattr(job, "environment", None)
-    if env_job is not None:
-        env_payload = getattr(env_job, "payload", None)
-        if isinstance(env_payload, Mapping):
-            env_meta = env_payload.get("metadata")
-            if isinstance(env_meta, Mapping):
-                if _scope_requires_isolation(env_meta):
-                    return True
-                env_design = env_meta.get("design")
-                if isinstance(env_design, Mapping) and _scope_requires_isolation(
-                    env_design
-                ):
-                    return True
-
-    suite_digests: set[str] = set()
-    for container_key in ("release_composition", "run_manifest", "adaptation"):
-        block = metadata.get(container_key)
-        if isinstance(block, Mapping):
-            suite_ref = block.get("suite")
-            if isinstance(suite_ref, Mapping):
-                digest = str(suite_ref.get("digest") or "").strip()
-                if digest:
-                    suite_digests.add(digest)
-
-    if suite_digests:
-        try:
-            from simulate.models import HarnessSuiteRelease
-
-            suite_rows = (
-                HarnessSuiteRelease.no_workspace_objects.filter(
-                    digest__in=suite_digests
-                )
-                .select_related("environment")
-                .only("splits", "manifest", "environment__manifest")
-            )
-            for suite_row in suite_rows:
-                if isinstance(suite_row.splits, Mapping) and suite_row.splits:
-                    return True
-                if isinstance(suite_row.manifest, Mapping) and _scope_requires_isolation(
-                    suite_row.manifest
-                ):
-                    return True
-                env_rel = getattr(suite_row, "environment", None)
-                env_manifest = getattr(env_rel, "manifest", None)
-                if isinstance(env_manifest, Mapping) and _scope_requires_isolation(
-                    env_manifest
-                ):
-                    return True
-        except Exception:  # noqa: BLE001 - fail closed when isolation cannot be verified
-            logger.warning(
-                "strict_process_isolation_suite_lookup_failed job=%s",
-                getattr(job, "pk", None),
-                exc_info=True,
-            )
-            return True
-
-    if isinstance(job, HostedHarnessJob) and getattr(job, "pk", None):
-        try:
-            from django.db.models import Q
-
-            from simulate.models import HostedHarnessScenario
-
-            job_ids = [job.pk]
-            env_id = getattr(job, "environment_id", None)
-            if env_id:
-                job_ids.append(env_id)
-            if (
-                HostedHarnessScenario.no_workspace_objects.filter(
-                    job_id__in=job_ids,
-                    deleted=False,
-                )
-                .filter(Q(ground_truth_digest__gt="") | Q(media_kind__gt=""))
-                .exists()
-            ):
-                return True
-        except Exception:  # noqa: BLE001 - fail closed when isolation cannot be verified
-            logger.warning(
-                "strict_process_isolation_scenario_lookup_failed job=%s",
-                getattr(job, "pk", None),
-                exc_info=True,
-            )
-            return True
-
-    return False
+    return is_synthetic_modality_job(job, fail_closed_on_db_error=True)
 
 
 @dataclass(frozen=True)
@@ -8033,7 +7895,24 @@ def _persist_bundle_stage_outputs(
             base = getattr(settings, "ALK_HOSTED_BUNDLE_DIR", "")
             source = (job.payload or {}).get("source") or {}
             repo = source.get("repository") or ""
-            bundle_dir = Path(base) / repo.replace("/", "__") if base and repo else None
+            bundle_dir: Path | None = None
+            if base and isinstance(repo, str) and repo.strip():
+                safe_repo_dir = repo.strip().replace("/", "__")
+                if (
+                    safe_repo_dir not in {".", ".."}
+                    and "\\" not in safe_repo_dir
+                    and "\x00" not in safe_repo_dir
+                ):
+                    try:
+                        base_resolved = Path(base).resolve()
+                        candidate_dir = (base_resolved / safe_repo_dir).resolve()
+                        if (
+                            candidate_dir.is_relative_to(base_resolved)
+                            and candidate_dir != base_resolved
+                        ):
+                            bundle_dir = candidate_dir
+                    except OSError:
+                        bundle_dir = None
             indexed_bundle_scenarios = False
             try:
                 scenario_docs = _index_authoring_scenario_media(
@@ -16772,6 +16651,9 @@ def pack_authoring_archive(authoring_root: Path) -> bytes:
         "sub_goals.json",
         "scenarios.json",
         "proofs.json",
+        "world_seed.sql",
+        "splits.json",
+        "calibration.json",
     ):
         path = authoring_root / name
         if path.is_file() and not path.is_symlink():
@@ -19148,48 +19030,37 @@ _SCENARIO_MEDIA_MAX_BYTES = 50 * 1024 * 1024
 
 
 def _scenario_media_candidate_paths(doc: Mapping[str, Any]) -> list[str]:
-    """Candidate normalized archive-relative paths for one scenario doc's ``media_path``."""
-    from simulate.services.harness_releases import _normalize_archive_relative_path
+    """Canonical scoped archive-relative path for one scenario doc's ``media_path``.
 
-    clean_media_path = _normalize_archive_relative_path(doc.get("media_path"))
-    if not clean_media_path:
+    Enforces strict containment under ``scenarios/<scenario_key>/...`` (no ``private/``,
+    no cross-scenario paths, no arbitrary ``folder`` prefixes). Returns ``[]`` when the
+    doc declares no ``media_path`` or declares an invalid path (which the shared
+    validator rejects fail-closed).
+    """
+    from simulate.services.harness_releases import _canonical_scenario_media_path
+
+    raw_media_path = doc.get("media_path")
+    if not (isinstance(raw_media_path, str) and raw_media_path.strip()):
         return []
-    candidates = [clean_media_path]
-    folder = _normalize_archive_relative_path(doc.get("folder"))
-    if folder:
-        prefixed = f"{folder}/{clean_media_path}"
-        if prefixed not in candidates:
-            candidates.append(prefixed)
-    clean_key = _normalize_archive_relative_path(
-        doc.get("scenario_key") or doc.get("key")
-    )
-    if clean_key:
-        by_key = f"scenarios/{clean_key}/{clean_media_path}"
-        if by_key not in candidates:
-            candidates.append(by_key)
-    return candidates
+    try:
+        return [_canonical_scenario_media_path(doc)]
+    except HostedHarnessError:
+        return []
 
 
 def _extract_archive_files_for_paths(
     body: bytes, needed_paths: set[str]
 ) -> dict[str, bytes]:
-    """Extract only requested regular (non-symlink) files from a tar.gz authoring archive."""
-    from simulate.services.harness_releases import _normalize_archive_relative_path
+    """Extract only requested regular files via the hardened ``archives.read_archive`` reader."""
+    from simulate.services.harness_versioning.archives import read_archive
 
     if not needed_paths:
         return {}
-    extracted: dict[str, bytes] = {}
-    with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-        for member in archive.getmembers():
-            if not member.isfile() or member.size > _SCENARIO_MEDIA_MAX_BYTES:
-                continue
-            clean_name = _normalize_archive_relative_path(member.name)
-            if not clean_name or clean_name not in needed_paths:
-                continue
-            source = archive.extractfile(member)
-            if source is not None:
-                extracted[clean_name] = source.read()
-    return extracted
+    return read_archive(
+        body,
+        needed_paths=needed_paths,
+        max_member_bytes=_SCENARIO_MEDIA_MAX_BYTES,
+    )
 
 
 def _read_bundle_media_files(
@@ -19261,8 +19132,8 @@ def _index_authoring_scenario_media(
     from simulate.models import HostedHarnessArtifact
     from simulate.services.harness_releases import (
         _SCENARIO_MEDIA_ARTIFACT_ID_RE,
+        _canonical_scenario_media_path,
         _index_scenario_media_artifacts_from_files,
-        _normalize_archive_relative_path,
     )
     from simulate.services.harness_versioning.archives import (
         AUTHORING_KEY_ROOTS,
@@ -19310,6 +19181,7 @@ def _index_authoring_scenario_media(
 
     docs_with_existing: list[dict[str, Any]] = []
     missing_docs_candidates: list[list[str]] = []
+    has_invalid_media_path = False
     for doc in docs:
         if not isinstance(doc, Mapping):
             docs_with_existing.append(doc)
@@ -19318,8 +19190,11 @@ def _index_authoring_scenario_media(
         if not (isinstance(raw_media_path, str) and raw_media_path.strip()):
             docs_with_existing.append(dict(doc))
             continue
-        if _normalize_archive_relative_path(raw_media_path) is None:
-            # Let the shared validator enforce invalid-path rejection.
+        try:
+            canonical_path = _canonical_scenario_media_path(doc)
+        except HostedHarnessError:
+            # Let the shared validator enforce invalid-path rejection even in mixed batches.
+            has_invalid_media_path = True
             missing_docs_candidates.append([])
             docs_with_existing.append(dict(doc))
             continue
@@ -19344,10 +19219,10 @@ def _index_authoring_scenario_media(
                 enriched["media_mime"] = art["content_type"]
             docs_with_existing.append(enriched)
             continue
-        missing_docs_candidates.append(_scenario_media_candidate_paths(doc))
+        missing_docs_candidates.append([canonical_path])
         docs_with_existing.append(dict(doc))
 
-    if not missing_docs_candidates:
+    if not missing_docs_candidates and not has_invalid_media_path:
         return docs_with_existing
 
     missing_paths = {path for group in missing_docs_candidates for path in group}
@@ -19366,9 +19241,10 @@ def _index_authoring_scenario_media(
                 continue
             for candidate in group:
                 try:
-                    media_files[candidate] = read_file_head(
+                    media_files[candidate] = read_confined_file_head(
                         sandbox,
-                        f"/work/authoring/{candidate}",
+                        "/work/authoring",
+                        candidate,
                         _SCENARIO_MEDIA_MAX_BYTES,
                         timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
                     )
@@ -19379,6 +19255,12 @@ def _index_authoring_scenario_media(
                     FileNotFoundError,
                 ):
                     continue
+                except SandboxUnsafePathError as exc:
+                    raise HostedHarnessError(
+                        "release_invalid",
+                        f"unsafe symlink or non-regular scenario media path: {candidate!r}",
+                        status_code=422,
+                    ) from exc
                 except Exception:  # noqa: BLE001 - retry on next poll or freeze
                     logger.warning(
                         "could not read scenario media from sandbox job=%s path=%s",
@@ -19387,11 +19269,38 @@ def _index_authoring_scenario_media(
                         exc_info=True,
                     )
                     continue
-    if not media_files and missing_paths:
+    if not media_files and missing_paths and not has_invalid_media_path:
         return docs_with_existing
     return _index_scenario_media_artifacts_from_files(
         job, docs_with_existing, media_files
     )
+
+
+def _prepare_stage_output_scenario_media(
+    job: HostedHarnessJob,
+    stage_outputs: list[dict[str, Any]],
+    *,
+    archive_body: bytes | None = None,
+) -> list[dict[str, Any]]:
+    """Upload scenario media outside DB row locks, omitting any stage item that fails."""
+    prepared: list[dict[str, Any]] = []
+    for item in stage_outputs:
+        if item.get("kind") != "scenarios":
+            prepared.append(item)
+            continue
+        docs = item.get("data")
+        if not isinstance(docs, list) or not docs:
+            prepared.append(item)
+            continue
+        try:
+            docs_to_index = _index_authoring_scenario_media(
+                job, docs, archive_body=archive_body
+            )
+        except Exception:  # noqa: BLE001 - media indexing must not block archive storage
+            logger.exception("could not index archive scenario media job=%s", job.id)
+            continue
+        prepared.append({**item, "data": docs_to_index})
+    return prepared
 
 
 def _index_stage_output_scenarios(
@@ -19413,8 +19322,10 @@ def _index_stage_output_scenarios(
             gated.append(item)
             continue
         try:
-            docs_to_index = _index_authoring_scenario_media(
-                job, docs, archive_body=archive_body
+            docs_to_index = (
+                _index_authoring_scenario_media(job, docs, archive_body=archive_body)
+                if archive_body is not None
+                else docs
             )
             with transaction.atomic():
                 index_scenarios(job, docs_to_index)
@@ -19454,6 +19365,10 @@ def store_authoring_archive(
         if advance_lifecycle
         else None
     )
+    if advance_lifecycle and stage_outputs is not None:
+        stage_outputs = _prepare_stage_output_scenario_media(
+            job, stage_outputs, archive_body=body
+        )
     # Re-read under the lock so keys written since the caller read the job are kept.
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -19468,9 +19383,7 @@ def store_authoring_archive(
         locked.content_updated_at = timezone.now()
         update_fields = ["payload", "content_updated_at", "updated_at"]
         if advance_lifecycle and stage_outputs is not None:
-            locked.stage_outputs = _index_stage_output_scenarios(
-                locked, stage_outputs, archive_body=body
-            )
+            locked.stage_outputs = _index_stage_output_scenarios(locked, stage_outputs)
             locked.current_stage = "validating_scenarios"
             locked.state = HostedHarnessJob.State.ADMITTED
             update_fields.extend(["stage_outputs", "current_stage", "state"])

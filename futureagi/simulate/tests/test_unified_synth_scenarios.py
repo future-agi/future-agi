@@ -1728,15 +1728,18 @@ def test_mode23_live_poll_and_frozen_archive_fallback_index_scenario_media(
         lambda key, body, content_type: uploaded.append((key, body, content_type)),
     )
 
-    # 1. Live poll reads missing media from sandbox /work/authoring/<media_path>
-    read_paths: list[str] = []
+    # 1. Live poll reads missing media via confined O_NOFOLLOW sandbox reader
+    read_paths: list[tuple[str, str]] = []
 
-    def _fake_read_head(_sandbox, path: str, _max_bytes: int, *, timeout: int) -> bytes:
-        read_paths.append(path)
-        assert path == "/work/authoring/scenarios/live_doc/media/sample.png"
+    def _fake_read_confined(
+        _sandbox, root: str, rel_path: str, _max_bytes: int, *, timeout: int
+    ) -> bytes:
+        read_paths.append((root, rel_path))
+        assert root == "/work/authoring"
+        assert rel_path == "scenarios/live_doc/media/sample.png"
         return _PNG_BYTES
 
-    monkeypatch.setattr(gateway, "read_file_head", _fake_read_head)
+    monkeypatch.setattr(gateway, "read_confined_file_head", _fake_read_confined)
     enriched = gateway._index_authoring_scenario_media(job, [doc], sandbox=object())
     assert len(read_paths) == 1
     assert len(uploaded) == 1
@@ -1784,9 +1787,10 @@ def test_mode23_live_poll_and_frozen_archive_fallback_index_scenario_media(
     bundle_dir = tmp_path / "bundle"
     (bundle_dir / "scenarios" / "bundle_doc").mkdir(parents=True)
     (bundle_dir / "scenarios" / "bundle_doc" / "media.png").write_bytes(_PNG_BYTES)
+    (bundle_dir / "scenarios" / "bundle_link").mkdir(parents=True)
     outside = tmp_path / "outside.png"
     outside.write_bytes(_PNG_BYTES)
-    (bundle_dir / "scenarios" / "bundle_doc" / "link.png").symlink_to(outside)
+    (bundle_dir / "scenarios" / "bundle_link" / "link.png").symlink_to(outside)
 
     uploaded.clear()
     enriched3 = gateway._index_authoring_scenario_media(
@@ -1799,7 +1803,7 @@ def test_mode23_live_poll_and_frozen_archive_fallback_index_scenario_media(
             },
             {
                 "scenario_key": "bundle_link",
-                "media_path": "scenarios/bundle_doc/link.png",
+                "media_path": "scenarios/bundle_link/link.png",
                 "media_mime": "image/png",
             },
         ],
@@ -1826,6 +1830,9 @@ def test_pack_authoring_archive_includes_materialization_and_private_and_skips_s
     (root / "sub_goals.json").write_text('{"sub_goals": []}', encoding="utf-8")
     (root / "scenarios.json").write_text("[]", encoding="utf-8")
     (root / "proofs.json").write_text('{"gates": {}}', encoding="utf-8")
+    (root / "world_seed.sql").write_text("INSERT INTO orders VALUES (1);\n", encoding="utf-8")
+    (root / "splits.json").write_text('{"splits": {"s1": "train"}}', encoding="utf-8")
+    (root / "calibration.json").write_text('{"mean": 0.9}', encoding="utf-8")
     (root / "scenarios" / "s1" / "scenario.json").write_text("{}", encoding="utf-8")
     (root / "scenarios" / "s1" / "media" / "doc.png").write_bytes(_PNG_BYTES)
     (root / "private" / "ground_truth" / "s1.json").write_text(
@@ -1850,6 +1857,9 @@ def test_pack_authoring_archive_includes_materialization_and_private_and_skips_s
         "sub_goals.json",
         "scenarios.json",
         "proofs.json",
+        "world_seed.sql",
+        "splits.json",
+        "calibration.json",
         "scenarios/s1/scenario.json",
         "scenarios/s1/media/doc.png",
         "private/ground_truth/s1.json",
@@ -1972,3 +1982,279 @@ def test_mode23_synthetic_modality_skips_conversational_evals_while_chat_voice_u
         ).values_list("name", flat=True)
     )
     assert bound_names == set(chosen)
+
+
+# ---------------------------------------------------------------------------
+# 6. Opus Mode 2/3 Audit Security & Architecture Regressions (P0-1, P1-2, P1-3)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_p0_1_media_path_scope_private_cross_scenario_and_magic_bytes_rejected(
+    monkeypatch,
+) -> None:
+    from simulate.services import hosted_harness_gateway as gateway
+    from simulate.services.hosted_sandbox import SandboxUnsafePathError
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+
+    uploaded: list[tuple[str, bytes, str]] = []
+    monkeypatch.setattr(
+        harness_releases,
+        "put_private",
+        lambda key, body, content_type: uploaded.append((key, body, content_type)),
+    )
+
+    secret_gt = b'{"vendor_gstin": "07SECRET1234", "grand_total": 10500}'
+    archive_files = {
+        "private/ground_truth/s1.json": secret_gt,
+        "private/ground_truth/secret.png": _PNG_BYTES,
+        "scenarios/s1/private/leak.png": _PNG_BYTES,
+        "scenarios/other_key/media.png": _PNG_BYTES,
+        "contract.json": b'{"modality": "text"}',
+        "scenarios/s1/media.png": _PNG_BYTES,
+        "scenarios/s1/spoofed.png": secret_gt,
+    }
+
+    # 1. All path-scope escapes fail closed with release_invalid and upload zero bytes.
+    forbidden_docs = [
+        {"scenario_key": "s1", "media_path": "private/ground_truth/s1.json", "media_mime": "image/png"},
+        {"scenario_key": "s1", "media_path": "private/ground_truth/secret.png", "media_mime": "image/png"},
+        {"scenario_key": "s1", "media_path": "scenarios/s1/private/leak.png", "media_mime": "image/png"},
+        {"scenario_key": "s1", "media_path": "scenarios/other_key/media.png", "media_mime": "image/png"},
+        {"scenario_key": "s1", "media_path": "../private/ground_truth/s1.json", "media_mime": "image/png"},
+        {"scenario_key": "s1", "media_path": "/etc/passwd", "media_mime": "image/png"},
+        {"scenario_key": "s1", "media_path": "contract.json", "media_mime": "image/png"},
+        {"scenario_key": "s1", "media_path": "environment-bundle/foo.png", "media_mime": "image/png"},
+        {"scenario_key": "../private", "media_path": "media.png", "media_mime": "image/png"},
+        {"scenario_key": "s1", "folder": "private/ground_truth", "media_path": "secret.png", "media_mime": "image/png"},
+    ]
+    for bad_doc in forbidden_docs:
+        if bad_doc.get("folder") == "private/ground_truth":
+            # Relative secret.png resolves strictly under scenarios/s1/secret.png (absent),
+            # NEVER under private/ground_truth/secret.png!
+            out = harness_releases._index_scenario_media_artifacts_from_files(
+                job, [bad_doc], archive_files
+            )
+            assert not out[0].get("media_artifact_id")
+            assert uploaded == []
+        else:
+            with pytest.raises(HostedHarnessError) as exc_info:
+                harness_releases._index_scenario_media_artifacts_from_files(
+                    job, [bad_doc], archive_files
+                )
+            assert exc_info.value.code == "release_invalid"
+            assert uploaded == []
+
+    # 2. Magic-byte MIME spoofing fails closed across all image/audio formats.
+    spoof_cases = [
+        ("image/png", "scenarios/s1/spoof.png", secret_gt),
+        ("image/jpeg", "scenarios/s1/spoof.jpg", secret_gt),
+        ("image/webp", "scenarios/s1/spoof.webp", b"RIFF\x24\x00\x00\x00WAVEfmt "),
+        ("audio/wav", "scenarios/s1/spoof.wav", b"RIFF\x24\x00\x00\x00WEBPvp8 "),
+        ("audio/mpeg", "scenarios/s1/spoof.mp3", b"\xff\xd8\xff\xe0not-mp3-is-jpeg"),
+        ("audio/ogg", "scenarios/s1/spoof.ogg", secret_gt),
+        ("image/png", "scenarios/s1/wrong_kind.png", _WAV_BYTES),
+    ]
+    for mime, path, payload_bytes in spoof_cases:
+        with pytest.raises(HostedHarnessError) as exc_info:
+            harness_releases._index_scenario_media_artifacts_from_files(
+                job,
+                [{"scenario_key": "s1", "media_path": path, "media_mime": mime}],
+                {path: payload_bytes},
+            )
+        assert exc_info.value.code == "release_invalid"
+    assert uploaded == []
+
+    # 3. Valid magic bytes for PNG, JPEG, WEBP, WAV, MP3 (ID3 + sync), OGG all pass.
+    valid_cases = [
+        ("image/png", "s_png", "media.png", _PNG_BYTES),
+        ("image/jpeg", "s_jpg", "media.jpg", b"\xff\xd8\xff\xe0" + b"\x00" * 32),
+        ("image/webp", "s_webp", "media/doc.webp", b"RIFF\x20\x00\x00\x00WEBP" + b"\x00" * 24),
+        ("audio/wav", "s_wav", "media.wav", _WAV_BYTES),
+        ("audio/mpeg", "s_mp3_id3", "media.mp3", b"ID3\x03\x00" + b"\x00" * 32),
+        ("audio/mpeg", "s_mp3_sync", "media.mp3", b"\xff\xfb\x90\x00" + b"\x00" * 32),
+        ("audio/ogg", "s_ogg", "media.ogg", b"OggS\x00\x02" + b"\x00" * 32),
+    ]
+    for mime, key, rel, payload_bytes in valid_cases:
+        canonical = f"scenarios/{key}/{rel}"
+        out = harness_releases._index_scenario_media_artifacts_from_files(
+            job,
+            [{"scenario_key": key, "media_path": rel, "media_mime": mime}],
+            {canonical: payload_bytes},
+        )
+        assert out[0]["media_artifact_id"] == _sha256_id(payload_bytes)
+        assert out[0]["media_mime"] == mime
+
+    # 4. Mixed-batch invalid-path bypass (Audit P2-1): invalid doc 1 + missing valid doc 2
+    #    must still raise release_invalid on live poll!
+    with pytest.raises(HostedHarnessError) as exc_info:
+        gateway._index_authoring_scenario_media(
+            job,
+            [
+                {"scenario_key": "s1", "media_path": "private/ground_truth/s1.json", "media_mime": "image/png"},
+                {"scenario_key": "s2", "media_path": "scenarios/s2/media.png", "media_mime": "image/png"},
+            ],
+        )
+    assert exc_info.value.code == "release_invalid"
+
+    # 5. Live sandbox symlink escape (SandboxUnsafePathError) fails closed with release_invalid.
+    def _raise_symlink(*_a, **_kw):
+        raise SandboxUnsafePathError("symlink rejected")
+
+    monkeypatch.setattr(gateway, "read_confined_file_head", _raise_symlink)
+    with pytest.raises(HostedHarnessError) as exc_info:
+        gateway._index_authoring_scenario_media(
+            job,
+            [{"scenario_key": "s_sym", "media_path": "scenarios/s_sym/media.png", "media_mime": "image/png"}],
+            sandbox=object(),
+        )
+    assert exc_info.value.code == "release_invalid"
+
+
+def test_p1_2_extract_archive_files_for_paths_enforces_hardened_read_archive_limits(
+    monkeypatch,
+) -> None:
+    from simulate.services import hosted_harness_gateway as gateway
+    from simulate.services.harness_versioning import archives
+
+    # 1. Duplicate member in tar archive rejected fail-closed (no silent last-wins).
+    dup_buf = io.BytesIO()
+    with tarfile.open(fileobj=dup_buf, mode="w:gz") as tar:
+        for body in (_PNG_BYTES, _PNG_BYTES + b"\x01"):
+            info = tarfile.TarInfo(name="scenarios/s1/media.png")
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    with pytest.raises(HostedHarnessError) as exc_info:
+        gateway._extract_archive_files_for_paths(
+            dup_buf.getvalue(), {"scenarios/s1/media.png"}
+        )
+    assert exc_info.value.code == "archive_member_invalid"
+
+    # 2. Symlink member anywhere in archive rejected fail-closed.
+    sym_buf = io.BytesIO()
+    with tarfile.open(fileobj=sym_buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo(name="scenarios/s1/media.png")
+        info.type = tarfile.SYMTYPE
+        info.linkname = "/etc/passwd"
+        tar.addfile(info)
+    with pytest.raises(HostedHarnessError) as exc_info:
+        gateway._extract_archive_files_for_paths(
+            sym_buf.getvalue(), {"scenarios/s1/media.png"}
+        )
+    assert exc_info.value.code == "archive_member_invalid"
+
+    # 3. Total inflated size cap enforced across all archive members (anti-bomb).
+    monkeypatch.setattr(archives, "MAX_ARCHIVE_INFLATED_BYTES", 100)
+    big_tar = _make_tar_gz(
+        {
+            "scenarios/s1/media.png": _PNG_BYTES,
+            "scenarios/s1/padding.bin": b"x" * 100,
+        }
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        gateway._extract_archive_files_for_paths(big_tar, {"scenarios/s1/media.png"})
+    assert exc_info.value.code == "archive_too_large"
+
+    # 4. File-count cap enforced across all archive members.
+    monkeypatch.setattr(archives, "MAX_ARCHIVE_INFLATED_BYTES", 10 * 1024 * 1024)
+    monkeypatch.setattr(archives, "MAX_ARCHIVE_FILES", 2)
+    many_tar = _make_tar_gz(
+        {
+            "scenarios/s1/media.png": _PNG_BYTES,
+            "a.txt": b"1",
+            "b.txt": b"2",
+        }
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        gateway._extract_archive_files_for_paths(many_tar, {"scenarios/s1/media.png"})
+    assert exc_info.value.code == "archive_too_large"
+
+
+@pytest.mark.django_db
+def test_p1_3_consolidated_synthetic_predicate_string_flags_and_suite_splits(
+    settings,
+) -> None:
+    from simulate.services import harness_evals
+    from simulate.services import hosted_harness_gateway as gateway
+    from simulate.services.hosted_sandbox import SandboxCommandStep
+
+    settings.RL_SESSION_REQUIRE_ISOLATION = False
+    steps = (
+        SandboxCommandStep(
+            "python -m fi.alk.harness.hosted_entrypoint", harness=True
+        ),
+    )
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+
+    # 1. String falsy flags ("false", "0", "no", "off") must NOT trigger synthetic or isolation!
+    for falsy in ("false", "False", "0", "no", "off", ""):
+        job_false = SimpleNamespace(
+            payload={
+                "source": {"kind": "archive"},
+                "agent": {"connector": "code_agent"},
+                "metadata": {
+                    "materialized": falsy,
+                    "materialized_suite": falsy,
+                    "is_synthetic": falsy,
+                    "is_synthetic_modality": falsy,
+                    "synthetic_modality": falsy,
+                    "has_private_ground_truth": falsy,
+                    "private_ground_truth": falsy,
+                    "corpus": falsy,
+                },
+            }
+        )
+        assert harness_evals.is_synthetic_modality_job(job_false) is False
+        assert gateway._requires_strict_process_isolation(job_false, steps) is False
+
+    # 2. All shared signals agree between is_synthetic_modality_job and _requires_strict_process_isolation!
+    for meta_signal in (
+        {"has_private_ground_truth": True},
+        {"private_ground_truth": "true"},
+        {"corpus": {"source": "docvqa"}},
+        {"source": "public_benchmark"},
+        {"release_composition": {"suites": [{"materialized_suite": True}]}},
+    ):
+        job_sig = SimpleNamespace(
+            payload={
+                "source": {"kind": "archive"},
+                "agent": {"connector": "code_agent"},
+                "metadata": meta_signal,
+            }
+        )
+        assert harness_evals.is_synthetic_modality_job(job_sig) is True
+        assert gateway._requires_strict_process_isolation(job_sig, steps) is True
+
+    # 3. Persisted HarnessSuiteRelease.splits triggers BOTH eval skipping and process isolation!
+    env_rel = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=org,
+        digest="sha256:" + "7" * 64,
+        name="split_env",
+        object_key=f"harness-releases/{org.id}/env/7.tar.gz",
+        manifest={"name": "split_env"},
+        tools=[],
+        policy={},
+    )
+    suite_rel = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=org,
+        digest="sha256:" + "8" * 64,
+        name="split_suite",
+        environment=env_rel,
+        object_key=f"harness-releases/{org.id}/suite/8.tar.gz",
+        manifest={"name": "split_suite"},
+        personas=[],
+        splits={"train": ["s1"], "test": ["s2"]},
+    )
+    job_splits = _make_mode23_job(
+        org,
+        extra_metadata={
+            "release_composition": {
+                "suite": {"digest": suite_rel.digest, "name": suite_rel.name}
+            }
+        },
+    )
+    assert harness_evals.is_synthetic_modality_job(job_splits) is True
+    assert gateway._requires_strict_process_isolation(job_splits, steps) is True
+    assert gateway._offered_eval_catalogue(job_splits) == []

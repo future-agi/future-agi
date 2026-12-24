@@ -206,3 +206,83 @@ def test_daytona_download_file_stream_fallback_enforces_byte_cap():
     assert guest_files.read_archive_bytes(
         sandbox, PATH, limit=128 * 1024, timeout=5
     ) == (b"x" * (128 * 1024))
+
+
+def test_read_confined_file_head_blocks_leaf_and_intermediate_symlinks(tmp_path):
+    import subprocess
+    import sys
+
+    from simulate.services.hosted_sandbox import (
+        SandboxFileNotFoundError,
+        SandboxFileTooLargeError,
+        SandboxUnsafePathError,
+        read_confined_file_head,
+    )
+    from simulate.services.hosted_sandbox.confined_file_read import (
+        UnsafeConfinedPathError,
+        read_confined_bytes,
+    )
+
+    root = tmp_path / "authoring"
+    (root / "scenarios" / "s1" / "media").mkdir(parents=True)
+    (root / "private" / "ground_truth").mkdir(parents=True)
+    secret = root / "private" / "ground_truth" / "s1.json"
+    secret.write_bytes(b'{"secret": 42}')
+    good = root / "scenarios" / "s1" / "media" / "doc.png"
+    good.write_bytes(b"\x89PNG\r\n\x1a\nPAYLOAD")
+
+    # Direct unit tests against real POSIX O_NOFOLLOW filesystem symlinks.
+    assert read_confined_bytes(str(root), "scenarios/s1/media/doc.png", 1024) == good.read_bytes()
+    assert read_confined_bytes(str(root), "scenarios/s1/media/doc.png", 4) is None
+
+    # Leaf symlink -> private ground truth rejected.
+    leaf_link = root / "scenarios" / "s1" / "media" / "leaf.png"
+    leaf_link.symlink_to(secret)
+    with pytest.raises(UnsafeConfinedPathError):
+        read_confined_bytes(str(root), "scenarios/s1/media/leaf.png", 1024)
+
+    # Intermediate directory symlink -> private directory rejected.
+    (root / "scenarios" / "s2").symlink_to(root / "private" / "ground_truth")
+    with pytest.raises(UnsafeConfinedPathError):
+        read_confined_bytes(str(root), "scenarios/s2/s1.json", 1024)
+
+    # Symlinked root rejected.
+    sym_root = tmp_path / "authoring_link"
+    sym_root.symlink_to(root)
+    with pytest.raises(UnsafeConfinedPathError):
+        read_confined_bytes(str(sym_root), "scenarios/s1/media/doc.png", 1024)
+
+    # Execute the actual guest shell command locally via subprocess to verify wire protocol.
+    def _local_exec(command: str, **_kwargs):
+        proc = subprocess.run(
+            command.replace("python -I -S -c", f"{sys.executable} -I -S -c"),
+            shell=True,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return SimpleNamespace(exit_code=proc.returncode, result=proc.stdout)
+
+    local_sandbox = SimpleNamespace(process=SimpleNamespace(exec=_local_exec))
+    assert (
+        read_confined_file_head(
+            local_sandbox, str(root), "scenarios/s1/media/doc.png", 1024, timeout=5
+        )
+        == good.read_bytes()
+    )
+    with pytest.raises(SandboxUnsafePathError):
+        read_confined_file_head(
+            local_sandbox, str(root), "scenarios/s1/media/leaf.png", 1024, timeout=5
+        )
+    with pytest.raises(SandboxUnsafePathError):
+        read_confined_file_head(
+            local_sandbox, str(root), "scenarios/s2/s1.json", 1024, timeout=5
+        )
+    with pytest.raises(SandboxFileNotFoundError):
+        read_confined_file_head(
+            local_sandbox, str(root), "scenarios/s1/media/missing.png", 1024, timeout=5
+        )
+    with pytest.raises(SandboxFileTooLargeError):
+        read_confined_file_head(
+            local_sandbox, str(root), "scenarios/s1/media/doc.png", 4, timeout=5
+        )

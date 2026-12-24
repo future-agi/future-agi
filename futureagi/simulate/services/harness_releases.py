@@ -3517,6 +3517,125 @@ def _normalize_archive_relative_path(raw_path: Any) -> str | None:
     return normalized if normalized not in {"", "."} else None
 
 
+def _normalize_scenario_key_segment(raw_key: Any) -> str | None:
+    if not isinstance(raw_key, str):
+        return None
+    cleaned = raw_key.strip()
+    if (
+        not cleaned
+        or "/" in cleaned
+        or "\\" in cleaned
+        or "\x00" in cleaned
+        or cleaned in {".", ".."}
+        or cleaned.lower() == "private"
+    ):
+        return None
+    return cleaned
+
+
+def _canonical_scenario_media_path(doc: Mapping[str, Any]) -> str:
+    """Resolve and validate ``doc['media_path']`` strictly inside ``scenarios/<scenario_key>/...``.
+
+    Fail-closed security invariant (INV-2):
+    - Rejects ``..``, leading ``/``, backslashes, NUL bytes, and any path under or
+      containing ``private/``.
+    - Rejects cross-scenario paths (``scenarios/<other_key>/...``) and arbitrary
+      archive-root paths (e.g., ``contract.json``, ``world.sqlite``).
+    - Relative paths without a ``scenarios/<key>/`` prefix are only accepted as
+      ``<filename>`` or ``media/<filename>`` and are resolved strictly under
+      ``scenarios/<scenario_key>/``.
+    - Requires a supported image/audio file extension.
+    """
+    raw_media_path = doc.get("media_path")
+    clean_media_path = _normalize_archive_relative_path(raw_media_path)
+    if not clean_media_path:
+        raise _error("release_invalid", f"invalid scenario media_path: {raw_media_path!r}")
+
+    clean_key = _normalize_scenario_key_segment(
+        doc.get("scenario_key") or doc.get("key")
+    )
+    if not clean_key:
+        raise _error(
+            "release_invalid",
+            f"missing or invalid scenario_key for media_path: {raw_media_path!r}",
+        )
+
+    parts = PurePosixPath(clean_media_path).parts
+    if not parts or any(part.lower() == "private" for part in parts):
+        raise _error(
+            "release_invalid",
+            f"scenario media_path may not reference private/: {raw_media_path!r}",
+        )
+
+    if parts[0] == "scenarios":
+        if len(parts) < 3 or parts[1] != clean_key:
+            raise _error(
+                "release_invalid",
+                f"scenario media_path outside scenarios/{clean_key}/: {raw_media_path!r}",
+            )
+        subparts = parts[2:]
+    else:
+        # Only allow scenario-local relative paths (<file> or media/<file>),
+        # strictly anchored under scenarios/<clean_key>/.
+        if len(parts) == 1:
+            subparts = parts
+        elif len(parts) == 2 and parts[0] == "media":
+            subparts = parts
+        else:
+            raise _error(
+                "release_invalid",
+                f"scenario media_path outside scenarios/{clean_key}/: {raw_media_path!r}",
+            )
+
+    ext = PurePosixPath(subparts[-1]).suffix.lower()
+    if ext not in _EXT_TO_SCENARIO_MEDIA_MIME:
+        raise _error(
+            "release_invalid",
+            f"unsupported scenario media file extension for {raw_media_path!r}",
+        )
+
+    return f"scenarios/{clean_key}/{'/'.join(subparts)}"
+
+
+def _matches_media_magic_bytes(media_bytes: bytes, media_mime: str) -> bool:
+    """Verify actual binary header magic bytes match the resolved image/audio MIME type."""
+    if not media_bytes:
+        return False
+    if media_mime == "image/png":
+        return media_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    if media_mime == "image/jpeg":
+        return media_bytes.startswith(b"\xff\xd8\xff")
+    if media_mime == "image/webp":
+        return (
+            len(media_bytes) >= 12
+            and media_bytes[:4] == b"RIFF"
+            and media_bytes[8:12] == b"WEBP"
+        )
+    if media_mime == "image/gif":
+        return media_bytes.startswith((b"GIF87a", b"GIF89a"))
+    if media_mime in {"audio/wav", "audio/x-wav"}:
+        return (
+            len(media_bytes) >= 12
+            and media_bytes[:4] == b"RIFF"
+            and media_bytes[8:12] == b"WAVE"
+        )
+    if media_mime == "audio/mpeg":
+        return media_bytes.startswith(b"ID3") or (
+            len(media_bytes) >= 2
+            and media_bytes[0] == 0xFF
+            and (media_bytes[1] & 0xE0) == 0xE0
+        )
+    if media_mime == "audio/ogg":
+        return media_bytes.startswith(b"OggS")
+    if media_mime == "audio/flac":
+        return media_bytes.startswith(b"fLaC")
+    if media_mime == "audio/mp4":
+        return len(media_bytes) >= 12 and media_bytes[4:8] == b"ftyp"
+    if media_mime == "audio/webm":
+        return media_bytes.startswith(b"\x1a\x45\xdf\xa3")
+    return False
+
+
 def _resolve_scenario_media_mime(
     raw_mime: Any, media_path: str
 ) -> tuple[str, str, str] | None:
@@ -3564,41 +3683,32 @@ def _index_scenario_media_artifacts_from_files(
             enriched_docs.append(doc)
             continue
         raw_media_path = doc.get("media_path")
-        clean_media_path = _normalize_archive_relative_path(raw_media_path)
-        if not clean_media_path:
-            if isinstance(raw_media_path, str) and raw_media_path.strip():
-                raise _error(
-                    "release_invalid",
-                    f"invalid scenario media_path: {raw_media_path!r}",
-                )
+        if not (isinstance(raw_media_path, str) and raw_media_path.strip()):
             enriched_docs.append(dict(doc))
             continue
 
-        media_bytes = normalized_archive.get(clean_media_path)
-        if media_bytes is None:
-            folder = _normalize_archive_relative_path(doc.get("folder"))
-            if folder:
-                media_bytes = normalized_archive.get(f"{folder}/{clean_media_path}")
-        if media_bytes is None:
-            raw_key = doc.get("scenario_key") or doc.get("key")
-            clean_key = _normalize_archive_relative_path(raw_key)
-            if clean_key:
-                media_bytes = normalized_archive.get(
-                    f"scenarios/{clean_key}/{clean_media_path}"
-                )
+        # Fail closed on any out-of-scope, private/, cross-scenario, or non-media path.
+        canonical_media_path = _canonical_scenario_media_path(doc)
+        media_bytes = normalized_archive.get(canonical_media_path)
         if media_bytes is None:
             enriched_docs.append(dict(doc))
             continue
 
         resolved_mime = _resolve_scenario_media_mime(
-            doc.get("media_mime"), clean_media_path
+            doc.get("media_mime"), canonical_media_path
         )
         if resolved_mime is None:
             raise _error(
                 "release_invalid",
-                f"unsupported scenario media_mime {doc.get('media_mime')!r} for {clean_media_path!r}",
+                f"unsupported scenario media_mime {doc.get('media_mime')!r} for {canonical_media_path!r}",
             )
         media_mime, inferred_kind, ext = resolved_mime
+
+        if not _matches_media_magic_bytes(media_bytes, media_mime):
+            raise _error(
+                "release_invalid",
+                f"scenario media bytes do not match declared MIME {media_mime!r} for {canonical_media_path!r}",
+            )
 
         sha256_hex = hashlib.sha256(media_bytes).hexdigest()
         canonical_artifact_id = f"sha256:{sha256_hex}"
@@ -3608,11 +3718,16 @@ def _index_scenario_media_artifacts_from_files(
             if not match or match.group(1).lower() != sha256_hex:
                 raise _error(
                     "release_invalid",
-                    f"scenario media_artifact_id mismatch for {clean_media_path!r}",
+                    f"scenario media_artifact_id mismatch for {canonical_media_path!r}",
                 )
 
         raw_kind = str(doc.get("media_kind") or "").strip().lower()
-        media_kind = raw_kind if raw_kind in {"image", "audio"} else inferred_kind
+        if raw_kind in {"image", "audio"} and raw_kind != inferred_kind:
+            raise _error(
+                "release_invalid",
+                f"scenario media_kind {raw_kind!r} conflicts with MIME {media_mime!r} for {canonical_media_path!r}",
+            )
+        media_kind = inferred_kind
         artifact_kind = "scenario_audio" if media_kind == "audio" else "scenario_image"
         object_key = f"{TRIAL_MEDIA_PREFIX}{job.organization_id}/scenarios/{job.id}/{sha256_hex}{ext}"
 

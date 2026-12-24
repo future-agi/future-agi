@@ -22,6 +22,7 @@ from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.constants.harness_environment import SYNTHETIC_MODALITIES
 from simulate.models import (
+    HarnessSuiteRelease,
     HostedHarnessJob,
     HostedHarnessScenario,
     RunTest,
@@ -90,6 +91,42 @@ def offerable_eval_names() -> frozenset[str]:
 AGENT_KIND_VOICE = "voice"
 AGENT_KIND_CHAT = "chat"
 _SYNTHETIC_MODALITIES = frozenset(SYNTHETIC_MODALITIES)
+_FALSY_FLAG_STRINGS = frozenset({"", "0", "false", "f", "no", "n", "off", "none", "null"})
+_SYNTHETIC_SIGNAL_FLAGS = (
+    "materialized_suite",
+    "materialized",
+    "has_private_ground_truth",
+    "private_ground_truth",
+    "synthetic_modality",
+    "is_synthetic_modality",
+    "is_synthetic",
+    "corpus",
+)
+_SYNTHETIC_NESTED_KEYS = (
+    "design",
+    "release",
+    "suite",
+    "adaptation",
+    "release_composition",
+    "run_manifest",
+    "code_agent",
+    "metadata",
+)
+
+
+def _is_truthy_flag(value: Any) -> bool:
+    """Strict boolean/signal coercion that treats ``'false'``, ``'0'``, ``'no'``, ``'off'`` as False."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() not in _FALSY_FLAG_STRINGS
+    if isinstance(value, (Mapping, list, tuple, set, frozenset)):
+        return bool(value)
+    return bool(value)
 
 
 def is_synthetic_modality(value: Any) -> bool:
@@ -97,31 +134,37 @@ def is_synthetic_modality(value: Any) -> bool:
     return isinstance(value, str) and value.strip().lower() in _SYNTHETIC_MODALITIES
 
 
-def _mapping_signals_synthetic(scope: Any) -> bool:
+def _mapping_signals_synthetic(
+    scope: Any, *, _seen: set[int] | None = None
+) -> bool:
     if not isinstance(scope, Mapping):
         return False
-    if (
-        bool(scope.get("materialized_suite"))
-        or bool(scope.get("materialized"))
-        or bool(scope.get("synthetic_modality"))
-        or bool(scope.get("is_synthetic_modality"))
-        or bool(scope.get("is_synthetic"))
-    ):
+    seen = _seen if _seen is not None else set()
+    obj_id = id(scope)
+    if obj_id in seen:
+        return False
+    seen.add(obj_id)
+
+    for flag_key in _SYNTHETIC_SIGNAL_FLAGS:
+        if _is_truthy_flag(scope.get(flag_key)):
+            return True
+    if str(scope.get("source") or "").strip().lower() == "public_benchmark":
         return True
     for key in ("input_modality", "detected_input_modality", "modality", "channel"):
         if is_synthetic_modality(scope.get(key)):
             return True
-    for nested_key in (
-        "design",
-        "release",
-        "suite",
-        "adaptation",
-        "release_composition",
-        "run_manifest",
-        "metadata",
-    ):
+    suites = scope.get("suites")
+    if isinstance(suites, list):
+        for item in suites:
+            if isinstance(item, Mapping) and _mapping_signals_synthetic(
+                item, _seen=seen
+            ):
+                return True
+    for nested_key in _SYNTHETIC_NESTED_KEYS:
         nested = scope.get(nested_key)
-        if isinstance(nested, Mapping) and _mapping_signals_synthetic(nested):
+        if isinstance(nested, Mapping) and _mapping_signals_synthetic(
+            nested, _seen=seen
+        ):
             return True
     return False
 
@@ -131,19 +174,23 @@ def is_synthetic_modality_job(
     *,
     payload: Mapping[str, Any] | None = None,
     modality: str | None = None,
+    fail_closed_on_db_error: bool = False,
 ) -> bool:
-    """Whether ``job`` is a synthetic-modality / materialized environment job.
+    """Single source of truth for whether ``job`` is a synthetic-modality, materialized,
+    or private-ground-truth environment job.
 
-    Synthetic-modality environments (``ocr_document``, ``speech_asr``,
-    ``multimodal_vqa``, ``procedural_sim``) are graded by deterministic ALK
-    verifiers and sub-goal checks rather than conversational chat-transcript
-    LLM judges.
+    Shared by:
+    - Eval offer & selection gating (synthetic jobs are graded by deterministic ALK
+      verifiers rather than conversational chat-transcript LLM judges).
+    - Strict OS-level process isolation gating (with ``fail_closed_on_db_error=True``).
     """
     if is_synthetic_modality(modality):
         return True
     if isinstance(payload, Mapping):
-        if is_synthetic_modality(payload.get("modality")) or is_synthetic_modality(
-            payload.get("input_modality")
+        if (
+            is_synthetic_modality(payload.get("modality"))
+            or is_synthetic_modality(payload.get("input_modality"))
+            or _mapping_signals_synthetic(payload.get("metadata"))
         ):
             return True
         personas = payload.get("personas")
@@ -195,16 +242,22 @@ def is_synthetic_modality_job(
                         return True
 
     job_payload = getattr(job, "payload", None)
-    if isinstance(job_payload, Mapping):
-        if _mapping_signals_synthetic(job_payload.get("metadata")):
-            return True
-        agent = job_payload.get("agent")
-        if isinstance(agent, Mapping) and _mapping_signals_synthetic(
-            agent.get("config")
-        ):
-            return True
+    if not isinstance(job_payload, Mapping):
+        job_payload = job if isinstance(job, Mapping) else {}
+    metadata = job_payload.get("metadata")
+    if not isinstance(metadata, Mapping):
+        metadata = {}
+    if _mapping_signals_synthetic(metadata):
+        return True
+    agent = job_payload.get("agent")
+    if isinstance(agent, Mapping) and _mapping_signals_synthetic(agent.get("config")):
+        return True
 
-    env_job = getattr(job, "environment", None) if getattr(job, "environment_id", None) else None
+    env_job = (
+        getattr(job, "environment", None)
+        if (not isinstance(job, HostedHarnessJob) or getattr(job, "environment_id", None))
+        else None
+    )
     if env_job is not None:
         env_payload = getattr(env_job, "payload", None)
         if isinstance(env_payload, Mapping) and _mapping_signals_synthetic(
@@ -212,23 +265,75 @@ def is_synthetic_modality_job(
         ):
             return True
 
+    suite_digests: set[str] = set()
+    for container_key in ("release_composition", "run_manifest", "adaptation"):
+        block = metadata.get(container_key)
+        if isinstance(block, Mapping):
+            suite_ref = block.get("suite")
+            if isinstance(suite_ref, Mapping):
+                digest = str(suite_ref.get("digest") or "").strip()
+                if digest:
+                    suite_digests.add(digest)
+
+    if suite_digests:
+        try:
+            suite_rows = (
+                HarnessSuiteRelease.no_workspace_objects.filter(
+                    digest__in=suite_digests
+                )
+                .select_related("environment")
+                .only("splits", "manifest", "environment__manifest")
+            )
+            for suite_row in suite_rows:
+                if isinstance(suite_row.splits, Mapping) and suite_row.splits:
+                    return True
+                if isinstance(
+                    suite_row.manifest, Mapping
+                ) and _mapping_signals_synthetic(suite_row.manifest):
+                    return True
+                env_rel = getattr(suite_row, "environment", None)
+                env_manifest = getattr(env_rel, "manifest", None)
+                if isinstance(
+                    env_manifest, Mapping
+                ) and _mapping_signals_synthetic(env_manifest):
+                    return True
+        except Exception:  # noqa: BLE001 - optional fail-closed for isolation gate
+            if fail_closed_on_db_error:
+                logger.warning(
+                    "synthetic_job_suite_lookup_failed job=%s",
+                    getattr(job, "pk", None),
+                    exc_info=True,
+                )
+                return True
+            raise
+
     if isinstance(job, HostedHarnessJob) and getattr(job, "pk", None):
         job_ids = [job.pk]
         if getattr(job, "environment_id", None):
             job_ids.append(job.environment_id)
-        if (
-            HostedHarnessScenario.no_workspace_objects.filter(
-                job_id__in=job_ids,
-                deleted=False,
-            )
-            .filter(
-                Q(materialization_spec__isnull=False)
-                | Q(ground_truth_digest__gt="")
-                | Q(media_kind__gt="")
-            )
-            .exists()
-        ):
-            return True
+        try:
+            if (
+                HostedHarnessScenario.no_workspace_objects.filter(
+                    job_id__in=job_ids,
+                    deleted=False,
+                )
+                .filter(
+                    Q(materialization_spec__isnull=False)
+                    | Q(ground_truth_digest__gt="")
+                    | Q(media_kind__gt="")
+                )
+                .exists()
+            ):
+                return True
+        except Exception:  # noqa: BLE001 - optional fail-closed for isolation gate
+            if fail_closed_on_db_error:
+                logger.warning(
+                    "synthetic_job_scenario_lookup_failed job=%s",
+                    getattr(job, "pk", None),
+                    exc_info=True,
+                )
+                return True
+            raise
 
     return False
 
