@@ -87,7 +87,5 @@ class TestAnnotationQueueListPaginationClamp:
                 order=idx,
             )
 
-        resp = auth_client.get(
-            f"{QUEUE_URL}{queue.id}/items/", {"page": 3, "limit": 1}
-        )
+        resp = auth_client.get(f"{QUEUE_URL}{queue.id}/items/", {"page": 3, "limit": 1})
         assert resp.status_code == status.HTTP_404_NOT_FOUND
