@@ -75,6 +75,8 @@ test('DATA-E2E-206: select all and Delete under a split, Failed only and an expr
       await page.getByRole('button', { name: 'All splits', exact: true }).click();
       await page.getByRole('menuitem', { name: new RegExp(`^${splitName}\\b`) }).click();
       await page.keyboard.press('Escape');
+      // A menu that is still closing would take the next click.
+      await expect(page.locator('.MuiPopover-root')).toHaveCount(0, { timeout: UI_READY });
       await expect(page.getByRole('button', { name: splitName, exact: true })).toBeVisible({ timeout: UI_READY });
       await deleteEveryShownRow(page, datasetId, inSplit);
       expect(await liveRowIds(probe, datasetId)).toEqual(sorted(failing, large, kept));

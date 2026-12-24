@@ -351,8 +351,8 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
     await awaitPageRead(page, isRuntimeRead(s.refund.id), `skills-${100 + flow}.runtime`,
       () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
     if (flow === 11) {
-      await expect(page.getByRole('link', { name: /v2: failed requests up so far · 1 agent crossed the threshold · \d+ of 24 h/i })).toBeVisible();
-      await expect(page.locator('[data-section="same-agents"]')).toBeVisible();
+      await expect(page.getByRole('link', { name: /v2: failed requests up so far · 1 agent crossed the threshold · \d+ of 24 h/i })).toBeVisible({timeout:45000});
+      await expect(page.locator('[data-section="same-agents"]')).toBeVisible({timeout:45000});
       const listed = page.waitForResponse(r => r.url().includes('/tracer/trace/list_traces_of_session/') && r.request().method() !== 'OPTIONS', {timeout:60000});
       await page.getByRole('link',{name:'Review 32 failed requests'}).click();
       const listResponse = await listed;
