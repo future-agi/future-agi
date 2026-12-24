@@ -5,6 +5,7 @@ import QueueDetailView from "../queue-detail-view";
 
 const mocks = vi.hoisted(() => ({
   assignItems: vi.fn(),
+  bulkRemove: vi.fn(),
   assignPending: false,
   annotators: null,
   navigate: vi.fn(),
@@ -114,7 +115,10 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
     data: { total: 1, skipped: 0 },
   }),
   useRemoveQueueItem: () => ({ mutate: vi.fn() }),
-  useBulkRemoveQueueItems: () => ({ mutate: vi.fn(), isPending: false }),
+  useBulkRemoveQueueItems: () => ({
+    mutate: mocks.bulkRemove,
+    isPending: false,
+  }),
   useBulkReviewItems: () => ({ mutate: vi.fn(), isPending: false }),
   useAssignQueueItems: () => ({
     mutate: mocks.assignItems,
@@ -128,7 +132,7 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
 }));
 
 vi.mock("../../items/queue-items-table", () => ({
-  default: ({ onSelectToggle }) => (
+  default: ({ onSelectToggle, onAddedSortChange }) => (
     <div>
       <label htmlFor="select-item-1">Item 1</label>
       <input
@@ -136,6 +140,12 @@ vi.mock("../../items/queue-items-table", () => ({
         type="checkbox"
         onChange={() => onSelectToggle("item-1")}
       />
+      <button
+        type="button"
+        onClick={() => onAddedSortChange?.("asc")}
+      >
+        Sort Added Asc
+      </button>
     </div>
   ),
 }));
@@ -495,4 +505,81 @@ describe("QueueDetailView bulk assignment", () => {
       );
     },
   );
+
+  it("clears selected items when the Added sort changes", async () => {
+    const user = userEvent.setup();
+    render(<QueueDetailView />);
+
+    await user.click(screen.getByLabelText("Item 1"));
+    expect(
+      screen.getByRole("button", { name: /remove selected \(1\)/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /assign selected \(1\)/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Sort Added Asc" }));
+
+    expect(
+      screen.queryByRole("button", { name: /remove selected/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /assign selected/i }),
+    ).not.toBeInTheDocument();
+    expect(mocks.bulkRemove).not.toHaveBeenCalled();
+  });
+
+  it("clears selected items when a single filter changes", async () => {
+    const user = userEvent.setup();
+    render(<QueueDetailView />);
+
+    await user.click(screen.getByLabelText("Item 1"));
+    expect(
+      screen.getByRole("button", { name: /remove selected \(1\)/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /my items/i }));
+
+    expect(
+      screen.queryByRole("button", { name: /remove selected/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /assign selected/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("clears selected items when the Item Status multi-filter changes", async () => {
+    const user = userEvent.setup();
+    render(<QueueDetailView />);
+
+    await user.click(screen.getByLabelText("Item 1"));
+    expect(
+      screen.getByRole("button", { name: /remove selected \(1\)/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByText("All Item Statuses"));
+    await user.click(screen.getByRole("option", { name: /completed/i }));
+
+    expect(
+      screen.queryByRole("button", { name: /remove selected/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /assign selected/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("still removes selected items when clicked without changing filter or sort", async () => {
+    const user = userEvent.setup();
+    render(<QueueDetailView />);
+
+    await user.click(screen.getByLabelText("Item 1"));
+    await user.click(
+      screen.getByRole("button", { name: /remove selected \(1\)/i }),
+    );
+
+    expect(mocks.bulkRemove).toHaveBeenCalledWith(
+      { queueId: "queue-1", itemIds: ["item-1"] },
+      expect.any(Object),
+    );
+  });
 });
