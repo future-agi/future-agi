@@ -6,6 +6,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from model_hub.models.ai_model import AIModel
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.project import Project
 from tracer.services.public_query.monitors import set_muted
@@ -129,6 +130,7 @@ def test_scope_mismatch_null_workspace_monitor(organization, user):
         organization=organization,
         workspace=other_ws,
         name="Other WS Observe Project",
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
         trace_type="observe",
     )
     monitor = UserAlertMonitor.no_workspace_objects.create(
