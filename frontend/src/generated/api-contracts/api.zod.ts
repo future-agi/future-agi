@@ -215576,7 +215576,7 @@ export const UsageV2DowngradeToFreeCreateResponse = zod.object({
 
 /**
  * Get invoice history for the billing page (local month-close rows merged
-with Stripe subscription/proration invoices).
+with Stripe subscription/proration invoices, and card payments for credits).
  */
 
 export const UsageV2InvoicesListResponse = zod.object({
@@ -215604,7 +215604,8 @@ export const UsageV2InvoicesListResponse = zod.object({
 });
 
 /**
- * Get invoice detail with line items (local UUID or Stripe ``in_...`` id).
+ * Get invoice detail with line items (local UUID, Stripe ``in_...`` id, or
+the id of a card payment for credits).
  */
 export const UsageV2InvoicesReadParams = zod.object({
   invoice_id: zod.string(),

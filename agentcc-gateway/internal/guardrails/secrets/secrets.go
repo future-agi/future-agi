@@ -281,12 +281,12 @@ func appendMessageText(parts *[]string, m models.Message) {
 	if m.Name != "" {
 		*parts = append(*parts, m.Name)
 	}
-	for _, tc := range m.ToolCalls {
-		if tc.Function.Name != "" {
-			*parts = append(*parts, tc.Function.Name)
+	for _, call := range m.FunctionCalls() {
+		if call.Name != "" {
+			*parts = append(*parts, call.Name)
 		}
-		if tc.Function.Arguments != "" {
-			appendTextOrJSONStrings(parts, tc.Function.Arguments)
+		if call.Arguments != "" {
+			appendTextOrJSONStrings(parts, call.Arguments)
 		}
 	}
 }
