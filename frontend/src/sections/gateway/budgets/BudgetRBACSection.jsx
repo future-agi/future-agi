@@ -179,9 +179,10 @@ Cell.propTypes = { children: PropTypes.node };
 function BudgetCell({ data }) {
   const notInForce = notInForceText(data);
   return (
-    <Box
+    <Stack
+      justifyContent="center"
       data-testid={`budget-row-${data.id}`}
-      sx={{ lineHeight: 1.2, py: 0.75, minWidth: 0 }}
+      sx={{ lineHeight: 1.2, height: 1, minWidth: 0 }}
     >
       <Typography typography="s1" noWrap>
         {data.label}
@@ -203,10 +204,15 @@ function BudgetCell({ data }) {
           </Typography>
         )
       )}
-    </Box>
+    </Stack>
   );
 }
 BudgetCell.propTypes = { data: PropTypes.object };
+
+const AlertAtCell = ({ value }) => (
+  <Cell>{value == null ? "—" : `${value}%`}</Cell>
+);
+AlertAtCell.propTypes = { value: PropTypes.number };
 
 // The level's period and when it starts again (UTC).
 function PeriodCell({ data }) {
@@ -560,7 +566,7 @@ const COLUMNS = [
     headerName: "Alert at",
     minWidth: 80,
     flex: 0.4,
-    valueFormatter: ({ value }) => (value == null ? "—" : `${value}%`),
+    cellRenderer: AlertAtCell,
   },
   {
     field: "savedAtMs",

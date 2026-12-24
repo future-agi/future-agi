@@ -436,6 +436,26 @@ describe("auto routing page", () => {
     expect(screen.getAllByText(/"model": "auto"/).length).toBeGreaterThan(0);
   });
 
+  it("doesn't ask for a request when logging is off, since none would show up", async () => {
+    open(
+      responses({
+        [endpoints.gateway.config("default")]: {
+          status: true,
+          result: { logging: { request_logging: false } },
+        },
+        [endpoints.gateway.requestLogs]: { count: 0, results: [] },
+      }),
+    );
+    expect(
+      await screen.findByText("No auto decisions to show"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("request-logging-off-banner")).toBeVisible();
+    expect(screen.queryByText("No auto-routed requests yet")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "See the example request" }),
+    ).toBeNull();
+  });
+
   it("shows a retryable error when the logs cannot load", async () => {
     open(
       responses({
