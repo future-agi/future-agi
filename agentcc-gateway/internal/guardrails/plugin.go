@@ -588,6 +588,14 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		return pipeline.ResultContinue()
 	}
 
+	// The streaming checker has refused this answer and recorded it
+	// (StreamCheckResult.StoreBlock): the answer is dropped like any other
+	// refused one, and no check reads it again.
+	if rc.Flags.StreamGuardrailBlocked {
+		dropAnswer(rc)
+		return pipeline.ResultContinue()
+	}
+
 	preserveSelectedProjection(rc, StagePost)
 	wasComplete := rc.Inspection.IsComplete(models.InspectionOutput, inspectionPayload(rc, StagePost))
 
@@ -1576,12 +1584,20 @@ func withholdAnswer(rc *models.RequestContext, err *models.APIError) {
 	if rc.Response == nil {
 		return
 	}
+	dropAnswer(rc)
+	rc.AddError(err)
+}
+
+// dropAnswer drops a refused answer and keeps its usage (withholdAnswer).
+func dropAnswer(rc *models.RequestContext) {
+	if rc.Response == nil {
+		return
+	}
 	if !rc.Flags.CacheHit {
 		rc.WithheldUsage = rc.Response.Usage
 	}
 	rc.Response = nil
 	rc.Flags.AnswerRefused = true
-	rc.AddError(err)
 }
 
 // storeGuardrailResults copies triggered guardrail details to the RequestContext
