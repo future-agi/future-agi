@@ -84454,7 +84454,8 @@ export const OmegaHubV1ReviewSubmissionsDiffListParams = zod.object({
 });
 
 /**
- * A submission file as plain text; never rendered as HTML (SPEC §5.2).
+ * A submission file: a picture with its own type, anything else as plain text; never
+rendered as HTML (SPEC §5.2).
  */
 export const OmegaHubV1ReviewSubmissionsFilesReadParams = zod.object({
   submission_id: zod.string(),
@@ -192115,6 +192116,11 @@ export const TracerProjectUpdateProjectNameBody = zod.object({
     .number()
     .min(tracerProjectUpdateProjectNameBodySamplingRateMin)
     .max(tracerProjectUpdateProjectNameBodySamplingRateMax)
+    .optional(),
+  pii_redaction_enabled: zod.boolean().optional(),
+  pii_redaction_mode: zod.enum(["mask_pii", "hide_io"]).optional(),
+  pii_custom_rules: zod
+    .array(zod.record(zod.string(), zod.string()))
     .optional(),
 });
 
