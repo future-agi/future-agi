@@ -2,7 +2,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { isEqual } from "lodash";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import {
+  getSafeActionErrorMessage,
+  getUpgradeRequiredMessage,
+} from "src/utils/errorUtils";
 
 import { STORED_ONLY_CHECKS } from "../constants/storedOnlyChecks";
 import {
@@ -18,7 +21,8 @@ import {
   refreshGatewayConfig,
 } from "../providers/hooks/useGatewayConfig";
 
-const REQUEST_CONFIG = { timeout: 30000 };
+// Every caller reports a missing plan or license itself (saveErrorMessage).
+const REQUEST_CONFIG = { timeout: 30000, upgradeRefusalHandled: true };
 
 export const ORG_CONFIG_QUERY_KEY = "agentcc-org-config";
 export const ORG_CONFIG_HISTORY_QUERY_KEY = "agentcc-org-config-history";
@@ -414,7 +418,10 @@ export function saveErrorMessage(err, fallback) {
   if (err?.code === "guardrail_name_ambiguous") {
     return getSafeActionErrorMessage({ ...err, result: err.message }, fallback);
   }
-  return err?.cause ? err.message : getSafeActionErrorMessage(err, fallback);
+  if (err?.cause) return err.message;
+  return (
+    getUpgradeRequiredMessage(err) || getSafeActionErrorMessage(err, fallback)
+  );
 }
 
 export function postConfigPatch(gatewayId, config, action) {

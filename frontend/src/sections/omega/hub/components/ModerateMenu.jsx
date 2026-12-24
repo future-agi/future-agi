@@ -28,6 +28,7 @@ import {
 import { formatDateTime } from "../lib/format";
 
 import HubIcon from "./HubIcon";
+import { HubError } from "./HubStates";
 import MoveDialog from "./MoveDialog";
 
 const ACTIONS = {
@@ -217,7 +218,14 @@ export function useModeration({
       >
         <DialogTitle>Likers (maintainers only)</DialogTitle>
         <DialogContent>
-          {(likers.data || []).length === 0 ? (
+          {likers.isError ? (
+            <HubError
+              compact
+              title="The likers did not load"
+              error={likers.error}
+              onRetry={() => likers.refetch()}
+            />
+          ) : (likers.data || []).length === 0 ? (
             <Typography typography="s2" color="text.secondary">
               {likers.isLoading ? "Loading…" : "Nobody has liked this entry."}
             </Typography>

@@ -324,6 +324,25 @@ def test_suspension_removes_entries_and_revokes_tokens(world):
     )
 
 
+def test_a_removed_pick_can_be_picked_again_the_same_week(world):
+    publish(world, "first-agent")
+    path = "/omega-hub/v1/review/picks"
+    first = {
+        "entry": "future-agi/first-agent",
+        "week": "2027-03-01",
+        "why": "It reads a table and explains it.",
+    }
+    pick = world.b.post(path, first, format="json")
+    assert pick.status_code == 201, pick.content
+    assert world.b.delete(f"{path}/{pick.json()['id']}").status_code == 204
+    assert world.b.get(path).json() == []
+    again = {**first, "why": "It is the clearest first agent."}
+    assert world.b.post(path, again, format="json").status_code == 201
+    (row,) = world.b.get(path).json()
+    assert row["why"] == again["why"]
+    assert world.b.post(path, again, format="json").status_code == 409
+
+
 def test_picks_cap_at_six_a_week(world):
     names = ["first-agent", "notes-plugin", "engineering-team"]
     for name in names:

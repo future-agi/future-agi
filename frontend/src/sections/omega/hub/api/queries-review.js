@@ -2,7 +2,7 @@
 // server enforces every action regardless.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { hubDelete, hubGet, hubGetText, hubPost } from "./client";
+import { hubDelete, hubGet, hubGetBlob, hubGetText, hubPost } from "./client";
 import { hubApi } from "./endpoints";
 import { hubKeys, noRetryOn4xx, quiet } from "./queries-catalog";
 
@@ -13,6 +13,7 @@ export const reviewKeys = {
   submission: (id) => ["omega-hub", "review", "submission", id],
   diff: (id) => ["omega-hub", "review", "diff", id],
   file: (id, path) => ["omega-hub", "review", "file", id, path],
+  picture: (id, path) => ["omega-hub", "review", "picture", id, path],
   reports: (status) => ["omega-hub", "review", "reports", status],
   picks: () => ["omega-hub", "review", "picks"],
   publishers: (params) => ["omega-hub", "review", "publishers", params],
@@ -33,6 +34,13 @@ export const useReviewQueue = (params, enabled = true) =>
 export const useReviewSubmission = (id, enabled = true) =>
   useRead(reviewKeys.submission(id), () => hubGet(R.submission(id)), {
     enabled: Boolean(enabled && id),
+    // With no checker running the recheck is off: ask until one runs again.
+    // Only while the submission is in a state that has a recheck.
+    refetchInterval: ({ state: { data } }) =>
+      data?.checkerRunning === false &&
+      ["in_review", "check_error"].includes(data.status)
+        ? 30000
+        : false,
   });
 
 export const useReviewDiff = (id, enabled = true) =>
@@ -42,6 +50,14 @@ export const useReviewDiff = (id, enabled = true) =>
 
 export const useReviewFile = (id, path) =>
   useRead(reviewKeys.file(id, path), () => hubGetText(R.file(id, path)), {
+    enabled: Boolean(id && path),
+    staleTime: Infinity,
+  });
+
+// A picture of the submission as a Blob: the address needs the signed-in
+// session, which an <img> does not send.
+export const useReviewPicture = (id, path) =>
+  useRead(reviewKeys.picture(id, path), () => hubGetBlob(R.file(id, path)), {
     enabled: Boolean(id && path),
     staleTime: Infinity,
   });
@@ -74,11 +90,12 @@ export const useLikers = (publisher, name, enabled) =>
     },
   );
 
-function useReviewMutation(mutationFn, invalidate) {
+function useReviewMutation(mutationFn, invalidate, onError) {
   const client = useQueryClient();
   return useMutation({
     mutationFn,
     meta: quiet,
+    onError,
     onSuccess: () =>
       Promise.all(
         invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
@@ -101,8 +118,20 @@ export const useDecision = (id) =>
     [reviewAll, publicAll],
   );
 
-export const useRecheck = (id) =>
-  useReviewMutation(() => hubPost(R.recheck(id)), [reviewAll]);
+export const useRecheck = (id) => {
+  const client = useQueryClient();
+  return useReviewMutation(
+    () => hubPost(R.recheck(id)),
+    [reviewAll],
+    // The checker went silent after the page was read: read it again, so the
+    // recheck goes off and the page asks until one runs.
+    (error) => {
+      if (error?.code === "OMEGA_HUB_CHECKER_NOT_RUNNING") {
+        client.invalidateQueries({ queryKey: reviewKeys.submission(id) });
+      }
+    },
+  );
+};
 
 export const useResolveReport = () =>
   useReviewMutation(
@@ -138,8 +167,8 @@ export const useRemovePick = () =>
 
 export const usePublisherAction = () =>
   useReviewMutation(
-    ({ handle, action, note }) =>
-      hubPost(R.publisherAction(handle, action), { note }),
+    ({ handle, action, ...data }) =>
+      hubPost(R.publisherAction(handle, action), data),
     [reviewAll, publicAll],
   );
 

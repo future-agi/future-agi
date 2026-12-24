@@ -5,6 +5,8 @@ import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
+import { replayBlockProps } from "src/utils/replay-block";
+
 import DeployIcon from "./DeployIcon";
 
 const visuallyHidden = {
@@ -21,7 +23,8 @@ const visuallyHidden = {
 
 /**
  * A monospace value with a copy button: a URL, a digest or a command. With
- * `secret`, the value is masked until revealed and never logged.
+ * `secret`, the value is masked until revealed, never logged and never in a
+ * session recording, masked or not.
  * C-FA09.failure opts only the access-token instance into recovery via
  * `failureMessage`; URL, digest and command failures stay silent.
  */
@@ -32,6 +35,7 @@ export default function CopyField({
   testId,
   wrap = false,
   failureMessage = null,
+  onCopied,
 }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -53,6 +57,7 @@ export default function CopyField({
       await navigator.clipboard.writeText(value);
       setFailed(false);
       setCopied(true);
+      onCopied?.();
     } catch {
       setCopied(false);
       setFailed(Boolean(failureMessage));
@@ -62,6 +67,7 @@ export default function CopyField({
 
   return (
     <Box
+      {...(secret ? replayBlockProps() : {})}
       data-testid={testId}
       sx={{
         display: "flex",
@@ -159,4 +165,6 @@ CopyField.propTypes = {
   testId: PropTypes.string,
   wrap: PropTypes.bool,
   failureMessage: PropTypes.string,
+  /** Called once the value is in the clipboard, never when copying failed. */
+  onCopied: PropTypes.func,
 };

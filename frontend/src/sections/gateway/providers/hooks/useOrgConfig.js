@@ -1,5 +1,13 @@
-import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  getGatewayAuthenticationErrorMessage,
+  getUpgradeRequiredMessage,
+} from "src/utils/errorUtils";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { buildConfigPatch } from "../../hooks/useConfigPatch";
@@ -181,16 +189,34 @@ export function useOrgConfig() {
   });
 }
 
+const HISTORY_PAGE_SIZE = 20;
+
+const loadedVersions = ({ pages }) =>
+  pages.flatMap((page) => page.result || []);
+
+// `data` is the versions loaded so far, newest first; fetchNextPage adds the
+// next older ones.
 export function useOrgConfigHistory() {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ["agentcc-org-config-history"],
-    queryFn: async () => {
-      const { data } = await axios.get(endpoints.gateway.orgConfig.list);
-      return data.result || data.results || [];
+    queryFn: async ({ pageParam }) => {
+      const { data } = await axios.get(endpoints.gateway.orgConfig.list, {
+        params: { limit: HISTORY_PAGE_SIZE, before_version: pageParam },
+      });
+      return data;
     },
+    initialPageParam: undefined,
+    getNextPageParam: (lastPage) => lastPage.next_before_version,
+    select: loadedVersions,
     staleTime: 60000,
+    // The history drawer shows its own errors.
+    meta: { errorHandled: true },
   });
 }
+
+// These two saves report a missing plan or license themselves, so the shared
+// client's own toast stays off.
+const REPORTS_UPGRADE = { upgradeRefusalHandled: true };
 
 export function useCreateOrgConfig() {
   const queryClient = useQueryClient();
@@ -200,6 +226,7 @@ export function useCreateOrgConfig() {
       const { data } = await axios.post(
         endpoints.gateway.orgConfig.create,
         configData,
+        REPORTS_UPGRADE,
       );
       return data.result;
     },
@@ -213,6 +240,7 @@ export function useCreateOrgConfig() {
     onError: (err) => {
       enqueueSnackbar(
         getGatewayAuthenticationErrorMessage(err) ||
+          getUpgradeRequiredMessage(err) ||
           err?.message ||
           "Failed to save config",
         {
@@ -220,6 +248,7 @@ export function useCreateOrgConfig() {
         },
       );
     },
+    meta: { errorHandled: true },
   });
 }
 
@@ -230,6 +259,8 @@ export function useActivateOrgConfig() {
     mutationFn: async (cfgId) => {
       const { data } = await axios.post(
         endpoints.gateway.orgConfig.activate(cfgId),
+        undefined,
+        REPORTS_UPGRADE,
       );
       return data.result;
     },
@@ -243,6 +274,7 @@ export function useActivateOrgConfig() {
     onError: (err) => {
       enqueueSnackbar(
         getGatewayAuthenticationErrorMessage(err) ||
+          getUpgradeRequiredMessage(err) ||
           err?.message ||
           "Failed to activate config",
         {
@@ -250,5 +282,6 @@ export function useActivateOrgConfig() {
         },
       );
     },
+    meta: { errorHandled: true },
   });
 }
