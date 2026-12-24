@@ -197695,6 +197695,7 @@ export const TracerTopicsGridCreateResponse = zod.object({
         x: zod.string().min(1),
         y: zod.string().min(1),
         sessions: zod.number(),
+        measured: zod.number().optional(),
         value: zod.number(),
         worse: zod.boolean(),
         too_few: zod.boolean(),
@@ -199624,6 +199625,7 @@ export const TracerTopicsSplitCreateResponse = zod.object({
           zod.object({
             v: zod.string().min(1),
             sessions: zod.number(),
+            measured: zod.number(),
             value: zod.number(),
             worse: zod.boolean(),
             better: zod.boolean(),
@@ -199643,6 +199645,7 @@ export const TracerTopicsSplitCreateResponse = zod.object({
         zod.object({
           v: zod.string().min(1),
           sessions: zod.number(),
+          measured: zod.number(),
           value: zod.number(),
           worse: zod.boolean(),
           better: zod.boolean(),

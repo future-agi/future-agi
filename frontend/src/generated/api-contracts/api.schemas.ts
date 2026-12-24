@@ -85542,6 +85542,7 @@ export interface TopicGridCellApi {
   /** @minLength 1 */
   y: string;
   sessions: number;
+  measured?: number;
   value: number;
   worse: boolean;
   too_few: boolean;
@@ -87310,6 +87311,7 @@ export interface SplitCellApi {
   /** @minLength 1 */
   v: string;
   sessions: number;
+  measured: number;
   value: number;
   worse: boolean;
   better: boolean;

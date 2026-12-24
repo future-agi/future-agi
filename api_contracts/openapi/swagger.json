@@ -393360,6 +393360,10 @@
                     "title": "Sessions",
                     "type": "integer"
                 },
+                "measured": {
+                    "title": "Measured",
+                    "type": "integer"
+                },
                 "value": {
                     "title": "Value",
                     "type": "number",
@@ -398463,6 +398467,7 @@
             "required": [
                 "v",
                 "sessions",
+                "measured",
                 "value",
                 "worse",
                 "better",
@@ -398477,6 +398482,10 @@
                 },
                 "sessions": {
                     "title": "Sessions",
+                    "type": "integer"
+                },
+                "measured": {
+                    "title": "Measured",
                     "type": "integer"
                 },
                 "value": {
