@@ -1,7 +1,7 @@
 /**
- * Reads one table out of HTML that code in a sandbox wrote. The HTML is gone
- * through once, from its start to its end, and no document is made of it: only
- * the text of the cells is taken, so the work grows with the length alone.
+ * Reads one table, or the text, out of HTML that code in a sandbox wrote. The
+ * HTML is gone through once, from its start to its end, and no document is made
+ * of it: only its text is taken, so the work grows with the length alone.
  */
 export const TABLE_ROWS = 100;
 export const TABLE_COLUMNS = 50;
@@ -90,6 +90,21 @@ function resolved(texts) {
   );
   const found = body.textContent.split(BETWEEN).slice(1);
   return found.length === texts.length ? found : null;
+}
+
+/** The text of HTML that isn't a table, in one line. */
+export function textIn(html) {
+  let text = "";
+  read(
+    html,
+    (piece) => {
+      text += piece;
+    },
+    (name) => {
+      if (NEW_LINE.has(name)) text += " ";
+    },
+  );
+  return oneLine(resolved([text])?.[0] ?? "");
 }
 
 const spanOf = (tag, given) => Math.max(1, Number(given.exec(tag)?.[1] ?? 1));
