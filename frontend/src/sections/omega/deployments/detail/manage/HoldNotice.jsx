@@ -11,6 +11,7 @@ import {
   deleteFailureOf,
   holdFailureOf,
   holdOf,
+  isDown,
   startWaitOf,
 } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
@@ -23,12 +24,25 @@ const ASK = {
   pause: "pause it",
 };
 
-const KEPT = "Its settings, revisions and stored runs are kept.";
-
 const sentences = (...parts) => parts.filter(Boolean).join(" ");
+
+/** What the agent does after a delete that failed, and what may be missing. */
+function leftOf(hold, deployment) {
+  if (hold?.kind === "undeleted")
+    return "It answers no calls, and part of it may be gone already.";
+  if (hold?.kind === "paused")
+    return "Part of it may be gone already, so it may not start again.";
+  return !hold && deployment.health?.status === "ok"
+    ? "The agent still runs, but part of what belongs to it may be gone already."
+    : "Part of it may be gone already.";
+}
 
 function wordsOf(hold, deployment) {
   const { name } = deployment;
+  // After a delete that failed nobody knows that.
+  const kept = deleteFailureOf(deployment)
+    ? ""
+    : "Its settings, revisions and stored runs are kept.";
   const failed = holdFailureOf(deployment);
   const waits = startWaitOf(deployment);
   if (waits)
@@ -55,7 +69,8 @@ function wordsOf(hold, deployment) {
           title: `${name} could not be started again`,
           text: sentences(
             failed.reason,
-            `It is still paused and answers no calls. ${KEPT}`,
+            `It is still paused and answers no calls.`,
+            kept,
           ),
           action: "start",
           severity: "error",
@@ -63,13 +78,13 @@ function wordsOf(hold, deployment) {
       }
       return {
         title: `${name} is paused`,
-        text: `It was shut down${since} and answers no calls. ${KEPT}`,
+        text: sentences(`It was shut down${since} and answers no calls.`, kept),
         action: "start",
       };
     case "pausing":
       return {
         title: `${name} is being paused`,
-        text: `It stops answering calls in a moment. ${KEPT}`,
+        text: sentences("It stops answering calls in a moment.", kept),
       };
     case "starting":
       return {
@@ -82,17 +97,22 @@ function wordsOf(hold, deployment) {
         // A stop holds calls at the public address. An agent without one keeps
         // running, and its own address still answers.
         text:
-          isHostOnly(deployment) && !deployment.suspended
+          isHostOnly(deployment) && !deployment.suspended && !isDown(deployment)
             ? `It was stopped${since} through the API: its schedules do not run and it cannot be changed. Programs on the machine it runs on can still call it. To shut it down, pause it.`
-            : `It was stopped${since} through the API: it answers no calls and its schedules do not run. ${KEPT}`,
+            : sentences(
+                `It was stopped${since} through the API: it answers no calls and its schedules do not run.`,
+                kept,
+              ),
         reason: hold.reason,
         action: "resume",
       };
-    default:
+    case "deleting":
       return {
         title: `${name} is being deleted`,
         text: "It leaves the list once everything is removed.",
       };
+    default:
+      return null;
   }
 }
 
@@ -107,7 +127,7 @@ export default function HoldNotice({ deployment, onDeleted }) {
   const [kind, setKind] = useState(null);
   const hold = holdOf(deployment);
   const failure = deleteFailureOf(deployment);
-  const words = deployment && !failure ? wordsOf(hold, deployment) : null;
+  const words = deployment ? wordsOf(hold, deployment) : null;
 
   const button = (name) => {
     const action = manageAction(deployment, name);
@@ -155,7 +175,7 @@ export default function HoldNotice({ deployment, onDeleted }) {
           data-testid="delete-failed-notice"
         >
           <AlertTitle>{deployment.name} was not fully deleted</AlertTitle>
-          {failure} Part of it may be gone already, so it may not answer calls.
+          {sentences(failure, leftOf(hold, deployment))}
           {!canManage && ` Ask a workspace owner or admin to delete it again.`}
         </Alert>
       )}

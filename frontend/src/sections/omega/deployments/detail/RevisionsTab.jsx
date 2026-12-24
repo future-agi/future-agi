@@ -27,8 +27,8 @@ const mono = { fontFamily: "monospace", fontSize: 11 };
 
 /**
  * A revision can be served again only if it served before and is not serving
- * now. The server refuses it while the deployment is stopped, paused or not
- * fully deleted.
+ * now. The server refuses it while the deployment is stopped or paused. After a
+ * delete that left the agent down its image may be gone, so it is not offered.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export const canRollBackTo = (deployment, revision) =>

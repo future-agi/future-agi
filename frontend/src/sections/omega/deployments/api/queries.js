@@ -12,7 +12,7 @@ import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 import { accessTokenSession, keepAccessToken } from "../lib/accessTokens";
 import { useTokenOwner } from "../lib/useAccessToken";
 import { isBusy } from "../lib/format";
-import { deleteFailureOf } from "../lib/holdState";
+import { deleteFailureOf, restsAtZero } from "../lib/holdState";
 import { isRateLimited, rateLimitDelay } from "../lib/rateLimit";
 import { useDeploymentsApi } from "./DeploymentsApiContext";
 
@@ -85,6 +85,14 @@ export const deploymentKeys = {
   all: (scope) => ["omega-deployments", scope],
   list: (scope) => ["omega-deployments", scope, "list"],
   one: (scope, id) => ["omega-deployments", scope, "deployment", id],
+  afterDelete: (scope, id, state) => [
+    "omega-deployments",
+    scope,
+    "deployment",
+    id,
+    "after-delete",
+    ...state,
+  ],
   health: (scope, id) => [
     "omega-deployments",
     scope,
@@ -174,30 +182,50 @@ export function useDeployment(id, options = {}) {
   return useQuery({ ...detailQuery(id), ...options });
 }
 
-const lastChanges = (details) =>
-  details.map(({ data }) => (data ? [data.id, data.operation] : null));
+const statesAfterDelete = (details) =>
+  details.map(({ data }) =>
+    data
+      ? [
+          data.id,
+          {
+            operation: data.operation,
+            revisions: data.revisions,
+            // One that is asleep does not answer either and is not down.
+            health: restsAtZero(data) ? undefined : data.health,
+          },
+        ]
+      : null,
+  );
 
 /**
- * The rows of the list, where a delete that failed comes with the last change.
- * A row does not say whether somebody has deployed the agent again since then,
- * and must not call a working agent half deleted. So this rare row is read.
+ * The rows of the list, where a delete that failed comes with what only the
+ * detail says: whether a revision went live after it, and whether the agent
+ * runs. This rare row is read once for each state it is in, not with every
+ * poll, and until then it says no more than the list does.
  */
-export function useLastChangeAfterDelete(deployments) {
+export function useRowsAfterDelete(deployments) {
+  const scope = useScope();
   const detailQuery = useDetailQuery();
-  const changes = useQueries({
+  const states = useQueries({
     queries: deployments
       .filter(deleteFailureOf)
-      .map(({ id }) => detailQuery(id)),
-    combine: lastChanges,
+      .map(({ id, deletion, updatedAt }) => ({
+        ...detailQuery(id),
+        queryKey: deploymentKeys.afterDelete(scope, id, [
+          deletion.id,
+          updatedAt,
+        ]),
+        refetchInterval: false,
+        staleTime: 60_000,
+      })),
+    combine: statesAfterDelete,
   });
   return useMemo(() => {
-    const operations = new Map(changes.filter(Boolean));
+    const byId = new Map(states.filter(Boolean));
     return deployments.map((row) =>
-      operations.has(row.id)
-        ? { ...row, operation: operations.get(row.id) }
-        : row,
+      byId.has(row.id) ? { ...row, ...byId.get(row.id) } : row,
     );
-  }, [deployments, changes]);
+  }, [deployments, states]);
 }
 
 /**

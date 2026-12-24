@@ -18,8 +18,13 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { StatusChip } from "../components/StatusChip";
 import ManageMenu from "../detail/manage/ManageMenu";
 import { listStatusOf, servingRevision } from "../lib/deploymentStatus";
-import { UNDELETED, displayUrl, relativeTime } from "../lib/format";
-import { deleteFailureOf, startWaitOf } from "../lib/holdState";
+import {
+  UNDELETED,
+  UNDELETED_LABEL,
+  displayUrl,
+  relativeTime,
+} from "../lib/format";
+import { deleteFailureOf, holdOf, startWaitOf } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
 import { observeLinkState } from "../lib/runMetrics";
@@ -126,14 +131,15 @@ NameCell.propTypes = {
 };
 
 /**
- * The status. After a delete that stopped half way the status of the last
- * change says nothing any more, so that is the status, with the reason as its
- * title. The same for an agent that is down and that the server starts again.
- * Under Paused: that the last change failed, which the word hides.
+ * The status. "Not fully deleted", with the reason as its title, when a delete
+ * failed and the agent does not run; when it runs on, or is paused or stopped,
+ * that comes under its status. An agent that is down and that the server starts
+ * again has the server's words as its title. Under Paused also: that the last
+ * change failed, which the word hides.
  */
 function StatusCell({ deployment }) {
   const failure = deleteFailureOf(deployment);
-  if (failure) {
+  if (holdOf(deployment)?.kind === UNDELETED) {
     return (
       <Box title={failure} data-testid="delete-failed">
         <StatusChip status={UNDELETED} />
@@ -151,6 +157,16 @@ function StatusCell({ deployment }) {
           {...listStatusOf(deployment)}
         />
       </Box>
+      {failure && (
+        <Typography
+          typography="s3"
+          color="error.main"
+          title={failure}
+          data-testid="delete-failed"
+        >
+          {UNDELETED_LABEL}
+        </Typography>
+      )}
       {deployment.suspended &&
         !deployment.stopped &&
         deployment.status === "failed" && (
