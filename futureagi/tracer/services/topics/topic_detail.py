@@ -2416,7 +2416,7 @@ def _route(ctx, row: dict) -> dict | None:
     resolved = int((row.get("outcomes") or {}).get("resolved") or 0)
     cost = (row.get("cost") or {}).get("per_session_usd")
     share = row.get("share") or 0
-    if not n or not cost or ctx.reading_now("cost_per_session")[1] < MIN_N:
+    if not n or not cost:
         return None
     resolution = resolved / n
     if resolution < changes.COST_RESOLUTION or share < changes.COST_SHARE:
@@ -2578,11 +2578,15 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
     unit = ctx.measure["unit"]
     higher = ctx.measure["higher_is_better"]
     values = []
+    # The units of each value with a reading of the measure, which the rest of
+    # the topic weighs by, as the split does.
+    measured = []
     for value in res.get("values") or []:
         cell = cells.get(value.get("v"))
         if not cell or not cell.get("sessions"):
             continue
         special = bool(value.get("is_other") or value.get("is_unset"))
+        measured.append(int(cell.get("measured") or 0))
         values.append(
             {
                 "v": str(value.get("v")),
@@ -2598,13 +2602,13 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
             }
         )
     for item in values:
-        others = [o for o in values if o is not item and o["value"] is not None]
-        weight = sum(o["sessions"] for o in others)
-        item["rest"] = (
-            _r4(sum(o["value"] * o["sessions"] for o in others) / weight)
-            if weight
-            else None
-        )
+        others = [
+            (o["value"], n)
+            for o, n in zip(values, measured, strict=True)
+            if o is not item and o["value"] is not None
+        ]
+        weight = sum(n for _, n in others)
+        item["rest"] = _r4(sum(v * n for v, n in others) / weight) if weight else None
     worst = None
     best_gap = None
     for item in values:

@@ -1072,13 +1072,27 @@ def fake_split(topic_id):
                 {
                     "topic_id": topic_id,
                     "cells": [
-                        {"v": "v2.4", "sessions": 40, "value": 0.61, "worse": True},
-                        {"v": "v2.3", "sessions": 60, "value": 0.88, "worse": False},
+                        {
+                            "v": "v2.4",
+                            "sessions": 40,
+                            "measured": 40,
+                            "value": 0.61,
+                            "worse": True,
+                        },
+                        {
+                            "v": "v2.3",
+                            "sessions": 60,
+                            "measured": 60,
+                            "value": 0.88,
+                            "worse": False,
+                        },
                         # Marked worse by the split, but Other is never called
-                        # out; it still counts in the rest (sessions-weighted).
+                        # out; it still counts in the rest (by its sessions
+                        # with a reading).
                         {
                             "v": "__other__",
                             "sessions": 30,
+                            "measured": 30,
                             "value": 0.88,
                             "worse": True,
                         },

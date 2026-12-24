@@ -250,6 +250,23 @@ def test_a_cheaper_model_is_known_by_thirty_costs(observe_project):
     assert changes.cheaper_model(*asked)["model"] == "small"
 
 
+@pytest.mark.parametrize("known, shown", [(29, False), (30, True)])
+def test_the_cost_card_needs_thirty_known_costs(observe_project, known, shown):
+    live(observe_project)
+    status = topic(observe_project, "Order status", first_seen_at=OLD)
+    sessions(status, 100, [{"metrics": {"cost_usd": 0.1}}] * known)
+    found = changes.cards(
+        observe_project,
+        "want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        filters=[],
+    )["cards"]
+    assert ("cost" in [card["kind"] for card in found]) is shown
+
+
 # ── One rate for one topic ──────────────────────────────────────────────────
 @pytest.mark.parametrize("counted", [False, True], ids=["units", "hour counts"])
 @pytest.mark.parametrize(
@@ -307,9 +324,11 @@ def test_what_moved_starts_and_ends_at_the_lists_numbers(refunds, measure, count
         (row["measure"], ends(str(refunds.id))),
         (listed["totals"]["measure"], ends()),
     ):
-        # As the card rounds its two ends.
-        assert start == pytest.approx(shown["previous"], abs=0.0051)
-        assert end == pytest.approx(shown["value"], abs=0.0051)
+        # As the card rounds its two ends: a tenth of a point on a rate.
+        near = {"cost_per_session": 0.000051, "sentiment_avg": 0.0051}
+        rounded = near.get(measure, 0.00051)
+        assert start == pytest.approx(shown["previous"], abs=rounded)
+        assert end == pytest.approx(shown["value"], abs=rounded)
 
 
 # ── Split by and Who is hit hardest ─────────────────────────────────────────
@@ -370,9 +389,59 @@ def test_a_group_is_worse_on_thirty_sessions_that_have_it(refunds, votes, worse)
         # The rest of the topic: 5 of its 41 votes, not a mean by sessions.
         assert row["gap"] == pytest.approx(-(1 - 5 / 41), abs=1e-4)
         [item] = found
+        # Which groups, on the topic's own page, says the same two numbers.
+        groups = topic_detail.concentration_card(
+            project,
+            refunds,
+            prop={"key": "plan", "type": "attribute", "value_type": "string"},
+            kind="measure",
+            window=WINDOW,
+            measure_id=rate,
+            unit_ids=None,
+            filters=[],
+        )
+        assert groups["worst"]["label"] == "pro"
+        assert (groups["worst"]["value"], groups["worst"]["rest"]) == (
+            item["value"],
+            item["rest"],
+        )
         assert item["rest"] == pytest.approx(5 / 41, abs=1e-4)
         assert (item["sessions"], item["measured"]) == (50, 30)
         assert item["hurt"] == 30
+
+
+def test_a_value_is_better_than_the_votes_beside_it():
+    """Green only where a value beats the others' votes: one of many sessions
+    with a single vote does not make the rest look worse than they are."""
+    measure = split._measure("resolution_rate", split.LIVE)
+    good = {"trusted": True, "worse": False, "gap": 0.3, "value": 0.9}
+    others = [
+        {"worse": False, "value": 0.85, "sessions": 100, "measured": 100},
+        {"worse": False, "value": 0.1, "sessions": 10_000, "measured": 1},
+    ]
+    assert split._better(good, [good, *others], measure, 3) is False
+    others[1]["measured"] = 100
+    assert split._better(good, [good, *others], measure, 3) is True
+
+
+def test_a_suggested_split_is_ranked_by_the_sessions_that_have_it():
+    """What a property's values explain is over their votes: one vote in 200
+    sessions counts for one."""
+    measure = split._measure("attr:thumbs_down", split.LIVE)
+    votes = {"pro": [1.0] * 30, "free": [0.0] * 40, "team": [1.0]}
+    size = {"pro": 40, "free": 40, "team": 200}
+    units = [
+        {"topic_id": "t", "raw": plan, "m": m}
+        for plan, read in votes.items()
+        for m in [*read, *[None] * (size[plan] - len(read))]
+    ]
+    found = split._score(
+        "plan", "attribute", "string", units, measure, split._value_fn(measure)
+    )
+    gaps = {"pro": 1 - 1 / 41, "free": 1.0, "team": 1 - 30 / 70}
+    expected = sum(len(votes[plan]) * gap**2 for plan, gap in gaps.items()) / 71
+    assert found["score"] == pytest.approx(expected)
+    assert found["best"][2]["v"] == "pro"
 
 
 # ── Why's charts ────────────────────────────────────────────────────────────
