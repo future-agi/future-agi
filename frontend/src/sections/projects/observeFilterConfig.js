@@ -32,7 +32,14 @@ export const SESSION_FILTER_FIELDS = [
     category: "system",
     type: "string",
   },
-  { id: "user_id", name: "User ID", category: "system", type: "string" },
+  // Exact values only: the sessions list accepts just these for the user id.
+  {
+    id: "user_id",
+    name: "User ID",
+    category: "system",
+    type: "string",
+    operators: ["in", "not_in", "is_null", "is_not_null"],
+  },
   { id: "duration", name: "Duration", category: "system", type: "number" },
   { id: "total_cost", name: "Total Cost", category: "system", type: "number" },
   {
