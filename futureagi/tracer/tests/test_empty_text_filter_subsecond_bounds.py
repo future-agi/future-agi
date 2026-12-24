@@ -350,7 +350,9 @@ def test_annotation_graph_routes_trace_membership_by_request(
     monkeypatch.setattr(
         exact_graph_reads,
         "get_annotation_labels_for_project",
-        lambda *_: SimpleNamespace(get=lambda **_: SimpleNamespace(name="quality")),
+        lambda *_: SimpleNamespace(
+            get=lambda **_: SimpleNamespace(name="quality", type="numeric")
+        ),
     )
     exact_graph_reads.read_exact_annotation_graph(
         analytics=_CapturingAnalytics(),
@@ -774,7 +776,9 @@ def test_trace_annotation_counts_only_the_empty_winner(
     monkeypatch.setattr(
         exact_graph_reads,
         "get_annotation_labels_for_project",
-        lambda *_: SimpleNamespace(get=lambda **_: SimpleNamespace(name="quality")),
+        lambda *_: SimpleNamespace(
+            get=lambda **_: SimpleNamespace(name="quality", type="numeric")
+        ),
     )
     graph = exact_graph_reads.read_exact_annotation_graph(
         analytics=NativeAnalytics(unmerged_stage_rows),
@@ -825,7 +829,9 @@ def _stub_annotation_metadata(monkeypatch, scores: list[dict]) -> None:
     monkeypatch.setattr(
         exact_graph_reads,
         "get_annotation_labels_for_project",
-        lambda *_: SimpleNamespace(get=lambda **_: SimpleNamespace(name="quality")),
+        lambda *_: SimpleNamespace(
+            get=lambda **_: SimpleNamespace(name="quality", type="numeric")
+        ),
     )
 
 

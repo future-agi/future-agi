@@ -2712,18 +2712,19 @@ def read_exact_annotation_graph(
     # A slow successful metadata read must not start Score partition work after
     # the refresh wall has already expired.
     remaining_statement_timeout_ms()
-    output_type = req_data_config.get("output_type")
-    if not output_type:
-        annotation_type = str(label.type)
-        output_type = {
-            AnnotationTypeChoices.THUMBS_UP_DOWN.value: "bool",
-            AnnotationTypeChoices.NUMERIC.value: "float",
-            AnnotationTypeChoices.STAR.value: "float",
-            AnnotationTypeChoices.CATEGORICAL.value: "str_list",
-            AnnotationTypeChoices.TEXT.value: "text",
-        }.get(annotation_type, "float")
-    output_type = str(output_type).lower()
+    # The label type owns the output type; the client's output_type is ignored.
+    output_type = {
+        AnnotationTypeChoices.THUMBS_UP_DOWN.value: "bool",
+        AnnotationTypeChoices.NUMERIC.value: "float",
+        AnnotationTypeChoices.STAR.value: "float",
+        AnnotationTypeChoices.CATEGORICAL.value: "str_list",
+        AnnotationTypeChoices.TEXT.value: "text",
+    }.get(str(label.type), "float")
     selected = req_data_config.get("value")
+    if output_type == "str_list" and selected in (None, ""):
+        # No option chosen: plot how many rows were labelled, as for text.
+        # TODO: an option picker for categorical labels in the graph picker.
+        output_type = "text"
     start_date, end_date, empty = _snapshot_window(filters)
     interval = _effective_graph_interval(interval, start_date, end_date)
     if empty:
