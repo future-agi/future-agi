@@ -26,6 +26,8 @@ func TestValidateKeyRequiresActiveOrgMembershipForPersonalKey(t *testing.T) {
 	f.exec(`INSERT INTO accounts_user (id, email, name, is_active, organization_id, created_at) VALUES ($1, 'member@example.com', 'Member', true, $2, now())`, userID, orgA)
 	f.exec(`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', true, false, now())`, uuid.NewString(), userID, orgA)
 	f.exec(`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', true, false, now())`, uuid.NewString(), userID, orgB)
+	f.grant(userID, wsA, ptrInt(3), "workspace_member")
+	f.grant(userID, wsB, ptrInt(3), "workspace_member")
 
 	apiA, secretA := "personal-a-"+uuid.NewString(), "secret-a-"+uuid.NewString()
 	apiB, secretB := "personal-b-"+uuid.NewString(), "secret-b-"+uuid.NewString()

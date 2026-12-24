@@ -42,7 +42,20 @@ CREATE TABLE accounts_organization_membership (
 	role varchar(50) NOT NULL,
 	is_active boolean NOT NULL,
 	deleted boolean NOT NULL,
-	created_at timestamptz NOT NULL
+	created_at timestamptz NOT NULL,
+	-- Last, so inserts that list no columns keep working.
+	level smallint NULL
+);
+
+CREATE TABLE accounts_workspacemembership (
+	id uuid PRIMARY KEY,
+	user_id uuid NOT NULL,
+	workspace_id uuid NOT NULL,
+	organization_membership_id uuid NULL,
+	role varchar(20) NOT NULL,
+	level smallint NULL,
+	is_active boolean NOT NULL,
+	deleted boolean NOT NULL
 );
 
 CREATE TABLE accounts_workspace (
@@ -220,7 +233,7 @@ func (f routingFixture) ensureActiveUser(org string) string {
 	f.exec(`INSERT INTO accounts_user (id, email, name, is_active, organization_id, created_at) VALUES ($1, $2, $3, true, $4, now())`,
 		uid, "u-"+uid[:8]+"@example.com", "User", org)
 	f.exec(`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, $4, true, false, now())`,
-		uuid.NewString(), uid, org, "member")
+		uuid.NewString(), uid, org, "Owner")
 	return uid
 }
 
