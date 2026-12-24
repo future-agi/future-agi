@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -109,6 +110,35 @@ func TestOneKeyPerFieldDeepAndWide(t *testing.T) {
 	want = "{" + `"text":0,` + strings.Join(last, ",") + "}"
 	if got := string(OneKeyPerField([]byte(in), contentPartShape)); got != want {
 		t.Errorf("wide: got %s, want %s", got, want)
+	}
+}
+
+// The memory for a body stays in proportion to its size, also when it is one
+// object with very many keys.
+func TestOneKeyPerFieldMemory(t *testing.T) {
+	const n = 1 << 17
+	object := func(member func(i int) string) string {
+		var b strings.Builder
+		b.WriteString(`{"x":0`)
+		for i := range n {
+			b.WriteString("," + member(i))
+		}
+		return b.String() + "}"
+	}
+	for name, in := range map[string]string{
+		"many keys":   object(func(i int) string { return fmt.Sprintf(`"k%d":1`, i) }),
+		"one key":     object(func(int) string { return `"a":1` }),
+		"one field":   object(func(int) string { return `"Text":1` }),
+		"many repeat": "[" + strings.Repeat(`{"a":1,"a":2},`, n) + "0]",
+	} {
+		data := []byte(in)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		OneKeyPerField(data, contentPartShape)
+		runtime.ReadMemStats(&after)
+		if used, limit := after.TotalAlloc-before.TotalAlloc, uint64(20*len(data)); used > limit {
+			t.Errorf("%s: %d bytes of memory for a body of %d, want at most %d", name, used, len(data), limit)
+		}
 	}
 }
 
