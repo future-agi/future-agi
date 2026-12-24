@@ -4,6 +4,8 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
+import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
+
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
 import { HOLD_LABELS, servingRevision } from "../lib/deploymentStatus";
@@ -23,7 +25,8 @@ const mono = { fontFamily: "monospace", fontSize: 11 };
 
 /**
  * A revision can be served again only if it served before and is not serving
- * now. The server refuses it while the deployment is stopped or paused.
+ * now. The server refuses it while the deployment is stopped or paused. After a
+ * delete that left the agent down its image may be gone, so it is not offered.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export const canRollBackTo = (deployment, revision) =>
@@ -35,6 +38,12 @@ export const canRollBackTo = (deployment, revision) =>
 
 const OUTCOME_COLORS = { live: "success.main", failed: "error.main" };
 const ENDED_EARLY = new Set(["failed", "cancelled"]);
+const SERVED = new Set(["live", "superseded"]);
+
+/** Whether no other revision went live after this one did. */
+const servedLast = ({ revisions = [] }, { liveAt }) =>
+  Boolean(liveAt) &&
+  !revisions.some((other) => Date.parse(other.liveAt) > Date.parse(liveAt));
 
 /**
  * "live" only for the revision that serves, whatever its record still says;
@@ -44,8 +53,16 @@ const ENDED_EARLY = new Set(["failed", "cancelled"]);
 function shownStatus(deployment, revision) {
   const hold = holdOf(deployment)?.kind;
   const current = hold ? deployment.liveRevision : servingRevision(deployment);
-  if (revision.revision === current) return hold ?? "live";
-  return revision.status === "live" ? "superseded" : revision.status;
+  if (revision.revision === current)
+    return deployment.stopped?.closing === true && hold === "stopped"
+      ? "closing"
+      : hold ?? "live";
+  if (!SERVED.has(revision.status)) return revision.status;
+  // The last one that served was not replaced by another when nothing is live,
+  // whatever the server calls it: a restart that failed can end it.
+  return deployment.liveRevision === null && servedLast(deployment, revision)
+    ? "idle"
+    : "superseded";
 }
 
 function RevisionRow({
@@ -54,7 +71,7 @@ function RevisionRow({
   liveRevisionRecord,
   diffOpen,
   onToggleDiff,
-  onRollback,
+  onRollback = null,
 }) {
   const status = shownStatus(deployment, revision);
   const env = Object.keys(revision.env || {});
@@ -137,10 +154,9 @@ function RevisionRow({
               color="text.secondary"
               sx={{ overflowWrap: "anywhere" }}
             >
-              {/* Written when it failed: "Revision 1 is still live" in it is
-                  no longer so once the deployment is held. */}
-              {holdOf(deployment) ? "Reason at that time: " : ""}
-              {revision.message}
+              {/* Written when it failed: "Revision 1 is still live" in it
+                  need not be so any more. */}
+              Reason at that time: {revision.message}
             </Typography>
           )}
         </Box>
@@ -164,7 +180,7 @@ function RevisionRow({
               {diffOpen ? "Hide diff" : "Diff vs live"}
             </Button>
           )}
-          {canRollBackTo(deployment, revision) && (
+          {onRollback && canRollBackTo(deployment, revision) && (
             <Button
               size="small"
               variant="outlined"
@@ -189,7 +205,8 @@ RevisionRow.propTypes = {
   liveRevisionRecord: PropTypes.object,
   diffOpen: PropTypes.bool.isRequired,
   onToggleDiff: PropTypes.func.isRequired,
-  onRollback: PropTypes.func.isRequired,
+  /** Absent for somebody who may not roll back. */
+  onRollback: PropTypes.func,
 };
 
 function History({ history }) {
@@ -235,7 +252,8 @@ function History({ history }) {
               sx={{ minWidth: 0 }}
             >
               {actionLabel(entry.action)}: revision {entry.revision}
-              {entry.previousRevision
+              {entry.previousRevision &&
+              entry.previousRevision !== entry.revision
                 ? ` (from ${entry.previousRevision})`
                 : ""}{" "}
               <Box
@@ -267,6 +285,7 @@ function History({ history }) {
 History.propTypes = { history: PropTypes.array.isRequired };
 
 export default function RevisionsTab({ deployment }) {
+  const canManage = useCanManageDeployments();
   const [target, setTarget] = useState(null);
   const [expandedDiff, setExpandedDiff] = useState(null);
   const revisions = deployment.revisions || [];
@@ -294,7 +313,7 @@ export default function RevisionsTab({ deployment }) {
             onToggleDiff={(rev) =>
               setExpandedDiff((prev) => (prev === rev ? null : rev))
             }
-            onRollback={setTarget}
+            onRollback={canManage ? setTarget : null}
           />
         ))}
       </Box>

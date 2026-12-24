@@ -169,7 +169,9 @@ type Server struct {
 	// stateRoot is the folder that keeps files and responses, nil without one.
 	// It is held here because its lock ends when nothing refers to it.
 	stateRoot    *statedir.Root
-	stopCleaning context.CancelFunc // ends the removal of expired responses
+	stateDirUsed bool               // files and responses are in the state folder
+	cleanEvery   time.Duration      // how often expired responses are removed
+	stopCleaning context.CancelFunc // ends their removal
 	cleaningDone chan struct{}
 }
 
@@ -203,6 +205,7 @@ var routeStubs = []routeStub{
 	{"capability_echo", (*Server).registerCapabilityEchoRoutes},
 	{"cap_daily", (*Server).registerCapDailyRoutes},
 	{"alerting", (*Server).registerAlertingRoutes},
+	{"stored_content", (*Server).registerStoredContentRoutes},
 }
 
 // OrgConfigHandlers returns the per-org config admin handlers (PUT, GET and
@@ -394,6 +397,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		TenantStore:      tenantStore,
 		OrgProviderCache: orgProviderCache,
 		publicPriceFeed:  startupPricePublication(cfg.PublicPriceFeed),
+		cleanEvery:       cleanResponsesEvery,
 	}
 	// The startup config decides: cmd/agentcc starts the control plane sync
 	// once, from it, and a reload does not restart it.
@@ -1277,9 +1281,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// KeyAuth applies the pipeline's IP rules on every gated path, with its
 	// own ip_acl instance (keyGateIPACL). It also applies a scoped key's
 	// scope on every route (key_scope.go).
-	// Per-org in-flight cap runs right after KeyAuthScoped so one organization's
-	// slow or retrying upstream cannot fill the global MaxInFlight gate.
-	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), sessionStreams.match)(handler)
+	// The per-org share runs right after KeyAuthScoped so one organization's
+	// slow or retrying upstream cannot shut the others out of a full gateway.
+	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), cfg.Server.MaxInFlight, cfg.Server.MaxInFlightPerOrg > 0, sessionStreams.match)(handler)
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
@@ -1287,8 +1291,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// plugin, when there is one, still exports a span for each.
 	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
-	// GETs (session_streams.go).
-	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, sessionStreams.match)(handler)
+	// GETs (session_streams.go). It admits up to the ceiling: only the per-org
+	// gate behind it knows which organizations may use the slots past
+	// MaxInFlight.
+	handler = middleware.MaxInFlight(cfg.Server.MaxInFlightCeiling(), sessionStreams.match)(handler)
 	// Every IP rule (KeyAuth's and the pipeline's, through ClientIP) reads the
 	// client IP this resolves: the TCP peer, or with server.trusted_proxies
 	// the X-Forwarded-For entry its trusted proxies vouch for. With neither

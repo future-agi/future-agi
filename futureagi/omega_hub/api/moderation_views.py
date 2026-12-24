@@ -3,6 +3,7 @@ appeals, picks, publisher verification and suspension, and the audit log."""
 
 from __future__ import annotations
 
+from django.db.models import Q
 from rest_framework.response import Response
 
 from accounts.authentication import workspace_read_only
@@ -230,6 +231,18 @@ class MaintainerYankView(MaintainerView):
         return Response({"version": found.version, "status": found.status})
 
 
+@workspace_read_only
+class MaintainerUnyankView(MaintainerView):
+    def post(self, request, publisher, name, version):
+        found = _entry(publisher, name).versions.filter(version=version).first()
+        if found is None:
+            raise HubError("OMEGA_HUB_NOT_FOUND", 404)
+        found = moderation.unyank_version(
+            request.user, found, body(request).get("note")
+        )
+        return Response({"version": found.version, "status": found.status})
+
+
 def _pick_row(pick: Pick) -> dict:
     return {
         "id": str(pick.pk),
@@ -273,9 +286,22 @@ class ReviewPickView(MaintainerView):
 
 class ReviewPublishersView(MaintainerView):
     def get(self, request):
+        """By handle. `q` finds publishers by handle or name; `limit` ends the list there."""
         rows = Publisher.objects.all()
         if request.query_params.get("verification") == "requested":
             rows = rows.filter(verification_request__isnull=False)
+        words = (request.query_params.get("q") or "").replace("\x00", "").strip()
+        if words := words.removeprefix("@"):
+            rows = rows.filter(
+                Q(handle__icontains=words) | Q(display_name__icontains=words)
+            )
+        limit = request.query_params.get("limit")
+        if limit is not None:
+            if not limit.isdecimal() or len(limit) > 9 or int(limit) < 1:
+                raise HubError(
+                    "OMEGA_HUB_INVALID", 400, "limit is a whole number above 0"
+                )
+            rows = rows[: int(limit)]
         return Response([self._row(p) for p in rows])
 
     @staticmethod
