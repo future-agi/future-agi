@@ -42,13 +42,13 @@ func (g *managedGateway) records(t *testing.T) []map[string]string {
 	return g.mem.Outbox(testOrg)
 }
 
-// A dispatched call with no usage settles once at its attempt's hold, with
+// A dispatched call with no usage settles once at its attempt's estimate, with
 // the charge visible on the request (cost, cost source catalog_max).
 func TestDispatchedCallWithoutUsageSettlesAtItsHold(t *testing.T) {
 	g := newManagedGateway(t, 1_000_000)
 	rc := heldManagedRequest(t, g, "req-hold-1", models.OutcomeCancelled, models.ErrClassCancelled)
 	defer rc.Release()
-	hold := rc.Billing.AttemptHoldMicros
+	hold := *rc.Billing.UnansweredMicros // the part of the hold that is charged
 	rc.Metadata[atHoldMarkerKey] = atHoldMarkerValue
 
 	g.plugin.ProcessResponse(context.Background(), rc)
@@ -84,7 +84,7 @@ func TestLateUsageAfterAtHoldSettleDoesNotSettleAgain(t *testing.T) {
 	g := newManagedGateway(t, 1_000_000)
 	rc := heldManagedRequest(t, g, "req-hold-late", models.OutcomeTimeout, models.ErrClassTimeout)
 	defer rc.Release()
-	hold := rc.Billing.AttemptHoldMicros
+	hold := *rc.Billing.UnansweredMicros // the part of the hold that is charged
 	rc.Metadata[atHoldMarkerKey] = atHoldMarkerValue
 	g.plugin.ProcessResponse(context.Background(), rc)
 
