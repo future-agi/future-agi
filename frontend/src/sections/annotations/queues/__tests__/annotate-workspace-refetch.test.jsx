@@ -88,7 +88,9 @@ vi.mock("../annotate/label-input", () => ({
       <input
         aria-label="Score"
         value={value?.value ?? ""}
-        onChange={(event) => onChange({ value: event.target.value })}
+        onChange={(event) =>
+          onChange({ value: event.target.value, text: event.target.value })
+        }
       />
       <input
         aria-label="Label notes"
