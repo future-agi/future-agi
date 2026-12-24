@@ -62,7 +62,12 @@ func testModelDBPtr() *atomic.Pointer[modeldb.ModelDB] {
 // startMockOpenAI creates a mock OpenAI API server for testing.
 func startMockOpenAI(t *testing.T) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(mockOpenAIHandler())
+}
+
+// mockOpenAIHandler returns the HTTP handler used by startMockOpenAI.
+func mockOpenAIHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/chat/completions" && r.Method == "POST":
 			var req models.ChatCompletionRequest
@@ -231,7 +236,7 @@ func startMockOpenAI(t *testing.T) *httptest.Server {
 		default:
 			w.WriteHeader(404)
 		}
-	}))
+	})
 }
 
 func startMockOpenAIWithUsageChunk(t *testing.T) *httptest.Server {

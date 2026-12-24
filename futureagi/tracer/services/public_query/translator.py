@@ -63,15 +63,15 @@ def parse_datetime_value(value: Any, *, field: str, param: str = "filter") -> da
         text = text[:-1] + "+00:00"
     try:
         parsed = datetime.fromisoformat(text)
-    except ValueError as exc:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError) as exc:
         raise PublicQueryError(
             "invalid_filter" if param == "filter" else "invalid_parameter",
             f"{field} value {value!r} is not an ISO-8601 datetime.",
             param=param,
         ) from exc
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
 
 
 def _iso(value: datetime) -> str:
