@@ -553,6 +553,9 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				return
 			}
 
+			if strings.HasPrefix(msg.Headers[":event-type"], "contentBlock") {
+				models.StreamStarted(ctx) // also when the model thinks, which gives no chunk
+			}
 			chunk, done, err := state.parseConverseEvent(msg)
 			if err != nil {
 				if msg.Headers[":message-type"] == "exception" {
