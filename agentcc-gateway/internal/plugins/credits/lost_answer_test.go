@@ -433,15 +433,101 @@ func TestDrainGoesOnAfterALostAnswer(t *testing.T) {
 		return
 	}
 	k.proxy.set(isWrite, refuseWrite, 1_000)
-	for i := range 5 {
+	for i := range 20 {
 		rc, _ := k.call(fmt.Sprint("req-", i))
 		k.end(rc, 10_000)
 	}
 	k.proxy.set(isCharge, loseAnswer, 1)
 	sum := k.plugin.Drain(context.Background())
 	k.wantPicked(1)
-	if sum.PendingTTLSettlesFlushed != 5 || sum.PendingTTLSettlesRemaining != 0 {
-		t.Errorf("drain = %+v, want five charges sent", sum)
+	if sum.PendingTTLSettlesFlushed != 20 || sum.PendingTTLSettlesRemaining != 0 {
+		t.Errorf("drain = %+v, want 20 charges sent", sum)
 	}
-	k.want(50_000)
+	k.want(200_000)
+}
+
+// queueCharges ends n calls of 10,000 micros while Redis refuses to write.
+func (k *lossyKey) queueCharges(n int) {
+	k.t.Helper()
+	k.proxy.set(isWrite, refuseWrite, 1_000)
+	for i := range n {
+		rc, _ := k.call(fmt.Sprint("queued-", i))
+		k.end(rc, 10_000)
+	}
+	k.proxy.set(isWrite, refuseWrite, 0)
+	if got := k.queued(); got != n {
+		k.t.Fatalf("%d charges queued, want %d", got, n)
+	}
+}
+
+// A check sends a few of the waiting charges, so a long queue does not hold up
+// the call. The others still count, in the check and in the local balance that
+// serves when Redis is gone again.
+func TestCheckSendsAFewChargesAndCountsTheRest(t *testing.T) {
+	k := newLossyKey(t, 550_000)
+	if k == nil {
+		return
+	}
+	k.queueCharges(40)
+	rc, status := k.call("req-1")
+	if status != http.StatusOK || k.queued() != 40-keyFlushBatch {
+		t.Fatalf("HTTP %d, %d still queued, want 200 and %d", status, k.queued(), 40-keyFlushBatch)
+	}
+	local := k.plugin.keyStore.Get(k.id).BalanceMicros
+	if got := local(); got != 50_000 {
+		t.Errorf("local balance %d, want 50,000", got)
+	}
+	if _, status := k.call("req-2"); status != http.StatusPaymentRequired {
+		t.Errorf("HTTP %d with 50,000 left for a hold of 100,000, want 402", status)
+	}
+	k.end(rc, 10_000)
+	if got := local(); got != 140_000 {
+		t.Errorf("local balance %d after the charge, want 140,000", got)
+	}
+	k.plugin.replayQueuedKeys(context.Background())
+	k.want(410_000)
+}
+
+// Redis gives a hold back when its time ends. The whole charge counts from then.
+func TestWaitingChargeCountsInFullWhenItsHoldExpired(t *testing.T) {
+	k := newLossyKey(t, 290_000)
+	if k == nil {
+		return
+	}
+	k.plugin.keyHoldTTL = 20 * time.Millisecond
+	rc, _ := k.call("req-1")
+	k.proxy.set(isCharge, refuseWrite, 1_000)
+	k.end(rc, 200_000)
+	time.Sleep(30 * time.Millisecond)
+	if _, status := k.call("req-2"); status != http.StatusPaymentRequired {
+		t.Errorf("HTTP %d with 90,000 left for a hold of 100,000, want 402", status)
+	}
+	k.proxy.set(isCharge, refuseWrite, 0)
+	k.plugin.flushUnrecorded(k.id)
+	k.want(200_000)
+}
+
+type cancelOnSettle struct {
+	*drainTestTTLRedis
+	cancel context.CancelFunc
+}
+
+func (c cancelOnSettle) SettleKeyHold(keyID, holdID string, micros int64) (int64, bool) {
+	c.cancel()
+	return c.drainTestTTLRedis.SettleKeyHold(keyID, holdID, micros)
+}
+
+// The time for the shutdown also ends the drain inside one key's long queue.
+func TestDrainEndsWithItsContextInsideAQueue(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := New(true, newKeyStore())
+	p.SetRedisCredit(cancelOnSettle{&drainTestTTLRedis{available: true, balance: 1_000_000, holds: map[string]int64{}}, cancel})
+	state := p.keyHoldStateFor("key-1")
+	for i := range 40 {
+		state.pendingTTLSettles = append(state.pendingTTLSettles, pendingKeySettle{holdID: fmt.Sprint("hold-", i), actualMicros: 1})
+	}
+	if sum := p.Drain(ctx); !sum.TimedOut || sum.PendingTTLSettlesFlushed != keyFlushBatch || sum.PendingTTLSettlesRemaining != 40-keyFlushBatch {
+		t.Fatalf("drain = %+v, want one batch sent and a time-out", sum)
+	}
 }

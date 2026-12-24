@@ -3,6 +3,7 @@ package credits
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -56,10 +57,14 @@ type RedisBalanceExistenceBackend interface {
 type pendingKeySettle struct {
 	holdID       string
 	actualMicros int64
-	// unbookedMicros is the part of actualMicros that the store's balance does
-	// not show yet: all of it, less the hold that the store has.
-	unbookedMicros int64
+	// heldMicros is the hold that the store has for it until heldUntil.
+	heldMicros int64
+	heldUntil  time.Time
 }
+
+// keyFlushBatch is how many queued items are sent in one go: a key's calls wait
+// for its lock meanwhile.
+const keyFlushBatch = 16
 
 type keyHoldState struct {
 	mu                 sync.Mutex
@@ -72,11 +77,26 @@ func (s *keyHoldState) queued() int {
 	return len(s.pendingTTLSettles) + len(s.pendingTTLReleases)
 }
 
+// unbookedMicros is what the store's balance does not show yet of the queued
+// charges: all of it, less the holds that the store still has.
 func (s *keyHoldState) unbookedMicros() (sum int64) {
+	now := time.Now()
 	for _, item := range s.pendingTTLSettles {
-		sum += item.unbookedMicros
+		if now.Before(item.heldUntil) {
+			sum += max(item.actualMicros-item.heldMicros, 0)
+		} else {
+			sum += item.actualMicros
+		}
 	}
 	return sum
+}
+
+// setKeyBalance copies the store's balance, less the charges that it does not
+// show yet, to the local key.
+func (p *Plugin) setKeyBalance(key *auth.APIKey, state *keyHoldState, bal int64) int64 {
+	bal -= p.unrecordedMicros(key.ID) + state.unbookedMicros()
+	key.SetBalanceMicros(bal)
+	return bal
 }
 
 func (p *Plugin) keyHoldTTLDuration() time.Duration {
@@ -214,7 +234,7 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 	var balanceMicros int64
 	redisReadable := false
 	if p.redisCredit != nil && p.redisCredit.Available() {
-		p.flushUnrecordedLocked(keyID, state)
+		p.flushUnrecordedLocked(keyID, state, keyFlushBatch)
 		if redisBal, exists, readable := p.lookupRedisBalance(keyID); readable {
 			if !exists {
 				// Key is absent from Redis (unseeded/evicted/restarted store):
@@ -224,9 +244,7 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 			}
 			// Charges the store refused (a full noeviction Redis) are not in
 			// its balance yet: count them, so the key never spends past it.
-			redisBal -= p.unrecordedMicros(keyID) + state.unbookedMicros()
-			key.SetBalanceMicros(redisBal) // sync local
-			balanceMicros = redisBal
+			balanceMicros = p.setKeyBalance(key, state, redisBal)
 			redisReadable = true
 		}
 	}
@@ -250,7 +268,7 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 				if newBal < 0 {
 					return pipeline.ResultError(errKeyCreditsExhausted(auth.MicrosToUSD(availMicros)))
 				}
-				key.SetBalanceMicros(newBal)
+				p.setKeyBalance(key, state, newBal)
 				rc.Billing.KeyHoldKeyID = keyID
 				rc.Billing.KeyHoldID = holdID
 				rc.Billing.KeyHoldMicros = holdMicros
@@ -312,7 +330,7 @@ func (p *Plugin) releaseKeyHold(rc *models.RequestContext) {
 		if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
 			if newBal, ok := ttlHolder.ReleaseKeyHold(keyID, holdID); ok {
 				if key := p.keyStore.Get(keyID); key != nil {
-					key.SetBalanceMicros(newBal)
+					p.setKeyBalance(key, state, newBal)
 				}
 				return
 			}
@@ -390,14 +408,14 @@ func (p *Plugin) chargeKey(rc *models.RequestContext) pipeline.PluginResult {
 		}
 		remaining := 0.0
 		if bal, ok := ttlHolder.SettleKeyHold(keyID, holdID, micros); ok {
-			key.SetBalanceMicros(bal)
-			remaining = auth.MicrosToUSD(bal)
+			remaining = auth.MicrosToUSD(p.setKeyBalance(key, state, bal))
 		} else {
 			if !inRedis {
 				holdMicros = 0 // it may not be there: count the whole charge
 			}
 			state.pendingTTLSettles = append(state.pendingTTLSettles, pendingKeySettle{
-				holdID: holdID, actualMicros: micros, unbookedMicros: max(micros-holdMicros, 0)})
+				holdID: holdID, actualMicros: micros,
+				heldMicros: holdMicros, heldUntil: rc.StartTime.Add(p.keyHoldTTLDuration())})
 			if micros >= holdMicros {
 				remaining = key.DeductMicros(micros - holdMicros)
 			} else {
@@ -502,29 +520,37 @@ func (p *Plugin) flushUnrecorded(keyID string) {
 	state := p.keyHoldStateFor(keyID)
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	p.flushUnrecordedLocked(keyID, state)
+	p.flushUnrecordedLocked(keyID, state, math.MaxInt)
 }
 
-func (p *Plugin) flushUnrecordedLocked(keyID string, state *keyHoldState) {
+// flushUnrecordedLocked sends at most limit queued items.
+func (p *Plugin) flushUnrecordedLocked(keyID string, state *keyHoldState, limit int) {
 	if p.redisCredit == nil || !p.redisCredit.Available() {
 		return
 	}
 	if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok && state != nil {
 		// Stop at the first refusal: a check waits for this, and a store that
 		// refuses one write refuses the next.
-		for len(state.pendingTTLReleases) > 0 {
+		for ; len(state.pendingTTLReleases) > 0; limit-- {
+			if limit == 0 {
+				return
+			}
 			if _, ok := ttlHolder.ReleaseKeyHold(keyID, state.pendingTTLReleases[0]); !ok {
 				return
 			}
 			state.pendingTTLReleases = state.pendingTTLReleases[1:]
 		}
-		for len(state.pendingTTLSettles) > 0 {
+		for ; len(state.pendingTTLSettles) > 0; limit-- {
+			if limit == 0 {
+				return
+			}
 			item := state.pendingTTLSettles[0]
 			if _, ok := ttlHolder.SettleKeyHold(keyID, item.holdID, item.actualMicros); !ok {
 				return
 			}
 			state.pendingTTLSettles = state.pendingTTLSettles[1:]
 		}
+		state.pendingTTLReleases, state.pendingTTLSettles = nil, nil // free the arrays
 	}
 	v, ok := p.unrecorded.Load(keyID)
 	if !ok {
@@ -595,17 +621,21 @@ func (p *Plugin) stopKeyReplay(ctx context.Context) {
 }
 
 // replayQueuedKeys flushes the keys that have something queued, each under its
-// own lock.
+// own lock, which it gives back after each batch.
 func (p *Plugin) replayQueuedKeys(ctx context.Context) {
 	p.keyHolds.Range(func(k, v any) bool {
-		if ctx.Err() != nil {
-			return false
-		}
 		keyID, state := k.(string), v.(*keyHoldState)
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		if state.queued() > 0 || p.unrecordedMicros(keyID) != 0 {
-			p.flushUnrecordedLocked(keyID, state)
+		for more := true; more; {
+			if ctx.Err() != nil {
+				return false
+			}
+			state.mu.Lock()
+			before := state.queued()
+			if before > 0 || p.unrecordedMicros(keyID) != 0 {
+				p.flushUnrecordedLocked(keyID, state, keyFlushBatch)
+			}
+			more = state.queued() > 0 && state.queued() < before
+			state.mu.Unlock()
 		}
 		return true
 	})
@@ -682,12 +712,18 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 		relBefore := len(state.pendingTTLReleases)
 		settleBefore := len(state.pendingTTLSettles)
 
-		p.flushUnrecordedLocked(keyID, state)
 		// The flush stops at a refusal, and what stays here is lost: go on
-		// until two tries in a row send nothing.
-		for failed := 0; failed < 2 && state.queued() > 0 && ctx.Err() == nil; {
+		// until three tries in a row send nothing.
+		for failed := 0; failed < 3; {
 			before := state.queued()
-			p.flushUnrecordedLocked(keyID, state)
+			p.flushUnrecordedLocked(keyID, state, keyFlushBatch)
+			if state.queued() == 0 {
+				break
+			}
+			if ctx.Err() != nil {
+				summary.TimedOut = true
+				break
+			}
 			if state.queued() == before {
 				failed++
 			} else {
