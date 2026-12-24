@@ -43,7 +43,6 @@ import {
   ListItem,
   ListItemIcon,
   ListItemText,
-  Tooltip,
 } from "@mui/material";
 import Section from "src/components/section";
 import SideDrawer from "src/components/side-drawer";
@@ -54,6 +53,7 @@ import ConfirmDowngrade from "src/pages/dashboard/settings/ConfirmDowngrade";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import lazyWithRetry from "src/utils/lazyWithRetry";
 import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
@@ -82,10 +82,12 @@ import {
   getV2FeatureGroups,
   PLAN_ALIAS_MAP,
   SKIP_FEATURE_PREFIXES,
+  ADDON_UNAVAILABLE_REASON,
   addonUnavailableReason,
   isAddonPurchaseEnabled,
   isWarmPoolAddonKey,
 } from "./constants";
+import { isTeamPack, planNames } from "./packs";
 import {
   annualPlanSavings,
   annualSavingsLabel,
@@ -426,6 +428,9 @@ V2PlanCard.propTypes = {
 
 // ── Add-on Card (Boost / Scale / Enterprise) ───────────────────────────────
 
+// Loaded only when our team has set up a pack.
+const PackCards = lazyWithRetry(() => import("./PackCards"));
+
 const ADDON_ELIGIBLE_PLANS = [
   "payg",
   "boost",
@@ -437,6 +442,7 @@ const ADDON_ELIGIBLE_PLANS = [
 
 function AddonCard({
   addon,
+  plans,
   pricingV2,
   isCurrent,
   isIncluded,
@@ -453,12 +459,26 @@ function AddonCard({
   const monthlyFee = addon.platform_fee_monthly;
   const bullets =
     ADDON_DESCRIPTIONS[addon.key] || v2AddonBullets(addon, pricingV2);
-  const canPurchase = ADDON_ELIGIBLE_PLANS.includes(currentPlan);
+  // The plans that ee sells this add-on on; the older add-ons name none.
+  const eligiblePlans = addon.features?.eligible_plans?.length
+    ? addon.features.eligible_plans
+    : null;
+  const canPurchase = eligiblePlans
+    ? eligiblePlans.includes(PLAN_ALIAS_MAP[currentPlan] || currentPlan)
+    : ADDON_ELIGIBLE_PLANS.includes(currentPlan);
   const purchaseEnabled = isAddonPurchaseEnabled(addon);
-  const disabledReason =
-    currentPlan === "custom"
-      ? "Custom plans manage add-ons separately — contact support."
-      : "Upgrade to Pay-as-you-go to enable add-ons.";
+  let blockedReason = null;
+  if (!purchaseEnabled) {
+    blockedReason = canPurchase
+      ? addonUnavailableReason(addon.key)
+      : ADDON_UNAVAILABLE_REASON;
+  } else if (currentPlan === "custom") {
+    blockedReason = "Custom plans manage add-ons separately — contact support.";
+  } else if (!canPurchase) {
+    blockedReason = eligiblePlans
+      ? `Available on ${planNames(eligiblePlans, plans)}.`
+      : "Upgrade your plan to enable add-ons.";
+  }
 
   return (
     <Section
@@ -573,25 +593,11 @@ function AddonCard({
               Remove add-on
             </Button>
           )
-        ) : isIncluded ? (
+        ) : isIncluded && purchaseEnabled ? (
           <Button variant="outlined" size="small" fullWidth disabled>
             Included in your plan
           </Button>
-        ) : !canPurchase ? (
-          <Tooltip title={disabledReason}>
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
-                size="small"
-                fullWidth
-                disabled
-              >
-                Add {addon.display_name}
-              </Button>
-            </span>
-          </Tooltip>
-        ) : !purchaseEnabled ? (
+        ) : blockedReason ? (
           <Stack spacing={1}>
             <Button
               variant="contained"
@@ -600,14 +606,16 @@ function AddonCard({
               fullWidth
               disabled
             >
-              Temporarily unavailable
+              {purchaseEnabled
+                ? `Add ${addon.display_name}`
+                : "Temporarily unavailable"}
             </Button>
             <Typography
               variant="caption"
               color="text.secondary"
               data-testid={`addon-unavailable-${addon.key}`}
             >
-              {addonUnavailableReason(addon.key)}
+              {blockedReason}
             </Typography>
           </Stack>
         ) : (
@@ -631,7 +639,9 @@ AddonCard.propTypes = {
     key: PropTypes.string,
     display_name: PropTypes.string,
     platform_fee_monthly: PropTypes.number,
+    features: PropTypes.object,
   }).isRequired,
+  plans: PropTypes.array,
   pricingV2: PropTypes.object,
   isCurrent: PropTypes.bool,
   isIncluded: PropTypes.bool,
@@ -1665,7 +1675,8 @@ export default function PricingPage() {
   }
 
   const tiers = data?.tiers || [];
-  const addons = data?.addons || [];
+  const addons = (data?.addons || []).filter((addon) => !isTeamPack(addon));
+  const packs = (data?.addons || []).filter(isTeamPack);
   const rawCurrentPlan = data?.current_plan || "free";
   const isCustomPricing =
     data?.isCustomPricing ?? data?.is_custom_pricing ?? false;
@@ -2153,19 +2164,25 @@ export default function PricingPage() {
                   ? 0
                   : planOrder[currentPlan] || 0;
               const addonRank = planOrder[addon.key] || 0;
+              // `currentPlan` names an active add-on before the plan under it.
+              const planInForce = explicitCurrentTier?.key || currentPlan;
               const isIncluded =
                 !isAddonCurrent &&
-                Object.hasOwn(planOrder, addon.key) &&
-                Object.hasOwn(planOrder, currentPlan) &&
-                addonRank < currentRank;
+                ((Object.hasOwn(planOrder, addon.key) &&
+                  Object.hasOwn(planOrder, currentPlan) &&
+                  addonRank < currentRank) ||
+                  Boolean(
+                    addon.features?.included_plans?.includes(planInForce),
+                  ));
               return (
                 <AddonCard
                   key={addon.key}
                   addon={addon}
+                  plans={tiers}
                   pricingV2={data?.pricing_v2}
                   isCurrent={isAddonCurrent}
                   isIncluded={isIncluded}
-                  currentPlan={currentPlan}
+                  currentPlan={planInForce}
                   pendingCancel={isAddonCurrent && !!data?.pending_cancel}
                   cancelAt={data?.cancel_at}
                   onAdd={handleAddAddon}
@@ -2175,6 +2192,11 @@ export default function PricingPage() {
               );
             })}
           </Stack>
+          {packs.length > 0 && (
+            <React.Suspense fallback={null}>
+              <PackCards packs={packs} plans={tiers} />
+            </React.Suspense>
+          )}
         </Stack>
       )}
 

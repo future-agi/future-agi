@@ -13,7 +13,11 @@ import {
   LOADED_WELL_MS,
   RETURN_CHECK_MS,
 } from "src/sections/omega/embed/use-embed-session";
-import { ASK_AGAIN_MS, CONSOLE_LOAD_LIMIT_MS } from "../console-answer";
+import {
+  ASK_AGAIN_MS,
+  CONSOLE_EMPTY_LIMIT_MS,
+  CONSOLE_LOAD_LIMIT_MS,
+} from "../console-answer";
 import {
   CONSOLE_KEY_CHECK_TIMEOUT_MS,
   CONSOLE_SLOW_AFTER_MS,
@@ -175,6 +179,31 @@ describe("ConsoleFramePage on a slow line", () => {
     expect(frame()).not.toBe(first);
     expect(pageState()).toBe(EMBED_STATUS.connecting);
     expect(screen.queryByText(BROKEN)).toBeNull();
+
+    load();
+    await say(HELLO);
+    await say({ type: "embed.gate", state: "ready", doc: DOC });
+    expect(pageState()).toBe(EMBED_STATUS.connected);
+  });
+
+  it("loads the frame once more by itself when a cut connection gave no load event, and keeps saying that it takes longer", async () => {
+    servingConsole();
+    open();
+    const first = frame();
+    await pass(CONSOLE_EMPTY_LIMIT_MS);
+    expect(frame()).toBe(first);
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    await pass(HELLO_TIMEOUT_MS);
+    const second = frame();
+    expect(second).not.toBe(first);
+    // To the person it is still the same wait.
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(screen.queryByText(BROKEN)).toBeNull();
+
+    // A page that is only slow is not loaded a third time.
+    await pass(CONSOLE_LOAD_LIMIT_MS - 2 * HELLO_TIMEOUT_MS);
+    expect(frame()).toBe(second);
+    expect(pageState()).toBe(EMBED_STATUS.connecting);
 
     load();
     await say(HELLO);

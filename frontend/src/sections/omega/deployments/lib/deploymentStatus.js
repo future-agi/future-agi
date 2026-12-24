@@ -107,13 +107,18 @@ export function isAsleep(deployment) {
 /**
  * What became of the start that a call to a sleeping agent asked for: "waking"
  * or "failed" while no replica answers, else null. After a change that failed,
- * a replica that is down is that change's.
+ * a replica that was down by then is that change's.
  */
 function wakeOf(deployment, states, ready) {
   if (deployment?.scale?.min !== 0 || ready > 0) return null;
   if (states.includes("starting")) return "waking";
-  return states.includes("failed") &&
-    !FAILED_STATUSES.has(lower(deployment.status))
+  if (!states.includes("failed")) return null;
+  if (!FAILED_STATUSES.has(lower(deployment.status))) return "failed";
+  const ended = Date.parse(deployment.operation?.endedAt);
+  return deployment.replicas.some(
+    ({ since }, index) =>
+      states[index] === "failed" && Date.parse(since) > ended,
+  )
     ? "failed"
     : null;
 }

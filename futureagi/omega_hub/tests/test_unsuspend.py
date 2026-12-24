@@ -103,6 +103,24 @@ def test_without_the_choice_the_entries_stay_removed_and_the_email_says_so(world
     assert event.data["entriesRemoved"] == 2 and event.data["entriesRestored"] == 0
 
 
+def test_a_second_suspension_does_not_bring_back_what_the_first_left_removed(world):
+    _three_entries(world)
+    _act(world, "suspend")
+    _act(world, "unsuspend")
+    restored = world.b.post(
+        "/omega-hub/v1/review/entries/c-test/first-agent/restore", NOTE, format="json"
+    )
+    assert restored.status_code == 200, restored.content
+    _act(world, "suspend")
+    assert _row(world)["removedBySuspension"] == ["first-agent"]
+    _act(world, "unsuspend", restoreEntries=True)
+    assert _states() == {
+        "first-agent": "listed",
+        "notes-plugin": "removed",
+        "engineering-team": "removed",
+    }
+
+
 @pytest.fixture
 def before_the_marks(monkeypatch):
     """The audit log as it was before a removal wrote down the state and the suspension."""
