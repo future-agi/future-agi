@@ -448,7 +448,8 @@ def _point(at, value, n) -> dict | None:
 
 
 def _daily(project, lens: str, topic_ids: list[str], plan: dict, measure_id: str):
-    """{topic id: points} from Topics' daily rows; {} where Topics can't say."""
+    """{topic id: points} from Topics' daily rows, each with the sessions its
+    value was read from; {} where Topics can't say."""
     try:
         from tracer.services.topics import analytics
     except ImportError:
@@ -471,7 +472,7 @@ def _daily(project, lens: str, topic_ids: list[str], plan: dict, measure_id: str
             for row in rows or []
             if (
                 point := _point(
-                    row.get("date"), row.get("measure"), row.get("sessions")
+                    row.get("date"), row.get("measure"), row.get("readings")
                 )
             )
         ]

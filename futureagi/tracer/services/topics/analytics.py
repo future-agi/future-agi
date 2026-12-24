@@ -2223,7 +2223,11 @@ def topic_rows(
                 # read that draws it (``daily_measure``) has it.
                 "measure_daily": (
                     [
-                        {"date": point["date"], "value": point.get("measure")}
+                        {
+                            "date": point["date"],
+                            "value": point.get("measure"),
+                            "readings": point.get("readings"),
+                        }
                         for point in series.get(tid, [])
                     ]
                     if with_measure
@@ -3115,11 +3119,13 @@ def daily(
     with_measure: bool = True,
     _stamp: str | None = None,
 ) -> dict[str, list[dict]]:
-    """{topic_id: [{"date", "sessions", "measure"}]} for the 14 days ending
-    at the window's end, zero-filled (a day with no units has measure
-    None). Merged topics count under the topic they went into; the lens's
-    own Other topic counts hidden topics' units and unsorted ones too, as
-    its row does.
+    """{topic_id: [{"date", "sessions", "readings", "measure"}]} for the 14
+    days ending at the window's end, zero-filled (a day with no units has
+    measure None). ``readings`` is how many of the day's units the measure
+    was read from: all of them for an outcome, the scored ones for an eval.
+    Merged topics count under the topic they went into; the lens's own Other
+    topic counts hidden topics' units and unsorted ones too, as its row
+    does.
 
     ``with_measure=False`` counts the units only (every measure None): the
     assignments hold that alone, so the read never joins the facts. With
@@ -3219,16 +3225,19 @@ def daily(
         points = []
         for day in _days(end):
             cell = cells.get((tid, day))
-            value = None
+            value, readings = None, 0
             if cell and agg_measure:
                 if kind in (measures.RATE, measures.EVAL):
                     value = measures.from_aggregates(agg_measure, cell)
+                    readings = cell["m_n"]
                 elif cell["wn"]:
                     value = cell["w"] / cell["wn"]
+                    readings = cell["wn"]
             points.append(
                 {
                     "date": day.isoformat(),
                     "sessions": cell["n"] if cell else 0,
+                    "readings": readings,
                     "measure": value,
                 }
             )

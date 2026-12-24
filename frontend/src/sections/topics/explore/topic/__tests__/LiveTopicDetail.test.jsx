@@ -2140,6 +2140,29 @@ describe("live topic chart", () => {
     },
   );
 
+  // Forty sessions a day, two of them scored by the eval the page shows: the
+  // rate of two says as little as a day of two sessions does.
+  it("draws no rate for a busy day with only a few readings", () => {
+    const sampled = series.map((day, i) => ({
+      ...day,
+      sessions: 40,
+      measure: i === 3 ? 0 : day.measure,
+      readings: i === 3 ? 2 : 40,
+    }));
+    h.detail.mockReturnValue({ data: detail({ series: sampled }) });
+    mount();
+    const drawn = h.chart.mock.calls.at(-1)[0].series;
+    expect(drawn[3]).toMatchObject({
+      sessions: 40,
+      resolution: null,
+      thin: true,
+    });
+    expect(drawn[4].resolution).toBe(0.92);
+    expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
+      "days of fewer than 5 sessions with a reading are too few for a rate",
+    );
+  });
+
   it("draws no marker when no release is attributed", () => {
     h.detail.mockReturnValue({
       data: detail({

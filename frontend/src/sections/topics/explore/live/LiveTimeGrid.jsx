@@ -12,7 +12,7 @@ import {
   useExpectedMarks,
 } from "src/sections/topics/why/releaseMarkers";
 import { FEW_ROWS } from "src/sections/topics/why/whyApi";
-import { settledDays, strongChange, worsened } from "./liveModel";
+import { readingsOf, settledDays, strongChange, worsened } from "./liveModel";
 
 // Live Topics' Over time view, as the design draws it: one small card per
 // topic in a three-column grid, its measure a day as a line over faint
@@ -178,6 +178,7 @@ function dayReadout({
   value,
   before,
   thin,
+  readings,
   sessions,
   measure,
   units,
@@ -189,9 +190,12 @@ function dayReadout({
     .filter(Boolean)
     .join(" · ");
   const label = measure?.label || "Measure";
+  // The sessions below may be many: then it is their readings that are few.
+  const tooFew =
+    readings < sessions ? "too few readings for a rate" : "too few for a rate";
   const reading = Number.isFinite(value)
     ? `${label} ${metric(value, measure?.unit)}`
-    : `${label}: ${thin ? "too few for a rate" : "no reading"}`;
+    : `${label}: ${thin ? tooFew : "no reading"}`;
   // A rate's change against the day before, in points; under half a point
   // it says nothing (charts.js:339).
   const change =
@@ -237,13 +241,18 @@ function MiniChart({
   const line = new Map(
     (topic.measure_daily ?? []).map((p) => [p.date, p.value]),
   );
-  // A rate's day of a few sessions reads near 0% or 100%: its bar says how
-  // many there were, and the line leaves it out, as the topic's own chart does.
+  // A rate read from only a few of a day's sessions is near 0% or 100%: the
+  // bar says how many sessions there were, and the line leaves the day out, as
+  // the topic's own chart does.
+  const daily = new Map((topic.measure_daily ?? []).map((p) => [p.date, p]));
+  const readings = days.map((day, i) =>
+    readingsOf(daily.get(day), bars[i].value || 0),
+  );
   const thin = days.map(
     (day, i) =>
       unit === "pct" &&
       Number.isFinite(line.get(day)) &&
-      (bars[i].value || 0) < FEW_ROWS,
+      readings[i] < FEW_ROWS,
   );
   const values = days.map((day, i) => (thin[i] ? null : line.get(day)));
   const read = values.filter(Number.isFinite);
@@ -271,6 +280,7 @@ function MiniChart({
           value: values[hover],
           before: hover > 0 ? values[hover - 1] : null,
           thin: thin[hover],
+          readings: readings[hover],
           sessions: bars[hover]?.value,
           measure,
           units,

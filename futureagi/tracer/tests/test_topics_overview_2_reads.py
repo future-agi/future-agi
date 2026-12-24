@@ -1017,12 +1017,20 @@ def test_a_week_with_no_vote_still_draws_the_votes_before_it(world, looked, page
         refunds = by_name(result)["Refunds"]
         value, days = refunds["measure"]["value"], refunds["measure_daily"]
         drawn = {point["date"]: point["value"] for point in days}
+        held = {point["date"]: point["value"] for point in refunds["sparkline"]}
     else:
         result = detail(world, measure_id="thumbs_down_rate")
         value = cell(result, "measure")["value"]
-        drawn = {point["date"]: point["measure"] for point in result["series"]}
+        days = result["series"]
+        drawn = {point["date"]: point["measure"] for point in days}
+        held = {point["date"]: point["sessions"] for point in days}
     assert value is None
     assert {day: n for day, n in drawn.items() if n is not None} == {"2026-12-06": 1.0}
+    # The day says how many of its sessions that rate was read from: the one
+    # with a vote, however many sessions there were.
+    read = {point["date"]: point["readings"] for point in days}
+    assert read["2026-12-06"] == 1 and held["2026-12-06"] >= 1
+    assert sum(read.values()) == 1 < sum(held.values())
     assert looked == [1, 1]
 
 

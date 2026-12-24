@@ -297,6 +297,25 @@ describe("Over time's day readout", () => {
     expect(readout).toHaveTextContent("1 sessions");
   });
 
+  it("draws no rate for a busy day an eval scored only a few sessions of", async () => {
+    const sampled = {
+      ...refund(null),
+      trend: DAYS.map((date) => ({ date, value: 40 })),
+      measure_daily: DAYS.map((date, i) => ({
+        date,
+        value: i % 2,
+        readings: i < 3 ? 12 : 2,
+      })),
+    };
+    renderGrid([sampled]);
+    const path = screen.getByTestId("time-card-line").getAttribute("d");
+    expect(path.match(/[ML]/g)).toHaveLength(3);
+    hoverDay(screen.getByTestId("time-card-chart"), 13);
+    const readout = await screen.findByTestId("time-card-readout");
+    expect(readout).toHaveTextContent("too few readings for a rate");
+    expect(readout).toHaveTextContent("40 sessions");
+  });
+
   // QA: the cards ended on today's empty day ("Dec 20 · no reading").
   it("leaves out today while it holds nothing yet", () => {
     const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);

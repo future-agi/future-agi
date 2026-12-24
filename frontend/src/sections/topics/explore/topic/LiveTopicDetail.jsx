@@ -64,6 +64,7 @@ import {
   PERIODS,
   liveTopicPath,
   periodOfWindow,
+  readingsOf,
   reportWindow,
   settledDays,
 } from "../live/liveModel";
@@ -1412,14 +1413,17 @@ function ScopedTopic({
     date: d.date,
     value: d.measure,
     sessions: d.sessions,
+    // How many of them the measure was read from: an eval may have scored
+    // two of forty.
+    readings: readingsOf(d, d.sessions),
   }));
   // Any rate draws as the design's "<Measure> over time": its line over the
   // daily sessions (the chart's `resolution` is the measure's daily rate).
-  // A day with only a few sessions draws its volume and no rate, as the
-  // explainer's chart does: one session reads 0% or 100%, which the line
-  // would show as a swing.
+  // A day whose rate was read from only a few of them draws its volume and no
+  // rate, as the explainer's chart does: one session reads 0% or 100%, which
+  // the line would show as a swing.
   const isThin = (entry) =>
-    entry.sessions < FEW_ROWS && Number.isFinite(entry.value);
+    entry.readings < FEW_ROWS && Number.isFinite(entry.value);
   const dailyResolution =
     unit === "pct"
       ? entries
@@ -1428,7 +1432,7 @@ function ScopedTopic({
             day: entry.date,
             sessions: entry.sessions,
             resolution:
-              entry.sessions >= FEW_ROWS &&
+              !isThin(entry) &&
               Number.isFinite(entry.value) &&
               entry.value >= 0 &&
               entry.value <= 1
@@ -1438,6 +1442,11 @@ function ScopedTopic({
           }))
       : [];
   const thinDays = dailyResolution.some((day) => day.thin);
+  // Of a measure read from some of the sessions, the count that is too small
+  // is theirs, not the day's.
+  const fewOf = entries.some((d) => isThin(d) && d.sessions > d.readings)
+    ? `${units} with a reading`
+    : units;
   const marker = releaseMarker(
     data.markers,
     dailyResolution,
@@ -1525,7 +1534,7 @@ function ScopedTopic({
           <Box sx={{ ...subtitle, mt: 0.75 }} data-testid="topic-chart-span">
             Daily · last {seriesDays} days
             {thinDays &&
-              ` · days of fewer than ${FEW_ROWS} ${units} are too few for a rate`}
+              ` · days of fewer than ${FEW_ROWS} ${fewOf} are too few for a rate`}
           </Box>
         </Box>
       ) : (

@@ -1656,8 +1656,8 @@ def _daily_points(ctx, measure_id: str) -> list[dict]:
 
 
 def _series(ctx) -> list[dict]:
-    """The 14 days to the window's end: units, the measure, and how many
-    units ended badly that day (the transcript's "Ended badly · N this week"
+    """The 14 days to the window's end: units, the measure with how many of
+    the units it was read from (``readings``), and how many units ended badly that day (the transcript's "Ended badly · N this week"
     card), read from the same daily aggregate on Ended badly, so a second
     read only when the page's measure is another one."""
     if _optional("analytics") is None:
@@ -1683,6 +1683,7 @@ def _series(ctx) -> list[dict]:
             "date": _iso(point.get("date")),
             "sessions": int(point.get("sessions") or 0),
             "measure": _r4(point.get("measure")),
+            "readings": point.get("readings"),
             "ended_badly": bad.get(_iso(point.get("date"))),
         }
         for point in points
