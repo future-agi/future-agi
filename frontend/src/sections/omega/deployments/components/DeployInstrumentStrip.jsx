@@ -3,14 +3,8 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
-function readyReplicasOf(deployment) {
-  const ready = Number(
-    deployment?.replicas?.ready ??
-      deployment?.readyReplicas ??
-      deployment?.activeRevision?.readyReplicas,
-  );
-  return Number.isFinite(ready) && ready > 0 ? ready : 0;
-}
+import { deriveDeploymentStatus, lastFailureOf } from "../lib/deploymentStatus";
+import { UNDELETED, isBusy } from "../lib/format";
 
 function frameworkNames(frameworks) {
   if (!Array.isArray(frameworks)) return [];
@@ -25,11 +19,10 @@ function frameworkNames(frameworks) {
 }
 
 /**
- * Operational telemetry strip for Deployments driven strictly from live
- * deployment records. Hidden when the deployment list is empty. A tile or
- * line shows only what the server reported: no routing strategy without a
- * reported canary split, and no framework tile unless the install reports
- * the frameworks it can deploy (`deployableFrameworks`); a framework on a
+ * What serves in this workspace, from the deployment records alone. Hidden
+ * when the list is empty. The records carry no request counts, so the strip
+ * claims none, and no framework tile unless the install reports the
+ * frameworks it can deploy (`deployableFrameworks`); a framework on a
  * deployment record is not that fact.
  */
 export default function DeployInstrumentStrip({
@@ -39,56 +32,31 @@ export default function DeployInstrumentStrip({
   const list = Array.isArray(deployments) ? deployments.filter(Boolean) : [];
   if (list.length === 0) return null;
 
-  const liveCount = list.filter(
-    (d) => d.status === "live" && !d.stopped,
+  const statuses = list.map((deployment) => deriveDeploymentStatus(deployment));
+  const liveCount = statuses.filter((status) => status.isLive).length;
+  const buildingCount = list.filter((d) => isBusy(d.status)).length;
+  const stoppedCount = statuses.filter((status) => status.isStopped).length;
+  const failedCount = list.filter(
+    (d) => lastFailureOf(d)?.outcome === "failed",
   ).length;
-  const buildingCount = list.filter((d) =>
-    ["building", "deploying", "queued"].includes(d.status),
+  const pausedCount = list.filter(
+    (d, i) => statuses[i].hold === "paused" && !isBusy(d.status),
   ).length;
-  const stoppedCount = list.filter(
-    (d) => d.stopped || d.status === "stopped",
-  ).length;
+  const undeletedCount = statuses.filter((s) => s.hold === UNDELETED).length;
 
-  const totalReadyReplicas = list.reduce(
-    (acc, d) => acc + readyReplicasOf(d),
+  const readyReplicas = statuses.reduce(
+    (sum, { isLive, replicas }) => sum + (isLive ? replicas.ready || 0 : 0),
     0,
   );
+  const deploymentCount = `${list.length} ${list.length === 1 ? "deployment" : "deployments"}`;
   const replicaSummary =
-    totalReadyReplicas > 0
-      ? `${totalReadyReplicas} ready ${totalReadyReplicas === 1 ? "replica" : "replicas"} across ${list.length} ${list.length === 1 ? "deployment" : "deployments"}`
-      : `${list.length} ${list.length === 1 ? "deployment" : "deployments"} in workspace`;
-
-  const activeCanaryRows = list.filter(
-    (d) => d?.canary && d.canary.status === "active",
-  );
-  const activeCanaries = activeCanaryRows.length;
-  const canaryPcts = activeCanaryRows
-    .map((d) => Number(d.canary.trafficPct))
-    .filter((pct) => Number.isFinite(pct) && pct > 0);
-  const canarySubline =
-    canaryPcts.length > 0
-      ? `Canary traffic split: ${canaryPcts.map((pct) => `${pct}%`).join(", ")}`
-      : null;
-
-  let totalReqPerMin = 0;
-  let reportingTrafficCount = 0;
-  for (const d of list) {
-    const rpm = Number(d?.metrics?.reqPerMin);
-    if (Number.isFinite(rpm) && rpm > 0) {
-      totalReqPerMin += rpm;
-      reportingTrafficCount += 1;
-    }
-  }
-  const trafficSummary =
-    totalReqPerMin > 0 ? `${totalReqPerMin.toLocaleString()} req/min` : "—";
-  const trafficSubline =
-    reportingTrafficCount > 0
-      ? `Reported by ${reportingTrafficCount} ${reportingTrafficCount === 1 ? "deployment" : "deployments"}`
-      : "No traffic metrics reported";
+    readyReplicas > 0
+      ? `${readyReplicas} ready ${readyReplicas === 1 ? "replica" : "replicas"} across ${deploymentCount}`
+      : `${deploymentCount} in workspace`;
 
   const frameworks = frameworkNames(deployableFrameworks);
   const showFrameworks = frameworks.length > 0;
-  const tileCount = showFrameworks ? 4 : 3;
+  const tileCount = showFrameworks ? 3 : 2;
 
   return (
     <Box
@@ -125,6 +93,8 @@ export default function DeployInstrumentStrip({
           sx={{ fontVariantNumeric: "tabular-nums", mt: 0.5 }}
         >
           {liveCount} live · {buildingCount} rolling · {stoppedCount} stopped
+          {pausedCount > 0 ? ` · ${pausedCount} paused` : ""}
+          {undeletedCount > 0 ? ` · ${undeletedCount} not fully deleted` : ""}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
           {replicaSummary}
@@ -135,55 +105,25 @@ export default function DeployInstrumentStrip({
         sx={{
           px: 2,
           py: 1.25,
-          borderRight: { md: "1px solid" },
-          borderBottom: { xs: "1px solid", md: "none" },
+          borderRight: showFrameworks ? { md: "1px solid" } : "none",
+          borderBottom: showFrameworks
+            ? { xs: "1px solid", md: "none" }
+            : "none",
           borderColor: "divider",
         }}
       >
         <Typography typography="s3" color="text.secondary">
-          Canaries
+          Last change failed
         </Typography>
         <Typography
           typography="s1"
           fontWeight={600}
           sx={{ fontVariantNumeric: "tabular-nums", mt: 0.5 }}
         >
-          {activeCanaries > 0
-            ? `${activeCanaries} active ${activeCanaries === 1 ? "canary" : "canaries"}`
-            : "No active canaries"}
-        </Typography>
-        {canarySubline && (
-          <Typography
-            typography="s3"
-            color="text.secondary"
-            sx={{ mt: 0.25 }}
-            data-testid="deploy-instrument-routing"
-          >
-            {canarySubline}
-          </Typography>
-        )}
-      </Box>
-
-      <Box
-        sx={{
-          px: 2,
-          py: 1.25,
-          borderRight: showFrameworks ? "1px solid" : "none",
-          borderColor: "divider",
-        }}
-      >
-        <Typography typography="s3" color="text.secondary">
-          Request rate
-        </Typography>
-        <Typography
-          typography="s1"
-          fontWeight={600}
-          sx={{ fontVariantNumeric: "tabular-nums", mt: 0.5 }}
-        >
-          {trafficSummary}
+          {failedCount}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
-          {trafficSubline}
+          {failedCount > 0 ? "Open one to see the reason" : "Nothing to fix"}
         </Typography>
       </Box>
 

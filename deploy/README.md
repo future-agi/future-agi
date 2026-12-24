@@ -517,6 +517,9 @@ MINIO_ROOT_PASSWORD=$(openssl rand -hex 16)
 # Fernet key for integration credentials stored in Postgres (optional until
 # you connect an integration; without it, connecting one fails).
 INTEGRATION_ENCRYPTION_KEY=$(python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
+# Encrypts the accounts people connect in the LLM gateway. Without it the
+# gateway makes a new key at every start and those accounts are lost.
+GATEWAY_POOL_MASTER_KEY=$(python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
 ```
 
 For a new installation, paste each into `deploy/.env.production`. For retained

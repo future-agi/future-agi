@@ -4,7 +4,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import ListToolbar from "src/components/list-toolbar";
@@ -14,7 +14,12 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import CodeButton from "../code/CodeButton";
 import { deploymentListRequests } from "../code/deploymentRequests";
-import { useCredentials, useDeploymentList } from "./api/queries";
+import {
+  useCredentials,
+  useDeploymentList,
+  useRowsAfterDelete,
+} from "./api/queries";
+import AccessTokenNotice from "./components/AccessTokenNotice";
 import DeployIcon from "./components/DeployIcon";
 import DeployInstrumentStrip from "./components/DeployInstrumentStrip";
 import DeploymentErrorState from "./components/DeploymentErrorState";
@@ -22,6 +27,10 @@ import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
+import ManageDialog from "./detail/manage/ManageDialog";
+import { deriveDeploymentStatus, lastFailureOf } from "./lib/deploymentStatus";
+import { UNDELETED, UNDELETED_LABEL, isBusy } from "./lib/format";
+import { deleteFailureOf, holdOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
@@ -33,13 +42,31 @@ const STATUS_OPTIONS = [
   { value: "building", label: "Building" },
   { value: "deploying", label: "Deploying" },
   { value: "queued", label: "Queued" },
+  { value: "paused", label: "Paused" },
   { value: "stopped", label: "Stopped" },
   { value: "failed", label: "Failed" },
+  { value: "cancelled", label: "Cancelled" },
+  { value: UNDELETED, label: UNDELETED_LABEL },
 ];
 
-function effectiveStatus(deployment) {
-  if (deployment.stopped) return "stopped";
-  return deployment.status || "";
+const NONE = [];
+
+/**
+ * "Failed" lists what the strip counts as "Last change failed": the last
+ * change says nothing about what serves, so such a deployment is also live,
+ * paused or stopped. So can one be whose delete failed.
+ */
+function matchesStatus(deployment, wanted) {
+  if (wanted === UNDELETED) return Boolean(deleteFailureOf(deployment));
+  // The server's status is "failed" for both.
+  if (wanted === "failed" || wanted === "cancelled")
+    return lastFailureOf(deployment)?.outcome === wanted;
+  // While it is being paused or started again it counts as that change.
+  const hold = holdOf(deployment)?.kind;
+  if (hold === "stopped" || (hold && !isBusy(deployment.status)))
+    return wanted === hold;
+  if (wanted === "live") return deriveDeploymentStatus(deployment).isLive;
+  return deployment.status === wanted;
 }
 
 /** What Deployments can deploy, in the words the P23 switch decides. */
@@ -101,16 +128,17 @@ function SecretsButton() {
 function ListBody() {
   const words = useProjectWords();
   const list = useDeploymentList();
-  const [params] = useSearchParams();
-  const previewState = params.get("state");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const deployments = useMemo(() => list.data ?? [], [list.data]);
+  // The dialog of a row's action, kept here: its row leaves the list when the
+  // action changes the status that is filtered on, or deletes the deployment.
+  const [managing, setManaging] = useState(null);
+  const deployments = useRowsAfterDelete(list.data ?? NONE);
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return deployments.filter((item) => {
-      if (statusFilter && effectiveStatus(item) !== statusFilter) return false;
+      if (statusFilter && !matchesStatus(item, statusFilter)) return false;
       if (!needle) return true;
       return (
         item.name?.toLowerCase().includes(needle) ||
@@ -127,20 +155,12 @@ function ListBody() {
   };
 
   let content;
-  if (previewState === "loading" || list.isLoading) content = <LoadingRows />;
-  else if (previewState === "error" || errorWithoutData(list))
+  if (list.isLoading) content = <LoadingRows />;
+  else if (errorWithoutData(list))
     content = (
-      <DeploymentErrorState
-        error={
-          list.error || {
-            state: "unavailable",
-            message: "Unable to load deployments right now.",
-          }
-        }
-        onRetry={() => list.refetch()}
-      />
+      <DeploymentErrorState error={list.error} onRetry={() => list.refetch()} />
     );
-  else if (previewState === "empty" || deployments.length === 0)
+  else if (deployments.length === 0)
     content = (
       <StatePanel
         testId="deployments-empty"
@@ -217,19 +237,21 @@ function ListBody() {
             }
           />
         ) : (
-          <DeploymentsTable deployments={filtered} />
+          <DeploymentsTable
+            deployments={filtered}
+            onManage={(kind, deployment) => setManaging({ kind, deployment })}
+          />
         )}
       </>
     );
 
   const showHeaderCreate =
-    previewState !== "empty" &&
-    (deployments.length > 0 || (list.error && list.data != null));
+    deployments.length > 0 || (list.error && list.data != null);
 
   const needsEngineSetup = errorWithoutData(list) && isDeploymentsOff(list.error);
   const frameBadge = needsEngineSetup
     ? "Set up"
-    : deployments.length > 0 && previewState !== "empty"
+    : deployments.length > 0
       ? deployments.length
       : null;
 
@@ -253,7 +275,32 @@ function ListBody() {
       }
     >
       <DeploymentPreviewNotice />
+      {/* A token nobody has copied yet: the browser asks before it is lost,
+          so the page shows what it asks about. */}
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 1,
+          mb: 1.5,
+          "&:empty": { display: "none" },
+        }}
+      >
+        {deployments.map(({ id, name }) => (
+          <AccessTokenNotice key={id} id={id} name={name} />
+        ))}
+      </Box>
       {content}
+      {managing && (
+        <ManageDialog
+          kind={managing.kind}
+          deployment={
+            deployments.find(({ id }) => id === managing.deployment.id) ??
+            managing.deployment
+          }
+          onClose={() => setManaging(null)}
+        />
+      )}
     </DeploymentsFrame>
   );
 }

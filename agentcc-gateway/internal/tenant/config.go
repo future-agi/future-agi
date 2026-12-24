@@ -606,8 +606,8 @@ type GCSCacheConfig struct {
 // SemanticCacheConfig holds L2 semantic/vector cache settings.
 type SemanticCacheConfig struct {
 	Enabled    bool            `json:"enabled"`
-	Backend    string          `json:"backend,omitempty"` // "qdrant", "weaviate", "pinecone"
-	Threshold  float64         `json:"threshold,omitempty"`
+	Backend    string          `json:"backend,omitempty"`   // "qdrant", "weaviate", "pinecone"
+	Threshold  float64         `json:"threshold,omitempty"` // accepted, has no effect
 	Dimensions int             `json:"dimensions,omitempty"`
 	MaxEntries int             `json:"max_entries,omitempty"`
 	Qdrant     *QdrantConfig   `json:"qdrant,omitempty"`

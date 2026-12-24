@@ -3,10 +3,13 @@ package responses
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 // DefaultResponseTTL is how long stored responses are kept.
@@ -38,6 +41,11 @@ func (e *StoreError) Error() string {
 type StoredResponse struct {
 	// deleted marks a payload-free tombstone retained for a full TTL after DELETE.
 	deleted bool
+	// bodyOnDisk is set when Body is empty here and in the store's folder.
+	bodyOnDisk bool
+	// recorded is set when the store's folder has the id and the binding of a
+	// streamed response, whose body follows once it is checked.
+	recorded bool
 	// ContinuationBinding is an opaque upstream namespace, never sent to callers.
 	// An empty binding permits retrieval only, not native continuation.
 	ContinuationBinding string
@@ -51,8 +59,8 @@ type StoredResponse struct {
 	Refresh func(context.Context) ([]byte, error)
 }
 
-// Store is a thread-safe response store for the Responses API backed by either
-// process memory or Redis.
+// Store is a thread-safe response store for the Responses API backed by
+// process memory, a folder on disk or Redis.
 // Each org has its own response ids: the same id stores and reads separately
 // per org, so no org can hold, read, replace or delete another org's
 // response, whatever id its upstream answers with.
@@ -61,6 +69,9 @@ type Store struct {
 	responses map[storeKey]*StoredResponse
 	ttl       time.Duration
 	redis     *redisBackend
+	dir       *dirBackend
+	// refused holds what RefuseOrg says when only memory keeps the responses.
+	refused statedir.Refused
 }
 
 // storeKey is a response's id within the org that stored it ("" is the
@@ -77,6 +88,7 @@ func NewStore(ttl time.Duration) *Store {
 	return &Store{
 		responses: make(map[storeKey]*StoredResponse),
 		ttl:       ttl,
+		refused:   make(statedir.Refused),
 	}
 }
 
@@ -178,11 +190,19 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding string, body []byte, refres
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if current := s.responses[key]; current != nil && current.deleted && !time.Now().After(current.ExpiresAt) {
+	current := s.responses[key]
+	if current != nil && current.deleted && !time.Now().After(current.ExpiresAt) || s.refused.Has(orgID) {
+		s.mu.Unlock()
 		return false, nil
 	}
+	if current := s.responses[key]; current != nil && current.recorded && current.ContinuationBinding == binding && !time.Now().After(current.ExpiresAt) {
+		rec.recorded = len(body) == 0 && refresh == nil
+	}
 	s.responses[key] = rec
+	s.mu.Unlock()
+	if s.dir != nil {
+		s.saveOrKeepInMemory(key)
+	}
 	return true, nil
 }
 
@@ -199,13 +219,16 @@ func (s *Store) GetErr(id, orgID string) (*StoredResponse, error) {
 		return s.redis.get(id, orgID)
 	}
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	r := s.responses[storeKey{orgID: orgID, id: id}]
-	if r == nil || r.deleted || len(r.Body) == 0 {
+	s.mu.RUnlock()
+	if r == nil || r.deleted || (len(r.Body) == 0 && !r.bodyOnDisk) {
 		return nil, nil
 	}
 	if time.Now().After(r.ExpiresAt) {
 		return nil, nil
+	}
+	if r.bodyOnDisk {
+		return s.readFromDir(r)
 	}
 	return r, nil
 }
@@ -228,9 +251,24 @@ func (s *Store) CanContinue(id, orgID, binding string) bool {
 // Refreshing preserves the original TTL and continuation binding. Terminal
 // responses release the provider reference and need no more upstream calls.
 func (s *Store) Update(previous *StoredResponse, body []byte, pending bool) *StoredResponse {
+	key := storeKey{orgID: previous.OrgID, id: previous.ID}
+	updated := s.update(key, previous, body, pending)
+	if s.dir == nil || updated == nil {
+		return updated
+	}
+	if updated.bodyOnDisk {
+		updated, _ = s.readFromDir(updated)
+		return updated
+	}
+	if !pending {
+		s.saveOrKeepInMemory(key)
+	}
+	return updated
+}
+
+func (s *Store) update(key storeKey, previous *StoredResponse, body []byte, pending bool) *StoredResponse {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := storeKey{orgID: previous.OrgID, id: previous.ID}
 	current := s.responses[key]
 	if current == nil || current.deleted || time.Now().After(current.ExpiresAt) {
 		return nil
@@ -261,36 +299,147 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 		return s.redis.delete(id, orgID)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	k := storeKey{orgID: orgID, id: id}
-	if current := s.responses[k]; current == nil || current.deleted {
+	current := s.responses[k]
+	if current == nil || current.deleted {
+		s.mu.Unlock()
 		return false, nil
 	}
 	now := time.Now()
-	s.responses[k] = &StoredResponse{
+	tombstone := &StoredResponse{
 		deleted:   true,
 		ID:        id,
 		OrgID:     orgID,
 		CreatedAt: now,
 		ExpiresAt: now.Add(s.ttl),
 	}
+	s.responses[k] = tombstone
+	s.mu.Unlock()
+	if s.dir != nil {
+		if err := s.save(k); err != nil {
+			// Still on the disk, so not deleted: the caller can try again.
+			s.mu.Lock()
+			if s.responses[k] == tombstone {
+				s.responses[k] = current
+			}
+			s.mu.Unlock()
+			return false, fmt.Errorf("responses store delete: %w", err)
+		}
+	}
 	return true, nil
+}
+
+// RefuseOrg makes the store take no new response of orgID for an hour, or take
+// them again. Redis goes on taking them, and drops them when they expire.
+func (s *Store) RefuseOrg(orgID string, refuse bool) {
+	switch {
+	case s.redis != nil:
+	case s.dir != nil:
+		s.dir.dir.RefuseOwner(orgID, refuse)
+	default:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.refused.Set(orgID, refuse)
+	}
+}
+
+// RemoveOrg removes every response of orgID. others is the number of damaged
+// records in the folder that do not say whose they are. After an error the call
+// can be repeated. In Redis the responses stay until they expire; only this
+// process's copies go.
+func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
+	inFolder := map[storeKey]bool{}
+	if s.dir != nil {
+		s.mu.RLock()
+		for key := range s.responses {
+			if key.orgID == orgID && s.dir.dir.Size(key.recordName()) > 0 {
+				inFolder[key] = true
+			}
+		}
+		s.mu.RUnlock()
+		if removed, others, err = s.dir.dir.RemoveOwner(orgID); err != nil {
+			err = fmt.Errorf("responses store remove: %w", err)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, r := range s.responses {
+		if key.orgID != orgID || s.dir != nil && s.dir.dir.Size(key.recordName()) > 0 {
+			continue
+		}
+		delete(s.responses, key)
+		// With Redis this was a copy. In the folder it is counted already.
+		if s.redis == nil && !r.deleted && !inFolder[key] {
+			removed++
+		}
+	}
+	return removed, others, err
+}
+
+// KeepClean calls CleanExpired at every interval until ctx ends.
+func (s *Store) KeepClean(ctx context.Context, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s.cleanExpired(ctx)
+		}
+	}
 }
 
 // CleanExpired removes expired responses and tombstones. Returns the count removed.
 func (s *Store) CleanExpired() int {
+	return s.cleanExpired(context.Background())
+}
+
+// cleanExpired takes one record at a time, so that no caller waits for it, and
+// stops when ctx ends.
+func (s *Store) cleanExpired(ctx context.Context) int {
 	if s.redis != nil {
 		return 0
 	}
 	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	removed := 0
+	s.mu.RLock()
+	var expired []storeKey
 	for k, r := range s.responses {
 		if now.After(r.ExpiresAt) {
+			expired = append(expired, k)
+		}
+	}
+	s.mu.RUnlock()
+
+	removed := 0
+	for _, k := range expired {
+		if ctx.Err() != nil {
+			break
+		}
+		s.mu.Lock()
+		// A new response may have taken the id meanwhile.
+		r := s.responses[k]
+		gone := r != nil && now.After(r.ExpiresAt)
+		if gone {
 			delete(s.responses, k)
-			removed++
+		}
+		s.mu.Unlock()
+		if !gone {
+			continue
+		}
+		removed++
+		if s.dir != nil {
+			s.removeExpired(k)
+		}
+	}
+	if s.dir != nil {
+		if err := s.dir.dir.RemoveSetAside(now.Add(-s.ttl)); err != nil {
+			slog.Warn("damaged responses cannot be removed from the disk", "error", err)
+		}
+	}
+	if s.dir != nil && removed > 0 {
+		if err := s.dir.dir.Sync(); err != nil {
+			slog.Warn("the removal of expired responses may not outlast a power cut", "error", err)
 		}
 	}
 	return removed

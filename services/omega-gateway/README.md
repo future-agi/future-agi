@@ -32,7 +32,10 @@ organizations may use which product is in
 To run the gateway by itself (Node.js 22 or newer), copy
 `config/local.env.example`, fill it in, and start it from the checkout root with
 `node --env-file="$HOME/omega-gateway.env" services/omega-gateway/src/server.mjs`.
-It listens on port `8088`, and `GET /healthz` answers `{"live":true}`.
+It listens on port `8088`, and `GET /healthz` answers `{"live":true}`. That file
+is for a Future AGI and an Omega EE on this machine. For an Omega EE on another
+one, use the gateway's settings in the last table of
+[Connect Omega to Future AGI](../../deploy/CONNECT-OMEGA.md#without-the-compose-overlay).
 
 In detail: it fails closed. The browser calls
 `/omega/api/<route>`; the gateway admits only the routes in the route manifest and, on every

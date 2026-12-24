@@ -108,9 +108,20 @@ anything, starts the gateway and the Console, and ends when the gateway reaches
 Omega EE.
 
 When a setting, or what a key file holds, does not fit, only Omega stays off:
-the installer ends with 1, Future AGI runs, and
-`docker compose logs omega-keys-init` names the setting. Only a path Compose
-cannot mount stops Future AGI too
+the installer ends with 1 and Future AGI runs. Look right after the run, because
+the log also keeps complaints from earlier ones:
+
+```bash
+docker compose logs --since 10m omega-keys-init omega-gateway
+```
+
+It names the setting. When it names none, the two sides do not fit together:
+step 6 and its table show where.
+
+Two things concern Future AGI too. Without `OMEGA_HOST_EVENTS_SECRETS_FILE`,
+`OMEGA_ASSERTION_JWKS_FILE` or `OMEGA_GATEWAY_ROUTE_POLICY_FILE` in `.env`,
+Compose refuses every command and says which one is missing. And a path Compose
+cannot mount keeps Future AGI from starting
 ([how to write the paths](README.md#required-settings-env)).
 
 ## 6. Check the connection
@@ -154,9 +165,14 @@ Compare it by hand.
 | `route_not_in_manifest` and `"ee":"fail"` | Omega EE answers but refuses the name it is called by: `OMEGA_OS_ALLOWED_HOSTS`. |
 | `route_not_in_manifest` and `"ee":"ok"` with `"manifest":"closed"` | Omega EE has another `host-events-secrets.json`. Copy it again (step 2) and restart Omega EE. |
 | `ee_refused_signature` under `last_errors` | The same. It shows a minute or more after a person was removed; the waiting events are sent once the files are the same. |
-| `no_bearer` | `FI_API_KEY` or `FI_SECRET_KEY` is not set in this terminal. |
+| `misconfigured` from the third command, run exactly as above | Future AGI cannot use the shared secret, mostly because a space or a line break surrounds it in `host-events-secrets.json`. `docker compose logs omega-keys-init` says so. Repair the file, copy it to Omega EE too (step 2), and [start the services on both sides again](README.md#required-settings-env). |
+| `no_bearer` or `invalid_api_key_headers` | `FI_API_KEY`, `FI_SECRET_KEY` or both are not set in this terminal. |
+| `exchange_refused` | The two values are not a key of this Future AGI: the example words are still there, or the two are swapped. Copy them again from **Keys**. |
 | `omega_key_not_admitted` | That key is not for Omega. Make a new one under **Keys**. |
 | `not_found` for `/workspace/capabilities` | `OMEGA_WORKSPACE_TENANCY=per-caller` is missing at Omega EE. |
+
+Then open `<your address>/dashboard/console`. Chats there need a model at Omega
+EE; without one the Console says that no model is set up.
 
 ## Without the Compose overlay
 
