@@ -75,9 +75,7 @@ def _mask_secret_object(secret: dict[str, Any]) -> None:
                 part["value"] = MCP_CREDENTIAL_PLACEHOLDER
 
 
-def _mark_secret_diff(
-    old_secret: Any, new_secret: Any, masked_new_secret: Any
-) -> Any:
+def _mark_secret_diff(old_secret: Any, new_secret: Any, masked_new_secret: Any) -> Any:
     if isinstance(old_secret, Mapping) and isinstance(new_secret, Mapping):
         if isinstance(masked_new_secret, dict):
             if (
@@ -401,9 +399,9 @@ def mcp_with_saved_credentials(sent: Any, saved: Any) -> Any:
     for mt_key in _MANAGED_TOOLS_KEYS:
         source = result if result is not None else sent
         managed = source.get(mt_key)
-        credentials = (
-            managed.get("credentials") if isinstance(managed, Mapping) else None
-        )
+        if not isinstance(managed, Mapping):
+            continue
+        credentials = managed.get("credentials")
         if not isinstance(credentials, Mapping):
             continue
         restored_creds = {
