@@ -47,6 +47,7 @@ export default function ToolDrawer({
   tool,
   onClose,
   onRemove,
+  onEdit,
   blockedReason,
   codePending = false,
 }) {
@@ -154,7 +155,9 @@ export default function ToolDrawer({
           </Box>
 
           {onRemove && (
-            <Box
+            <Stack
+              direction="row"
+              spacing={1}
               sx={{
                 px: 2.5,
                 py: 1.5,
@@ -162,6 +165,24 @@ export default function ToolDrawer({
                 borderColor: "divider",
               }}
             >
+              {onEdit && (
+                <ViewerLock
+                  locked={Boolean(blockedReason)}
+                  title={blockedReason || T.edit}
+                >
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    aria-label={T.editNamed(tool.tool)}
+                    disabled={Boolean(blockedReason)}
+                    onClick={() => onEdit(tool)}
+                    startIcon={<Iconify icon="solar:pen-linear" width={16} />}
+                    sx={{ color: "text.primary", borderColor: "divider" }}
+                  >
+                    {T.edit}
+                  </Button>
+                </ViewerLock>
+              )}
               <ViewerLock
                 locked={Boolean(blockedReason)}
                 title={blockedReason || T.remove}
@@ -182,7 +203,7 @@ export default function ToolDrawer({
                   {T.remove}
                 </Button>
               </ViewerLock>
-            </Box>
+            </Stack>
           )}
 
           {!source?.code && codePending && (
@@ -238,6 +259,7 @@ ToolDrawer.propTypes = {
   }),
   onClose: PropTypes.func.isRequired,
   onRemove: PropTypes.func,
+  onEdit: PropTypes.func,
   blockedReason: PropTypes.string,
   codePending: PropTypes.bool,
 };

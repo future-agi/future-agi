@@ -82,6 +82,12 @@ _GATEWAY_PUBLIC_MESSAGES = {
 }
 
 
+# How long a test waits for the next piece of a model's answer. The gateway ends
+# a request after 5 minutes at the latest and says why. A test waits a little
+# longer, so that a person gets this answer and not one about the wait.
+TEST_ANSWER_TIMEOUT = httpx.Timeout(connect=10.0, read=310.0, write=10.0, pool=10.0)
+
+
 class GatewayClientError(Exception):
     def __init__(
         self, message, status_code=None, error_code=None, plain_error_code=None
@@ -100,6 +106,10 @@ class GatewayClientError(Exception):
         return _GATEWAY_PUBLIC_MESSAGES.get(
             self.error_code, "The gateway service is temporarily unavailable."
         )
+
+
+class GatewaySilentError(GatewayClientError):
+    """The gateway took a test request and then sent nothing for too long."""
 
 
 class GatewayClient:
@@ -124,7 +134,13 @@ class GatewayClient:
         json_body=None,
         extra_headers=None,
         timeout=DEFAULT_TIMEOUT,
+        repeatable=True,
     ):
+        """``repeatable`` is False for a call that does something new each time
+        it is sent. When the connection breaks during the answer, the call may
+        have made, run or sent something, and a caller may read
+        GatewayClientError as "nothing happened" and tell the user so. Such a
+        call raises the transport error instead."""
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
         try:
@@ -164,6 +180,10 @@ class GatewayClient:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
         except httpx.TimeoutException as e:
             raise GatewayClientError(f"Gateway request timed out: {e}") from e
+        except (httpx.NetworkError, httpx.RemoteProtocolError) as e:
+            if not repeatable:
+                raise
+            raise GatewayClientError(f"Gateway connection failed: {e}") from e
 
     # --- Health ---
 
@@ -213,7 +233,7 @@ class GatewayClient:
             metadata_enforcement=metadata_enforcement,
             expires_at=_expires_at_for_gateway(expires_at),
         ).model_dump(exclude_none=True)
-        return self._request("POST", "/-/keys", json_body=body)
+        return self._request("POST", "/-/keys", json_body=body, repeatable=False)
 
     def get_key(self, key_id):
         return self._request("GET", f"/-/keys/{key_id}")
@@ -380,13 +400,15 @@ class GatewayClient:
             stream=False,
         )
         try:
-            with httpx.Client(timeout=30.0) as client:
+            with httpx.Client(timeout=TEST_ANSWER_TIMEOUT) as client:
                 resp = client.post(url, json=body, headers=headers)
             resp_body = resp.json() if resp.content else {}
             resp_headers = dict(resp.headers)
             return resp.status_code, resp_body, resp_headers
         except httpx.ConnectError as e:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
+        except httpx.ReadTimeout as e:
+            raise GatewaySilentError("No answer came in time") from e
         except httpx.TimeoutException as e:
             raise GatewayClientError(f"Gateway request timed out: {e}") from e
 
@@ -419,13 +441,14 @@ class GatewayClient:
             top_p=top_p,
             stream=True,
         )
-        timeout = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
         try:
-            with httpx.Client(timeout=timeout) as client:
+            with httpx.Client(timeout=TEST_ANSWER_TIMEOUT) as client:
                 with client.stream("POST", url, json=body, headers=headers) as resp:
                     yield resp
         except httpx.ConnectError as e:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
+        except httpx.ReadTimeout as e:
+            raise GatewaySilentError("No answer came in time") from e
         except httpx.TimeoutException as e:
             raise GatewayClientError(f"Gateway request timed out: {e}") from e
 
@@ -445,6 +468,7 @@ class GatewayClient:
             "/-/batches",
             json_body={"requests": requests, "max_concurrency": max_concurrency},
             extra_headers=self._batch_owner_headers(owner),
+            repeatable=False,
         )
 
     @staticmethod
@@ -501,6 +525,7 @@ class GatewayClient:
             "POST",
             "/-/mcp/test",
             json_body={"name": name, "arguments": arguments or {}},
+            repeatable=False,
         )
 
     def mcp_call_tool(
@@ -526,7 +551,13 @@ class GatewayClient:
         }
         if vs:
             body["vs"] = vs
-        result = self._request("POST", "/-/mcp/test", json_body=body, timeout=timeout)
+        result = self._request(
+            "POST",
+            "/-/mcp/test",
+            json_body=body,
+            timeout=timeout,
+            repeatable=False,
+        )
         return result if isinstance(result, dict) else {}
 
     def mcp_resources(self):
@@ -686,6 +717,7 @@ class GatewayClient:
             f"/-/orgs/{encoded_org}/alerting/channels/test",
             json_body={"channel": channel},
             timeout=ALERT_CHANNEL_TEST_TIMEOUT,
+            repeatable=False,
         )
 
     def get_org_credits(self, org_id):

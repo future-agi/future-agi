@@ -1,0 +1,709 @@
+import React, { useState } from "react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
+import { OmegaError, OMEGA_STATE } from "src/sections/omega/shared/omegaStates";
+import axios from "src/utils/axios";
+
+import { isUnanswered, maySendAgain } from "../api/makeOnce";
+import { createSandboxesApi } from "../api/sandboxesApi";
+import CreateSandboxDrawer from "../create/CreateSandboxDrawer";
+import DetailActions from "../detail/DetailActions";
+import SnapshotsTab from "../detail/SnapshotsTab";
+import { PLACE_CHANGED } from "../lib/requestPlace";
+import { CAPS_V2, fakeApi, renderSandboxes, sandboxView } from "./helpers";
+
+beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const lost = () =>
+  new OmegaError({
+    state: OMEGA_STATE.UNAVAILABLE,
+    code: "network_error",
+    message: "Your browser couldn't reach Omega.",
+  });
+const tooLong = () =>
+  new OmegaError({
+    state: OMEGA_STATE.UNAVAILABLE,
+    status: 504,
+    code: "omega_remote_timeout",
+    message: "Omega took too long to answer. Try again in a moment.",
+  });
+const full = () =>
+  new OmegaError({
+    state: OMEGA_STATE.UNAVAILABLE,
+    status: 503,
+    code: "capacity_exhausted",
+    message: "This server is busy right now, so the sandbox was not started.",
+  });
+const refused = () =>
+  new OmegaError({
+    state: OMEGA_STATE.ERROR,
+    status: 409,
+    code: "quota_exceeded",
+    message: "This workspace is at its limit of running sandboxes.",
+  });
+/** The server's own "too many", which it keeps for the key as well. */
+const tooMany = () =>
+  new OmegaError({
+    state: OMEGA_STATE.ERROR,
+    status: 429,
+    code: "rate_limited",
+    message: "Many sandboxes are being made right now. Try again shortly.",
+  });
+/** The answer began and then broke off: the client passes this on as it is. */
+const brokenOff = () => new TypeError("network error");
+/** The connection is down, so not even a sign-in key can be fetched. */
+const noSignInKey = () =>
+  new OmegaError({
+    state: OMEGA_STATE.UNAVAILABLE,
+    status: null,
+    code: "session_exchange_unavailable",
+    message: "Omega isn't available in this workspace right now.",
+  });
+const gatewayRestarts = () =>
+  new OmegaError({
+    state: OMEGA_STATE.UNAVAILABLE,
+    status: 503,
+    code: "omega_gateway_draining",
+    message: "Omega is restarting. Try again in a moment.",
+  });
+const stillWorking = () =>
+  new OmegaError({
+    state: OMEGA_STATE.ERROR,
+    status: 409,
+    code: "idempotency_conflict",
+    message: "A request with this Idempotency-Key is already in progress.",
+  });
+
+/**
+ * A server that remembers keys, as the real one does: a key it has seen gets
+ * the first answer again, also when that was a refusal. `answers` lists what
+ * happens to each send in turn. "lost" does the work and drops the reply.
+ * "slow" does the work too, but the gateway stops waiting for it, and then
+ * the server has forgotten the key. "full" does nothing and keeps no key.
+ * "broken" and "too many, lost" lose the answer in other ways. "no key" and
+ * "restarts" never come as far as this server.
+ */
+function server(answers, make) {
+  const seen = new Map();
+  const made = [];
+  const call = vi.fn(async (...args) => {
+    const { idempotencyKey } = args[args.length - 1];
+    const next = answers.shift() ?? "ok";
+    if (next === "busy") throw stillWorking();
+    if (next === "full") throw full();
+    if (next === "no key") throw noSignInKey();
+    if (next === "restarts") throw gatewayRestarts();
+    if (next === "slow") {
+      made.push(idempotencyKey);
+      throw tooLong();
+    }
+    if (!seen.has(idempotencyKey)) {
+      if (next === "refused") seen.set(idempotencyKey, refused());
+      else if (next === "too many, lost") seen.set(idempotencyKey, tooMany());
+      else {
+        made.push(idempotencyKey);
+        seen.set(idempotencyKey, make(made.length));
+      }
+    }
+    if (next === "lost" || next === "too many, lost") throw lost();
+    if (next === "broken") throw brokenOff();
+    const answer = seen.get(idempotencyKey);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  });
+  return { call, made };
+}
+
+/** Every send of one press fails: the connection stays away. */
+const AWAY = ["lost", ...Array(5).fill("no key")];
+/** Longer than the page goes on asking after a lost connection. */
+const giveUp = () => act(() => vi.advanceTimersByTimeAsync(12_000));
+
+const copy = (n) => sandboxView({ id: `sbx_${String(n).padStart(24, "0")}` });
+const sandbox = sandboxView();
+const SNAPSHOT = {
+  id: "snap_0123456789abcdef01234567",
+  sandboxId: sandbox.id,
+  createdAt: "2026-10-31T12:00:00.000Z",
+  kind: "files",
+  statement: "Files only.",
+  contentAddress: { artifactId: "art_1", sha256: "a".repeat(64) },
+};
+
+describe("one click makes one thing", () => {
+  it("Fork: a lost answer gives the same copy, not a second one", async () => {
+    const { call, made } = server(["lost"], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
+    );
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(made).toHaveLength(1);
+  });
+
+  it("Fork: waits for a copy that is still being made", async () => {
+    const { call, made } = server(["lost", "busy", "busy"], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
+      { timeout: 6000 },
+    );
+    expect(call).toHaveBeenCalledTimes(4);
+    expect(made).toHaveLength(1);
+  }, 10_000);
+
+  it("Fork: a connection that is away for some seconds gives the same copy", async () => {
+    const { call, made } = server(["lost", "no key", "restarts", "lost"], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    await waitFor(() => expect(call).toHaveBeenCalled());
+    await giveUp();
+    expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id);
+    expect(call).toHaveBeenCalledTimes(5);
+    expect(made).toHaveLength(1);
+  });
+
+  it("Fork: says that it may have worked when no answer came at all", async () => {
+    const { call } = server([...AWAY], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    await waitFor(() => expect(call).toHaveBeenCalled());
+    await giveUp();
+    expect(
+      await screen.findByText(/The copy may have been made all the same/),
+    ).toHaveTextContent("look in the list");
+    expect(call).toHaveBeenCalledTimes(6);
+  });
+
+  it("Fork: says nothing about a copy when the request never went out", async () => {
+    const { call, made } = server(["no key", "no key"], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    expect(
+      await screen.findByText(/isn't available in this workspace/),
+    ).not.toHaveTextContent(/may have been made/);
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(made).toHaveLength(0);
+  });
+
+  it("Fork: a copy that takes longer than the gateway waits is made once", async () => {
+    const { call, made } = server(["slow"], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+      route: `/dashboard/sandboxes/${sandbox.id}`,
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    expect(
+      await screen.findByText(/The copy is taking longer than usual/),
+    ).toHaveTextContent("try again only if it is not there");
+    // Longer than the wait before a second send.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(made).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Open the list" }));
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      /^\/dashboard\/sandboxes$/,
+    );
+  });
+
+  it("Fork: says why a sandbox is too large to copy, and tries only once", async () => {
+    const fork = vi.fn(async () => {
+      throw new OmegaError({
+        state: OMEGA_STATE.UNAVAILABLE,
+        status: 502,
+        code: "provider_failed",
+        message: "The sandbox provider refused the request.",
+        detail: { managedCode: "content_too_large" },
+      });
+    });
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    expect(
+      await screen.findByText(/holds more files than can be copied/),
+    ).toHaveTextContent("Delete large files");
+    expect(fork).toHaveBeenCalledTimes(1);
+  });
+
+  it("Fork: stops asking before the server can have forgotten the request", async () => {
+    const { call, made } = server(["lost", ...Array(40).fill("busy")], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now + 24_000);
+    const notice = await screen.findByText(
+      /taking longer than usual/,
+      {},
+      {
+        timeout: 3000,
+      },
+    );
+    expect(notice).not.toHaveTextContent(/key/i);
+    const sent = call.mock.calls.length;
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1000)));
+    expect(call).toHaveBeenCalledTimes(sent);
+    expect(made).toHaveLength(1);
+  }, 10_000);
+
+  it("Fork: is not sent again when the connection comes back much later", async () => {
+    const { call, made } = server(["lost"], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    // The laptop sleeps before the second send.
+    await act(async () => {});
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now + 600_000);
+    expect(
+      await screen.findByText(/may have been made all the same/),
+    ).toBeInTheDocument();
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(made).toHaveLength(1);
+  });
+
+  it("Fork: two clicks before the page has drawn the first make one", async () => {
+    const { call, made } = server([], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    const button = screen.getByTestId("sandbox-fork");
+    act(() => {
+      button.click();
+      button.click();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
+    );
+    expect(made).toHaveLength(1);
+  });
+
+  it("Fork: somebody who has left the page is told, not moved", async () => {
+    let answer;
+    const fork = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+    function Page() {
+      const [here, setHere] = useState(true);
+      return here ? (
+        <>
+          <DetailActions sandbox={sandbox} />
+          <button type="button" onClick={() => setHere(false)}>
+            leave
+          </button>
+        </>
+      ) : null;
+    }
+    renderSandboxes(<Page />, { api: fakeApi({ fork }) });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    await waitFor(() => expect(fork).toHaveBeenCalled());
+    fireEvent.click(screen.getByText("leave"));
+    await act(async () => answer(copy(1)));
+    const open = await screen.findByRole("button", { name: "Open the copy" });
+    expect(screen.getByTestId("location")).not.toHaveTextContent(copy(1).id);
+    fireEvent.click(open);
+    expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id);
+  });
+
+  it("Snapshot in the header: one that takes long is taken once", async () => {
+    const { call, made } = server(["slow"], (n) => ({ id: `snap_${n}` }));
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ snapshot: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-quick-snapshot"));
+    expect(
+      await screen.findByText(/The snapshot is taking longer than usual/),
+    ).toHaveTextContent("the Snapshots tab");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+    expect(made).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Open the tab" }));
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      `/dashboard/sandboxes/${sandbox.id}/snapshots`,
+    );
+  });
+
+  it("Take snapshot: one that takes long appears in the list by itself", async () => {
+    const list = [];
+    const snapshot = vi.fn(async () => {
+      throw tooLong();
+    });
+    renderSandboxes(<SnapshotsTab sandbox={sandbox} />, {
+      api: fakeApi({ snapshots: vi.fn(async () => [...list]), snapshot }),
+    });
+    fireEvent.click(await screen.findByTestId("snapshot-take"));
+    expect(
+      await screen.findByText(/Look in this list in a few minutes/),
+    ).toBeInTheDocument();
+    list.push(SNAPSHOT);
+    await act(() => vi.advanceTimersByTimeAsync(16_000));
+    expect(await screen.findByTestId("snapshot-restore")).toBeInTheDocument();
+    expect(snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("Snapshot in the header: a lost answer takes one snapshot, a second click takes another", async () => {
+    const { call, made } = server(["lost"], (n) => ({ id: `snap_${n}` }));
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ snapshot: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-quick-snapshot"));
+    expect(await screen.findByText("Snapshot taken")).toBeInTheDocument();
+    expect(made).toHaveLength(1);
+    await waitFor(() =>
+      expect(screen.getByTestId("sandbox-quick-snapshot")).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByTestId("sandbox-quick-snapshot"));
+    await waitFor(() => expect(made).toHaveLength(2));
+  });
+});
+
+describe("pressing a form's button again", () => {
+  const openRestore = async (call) => {
+    const api = fakeApi({
+      snapshots: vi.fn(async () => [SNAPSHOT]),
+      restore: call,
+    });
+    renderSandboxes(<SnapshotsTab sandbox={sandbox} />, { api });
+    fireEvent.click(await screen.findByTestId("snapshot-restore"));
+  };
+  const pressRestore = async () => {
+    await waitFor(() =>
+      expect(screen.getByTestId("restore-confirm")).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByTestId("restore-confirm"));
+  };
+
+  it("Restore asks anew after a refusal, instead of hearing the old one again", async () => {
+    const { call, made } = server(["refused"], copy);
+    await openRestore(call);
+    await pressRestore();
+    expect(await screen.findByTestId("restore-error")).toHaveTextContent(
+      "at its limit",
+    );
+    await pressRestore();
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
+    );
+    expect(made).toHaveLength(1);
+  });
+
+  it("Restore opens the sandbox it already made when no answer had come", async () => {
+    const { call, made } = server([...AWAY], copy);
+    await openRestore(call);
+    await pressRestore();
+    await giveUp();
+    expect(await screen.findByTestId("restore-error")).toHaveTextContent(
+      "may have been made all the same",
+    );
+    await pressRestore();
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
+    );
+    expect(made).toHaveLength(1);
+  });
+
+  it("Restore still opens it when the connection was away for two presses", async () => {
+    const { call, made } = server([...AWAY, ...Array(6).fill("no key")], copy);
+    await openRestore(call);
+    for (let presses = 0; presses < 2; presses += 1) {
+      await pressRestore();
+      await giveUp();
+      expect(await screen.findByTestId("restore-error")).toHaveTextContent(
+        "may have been made all the same",
+      );
+    }
+    await pressRestore();
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
+    );
+    expect(made).toHaveLength(1);
+  });
+
+  it("Restore opens it when the answers broke off on the way", async () => {
+    const { call, made } = server(Array(6).fill("broken"), copy);
+    await openRestore(call);
+    await pressRestore();
+    await giveUp();
+    expect(await screen.findByTestId("restore-error")).toHaveTextContent(
+      "The answer did not arrive complete. The new sandbox may have been made all the same: look in the list of sandboxes in a few minutes, before you try again.",
+    );
+    await pressRestore();
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
+    );
+    expect(made).toHaveLength(1);
+  });
+
+  it.each([
+    [16, 14],
+    [20, 14],
+    [27, 2],
+  ])(
+    "Restore pressed again after %i s, while the first one still works, is made once",
+    async (second, away) => {
+      // The gateway waits 30 s; the server forgets the key then, but works on.
+      const begun = new Map();
+      const made = [];
+      let start = null;
+      const call = vi.fn(async (...args) => {
+        const { idempotencyKey } = args[args.length - 1];
+        const at = Date.now();
+        start ??= at;
+        if (at > start && at - start < away * 1000) throw noSignInKey();
+        if (at - begun.get(idempotencyKey) < 30_000) throw stillWorking();
+        begun.set(idempotencyKey, at);
+        made.push(idempotencyKey);
+        throw lost();
+      });
+      await openRestore(call);
+      await pressRestore();
+      await act(() => vi.advanceTimersByTimeAsync(second * 1000));
+      await pressRestore();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(made).toHaveLength(1);
+      expect(screen.getByTestId("restore-error")).toHaveTextContent(
+        "taking longer than usual",
+      );
+    },
+  );
+
+  it("Restore that takes long is made once, and the page points to the list", async () => {
+    const { call, made } = server(["slow"], copy);
+    await openRestore(call);
+    await pressRestore();
+    const error = await screen.findByTestId("restore-error");
+    expect(error).toHaveTextContent(
+      "The new sandbox is taking longer than usual and may still come. Look in the list of sandboxes in a few minutes",
+    );
+    expect(made).toHaveLength(1);
+  });
+
+  it("Restore with another name is another sandbox", async () => {
+    const { call, made } = server([...AWAY], copy);
+    await openRestore(call);
+    await pressRestore();
+    await giveUp();
+    await screen.findByTestId("restore-error");
+    fireEvent.change(screen.getByTestId("restore-name"), {
+      target: { value: "second try" },
+    });
+    await pressRestore();
+    await waitFor(() => expect(made).toHaveLength(2));
+  });
+
+  it("Create opens the sandbox it already made when no answer had come", async () => {
+    const { call, made } = server([...AWAY], copy);
+    const onCreated = vi.fn();
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={onCreated}
+      />,
+      { api: fakeApi({ create: call }) },
+    );
+    const form = await screen.findByTestId("create-sandbox-drawer");
+    fireEvent.submit(form);
+    await giveUp();
+    expect(await screen.findByTestId("create-error")).toHaveTextContent(
+      "may have been made all the same",
+    );
+    fireEvent.submit(form);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(made).toHaveLength(1);
+  });
+
+  it("Create asks anew after a refusal whose first answer was lost", async () => {
+    const { call, made } = server(["too many, lost"], copy);
+    const onCreated = vi.fn();
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={onCreated}
+      />,
+      { api: fakeApi({ create: call }) },
+    );
+    const form = await screen.findByTestId("create-sandbox-drawer");
+    fireEvent.submit(form);
+    await giveUp();
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent("Many sandboxes are being made right now.");
+    expect(error).not.toHaveTextContent("may have been made");
+    fireEvent.submit(form);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(made).toHaveLength(1);
+  });
+
+  it("Create says nothing about a sandbox when the server had no room for one", async () => {
+    const { call, made } = server(["full", "full"], copy);
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+      { api: fakeApi({ create: call }) },
+    );
+    fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent("so the sandbox was not started.");
+    expect(error).not.toHaveTextContent(/may have been made|longer than/);
+    expect(made).toHaveLength(0);
+  });
+});
+
+describe("a create that was pressed in one workspace", () => {
+  const { common } = axios.defaults.headers;
+  beforeEach(() => {
+    common["X-Workspace-Id"] = "one";
+  });
+  afterEach(() => {
+    delete common["X-Workspace-Id"];
+  });
+
+  it("is not sent again once the tab is in another one", async () => {
+    const { call, made } = server(["lost"], copy);
+    const onCreated = vi.fn();
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={onCreated}
+      />,
+      { api: fakeApi({ create: call }) },
+    );
+    fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    common["X-Workspace-Id"] = "two";
+    await giveUp();
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(made).toHaveLength(1);
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("still says that the first send may have worked", async () => {
+    const create = vi.fn(async () => {
+      if (create.mock.calls.length === 1) throw lost();
+      // Switched while a new sign-in key was fetched for the second send.
+      common["X-Workspace-Id"] = "two";
+      throw new Error(PLACE_CHANGED);
+    });
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+      { api: fakeApi({ create }) },
+    );
+    fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+    await giveUp();
+    expect(create).toHaveBeenCalledTimes(2);
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent("may have been made all the same");
+    expect(error).not.toHaveTextContent("nothing was changed");
+  });
+
+  it("is not sent there with a new sign-in key either", async () => {
+    const fetchImpl = vi.fn(async () => {
+      common["X-Workspace-Id"] = "two";
+      return new Response(JSON.stringify({ retryable: true }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const mintAssertion = vi.fn(async () => ({ token: "omega_delegate_x" }));
+    const api = createSandboxesApi(
+      createOmegaClient({ fetchImpl, mintAssertion }),
+    );
+    await expect(
+      api.create({ size: "small" }, { idempotencyKey: "one-press" }),
+    ).rejects.toThrow("You switched to another workspace");
+    expect(mintAssertion).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("when a request may be sent again", () => {
+  const failure = (facts) => new OmegaError({ message: "x", ...facts });
+  const { UNAVAILABLE, ERROR, REFUSED } = OMEGA_STATE;
+  const machineOut = failure({
+    state: UNAVAILABLE,
+    status: 503,
+    code: "sandboxes_unavailable",
+    reason: "sandbox_host_unreachable",
+  });
+
+  it.each([
+    ["a lost connection", lost(), true, true],
+    ["an answer that broke off", brokenOff(), true, true],
+    ["a switch to another workspace", new Error(PLACE_CHANGED), false, false],
+    [
+      "a refused sign-in",
+      failure({ state: REFUSED, status: 401 }),
+      true,
+      false,
+    ],
+    ["a gateway that gave up", tooLong(), false, true],
+    [
+      "a gateway that lost the server",
+      failure({
+        state: UNAVAILABLE,
+        status: 502,
+        code: "omega_remote_unreachable",
+      }),
+      false,
+      true,
+    ],
+    [
+      "work that was tried and failed",
+      failure({
+        state: UNAVAILABLE,
+        status: 502,
+        code: "sandbox_provider_failed",
+      }),
+      false,
+      false,
+    ],
+    ["a sandbox machine that is out", machineOut, false, true],
+    ["work that still goes on", stillWorking(), true, true],
+    ["a server without room", full(), true, false],
+    [
+      "a refusal",
+      failure({ state: ERROR, status: 409, code: "quota_exceeded" }),
+      false,
+      false,
+    ],
+  ])("%s", (_, error, again, unanswered) => {
+    expect(maySendAgain(0, error, 0)).toBe(again);
+    expect(maySendAgain(0, error, 26_000)).toBe(false);
+    expect(isUnanswered(error)).toBe(unanswered);
+  });
+});

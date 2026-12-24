@@ -7,6 +7,7 @@ import {
   omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
   openOmegaStream as sharedOpenOmegaStream,
+  requireList,
 } from "src/sections/omega/shared";
 import {
   isCustomerSafe,
@@ -21,6 +22,7 @@ import {
 
 import { sandboxMessageFacts } from "../lib/offStateCopy";
 import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "../lib/offerCopy";
+import { onlyHere } from "../lib/requestPlace";
 
 /**
  * Client for EE's customer-scoped sandboxes (`omega-workspace-sandboxes/v1`),
@@ -610,6 +612,7 @@ export function createSandboxesApi({
       data = await omegaJson(path, {
         ...options,
         onSend() {
+          options.onSend?.();
           sent += 1;
           candidate = null;
         },
@@ -901,7 +904,10 @@ function attachAuthProxyMeta(body) {
       observe(
         "create",
         sandboxRoutes.list(),
-        postOptions(sanitizeCreateInput(input), idempotencyKey),
+        {
+          ...postOptions(sanitizeCreateInput(input), idempotencyKey),
+          onSend: onlyHere(),
+        },
       ).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
@@ -1198,7 +1204,9 @@ function attachAuthProxyMeta(body) {
         (body) => body.folder,
       ),
     snapshots: (id) =>
-      omegaJson(sandboxRoutes.snapshots(id)).then((body) => body.snapshots),
+      omegaJson(sandboxRoutes.snapshots(id)).then((body) =>
+        requireList(body, "snapshots"),
+      ),
     snapshot: (id, { idempotencyKey } = {}) =>
       post(sandboxRoutes.snapshots(id), undefined, idempotencyKey).then(
         (body) => body.snapshot,
@@ -1217,7 +1225,11 @@ function attachAuthProxyMeta(body) {
       read("settings", sandboxRoutes.settings(), signal),
     /** Owners and admins only; EE answers 403 role_forbidden otherwise. */
     saveSettings: (input) =>
-      omegaJson(sandboxRoutes.settings(), { method: "PUT", json: input }),
+      omegaJson(sandboxRoutes.settings(), {
+        method: "PUT",
+        json: input,
+        onSend: onlyHere(),
+      }),
     /**
      * Container templates come from the workspace's environment profiles.
      * This workspace has none to start from, which is not an error to show,

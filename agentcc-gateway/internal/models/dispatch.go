@@ -64,6 +64,13 @@ func MarkDispatched(ctx context.Context) {
 	}
 }
 
+// NotDispatched reports whether ctx carries a DispatchRecord and nothing was
+// sent to a model under it. It is false when ctx carries none: not known.
+func NotDispatched(ctx context.Context) bool {
+	r, ok := ctx.Value(dispatchRecordKey{}).(*DispatchRecord)
+	return ok && r != nil && !r.Dispatched()
+}
+
 // WithDispatchTrace returns ctx with a net/http client trace that marks the
 // record ctx carries as soon as any HTTP request made under it starts: every
 // provider sends through net/http with the context it is given, and net/http

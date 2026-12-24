@@ -280,7 +280,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		httpReq.Header.Set("Accept", "text/event-stream")
 		p.setAuth(httpReq)
 
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("provider request timed out")
@@ -405,6 +405,10 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 // EmbeddingModelName identifies the deployment selected by the URL, not the body.
 func (p *Provider) EmbeddingModelName(model string) string { return resolveDeployment(model) }
 
+// EmbeddingPriceTableName qualifies the deployment name for provenance only,
+// even when the gateway registers this Azure adapter under another name.
+func (p *Provider) EmbeddingPriceTableName() string { return "azure" }
+
 // CreateEmbedding sends an embedding request to Azure OpenAI.
 func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
@@ -528,7 +532,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	httpReq.Header.Set("Content-Type", "application/json")
 	p.setAuth(httpReq)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {

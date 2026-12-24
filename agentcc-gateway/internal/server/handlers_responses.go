@@ -108,7 +108,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, req.Stream)
 	defer cancel()
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
@@ -170,7 +170,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
 		// the map was read.
-		if orgProvider, providerID, host, _ := h.orgProviderFor(orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
+		if orgProvider, providerID, host, _ := h.orgProviderFor(rc, orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
 			provider = orgProvider
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = req.Model
@@ -182,7 +182,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	if !orgModelResolved {
 		var upstreamModel string
-		provider, upstreamModel, err = h.resolveProvider(ctx, rc, req.Model)
+		provider, upstreamModel, err = h.resolveProvider(ctx, rc, orgCfg, req.Model)
 		if err != nil {
 			if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 				if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -439,14 +439,20 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			continuation.retriever = retriever
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
+		stampProvider(err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
-				if statusCode >= 400 && statusCode <= 599 {
-					return models.UpstreamRejection(statusCode)
-				}
 				var apiErr *models.APIError
-				if errors.As(err, &apiErr) && apiErr.UpstreamStatus >= 400 && apiErr.UpstreamStatus <= 599 {
-					return models.UpstreamRejection(apiErr.UpstreamStatus)
+				isAPIErr := errors.As(err, &apiErr)
+				if (statusCode < 400 || statusCode > 599) && isAPIErr {
+					statusCode = apiErr.UpstreamStatus
+				}
+				if statusCode >= 400 && statusCode <= 599 {
+					rej := models.UpstreamRejection(statusCode)
+					// The rejection drops the provider's code and text, which
+					// failover needs to know a moderation refusal by.
+					rej.ContentModerated = isAPIErr && routing.IsContentModerationBlock(apiErr)
+					return rej
 				}
 			}
 			return err
@@ -552,20 +558,19 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	// The response is stored for retrieval only once the response-side checks
 	// have accepted it, and before it is exported to the observers, so what a
 	// later GET returns is what this caller was given.
-	committed, stored := false, false
+	committed, stored, backgroundFallback := false, false, false
 	commit := func(context.Context, *models.RequestContext) *models.APIError {
 		committed = true
-		// Refuse an upstream that silently ignored background=true and ran
-		// synchronously (it echoes background=false): nothing publishes it.
+		// If an unknown upstream silently ignored background=true and ran
+		// synchronously (echoing background=false), the upstream call already
+		// completed and will be billed: deliver the completed response with a
+		// fallback header instead of withholding it behind a 400.
 		if background {
 			var bgCheck struct {
 				Background *bool `json:"background"`
 			}
 			if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
-				return models.ErrBadRequest(
-					"background_not_supported",
-					fmt.Sprintf("Provider %q ignored background=true and returned a synchronous response", rc.Provider),
-				)
+				backgroundFallback = true
 			}
 		}
 		// A failed response's error is the upstream's text, and a 200 body
@@ -610,6 +615,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	}
 	if !stored {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
+	}
+	if backgroundFallback {
+		w.Header().Set("X-AgentCC-Background-Fallback", "synchronous")
 	}
 
 	h.setAgentccHeaders(w, rc)
@@ -680,6 +688,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
+		stampProvider(err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()
@@ -779,6 +788,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	}
 	closeStream := closeNativeStreamOnce(stream)
 	defer closeStream()
+	models.StreamStarted(ctx)
 
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream).
@@ -880,17 +890,23 @@ relay:
 						"request_id", rc.RequestID,
 						"error", writeErr,
 					)
+					markShutdownCut(ctx, rc, sawTerminal || isTerminal)
 					cancelUpstream()
 					break relay
 				}
 				flusher.Flush()
 			}
-			if isTerminal {
+			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) ||
+				(!responsesAPIEvent(ev) && !bytes.HasPrefix(bytes.TrimLeft(ev.Raw, " \t\r\n"), []byte(":"))) {
 				sawTerminal = true
 			}
 		}
 		if readErr == io.EOF {
-			ended = true
+			if sawTerminal {
+				ended = true
+			} else {
+				streamErr = responsesStreamEndError(ctx, streamCallCtx, rc, incompleteStreamError())
+			}
 			break relay
 		}
 		// Check for context cancellation.

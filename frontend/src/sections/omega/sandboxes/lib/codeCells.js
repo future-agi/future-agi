@@ -16,12 +16,17 @@ import { isRouteRefusedByGateway } from "./routeCapabilities";
  *   stopAsked,     // Stop was pressed here
  *   stopping,      // when, while that Stop is on its way; else null
  *   restartAsked,  // Python was restarted here while the cell ran
- *   outputs,       // [{ kind: "stdout"|"stderr", text } |
- *                  //  { kind: "result", result: richResult(…) } |
- *                  //  { kind: "error", text }]
+ *   outputs,       // [{ n, kind: "stdout"|"stderr", text, box } |
+ *                  //  { n, kind: "result", result: richResult(…) } |
+ *                  //  { n, kind: "error", text }], `n` counts them and
+ *                  // `box` is the `n` of the first text it is shown with
+ *   cut,           // the first outputs are gone: there were too many
  *   executionCount, end }
  */
 export const CELLS_KEPT = 50;
+
+/** Outputs kept in one cell, as in the terminal: very many make a page slow. */
+const OUTPUTS_KEPT = 2000;
 
 /** The template whose image has a Python that keeps its variables. */
 export const PYTHON_TEMPLATE = "python-data";
@@ -80,6 +85,7 @@ export function newCell({ id, language, code, limit, startedAt, waking }) {
     stopping: null,
     restartAsked: false,
     outputs: [],
+    cut: false,
     executionCount: null,
     end: null,
   };
@@ -97,28 +103,52 @@ function errorText(error) {
   );
 }
 
+const lastOf = (outputs) => outputs[outputs.length - 1];
+const add = (outputs, output) => [
+  ...outputs,
+  { n: (lastOf(outputs)?.n ?? -1) + 1, ...output },
+];
+
 /** Text goes on where it stopped; a result or an error is a block of its own. */
 function addText(outputs, kind, text) {
   if (typeof text !== "string" || text === "") return outputs;
-  const last = outputs[outputs.length - 1];
-  return last?.kind === kind
-    ? [...outputs.slice(0, -1), { kind, text: last.text + text }]
-    : [...outputs, { kind, text }];
+  const last = lastOf(outputs);
+  if (last?.kind === kind)
+    return [...outputs.slice(0, -1), { ...last, text: last.text + text }];
+  return add(outputs, { kind, text, box: last?.box ?? (last?.n ?? -1) + 1 });
 }
 
 /** A result in which there is nothing to see is left out. */
 function addResult(outputs, result) {
   const shown = richResult(result);
   return showsSomething(shown)
-    ? [...outputs, { kind: "result", result: shown }]
+    ? add(outputs, { kind: "result", result: shown })
     : outputs;
 }
 
 function addError(outputs, error) {
   const text = errorText(error);
   return text
-    ? [...outputs, { kind: "error", name: error.name ?? null, text }]
+    ? add(outputs, { kind: "error", name: error.name ?? null, text })
     : outputs;
+}
+
+/** The cell with these outputs, or with the newest of them. */
+const withOutputs = (cell, outputs) =>
+  outputs.length > OUTPUTS_KEPT
+    ? { ...cell, outputs: outputs.slice(-OUTPUTS_KEPT), cut: true }
+    : { ...cell, outputs };
+
+/** The outputs as they are drawn: text that belongs together in one list. */
+export function boxesOf(outputs) {
+  const boxes = [];
+  for (const output of outputs) {
+    const before = lastOf(boxes);
+    if (output.box !== undefined && before?.[0].box === output.box)
+      before.push(output);
+    else boxes.push([output]);
+  }
+  return boxes;
 }
 
 /** One event of a run: `started`, `stdout`, `stderr`, `result` or `error`. */
@@ -133,22 +163,19 @@ export function applyCodeEvent(cell, name, payload = {}) {
       };
     case "stdout":
     case "stderr":
-      return {
-        ...cell,
-        outputs: addText(cell.outputs, name, payload.data ?? payload.chunk),
-      };
+      return withOutputs(
+        cell,
+        addText(cell.outputs, name, payload.data ?? payload.chunk),
+      );
     case "result":
-      return {
-        ...cell,
-        outputs: addResult(cell.outputs, payload),
-      };
+      return withOutputs(cell, addResult(cell.outputs, payload));
     case "error":
       // Stopping Python raises KeyboardInterrupt in the cell, and restarting it
       // ends the cell's Python: not the cell's own errors.
       return (cell.stopAsked && payload.name === "KeyboardInterrupt") ||
         (cell.restartAsked && payload.name === "KernelDied")
         ? cell
-        : { ...cell, outputs: addError(cell.outputs, payload) };
+        : withOutputs(cell, addError(cell.outputs, payload));
     default:
       return cell;
   }
@@ -163,8 +190,25 @@ function outputsOf(answer) {
   return addError(outputs, answer.error);
 }
 
-/** The run is over: `answer` says how it ended. */
-export function finishCell(cell, answer, elapsedMs) {
+/**
+ * The way to a command broke inside the sandbox, or the sandbox could not start
+ * it. Nobody stopped it, and the server's own reason says the most.
+ */
+function endNotKnown(answer) {
+  if (typeof answer.error !== "string" || answer.timedOut || answer.cancelled)
+    return answer;
+  const why = answer.error.replace(/\.$/, "");
+  return {
+    incomplete: true,
+    durationMs: answer.durationMs,
+    truncated: answer.truncated,
+    failure: `The end of this cell is not known: ${why}. It may have run in part, or not at all.`,
+  };
+}
+
+/** The run is over: `said` is the sandbox's answer, how it ended. */
+export function finishCell(cell, said, elapsedMs) {
+  const answer = endNotKnown(said);
   const incomplete = Boolean(answer.incomplete);
   const timedOut = Boolean(answer.timedOut);
   const stopped = Boolean(answer.cancelled || answer.interrupted) && !timedOut;

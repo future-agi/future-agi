@@ -35,7 +35,7 @@ func TestOME1057ResolutionFallbackBooksJudgedName(t *testing.T) {
 	rc.Model = "o1057-unserved"
 	rc.Request = &models.ChatCompletionRequest{Model: rc.Model}
 	rc.Routing.Models = []string{"anthropic/claude-x"}
-	p, sent, err := h.resolveProvider(context.Background(), rc, rc.Model)
+	p, sent, err := h.resolveProvider(context.Background(), rc, nil, rc.Model)
 	if err != nil || p == nil || p.ID() != "anthropic" {
 		t.Fatalf("resolution-time fallback: provider %v, err %v; want anthropic", p, err)
 	}

@@ -86,6 +86,7 @@ const VoiceDetailDrawerV2 = ({
   // the call body so it fits the host's layout.
   embedded = false,
   hiddenActionIds = [],
+  hideStatusChip = false,
   hidePathTabs = false,
   leftPanelTabs,
   leftPanelTab,
@@ -554,6 +555,7 @@ const VoiceDetailDrawerV2 = ({
                 onCompareBaseline={onCompareBaseline}
                 onAction={handleVoiceAction}
                 hiddenActionIds={hiddenActionIds}
+                hideStatusChip={hideStatusChip}
                 hideAnnotationTab={hideAnnotationTab}
                 showFixWithFalcon={showFixWithFalcon}
                 initialEvalFocus={evalFocus === true}
@@ -571,6 +573,9 @@ const VoiceDetailDrawerV2 = ({
           onClose={() => setShareDialogOpen(false)}
           resourceType={shareResource.resourceType}
           resourceId={shareResource.resourceId}
+          projectId={
+            shareResource.resourceType === "trace" ? projectId : undefined
+          }
         />
       )}
 
@@ -678,6 +683,7 @@ VoiceDetailDrawerV2.propTypes = {
   initialFullscreen: PropTypes.bool,
   embedded: PropTypes.bool,
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
+  hideStatusChip: PropTypes.bool,
   hidePathTabs: PropTypes.bool,
   leftPanelTabs: PropTypes.arrayOf(LEFT_PANEL_TAB_SHAPE),
   leftPanelTab: PropTypes.string,

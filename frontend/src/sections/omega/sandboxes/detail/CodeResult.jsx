@@ -13,7 +13,7 @@ const END_PX = 24;
  * Printed text of a cell. Wide lines scroll, so columns stay in line. With
  * `follow` the newest line stays in sight, unless somebody has scrolled up.
  */
-export function CodeText({
+export const CodeText = React.memo(function CodeText({
   children,
   testId,
   color = "text.primary",
@@ -49,7 +49,7 @@ export function CodeText({
       {children}
     </Box>
   );
-}
+});
 
 CodeText.propTypes = {
   children: PropTypes.node,
