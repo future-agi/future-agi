@@ -1327,15 +1327,8 @@ def system_prompt_for(
     terminal: str,
     terminal_arg: str | None,
 ) -> str:
-    """The system prompt a checkpoint is evaluated under.
-
-    The caller's own ``agent_prompt`` wins. Otherwise it is the environment's agent brief when the
-    tool listing serves one (``agent_brief``: the agent's role, the world's clock, its policy),
-    then how to speak and end, in the words agent-learning-kit's trainer adapter trains under
-    (``fi/alk/trainer_adapters/trl.py`` ``_default_system_prompt``; the two strings are pinned in
-    both repos' tests). The corpus line is for an episode that takes its answer in the terminal
-    call and has nobody to speak to, which is the kit's test too.
-    """
+    """The system prompt a checkpoint is evaluated under: the caller's ``agent_prompt``, else the
+    environment's agent brief (when the listing serves one) and the kit trainer's tool-use lines."""
     if agent_prompt:
         return agent_prompt
     if terminal_arg is not None and speech is None:
