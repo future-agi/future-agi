@@ -26,13 +26,19 @@ function templateHashes(dir = TEMPLATE, out = new Set()) {
 }
 const TEMPLATE_HASHES = templateHashes();
 
-export function similarityFindings(entry, { codeHashes = {}, ownRef = null, remixOf = null }) {
+/** The hashes of the entry's own code files, each with its path; files of the template are left out. */
+export function codeFileHashes(entry) {
   const mine = new Map();
   for (const [rel, data] of entry) {
     if (!SIMILAR_CODE.some((ext) => rel.endsWith(ext))) continue;
     const hash = sha(data);
     if (!TEMPLATE_HASHES.has(hash)) mine.set(hash, rel);
   }
+  return mine;
+}
+
+export function similarityFindings(entry, { codeHashes = {}, ownRef = null, remixOf = null }) {
+  const mine = codeFileHashes(entry);
   if (mine.size === 0) return [];
   const remixRef = typeof remixOf === "string" ? remixOf.split("@")[0] : null;
   const out = [];

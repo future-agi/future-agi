@@ -11,6 +11,10 @@ const GLYPHS = {
   plus: "M12 5v14 M5 12h14",
   chevronLeft: "m15 18-6-6 6-6",
   chevronRight: "m9 18 6-6-6-6",
+  chevronDown: "m6 9 6 6 6-6",
+  more: "M4 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0 M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0 M18 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0",
+  pause: "M9 5v14 M15 5v14",
+  play: "M7 4l13 8-13 8z",
   folder:
     "M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z",
   archive: "M21 8v13H3V8 M1 3h22v5H1z M10 12h4",

@@ -243,13 +243,13 @@ var withheldErrorBody = []byte(`{"error":{"message":"` + upstreamErrorWithheld +
 // and the caller passes the answer on as it came.
 func withheldNativeFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
 	if status >= http.StatusBadRequest {
-		if withholdUpstreamError(rc, status, body) {
+		if withholdUpstreamError(rc, status, body) || withholdRemovedRequestSecrets(rc, status) {
 			body = withheldErrorBody
 		}
 		return nativeProviderFailure(rc, status, body)
 	}
 	if status >= http.StatusContinue && (status < http.StatusOK || status >= http.StatusMultipleChoices) &&
-		withholdUpstreamError(rc, status, body) {
+		(withholdUpstreamError(rc, status, body) || withholdRemovedRequestSecrets(rc, status)) {
 		return nativeStatusFailure(rc, status, withheldErrorBody)
 	}
 	return nil
@@ -311,6 +311,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer stream.Close()
+	models.StreamStarted(ctx)
 	// The pipeline skips the response plugins of a stream; they run here,
 	// after the relay, with a context the client's leaving does not cancel.
 	defer h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
@@ -894,7 +895,7 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 	rc.IsStream = fields.Stream
 
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, fields.Stream)
 	defer cancel()
 
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
@@ -1150,7 +1151,7 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 	rc.IsStream = fields.Stream
 
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, fields.Stream)
 	defer cancel()
 
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
@@ -1207,7 +1208,7 @@ func (h *Handlers) SubmitToolOutputs(w http.ResponseWriter, r *http.Request) {
 	rc.IsStream = fields.Stream
 
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, fields.Stream)
 	defer cancel()
 
 	ap, err := h.resolveAssistantsProvider(ctx, rc)

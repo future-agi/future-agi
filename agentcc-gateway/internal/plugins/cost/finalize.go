@@ -195,6 +195,9 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 		var card models.PriceCard
 		card, listSource = p.cardFor(rc, a, serving, c.managed, usage)
 		ok = p.priceTokens(rc, &priced, usage, card, listSource, reported, &c)
+		if !ok && listSource == models.CostSourceCatalog && card.BeyondText() {
+			listSource = models.CostSourceUnpriced // the gateway's own table lacks the model: the second list may have it
+		}
 	}
 	if c.priced = ok; !ok {
 		c.upstream, c.billed, c.landed, c.source = 0, 0, 0, models.CostSourceUnpriced
@@ -347,6 +350,8 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		}
 		if usage.CacheCreation != nil {
 			opts.HourWriteTokens = usage.CacheCreation.OneHourTokens
+		} else {
+			opts.HourWriteTokens = usage.HalfDayWriteTokens
 		}
 	}
 	table := p.priceTableName(rc, a.Provider)
@@ -354,7 +359,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {
-			if cost, ok := db.CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
+			if cost, ok := p.pricer().ownKeyDB(db, a.Provider, model, endpointID(rc, a)).CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
 				return cost * p.aliasFactor(rc), true, true
 			}
 		}
@@ -408,7 +413,10 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 			return false
 		}
 		if wire == "" || a.Provider == "" {
-			return db.StatedFree(alias, a.Provider, table)
+			if freeKey, ok := db.StatedFreeKey(alias, a.Provider, table); ok {
+				return orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil
+			}
+			return false
 		}
 		if db.StatedNonzero(alias, a.Provider, table) {
 			return false
@@ -420,7 +428,22 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 				return false
 			}
 		}
-		return db.StatedFree(alias, a.Provider, table) || db.StatedFree(wire, a.Provider, wireTable)
+		if freeKey, ok := db.StatedFreeKey(alias, a.Provider, table); ok {
+			if orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil {
+				return true
+			}
+		}
+		var freeKey string
+		var ok bool
+		if wireTable == "azure" || a.Provider == "azure" {
+			freeKey, ok = db.StatedFreeForProvider(wire, a.Provider, wireTable)
+		} else {
+			freeKey, ok = db.StatedFreeKey(wire, a.Provider, wireTable)
+		}
+		if !ok {
+			return false
+		}
+		return orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil
 	}
 	switch rc.EndpointType {
 	case "", "chat", "responses", "messages", "completion", "completions", "anthropic_messages", "genai_generate", "genai_stream":

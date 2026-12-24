@@ -154,4 +154,34 @@ describe("ToolsCard", () => {
       screen.queryByText(/Draft: not used by runs until saved/),
     ).toBeNull();
   });
+
+  it("puts Edit beside Remove on a row that opens no drawer, named by the tool", () => {
+    const removal = { onRemove: vi.fn(), onEdit: vi.fn(), blockedReason: null };
+    render(<ToolsCard tools={tools} removal={removal} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit issue_refund" }));
+    expect(removal.onEdit).toHaveBeenCalledWith(tools[0]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove issue_refund from the world",
+      }),
+    );
+    expect(removal.onRemove).toHaveBeenCalledWith(tools[0]);
+  });
+
+  it("disables Edit and Remove with the block reason", () => {
+    const removal = {
+      onRemove: vi.fn(),
+      onEdit: vi.fn(),
+      blockedReason: "The builder is busy.",
+    };
+    render(<ToolsCard tools={tools} removal={removal} />);
+    expect(
+      screen.getByRole("button", { name: "Edit issue_refund" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", {
+        name: "Remove issue_refund from the world",
+      }),
+    ).toBeDisabled();
+  });
 });

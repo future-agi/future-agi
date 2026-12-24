@@ -45,7 +45,7 @@ func managedOffer(l catalog.Listing, org *tenant.OrgConfig, now time.Time, optIn
 func offerEndpoints(l catalog.Listing, v *eligibility.Verdict) []catalog.Endpoint {
 	set := v.EndpointSet(eligibility.MaxEndpointSet)
 	if len(l.Model.Endpoints) == 0 {
-		return []catalog.Endpoint{{Source: l.Source, Prices: l.Model.Prices}}
+		return []catalog.Endpoint{{Source: l.Source, Prices: l.Model.Prices, PriceTiers: l.Model.PriceTiers}}
 	}
 	out := make([]catalog.Endpoint, 0, len(set))
 	for _, e := range set {

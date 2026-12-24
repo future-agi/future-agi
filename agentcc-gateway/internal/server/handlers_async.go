@@ -160,6 +160,13 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	if err := h.asyncWorker.SubmitErr(job); err != nil {
 		if apiErr, ok := err.(*models.APIError); ok {
 			models.WriteError(w, apiErr)
+		} else if errors.Is(err, async.ErrPayloadTooLarge) {
+			models.WriteError(w, &models.APIError{
+				Status:  http.StatusRequestEntityTooLarge,
+				Type:    models.ErrTypeInvalidRequest,
+				Code:    "payload_too_large",
+				Message: async.ErrPayloadTooLarge.Error(),
+			})
 		} else {
 			writeStoreUnavailable(w, "async job", err)
 		}
@@ -216,7 +223,9 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).
 		_, err := h.runNonStream(jobCtx, jobRC, h.registry.CurrentInstance(provider), orgCfg)
-		err = budgetHopError(jobRC, err)
+		if err != nil {
+			err, _ = attemptLimitAnswer(jobRC, err)
+		}
 		// A job whose answer an output check withheld fails with that
 		// guardrail's error, as its synchronous request would.
 		err = pipelineErr(jobRC, err)

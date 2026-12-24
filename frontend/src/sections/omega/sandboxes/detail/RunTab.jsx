@@ -1,4 +1,4 @@
-import React, { useId, useState } from "react";
+import React, { useCallback, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -11,6 +11,7 @@ import { useSandboxList } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import SandboxIcon from "../components/SandboxIcon";
 import StatePanel from "../components/StatePanel";
+import { PYTHON_TEMPLATE } from "../lib/codeCells";
 import { isExecLive } from "../lib/execOutput";
 import {
   hasCustomOptions,
@@ -102,6 +103,8 @@ export default function RunTab({ sandbox }) {
   // never disables Run: the next Run looks again (the user may have made it).
   const [missing, setMissing] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [terminalUsed, setTerminalUsed] = useState(false);
+  const noteTerminalUse = useCallback(() => setTerminalUsed(true), []);
   const optionErrors = validateRunOptions(current, caps);
   const cwd = normalizeCwd(current.cwd);
   const invalid = Object.keys(optionErrors).length > 0;
@@ -131,24 +134,41 @@ export default function RunTab({ sandbox }) {
   // page header's Resume is the one Resume either way.
   const waking = sandbox.state === "hibernated" && sandbox.autoResume === true;
   if (sandbox.state !== "active" && !waking && !live) {
-    return (
+    const stopped = ["hibernated", "paused"].includes(sandbox.state);
+    const asleep = (
       <StatePanel
         compact
         icon="pause"
         title={
-          sandbox.state === "hibernated"
-            ? "This sandbox is hibernated"
+          stopped
+            ? `This sandbox is ${sandbox.state}`
             : "This sandbox isn't running"
         }
         description={
-          sandbox.state === "hibernated"
+          stopped
             ? "Commands run in its container, which starts again when you resume it. Its files are kept."
             : "Commands run in its container, which is not running."
         }
       />
     );
+    const ran = exec.state.status !== "idle";
+    if (!terminalUsed && !ran) return asleep;
+    // What commands printed here stays to be read.
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5, minWidth: 0 }}>
+        {asleep}
+        {terminalUsed && (
+          <InteractiveTerminal key="terminal" sandbox={sandbox} caps={caps} off />
+        )}
+        {ran && (
+          <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
+        )}
+      </Box>
+    );
   }
 
+  // Data work happens in cells, so they come first where they keep variables.
+  const cellsFirst = sandbox.template === PYTHON_TEMPLATE;
   const change = (patch) => setChanged((before) => ({ ...before, ...patch }));
   const submit = async (event) => {
     event?.preventDefault();
@@ -200,7 +220,15 @@ export default function RunTab({ sandbox }) {
           files are kept.
         </Typography>
       )}
-      <InteractiveTerminal sandbox={sandbox} caps={caps} />
+      {cellsFirst && (
+        <CodeInterpreterPanel sandbox={sandbox} caps={caps} terminalBelow />
+      )}
+      <InteractiveTerminal
+        key="terminal"
+        sandbox={sandbox}
+        caps={caps}
+        onUse={noteTerminalUse}
+      />
       <Box
         sx={{
           pt: 1.5,
@@ -240,7 +268,8 @@ export default function RunTab({ sandbox }) {
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                submit();
+                // A held key must not run a short command again and again.
+                if (!event.repeat) submit();
               }
             }}
             helperText="Enter runs, Shift+Enter adds a line."
@@ -312,7 +341,7 @@ export default function RunTab({ sandbox }) {
       ) : (
         <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
       )}
-      <CodeInterpreterPanel sandbox={sandbox} caps={caps} />
+      {!cellsFirst && <CodeInterpreterPanel sandbox={sandbox} caps={caps} />}
       </Box>
     </Box>
   );
