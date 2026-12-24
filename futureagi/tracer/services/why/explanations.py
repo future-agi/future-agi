@@ -699,8 +699,9 @@ def _topic_change(explanation, metric, start, at, end, closed) -> dict:
 
 
 def _fewest(unit: str) -> int:
-    """The rows a point holds at least to count as an ordinary one for the
-    normal range: a rate of a few rows reads 0% or 100%."""
+    """The rows a point holds at least to count as one, for the normal range
+    and for whether the number moved or came back: a rate of a few rows reads
+    0% or 100%."""
     return change_points.FEW_ROWS if unit == "%" else 0
 
 
@@ -1955,7 +1956,12 @@ def save(explanation_id: str, now: datetime | None = None) -> None:
     points = [{**point, "t": _at(point["t"])} for point in kept]
     if not groups.is_groups(explanation.request):
         truth, recovered_at = judge(
-            explanation.result, bucket, points, now, min_rows=_back_rows(explanation)
+            explanation.result,
+            bucket,
+            points,
+            now,
+            min_rows=_back_rows(explanation),
+            fewest=_back_fewest(explanation),
         )
         journey = change_journey.build(explanation, points, recovered_at)
     else:
@@ -2004,11 +2010,22 @@ def _back_rows(explanation: WhyExplanation) -> int:
     """The answered rows the run of back buckets must hold together for an
     Ask answer to have recovered: an hour of one or two rows reads 0% or
     100%, so quiet hours alone are no evidence the share came back. Other
-    metrics need none."""
+    metrics need none: a rate's buckets of a few rows count by
+    ``_back_fewest``."""
     metric = explanation.request.get("metric") or {}
     if metric.get("type") == series.ASK_ANSWER:
         return change_points.SHARE_MIN_SIDE
     return 0
+
+
+def _back_fewest(explanation: WhyExplanation) -> int:
+    """The rows a bucket holds at least to say by itself that a rate is back
+    (``_fewest``). An Ask answer goes by all of its rows (``_back_rows``)."""
+    metric = explanation.request.get("metric") or {}
+    if metric.get("type") == series.ASK_ANSWER:
+        return 0
+    kept = (explanation.result or {}).get("series") or {}
+    return _fewest(str(kept.get("unit") or ""))
 
 
 def _back_since(closed: list[dict], halfway: float, delta: float) -> int | None:
@@ -2038,6 +2055,26 @@ def _back_since(closed: list[dict], halfway: float, delta: float) -> int | None:
     return first if len(back) - first >= RECOVERED_RUN else None
 
 
+def _back_by_rows(closed: list[dict], halfway: float, delta: float) -> int | None:
+    """``_back_since`` over every reading, the ones of a few rows too, when
+    those since then hold SHARE_MIN_SIDE rows together and their level over
+    all of those rows is back: three days of one session each are three
+    sessions, whatever they read. None otherwise."""
+    first = _back_since(closed, halfway, delta)
+    if first is None:
+        return None
+    since = closed[first:]
+    rows = _rows_of(since)
+    if rows < change_points.SHARE_MIN_SIDE:
+        return None
+    held = sum(float(point["value"]) * int(point["n"]) for point in since) / rows
+    return first if (held - halfway) * delta < 0 else None
+
+
+def _rows_of(points: list[dict]) -> int:
+    return sum(int(point.get("n") or 0) for point in points)
+
+
 def judge(
     result: dict,
     bucket: str,
@@ -2046,6 +2083,7 @@ def judge(
     known: datetime | None = None,
     cut: bool = False,
     min_rows: int = 0,
+    fewest: int = 0,
 ) -> tuple[str, datetime | None]:
     """``(truth status, recovered at)`` from points of the metric.
 
@@ -2055,7 +2093,9 @@ def judge(
     side of halfway between the levels before and after the onset; the
     metric has recovered once the level it now holds is back
     (``_back_since``), and the buckets since hold at least ``min_rows`` rows
-    (each point's ``n``) together, from the first bucket back.
+    (each point's ``n``) together, from the first bucket back. For a rate,
+    only buckets of ``fewest`` rows or more say so by themselves; the others
+    do by the rows they hold together (``_back_by_rows``).
     ``known`` is a recovery already on record: when every point read is
     back, the run may have begun before them, so the earlier time stands.
     ``cut`` says the points start after the onset: when every one is back
@@ -2068,11 +2108,14 @@ def judge(
         return UNKNOWN, None
     delta = float(onset["delta"])
     halfway = float(change["segments"][0]["mean"]) + delta / 2
-    closed = _readings(_closed(points, onset["t"], now, bucket))
+    every = _readings(_closed(points, onset["t"], now, bucket))
+    closed = change_points.settled(every, fewest)
     first = _back_since(closed, halfway, delta)
+    if first is None and len(closed) < len(every):
+        closed, first = every, _back_by_rows(every, halfway, delta)
     if first is None:
         return STILL_TRUE, None
-    if sum(int(point.get("n") or 0) for point in closed[first:]) < min_rows:
+    if _rows_of(closed[first:]) < min_rows:
         return STILL_TRUE, None
     if first == 0 and known is not None:
         return RECOVERED, min(lanes.utc(known), lanes.utc(closed[0]["t"]))
@@ -2090,7 +2133,8 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     buckets before the read were never seen.
 
     A read with fewer than RECOVERED_RUN closed points (a quiet project or
-    eval has no point for an empty bucket) is no evidence either way, and
+    eval has no point for an empty bucket) is no evidence either way, nor is
+    a rate's with so few of enough rows and too few rows in all, and
     an eval that is no longer the project's own is not read: in both cases
     the truth, its check time and any recovery on record stay as they were,
     and the status on record is returned. Raises ``events.NotConnected``
@@ -2119,7 +2163,12 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
             metric = explanation.request["metric"]
             read = _series(explanation, metric, since, now, bucket, now)
             points = read["points"]
-        if len(_readings(_closed(points, onset_at, now, bucket))) < RECOVERED_RUN:
+        readings = _readings(_closed(points, onset_at, now, bucket))
+        if len(readings) < RECOVERED_RUN:
+            return str(explanation.truth_status)
+        enough = change_points.settled(readings, _back_fewest(explanation))
+        few = _rows_of(readings) < change_points.SHARE_MIN_SIDE
+        if len(enough) < min(RECOVERED_RUN, len(readings)) and few:
             return str(explanation.truth_status)
     known = explanation.recovered_at if explanation.truth_status == RECOVERED else None
     status, recovered_at = judge(
@@ -2130,6 +2179,7 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
         known,
         cut=cut,
         min_rows=_back_rows(explanation),
+        fewest=_back_fewest(explanation),
     )
     evidence = None
     if status == RECOVERED and recovered_at and onset is not None:

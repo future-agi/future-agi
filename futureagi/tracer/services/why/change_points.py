@@ -32,7 +32,9 @@ REFINE_SPAN = timedelta(weeks=1)
 NO_BAND = {"lo": None, "hi": None, "method": "none"}
 # A rate read from fewer rows than this says little: one session is 0% or
 # 100%. Such a point is no ordinary day, so it is left out of a rate's normal
-# range, and is not the last point set against that range.
+# range, and is not the last point set against that range. A change, a level
+# or a recovery is read without them too, or by the rows they hold together
+# (``_by_rows``), never from a few of them each counted as a day.
 FEW_ROWS = 5
 
 
@@ -405,8 +407,47 @@ def detect(
     With ``largest``, for a question about what moved the number, the onset is
     the break that moved it most. ``segments`` then starts at the segment just
     before it, the level it moved from, the band is read from that segment on,
-    and the segments before that are kept apart, as ``earlier``. ``fewest`` is
-    the rows a point of the band holds at least (FEW_ROWS for a rate)."""
+    and the segments before that are kept apart, as ``earlier``.
+
+    ``fewest`` is the rows a point is read from at least to count as one
+    (FEW_ROWS for a rate, whose values are then in percent). Points of fewer
+    make no break by themselves: one they show stands only by the rows on its
+    two sides (``_by_rows``), else the result has ``thin``."""
+
+    def found(read) -> dict:
+        return _detected(read, min_effect, max_breaks, same_weekday, largest, fewest)
+
+    return _by_rows(points, found, same_weekday, fewest)
+
+
+def _by_rows(points, find, same_weekday, fewest) -> dict:
+    """``find``'s result over the points of ``fewest`` rows or more. When they
+    show no change and every point together does, it is one only if the two
+    sides' shares, each over all its rows, are SHARE_MIN_SE standard errors
+    apart with SHARE_MIN_SIDE rows a side (``share_split``): three days of one
+    session each are three sessions, not three days at 100%. A change that
+    does not stand so is none, and ``thin`` says it could not be told."""
+    read = settled(points, fewest)
+    found: dict = find(read)
+    if len(read) == len(points) or not found["is_noise"]:
+        return found
+    every = find(points)
+    if not every["is_noise"]:
+        at = every["onset"]["t"]
+        split = share_split(
+            points, at, same_weekday, fewest=fewest, min_gap=0, whole=False
+        )
+        if not split["is_noise"]:
+            return split
+        found["thin"] = True
+    # With no change its levels still span all of the days asked about.
+    held = [dict(segment) for segment in found["segments"] or every["segments"]]
+    held[0]["start"], held[-1]["end"] = points[0]["t"], points[-1]["t"]
+    return {**found, "segments": held}
+
+
+def _detected(points, min_effect, max_breaks, same_weekday, largest, fewest) -> dict:
+    """``detect`` over ``points``, each counted alike."""
     if not points:
         return {"onset": None, "segments": [], "normal_band": NO_BAND, "is_noise": True}
     values = np.array([float(p["value"]) for p in points])
@@ -455,7 +496,28 @@ def split_at(points, at, min_effect=0.0, same_weekday=True, fewest=0) -> dict:
     break elsewhere. The onset is ``at`` itself, kept only when each side has
     at least MIN_SEGMENT points and the two pass the test every kept break
     passes; the first segment is then the before side. The normal band reads
-    the points before ``at``, those of ``fewest`` rows or more."""
+    the points before ``at``. Points of fewer than ``fewest`` rows count as
+    they do in ``detect``; a side left with too few without them can't be told
+    from the other, so the result has ``thin`` as well."""
+
+    def split(read) -> dict:
+        return _split(read, at, min_effect, same_weekday, fewest)
+
+    found = _by_rows(points, split, same_weekday, fewest)
+    if found["is_noise"]:
+        read = settled(points, fewest)
+        if _shorter_side(read, at) < MIN_SEGMENT <= _shorter_side(points, at):
+            found["thin"] = True
+    return found
+
+
+def _shorter_side(points, at) -> int:
+    before = sum(1 for p in points if p["t"] < at)
+    return min(before, len(points) - before)
+
+
+def _split(points, at, min_effect, same_weekday, fewest) -> dict:
+    """``split_at`` over ``points``, each counted alike."""
     k = sum(1 for p in points if p["t"] < at)
     values = np.array([float(p["value"]) for p in points])
     segments = [
@@ -541,7 +603,7 @@ SHARE_MIN_SE = 3
 SHARE_MIN_SIDE = 30
 
 
-def _share_segment(side: list[dict], hits: int, rows: int) -> dict:
+def _share_segment(side: list[dict], hits: float, rows: int) -> dict:
     share = hits / rows if rows else 0.0
     half = 1.96 * math.sqrt(share * (1 - share) / rows) if rows else 0.0
     return {
@@ -553,28 +615,36 @@ def _share_segment(side: list[dict], hits: int, rows: int) -> dict:
     }
 
 
-def share_split(points, at, same_weekday=True) -> dict:
+def share_split(
+    points, at, same_weekday=True, *, fewest=0, min_gap=SHARE_MIN_GAP, whole=True
+) -> dict:
     """``split_at``'s result for a share in percent, read from the rows each
     point counts rather than from the points' own values, so hours with few
     rows weigh as little as their rows: each side's share is its rows with
     the answer over its answered rows, ``round(value * n / 100)`` over ``n``.
     The onset is ``at`` when the two shares pass the SHARE_ rule, which is
     checked on whole counts; its ``p`` is the two-sided normal tail of the
-    standard errors between them. Each segment's mean is its side's share."""
+    standard errors between them. Each segment's mean is its side's share.
+
+    ``min_gap`` asks for another gap than an answer's, ``whole`` is False for
+    a rate that may be a mean score rather than a count of rows, and
+    ``fewest`` is the rows a point of the normal band holds at least."""
+
+    def hits(point) -> float:
+        found = float(point["value"]) * int(point.get("n") or 0) / 100
+        return round(found) if whole else found
+
     sides = [
         [p for p in points if p["t"] < at],
         [p for p in points if p["t"] >= at],
     ]
     counts = [
-        (
-            sum(round(float(p["value"]) * int(p["n"]) / 100) for p in side),
-            sum(int(p["n"]) for p in side),
-        )
+        (sum(hits(p) for p in side), sum(int(p.get("n") or 0) for p in side))
         for side in sides
     ]
     segments = [
-        _share_segment(side, hits, rows)
-        for side, (hits, rows) in zip(sides, counts, strict=True)
+        _share_segment(side, held, rows)
+        for side, (held, rows) in zip(sides, counts, strict=True)
         if side
     ]
     (kb, nb), (ka, na) = counts
@@ -583,7 +653,7 @@ def share_split(points, at, same_weekday=True) -> dict:
         pooled = (kb + ka) / (nb + na)
         se = math.sqrt(max(1e-12, pooled * (1 - pooled) * (1 / nb + 1 / na)))
         z = abs(ka / na - kb / nb) / se
-        wide = 100 * abs(ka * nb - kb * na) >= SHARE_MIN_GAP * na * nb
+        wide = 100 * abs(ka * nb - kb * na) >= min_gap * na * nb
         if wide and z >= SHARE_MIN_SE:
             delta = 100 * (ka / na - kb / nb)
             onset = {
@@ -595,6 +665,6 @@ def share_split(points, at, same_weekday=True) -> dict:
     return {
         "onset": onset,
         "segments": segments,
-        "normal_band": _band(points, at, same_weekday),
+        "normal_band": _band(points, at, same_weekday, fewest),
         "is_noise": onset is None,
     }

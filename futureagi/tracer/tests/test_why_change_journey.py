@@ -501,6 +501,28 @@ def test_the_period_after_a_change_is_the_level_its_title_names(
 
 
 @pytest.mark.django_db
+def test_a_rates_return_is_not_averaged_with_hours_of_a_row_or_two(
+    observe_project, monkeypatch
+):
+    """An error rate of 70% came back to 10%, but for one hour whose only row
+    failed: the level after the return is 10%, with every row counted. With
+    no hour of enough rows it is the mean over the rows."""
+    monkeypatch.setattr(deployment_sample, "sample", lambda *args: [])
+    levels = [10] * 4 + [70] * 4 + [10] * 4
+    points = [_point(START + i * HOUR, value) for i, value in enumerate(levels)]
+    points.append(_point(START + 12 * HOUR, 100, n=1))
+    case = _issue(observe_project, delta=60)
+    case.result["series"] = {"unit": "%"}
+    case.result["change"] = {"onset": {"t": points[4]["t"].isoformat(), "delta": 60}}
+    _, back = journey.build(case, points, points[8]["t"])["transitions"]
+    assert (back["after"]["value"], back["after"]["n"]) == (10, 41)
+
+    few = [*points[:8], _point(points[8]["t"], 0, n=3), _point(points[9]["t"], 40, n=1)]
+    _, back = journey.build(case, few, points[8]["t"])["transitions"]
+    assert back["after"]["value"] == 10
+
+
+@pytest.mark.django_db
 def test_the_period_before_a_change_is_the_level_it_moved_from(
     observe_project, monkeypatch
 ):

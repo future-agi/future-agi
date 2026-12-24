@@ -22,7 +22,13 @@ from django.db.models.lookups import IsNull, Range
 from tracer.models.why import SENT_KINDS, ChangeMarker
 from tracer.services.topics import measures
 from tracer.services.topics.change_dimensions import CHANGE_KEYS, canonical_dimensions
-from tracer.services.why import deployment_sample, lanes, series, topic_series
+from tracer.services.why import (
+    change_points,
+    deployment_sample,
+    lanes,
+    series,
+    topic_series,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -42,13 +48,22 @@ def _utc(value):
     return lanes.utc(datetime.fromisoformat(value) if isinstance(value, str) else value)
 
 
-def _period(points, bucket):
-    # Same unit as the main chart's segmentation (unweighted bucket means).
+def _period(points, bucket, fewest=0):
+    """The days (or hours) of one level, as the main chart's segments read
+    them: the mean of its buckets, each counted alike, but for a rate's of
+    under ``fewest`` rows, or the mean over all its rows when every bucket is
+    one of those. ``n`` counts every row."""
+    n = sum(int(p.get("n") or 0) for p in points)
+    counted = change_points.settled(points, fewest)
+    if counted or not n:
+        value = fmean(float(p["value"]) for p in counted or points)
+    else:
+        value = sum(float(p["value"]) * int(p.get("n") or 0) for p in points) / n
     return {
         "start": _utc(points[0]["t"]),
         "end": _utc(points[-1]["t"]) + DURATION[bucket],
-        "value": fmean(float(p["value"]) for p in points),
-        "n": sum(int(p.get("n") or 0) for p in points),
+        "value": value,
+        "n": n,
         "buckets": len(points),
     }
 
@@ -421,13 +436,15 @@ def build(explanation, points, recovered_at=None, *, follow_up=False):
     if cut:
         sides.append((since, returned))
     kind = _direction(request["metric"], float(onset["delta"]))
+    rate = (explanation.result.get("series") or {}).get("unit") == "%"
+    few = change_points.FEW_ROWS if rate else 0
     transitions = []
     read = _sections(explanation, sides, bucket, follow_up)
     for i, ((left, right), (old, new, quality)) in enumerate(
         zip(sides, read, strict=True)
     ):
         came_back = follow_up or i > 0
-        earlier, after = _period(left, bucket), _period(right, bucket)
+        earlier, after = _period(left, bucket, few), _period(right, bucket, few)
         if not came_back:
             earlier, after = _titled(was, earlier), _titled(moved_to, after)
         step = {

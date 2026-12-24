@@ -484,6 +484,42 @@ def test_days_of_a_few_sessions_make_no_normal_range(
     assert [point["n"] for point in result["series"]["points"]][-2:] == [1, 1]
 
 
+def test_a_topic_does_not_rise_in_days_of_one_session(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Eleven days near 90%, then three with one resolved session each: the
+    page answers that they are too few to tell, not why it rose to 100%, and
+    still names a change of those days."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    steady = [(ago, 20, 17 if ago % 2 else 18) for ago in range(14, 3, -1)]
+    _seeded(observe_project, subject, now, [*steady, (3, 1, 1), (2, 1, 1), (1, 1, 1)])
+    body = _request(observe_project, subject.pk)
+    body.update(
+        start=(now - timedelta(days=14)).isoformat(), end=now.isoformat(), bucket="day"
+    )
+    switch = lanes.event(
+        "model",
+        "new",
+        now - timedelta(days=2),
+        "old → new",
+        "from span attribute model",
+        "new",
+        ramp=[{"t": now - timedelta(days=2), "share": 1.0}],
+    )
+
+    result, _ = _explained(_row(_start(auth_client, body)), monkeypatch, [switch])
+
+    assert result["change"]["onset"] is None and result["change"]["thin"] is True
+    assert result["verdict"]["headline"] == "Too few to tell"
+    assert result["verdict"]["sentence"] == (
+        "The Refund status resolution rate reads differently only on days with a "
+        "few readings each, too few to tell a change from chance."
+    )
+    assert result["family"] is None and result["odds"] is None
+    model = next(row for row in result["sources"] if row["source"] == "model")
+    assert model["event_id"] == switch["id"]
+
+
 def test_a_range_that_holds_nearly_any_rate_is_not_given(
     auth_client, observe_project, subject, monkeypatch
 ):

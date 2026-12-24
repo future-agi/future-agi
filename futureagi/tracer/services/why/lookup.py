@@ -612,14 +612,20 @@ def _series(project, queries: list[dict], plans: list[dict], topics: dict) -> li
 # ─── Timing ──────────────────────────────────────────────────────────────────
 def _onset(points, query: dict, plan: dict) -> dict | None:
     """The move inside the query's window: ``{t, direction, bucket}``, or
-    None when nothing moved there."""
+    None when nothing moved there. A rate moves by the same rule as in its
+    explanation: not in days (or hours) of a few readings."""
     if not points or len(points) < MIN_POINTS:
         return None
-    min_effect = 0.0
-    if query["metric"]["type"] == TOPIC_MEASURE:
-        if _measure_unit(query["metric"]["id"]) == "pct":
-            min_effect = MIN_RATE_EFFECT
-    found = change_points.detect(points, min_effect=min_effect)
+    min_effect, fewest = 0.0, 0
+    metric = query["metric"]
+    if metric["type"] == TOPIC_MEASURE:
+        if _measure_unit(metric["id"]) == "pct":
+            # A topic's rates are shares of 1, a series' are in percent.
+            points = [{**point, "value": 100 * point["value"]} for point in points]
+            min_effect, fewest = 100 * MIN_RATE_EFFECT, change_points.FEW_ROWS
+    elif series.unit_of(metric) == "%":
+        fewest = change_points.FEW_ROWS
+    found = change_points.detect(points, min_effect=min_effect, fewest=fewest)
     onset = found.get("onset") or {}
     if found.get("is_noise") or not onset.get("delta"):
         return None

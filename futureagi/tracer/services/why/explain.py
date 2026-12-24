@@ -1010,6 +1010,16 @@ def _too_wide(metric: str, bucket: str) -> str:
     )
 
 
+def _too_thin(metric: str, bucket: str) -> str:
+    """A rate whose only sign of a change is in days (or hours) of a few
+    readings, which its change points call ``thin``: why it is not told."""
+    name = f"{metric[:1].upper()}{metric[1:]}"
+    return (
+        f"{name} reads differently only on {bucket}s with a few readings each, "
+        "too few to tell a change from chance."
+    )
+
+
 def _verdict(
     kind,
     leads,
@@ -1481,6 +1491,11 @@ def explain(
         )
         chance = None if few else _chance(p)
         family = None if few else family
+    elif noise and change.get("thin"):
+        sentence = _too_thin(metric, bucket)
+        verdict.update(headline=TOO_FEW_TO_TELL, sentence=sentence)
+        checks[0].update(state=NOT_APPLICABLE, text=sentence)
+        chance = family = None
     elif noise and change.get("wide"):
         sentence = _too_wide(metric, bucket)
         verdict["sentence"] = sentence

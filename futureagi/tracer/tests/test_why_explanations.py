@@ -794,6 +794,36 @@ def test_hours_with_no_rows_are_no_evidence_that_a_rise_came_back():
     assert explanations.judge(rise, "hour", held, now) == (RECOVERED, hours[7])
 
 
+def test_a_rate_does_not_recover_in_three_days_of_one_session_each():
+    """A resolution rate fell from 90% to 56%. Three later days with one
+    resolved session each are three sessions, not a recovery; three days of
+    forty are, and so are many days of two that hold forty together."""
+    drop = {"change": _snapshot_change(before=90.0, after=56.0)}
+    down = [(56.0, 40), (54.0, 40), (58.0, 40), (55.0, 40), (57.0, 40)]
+
+    def judge(*later):
+        days = [*down, *later]
+        points = [
+            {"t": ONSET + timedelta(days=i), "value": value, "n": n}
+            for i, (value, n) in enumerate(days)
+        ]
+        now = ONSET + timedelta(days=len(days))
+        return explanations.judge(drop, "day", points, now, fewest=5)
+
+    back = ONSET + timedelta(days=5)
+    assert judge(*[(100.0, 1)] * 3) == (STILL_TRUE, None)
+    assert judge(*[(90.0, 40)] * 3) == (RECOVERED, back)
+    assert judge(*[(100.0, 2), (50.0, 2), (100.0, 2), (100.0, 2)] * 5) == (
+        RECOVERED,
+        back,
+    )
+    # Many days of one, and one of forty at the level it fell to: most of the
+    # sessions since are not back.
+    assert judge(*[(100.0, 1)] * 6, (56.0, 40), *[(100.0, 1)] * 6)[0] == STILL_TRUE
+    # A quiet day once it is back does not undo it.
+    assert judge(*[(90.0, 40)] * 4, (0.0, 1)) == (RECOVERED, back)
+
+
 @pytest.mark.django_db
 def test_a_change_that_came_back_inside_the_window_is_saved_recovered(observe_project):
     """The error rate rose from 10 to 30 at the onset and fell back a day
@@ -985,12 +1015,16 @@ def test_a_read_too_short_to_judge_leaves_the_truth_as_it_was(
     """A quiet project or eval has no point for an empty bucket. A recheck
     that reads no point, or fewer closed points than a recovery needs, is no
     evidence: a recovery on record keeps its status, its day and its check
-    time instead of turning back to still true."""
+    time instead of turning back to still true. Nor are a rate's hours of one
+    row each."""
     recovered_at = ONSET + timedelta(days=2)
     explanation = _explanation(
         observe_project,
         status=COMPLETED,
-        result={"change": _snapshot_change(before=30.0, after=10.0)},
+        result={
+            "change": _snapshot_change(before=30.0, after=10.0),
+            "series": {"unit": "%"},
+        },
         snapshot_at=END,
         truth_status=RECOVERED,
         truth_checked_at=END,
@@ -1006,16 +1040,21 @@ def test_a_read_too_short_to_judge_leaves_the_truth_as_it_was(
 
     monkeypatch.setattr(series, "build", build)
     # No point at all, then two closed hours still at the changed level and
-    # the open one.
+    # the open one, then five closed hours of one row each.
     hours = [now - timedelta(hours=hour, minutes=30) for hour in (2, 1, 0)]
-    for points in ([], [{"t": t, "value": 10.0, "n": 10} for t in hours]):
+    few = [now - timedelta(hours=hour, minutes=30) for hour in range(5, 0, -1)]
+    for points in (
+        [],
+        [{"t": t, "value": 10.0, "n": 10} for t in hours],
+        [{"t": t, "value": 0.0, "n": 1} for t in few],
+    ):
         short["points"] = points
         assert explanations.recheck(explanation, now=now) == RECOVERED
         explanation.refresh_from_db()
         assert explanation.truth_status == RECOVERED
         assert explanation.recovered_at == recovered_at
         assert explanation.truth_checked_at == END
-    assert len(reads) == 2
+    assert len(reads) == 3
 
 
 @pytest.mark.django_db

@@ -224,6 +224,43 @@ def test_a_saved_only_miss_reads_no_series_and_never_hides_the_timed_answer(
     assert kept.trips == trips + 1
 
 
+@pytest.mark.parametrize(
+    "metric, scale",
+    [
+        ({"type": "topic_measure", "id": "resolution_rate"}, 0.01),
+        ({"type": "system_metric", "id": "error_rate"}, 1),
+        ({"type": "eval_metric", "id": str(uuid4())}, 1),
+    ],
+)
+def test_a_rate_has_no_move_to_time_in_days_of_a_few_readings(now, metric, scale):
+    """A link to a number's changes finds a move by the rule its explanation
+    reads it by: forty sessions a day of which an eval scored one, or a
+    topic's three quiet days, are no change. The same days with forty readings
+    are."""
+    query = {"metric": metric, "start": now - timedelta(days=14), "end": now}
+    plan = {"bucket": "day", "end": now}
+
+    def onset(readings):
+        levels = [90, 91, 89, 90, 92, 88, 90, 91, 89, 90, 91]
+        days = [(level, 40) for level in levels] + [(100, readings)] * 3
+        points = [
+            {"t": now - timedelta(days=14 - i), "value": value * scale, "n": n}
+            for i, (value, n) in enumerate(days)
+        ]
+        return lookup._onset(points, query, plan)
+
+    assert onset(1) is None
+    assert onset(40)["t"] == now - timedelta(days=3)
+
+
+def test_a_topics_days_say_how_many_readings_they_hold(monkeypatch, now):
+    rows = [{"date": "2026-12-20", "sessions": 40, "readings": 2, "measure": 0.5}]
+    monkeypatch.setattr(analytics, "daily", lambda *_, **__: {"t1": rows})
+    plan = {"start": now - timedelta(days=14), "end": now}
+    [point] = lookup._daily(None, "want", ["t1"], plan, "eval:x")["t1"]
+    assert (point["value"], point["n"]) == (0.5, 2)
+
+
 def test_why_refs_looks_up_moved_rows_in_full_then_held_rows_saved_only(
     monkeypatch, now
 ):

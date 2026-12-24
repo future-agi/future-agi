@@ -380,6 +380,87 @@ def test_the_normal_band_leaves_out_points_from_the_onset_on():
     assert 49 < band["lo"] and band["hi"] < 52
 
 
+FEW = change_points.FEW_ROWS
+
+
+def counted(*days):
+    """A daily rate, ``(percent, rows)`` a day."""
+    return [
+        {"t": T0 + timedelta(days=i), "value": float(value), "n": n}
+        for i, (value, n) in enumerate(days)
+    ]
+
+
+STEADY = [(90, 40), (92, 40), (88, 40), (90, 40), (91, 40), (89, 40), (90, 40)]
+
+
+def test_a_rate_does_not_rise_in_three_days_of_one_session_each():
+    """Eleven days near 90%, then three holidays with one resolved session
+    each: three sessions are no change, and the answer is that they can't
+    tell, not that the rate rose to 100%."""
+    points = counted(*STEADY, *STEADY[:4], (100, 1), (100, 1), (100, 1))
+    # Each day counted alike, they read as one.
+    assert change_points.detect(points, largest=True)["onset"]["t"] == points[11]["t"]
+    result = change_points.detect(points, largest=True, fewest=FEW)
+    assert result["onset"] is None and result["is_noise"] is True
+    assert result["thin"] is True
+    [level] = result["segments"]
+    assert 89 < level["mean"] < 91
+    # The one level is of every day asked about.
+    assert (level["start"], level["end"]) == (points[0]["t"], points[-1]["t"])
+    # Without those days nothing was left untold.
+    assert "thin" not in change_points.detect(points[:11], largest=True, fewest=FEW)
+
+
+def test_a_change_is_read_from_its_settled_days():
+    down = [(56, 40), (55, 40), (58, 40), (54, 40), (57, 40)]
+    points = counted(*STEADY, *down, (100, 1), (0, 1), (100, 2))
+    result = change_points.detect(points, largest=True, fewest=FEW)
+    assert result["onset"]["t"] == points[7]["t"] and "thin" not in result
+    before, after = result["segments"]
+    assert before["mean"] == pytest.approx(90) and after["mean"] == pytest.approx(56)
+
+
+def test_a_rate_of_a_few_rows_every_day_moves_by_all_its_rows():
+    """Three sessions a day hold no settled day. Fifteen days of them on each
+    side are 45 sessions a side, which can tell a drop, and the levels are the
+    sessions' own. Four days a side are not."""
+    before = [(100, 3), (67, 3), (100, 3), (100, 3), (67, 3)]
+    after = [(0, 3), (33, 3), (0, 3), (33, 3), (0, 3)]
+    points = counted(*before * 3, *after * 3)
+    result = change_points.detect(points, largest=True, fewest=FEW)
+    assert result["onset"]["t"] == points[15]["t"]
+    was, now = (segment["mean"] for segment in result["segments"])
+    assert was == pytest.approx(87, abs=0.5) and now == pytest.approx(13, abs=0.5)
+    assert result["onset"]["delta"] == pytest.approx(now - was)
+    short = change_points.detect(counted(*before, *after), largest=True, fewest=FEW)
+    assert short["onset"] is None and short["thin"] is True
+
+
+def test_days_of_a_few_rows_can_say_together_that_a_busy_topic_moved():
+    points = counted(*STEADY, *[(33, 3), (0, 3), (33, 3), (0, 3)] * 5)
+    result = change_points.detect(points, largest=True, fewest=FEW)
+    assert result["onset"]["t"] == points[7]["t"]
+    assert result["segments"][1]["mean"] == pytest.approx(16.5, abs=0.5)
+    # Not when it is a few rows among many that read otherwise.
+    mixed = counted((0, 1), (0, 1), (0, 1), (0, 1), (0, 1), (0, 1), *STEADY, *STEADY)
+    result = change_points.detect(mixed, largest=True, fewest=FEW)
+    assert result["is_noise"] is True and result["thin"] is True
+
+
+def test_a_side_of_only_days_of_a_few_rows_is_not_told_from_the_other():
+    at = T0 + timedelta(days=7)
+    for value in (100, 90):
+        points = counted(*STEADY, *[(value, 1)] * 4)
+        result = change_points.split_at(points, at, fewest=FEW)
+        assert result["onset"] is None and result["thin"] is True, value
+    held = change_points.split_at(counted(*STEADY, *STEADY), at, fewest=FEW)
+    assert held["is_noise"] is True and "thin" not in held
+    # A side that is short however many rows a day has is only short.
+    short = change_points.split_at(counted(*STEADY, (90, 40)), at, fewest=FEW)
+    assert short["is_noise"] is True and "thin" not in short
+
+
 def test_series_reads_are_bounded():
     start = datetime(2026, 11, 1, tzinfo=UTC)
     end = start + timedelta(days=7)
