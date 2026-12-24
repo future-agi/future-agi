@@ -105,6 +105,7 @@ export default function ImageWorldForm({
   const review = useReviewImageWorld();
   const savingSection = review.isPending ? review.variables.section : null;
   const build = useBuildImageWorld();
+  const buildSent = useRef(false);
   // Stays busy once accepted: this page is about to be replaced by the new environment.
   const starting = build.isPending || build.isSuccess;
   const busy =
@@ -183,7 +184,8 @@ export default function ImageWorldForm({
   };
 
   const buildEnvironment = () => {
-    if (!world?.id || !canBuild) return;
+    if (!world?.id || !canBuild || buildSent.current) return;
+    buildSent.current = true;
     build.mutate(
       { id: world.id, name: getValues("worldName").trim() },
       {
@@ -191,6 +193,9 @@ export default function ImageWorldForm({
           navigate(
             paths.dashboard.simulate.environments.detail(created.job.job_id),
           ),
+        onSettled: () => {
+          buildSent.current = false;
+        },
       },
     );
   };

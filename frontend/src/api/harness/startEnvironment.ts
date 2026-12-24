@@ -48,6 +48,7 @@ export function useStartAdaptation() {
   return useMutation<StartedEnvironment, unknown, AdaptationRequest>({
     mutationFn: (request) => createHarnessAdaptation(request),
     onSuccess: () => refreshEnvironmentLists(queryClient),
+    networkMode: "always",
     meta: { errorHandled: true },
   });
 }
@@ -58,6 +59,7 @@ export function useStartCustomization() {
   return useMutation<StartedEnvironment, unknown, CustomizationRequest>({
     mutationFn: (request) => createHarnessCustomization(request),
     onSuccess: () => refreshEnvironmentLists(queryClient),
+    networkMode: "always",
     meta: { errorHandled: true },
   });
 }
@@ -68,6 +70,7 @@ export function useBuildImageWorld() {
   return useMutation<StartedEnvironment, unknown, ImageWorldBuildRequest>({
     mutationFn: ({ id, name }) => buildImageWorld(id, { name }),
     onSuccess: () => refreshEnvironmentLists(queryClient),
+    networkMode: "always",
     meta: { errorHandled: true },
   });
 }

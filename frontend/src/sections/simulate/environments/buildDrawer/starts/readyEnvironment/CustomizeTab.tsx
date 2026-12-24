@@ -39,13 +39,15 @@ export default function CustomizeTab({ world }: { world: ReadyWorld }) {
   const sources = useBuildSources();
   const starting = useStartCustomization();
   const submitting = starting.isPending || starting.isSuccess;
+  const sent = useRef(false);
   // Retry an unchanged request; edits to the text or sources start a new request.
   const submission = useRef<{ signature: string; key: string } | null>(null);
   const described = Boolean(change || sources.selection);
   const ready = canEdit && described && !sources.blocked && !submitting;
 
   const build = () => {
-    if (submitting) return;
+    if (submitting || sent.current) return;
+    sent.current = true;
     const request = buildCustomizationRequest(world, change, sources.selection);
     const signature = JSON.stringify(request);
     if (submission.current?.signature !== signature) {
@@ -60,6 +62,9 @@ export default function CustomizeTab({ world }: { world: ReadyWorld }) {
           }),
         onError: (failure) => {
           if (isKeyConflict(failure)) submission.current = null;
+        },
+        onSettled: () => {
+          sent.current = false;
         },
       },
     );

@@ -103,7 +103,10 @@ export default function StartHeldOutForm({
           <Controller
             control={control}
             name="trials"
-            render={({ field: { ref, onChange, ...field } }) => (
+            render={({
+              field: { ref, onChange, ...field },
+              fieldState: { error },
+            }) => (
               <TextField
                 {...field}
                 inputRef={ref}
@@ -116,6 +119,8 @@ export default function StartHeldOutForm({
                     Math.max(1, Math.min(3, Number(e.target.value) || 1)),
                   )
                 }
+                error={Boolean(error)}
+                helperText={error?.message}
                 sx={{ width: 100 }}
               />
             )}

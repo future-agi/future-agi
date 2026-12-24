@@ -62,6 +62,7 @@ const CreateNewAgentDefinitionView = () => {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const create = useCreateAgentDefinition({
+    networkMode: "always",
     onSuccess: (response) =>
       enqueueSnackbar(response.data?.message || "Agent created successfully!", {
         variant: "success",

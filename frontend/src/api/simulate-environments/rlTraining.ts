@@ -169,8 +169,7 @@ export function useRlTrainingRunDetail(
       getRlTrainingRunDetail(environmentId as string, runRef as string, {
         signal,
       }),
-    enabled:
-      Boolean(environmentId && runRef) && (options?.enabled ?? true),
+    enabled: Boolean(environmentId && runRef) && (options?.enabled ?? true),
     retry: false,
     meta: { errorHandled: true },
   });
@@ -211,7 +210,6 @@ export function useStartRlHeldOutEvaluation(environmentId: string | undefined) {
         queryKey: rlTrainingKeys.tab(environmentId),
       });
     },
-    meta: { errorHandled: true },
   });
 }
 
@@ -220,7 +218,9 @@ export function useRlCompare(
   params: { runs?: string; checkpoints?: string; run?: string },
   options?: { enabled?: boolean },
 ) {
-  const hasSelection = Boolean(params.runs || (params.checkpoints && params.run));
+  const hasSelection = Boolean(
+    params.runs || (params.checkpoints && params.run),
+  );
   return useQuery({
     queryKey: rlTrainingKeys.tabRead(environmentId, "compare", params),
     queryFn: ({ signal }) =>

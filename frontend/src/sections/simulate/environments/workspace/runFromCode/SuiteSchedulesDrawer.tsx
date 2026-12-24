@@ -24,7 +24,6 @@ import {
   type ScheduleCadence,
   type SuiteSchedule,
 } from "src/api/simulate-environments/suiteSchedules";
-import { getApiErrorText } from "src/utils/apiError";
 
 import SideDrawer from "../../components/SideDrawer";
 import {
@@ -34,9 +33,6 @@ import {
   pad,
   runResultLabel,
 } from "./suiteSchedules.copy";
-
-const errorMessage = (error: unknown, fallback: string): string =>
-  getApiErrorText(error) || fallback;
 
 function History({ envId, scheduleId }: { envId: string; scheduleId: string }) {
   const { data, isLoading } = useSuiteScheduleHistory(envId, scheduleId);
@@ -269,9 +265,7 @@ function CreateForm({
         }
       />
       {create.isError && (
-        <Alert severity="error">
-          {errorMessage(create.error, SCHEDULE_COPY.saveError)}
-        </Alert>
+        <Alert severity="error">{SCHEDULE_COPY.saveError}</Alert>
       )}
       <Stack direction="row" spacing={1} justifyContent="flex-end">
         <Button size="small" onClick={onDone}>

@@ -130,11 +130,17 @@ export const useCreateAgentDefinitionVersion = ({
  * @param {{
  *   onSuccess?: (response: AgentCreated) => void,
  *   onError?: (error: Error) => void,
+ *   networkMode?: import("@tanstack/react-query").NetworkMode,
  * }} [options]
  * @returns {import("@tanstack/react-query").UseMutationResult<AgentCreated, Error, import("src/generated/api-contracts/api.schemas").AgentDefinitionCreateRequestApi>}
  */
-export const useCreateAgentDefinition = ({ onSuccess, onError } = {}) => {
+export const useCreateAgentDefinition = ({
+  onSuccess,
+  onError,
+  networkMode,
+} = {}) => {
   return useMutation({
+    networkMode,
     mutationFn: (payload) =>
       axios.post(endpoints.agentDefinitions.create, payload),
     // Creation may have committed before its response failed.

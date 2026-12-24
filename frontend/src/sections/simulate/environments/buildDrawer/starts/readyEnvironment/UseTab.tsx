@@ -192,10 +192,7 @@ export default function UseTab({
                 disabled={submitting}
                 lockedBenchmark={lockedBenchmark}
                 conversationOnly={chatEndpoint}
-                onPair={(worldTool: string, agentTool: string | null) => {
-                  starting.reset();
-                  pair(worldTool, agentTool);
-                }}
+                onPair={pair}
                 onOtherWorld={onOtherWorld}
               />
             )}
@@ -246,10 +243,7 @@ export default function UseTab({
               world={world}
               suite={suite}
               disabled={submitting}
-              onChange={(id) => {
-                setSuiteId(id);
-                starting.reset();
-              }}
+              onChange={setSuiteId}
             />
             <Box flex={1} />
             <StartButtons

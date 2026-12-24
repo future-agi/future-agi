@@ -7,6 +7,7 @@ import type { AgentVersionCreateResponseApi } from "src/generated/api-contracts/
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useCreateAgentDefinitionVersion } from "src/api/agent-definition/agent-definition-version";
 import { getApiErrorData } from "src/utils/apiError";
+import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 import { getAgentFormValues, type AgentVersionDetails } from "./common";
 import { agentDefinitionEventFields } from "./agentDefinitionEventFields";
 import {
@@ -87,11 +88,14 @@ const firstMessage = (details: unknown, key: string): string => {
 };
 
 const saveErrorMessage = (saveError: unknown): string => {
-  const { error, details } = getApiErrorData(saveError);
-  return (
-    (typeof error === "string" && error) ||
-    firstMessage(details, "non_field_errors") ||
-    "Failed to update agent definition. Please try again."
+  const refusal = getApiErrorData(saveError);
+  const reason =
+    (typeof refusal.error === "string" && refusal.error) ||
+    firstMessage(refusal.details, "non_field_errors");
+  return getInlineActionErrorMessage(
+    { ...refusal, result: reason },
+    "Failed to update agent definition. Please try again.",
+    { allowPermissionDenied: true },
   );
 };
 

@@ -26,7 +26,10 @@ function mintErrorMessage(error: unknown): string {
 
 export default function TrainerKeyMint({ envId }: { envId: string }) {
   // Nothing keeps the secret once the drawer closes.
-  const mint = useCreateTrainerKey(envId, { gcTime: 0 });
+  const mint = useCreateTrainerKey(envId, {
+    gcTime: 0,
+    networkMode: "always",
+  });
   // A secret is shown once, so the last one stays while another is minted, and if that fails.
   const [mintedKey, setMintedKey] = useState<TrainerKey | null>(null);
 

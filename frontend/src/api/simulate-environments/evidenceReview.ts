@@ -443,8 +443,8 @@ const isError = (status: unknown) =>
 // does, else its id.
 const sessionTitle = (row: Row) =>
   isSideUnavailable(row, "first_message")
-    ? (str(row.session_name) ?? String(row.session_id ?? row.id))
-    : (oneLine(str(row.first_message)) ?? str(row.session_name) ?? "");
+    ? str(row.session_name) ?? String(row.session_id ?? row.id)
+    : oneLine(str(row.first_message)) ?? str(row.session_name) ?? "";
 
 export const toObserveRow = (kind: ObserveKind, row: Row): ObserveRow => {
   if (kind === "session")
@@ -593,6 +593,7 @@ export async function fetchObservePage({
 // lower bound.
 export function useCountObserveRows() {
   return useMutation({
+    networkMode: "always",
     meta: { errorHandled: true },
     mutationFn: async (list: {
       kind: ObserveKind;

@@ -111,7 +111,6 @@ export default function ScenarioDetailDrawers({
         onClose={() => setEditing(null)}
         row={editing}
         onSave={saveScenario}
-        saveBlocked={amend.isPending}
         scenarioEditing={pageData.scenarioEditing}
         noiseOptions={noiseOptions}
         levelLabels={pageData.levelLabels}

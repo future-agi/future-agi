@@ -72,7 +72,6 @@ function ScenarioEditorForm({
   onClose,
   row,
   onSave,
-  saveBlocked = false,
   scenarioEditing,
   noiseOptions = [],
   levelLabels = {},
@@ -280,7 +279,7 @@ function ScenarioEditorForm({
     }));
 
   const save = async () => {
-    if (!changes.length || saving || saveBlocked) return;
+    if (!changes.length || saving) return;
     setSaveError("");
     setFaultProblems([]);
     setSaving(true);
@@ -450,7 +449,9 @@ function ScenarioEditorForm({
             multiline
             minRows={2}
             value={testsEditable ? draft.tests || "" : draft.tests || "—"}
-            InputLabelProps={testsEditable ? { shrink: true } : readOnlyLabelProps}
+            InputLabelProps={
+              testsEditable ? { shrink: true } : readOnlyLabelProps
+            }
             InputProps={testsEditable ? undefined : readOnlyInputProps}
             onChange={(event) => {
               if (testsEditable) set("tests")(event.target.value);
@@ -484,7 +485,9 @@ function ScenarioEditorForm({
                   .map((item) => item.label)
                   .filter(Boolean)}
                 disabled={!canEdit("negative_controls")}
-                onChange={(nextControls) => set("negativeControls")(nextControls)}
+                onChange={(nextControls) =>
+                  set("negativeControls")(nextControls)
+                }
               />
             </>
           )}
@@ -516,7 +519,9 @@ function ScenarioEditorForm({
                     width={13}
                     sx={{ color: "text.tertiary", flexShrink: 0 }}
                   />
-                  <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                  <Typography
+                    sx={{ typography: "s1", color: "text.secondary" }}
+                  >
                     <Box
                       component="span"
                       sx={{
@@ -732,7 +737,6 @@ function ScenarioEditorForm({
             disabled={
               !changes.length ||
               saving ||
-              saveBlocked ||
               (changes.some((change) => change.field === "negative_controls") &&
                 hasInvalidNegativeControls(draft.negativeControls || []))
             }
@@ -781,8 +785,6 @@ ScenarioEditorForm.propTypes = {
   row: SCENARIO_SHAPE.isRequired,
   // ({ changes, rework }) => Promise<{ refused, failed }>
   onSave: PropTypes.func,
-  // True while another scenario change is still being saved.
-  saveBlocked: PropTypes.bool,
   // The server's editability block; gates which fields are writable.
   scenarioEditing: PropTypes.shape({
     editable_fields: PropTypes.arrayOf(PropTypes.string),

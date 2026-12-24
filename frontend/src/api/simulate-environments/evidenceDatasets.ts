@@ -127,6 +127,7 @@ async function matchingRowIds(
 
 export function useMatchingRowIds() {
   return useMutation({
+    networkMode: "always",
     meta: { errorHandled: true },
     mutationFn: ({
       datasetId,

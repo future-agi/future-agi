@@ -13,6 +13,7 @@ export const useDownloadKnowledgeBaseFile = () =>
       return response.data;
     },
     retry: false,
+    meta: { errorHandled: true },
   });
 
 // The knowledge base list every picker reads. It comes from the picker route,

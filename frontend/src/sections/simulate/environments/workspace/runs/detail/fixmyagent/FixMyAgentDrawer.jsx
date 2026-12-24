@@ -53,7 +53,7 @@ function rerunErrorMessage(error) {
   const statusCode = getApiErrorStatus(error);
   if (statusCode === 402 || statusCode === 403) {
     return (
-      getApiErrorText(error) ||
+      getApiErrorText(error, ["message"]) ||
       "Insufficient credits or usage limit reached to re-run analysis."
     );
   }

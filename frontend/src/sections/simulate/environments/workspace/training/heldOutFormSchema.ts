@@ -7,7 +7,7 @@ export const heldOutFormSchema = z
   .object({
     checkpoint: required("Checkpoint ID"),
     trains: z.enum(["model", "agent"]),
-    trials: z.number(),
+    trials: z.number().int("Enter a whole number."),
     baseUrl: required("Policy endpoint base URL"),
     model: z.string().trim(),
     apiKey: required("Policy API key"),

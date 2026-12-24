@@ -74,6 +74,7 @@ export function useLivekitCheck({
 }: LivekitCredentials) {
   const { mutate, variables, data, isPending } = useMutation({
     mutationFn: checkLivekitCredentials,
+    networkMode: "always",
     // Its variables hold a secret: drop them once nothing observes it.
     gcTime: 0,
   });

@@ -13,6 +13,7 @@ export function useImageWorldToResume(id: string | null) {
     retry: false,
     staleTime: Infinity,
     gcTime: 0,
+    networkMode: "always",
     meta: { errorHandled: true },
   });
 }
@@ -33,6 +34,7 @@ export function useReviewImageWorld() {
       personal_data_actions,
     }: ImageWorldReview) =>
       reviewImageWorld(id, { section, approved, personal_data_actions }),
+    networkMode: "always",
     meta: { errorHandled: true },
   });
 }

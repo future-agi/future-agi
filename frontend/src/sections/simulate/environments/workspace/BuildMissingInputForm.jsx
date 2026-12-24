@@ -62,7 +62,8 @@ function readRefusal(error, fields) {
   };
 }
 
-const inputName = (field) => `inputs.${field.key}`;
+const inputName = ({ key }) =>
+  `inputs.${key.replace(/\W/g, (char) => `$${char.charCodeAt(0)}`)}`;
 
 export default function BuildMissingInputForm({
   envId,
@@ -196,7 +197,6 @@ export default function BuildMissingInputForm({
   return (
     <Box
       component="form"
-      noValidate
       onSubmit={submit}
       data-testid="build-missing-input-form"
       sx={{
