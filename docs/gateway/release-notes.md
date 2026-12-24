@@ -7,31 +7,27 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
-### Analytics counts requests without a stored log in every tab
+### A wrong provider key is noticed in more cases
 
-- While request logging is off, the gateway counts a request and stores no log.
-  The header, Usage and the overview counted those requests already. Cost,
-  Latency, Errors and Models read the stored logs only, so they showed less than
-  the header above them. They now count all requests.
-- The gateway counts by model, provider and key. In any other grouping, requests
-  without a stored log are in the group "unknown", and a line says how many.
-- Percentiles still need stored logs. The Latency tab says how many requests
-  they are from. Where no log is stored, they read "—" and not 0 ms.
+- Hugging Face lists its models for any key. The gateway's backend now asks
+  Hugging Face about the key itself, when a new key is typed on the Providers
+  page and in the connection test. Before, a wrong key read "Connected".
+- xAI answers a wrong key with status 400. It is now reported as a refused key,
+  like the 401 of the other providers. A refused Deepgram key is reported so too.
+- When a saved key is replaced on the Providers page, Save waits up to 10 seconds
+  for the provider's answer about the new one.
+- A provider that is only named `openrouter`, with an address of its own, is no
+  longer asked about a new key at OpenRouter's path.
 
-In the API, `cost-breakdown` has the new field `unstored_requests`,
-`error-breakdown` has `unstored_errors`, `latency-stats` has
-`summary.stored_requests`, and each row of `model-comparison` has
-`stored_requests`. In `latency-stats`, the minimum, the maximum and the
-percentiles are `null` for a period with requests and no stored log, and so is
-`guardrail_trigger_rate` for such a model in `model-comparison`.
+Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
+`test_the_connection_test_asks_hugging_face_about_the_key`,
+`test_a_400_of_xai_is_a_refusal_only_when_it_names_the_key`,
+`test_an_own_address_named_openrouter_is_not_asked_about_the_key`,
+`AddProviderDialog.refusedKey.test.jsx`.
 
-Proof: `test_every_tab_agrees_with_the_overview`,
-`test_the_average_counts_all_and_the_percentiles_the_stored`,
-`unstoredNote.test.jsx`, GW-E2E-089.
-
-**Who notices:** organizations that turned request logging off, for a part of
-the period or all of it. **What to do:** nothing. API callers that calculate
-with the latency fields should expect `null`.
+**Who notices:** admins who add or replace a provider key. **What to do:** where
+the backend may only reach listed hosts, allow `huggingface.co` beside
+`router.huggingface.co`, or the key is saved without this check.
 
 ### The Webhooks page says when nothing is sent
 
@@ -147,9 +143,12 @@ each batch that has to run.
   and responses along.
 - The app's `hard_erase_organization` command removes the organization's files
   and responses from the gateway too, and needs a running gateway for it. When
-  the gateway does not confirm, the organization stays, and the command says why.
-  Files and responses that the gateway had removed by then are gone: run the
-  command again to finish. `--skip-gateway` is for an install that has no gateway.
+  the gateway does not confirm, the organization stays, and the command gives the
+  gateway's reason. Files and responses that the gateway had removed by then are
+  gone, and people may have to sign in to the MCP server again: run the command
+  again to finish. `--skip-gateway` is for an install that has no gateway.
+- For an hour after that the gateway takes no new file of the organization, with
+  Redis on every replica.
 - The command calls the gateway with `AGENTCC_ADMIN_TOKEN`. A Standalone install
   without that value in its `.env` makes a new one at every start, which the
   command cannot know: set it and restart first.
@@ -166,6 +165,11 @@ each batch that has to run.
     -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
     app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
   ```
+- A file or a response that got damaged on the disk answers 410 with
+  `file_damaged` or `response_damaged`, and the log names its record. After the
+  next start of the gateway it answers 404. A damaged response is deleted 24
+  hours after it was written. A damaged file stays: after that start only you
+  can delete it, from `files/unreadable`.
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
@@ -179,6 +183,9 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestDirStore_ARestartKeepsResponses`,
 `TestDirStore_OneOrganizationTakesHalfAtMost`,
 `TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
+`TestDirStore_ADamagedAnswerLeavesTheDiskAfterItsTime`,
+`TestAServingGatewayRemovesExpiredResponsesFromTheDisk`,
+`TestStateDirNeverSendsACutOffFile`, `TestStateDirNeverSendsACutOffResponse`,
 `TestStateDirDownloadIsNotReadIntoMemory`,
 `TestStateDirKeepsFilesAndResponsesOverARestart`,
 `TestARunningGatewayKeepsItsStateFolderToItself`,
@@ -187,8 +194,10 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestStoredContentInAFolderTheGatewayCouldNotUse`,
 `TestStoredContentWithAFileTheStartCouldNotRead`,
 `TestStoredContentIsTakenAgainAfterAResume`,
+`TestRedisStore_NoReplicaTakesFilesOfARemovedOrganization`,
 `test_hard_erase_organization_needs_the_gateway`,
-`test_hard_erase_organization_asks_the_database_before_the_gateway`.
+`test_hard_erase_organization_asks_the_database_before_the_gateway`,
+`test_hard_erase_organization_tells_a_later_fault_from_a_failed_commit`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.
@@ -239,6 +248,32 @@ do:** get a plan that includes the feature, or leave the setting off.
 Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
 `test_csv_keeps_its_first_columns_and_adds_only_declared_properties`,
 `test_json_holds_the_agent_the_key_and_the_custom_properties`
+
+### Analytics counts requests without a stored log in every tab
+
+- While request logging is off, the gateway counts a request and stores no log.
+  The header, Usage and the overview counted those requests already. Cost,
+  Latency, Errors and Models read the stored logs only, so they showed less than
+  the header above them. They now count all requests.
+- The gateway counts by model, provider and key. In any other grouping, requests
+  without a stored log are in the group "unknown", and a line says how many.
+- Percentiles still need stored logs. The Latency tab says how many requests
+  they are from. Where no log is stored, they read "—" and not 0 ms.
+
+In the API, `cost-breakdown` has the new field `unstored_requests`,
+`error-breakdown` has `unstored_errors`, `latency-stats` has
+`summary.stored_requests`, and each row of `model-comparison` has
+`stored_requests`. In `latency-stats`, the minimum, the maximum and the
+percentiles are `null` for a period with requests and no stored log, and so is
+`guardrail_trigger_rate` for such a model in `model-comparison`.
+
+Proof: `test_every_tab_agrees_with_the_overview`,
+`test_the_average_counts_all_and_the_percentiles_the_stored`,
+`unstoredNote.test.jsx`, GW-E2E-089.
+
+**Who notices:** organizations that turned request logging off, for a part of
+the period or all of it. **What to do:** nothing. API callers that calculate
+with the latency fields should expect `null`.
 
 ### Batches and the tool catalogue: answers that match what happened
 
@@ -1120,6 +1155,84 @@ opt-out for a rolling upgrade from a release that cannot read `enc::`; before
 rolling back to such a release, set it and run
 `python manage.py encrypt_provider_credentials --reverse`.
 
+### Response cache: a stored answer goes only to a request that asks the same
+
+- The exact cache compares the whole request. It had left out some settings,
+  such as `reasoning_effort`, `top_k`, `stop`, `presence_penalty`,
+  `frequency_penalty`, `logit_bias`, `functions`, `function_call`,
+  `web_search_options` and any field that the gateway does not know, so a request
+  could get the answer to one that differed only in those. All of them count now,
+  and so do a provider named in the model (`a/gpt-5.5` and `b/gpt-5.5`), `provider`,
+  `models`, `route`, `plugins`, `transforms`, a provider lock
+  (`x-agentcc-provider-lock`), the provider that a conditional route chose and
+  the `fallback` section of `x-agentcc-config`.
+  Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier` and
+  `prompt_cache_key` are left out.
+- The semantic tier of a self-hosted gateway (`cache.semantic`) no longer answers
+  from a similar question. The last user message must have the same words in the
+  same order. Only letter case, runs of spaces, and one `.`, `,`, `;` or `:`
+  directly after a word are ignored, so "US" and "us" match, and "It is ready?"
+  and "It is ready." do not. Indentation is a run of spaces: the same code
+  indented by two and by four spaces matches.
+- `cache.semantic.threshold` is accepted and has no effect. A semantic hit
+  reports the similarity `1.0000`.
+- A `/v1/completions` request with a list of prompts is not cached on an
+  OpenAI-compatible provider. It could share an entry with the one prompt that
+  the joined list spells.
+- A cost cap can lower the output limit of a call
+  (`x-agentcc-max-tokens-clamped`). A cost cap, a budget or the organization's
+  own limit for the model can also set one on a call that has none. The answer is
+  then stored only when every choice ended with `stop`. Before, the same request
+  without that limit could get an answer that the limit cut.
+- `/v1/completions` and `/v1/chat/completions` still share an entry when the
+  prompt is the only message and the settings are equal. Each gets the answer in
+  the shape of its own endpoint, also through an OpenAI-compatible provider.
+  There, a completion without `max_tokens` shares no entry with chat, because the
+  provider's default limit for that endpoint can be a few tokens.
+- Entries stored before the upgrade are not read, except under a caller's own
+  key. They expire as before.
+- Known limit: when an organization lowers its output limit for a model, longer
+  answers stored before the change are served until they expire.
+- Known limit: under an output limit that the gateway set or lowered, an answer
+  with a tool call is not stored. The Gemini adapter reports a tool call that
+  the limit cut as complete.
+- Known limit: when a call without `max_tokens` falls back to an Anthropic or a
+  Bedrock model, the gateway sends a limit of 4,096 tokens there. An answer that
+  this limit cut is stored.
+- A caller's own key (`x-agentcc-cache-key`) works as before: the request is not
+  mixed into it, so requests that send the same key share an entry. One
+  exception is new: on an OpenAI-compatible provider, a `/v1/completions` request
+  without `max_tokens` does not share it with chat.
+
+Proof: `TestResponseCacheKeyCoversEverySetting`,
+`TestResponseCacheTextMatchKeepsTheQuestion`,
+`TestCacheKeyDecidesEveryRequestField`,
+`TestCacheKeyDecidesEveryRoutingOption`, `TestCacheKeyOfExtraFields`,
+`TestTextToken`, `TestBackendMatrix_OnlyTheSameTextHits`,
+`TestBackendMatrix_OldEntryIsNeverServed`,
+`TestRemoteBackendsCheckTheEntryTheyGet`, `TestOldKeyIsNeverRead`,
+`TestSemanticCacheOrgThresholdHasNoEffect`, `TestResponseCacheKeepsProvidersApart`,
+`TestResponseCacheKeepsNamedProvidersApart`,
+`TestResponseCacheKeepsAConnectedAccountApart`,
+`TestResponseCacheKeepsTheProviderOfASentKeyApart`,
+`TestResponseCacheSharesAnAliasWithItsModel`,
+`TestNativeCompletionWithoutALimitIsKeptFromChat`,
+`TestResponseCacheKeepsLocksAndRulesApart`,
+`TestResponseCacheKeepsTheLockOfAQueuedJob`,
+`TestResponseCacheKeepsCompletionPromptListsApart`,
+`TestResponseCacheHitsAcrossBalancedProviders`,
+`TestResponseCacheKeepsOpenRouterFieldsApart`,
+`TestResponseCacheLeavesOutCallsWithALoweredLimit`,
+`TestResponseCacheLeavesOutMessagesWithALoweredLimit`,
+`TestResponseCacheLeavesOutCallsLimitedByAStrictBudget`,
+`TestResponseCacheKeepsCompleteAnswersUnderTheOrgModelLimit`,
+`TestResponseCacheHitKeepsTheShapeOfTheEndpoint`,
+`TestChatCacheHitFromNativeCompletion`.
+
+**Who notices:** organizations with the response cache on. They get fewer hits,
+and none just after the upgrade. **What to do:** nothing, or remove
+`threshold` from `cache.semantic`.
+
 ### The memory response cache has a limit in bytes
 
 - The `memory` cache backend removed old replies by count only, 10,000 by
@@ -1587,6 +1700,27 @@ Proof: `TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure`,
 `TestAccountPoolFailoverPastTheDeadlineCoolsOnlyTheCalledAccount`,
 `TestCallerDeadlineOnRequestStoresDoesNotOpenTheSharedBreaker`,
 `TestHungRedisOpensTheBreakerForRequestStores`.
+
+### Streams on `/v1/completions` that end early are counted as on chat
+
+- A stream on `/v1/completions` that ends before the provider has sent its usage
+  is now included in usage, spend and limits, as one on chat is: on an estimate
+  of the prompt and of the text that had arrived. The request log marks it
+  `usage_estimated`. A stream that ends before its first words is not estimated.
+- The same holds for a provider that sends no usage at all. The stream then ends
+  with the estimate: on the usage piece for a caller that asked for usage, and
+  on the last piece of the answer for one that did not.
+
+Proof: `TestStreamCutShortIsPricedFromItsOutput`,
+`TestStreamItsCallerLeavesIsPricedFromItsOutput`,
+`TestStreamWithoutUsageIsPricedFromItsOutput`,
+`TestScopedKeyBudgetCountsABYOKChatStreamWithNoUsage`,
+`TestScopedKeyBudgetDoesNotCountAStreamThatBroughtNothing`.
+
+**Who notices:** organizations whose clients stream from `/v1/completions` and
+often stop early: their usage and spend may rise, and these calls count toward
+budgets and toward limits on tokens per minute.
+**What to do:** nothing. Review the limits of such clients if needed.
 
 ### Provider failures name their cause class
 
@@ -4195,8 +4329,8 @@ asked. The `agentcc` 1.0.0 and `@agentcc/client` 1.0.0 SDKs never set
 `usage` stream event carry it. Two limits: a provider stream that never
 sends a `finish_reason` gives a client that did not ask no usage, because no
 chunk can carry it; and on `/v1/completions` a client that did not ask gets
-the usage when the provider sends it. Before, every chat stream ended with
-two chunks with
+the usage, or the gateway's estimate when the provider sends none. Before,
+every chat stream ended with two chunks with
 empty `choices` (the provider's usage chunk and the gateway's own final
 chunk), whatever the request asked, and the OpenAI SDK loop raised
 `IndexError` in Python or `TypeError` in TypeScript at the end of every
@@ -4722,9 +4856,9 @@ session id. Every result a call returns carries
   whole organization's calls; anyone else, and a workspace-bound API key,
   reads only the calls made as that user. The same rule covers one call
   (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
-  and the arguments and result shown on an approval
-  (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls tab
-  shows them.
+  and the arguments, their hash (`args_hash`) and the result shown on an
+  approval (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls
+  tab shows the calls.
 
 **N17. Apps from the connector catalogue.** The gateway ships a catalogue
 of apps (`agentcc-gateway/catalog/connectors`), and the Integrations page
@@ -5797,17 +5931,6 @@ neither served nor named is dropped, as before.
 - **A cached answer is not rate-limited** (C66). An answer served from the
   response cache is not counted against, or refused by, any rate limit: the
   cache answers before the rate limit is checked.
-- **A cache hit on `/v1/completions` through an OpenAI-compatible provider
-  is answered 500.** Such a provider gets the legacy request as written.
-  Its answer is stored, but a later request that hits the entry is answered
-  500 `internal_error` ("no response from provider") without calling the
-  upstream, and without the cached answer. Entries are keyed by the chat
-  form of the request, not by its route, so an entry a matching
-  `/v1/chat/completions` request stored is hit the same way. A
-  `/v1/completions` request translated for any other provider is served
-  from the cache. This needs a response cache the gateway's operator turned
-  on and an organization that turned its own on; the hosted gateway's cache
-  is off (H2).
 - **An organization's settings reach the other replicas at their next
   sync.** A change saved in the console is pushed to one gateway replica,
   which applies it at once. Additive or relaxing changes reach every other

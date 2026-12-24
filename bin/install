@@ -35,9 +35,12 @@
 #                                      # notify/download also supported; default off
 #                                      # apply: 6-hour checks, 02:00-06:00 UTC,
 #                                      # cold-backup downtime; host tools required
-#   ./bin/install --with-omega         # layer the matching Omega overlay and
-#                                      # enable profiles omega, omega-console-bundle,
-#                                      # and omega-ee in COMPOSE_FILE / COMPOSE_PROFILES
+#   ./bin/install --with-omega         # add Omega: checks first that its images
+#                                      # and key files are there (nothing changes
+#                                      # when one is missing), makes the keys, then
+#                                      # records the Omega overlay and its profiles
+#                                      # in COMPOSE_FILE / COMPOSE_PROFILES
+#                                      # (deploy/README.md)
 #   ./bin/install --no-telemetry       # turn deployment telemetry off
 #                                      # (FUTURE_AGI_TELEMETRY_DISABLED=true
 #                                      # in .env;
@@ -243,6 +246,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/bin/lib/build-local.sh"
 # shellcheck source=lib/images.sh
 . "$ROOT/bin/lib/images.sh"
+# shellcheck source=lib/omega.sh
+. "$ROOT/bin/lib/omega.sh"
 # shellcheck source=lib/sandbox-host.sh
 . "$ROOT/bin/lib/sandbox-host.sh"
 # shellcheck source=lib/sandbox-profile.sh
@@ -295,6 +300,8 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+# What was asked for: DISTRIBUTED also follows the install that is there.
+DISTRIBUTED_REQUESTED=$DISTRIBUTED
 
 if [[ -n "$AUTO_UPDATE_MODE" ]] && (( NO_UP == 1 || FROM_SOURCE == 1 || DISTRIBUTED == 1 )); then
   die "--auto-update requires a running published Standalone install; not --no-up, --from-source or --distributed"
@@ -362,6 +369,29 @@ preflight_fail() {
     die "$* (re-run with --force to continue anyway)"
   fi
 }
+
+# The command that re-runs this install with the flags it was given.
+install_retry_command() {
+  local command=./bin/install
+  if (( DISTRIBUTED_REQUESTED == 1 )); then command+=" --distributed"; fi
+  if (( FROM_SOURCE == 1 )); then command+=" --from-source"; fi
+  if (( FORCE == 1 )); then command+=" --force"; fi
+  if (( SKIP_USER_FLAG == 1 )); then command+=" --skip-user-creation"; fi
+  if (( NO_UP == 1 )); then command+=" --no-up"; fi
+  if (( WIPE_VOLUMES_FLAG == 1 )); then command+=" --wipe-volumes"; fi
+  if (( NEW_INSTANCE_FLAG == 1 )); then command+=" --new-instance"; fi
+  if (( WITH_OMEGA == 1 )); then command+=" --with-omega"; fi
+  if (( NO_TELEMETRY == 1 )); then command+=" --no-telemetry"; fi
+  if [[ -n "$AUTO_UPDATE_MODE" ]]; then command+=" --auto-update $AUTO_UPDATE_MODE"; fi
+  if (( NON_INTERACTIVE_FLAG == 1 )); then command+=" -y"; fi
+  printf '%s' "$command"
+}
+
+# ---------------- Omega ----------------
+# Checked before .env is made or changed, so a run that cannot add Omega
+# leaves the install as it was. An install that has Omega already is checked
+# too: a plain re-run starts it again.
+if omega_is_selected; then omega_check; fi
 
 # ---------------- .env ----------------
 step "Configuring .env"
@@ -459,23 +489,6 @@ fi
 if [[ "$(env_value OSS_RETURN_PASSWORD_RESET_LINK "" | tr '[:upper:]' '[:lower:]')" == true ]]; then
   warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md › Reset a password)."
 fi
-
-# The command that re-runs this install with the flags it was given.
-install_retry_command() {
-  local command=./bin/install
-  if (( DISTRIBUTED_REQUESTED == 1 )); then command+=" --distributed"; fi
-  if (( FROM_SOURCE == 1 )); then command+=" --from-source"; fi
-  if (( FORCE == 1 )); then command+=" --force"; fi
-  if (( SKIP_USER_FLAG == 1 )); then command+=" --skip-user-creation"; fi
-  if (( NO_UP == 1 )); then command+=" --no-up"; fi
-  if (( WIPE_VOLUMES_FLAG == 1 )); then command+=" --wipe-volumes"; fi
-  if (( NEW_INSTANCE_FLAG == 1 )); then command+=" --new-instance"; fi
-  if (( WITH_OMEGA == 1 )); then command+=" --with-omega"; fi
-  if (( NO_TELEMETRY == 1 )); then command+=" --no-telemetry"; fi
-  if [[ -n "$AUTO_UPDATE_MODE" ]]; then command+=" --auto-update $AUTO_UPDATE_MODE"; fi
-  if (( NON_INTERACTIVE_FLAG == 1 )); then command+=" -y"; fi
-  printf '%s' "$command"
-}
 
 # The telemetry state of the configuration Compose will use, as the
 # telemetry notice found it: on, off or unknown.
@@ -718,7 +731,6 @@ fi
 # install never changes stack: the two keep workflows, stored files and the
 # Postgres → ClickHouse sync in different places, so its data would not carry
 # over. A refused switch leaves .env unchanged.
-DISTRIBUTED_REQUESTED=$DISTRIBUTED
 DISTRIBUTED_DETECTED=0
 compose_file_setting=$(env_value COMPOSE_FILE "")
 
@@ -802,6 +814,8 @@ new_compose_setting=""
 new_profiles_setting=""
 new_omega_remote_setting=""
 record_mode() {
+  # First the settings the Omega overlay cannot be read without.
+  if omega_is_selected; then omega_record_settings; fi
   if [[ -n "$new_compose_setting" ]]; then
     set_env_var COMPOSE_FILE "$new_compose_setting"
     new_compose_setting=""
@@ -814,6 +828,19 @@ record_mode() {
     set_env_var OMEGA_REMOTE_BASE_URL "$new_omega_remote_setting"
     new_omega_remote_setting=""
   fi
+}
+
+# Succeeds when SETTING lists only compose files the installer writes there.
+compose_setting_is_ours() { # SETTING
+  local item IFS=':'
+  for item in $1; do
+    case "$item" in
+      docker-compose.yml | docker-compose.distributed.yml) ;;
+      deploy/docker-compose.omega.standalone.yml | deploy/docker-compose.omega.distributed.yml) ;;
+      *) return 1 ;;
+    esac
+  done
+  return 0
 }
 
 # Append ENTRY to colon-separated LIST if not already present.
@@ -852,9 +879,6 @@ if (( DISTRIBUTED == 1 )); then
   distributed_setting="$compose_file_setting"
   if [[ -z "$compose_file_setting" ]]; then
     distributed_setting=docker-compose.distributed.yml
-    # An explicit COMPOSE_FILE switches off Compose's automatic loading of
-    # docker-compose.override.yml, so carry an existing override along.
-    if [[ -f docker-compose.override.yml ]]; then distributed_setting+=":docker-compose.override.yml"; fi
     new_compose_setting="$distributed_setting"
   elif [[ "$compose_file_setting" != *docker-compose.distributed.yml* ]]; then
     distributed_setting=$(swap_to_distributed_compose "$compose_file_setting")
@@ -871,14 +895,7 @@ if (( WITH_OMEGA == 1 )); then
     omega_base_compose="${distributed_setting:-docker-compose.distributed.yml}"
   else
     omega_overlay="deploy/docker-compose.omega.standalone.yml"
-    if [[ -n "$compose_file_setting" ]]; then
-      omega_base_compose="$compose_file_setting"
-    else
-      omega_base_compose="docker-compose.yml"
-      if [[ -f docker-compose.override.yml ]]; then
-        omega_base_compose+=":docker-compose.override.yml"
-      fi
-    fi
+    omega_base_compose="${compose_file_setting:-docker-compose.yml}"
   fi
   omega_compose_setting=$(append_colon_entry "$omega_base_compose" "$omega_overlay")
   if [[ "$omega_compose_setting" != "$compose_file_setting" ]]; then
@@ -889,14 +906,43 @@ if (( WITH_OMEGA == 1 )); then
   fi
   existing_profiles=$(env_value COMPOSE_PROFILES "")
   merged_profiles="$existing_profiles"
-  for omega_profile in omega omega-console-bundle omega-ee; do
+  while IFS= read -r omega_profile; do
     merged_profiles=$(append_csv_entry "$merged_profiles" "$omega_profile")
-  done
+  done < <(omega_profiles)
   if [[ "$merged_profiles" != "$existing_profiles" ]]; then
     new_profiles_setting="$merged_profiles"
   fi
   if [[ -z "$(env_value OMEGA_REMOTE_BASE_URL "")" ]]; then
-    new_omega_remote_setting="http://omega-ee:8787"
+    new_omega_remote_setting="$OMEGA_BUNDLED_URL"
+  fi
+fi
+if omega_is_selected; then omega_prepare_keys; fi
+
+compose_path_separator=$(compose_env_value COMPOSE_PATH_SEPARATOR ":")
+
+# Whether a COMPOSE_FILE setting lists the override file, however it writes it.
+lists_override_file() { # SETTING
+  local entry IFS="$compose_path_separator"
+  for entry in $1; do
+    if [[ "$entry" -ef docker-compose.override.yml ]]; then return 0; fi
+  done
+  return 1
+}
+
+# With COMPOSE_FILE set, Compose no longer loads docker-compose.override.yml by
+# itself. The first setting this installer writes takes an override file along,
+# last, as Compose loaded it until then. Where .env already had a setting
+# without that file, it stays out, and the run says that it is not used, unless
+# the shell's COMPOSE_FILE, which Compose takes over .env's, lists it.
+final_compose_setting="${new_compose_setting:-$compose_file_setting}"
+if [[ -n "$final_compose_setting" && -f docker-compose.override.yml ]] \
+   && ! lists_override_file "$final_compose_setting"; then
+  if [[ -z "$compose_file_setting" ]] && compose_setting_is_ours "$new_compose_setting"; then
+    new_compose_setting+=":docker-compose.override.yml"
+    if (( DISTRIBUTED == 1 )); then distributed_setting="$new_compose_setting"; fi
+    ok "docker-compose.override.yml goes into COMPOSE_FILE too"
+  elif ! lists_override_file "${COMPOSE_FILE:-}"; then
+    warn "docker-compose.override.yml is NOT used: COMPOSE_FILE in .env does not list it. To use it, set COMPOSE_FILE=${final_compose_setting}${compose_path_separator}docker-compose.override.yml in .env, then run $DC up -d."
   fi
 fi
 
@@ -1048,7 +1094,8 @@ fi
 # Runs before the --no-up exit so port overrides land in .env even when
 # you're only bootstrapping.
 step "Checking host ports"
-check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE"
+check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE" \
+  "${new_profiles_setting:-$(env_value COMPOSE_PROFILES "")}"
 
 if [[ "$NO_UP" -eq 1 ]]; then
   record_mode
@@ -1474,6 +1521,7 @@ fi
 
 # ---------------- bring up ----------------
 step "Starting the stack"
+start_failed=""
 
 if (( DISTRIBUTED == 1 )); then
   # How long the schema migrations (postgres-schema-bootstrap) may run: an
@@ -1503,16 +1551,24 @@ if (( DISTRIBUTED == 1 )); then
   # schema migrations' progress: they may run INSTALL_MIGRATION_TIMEOUT_SECONDS,
   # and the rest of the stack then has 1200 s to report running/healthy.
   if ! start_distributed_stack "$build_flag" "$migration_timeout" 1200; then
-    die "docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
+    start_failed="docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
+    # Compose waits for every service here, Omega's too. When only Omega
+    # failed, Future AGI runs and the install goes on: looked at below.
+    if ! omega_is_selected; then die "$start_failed"; fi
   fi
 else
+  # `up` builds the Omega gateway only when its image is absent, so an update
+  # of this checkout would keep the old one.
+  if omega_builds_gateway && ! $DC build omega-gateway; then
+    die "docker compose build omega-gateway failed; the output above names the error. Fix it, then re-run $(install_retry_command)."
+  fi
   # No --wait: the app's first boot runs the migrations, and the readiness
   # loop below reports their progress and fails fast on a crash loop.
   if ! $DC up -d; then
     die "docker compose up failed; partial state retained. Inspect 'docker compose ps -a' and 'docker compose logs app'."
   fi
 fi
-ok "Containers started"
+if [[ -z "$start_failed" ]]; then ok "Containers started"; fi
 
 # Services an upgrade dropped keep running until removed (`up` runs without
 # --remove-orphans on purpose). RabbitMQ left the distributed stack when Redis took
@@ -1758,6 +1814,11 @@ save_readiness_diagnostics() {
     $DC logs --tail 200 app postgres clickhouse >&3 2>&1 || true
   fi
 }
+
+if [[ -n "$start_failed" ]]; then
+  if ! omega_is_all_that_failed 600; then die "$start_failed"; fi
+  warn "Future AGI runs; Omega does not. What is wrong with it follows at the end."
+fi
 
 bounded_env_int INSTALL_READY_TIMEOUT_SECONDS 600 60 1800
 ready_timeout="$BOUNDED_ENV_INT"
@@ -2159,8 +2220,11 @@ if [[ -n "$AUTO_UPDATE_MODE" ]]; then
   fi
 fi
 
+# ---------------- Omega's own readiness ----------------
+if omega_is_selected; then omega_wait_ready 180; fi
+
 # ---------------- done ----------------
 print_summary "$frontend_port" "$backend_port"
 
-[[ "$ACCOUNT_STATE" == "$ACCOUNT_FAILED" ]] && exit 1
+[[ "$ACCOUNT_STATE" == "$ACCOUNT_FAILED" || "$OMEGA_STATE" == down ]] && exit 1
 exit "$AUTO_UPDATE_RC"

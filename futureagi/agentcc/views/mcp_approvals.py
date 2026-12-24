@@ -58,14 +58,16 @@ def with_summaries(request, rows):
 
     A summary holds the call's arguments and result, so only an Owner or Admin
     gets them for other people's calls, as in the tool-call log
-    (views/mcp_tool_calls.py).
+    (views/mcp_tool_calls.py). The same holds for args_hash: a plain SHA-256
+    of the arguments confirms a guess of them. The gateway checks a decision
+    against its own copy.
     """
     rows = list(rows)
     try:
         with transaction.atomic():
             rows = summarize(request.organization, rows)
     except (DatabaseError, ValueError, TypeError):
-        return rows
+        pass  # The rows stay without summaries.
     if is_gateway_admin(request):
         return rows
     own = str(request.user.pk)
@@ -73,6 +75,7 @@ def with_summaries(request, rows):
         if (row.get("principal") or {}).get("user_id") != own:
             row.pop("call", None)
             row.pop("used_call", None)
+            row.pop("args_hash", None)
     return rows
 
 
