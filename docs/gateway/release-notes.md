@@ -62,8 +62,9 @@ match the new ones.
 
 - `mcp.fair_use` (`org_rpm`, `key_rpm`, `max_concurrent`) was read and checked
   at start, and no tool call was ever limited by it. The limits you set now
-  apply to every tool call. A call over one is refused with
-  `tool_rate_limited`, whose `metadata` names the limit and when to try again.
+  apply to tool calls over MCP (not to `/v1/connectors/{serverId}/proxy`). A call
+  over one is refused with `tool_rate_limited`, whose `metadata` names the limit
+  and when to try again. A refused call uses up none of the limits.
 - The values the gateway filled in by itself (600, 300 and 32) are gone: a limit
   you do not set is off, so a gateway without `mcp.fair_use` limits nothing, as
   before.
@@ -72,6 +73,8 @@ match the new ones.
 check that the values are the ones you want, before you upgrade.
 
 Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
+`TestFairUseRefusedCallLeavesTheOthersTheirLimit`,
+`TestFairUseRefusalGivesTheMinuteBack`, `TestFairUseLimitsFollowAReload`,
 `TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,
 `TestFairUseLimitsWired`, `TestFairUseLimitsSharedByReplicas`,
 `TestFairUseDefaults`
@@ -84,12 +87,14 @@ Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
   where there is one:
   - `security.admin_listen_addr`: `admin.listen_addr` moves the admin routes.
   - `security.trusted_hosts`: check the host in the proxy in front.
-  - `runs.envelopes.*`: an organization's `routing.agents.envelopes` limits its
-    runs.
-  - `identity.chain_max_hops`: `mcp.max_agent_depth` limits nested agent calls
-    over MCP.
-  - `logging.request_logging.exclude_paths`: `logging.request_logging.enabled`
-    turns the log off, and `privacy.default_content_mode` says what it keeps.
+  - `runs.envelopes.*`, stricter than the default: an organization's
+    `routing.agents.envelopes.defaults.max_calls` limits the calls of its runs.
+  - `identity.chain_max_hops`, below the default of 8: `mcp.max_agent_depth`
+    limits nested agent calls over MCP.
+  - `logging.request_logging.exclude_paths`, while the request log is on:
+    `logging.request_logging.enabled` turns the log off, and
+    `privacy.default_content_mode` says what it keeps.
+  - `mcp.responses_passthrough.byok: deny`.
   - `runtime_tokens.enabled: true`.
   - `cache.azure_blob.sas_token` with no connection string, for an enabled
     Azure cache. That gateway did not start before either.
@@ -98,12 +103,14 @@ Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
 - `mcp.ratelimit.replicas` was one of them and now applies: without Redis each
   of several gateways applies its share of the fair use limits.
 
-**Who notices:** a gateway whose config sets one of the listed settings to
-something other than its default. **What to do:** remove it before you upgrade,
-and set the one that works where there is one.
+**Who notices:** a gateway whose config sets one of the listed settings, and the
+credit reconciler, which reads the same config. **What to do:** run the new
+gateway once with `-check-config`, which names them. Remove them before you
+upgrade, and set the one that works where there is one.
 
 Proof: `TestUnappliedProtectionRefused`,
 `TestUnappliedProtectionsNamedTogether`, `TestUnappliedDefaultsStart`,
+`TestUnappliedLooserValuesStart`, `TestManagedKeyModeIsNotCalledUnused`,
 `TestUnappliedSettingsNamed`, `TestR7UnbuiltOptionsWarning`
 
 ### Data masking, Protect and audit export: the plan is checked when a save turns one on
@@ -5396,9 +5403,9 @@ neither served nor named is dropped, as before.
   `request_shield`), `runs.envelopes.*`, `identity.*`, `generations.ttl`,
   `runtime_tokens.*`, `responses.hollow.*`, `telemetry.overhead_header`,
   `otel.propagate_for_agents`, `logging.request_logging.exclude_paths`,
-  `managed.upstream_key_mode`, and under `mcp`: `approvals.default_ttl`,
-  `callback_max_calls`, `oauth.callback_issuer`, `oauth.callback_signing_key`,
-  `oauth_adapters.*`, `metrics.tool_labels` and `shaping.*`. Their defaults
+  and under `mcp`: `approvals.default_ttl`, `callback_max_calls`,
+  `oauth.callback_issuer`, `oauth.callback_signing_key`, `oauth_adapters.*`,
+  `metrics.tool_labels`, `responses_passthrough.*` and `shaping.*`. Their defaults
   have no effect either: there is no request shield, no scrubbing of response
   headers and no host check. The gateway does not start with one that asks for
   a protection, and names the others in one startup warning.

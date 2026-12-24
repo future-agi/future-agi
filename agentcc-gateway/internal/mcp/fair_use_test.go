@@ -19,6 +19,7 @@ type fairUseCounts struct {
 	mu      sync.Mutex
 	calls   map[string]int64
 	running map[string]int64
+	asked   int // how often a place was asked for
 }
 
 func (c *fairUseCounts) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDecision {
@@ -36,9 +37,18 @@ func (c *fairUseCounts) AllowN(checks []redisstate.LimitCheck) redisstate.LimitD
 	return redisstate.LimitDecision{Allowed: true, Refused: -1}
 }
 
+func (c *fairUseCounts) Settle(keys []string, _, delta int64, _ bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, key := range keys {
+		c.calls[key] += delta
+	}
+}
+
 func (c *fairUseCounts) AcquireN(checks []redisstate.LeaseCheck, _ string, _ time.Duration) redisstate.LeaseDecision {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.asked++
 	for i, check := range checks {
 		if c.running[check.Key] >= check.Limit {
 			return redisstate.LeaseDecision{Refused: i}
@@ -149,6 +159,99 @@ func TestFairUseRefusedCallHoldsNoPlace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A call that one limit refuses uses up nothing of the others, so a caller that
+// keeps asking leaves its colleagues their calls.
+func TestFairUseRefusedCallLeavesTheOthersTheirLimit(t *testing.T) {
+	setup := func(t *testing.T, limits FairUseLimits, own int64) (*FairUse, *fairUseCounts, *ownLimit) {
+		t.Helper()
+		counts := &fairUseCounts{calls: map[string]int64{}, running: map[string]int64{}}
+		next := &ownLimit{limit: own, calls: map[string]int64{}}
+		return NewFairUse(limits, counts, next), counts, next
+	}
+	t.Run("refused by the organization's own limit", func(t *testing.T) {
+		f, counts, _ := setup(t, FairUseLimits{OrgRPM: 3, MaxConcurrent: 1}, 2)
+		for range 2 {
+			requireAdmitted(t, f, fairUseCall("org", "a"))()
+		}
+		asked := counts.asked
+		for range 8 {
+			if _, d := f.Admit(fairUseCall("org", "a")); d == nil || d.Code != "own_limit" {
+				t.Fatalf("call over the own limit: %v", d)
+			}
+		}
+		if counts.asked != asked {
+			t.Errorf("refused calls asked for a place %d times", counts.asked-asked)
+		}
+		requireAdmitted(t, f, fairUseCall("org", "b"))()
+	})
+	t.Run("refused by its key's minute", func(t *testing.T) {
+		f, counts, own := setup(t, FairUseLimits{KeyRPM: 1, MaxConcurrent: 1}, 100)
+		requireAdmitted(t, f, fairUseCall("org", "a"))()
+		asked := counts.asked
+		for range 8 {
+			requireFairUseRefusal(t, f, fairUseCall("org", "a"), "key:a")
+		}
+		if counts.asked != asked {
+			t.Errorf("refused calls asked for a place %d times: a colleague's call at that moment is refused", counts.asked-asked)
+		}
+		if own.calls["a"] != 1 {
+			t.Errorf("the own limit counts %d calls of the key, want the 1 that was admitted", own.calls["a"])
+		}
+	})
+	t.Run("refused for too many at once", func(t *testing.T) {
+		f, _, own := setup(t, FairUseLimits{OrgRPM: 2, MaxConcurrent: 1}, 2)
+		release := requireAdmitted(t, f, fairUseCall("org", "a"))
+		for range 8 {
+			requireFairUseRefusal(t, f, fairUseCall("org", "b"), "concurrency")
+		}
+		release()
+		if own.calls["b"] != 0 {
+			t.Errorf("the own limit counts %d calls of the key, want 0: all were refused", own.calls["b"])
+		}
+		requireAdmitted(t, f, fairUseCall("org", "b"))()
+		requireFairUseRefusal(t, f, fairUseCall("org", "b"), "org") // the admitted ones stay counted
+	})
+}
+
+// ownLimit is an organization's own limit on each key's calls.
+type ownLimit struct {
+	limit int64
+	calls map[string]int64
+}
+
+func (l *ownLimit) Admit(cc *CallContext) (func(), *Denial) {
+	if l.calls[cc.Principal.KeyID] >= l.limit {
+		return nil, &Denial{Code: "own_limit"}
+	}
+	l.calls[cc.Principal.KeyID]++
+	return func() {}, nil
+}
+
+func (l *ownLimit) GiveBack(cc *CallContext) { l.calls[cc.Principal.KeyID]-- }
+
+// A tool test from the platform does not use up what the callers share.
+func TestFairUseCountsToolTestsApart(t *testing.T) {
+	f := newFairUse(t, FairUseLimits{OrgRPM: 1, MaxConcurrent: 1}, noRateLimit{})
+	test := &CallContext{Principal: Principal{Kind: PrincipalAdmin, OrgID: "org"}}
+	release := requireAdmitted(t, f, test)
+	requireAdmitted(t, f, fairUseCall("org", "a"))()
+	release()
+	requireFairUseRefusal(t, f, test, "org") // limited too
+}
+
+// A reload replaces the limits for the next call; 0 turns one off.
+func TestFairUseSetLimits(t *testing.T) {
+	f := newFairUse(t, FairUseLimits{}, noRateLimit{})
+	for range 5 {
+		requireAdmitted(t, f, fairUseCall("org", "a"))()
+	}
+	f.SetLimits(FairUseLimits{KeyRPM: 1})
+	requireAdmitted(t, f, fairUseCall("org", "a"))()
+	requireFairUseRefusal(t, f, fairUseCall("org", "a"), "key:a")
+	f.SetLimits(FairUseLimits{})
+	requireAdmitted(t, f, fairUseCall("org", "a"))()
 }
 
 // The limits an organization set itself still apply behind the operator's.

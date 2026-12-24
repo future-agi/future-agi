@@ -12,9 +12,9 @@ import (
 // Install even when Redis is absent: a configured limit then refuses, unless
 // this is the only gateway, which counts for itself (toolCallCounts).
 // The provider does nothing unless a virtual server has configured limits.
-// The operator's fair use limits (mcp.fair_use) stand in front of it when one
-// is set. Without Redis each replica counts for itself, so each applies its
-// share of them (mcp.ratelimit.replicas).
+// The operator's fair use limits (mcp.fair_use) apply on top, and a config
+// reload replaces them. Without Redis each replica counts for itself, so each
+// applies its share of them (mcp.ratelimit.replicas).
 func initMCPBudget(d *wiringDeps, deps *mcp.Deps) error {
 	if d.cfg == nil || !d.cfg.MCP.Enabled {
 		return nil
@@ -23,18 +23,29 @@ func initMCPBudget(d *wiringDeps, deps *mcp.Deps) error {
 		slog.Info("mcp tool limits: tool calls are counted in this process (mcp.ratelimit.local); run only one gateway")
 	}
 	limits := mcp.NewToolLimits(toolCallCounts(d, redisstate.NewToolCallBudgetStore(d.redis)))
-	deps.RateLimiter = limits
 	deps.ToolBudget = limits
-	if fair := fairUseLimits(d.cfg.MCP, d.redis != nil); fair.Set() {
-		local := ratelimitplugin.NewRateLimiter()
-		var counters mcp.FairUseCounters = local
-		if d.redis != nil {
-			counters = redisstate.NewRateLimiter(d.redis, local, redisKeyPrefix(d.cfg)+"mcpfu:")
-		}
-		deps.RateLimiter = mcp.NewFairUse(fair, counters, limits)
-		slog.Info("mcp fair use limits apply to every tool call",
-			"org_rpm", fair.OrgRPM, "key_rpm", fair.KeyRPM, "max_concurrent", fair.MaxConcurrent, "shared", d.redis != nil)
+	local := ratelimitplugin.NewRateLimiter()
+	var counters mcp.FairUseCounters = local
+	if d.redis != nil {
+		counters = redisstate.NewRateLimiter(d.redis, local, redisKeyPrefix(d.cfg)+"mcpfu:")
 	}
+	fair := mcp.NewFairUse(mcp.FairUseLimits{}, counters, limits)
+	deps.RateLimiter = fair
+	apply := func(c *config.Config) {
+		l := fairUseLimits(c.MCP, d.redis != nil)
+		fair.SetLimits(l)
+		if l.Set() {
+			slog.Info("mcp fair use limits apply to tool calls",
+				"org_rpm", l.OrgRPM, "key_rpm", l.KeyRPM, "max_concurrent", l.MaxConcurrent, "shared", d.redis != nil)
+		}
+	}
+	apply(d.cfg)
+	d.afterServer(func() error {
+		if d.server != nil {
+			d.server.OnConfigReload(apply)
+		}
+		return nil
+	})
 	return nil
 }
 

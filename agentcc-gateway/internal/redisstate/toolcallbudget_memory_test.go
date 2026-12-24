@@ -73,6 +73,17 @@ func TestToolCallCountsAgree(t *testing.T) {
 			if err != nil || index != 0 || retry < 1 || retry > 60 {
 				t.Fatalf("second call of the minute = %d, retry %d, %v, want limit 0 and a wait of 1 to 60 s", index, retry, err)
 			}
+			// Given back, the call has not used its minute, and not more than that.
+			for range 2 {
+				if err := store.GiveBack(ctx, rate[:1]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for n, want := range []int{-1, 0} {
+				if index, _, err := store.Rate(ctx, rate[:1]); err != nil || index != want {
+					t.Fatalf("call %d after the give back = %d, %v, want %d", n, index, err, want)
+				}
+			}
 			// The refused call used nothing of the second limit.
 			for n := range 5 {
 				want := -1

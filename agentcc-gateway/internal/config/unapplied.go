@@ -23,16 +23,15 @@ var refusedSettings = []unappliedSetting{
 		"the admin routes do not move; set admin.listen_addr, which moves them"},
 	{"security.trusted_hosts", func(c *Config) bool { return len(c.Security.TrustedHosts) > 0 },
 		"the Host of a request is not checked; check it in the proxy in front of the gateway"},
-	{"runs.envelopes", func(c *Config) bool {
-		e, def := c.Runs.Envelopes, loadDefaults().Runs.Envelopes
-		return limitSet(e.MaxTreeDepth, def.MaxTreeDepth) || limitSet(e.LoopWindow, def.LoopWindow) ||
-			limitSet(e.LoopThreshold, def.LoopThreshold) || limitSet(e.FanoutWindowS, def.FanoutWindowS)
-	}, "no run is stopped by them; an organization's routing.agents.envelopes limits its runs"},
-	{"identity.chain_max_hops", func(c *Config) bool {
-		return limitSet(c.Identity.ChainMaxHops, loadDefaults().Identity.ChainMaxHops)
-	}, "no request is refused for the length of its chain; mcp.max_agent_depth limits nested agent calls over MCP"},
-	{"logging.request_logging.exclude_paths", func(c *Config) bool { return len(c.Logging.RequestLogging.ExcludePaths) > 0 },
-		"the requests on these paths are logged too; logging.request_logging.enabled turns the log off, and privacy.default_content_mode says what it keeps"},
+	{"runs.envelopes", stricterEnvelopes,
+		"no run is stopped by them; an organization's routing.agents.envelopes.defaults.max_calls limits the calls of its runs"},
+	{"identity.chain_max_hops", stricterHops,
+		"no request is refused for the length of its chain; mcp.max_agent_depth limits nested agent calls over MCP"},
+	{"logging.request_logging.exclude_paths", func(c *Config) bool {
+		return c.Logging.RequestLogging.Enabled && len(c.Logging.RequestLogging.ExcludePaths) > 0
+	}, "the requests on these paths are logged too; logging.request_logging.enabled turns the log off, and privacy.default_content_mode says what it keeps"},
+	{"mcp.responses_passthrough.byok: deny", func(c *Config) bool { return c.MCP.ResponsesPassthrough.BYOK == "deny" },
+		"no request is refused by it"},
 	{"runtime_tokens.enabled", func(c *Config) bool { return c.RuntimeTokens.Enabled },
 		"no runtime token is accepted; a caller needs a virtual key"},
 	{"cache.azure_blob.sas_token without a connection string", func(c *Config) bool {
@@ -45,14 +44,36 @@ var refusedSettings = []unappliedSetting{
 // limitSet reports whether a limit was set: 0 is no limit.
 func limitSet(v, def int) bool { return v > 0 && v != def }
 
+// A limit stricter than the default asks for a protection, so it is refused. A
+// looser one asks for none and is only named (ignoredSettings).
+func stricterHops(c *Config) bool {
+	v := c.Identity.ChainMaxHops
+	return v > 0 && v < loadDefaults().Identity.ChainMaxHops
+}
+
+// stricterEnvelopes: fewer levels or repeats, or a longer look back for them.
+func stricterEnvelopes(c *Config) bool {
+	e, def := c.Runs.Envelopes, loadDefaults().Runs.Envelopes
+	return limitSet(e.MaxTreeDepth, def.MaxTreeDepth) && e.MaxTreeDepth < def.MaxTreeDepth ||
+		limitSet(e.LoopThreshold, def.LoopThreshold) && e.LoopThreshold < def.LoopThreshold ||
+		e.LoopWindow > def.LoopWindow || e.FanoutWindowS > def.FanoutWindowS
+}
+
 // ignoredSettings change nothing a caller or an operator depends on for
 // safety. The gateway starts and names each in one warning (UnappliedSettings).
 var ignoredSettings = []unappliedSetting{
 	{"security.scrub_response_headers", changed(func(c *Config) any { return c.Security.ScrubResponseHeaders }), "nothing is scrubbed, on or off"},
 	{"security.request_shield", changed(func(c *Config) any { return c.Security.RequestShield }), "there is no request shield, on or off"},
-	{"managed.upstream_key_mode", func(c *Config) bool {
-		return c.Managed.UpstreamKeyMode != "" && c.Managed.UpstreamKeyMode != UpstreamKeyModeShared
-	}, "managed traffic uses the shared provider keys"},
+	{"runs.envelopes", func(c *Config) bool {
+		e, def := c.Runs.Envelopes, loadDefaults().Runs.Envelopes
+		return !stricterEnvelopes(c) && (limitSet(e.MaxTreeDepth, def.MaxTreeDepth) || limitSet(e.LoopWindow, def.LoopWindow) ||
+			limitSet(e.LoopThreshold, def.LoopThreshold) || limitSet(e.FanoutWindowS, def.FanoutWindowS))
+	}, "no run is stopped by them"},
+	{"identity.chain_max_hops", func(c *Config) bool {
+		return !stricterHops(c) && limitSet(c.Identity.ChainMaxHops, loadDefaults().Identity.ChainMaxHops)
+	}, "no request is refused for the length of its chain"},
+	{"mcp.responses_passthrough.managed", changed(func(c *Config) any { return c.MCP.ResponsesPassthrough.Managed }),
+		"nothing is allowed or denied by it"},
 	{"generations.ttl", changed(func(c *Config) any { return c.Generations.TTL }), "no generation record is kept"},
 	{"identity.grant_cache_ttl", changed(func(c *Config) any { return c.Identity.GrantCacheTTL }), "no grant is cached"},
 	{"responses.hollow", changed(func(c *Config) any { return c.Responses.Hollow }), "an empty answer is passed on as it is"},

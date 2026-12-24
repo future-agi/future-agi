@@ -756,7 +756,7 @@ type MCPRateLimitConfig struct {
 
 // MCPResponsesPassthroughConfig says whether a /v1/responses request may
 // name an MCP server the gateway does not govern: "allow" or "deny", per
-// billing mode.
+// billing mode. Nothing applies it yet (see unapplied.go).
 type MCPResponsesPassthroughConfig struct {
 	Managed string `yaml:"managed" json:"managed"`
 	BYOK    string `yaml:"byok" json:"byok"`

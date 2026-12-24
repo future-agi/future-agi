@@ -1,11 +1,21 @@
 package main
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/server"
+	"github.com/oklog/ulid/v2"
 )
 
 func TestW5bLimitsProviderWired(t *testing.T) {
@@ -20,7 +30,7 @@ func TestW5bLimitsProviderWired(t *testing.T) {
 	if err := d.startServerWiring(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := srv.MCP().Deps().RateLimiter.(*mcp.ToolLimits); !ok {
+	if _, ok := srv.MCP().Deps().RateLimiter.(*mcp.FairUse); !ok {
 		t.Fatal("rate provider not installed")
 	}
 	if _, ok := srv.MCP().Deps().ToolBudget.(*mcp.ToolLimits); !ok {
@@ -34,7 +44,7 @@ func TestW5bLimitsProviderWired(t *testing.T) {
 }
 
 // A gateway whose config sets a fair use limit applies it: the second call in
-// the minute is refused. One that sets none installs no such limiter.
+// the minute is refused.
 func TestFairUseLimitsWired(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.MCP.Enabled = true
@@ -55,6 +65,114 @@ func TestFairUseLimitsWired(t *testing.T) {
 	}
 	if _, ok := deps.ToolBudget.(*mcp.ToolLimits); !ok {
 		t.Fatal("fair use replaced the run's tool call budget")
+	}
+}
+
+// On the limiter the gateway runs with, a call refused for too many at once gives
+// back its minute, in the gateway's memory and (with TEST_REDIS_ADDR) in Redis.
+func TestFairUseRefusalGivesTheMinuteBack(t *testing.T) {
+	for _, store := range []string{"memory", "redis"} {
+		t.Run(store, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.MCP.Enabled = true
+			cfg.MCP.FairUse = config.MCPFairUseConfig{OrgRPM: 3, MaxConcurrent: 1}
+			d := &wiringDeps{cfg: cfg}
+			if store == "redis" {
+				addr := os.Getenv("TEST_REDIS_ADDR")
+				if addr == "" {
+					t.Skip("TEST_REDIS_ADDR is not set")
+				}
+				client, err := redisstate.NewClient(redisstate.Config{Address: addr, DB: 13})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { client.Close() })
+				d.redis = client
+			}
+			deps := &mcp.Deps{}
+			if err := initMCPBudget(d, deps); err != nil {
+				t.Fatal(err)
+			}
+			org := "fair-" + ulid.Make().String()
+			admit := func(key string) (func(), *mcp.Denial) {
+				return deps.RateLimiter.Admit(&mcp.CallContext{Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: org, KeyID: key}})
+			}
+			release, d1 := admit("a")
+			if d1 != nil {
+				t.Fatal(d1)
+			}
+			for range 5 {
+				if _, d := admit("b"); d == nil || !strings.Contains(d.Message, "at once") {
+					t.Fatalf("call while another runs: %+v", d)
+				}
+			}
+			release()
+			// Two of three calls a minute are left, whatever was refused.
+			for n := range 2 {
+				release, d := admit("b")
+				if d != nil {
+					t.Fatalf("call %d: %+v", n, d)
+				}
+				release()
+			}
+			if _, d := admit("b"); d == nil || !strings.Contains(d.Message, "at most 3 a minute") {
+				t.Fatalf("fourth call of the minute: %+v", d)
+			}
+		})
+	}
+}
+
+// A config reload applies the limits it holds, also when none was set before.
+func TestFairUseLimitsFollowAReload(t *testing.T) {
+	admin := strings.Repeat("local-test-", 4)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	write := func(rpm int) {
+		t.Helper()
+		if err := os.WriteFile(path, fmt.Appendf(nil, "admin: {token: %s}\nmcp: {fair_use: {key_rpm: %d}}\n", admin, rpm), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(0)
+	cfg := config.DefaultConfig()
+	cfg.MCP.Enabled = true
+	cfg.Admin.Token = admin
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As at startup: the limits are wired before there is a server.
+	d := &wiringDeps{cfg: cfg}
+	deps := &mcp.Deps{}
+	if err := initMCPBudget(d, deps); err != nil {
+		t.Fatal(err)
+	}
+	srv := server.New(cfg, path, registry, pipeline.NewEngine(), nil, nil, nil, nil, nil, nil, nil)
+	d.server = srv
+	if err := d.startServerWiring(); err != nil {
+		t.Fatal(err)
+	}
+	served := func() (n int) {
+		for range 5 {
+			if release, d := deps.RateLimiter.Admit(&mcp.CallContext{Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org", KeyID: "key"}}); d == nil {
+				release()
+				n++
+			}
+		}
+		return n
+	}
+	if n := served(); n != 5 {
+		t.Fatalf("%d of 5 calls served with no limit", n)
+	}
+	write(2)
+	req := httptest.NewRequest(http.MethodPost, "/-/reload", nil)
+	req.Header.Set("Authorization", "Bearer "+admin)
+	w := httptest.NewRecorder()
+	srv.AdminHandler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reload: %d %s", w.Code, w.Body)
+	}
+	if n := served(); n != 2 {
+		t.Fatalf("%d of 5 calls served after a reload to key_rpm 2", n)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 // MemoryToolCallCounts, for the only gateway of an install without Redis.
 type ToolCallCounts interface {
 	Rate(ctx context.Context, limits []ToolCallLimit) (index int, retry int64, err error)
+	GiveBack(ctx context.Context, limits []ToolCallLimit) error
 	Reserve(ctx context.Context, hold string, limits []ToolCallLimit, ttl time.Duration) (index int, remaining int64, err error)
 	Finish(ctx context.Context, hold string, limits []ToolCallLimit, executed bool, ttl time.Duration) error
 }
@@ -94,6 +95,19 @@ func (m *MemoryToolCallCounts) Rate(_ context.Context, limits []ToolCallLimit) (
 		rate.calls++
 	}
 	return -1, 0, nil
+}
+
+// GiveBack is ToolCallBudgetStore.GiveBack.
+func (m *MemoryToolCallCounts) GiveBack(_ context.Context, limits []ToolCallLimit) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.sweep()
+	for _, limit := range limits {
+		if rate := m.rates[limit.Key]; rate != nil && now.Before(rate.ends) && rate.calls > 0 {
+			rate.calls--
+		}
+	}
+	return nil
 }
 
 // Reserve is ToolCallBudgetStore.Reserve. A run is kept from its first admitted

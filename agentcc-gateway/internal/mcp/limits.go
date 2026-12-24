@@ -107,10 +107,11 @@ func limitDigest(parts ...string) string {
 	}
 	return approvalHash([]byte(text))
 }
-func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
+
+// rateLimits are the limits a minute that hold for the call, with the scope a
+// refusal names and the rule each comes from.
+func rateLimits(cc *CallContext) (limits []redisstate.ToolCallLimit, scopes, rules []string) {
 	cfg := callLimits(cc)
-	limits := []redisstate.ToolCallLimit{}
-	scopes, rules := []string{}, []string{}
 	prefix := "mrl:{" + cc.Principal.OrgID + "}:"
 	if cfg.RPMPerKey != nil {
 		who := cc.Principal.KeyID
@@ -126,6 +127,11 @@ func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
 			scopes, rules = append(scopes, "tool:"+cc.Upstream.ServerID+"/"+cc.Tool.UpstreamName), append(rules, "budgets.per_tool."+p+".rpm")
 		}
 	}
+	return limits, scopes, rules
+}
+
+func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
+	limits, scopes, rules := rateLimits(cc)
 	if len(limits) == 0 {
 		return func() {}, nil
 	}
@@ -148,6 +154,19 @@ func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
 		return nil, &Denial{Type: models.ErrTypeRateLimit, Code: "tool_rate_limited", Message: fmt.Sprintf("Tool rate limit reached. Try again in ~%ds", retry), Metadata: map[string]any{"scope": scopes[index], "limit": limits[index].Limit, "window_s": 60, "retry_after_s": retry}}
 	}
 	return func() {}, nil
+}
+
+// GiveBack takes back what Admit counted for a call that another limit refused.
+// A count that cannot be reached stays, and ends with its minute.
+func (l *ToolLimits) GiveBack(cc *CallContext) {
+	limits, _, _ := rateLimits(cc)
+	if len(limits) == 0 {
+		return
+	}
+	// A caller that hung up gets its count back too.
+	if err := l.store.GiveBack(context.WithoutCancel(cc.Context()), limits); err != nil {
+		slog.Debug("mcp tool limits: a refused call stays counted", "request_id", cc.RequestID, "error", err)
+	}
 }
 
 var toolCallID = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,256}$`)

@@ -79,6 +79,26 @@ func (s *ToolCallBudgetStore) Rate(ctx context.Context, limits []ToolCallLimit) 
 	return
 }
 
+// toolRateGiveBack takes one call from each counter that still runs, and keeps
+// its expiry.
+var toolRateGiveBack = redis.NewScript(`
+for _,key in ipairs(KEYS) do
+ if tonumber(redis.call('GET',key) or '0') > 0 then redis.call('DECR',key) end
+end
+return 0
+`)
+
+// GiveBack takes back what Rate added for a call that was refused after it.
+func (s *ToolCallBudgetStore) GiveBack(ctx context.Context, limits []ToolCallLimit) error {
+	keys, _ := limitArgs(limits)
+	if len(keys) == 0 {
+		return nil
+	}
+	return s.do(ctx, func(ctx context.Context, r redis.UniversalClient) error {
+		return toolRateGiveBack.Run(ctx, r, keys).Err()
+	})
+}
+
 // toolReserve: KEYS are calls, searches, state; ARGV are hold field, TTL,
 // run limit, then pairs of per-tool field and limit. Only matching fields
 // count, but the whole run shares one expiry regardless of the tool called.
