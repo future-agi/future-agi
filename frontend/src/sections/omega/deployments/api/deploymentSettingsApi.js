@@ -968,7 +968,7 @@ export function createDeploymentSettingsApi({
     listNotifications: (id) =>
       omegaJson(deploymentSettingsRoutes.notifications(id)).then((body) => ({
         rules: Array.isArray(body?.notifications) ? body.notifications : [],
-        targetKinds: body?.targetKinds ?? {},
+        targetKinds: body?.targetKinds ?? [],
       })),
 
     createNotification: (id, input, { idempotencyKey } = {}) => {
@@ -1003,9 +1003,11 @@ export function createDeploymentSettingsApi({
         method: "DELETE",
       }),
 
-    rotateGithubWebhookSecret: (id) =>
+    rotateGithubWebhookSecret: (id, { idempotencyKey } = {}) =>
       omegaJson(deploymentSettingsRoutes.githubWebhookSecret(id), {
         method: "POST",
+        json: {},
+        headers: keyed(idempotencyKey, "gh-secret"),
       }),
 
     /** Tries the newest pushed commit that is not live at once; answers the source. */

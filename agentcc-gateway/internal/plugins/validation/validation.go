@@ -166,6 +166,7 @@ func estimateTokens(req *models.ChatCompletionRequest) int {
 		toolBytes, _ := json.Marshal(req.Tools)
 		totalBytes += len(toolBytes)
 	}
+	totalBytes += len(req.Extra["functions"])
 	return totalBytes / 4
 }
 

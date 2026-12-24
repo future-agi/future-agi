@@ -20,15 +20,22 @@ enabled. Without a gateway, the UI answers `GET /omega/api/healthz` with
 needs the gateway.
 
 **When you need it.** Only when you run Omega EE (a separate deployment, not
-in this repository) and want to use it through this install. The whole path is in
-[Omega gateway (optional)](../../INSTALLATION.md#sandboxes-on-omega-ee-optional) in
-INSTALLATION.md: Omega EE, the signing key pair, the backend's session
-exchange, product admission, the commands to start this gateway (Node.js 22 or
-newer, from the checkout root
-`node --env-file="$HOME/omega-gateway.env" services/omega-gateway/src/server.mjs`
-with a copy of `config/local.env.example`, port `8088`), its health check
-(`GET /healthz` answers `{"live":true}`), what to do when it does not start, and
-the proxy route.
+in this repository) and want to use it through this install.
+[Add Omega with the installer](../../deploy/README.md#add-omega-with-the-installer)
+sets up all of it on one machine.
+[Connect Omega to Future AGI](../../deploy/CONNECT-OMEGA.md) has the whole path
+for an Omega EE on another machine: the signing key pair, the backend's session
+exchange, each service's settings, and a check that names what is wrong. Which
+organizations may use which product is in
+[INSTALLATION.md](../../INSTALLATION.md#sandboxes-on-omega-ee-optional).
+
+To run the gateway by itself (Node.js 22 or newer), copy
+`config/local.env.example`, fill it in, and start it from the checkout root with
+`node --env-file="$HOME/omega-gateway.env" services/omega-gateway/src/server.mjs`.
+It listens on port `8088`, and `GET /healthz` answers `{"live":true}`. That file
+is for a Future AGI and an Omega EE on this machine. For an Omega EE on another
+one, use the gateway's settings in the last table of
+[Connect Omega to Future AGI](../../deploy/CONNECT-OMEGA.md#without-the-compose-overlay).
 
 In detail: it fails closed. The browser calls
 `/omega/api/<route>`; the gateway admits only the routes in the route manifest and, on every

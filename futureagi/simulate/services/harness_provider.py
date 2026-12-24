@@ -6097,6 +6097,12 @@ class HostedHarnessProvider:
                 workspace=workspace,
                 request_digest=client_digest,
             )
+            if replayed is None:
+                from simulate.services.hosted_harness_gateway import (
+                    require_website_remote_browser,
+                )
+
+                require_website_remote_browser(payload)
             if replayed is None and reused_refusal is not None:
                 # Before anything is written or spent, as its bind would refuse it; a
                 # replay answers with its job.
@@ -6555,8 +6561,13 @@ class HostedHarnessProvider:
         payload = request.validated_data
         try:
             base_url = _public_base_url(request)
+            from simulate.services.hosted_harness_gateway import (
+                require_website_remote_browser,
+            )
+
             _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
             _validate_phone_connectivity(payload)
+            require_website_remote_browser(payload)
             _validate_github_installation(
                 getattr(request_organization(request), "id", None),
                 getattr(request_workspace(request), "id", None),
